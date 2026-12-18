@@ -352,35 +352,9 @@ textarea#edit-content{flex:1;background:var(--bg);color:var(--text);border:none;
 #view-body .stage-file-container,#view-body .stage-content-section,#view-body .stage-diff-section{min-height:0;min-width:0}
 #view-body .stage-toggle-bar{flex-shrink:0}
 #view-body .view-wrap{min-height:0;min-width:0}
-#view-body #view-pre{min-width:0}
-#view-body,#view-pre,#view-md,#view-body .stage-diff-section{overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--text-dim) var(--bg)}
-/* ── view with line numbers ── */
-.view-wrap{display:flex;height:100%;overflow:hidden;border-radius:var(--radius);background:var(--bg)}
-.view-gutter{background:var(--bg2);color:var(--text-dim);font-family:var(--mono);font-size:12px;line-height:1.6;padding:12px 8px;text-align:right;user-select:none;overflow:hidden;min-width:42px;border-right:1px solid var(--border);white-space:pre;flex-shrink:0}
-#view-pre{flex:1;font-family:var(--mono);font-size:12px;line-height:1.6;padding:12px;white-space:pre;overflow:auto;background:var(--bg);color:var(--text);margin:0;min-height:0}
-#view-frame{width:100%;height:100%;border:none;background:#fff}
-#view-img{max-width:100%;max-height:540px;display:block;margin:auto}
-/* ── markdown render ── */
-#view-md{padding:16px 20px;overflow:auto;height:100%;color:var(--text);font-size:13px;line-height:1.8;box-sizing:border-box}
-#view-md h1,#view-md h2,#view-md h3,#view-md h4{color:var(--text-bright);margin:18px 0 8px;padding-bottom:4px}
-#view-md h1,#view-md h2{border-bottom:1px solid var(--border)}
-#view-md p{margin:6px 0}
-#view-md code{background:var(--bg3);border-radius:3px;padding:1px 5px;font-family:var(--mono);font-size:12px}
-#view-md pre{background:var(--bg3);border-radius:var(--radius);padding:12px;overflow:auto;margin:8px 0}
-#view-md pre code{background:none;padding:0}
-#view-md details.md-yaml-block{background:var(--bg3);border:1px solid var(--border);border-radius:var(--radius);margin:8px 0;overflow:hidden}
-#view-md details.md-yaml-block>summary{color:var(--text-dim);cursor:pointer;font-family:var(--mono);font-size:12px;font-weight:600;padding:7px 12px;user-select:none}
-#view-md details.md-yaml-block>summary:hover{color:var(--text-bright)}
-#view-md details.md-yaml-block>pre{border-radius:0;border-top:1px solid var(--border);margin:0}
-#view-md a{color:var(--accent)}
-#view-md blockquote{border-left:3px solid var(--border);padding-left:12px;color:var(--text-dim);margin:8px 0}
-#view-md table{border-collapse:collapse;margin:8px 0;width:100%}
-#view-md th,#view-md td{border:1px solid var(--border);padding:5px 10px;text-align:left;white-space:normal;word-break:break-word}
-#view-md th{background:var(--bg3);color:var(--text-dim);font-size:12px}
-#view-md img{max-width:100%}
-#view-md ul,#view-md ol{padding-left:22px;margin:4px 0}
-#view-md li{margin:2px 0}
-#view-md hr{border:none;border-top:1px solid var(--border);margin:10px 0}
+#view-body .file-code{min-width:0}
+#view-body,.file-code,.file-markdown,#view-body .stage-diff-section{overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--text-dim) var(--bg)}
+#view-body .file-image{max-height:540px}
 .stage-task-meta{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 12px}
 .stage-task-pill{display:inline-flex;align-items:center;border:1px solid var(--border);border-radius:12px;color:var(--text-dim);font-size:11px;line-height:1.4;padding:2px 8px}
 #relaunch-modal .modal-box{width:min(980px,96vw);height:min(88vh,980px)}
@@ -405,6 +379,8 @@ pre code.hljs,code.hljs{background:transparent!important;padding:0!important}
 <link rel="stylesheet" href="/static/highlight-atom-one-dark.min.css">
 <script src="/static/highlight.min.js"></script>
 <script src="/static/marked.min.js"></script>
+<link rel="stylesheet" href="/static/share/file-preview.css">
+<script src="/static/share/file-preview.js"></script>
 </head>
 <body>
 <!-- header -->
@@ -855,33 +831,6 @@ function _cmdApiPathPrefix(){
 
 function _waveUrlForMeta(meta){
   return _withSubWorkspaceParam(_cmdApiPathPrefix()+"/"+"wave/?meta="+encodeURIComponent(meta));
-}
-
-function _decorateWaveformViewerLinks(root){
-  if(!root)return;
-  root.querySelectorAll('a[href]').forEach(anchor=>{
-    try{
-      const url=new URL(anchor.getAttribute("href"),window.location.origin);
-      if(url.origin!==window.location.origin||url.pathname!=="/"+"wave/"||!url.searchParams.has("meta"))return;
-      const prefix=_cmdApiPathPrefix();
-      if(prefix)url.pathname=prefix+url.pathname;
-      if(_subWorkspace)url.searchParams.set("sub_worspace",_subWorkspace);
-      anchor.href=url.pathname+url.search+url.hash;
-      anchor.target="_blank";
-      anchor.rel="noopener noreferrer";
-    }catch(e){}
-  });
-}
-
-function _workspaceFileUrl(path){
-  return _withSubWorkspaceParam("/workspace/"+path.split("/").map(encodeURIComponent).join("/"));
-}
-
-function _workspaceBaseFileUrl(path){
-  const target=String(path||"").replace(/^\/+/g,"");
-  const subRoot=String(_lastFileMeta.sub_workspace||"").replace(/^\/+|\/+$/g,"");
-  const basePath=subRoot?subRoot+"/"+target:target;
-  return "/workspace/"+basePath.split("/").map(encodeURIComponent).join("/");
 }
 
 async function apiFetch(path,opts){
@@ -1488,8 +1437,7 @@ async function openStageTask(stageIndex){
     _viewCurrentPath="";
     _viewCurrentExt="md";
     _viewCurrentContent=_stageTaskDetailToMarkdown(data,stageIndex);
-    body.innerHTML='<div id="view-md"></div>';
-    _renderViewMarkdown(_viewCurrentContent);
+    _renderViewMarkdown(body,_viewCurrentContent);
   }catch(e){
     body.innerHTML=`<div style="color:var(--red);padding:20px">${esc(e.message)}</div>`;
   }
@@ -1835,15 +1783,7 @@ function _renderStageFileContent(body,ext,showDiff){
     }
     html+=`</div>`;
   }else{
-    if(_MD_EXTS.has(ext)){
-      html+=`<div class="stage-content-section" style="margin:0;flex:1;overflow:auto">`;
-      html+=`<div id="view-md"></div>`;
-      html+=`</div>`;
-    }else{
-      html+=`<div class="stage-content-section" style="margin:0;flex:1;overflow:auto">`;
-      html+=`<div class="view-wrap"><div id="view-gutter" class="view-gutter"></div><pre id="view-pre"></pre></div>`;
-      html+=`</div>`;
-    }
+    html+='<div class="stage-content-section" style="margin:0;flex:1;overflow:auto"></div>';
   }
   if(hasDiff||showStageTools){
     html+=`<div class="stage-toggle-bar" style="margin-top:8px;margin-bottom:0">`;
@@ -1856,14 +1796,12 @@ function _renderStageFileContent(body,ext,showDiff){
   }
   html+=`</div>`;
   body.innerHTML=html;
-  if(showDiff&&hasDiff){
-    _renderStageUnifiedDiff(diff);
+  if(showDiff){
+    if(hasDiff)_renderStageUnifiedDiff(diff);
   }else{
-    if(_MD_EXTS.has(ext)){
-      _renderViewMarkdown(content);
-    }else{
-      _renderViewCode(content,ext);
-    }
+    const section=body.querySelector(".stage-content-section");
+    if(_MD_EXTS.has(ext))_renderViewMarkdown(section,content);
+    else UCAgentFilePreview.renderCode(section,content,ext);
   }
 }
 
@@ -2161,7 +2099,7 @@ function _fmtSize(n){
 
 function _extBadge(e){
   if(!e)return'<span class="badge-file">file</span>';
-  const text_exts=new Set(["txt","md","py","js","ts","css","json","yaml","yml","sh","v","sv","c","h","cpp","java","rs","go","log","toml","ini","conf","xml","lua"]);
+  const text_exts=new Set(["txt","md","markdown","py","js","ts","css","json","yaml","yml","sh","v","sv","c","h","cpp","java","rs","go","log","toml","ini","conf","xml","lua"]);
   const img_exts=new Set(["png","jpg","jpeg","gif","svg","webp","ico"]);
   const html_exts=new Set(["html","htm"]);
   if(text_exts.has(e))return`<span class="badge-text">.${esc(e)}</span>`;
@@ -2169,9 +2107,8 @@ function _extBadge(e){
   return`<span class="badge-file">.${esc(e)}</span>`;
 }
 
-const _IMG_EXTS=new Set(["png","jpg","jpeg","gif","svg","webp","ico","bmp"]);
-const _HTML_EXTS=new Set(["html","htm"]);
-const _TEXT_EXTS=new Set(["txt","md","py","js","ts","css","json","yaml","yml","sh","v","sv","c","h","cpp","hpp","java","rs","go","log","toml","ini","conf","xml","lua","rst","scala","r","tex"]);
+const {imageExts:_IMG_EXTS,htmlExts:_HTML_EXTS,markdownExts:_MD_EXTS}=UCAgentFilePreview;
+const _TEXT_EXTS=new Set(["txt","md","markdown","py","js","ts","css","json","yaml","yml","sh","v","sv","c","h","cpp","hpp","java","rs","go","log","toml","ini","conf","xml","lua","rst","scala","r","tex"]);
 const _WAVE_EXTS=new Set();
 const _waveViewersReady=apiFetch("/api/waveform/viewers").then(result=>{
   result.formats.forEach(ext=>_WAVE_EXTS.add(ext));
@@ -2210,18 +2147,22 @@ function _renderFiles(entries){
       </tr>`;
     }else{
       const canEdit=_TEXT_EXTS.has(ext);
-      const canView=canEdit||_IMG_EXTS.has(ext)||_HTML_EXTS.has(ext);
+      const canView=e.is_text||_IMG_EXTS.has(ext)||_HTML_EXTS.has(ext);
       const canWave=_WAVE_EXTS.has(ext);
+      const viewArgs=esc([fpath,name,ext].map(value=>JSON.stringify(value)).join(",")).replace(/"/g,"&quot;");
+      const previewUrl=UCAgentFilePreview.fileUrl(fpath,_subWorkspace);
       const icon=_IMG_EXTS.has(ext)?"&#128444;":_HTML_EXTS.has(ext)?"&#127760;":canWave?"&#127976;":"&#128196;";
       html+=`<tr>
-        <td class="col-name"><span class="icon">${icon}</span><span class="fn" onclick="${canWave?`openWaveform('${esc(fpath)}')`:canView?`openView('${esc(fpath)}','${esc(name)}','${esc(ext)}')`:""}" style="${(canView||canWave)?"cursor:pointer":"cursor:default"}">${esc(name)}</span></td>
+        <td class="col-name"><span class="icon">${icon}</span><span class="fn" onclick="${canWave?`openWaveform('${esc(fpath)}')`:canView?`openView(${viewArgs})`:""}" style="${(canView||canWave)?"cursor:pointer":"cursor:default"}">${esc(name)}</span></td>
         <td>${_extBadge(ext)}</td>
         <td class="col-size">${_fmtSize(e.size)}</td>
         <td class="col-mtime">${esc(e.mtime_str)}</td>
         <td class="col-act">
           ${canEdit?`<button class="act-btn" onclick="openEdit('${esc(fpath)}','${esc(name)}')">Edit</button>`:""}
-          ${canView?`<button class="act-btn" onclick="openView('${esc(fpath)}','${esc(name)}','${esc(ext)}')">View</button>`:""}
-          ${canWave?`<button class="act-btn" onclick="openWaveform('${esc(fpath)}')" title="Open waveform viewer">&#127976; Wave</button>`:""}          <button class="act-btn" onclick="serveFile('${esc(fpath)}')" title="Open in browser">&#128279;</button>          <button class="act-btn" onclick="downloadFile('${esc(fpath)}')">&#8681;</button>
+          ${canView?`<button class="act-btn" onclick="openView(${viewArgs})">View</button>`:""}
+          ${canWave?`<button class="act-btn" onclick="openWaveform('${esc(fpath)}')" title="Open waveform viewer">&#127976; Wave</button>`:""}
+          <a class="act-btn" href="${esc(previewUrl)}" target="_blank" rel="noopener" title="Open in browser" aria-label="Open in browser">&#128279;</a>
+          <button class="act-btn" onclick="downloadFile('${esc(fpath)}')">&#8681;</button>
           <button class="act-btn" onclick="openRename('${esc(fpath)}','${esc(name)}')" title="Rename">&#9998;</button>
           ${_showFileDeleteControls?`<button class="act-btn del" onclick="confirmDelete('${esc(fpath)}','${esc(name)}')">Del</button>`:""}
         </td>
@@ -2345,10 +2286,12 @@ async function fetchChangedFiles(){
       const ts=_fmtTimestamp(f.timestamp);
       const recent=f.delta_seconds<180;
       const label=recent?`${ts} (${_fmtTimeDelta(f.delta_seconds)}) ${f.file}`:`${ts} ${f.file}`;
-      const canView=_TEXT_EXTS.has(ext)||_IMG_EXTS.has(ext)||_HTML_EXTS.has(ext);
+      const canView=_TEXT_EXTS.has(ext)||_MD_EXTS.has(ext)||_IMG_EXTS.has(ext)||_HTML_EXTS.has(ext);
       const canWave=_WAVE_EXTS.has(ext);
-      const onclick=canWave?`openWaveform('${esc(fullPath)}');fetchFiles('${esc(parts.join("/"))}')`:canView?`openView('${esc(fullPath)}','${esc(name)}','${esc(ext)}');fetchFiles('${esc(parts.join("/"))}')`:`fetchFiles('`+esc(parts.join("/"))+`')`;
-      return `<span class="cf-chip${recent?' recent':''}" onclick="${onclick}" title="${esc(fullPath)}">${esc(label)}</span>`;
+      const fileArgs=[fullPath,name,ext].map(value=>JSON.stringify(String(value))).join(",");
+      const directoryCall=`fetchFiles(${JSON.stringify(parts.join("/"))})`;
+      const onclick=canWave?`openWaveform(${JSON.stringify(fullPath)});${directoryCall}`:canView?`openView(${fileArgs});${directoryCall}`:directoryCall;
+      return `<span class="cf-chip${recent?' recent':''}" onclick="${esc(onclick)}" title="${esc(fullPath)}">${esc(label)}</span>`;
     }).join("");
   }catch(e){}
 }
@@ -2373,96 +2316,54 @@ function _updateEditGutter(){
 }
 
 /* ── view ── */
-const _EXT_LANG={py:"python",js:"javascript",ts:"typescript",css:"css",
-  json:"json",yaml:"yaml",yml:"yaml",sh:"bash",bash:"bash",zsh:"bash",
-  v:"verilog",sv:"verilog",c:"c",h:"c",cpp:"cpp",hpp:"cpp",
-  java:"java",rs:"rust",go:"go",rb:"ruby",scala:"scala",lua:"lua",
-  toml:"toml",xml:"xml",html:"xml",htm:"xml"};
-const _MD_EXTS=new Set(["md","markdown"]);
 let _viewIsRaw=false;
 
-function _renderViewCode(content,ext){
-  const gutter=qs("#view-gutter"),pre=qs("#view-pre");
-  if(!gutter||!pre)return;
-  const lines=content.split("\n");
-  let s="";for(let i=1;i<=lines.length;i++)s+=i+"\n";
-  gutter.textContent=s;
-  const lang=_EXT_LANG[ext]||"";
-  if(lang&&typeof hljs!=="undefined"){
-    try{const r=hljs.highlight(content,{language:lang,ignoreIllegals:true});pre.innerHTML=r.value;}
-    catch(err){pre.textContent=content;}
-  }else{pre.textContent=content;}
-  pre.onscroll=()=>{gutter.scrollTop=pre.scrollTop;};
-}
-
-function _collapseMarkdownYamlBlocks(root){
-  if(!root)return;
-  root.querySelectorAll("pre > code").forEach(code=>{
-    if(!code.classList.contains("language-yaml")&&!code.classList.contains("language-yml"))return;
-    const pre=code.parentElement;
-    if(!pre||pre.parentElement?.classList.contains("md-yaml-block"))return;
-    const details=document.createElement("details");
-    details.className="md-yaml-block";
-    const summary=document.createElement("summary");
-    summary.textContent="YAML";
-    pre.replaceWith(details);
-    details.append(summary,pre);
-  });
-}
-
-function _renderViewMarkdown(content){
-  const el=qs("#view-md");
-  if(!el)return;
-  try{el.innerHTML=typeof marked!=="undefined"?marked.parse(content):'<pre>'+esc(content)+'</pre>';}
-  catch(e){el.innerHTML='<pre>'+esc(content)+'</pre>';}
-  _collapseMarkdownYamlBlocks(el);
-  _decorateWaveformViewerLinks(el);
+function _renderViewMarkdown(root,content){
+  UCAgentFilePreview.renderMarkdown(root,content,{path:_viewCurrentPath,workspace:_subWorkspace,inline:true});
 }
 
 async function openView(path,name,ext){
   _viewCurrentPath=path;_viewCurrentExt=ext;_viewCurrentContent="";_viewIsRaw=false;
   qs("#view-title").textContent=name;
-  qs("#view-raw-btn").style.display="none";
+  const rawButton=qs("#view-raw-btn");
+  rawButton.style.display="none";
   const body=qs("#view-body");
+  body.style.padding="0";body.style.overflow="hidden";
   body.innerHTML='<div style="color:var(--text-dim);padding:20px">Loading…</div>';
+  const loading=body.firstElementChild;
   openModal("view-modal");
   try{
-    if(_HTML_EXTS.has(ext)){
-      body.style.padding="0";body.style.overflow="hidden";
-      body.innerHTML=`<iframe id="view-frame" src="${_workspaceBaseFileUrl(path)}" sandbox="allow-scripts allow-same-origin allow-popups"></iframe>`;
-    }else if(_IMG_EXTS.has(ext)){
-      body.style.padding="14px";body.style.overflow="auto";
-      body.innerHTML=`<img id="view-img" src="${_workspaceFileUrl(path)}" alt="${esc(name)}">`;
+    if(_HTML_EXTS.has(ext)||_IMG_EXTS.has(ext)){
+      if(_IMG_EXTS.has(ext)){
+        body.style.padding="14px";body.style.overflow="auto";
+      }
+      const kind=_HTML_EXTS.has(ext)?"html":"image";
+      UCAgentFilePreview.renderMedia(body,kind,path,name,_subWorkspace,_lastFileMeta.sub_workspace);
     }else{
-      body.style.padding="0";body.style.overflow="hidden";
       const j=await apiFetch("/api/file?path="+encodeURIComponent(path));
+      if(body.firstElementChild!==loading)return;
       _viewCurrentContent=j.content||"";
       if(_MD_EXTS.has(ext)){
-        qs("#view-raw-btn").style.display="inline-flex";
-        qs("#view-raw-btn").textContent="Show Raw";
-        body.innerHTML='<div id="view-md"></div>';
-        _renderViewMarkdown(_viewCurrentContent);
+        rawButton.style.display="inline-flex";
+        rawButton.textContent="Show Raw";
+        _renderViewMarkdown(body,_viewCurrentContent);
       }else{
-        body.innerHTML='<div class="view-wrap"><div id="view-gutter" class="view-gutter"></div><pre id="view-pre"></pre></div>';
-        _renderViewCode(_viewCurrentContent,ext);
+        UCAgentFilePreview.renderCode(body,_viewCurrentContent,ext);
       }
     }
-  }catch(e){body.innerHTML=`<div style="color:var(--red);padding:20px">${esc(e.message)}</div>`;}
+  }catch(e){
+    if(body.firstElementChild!==loading)return;
+    body.innerHTML=`<div style="color:var(--red);padding:20px">${esc(e.message)}</div>`;
+  }
   _applyStoredModalResize('view-modal');
 }
 
 function toggleViewRaw(){
   const body=qs("#view-body"),btn=qs("#view-raw-btn");
-  body.style.padding="0";body.style.overflow="hidden";
-  if(_viewIsRaw){
-    _viewIsRaw=false;btn.textContent="Show Raw";
-    body.innerHTML='<div id="view-md"></div>';
-    _renderViewMarkdown(_viewCurrentContent);
-  }else{
-    _viewIsRaw=true;btn.textContent="Rendered";
-    body.innerHTML='<div class="view-wrap"><div id="view-gutter" class="view-gutter"></div><pre id="view-pre"></pre></div>';
-    _renderViewCode(_viewCurrentContent,_viewCurrentExt);
-  }
+  _viewIsRaw=!_viewIsRaw;
+  btn.textContent=_viewIsRaw?"Rendered":"Show Raw";
+  if(_viewIsRaw)UCAgentFilePreview.renderCode(body,_viewCurrentContent,_viewCurrentExt);
+  else _renderViewMarkdown(body,_viewCurrentContent);
   _applyStoredModalResize('view-modal');
 }
 
@@ -2484,7 +2385,6 @@ async function openWaveform(path){
 }
 
 /* ── serve / download ── */
-function serveFile(path){window.open(_workspaceBaseFileUrl(path),"_blank");}
 
 function downloadFile(path){
   const a=document.createElement("a");
@@ -3229,7 +3129,7 @@ function _resizeModalContent(box){
     editorWrap.style.height=Math.max(80,bodyH-padV-otherH-siblings*gap)+'px';
     return;
   }
-  // view-wrap / view-md / view-frame use height:100% → they auto-fill the body
+  // Preview content fills the modal body through the shared viewer styles.
 }
 function _applyStoredModalResize(modalId){
   const box=qs('#'+modalId+' .modal-box');

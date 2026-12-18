@@ -19,7 +19,7 @@ class WorkspaceAccessError(ValueError):
 
 
 _TEXT_EXTS = {
-    ".txt", ".md", ".rst", ".py", ".js", ".ts", ".css", ".html", ".htm",
+    ".txt", ".md", ".markdown", ".rst", ".py", ".js", ".ts", ".css", ".html", ".htm",
     ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".sh",
     ".bash", ".zsh", ".fish", ".v", ".sv", ".svh", ".vhd", ".vhdl",
     ".c", ".h", ".cpp", ".hpp", ".java", ".rs", ".go", ".rb", ".php",
