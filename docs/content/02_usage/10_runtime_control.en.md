@@ -87,7 +87,7 @@ The `Exit` tool reports mission completion. Interactive and service modes can re
 
 `--export-cmd-api` or `cmd_api_start` exposes the same Agent's dashboard and command API. The API works independently of TUI; closing a browser does not shut down the instance. If a service password is configured, add `-u ':<password>'` to the following `curl` commands.
 
-Once the CMD API is listening over TCP, UCAgent attempts to open the dashboard in the default browser on the machine running UCAgent. If the browser launch fails, the log prints the URL to open manually.
+After `cmd_api_start` starts a TCP listener, UCAgent attempts to open the dashboard in the host machine's default browser. If the browser launch fails, the log prints the URL to open manually. Use `cmd_api_start --no-browser` or the `--export-cmd-api` startup option for service-only startup.
 
 | Endpoint | Purpose |
 | --- | --- |

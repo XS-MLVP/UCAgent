@@ -512,7 +512,7 @@ DEFERRED_COMMANDS = (
     CommandSpec("start_mcp_server_no_file_ops", "Start MCP without file tools: [host [port]].", "services", (Argument("argv", "words", (), rest=True),)),
     CommandSpec("stop_mcp_server", "Stop MCP through its lifecycle owner.", "services"),
     CommandSpec("mcp_server_status", "Read MCP endpoints and lifecycle state.", "services"),
-    CommandSpec("cmd_api_start", "Start command HTTP: [--sock path|none] [--no-tcp] [--passwd pwd] [host [port]].", "services", (Argument("argv", "words", (), rest=True),)),
+    CommandSpec("cmd_api_start", "Start command HTTP: [--sock path|none] [--no-tcp] [--no-browser] [--passwd pwd] [host [port]].", "services", (Argument("argv", "words", (), rest=True),)),
     CommandSpec("cmd_api_stop", "Stop the command HTTP service.", "services"),
     CommandSpec("cmd_api_status", "Read command HTTP service state.", "services"),
     CommandSpec("terminal_api_start", "Start web terminal: [--passwd pwd] [host [port]].", "services", (Argument("argv", "words", (), rest=True),)),
