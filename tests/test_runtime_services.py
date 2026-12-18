@@ -122,6 +122,22 @@ def test_cmd_api_start_opens_the_ready_dashboard_in_the_default_browser(services
     assert messages == [f"Opened the UCAgent web dashboard in the default browser: {result['endpoint']['url']}"]
 
 
+def test_cmd_api_start_without_browser_still_starts_the_tcp_listener(services, monkeypatch):
+    """A browser opt-out still publishes a usable dashboard endpoint."""
+    services.command_factory = lambda **options: ControlApiServer(
+        Controller(services.agent), **options,
+    )
+    browser = Mock()
+    monkeypatch.setattr("webbrowser.open", browser)
+
+    result = services.execute("cmd_api_start", {"argv": ["--no-browser", "--sock", "none"]}, None)
+
+    assert result["ok"], result
+    assert result["endpoint"]["tcp"]
+    assert httpx.get(result["endpoint"]["url"], timeout=2).status_code == 200
+    browser.assert_not_called()
+
+
 def test_cmd_api_start_reports_manual_url_when_browser_open_fails(services, monkeypatch):
     """A browser launch failure leaves the service ready and prints an English recovery hint."""
     services.command_factory = lambda **options: ControlApiServer(

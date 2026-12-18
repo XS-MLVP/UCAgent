@@ -350,7 +350,7 @@
         "tui",
         "http_commands"
       ],
-      "contract": "Retain service options and lifecycle behavior through the sole service/connection owner.",
+      "contract": "Start CMD HTTP through the service owner and open its ready TCP dashboard unless --no-browser is supplied.",
       "symbol_reference_files": [],
       "dispatch": "services"
     },

@@ -211,7 +211,7 @@ def parse_launch_options(args) -> dict:
 
     # Handle --export-cmd-api: start the CMD API server
     if args.export_cmd_api is not None:
-        extra_cmd_api_opts = ""
+        extra_cmd_api_opts = " --no-browser"
         addr_part = args.export_cmd_api.strip()
         passwd_part = ""
         # Allow embedded password after a space: "host[:port] passwd" or just "passwd"

@@ -96,7 +96,7 @@ shell ls -l
 
 `--export-cmd-api` 和 `cmd_api_start` 会开启同一个 Agent 的网页控制台和命令 API。API 不依赖 TUI 是否打开，关闭浏览器也不会停止实例。如果配置了服务密码，下面的 `curl` 请求需要加上 `-u ':<password>'`。
 
-CMD API 的 TCP 监听就绪后，UCAgent 会尝试在运行它的机器上用默认浏览器打开仪表盘。打开失败时，英文日志会给出手动访问地址。
+执行 `cmd_api_start` 后，UCAgent 会在 TCP 监听就绪时尝试用运行主机的默认浏览器打开仪表盘。打开失败时，英文日志会给出手动访问地址。使用 `cmd_api_start --no-browser` 或启动参数 `--export-cmd-api` 可只启动服务。
 
 | 接口 | 用途 |
 | --- | --- |

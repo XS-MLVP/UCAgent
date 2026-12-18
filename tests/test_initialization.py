@@ -142,6 +142,11 @@ def test_startup_modes_preserve_initial_command_order(tmp_path, cli_runtime, opt
     assert cli_runtime.startup.start.call_args.args[0] == ["logo_and_version", "pwd", "status", "config-tail"]
     startup_session = cli_runtime.startup.start.call_args.args[1]
     assert startup_session.session.cwd == tmp_path
+    if "--export-cmd-api" in options:
+        assert any(
+            call.args[0] == "cmd_api_start --no-browser"
+            for call in cli_runtime.registry.execute.call_args_list
+        )
     if "--tui" in options:
         tui_entry.assert_called_once_with(startup_session)
     else:
