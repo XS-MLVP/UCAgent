@@ -102,8 +102,11 @@ def test_dashboard_uses_metadata_and_configured_formats(tmp_path):
         assert page.status_code == 200
         assert "/api/waveform/metadata" in page.text
         assert "/api/waveform/viewers" in page.text
-        assert "_decorateWaveformViewerLinks(el);" in page.text
-        assert 'anchor.target="_blank"' in page.text
+        assert "UCAgentFilePreview.renderMarkdown(" in page.text
+        renderer = TestClient(server._app).get("/static/share/file-preview.js")
+        assert renderer.status_code == 200
+        assert 'url.pathname === "/wave/"' in renderer.text
+        assert 'element.target = "_blank"' in renderer.text
         assert "encodePayload" not in page.text
     finally:
         server._running = True
