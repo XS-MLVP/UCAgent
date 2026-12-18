@@ -22,13 +22,13 @@ from ucagent.interfaces.server.api_master.common import (
 from ucagent.util.config import Config
 
 
-def test_master_launch_workspace_defaults_to_master_workspace():
+def test_master_uploads_stay_under_staging():
     with tempfile.TemporaryDirectory() as master_ws:
         server = MasterApiServer(workspace=master_ws)
 
         ws = server._create_workspace()
 
-        assert ws["base_root"] == os.path.abspath(master_ws)
+        assert ws["base_root"] == os.path.join(os.path.abspath(master_ws), ".ucagent", "staging")
         assert ws["workspace_dir"].startswith(os.path.abspath(master_ws) + os.sep)
         assert os.path.basename(ws["workspace_dir"]) == ws["workspace_id"]
         assert ws["task_id"] == ws["workspace_id"]
@@ -794,7 +794,7 @@ def test_relaunch_ucagent_info_preserves_requested_zip_workspace():
 def test_manual_relaunch_workspace_uses_directory_name_for_ids():
     with tempfile.TemporaryDirectory() as master_ws:
         server = MasterApiServer(workspace=master_ws)
-        picker_workspace = os.path.join(master_ws, "my_1234", "workspace")
+        picker_workspace = os.path.join(master_ws, "my_1234")
         os.makedirs(os.path.join(picker_workspace, ".ucagent"), exist_ok=True)
         with open(os.path.join(picker_workspace, ".ucagent", "ucagent_info.json"), "w", encoding="utf-8") as fh:
             json.dump(
@@ -820,7 +820,7 @@ def test_manual_relaunch_workspace_uses_directory_name_for_ids():
 def test_manual_relaunch_workspace_rejects_stale_info_ids():
     with tempfile.TemporaryDirectory() as master_ws:
         server = MasterApiServer(workspace=master_ws)
-        picker_workspace = os.path.join(master_ws, "my_1234", "workspace")
+        picker_workspace = os.path.join(master_ws, "my_1234")
         os.makedirs(os.path.join(picker_workspace, ".ucagent"), exist_ok=True)
         with open(os.path.join(picker_workspace, ".ucagent", "ucagent_info.json"), "w", encoding="utf-8") as fh:
             json.dump(

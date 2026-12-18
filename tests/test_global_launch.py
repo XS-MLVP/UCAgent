@@ -18,6 +18,15 @@ def test_global_defaults_to_idle_tui(tmp_path):
     assert plan.interface == "tui"
     assert not any(c.startswith(("chat ", "loop", "continue")) for c in options["commands"])
 
+@pytest.mark.parametrize("flags", [
+    ["DUT", "--agent-mode", "single"], ["--agent-mode", "multi"],
+    ["DUT", "--agent-mode", "multi"],
+])
+def test_task_name_requires_an_initial_super(tmp_path, flags):
+    with pytest.raises(ValueError, match="--task-name"):
+        parse_launch_options(get_args([str(tmp_path), *flags, "--task-name", "Adder"]))
+
+
 def test_global_initial_prompt_is_one_turn(tmp_path):
     options = parse_launch_options(get_args([str(tmp_path), "--agent-mode", "multi", "--loop", "--loop-msg", "do this", "--exit-on-completion"]))
     assert options["interface"] == "none"
@@ -45,8 +54,8 @@ def test_application_prefix_selects_global_startup_task(tmp_path):
     assert not any(command.startswith("chat ") for command in request.commands)
 
 
-def test_global_root_override_keeps_identity_in_project(tmp_path):
-    """Global output overrides preserve the project identity and management root."""
+def test_global_uses_dedicated_controller_directory(tmp_path):
+    """Global session state is separate from the management root."""
     from ucagent.launcher.plan import LaunchRequest
     from ucagent.launcher.preparation import prepare_launch
 
@@ -54,15 +63,14 @@ def test_global_root_override_keeps_identity_in_project(tmp_path):
     config.write_text('common:\n  agent:\n    backend:\n      key_name: langchain\n')
     args = get_args([
         str(tmp_path), "--agent-mode", "multi", "--config", str(config),
-        "--override", "multi.global.policy.root=output",
     ])
     request = LaunchRequest(**parse_launch_options(args))
 
     prepared, _, _ = prepare_launch(request)
 
-    assert prepared.cfg.get_value("multi.global.policy.root") == str(tmp_path / "output")
-    assert Path(prepared.workspace).is_relative_to(tmp_path / "output" / "default")
-    assert (tmp_path / ".ucagent/project.json").is_file()
+    assert Path(prepared.workspace) == tmp_path / "global"
+    assert (tmp_path / "global/.ucagent/global.json").is_file()
+    assert not (tmp_path / ".ucagent/project.json").exists()
 
 @pytest.mark.parametrize("backend", ["langchain", "codex"])
 @pytest.mark.parametrize("external", [True, False])
@@ -92,9 +100,9 @@ def test_documented_policy_limits_catalog_to_toffeeut(backend, external):
 def test_make_entry_contract(target, workflow, interface, tmp_path, monkeypatch):
     """One entry selects any initial workflow without restricting later requests."""
     monkeypatch.setenv("MAKELEVEL", "1")
-    variables = ["MULTI_WORKSPACE=" + str(tmp_path)]
+    variables = ["WORKSPACE=" + str(tmp_path)]
     if workflow:
-        variables += ["MULTI_DUT=Adder", "MULTI_TASK_WORKFLOW=" + workflow]
+        variables += ["MULTI_DUT=Adder", "MULTI_TASK_WORKFLOW=" + workflow, "MULTI_TASK_NAME=Adder-UT"]
     result = subprocess.run(["make", "--no-print-directory", "-n", target, *variables],
                             cwd=ROOT, capture_output=True, text=True, check=True)
     launch = shlex.split(result.stdout.strip().splitlines()[-1])
@@ -102,6 +110,7 @@ def test_make_entry_contract(target, workflow, interface, tmp_path, monkeypatch)
     assert args.agent_mode == "multi"
     assert args.applications == ([workflow] if workflow else None)
     assert args.dut == ("Adder" if workflow else None)
+    assert args.task_name == ("Adder-UT" if workflow else None)
     assert interface in launch
     assert "--loop-msg" not in launch
     assert "--exit-on-completion" not in launch
@@ -113,7 +122,7 @@ def test_make_accepts_codex_and_headless_request(tmp_path, monkeypatch):
     """The ordinary entry supports both backend scopes and one-shot requests."""
     monkeypatch.setenv("MAKELEVEL", "1")
     result = subprocess.run([
-        "make", "--no-print-directory", "-n", "multi", "MULTI_WORKSPACE=" + str(tmp_path), "MULTI_UI=",
+        "make", "--no-print-directory", "-n", "multi", "WORKSPACE=" + str(tmp_path), "MULTI_UI=",
         "MULTI_PROMPT=Verify the DUT", "MULTI_BACKEND=codex",
         "MULTI_ARGS=--backend codex --exit-on-completion",
     ], cwd=ROOT, capture_output=True, text=True, check=True)

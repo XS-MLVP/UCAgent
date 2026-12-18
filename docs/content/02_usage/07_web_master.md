@@ -25,8 +25,9 @@ Master 保留了本地 Console，用于执行 Master API、任务管理、终端
 # 源码仓库：默认持久工作区 ./workspace
 make as_master
 
-# 推荐：持久化工作区
-make as_master_persist
+# 选择其他管理根
+
+make as_master WORKSPACE=workspace_B
 
 # 安装后的命令
 ucagent --as-master-persist --as-master
@@ -55,6 +56,8 @@ Master 模式下的 `--backend` 仅用于设置 Launch 页启动子 Agent 时的
 ### Projects 与 Launch
 
 **Projects** 按照与 CLI 相同的目录规则创建、打开和恢复 single/multi 项目；表单和 API 的完整说明见[项目工作区](15_workspaces.md)。项目入口使用本地进程，**Launch** 上传/编译入口继续使用所配置的进程或容器执行器。打开已有 CLI 项目时选择 Projects，无需复制工作区。
+
+共用一个工作区时，在 **Projects** 中为 Multi 填 `.`，为 Single 填 `Adder` 等子目录。指定 DUT 和工作流启动 Multi 时可填 **Super task name**。已有运行实例可用 **Attach** 连接。独立的 **Launch** 页面在 `.ucagent/staging/` 暂存上传及编译包，保留压缩包和容器执行选项。
 
 一个管理根可以登记多个项目根。每个 multi 项目使用自己的 Master 数据库，任务编号属于该数据库，因此不同项目都可能出现 `task-000001`。Web 项目进程的 stdout/stderr 保存在项目 `log/web/<client_id>/`。
 
@@ -272,19 +275,15 @@ Docker、Docker Swarm 和 Kubernetes 启动时，会保留 Master 已解析的�
 
 文件查看窗口默认占屏幕宽度约 92%、高度约 88%，打开后即可用滚轮阅读；标题和底部按钮保持固定。边缘拖动仍可调整大小并记忆布局；标题栏的 Reset size 可单独恢复文件窗口的默认大小及居中位置。
 
-### 6.4 执行信息与系统日志
+### 6.4 Message 与 Console
 
-右下角 Output 面板包含三个实时视图（长工具结果和最近的命令输出支持展开查看）：
+从 **Projects → Attach** 连接已有执行。Global 首页显示对话、等待人工处理的任务数和任务摘要，可明确选择暂停、继续或取消。Global、Super、Sub 共用 **Agents** 悬浮树，打开时不挤占页面。搜索过滤当前页，展开 Super 后可翻看下级。用面包屑返回上级，或按住 Ctrl 点击链接在新标签页打开。
 
-- **Activity（执行信息）**：默认视图，显示模型/后端消息、工具调用与结果以及操作结果通知。
-- **System logs（系统日志）**：汇集工具和阶段运行日志、普通 stdout/stderr、命令流式输出、HTTP 访问记录与服务诊断；遇到警告或错误时页签上会有提示。
-- **Raw output（原始输出）**：保留当前进程捕获的控制台原文，方便排查底层问题。
+Single、Super、Sub 共用阶段、工具、统计、文件与输出区布局。右下角共用一个输出面板，默认选中 **Message**，展示用户输入、模型回复、已公开的推理和工具调用与结果。Global 的 Message 仅显示对话。**Console** 显示阶段和服务诊断、标准输出与错误、命令及执行结果。HTTP 访问记录和重复的终端回显不进入这两个视图。各视图独立保留游标、未读数、滚动位置和草稿，**Clear** 只清空当前标签页选中的视图。多个仪表盘可以和 TUI 同时打开。
 
-Web 与 TUI 各自独立展示模型消息，打开或关闭 TUI 不会导致 Web 丢失输出。向上滚动时界面会暂停自动跟随，点击新内容提示可回到底部；Clear 只清空当前浏览器视图，不会删除公共日志或其他终端中的内容。各视图都有独立的条数与文本大小上限，发生旧记录清理、超长截断或服务重启时页面会给出明确提示。
+需要人工介入时，两个切换按钮上方显示 **Details** 和当前问题允许的操作。查看详情不会修改任务。回复、追加额度、审核和恢复需要在弹窗中确认。问题或阶段版本已变化时，刷新后再操作。Sub 的补充指令交给父 Super。共享目录的 Sub 直接修改 Super 工作区，独立目录的 Sub 使用本次尝试的专属目录。文件操作和 Xpra 都使用选中对象的工作区。
 
-这些视图展示的是框架捕获的交互与运行日志，并不包含外部命令行后端的完整私有上下文。Multi 模式下仅在启用日志参数时按 Agent 保存文本文件（实时事件不落盘，历史任务可回看已保存文本），目录与保留规则见 [Global Agent](13_global_agent.md#消息与日志的本地保存)；另外，Super/Sub 的 TUI Console 只显示系统输出，不包含 HTTP 访问记录。
-
-升级后需要重启对应 UCAgent 进程并刷新页面。仅刷新页面不会让运行中的旧进程具备分类接口。
+**History** 读取冻结的快照与保留的输出。缺失内容会显示不可用，变更文件名本身不代表已保存副本。查看已存产物的方法见 [Xpra](09_web_xpra.md)，保留范围见 [Global Agent](13_global_agent.md#消息与日志的本地保存)。
 
 ---
 

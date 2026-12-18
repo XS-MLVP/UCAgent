@@ -1,6 +1,7 @@
 # UCAgent development commands and verification workflow entry points.
 
 # Shared executables
+WORKSPACE ?= workspace
 PYTHON ?= python3
 NODE ?= node
 UCAGENT_PY := $(wildcard ucagent.py)
@@ -20,7 +21,7 @@ help: ## Show grouped targets, common variables, and examples
 		print "Replace % with the DUT name, e.g. test_Adder." } \
 		/^## / { printf "\n%s\n", substr($$0, 4) } \
 		/^[[:alnum:]_.%-]+:.*## / { printf "  %-24s %s\n", $$1, $$2 } \
-		END { print "\nCommon variables: MULTI_WORKSPACE, CWD, SRC, APPLICATION, PREPARE_OPTIONS, OUTPUT, CFG, BACKEND, ARGS, MAX_PARALLEL_SUBS, MASTER_IP, PATH_PERSISTENT"; \
+		END { print "\nCommon variables: WORKSPACE, CWD, SRC, APPLICATION, PREPARE_OPTIONS, OUTPUT, CFG, BACKEND, ARGS, MAX_PARALLEL_SUBS, MASTER_IP"; \
 		print "Default workspaces: multi -> workspace; DUT -> workspace/<DUT>; Formal -> workspace/formal_<DUT>."; \
 		print "Default workflow: toffee-ut:ut; preparation copies inputs, Picker builds with the selected simulator."; \
 		print "Use LOOP= to start a single-task workspace without an automatic loop."; \
@@ -29,7 +30,7 @@ help: ## Show grouped targets, common variables, and examples
 		print "  make test_Adder CFG=custom.yaml"; \
 		print "  make test_multi_Adder MAX_PARALLEL_SUBS=2"; \
 		print "  make test_Adder BACKEND=codex"; \
-		print "  make as_master_persist PATH_PERSISTENT=/tmp/ucagent_master" }' $(MAKEFILE_LIST)
+		print "  make as_master WORKSPACE=/tmp/ucagent_master" }' $(MAKEFILE_LIST)
 
 unittest: ## Run the Python and JavaScript test suites
 	$(PYTHON) -m pytest -q -ra tests
@@ -38,8 +39,8 @@ unittest: ## Run the Python and JavaScript test suites
 init: ## Install project dependencies
 	$(PYTHON) -m pip install -r requirements.txt
 
-clean: ## Delete the selected project (MULTI_WORKSPACE, default workspace) and development caches
-	$(PYTHON) -m ucagent.util.workspace_cleanup project --workspace '$(subst ','"'"',$(MULTI_WORKSPACE))'
+clean: ## Delete the selected project (WORKSPACE, default workspace) and development caches
+	$(PYTHON) -m ucagent.util.workspace_cleanup project --workspace '$(subst ','"'"',$(WORKSPACE))'
 	$(MAKE) clean_cache
 
 clean_cache: ## Remove development caches/build outputs, preserving projects and DUT sources

@@ -19,10 +19,10 @@ ucagent --agent-mode multi --backend opencode --max-subs 2 --tui \
 make multi MULTI_BACKEND=opencode
 
 # 第二套独立项目
-make multi MULTI_BACKEND=opencode MULTI_WORKSPACE=workspace_B
+make multi MULTI_BACKEND=opencode WORKSPACE=workspace_B
 ```
 
-CLI 和 Make 启动时会自动创建 `./workspace`。运行 `make multi MULTI_BACKEND=opencode` 后，直接输入“对 examples/Adder 进行 ToffeeUT 验证”即可：Global 会直接基于原始源码自动准备任务工作区，无需手动复制 DUT。项目内的 `output/default/` 保存 Global 会话，`output/task-000001/workspace/` 保存各任务工作区，无需额外覆盖输出根。如需开启第二个独立项目，换一个 workspace 即可（`--output` 指定的是工作流产物目录，而不是项目根目录），详见[项目工作区](15_workspaces.md)。
+CLI 和 Make 会自动创建 `./workspace`。执行 `make multi MULTI_BACKEND=opencode` 后，输入“对 examples/Adder 进行 ToffeeUT 验证”即可；Global 使用原始源码并自动准备任务工作区，无需手动复制 DUT。项目内 `global/.ucagent/` 保存 Global 会话，`task-000001/` 保存任务，无需覆盖输出根。换 workspace 即可另起独立项目；`--output` 选择工作流产物目录，不是项目根。详见[项目工作区](15_workspaces.md)。
 
 启动行为按是否指定初始任务区分：
 

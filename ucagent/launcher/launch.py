@@ -4,6 +4,7 @@ from dataclasses import replace
 from contextlib import ExitStack
 import os
 import sys
+import secrets
 import shlex
 from pathlib import Path
 
@@ -16,6 +17,13 @@ from ucagent.interfaces.server.api_master.server import MasterApiServer
 
 def run_application(request: LaunchRequest):
     """Prepare one task and retain startup cleanup until its host accepts ownership."""
+    if request.master:
+        from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
+        existing = MasterTaskClient.discover(request.task_options["workspace"])
+        if existing:
+            print(f"Master already serves this workspace at {existing.url}/projects/. "
+                  "Use the existing Master credentials from .ucagent/master_db/connection.json.")
+            return 0
     with ExitStack() as workspace_cleanup:
         prepared, plan, agent_options = prepare_launch(request, cleanup=workspace_cleanup)
         request = replace(request, interface=plan.interface)
@@ -47,6 +55,7 @@ def run_application(request: LaunchRequest):
 
         from ucagent.core.agent.execution import VerifyAgent
         from ucagent.runtime.host import RuntimeHost
+        from ucagent.runtime.project_runs import prepare_run, publish_owner
         from ucagent.interfaces.terminal.console import Console
         from ucagent.runtime.session import RuntimeSession
         from ucagent.interfaces.terminal.presentation import format_result, format_operation
@@ -70,6 +79,9 @@ def run_application(request: LaunchRequest):
                     host.services.master_factory = lambda **kwargs: MasterApiServer(
                         **{**kwargs, "workspace": prepared.project_root})
                 configure_agent_sessions(agent, prepared)
+                project_owner = False
+                if not request.master and not request.emulate_config:
+                    project_owner = prepare_run(host, prepared.project_root or agent.workspace)
                 session = RuntimeSession(host, result_formatter=format_result, operation_formatter=format_operation)
                 console = (Console(host, session=session, tui_factory=enter_tui)
                            if mode == "console" or (request.interface == "tui") or (mode == "master" and sys.stdin.isatty()) else None)
@@ -81,6 +93,12 @@ def run_application(request: LaunchRequest):
                 host.services.terminal_prepare = lambda server: server.enter_pty_mode()
                 host.start()
                 with host.signals():
+                    if project_owner:
+                        owner = host.services.start("attachment", lambda: host.services.command_factory(
+                            host="127.0.0.1", port=0, sock="", password=secrets.token_urlsafe(32)))
+                        if not owner["ok"]:
+                            raise RuntimeError(owner["message"])
+                        publish_owner(host, host.services.get("attachment"))
                     if "mcp" in plan.services:
                         result = host.services.start_mcp(
                             host=request.mcp_host, port=request.mcp_port,
@@ -107,7 +125,8 @@ def run_application(request: LaunchRequest):
                         commands = remaining
                     if prepared.initial_workflow and not request.emulate_config:
                         host.agent_sessions.start_initial_task(
-                            workflow=prepared.initial_workflow,
+                            workflow=prepared.initial_workflow, task_name=request.task_name,
+                            preparation=request.preparation,
                             applications=prepared.initial_applications, plugins=prepared.initial_plugins,
                             dut_name=prepared.dut_name,
                             instruction=request.initial_instruction or prepared.cfg.get_value("multi.global.launch.loop_msg"),

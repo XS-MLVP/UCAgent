@@ -104,7 +104,7 @@ def test_startup_mcp_examples_select_toffeeut_with_file_tools(page, backends, lo
 @pytest.mark.skipif(shutil.which("make") is None, reason="GNU Make is required for dry runs")
 @pytest.mark.parametrize(("target", "variables", "loop", "backend"), (
     ("test_Adder", ("BACKEND=",), True, None),
-    ("test_multi_Adder", ("BACKEND=",), True, None),
+    ("test_multi_Adder", ("BACKEND=", 'PREPARE_OPTIONS={"fixture":"abc"}'), True, None),
     ("test_with_master_Adder", ("BACKEND=",), True, None),
     ("test_Adder", ("BACKEND=codex", "LOOP=", "ARGS=--mcp-server-port -1"), False, "codex"),
 ))
@@ -114,7 +114,7 @@ def test_documented_make_targets_keep_mcp_and_startup_options(target, variables,
         ["make", "--no-print-directory", "-n", target, "CMD=ucagent", "MASTER_IP=127.0.0.1", *variables],
         cwd=ROOT, capture_output=True, text=True, check=True, timeout=20,
     )
-    assert "-m ucagent prepare-workspace" in result.stdout
+    assert ("-m ucagent prepare-workspace" in result.stdout) == (target != "test_multi_Adder")
     commands = [shlex.split(line) for line in result.stdout.splitlines() if line.startswith("ucagent ")]
     assert len(commands) == 1, result.stdout
     args = get_args(commands[0][1:])
@@ -129,6 +129,9 @@ def test_documented_make_targets_keep_mcp_and_startup_options(target, variables,
         assert args.mcp_server_port == -1
     if target == "test_multi_Adder":
         assert args.agent_mode == "multi"
+        assert args.prepare_options == {"fixture": "abc"}
+        assert (ROOT / args.workspace).resolve() == ROOT / "workspace"
+        assert str(ROOT / "examples/Adder") in result.stdout
     if target == "test_with_master_Adder":
         assert args.master == [["127.0.0.1"]] and args.export_cmd_api == ""
 

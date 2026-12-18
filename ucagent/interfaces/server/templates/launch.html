@@ -3273,7 +3273,7 @@ function collectLaunchPayload() {
   if (state.relaunch) {
     const relaunchTaskId = getRelaunchTaskId();
     payload.task_id = relaunchTaskId;
-    payload.task_name = relaunchTaskId;
+    delete payload.task_name;
     payload.dut_name = compile.dut_name || getRelaunchDutName() || payload.dut_name;
     payload.selected_module = compile.selected_module || getRelaunchSelectedModule() || payload.selected_module || payload.dut_name;
     payload.sub_workspace = state.relaunchSubWorkspace;

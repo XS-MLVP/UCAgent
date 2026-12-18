@@ -8,27 +8,9 @@
 <link rel="stylesheet" href="/static/share/ucagent-shell.css">
 <script src="/static/share/stage-view.js"></script>
 <script src="/static/share/console-view.js"></script>
-<script>
-(function(){
-  var CH='ucagent-dashboard';
-  var bc=typeof BroadcastChannel!=='undefined'?new BroadcastChannel(CH):null;
-  var _overlay=null;
-  function showSuperseded(){
-    if(_overlay)return;
-    _overlay=document.createElement('div');
-    _overlay.style.cssText='position:fixed;inset:0;z-index:99999;background:rgba(15,17,23,.96);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;font-family:monospace;';
-    _overlay.innerHTML='<div style="font-size:22px;color:#f87272;">&#9888; Dashboard opened in another tab</div>'
-      +'<div style="color:#6b7280;font-size:13px;">This tab has been superseded. Close it or</div>'
-      +'<button onclick="location.reload()" style="padding:8px 22px;background:#4f8ef7;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:14px;">Reactivate this tab</button>';
-    document.body?document.body.appendChild(_overlay):document.addEventListener('DOMContentLoaded',function(){document.body.appendChild(_overlay)});
-  }
-  if(bc){
-    bc.onmessage=function(e){if(e.data==='opened')showSuperseded();};
-    bc.postMessage('opened');
-    window.addEventListener('beforeunload',function(){bc.close();});
-  }
-})();
-</script>
+<link rel="stylesheet" href="/static/share/agents.css">
+<script src="/static/share/agents.js" defer></script>
+<script src="/static/share/attention.js" defer></script>
 <style>
 :root{--bg:#0f1117;--bg2:#1a1d25;--bg3:#22262f;--bg4:#2a2e3a;
       --border:#2e3340;--text:#c8cdd6;--text-dim:#6b7280;--text-bright:#e8ecf2;
@@ -261,7 +243,6 @@ html[data-theme="light"] #console-output-wrap.sub-workspace-mode{background:line
 #runtime-status-badge{font-size:10px;white-space:nowrap;padding:2px 7px;border-radius:10px;border:1px solid var(--border);color:var(--text-dim)}
 #runtime-status-badge.busy{border-color:var(--red);color:var(--red)}
 #runtime-status-badge.idle{border-color:var(--green);color:var(--green)}
-#runtime-status-badge.tui{border-color:var(--accent);color:var(--accent)}
 #runtime-running{display:none;align-items:center;gap:6px;padding:2px 8px;font-size:11px;color:var(--text-dim);border-bottom:1px solid var(--border);background:var(--bg2);min-height:22px}
 #runtime-running.visible{display:flex}
 #runtime-running-label{white-space:nowrap;opacity:.7}
@@ -396,11 +377,9 @@ pre code.hljs,code.hljs{background:transparent!important;padding:0!important}
 #console-output{white-space:normal;scrollbar-color:var(--text-dim) var(--bg);scrollbar-width:thin}
 .console-event{margin-bottom:5px}
 .console-event-label{font-size:10px;opacity:.65;white-space:normal}
-.console-event pre,#runtime-results pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+.console-event pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
 .console-event-alert .console-event-label,.console-tabs .has-notice{color:#fbbd23;opacity:1}
-.console-event details summary,#runtime-results summary{cursor:pointer}
-#runtime-results{max-height:72px;overflow:auto;font-size:11px;padding:0 8px}
-#runtime-results details{margin:2px 0}
+.console-event details summary{cursor:pointer}
 </style>
 <link rel="stylesheet" href="/static/highlight-atom-one-dark.min.css">
 <script src="/static/highlight.min.js"></script>
@@ -530,12 +509,12 @@ pre code.hljs,code.hljs{background:transparent!important;padding:0!important}
 
     <!-- console output panel -->
     <div id="console-panel">
+      <div id="attention" hidden></div>
       <div id="console-bar">
         <span class="label">Output</span>
         <div class="console-tabs" role="tablist" aria-label="Output source">
-          <button class="con-btn active" role="tab" id="console-tab-activity">Activity</button>
-          <button class="con-btn" role="tab" id="console-tab-system">System logs</button>
-          <button class="con-btn" role="tab" id="console-tab-raw">Raw output</button>
+          <button class="con-btn active" role="tab" id="console-tab-message">Message</button>
+          <button class="con-btn" role="tab" id="console-tab-console">Console</button>
         </div>
         <span class="csep"></span>
         <button class="con-btn active" id="console-autoscroll-btn" onclick="toggleAutoScroll()">Auto-scroll</button>
@@ -546,7 +525,6 @@ pre code.hljs,code.hljs{background:transparent!important;padding:0!important}
         <span id="runtime-running-label">running:</span>
         <span id="runtime-running-cmds"></span>
       </div>
-      <div id="runtime-results"></div>
       <div id="console-notice" role="status"></div>
       <button class="con-btn" id="console-new-output" hidden>New output · scroll to latest</button>
       <div id="console-output-wrap">
@@ -848,6 +826,9 @@ function _withSubWorkspaceParam(path){
 }
 
 function _cmdApiPathPrefix(){
+  if(window.location.pathname.includes("/project/")||window.location.pathname.includes("/"+"api/session/actors/")){
+    return window.location.pathname.replace(/\/$/,"");
+  }
   const match=window.location.pathname.match(/^\/(?:task|agent)\/[^/]+\/cmd(?:\/.*)?$/);
   return match?match[0].replace(/\/cmd(?:\/.*)?$/,"/cmd"):"";
 }
@@ -1512,7 +1493,7 @@ async function fetchMission(){
     let html=`<div class="mission-name">${esc(missionName)}</div>`;
     for(const stage of stages){
       const canEditFlags=!!stage.can_edit_flags;
-      const canQuickEditFlags=!_subWorkspace&&(canEditFlags||!!stage.is_current);
+      const canQuickEditFlags=!data.readonly&&!_subWorkspace&&(canEditFlags||!!stage.is_current);
       const outcome=stage.outcome;
       const outputFiles=outcome?.output_files||{};
       const outputSet=new Set(Object.values(outputFiles).flat().filter(Boolean));
@@ -1538,7 +1519,8 @@ async function fetchMission(){
       }
       html+=`<div style="flex:1;min-width:0">`;
       html+=`<div class="stage-row">`;
-      html+=`<button type="button" class="stage-text stage-title-btn" onclick="openStageTask(${stage.index})" title="View stage task detail">${UCAgentStageView.renderStage(stage,data.current_index)}</button>`;
+      if(data.readonly)html+=UCAgentStageView.renderStage(stage,data.current_index);
+      else html+=`<button type="button" class="stage-text stage-title-btn" onclick="openStageTask(${stage.index})" title="View stage task detail">${UCAgentStageView.renderStage(stage,data.current_index)}</button>`;
       if(canQuickEditFlags){
         html+=`<div class="stage-actions">`;
         html+=`<button class="stage-quick-btn${stage.needs_human_check?" active-hm":""}" onclick="toggleStageQuickAction(${stage.index},'hmcheck_needed',${stage.needs_human_check?'true':'false'})" title="Toggle human check">HM</button>`;
@@ -2611,14 +2593,12 @@ function _ansiToHtml(s){
 
 /* ── runtime command bar ── */
 let _runtimeBusy = false;
-const _submittedOperations = new Set();
 // Session identity must also work when randomUUID is unavailable (for example over HTTP).
 const _commandSession = typeof globalThis.crypto?.randomUUID === "function"
   ? globalThis.crypto.randomUUID()
   : typeof globalThis.crypto?.getRandomValues === "function"
     ? Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,"0")).join("")
     : "page-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);
-let _runtimeInTui = false;
 let _consoleChatMode = false;
 let _cmdHistory = [];
 let _cmdHistoryIdx = -1;
@@ -2628,7 +2608,7 @@ let _acIdx = -1;
 let _runtimeFocusAfterBusy = false;
 
 function _consoleChatToggleAvailable() {
-  return !_runtimeBusy && !_runtimeInTui;
+  return document.documentElement.dataset.role !== "sub" && !_runtimeBusy;
 }
 
 function _updateConsoleChatControl() {
@@ -2750,7 +2730,7 @@ async function _acComplete() {
 function handleCmdKeydown(event) {
   const ac = qs("#runtime-autocomplete");
   const visible = ac.style.display !== "none" && _acItems.length > 0;
-  if (event.key === "Tab") {
+  if (event.key === "Tab" && document.documentElement.dataset.role !== "sub") {
     event.preventDefault();
     if (visible && _acIdx >= 0) { _acPick(_acIdx); }
     else { _acComplete(); }
@@ -2793,30 +2773,13 @@ function handleCmdKeydown(event) {
   setTimeout(() => _acHide(), 0);
 }
 
-function _setRuntimeBusy(busy, inTui) {
+function _setRuntimeBusy(busy) {
   _runtimeBusy = busy;
-  _runtimeInTui = !!inTui;
-  const input = qs("#runtime-cmd-input");
-  const sendBtn = qs("#runtime-cmd-send");
   const badge = qs("#runtime-status-badge");
-  if (inTui) {
-    input.disabled = false;
-    sendBtn.disabled = false;
-    badge.className = "tui";
-    badge.textContent = "\u25cf TUI";
-  } else if (busy) {
-    input.disabled = false;
-    sendBtn.disabled = false;
-    badge.className = "busy";
-    badge.textContent = "\u25cf busy";
-  } else {
-    input.disabled = false;
-    sendBtn.disabled = false;
-    badge.className = "idle";
-    badge.textContent = "\u25cf idle";
-  }
+  badge.className = busy ? "busy" : "idle";
+  badge.textContent = busy ? "● busy" : "● idle";
   _updateConsoleChatControl();
-  if (_runtimeFocusAfterBusy && input && !input.disabled && (!busy || inTui)) {
+  if (_runtimeFocusAfterBusy && !busy) {
     _runtimeFocusAfterBusy = false;
     _focusRuntimeCmdInputSoon();
   }
@@ -2828,18 +2791,16 @@ async function fetchRuntimeStatus() {
     const j = await apiFetch("/api/runtime/status?details=false");
     if(workspace!==_subWorkspace)return;
     const d = j.data || {};
-    const inTui = false;
+    window.renderAttention?.(d);
+    if(document.documentElement.dataset.role==="sub"){
+      qs("#runtime-status-badge").textContent=d.status+" · "+d.workspace_mode+" workspace";
+      return;
+    }
     const operations = d.operations || [];
     const busy = operations.some(op => !["succeeded", "failed", "cancelled"].includes(op.state));
-    _setRuntimeBusy(busy, inTui);
+    _setRuntimeBusy(busy);
     // running commands
     const running = operations.filter(op => !["succeeded", "failed", "cancelled"].includes(op.state));
-    for (const op of operations) {
-      if (_submittedOperations.has(op.id) && ["succeeded", "failed", "cancelled"].includes(op.state)) {
-        _submittedOperations.delete(op.id);
-        if (op.state !== "succeeded") showErr(op.error?.message || op.command + ": " + op.state);
-      }
-    }
     const runEl = qs("#runtime-running");
     const runCmds = qs("#runtime-running-cmds");
     if (running.length) {
@@ -2860,19 +2821,7 @@ async function fetchRuntimeStatus() {
     } else {
       runEl.classList.remove("visible");
     }
-    const completed = operations.filter(op => ["succeeded", "failed", "cancelled"].includes(op.state)).slice(-3);
-    const resultBox=qs("#runtime-results");
-    const signature=JSON.stringify(completed.map(op=>[op.id,op.state]));
-    if(resultBox.dataset.signature!==signature){
-      resultBox.dataset.signature=signature;
-      resultBox.replaceChildren(...completed.map(op=>{
-        const details=document.createElement("details"),summary=document.createElement("summary"),body=document.createElement("pre");
-        summary.textContent=op.command+" · "+op.state;
-        body.textContent=JSON.stringify(op.error||op.result,null,2);
-        details.append(summary,body);return details;
-      }));
-    }
-  } catch(e) {}
+  } catch(e) {qs("#runtime-status-badge").textContent=e.message;}
 }
 
 async function sendRuntimeCmd() {
@@ -2880,22 +2829,25 @@ async function sendRuntimeCmd() {
   const rawCmd = input.value.trim();
   if (!rawCmd) return;
   try {
+    if(document.documentElement.dataset.role==="sub"){
+      await window.agentNavigation.guide(rawCmd);
+      input.value="";
+      return;
+    }
     const cmd = _commandForConsoleMode(rawCmd);
     if (!cmd) return;
     input.value = "";
     _runtimeFocusAfterBusy = true;
     _focusRuntimeCmdInputSoon(true);
-    let accepted;
     const submit = confirmed => apiFetch("/api/cmd", {
       method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({cmd, session_id: _commandSession, confirmed})
     });
-    try { accepted = await submit(false); }
+    try { await submit(false); }
     catch (error) {
       if (error.code !== "confirmation_required" || !window.confirm("Run this command?\n" + cmd)) throw error;
-      accepted = await submit(true);
+      await submit(true);
     }
-    _submittedOperations.add(accepted.operation_id);
     // Record in local history (dedup consecutive)
     if (!_cmdHistory.length || _cmdHistory[_cmdHistory.length - 1] !== rawCmd) _cmdHistory.push(rawCmd);
     _cmdHistoryIdx = -1;
@@ -2919,10 +2871,10 @@ async function sendRuntimeInterrupt() {
 let _consoleAutoScroll=true;
 const _consoleView=new UCAgentConsoleView({
   output:qs("#console-output"),notice:qs("#console-notice"),newButton:qs("#console-new-output"),
-  tabs:{activity:qs("#console-tab-activity"),system:qs("#console-tab-system"),raw:qs("#console-tab-raw")},
-  request:apiFetch,scope:()=>_subWorkspace,renderAnsi:_ansiToHtml
+  tabs:{message:qs("#console-tab-message"),console:qs("#console-tab-console")},
+  request:apiFetch,scope:()=>_subWorkspace,input:qs("#runtime-cmd-input")
 });
-async function fetchConsole(){await _consoleView.poll();}
+async function fetchConsole(){await _consoleView.refresh();}
 function toggleAutoScroll(){
   _consoleAutoScroll=!_consoleAutoScroll;
   _consoleView.autoScroll=_consoleAutoScroll;

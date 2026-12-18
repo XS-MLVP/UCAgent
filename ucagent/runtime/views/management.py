@@ -112,7 +112,7 @@ class ManagementViews:
                 return
             count = 0
             for task in self.store.tasks.select(after=after, before=before, **filters):
-                if q and q.lower() not in " ".join(str(task.get(key, "")) for key in ("task_id", "dut_name", "workspace_dir")).lower():
+                if q and q.lower() not in " ".join(str(task.get(key, "")) for key in ("task_id", "task_name", "dut_name", "workspace_dir")).lower():
                     continue
                 yield task
                 count += 1
@@ -202,15 +202,23 @@ class ManagementViews:
         freeze_display(row)
         return {**row, "historical": True, "readonly": True, "connected": False}
 
-    @staticmethod
-    def historical_events(task_id, client_id, view, after):
-        """Describe live-only transcripts without inventing a generation for saved logs."""
+    def historical_events(self, task_id, client_id, view, after, **selection):
+        """Resolve an exact registered execution before reading either channel."""
+        from ucagent.runtime.transcript import saved_events
         if not re.fullmatch(ID_PATTERN, task_id) or not re.fullmatch(ID_PATTERN, client_id) or after < 0:
             raise ValueError("Invalid task/client/cursor")
-        if view not in {"combined", "activity", "system", "raw"}:
-            raise ValueError("Invalid event view")
-        return {"available": False, "data": [], "cursor": after, "has_more": False,
-                "message": "Execution events are live-only. Open the task text logs if logging was enabled."}
+        task = self.store.resolve_execution(task_id, client_id)
+        if task.get("agent_role") == "single":
+            from ucagent.runtime.project_runs import run_directory
+            root = run_directory(task["workspace_dir"], client_id)
+        else:
+            root = self.store.root / "task_history" / task_id / client_id
+        page = saved_events(root, view, after=None if selection.pop("recent", False) else after, **selection)
+        if not page["available"] and view == "console" and not selection.get("sub_id"):
+            preparation = self.log(task, "preparation", sub_id="", sub_attempt=1, backup=0, download=False)
+            if preparation["available"]:
+                page["message"] = "Workspace preparation\n" + preparation["text"]
+        return page
 
     @staticmethod
     def log(task, channel, *, sub_id, sub_attempt, backup, download):
@@ -229,7 +237,7 @@ class ManagementViews:
             files = {"preparation": task["preparation_log_path"]}
         if not files:
             return {"available": False, "reason": "disabled",
-                    "message": "Logging was not enabled for this execution; no Agent system/message history is saved."}
+                    "message": "Logging was not enabled for this execution. No optional text logs are available."}
         path = Path(files[channel])
         if sub_id:
             path = sub_log_path(path, sub_id, sub_attempt)

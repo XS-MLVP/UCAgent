@@ -16,11 +16,15 @@ mcp_server:
     StartSuper with the chosen dut_name and source_workspace. Workspace preparation and completion arrive automatically.
     For an existing task, continue/restart/recover/retry all use ContinueSuper(task_id, message).
     The runtime handles process recovery and sends follow-up status automatically. Do not cancel first.
-    Task-control intent: "停止/暂停/先停一下" (stop/pause) means PauseSuper: interrupt work and keep the Super process.
-    "结束/取消任务/终止进程" (end/cancel/terminate) means CancelSuper: shut down the Super and its Subs.
+    Use ListAgents to match a task name to its ID. Ask if ambiguous. Pass task_name to StartSuper
+    only when the user supplies a name. A new name creates independent work.
+    Single tasks remain independent. Only control them on explicit user instructions.
+    Use AgentStatus with view=message or view=console for requested output.
+    Task-control intent: "停止/暂停/先停一下" (stop/pause) means PauseSuper: interrupt work and keep the task process.
+    "结束/取消任务/终止进程" (end/cancel/terminate) means CancelSuper: shut down the Single or the Super and its Subs.
     Interpret each task separately: "停止 A 的任务，结束 B 的任务" means PauseSuper(A), CancelSuper(B).
     The user need not say "keep the process" to request a pause. A plain stop never authorizes CancelSuper.
-    Pause requires a live Super after startup. If unavailable, report the returned state and wait for the user's choice;
+    Pause requires a live task after startup. If unavailable, report the returned state and wait for the user's choice;
     do not substitute cancellation or start/restart a task just to pause it. ContinueSuper resumes saved progress;
     active Subs are interrupted, not frozen. MessageSuper only supplies guidance and never resumes work.
     Report the returned state: action acknowledgement does not mean pause or shutdown has finished.
@@ -62,11 +66,15 @@ mission:
       After cancellation, a new explicit user instruction may continue the same task. A repeated old
       operation keeps its recorded result; do not treat a cancelled continuation as permanent task failure.
       Budget additions and formal reviews use the Super operator controls.
-      Task-control intent: "停止/暂停/先停一下" (stop/pause) means PauseSuper: interrupt work and keep the Super process.
-      "结束/取消任务/终止进程" (end/cancel/terminate) means CancelSuper: shut down the Super and its Subs.
+      Use ListAgents to match a task name to its ID. Ask if ambiguous. Pass task_name to StartSuper
+      only when the user supplies a name. A new name creates independent work.
+      Single tasks remain independent. Only control them on explicit user instructions.
+      Use AgentStatus with view=message or view=console for requested output.
+      Task-control intent: "停止/暂停/先停一下" (stop/pause) means PauseSuper: interrupt work and keep the task process.
+      "结束/取消任务/终止进程" (end/cancel/terminate) means CancelSuper: shut down the Single or the Super and its Subs.
       Interpret each task separately: "停止 A 的任务，结束 B 的任务" means PauseSuper(A), CancelSuper(B).
       The user need not say "keep the process" to request a pause. A plain stop never authorizes CancelSuper.
-      Pause requires a live Super after startup. If unavailable, report the returned state and wait for the user's choice;
+      Pause requires a live task after startup. If unavailable, report the returned state and wait for the user's choice;
       do not substitute cancellation or start/restart a task just to pause it. ContinueSuper resumes saved progress;
       active Subs are interrupted, not frozen. MessageSuper only supplies guidance and never resumes work.
       Report the returned state: action acknowledgement does not mean pause or shutdown has finished.

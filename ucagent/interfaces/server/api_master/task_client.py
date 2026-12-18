@@ -3,27 +3,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import requests
 import shlex
+from ucagent.interfaces.server.api_client import ApiClient, RequestError
 from ucagent.runtime.task_contracts import TaskNotFound, TaskUnavailable
 from ucagent.runtime.agent_view import project_task_status
 
 
-class MasterRequestError(ValueError):
-    """Retain HTTP status so callers distinguish temporary unavailability from rejected actions."""
-
-    def __init__(self, status_code, message):
-        """Carry the bounded public response without exposing connection credentials."""
-        super().__init__(message)
-        self.status_code = status_code
-
-
-class MasterTaskClient:
+class MasterTaskClient(ApiClient):
     """Use one public transport for Global tools, TUI pages and operator clients."""
-
-    def __init__(self, url, password="", *, timeout=15):
-        """Retain management credentials privately; never include them in task projections."""
-        self.url, self.password, self.timeout = url.rstrip("/"), password, timeout
 
     @classmethod
     def discover(cls, workspace):
@@ -43,20 +30,8 @@ class MasterTaskClient:
             return None
         if identity.get("workspace") != str(root):
             raise ValueError("Master endpoint identity does not match its management root")
+        client.source_roots = tuple(Path(path) for path in identity["source_roots"])
         return client
-
-    def request(self, method, path, *, body=None, params=None):
-        """Return decoded API data, preserving transport and business failures."""
-        try:
-            response = requests.request(method, self.url + path, json=body, params=params,
-                                        auth=("", self.password), timeout=self.timeout)
-        except (requests.ConnectionError, requests.Timeout) as error:
-            raise TaskUnavailable(f"Master {method} {path} is unavailable: {error}") from error
-        if response.status_code in {502, 503, 504}:
-            raise TaskUnavailable(f"Master {method} {path}: HTTP {response.status_code}")
-        if not response.ok:
-            raise MasterRequestError(response.status_code, f"Master {method} {path}: HTTP {response.status_code}: {response.text[:2000]}")
-        return response.json()
 
     def task_page(self, *, after="", limit=50, **filters):
         """Read one bounded summary page; cursor and watermark remain explicit."""
@@ -88,17 +63,11 @@ class MasterTaskClient:
             params["recent"] = True
         if sub_attempt is not None:
             params["sub_attempt"] = sub_attempt
+        if generation is not None:
+            params["generation"] = generation
         if live:
-            if generation is not None:
-                params["generation"] = generation
             return self.cmd(task_id, "events", params=params)
         return self.request("GET", f"/api/task/{task_id}/events", params={**params, "client_id": client_id})
-
-    def log_tail(self, task_id, *, client_id, channel, sub_id, sub_attempt):
-        """Read one bounded registered actor log without a download."""
-        return self.request("GET", f"/api/task/{task_id}/logs",
-                            params={"client_id": client_id, "channel": channel,
-                                    "sub_id": sub_id, "sub_attempt": sub_attempt})
 
     def review(self, task_id, *, index, expected_revision, message):
         """Approve only the stage revision seen by the operator."""
@@ -113,7 +82,7 @@ class MasterTaskClient:
         """Read authoritative task state by stable business identity."""
         try:
             return self.request("GET", f"/api/task/{task_id}", params={"include_logs": "false"})["task"]
-        except MasterRequestError as error:
+        except RequestError as error:
             if error.status_code == 404:
                 raise TaskNotFound(f"Task {task_id} was removed") from error
             raise
@@ -145,7 +114,7 @@ class MasterTaskClient:
                 child = self.cmd(task_id, f"runtime/sub/{sub_id}")["data"]
                 if child.get("client_id") == client_id:
                     return {**project_task_status(task), "children": [child]}
-            except MasterRequestError as error:
+            except RequestError as error:
                 if error.status_code != 404:
                     raise
         child = self.history(task_id, kind="subs", client_id=client_id, sub_id=sub_id)["sub"]
@@ -196,6 +165,14 @@ class MasterTaskClient:
     def stop_task(self, task_id, *, expected_client_id=None):
         """Request drained shutdown without claiming the process has exited."""
         return self.request("POST", f"/api/task/{task_id}/stop", body={"expected_client_id": expected_client_id})["task"]
+
+    def single_command(self, task_id, client_id, command, message):
+        """Deliver guidance or resume only the selected live Single."""
+        response = self.cmd(task_id, "cmd", params={"expected_client_id": client_id},
+                            body={"cmd": command + " " + shlex.quote(message)}, method="POST")
+        if response["data"]["state"] in {"failed", "cancelled"}:
+            raise ValueError(response["data"].get("error") or "Single rejected the command")
+        return response
 
     def guide(self, task_id, message):
         """Preserve guidance as one command argument at the planning boundary."""

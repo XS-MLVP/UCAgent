@@ -3208,6 +3208,14 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
+      "path": "tests/test_project_attachment.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage"
+    },
+    {
       "path": "tests/test_api_master_compilation.py",
       "markers": [
         "pdb_service"
@@ -3509,6 +3517,30 @@
     },
     {
       "path": "ucagent/runtime/operations.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "production",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/interfaces/server/static/share/agents.js",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "production",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/runtime/transcript.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "production",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/runtime/project_runs.py",
       "markers": [
         "business_command"
       ],

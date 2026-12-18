@@ -9,7 +9,7 @@
 ucagent [application] <workspace> <dut> [options]
 ucagent [workspace] --agent-mode multi [options]
 ucagent [workspace] --as-master [options]
-ucagent attach <session_dir> --agent <agent_id>
+ucagent attach <workspace> [--agent <task_id> [--sub <sub_id>]] [--execution <execution_id>]
 ucagent clean-project [--workspace <project-dir>]
 ucagent prepare-workspace --application <app[:workflow]> --source <dir> --workspace <dir> --dut <name>
 ```
@@ -58,6 +58,8 @@ ucagent prepare-workspace --application <app[:workflow]> --source <dir> --worksp
 | --loop / --no-loop   | -l   | flag                       | 关闭     | 初始化时提交自动执行循环（可配合 --loop-msg） |
 | --loop-msg           |      | str                        | 空       | 进入循环时注入的首条消息                                      |
 | --agent-mode | | single / multi | 未指定 | 选择单 Agent 或 Global→Super→Sub 三层模式；覆盖配置。详见[多 Agent](11_multi_agent.md)与 [Global Agent](13_global_agent.md) |
+| --prepare-options | | JSON 对象 | 未指定 | 传给 Multi 首个 Super 的工作区准备参数 |
+| --task-name | | str | 未指定 | 指定 Multi 首个 Super 的任务名，目录为 `task-<name>` |
 | --max-subs | | int | 未指定 | 每个 Super 的 Sub 并发上限，范围 1—128 |
 | --backend               |      | str                        | 无         | 指定后端（覆盖配置文件设置）                                    |
 | --icmd               |      | str（可多次）              | []       | 启动时执行的初始命令，可多次使用                              |

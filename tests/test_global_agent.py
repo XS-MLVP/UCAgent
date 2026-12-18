@@ -192,7 +192,7 @@ def test_default_reopens_references_and_does_not_duplicate_running_task(runtime)
     runtime.client.rows[first["task_id"]]["process_status"] = "running"
     restored = AgentSessions(runtime.service, runtime.workspace, client=runtime.client)
     second = start(restored, request_id="next-request")
-    assert restored.session_id == "default"
+    assert restored.session_id == "global"
     assert first["task_id"] == second["task_id"]
     assert len([call for call in runtime.client.calls if call[0] == "POST"]) == 1
     assert restored.references.keys() == runtime.references.keys()
@@ -360,13 +360,15 @@ def test_owned_master_close_preserves_tasks_owned_by_other_sessions(runtime):
 
 def test_global_output_does_not_change_source_identity(runtime):
     """Controller and task output changes cannot make identical source work appear new."""
-    root = runtime.workspace / "output/default"
-    engine = AgentSessions(runtime.service, runtime.workspace, client=runtime.client, session_dir=root)
+    root = runtime.workspace / "global/.ucagent"
+    engine = runtime
+    assert engine.root == root
     first = start(engine)
-    assert runtime.client.calls[-1][2]["base_root"] == str(root.parent)
+    assert "base_root" not in runtime.client.calls[-1][2]
     engine.client.rows[first["task_id"]]["process_status"] = "running"
     (root / "runtime-state.txt").write_text("controller changed")
-    output = root.parent / "task-000001/workspace"
+    output = runtime.workspace / "task-000001"
+    engine.client.rows[first["task_id"]]["workspace_dir"] = str(output)
     output.mkdir(parents=True)
     (output / "not-source.v").write_text("module not_source; endmodule")
     second = start(engine, request_id="next")
@@ -638,3 +640,44 @@ def test_followup_inputs_and_task_identity_survive_global_reopen(runtime):
         assert len([call for call in runtime.client.calls if call[1] == "/api/tasks"]) == 2
     finally:
         restored.close()
+
+
+def test_named_super_business_reuse_is_scoped_to_the_requested_name(runtime):
+    """A name selects a compatible task without changing its business fingerprint."""
+    def named(name):
+        return runtime.start_super(dict(workflow="p:produce", dut_name="dut",
+            source_workspace=str(runtime.workspace), instruction="Verify", task_name=name))
+    first = named("Adder")
+    second = named("Adder-2")
+    assert first["task_id"] != second["task_id"]
+    assert first["business_key"] == second["business_key"]
+    runtime.client.rows[first["task_id"]]["process_status"] = "running"
+    assert named("Adder")["task_id"] == first["task_id"]
+    assert len(runtime.client.rows) == 2
+
+
+def test_explicit_single_controls_do_not_create_super_ownership(runtime, monkeypatch):
+    """Single control stays outside scheduling, notifications, evidence and shutdown."""
+    key = "project-local"
+    runtime.client.rows[key] = dict(task_id=key, workspace_id=key, client_id="client-1",
+        workspace_dir=str(runtime.workspace / "Adder"), agent_role="single", workflow="other:ut",
+        process_status="running", execution="running", cmd_api={"status": "running"})
+    commands = []
+    monkeypatch.setattr(runtime.client, "single_command", lambda *args: commands.append(args))
+    assert [row["task_id"] for row in runtime.list_agents()["agents"]] == [key]
+    def events(task_id, *, view, client_id, **selection):
+        assert task_id == key and client_id == "client-1" and view == "message"
+        return {"client_id": client_id, "data": [{"text": "x" * 9000}, {"text": "latest"}]}
+    monkeypatch.setattr(runtime.client, "events_page", events)
+    output = runtime.agent_status(key, view="message")["recent_output"]
+    assert len(output["text"]) == 8192 and output["text"].endswith("latest")
+    assert runtime.pause_super(key, control_id="pause")["execution"] == "paused"
+    assert runtime.continue_super(key, "resume", control_id="continue")["accepted"]
+    assert runtime.message_super(key, "check", control_id="message")["accepted"]
+    assert commands == [(key, "client-1", "loop", "resume"), (key, "client-1", "workflow_message", "check")]
+    runtime.cancel_super(key, control_id="stop")
+    runtime.client.rows[key]["process_status"] = "stopped"
+    assert runtime.continue_super(key, control_id="restart")["agent_role"] == "single"
+    assert not runtime.current_tasks and not runtime.references and not runtime.has_active()
+    runtime.client.rows[key]["workspace_dir"] = str(runtime.workspace.parent / "external")
+    assert not runtime.list_agents()["agents"]

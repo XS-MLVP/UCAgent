@@ -26,9 +26,9 @@ Master keeps a local Console for Master API, task, terminal, status, and file ma
 
 make as_master
 
-# Recommended: persistent workspace
+# Select another management root
 
-make as_master_persist
+make as_master WORKSPACE=workspace_B
 
 # Installed command
 
@@ -58,6 +58,8 @@ To run Master and child Agents in Docker Swarm, set up a 2- or 3-node cluster fo
 ### Projects and Launch
 
 **Projects** creates, opens and resumes single/multi projects using the same directories as CLI. The complete form and API contract is in [Project Workspaces](15_workspaces.md). Project processes use local execution; the **Launch** upload/compile flow retains its configured process/container executors. Choose Projects to reopen an existing CLI project without copying it.
+
+For a shared workspace, enter `.` in **Projects** for Multi and a directory such as `Adder` for Single. **Super task name** is optional when starting Multi with a DUT and workflow. Use **Attach** to join an existing controller. The separate **Launch** page stages uploaded packages in `.ucagent/staging/` and retains its archive and container execution options.
 
 A management root can register several project roots. Each multi project uses its own Master database; task IDs belong to that database, so two projects may both contain `task-000001`. Web process stdout/stderr are stored under the project’s `log/web/<client_id>/`.
 
@@ -275,19 +277,15 @@ For stage output files, you can:
 
 The file viewer defaults to approximately 92% of the viewport width and 88% of its height, with scrolling available immediately and fixed header/footer controls. Drag its edges to resize and retain the layout; Reset size in the title bar restores only the file viewer to its large centered default.
 
-### 6.4 Activity and System Logs
+### 6.4 Message and Console
 
-The lower-right Output panel provides three live views (long tool outputs and recent command results can be expanded):
+**Projects → Attach** opens the running controller. Global shows the conversation, a count of tasks waiting for a person, task summaries and explicit pause, continue and cancel actions. **Agents** opens a floating tree shared by Global, Super and Sub. Search filters the current page. Expand a Super to page through its children. Use the breadcrumb to return or Ctrl-click a link to open a second tab.
 
-- **Activity** (default): Shows model/backend messages, tool calls and results, and operation status notices.
-- **System logs**: Collects tool and stage logs, stdout/stderr, streamed command output, HTTP access records, and service diagnostics; the tab flags warnings and errors.
-- **Raw output**: Captures raw process console output for low-level troubleshooting.
+Single, Super and Sub share the stage, tools, statistics, file and output layout. The two buttons switch one output panel. **Message** opens first and shows user input, model replies, published reasoning and tool exchanges. Global limits this channel to the conversation. **Console** shows stage and service diagnostics, standard output and errors, commands and their results. HTTP access records and duplicate terminal echoes stay out of both views. Each channel keeps its cursor, unread count, scroll position and draft. **Clear** affects only the selected channel in this tab. Multiple dashboards can remain open alongside TUI.
 
-Web and TUI display model messages independently, so attaching or detaching the TUI never clears messages from Web. Scrolling up pauses auto-follow (click the new-output prompt to jump back to the bottom), and Clear resets only the active browser tab without touching shared logs or other terminals. Each view enforces its own record and size limits, surfacing explicit notices for trimmed entries, oversized payloads, and process restarts.
+When intervention is needed, the strip above the buttons shows **Details** and the actions allowed by the current issue. Details is read-only. Confirm a reply, budget addition, review or resume in its dialog. If the issue or revision has changed, refresh before acting. Sub guidance goes to the parent Super. A shared Sub edits the Super workspace directly. An isolated Sub uses its own attempt directory. File operations and Xpra use the selected workspace.
 
-These views reflect framework-captured interactions and logs rather than an external CLI's full private context. Multi saves per-Agent text files only when logging is enabled—live events are not persisted to disk, though historical tasks can still open saved text logs (see [Global Agent](13_global_agent.md#local-message-and-log-archives) for paths and retention). Super/Sub TUI Consoles show system output without HTTP records.
-
-Restart the corresponding UCAgent process and refresh the page after upgrading. Refreshing alone cannot add the classified API to an already-running older process.
+**History** reads frozen snapshots and retained output. Missing data is marked unavailable. Changed file names alone do not establish that a copy was saved. See [Xpra](09_web_xpra.en.md) for opening saved artifacts and [Global Agent](13_global_agent.en.md#local-message-and-log-archives) for retention.
 
 ---
 

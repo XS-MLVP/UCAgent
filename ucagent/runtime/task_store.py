@@ -186,7 +186,7 @@ class TaskStore:
             return previous["revision"]
         self.displays[key] = copy.deepcopy(display)
         child_fields = ("task_id", "client_id", "sub_id", "display_name", "status", "sub_attempt", "stage_index",
-                        "execution_started_at", "sub_sequence", "final", "partial", "warnings")
+                        "execution_started_at", "sub_sequence", "final", "partial", "warnings", "workspace_active", "workspace_mode")
         summaries = []
         for child in display.get("children", []):
             self.save_sub(task["task_id"], task["client_id"], child)
@@ -280,7 +280,7 @@ class TaskStore:
                     (*args, *edge)).fetchone()))
         if summary:
             fields = ("task_id", "client_id", "sub_id", "display_name", "plan_id", "stage_index", "sub_attempt", "status",
-                      "execution_started_at", "sub_sequence", "final", "partial", "warnings")
+                      "execution_started_at", "sub_sequence", "final", "partial", "warnings", "workspace_active", "workspace_mode")
             rows = []
             with self.db.lock:
                 for key in keys:
@@ -435,11 +435,10 @@ class TaskStore:
 
     def active_counts(self, roots, workflows):
         """Aggregate indexed live tasks in the Global scope without reading historical payloads."""
-        if not roots or not workflows:
+        if not roots:
             return {"active": 0, "waiting_human": 0}
         clauses = ["collection='tasks'", "status IN ('waiting','preparing','starting','running','stopping')",
-                   "json_extract(data,'$.task_outcome') IS NULL",
-                   "workflow IN (" + ",".join("?" for _ in workflows) + ")"]
+                   "json_extract(data,'$.task_outcome') IS NULL"]
         parameters = list(workflows)
         sources = []
         for root in roots:
@@ -447,7 +446,12 @@ class TaskStore:
             prefix = root.rstrip("/") + "/"
             sources.append("(source=? OR (source>=? AND source<?))")
             parameters.extend((root, prefix, prefix[:-1] + "0"))
-        clauses.append("(" + " OR ".join(sources) + ")")
+        role = "coalesce(json_extract(data,'$.agent_role'),'')"
+        prefix = str(Path(roots[0]).resolve()).rstrip("/") + "/"
+        clauses.append(f"(({role} NOT IN ('single','global') AND workflow IN ("
+                       + ",".join("?" for _ in workflows) + ") AND (" + " OR ".join(sources) + "))"
+                       + f" OR ({role}='single' AND substr(source,1,?)=? AND instr(substr(source,?),'/')=0))")
+        parameters.extend((len(prefix), prefix, len(prefix) + 1))
         with self.db.lock:
             row = self.db.connection.execute("SELECT count(*), coalesce(sum(CASE WHEN "
                 "coalesce(json_extract(data,'$.runtime_snapshot.execution'), "
@@ -532,65 +536,6 @@ def import_json(root):
                 os.fsync(descriptor)
             finally:
                 os.close(descriptor)
-    finally:
-        lease.close()
-
-
-def import_session(root):
-    """Stage a versioned session import under its real controller lease; resume publication safely."""
-    from ucagent.util.persistence import DirectoryLease
-    import tempfile
-    root = Path(root).resolve()
-    lease = DirectoryLease(root / "controller.lock")
-    try:
-        path = root / "session.json"
-        state = json.loads(path.read_text())
-        if state.get("version") != 1:
-            raise ValueError("Expected version 1 Global session")
-        fingerprint = hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
-        target = root / "session.sqlite3"
-        if target.exists():
-            database = RecordDatabase(target)
-            try:
-                if database.collection("metadata").get("import", {}).get("source_digest") != fingerprint:
-                    raise ValueError("Session database already exists; refusing to overwrite it")
-            finally:
-                database.close()
-        else:
-            with tempfile.TemporaryDirectory(prefix="session-import-", dir=root) as temporary:
-                database = RecordDatabase(Path(temporary) / "session.sqlite3")
-                try:
-                    references = database.collection("references", index=lambda row: {
-                        "status": "settled" if row.get("settled") or row.get("deleted") else "active",
-                        "owner": row.get("request_id", "")})
-                    for key, row in state["tasks"].items():
-                        references[key] = row
-                        database.flush()
-                    notifications = database.collection("notifications")
-                    for key in state["notifications"]:
-                        notifications[key.split(":", 1)[0]] = {"key": key}
-                        database.flush()
-                    requests = database.collection("requests")
-                    for key, value in state["requests"].items():
-                        requests[key] = {"task_id": value}
-                        database.flush()
-                    metadata = database.collection("metadata")
-                    metadata["progress"] = {"startup_sequence": state.get("startup_sequence", 0), "change_cursor": 0}
-                    metadata["import"] = {"source_digest": fingerprint}
-                    database.flush()
-                    if database.connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                        raise ValueError("Imported session integrity check failed")
-                    database.connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-                finally:
-                    database.close()
-                atomic_json(root / "session.pre-import.json", state, private=True)
-                os.replace(Path(temporary) / "session.sqlite3", target)
-                descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
-                try:
-                    os.fsync(descriptor)
-                finally:
-                    os.close(descriptor)
-        atomic_json(path, {"version": 2, "session_id": state.get("session_id", root.name), "workspace_dir": state["workspace_dir"]})
     finally:
         lease.close()
 
@@ -771,10 +716,10 @@ def repair_displays(directory):
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Offline management data import; stop Master first.")
-    parser.add_argument("action", choices=["import-json", "import-session", "import-super", "import-controls", "repair-displays"])
+    parser.add_argument("action", choices=["import-json", "import-super", "import-controls", "repair-displays"])
     parser.add_argument("directory")
     options = parser.parse_args()
-    result = {"import-json": import_json, "import-session": import_session,
+    result = {"import-json": import_json,
               "import-super": import_super, "import-controls": import_controls, "repair-displays": repair_displays}[options.action](options.directory)
     if options.action == "import-controls":
         print(f"Imported controls for {result} task(s). No task was started.")

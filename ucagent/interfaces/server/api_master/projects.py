@@ -1,8 +1,12 @@
 """Web project registration and launch using the ordinary CLI workspace contract."""
+import logging
 from pathlib import Path
-import hashlib
 
-from ucagent.util.project import declare_project, project_path, read_project
+from ucagent.runtime.project_runs import project_id, registration, saved_snapshot
+from ucagent.interfaces.server.api_client import ApiClient
+from ucagent.runtime.task_contracts import TaskUnavailable
+
+from ucagent.util.project import declare_project, project_path, read_project, controller_lock, validate_task_name
 from ucagent.util.persistence import DirectoryLease
 from ucagent.interfaces.server.api_master.common import _now
 
@@ -10,21 +14,102 @@ from ucagent.interfaces.server.api_master.common import _now
 class ProjectMixin:
     """Keep project records in the existing management store and reuse its executor."""
 
+    def project_roots(self):
+        """Return the operator-configured real roots for discovery and manual opening."""
+        return [project_path(self.workspace), *(project_path(row["path"]) for row in self._launch_roots)]
+
+    def _discover_singles(self):
+        """Index local controllers without taking ownership of their process or queue slot."""
+        for path in Path(self.workspace).iterdir():
+            if path.is_symlink() or not (path / ".ucagent/project.json").is_file():
+                continue
+            try:
+                owner = registration(path)
+                if owner and owner["role"] == "single":
+                    self._observe_single(path, owner)
+            except (OSError, ValueError, TaskUnavailable) as error:
+                logging.getLogger(__name__).warning("Cannot index Single %s: %s", path, error)
+
+    def _observe_single(self, root, owner):
+        """Publish one identity per task. Endpoint passwords stay in the private registry."""
+        key = project_id(root)
+        live = "port" in owner
+        status = "running" if live else "stopped"
+        client = owner["client_id"]
+        current = self._tasks.get(key)
+        if current and not current.get("observed") and (
+                not self._task_is_finished(current) or current["client_id"] == client):
+            return
+        if not live and current and current["client_id"] == client and current.get("runtime_snapshot", {}).get("final"):
+            return
+        identity = read_project(root)
+        if not identity or identity["mode"] != "single" or not identity.get("launch"):
+            return
+        saved = saved_snapshot(root, client)
+        if live:
+            endpoint = ApiClient(f"http://127.0.0.1:{owner['port']}", owner["password"], timeout=2)
+            state = endpoint.request("GET", "/api/session", params={"expected_client_id": client})
+            if (state["task_id"], state["client_id"]) != (key, client):
+                raise ValueError("Single controller identity mismatch")
+            snapshot = {field: state[field] for field in (
+                "instance", "execution", "stage_index", "stage_count", "recovery", "workflow", "stages"
+            ) if field in state}
+        else:
+            snapshot = saved
+        with self._launch_lock:
+            current = self._tasks.get(key)
+            if current and not current.get("observed") and not self._task_is_finished(current):
+                return
+            if (current and current["client_id"] == client and current["process_status"] == status
+                    and current["runtime_snapshot"] == snapshot):
+                return
+            if key not in self._workspaces:
+                self._open_project(str(root))
+            if current and current["client_id"] != client:
+                self.store.archive(current)
+            settings = identity["launch"]
+            self._tasks[key] = {
+                "task_id": key, "workspace_id": key, "workspace_dir": str(root), "observed": True,
+                "client_id": client, "agent_role": "single", "task_name": root.name,
+                "dut_name": identity["dut"], "workflow": snapshot.get("workflow") or next(
+                    (app for app in settings["applications"] if ":" in app), ""),
+                "launch_mode": "process", "process_status": status, "created_at": saved["captured_at"],
+                "runtime_snapshot": snapshot, "cli_args_structured": {**settings, "agent_mode": "single",
+                    "dut_name": identity["dut"], "use_zip_workspace": False, "loop": True},
+                "cmd_api": {"enabled": True, "status": status}, "terminal_api": {}, "web_console": {},
+            }
+            self._save_db()
+
+    def _single_endpoint(self, task):
+        """Pin each proxied request to the same registered, local execution."""
+        root = project_path(task["workspace_dir"])
+        if root.parent != Path(self.workspace) or project_id(root) != task["task_id"]:
+            raise ValueError("Single task is outside this workspace")
+        owner = registration(root)
+        if not owner or owner["client_id"] != task["client_id"] or "port" not in owner:
+            raise ValueError("Single execution changed or ended. Refresh task status.")
+        return ApiClient(f"http://127.0.0.1:{owner['port']}", owner["password"])
+
     def _open_project(self, workspace, mode=None, dut=None):
         """Register a project in an allowed root without copying or nesting its files."""
         if not isinstance(workspace, str) or not workspace.strip():
             raise ValueError("workspace must name a project directory")
         root = project_path(Path(self.workspace) / Path(workspace).expanduser())
-        allowed = [project_path(self.workspace), *(project_path(row['path']) for row in self._launch_roots)]
+        allowed = self.project_roots()
         if not any(root.is_relative_to(path) for path in allowed):
             raise ValueError("Project workspace must be inside the management root or a configured launch.file_browser_roots directory")
         data = read_project(root)
         mode = mode or (data or {}).get("mode")
         if not isinstance(mode, str) or mode not in {"single", "multi"}:
             raise ValueError("Select single or multi when creating a project")
+        management = Path(self.workspace)
+        if root.is_relative_to(management):
+            parts = root.relative_to(management).parts
+            if (not parts and mode == "single") or (parts and parts[0] in {".ucagent", "global", "log"}):
+                raise ValueError("Select the management root for Multi or a dedicated task directory")
         data = declare_project(root, mode, dut)
         # A stable path identity lets Web reopen CLI projects without inventing task directories.
-        key = "project-" + hashlib.sha256(str(root).encode()).hexdigest()[:16]
+        key = project_id(root)
         with self._launch_lock, self._workspaces_lock:
             if key not in self._workspaces:
                 self._workspaces[key] = {
@@ -48,12 +133,22 @@ class ProjectMixin:
         if req['launch_mode'] != 'process':
             raise ValueError("Project launch requires local process execution")
         # The child holds this same lock for its lifetime; no Web-only lock can bypass CLI ownership.
-        lease = DirectoryLease(root / '.ucagent/controller.lock')
+        lease = DirectoryLease(controller_lock(root, data['mode']))
         lease.close()
         dut = req.get('dut_name') or data.get('dut')
         if not dut and (data['mode'] == 'single' or req.get('applications')):
             raise ValueError("A DUT name is required to start this workflow")
+        if "task_name" in req:
+            if data["mode"] != "multi" or not dut or not req.get("applications"):
+                raise ValueError("Super task name requires Multi with a DUT and an initial workflow")
+            validate_task_name(req["task_name"])
         declare_project(root, data['mode'], dut)
+        if "preparation" in req and (data["mode"] != "multi" or not dut or not req.get("applications")):
+            raise ValueError("Preparation options require Multi with a DUT and an initial workflow")
+        if data["mode"] == "multi" and root == Path(self.workspace):
+            roots = self.cfg.get_value("multi.global.policy.workspace_roots", [])
+            if roots:
+                req.setdefault("override", {}).setdefault("multi.global.policy.workspace_roots", list(roots))
         req.update(agent_mode=data['mode'], use_zip_workspace=False, dut_name=dut or 'mission',
                    selected_module=dut or 'mission')
         req.setdefault('log', True)

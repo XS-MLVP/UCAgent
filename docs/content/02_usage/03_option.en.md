@@ -9,7 +9,7 @@ Run `ucagent --help` for options supported by your version. In the syntax below,
 ucagent [application] <workspace> <dut> [options]
 ucagent [workspace] --agent-mode multi [options]
 ucagent [workspace] --as-master [options]
-ucagent attach <session_dir> --agent <agent_id>
+ucagent attach <workspace> [--agent <task_id> [--sub <sub_id>]] [--execution <execution_id>]
 ucagent clean-project [--workspace <project-dir>]
 ucagent prepare-workspace --application <app[:workflow]> --source <dir> --workspace <dir> --dut <name>
 ```
@@ -58,6 +58,8 @@ New direct tasks default to `toffee-ut:ut`, or you can select it explicitly with
 | --loop / --no-loop | -l | flag | Off | Submit or disable the automatic loop during initialization (supports --loop-msg) |
 | --loop-msg | | str | Empty | The first message injected when entering the loop |
 | --agent-mode | | single / multi | Unset | Select single Agent or three-layer Global/Super/Sub execution; overrides configuration. See [Multi-agent](11_multi_agent.md) and [Global Agent](13_global_agent.md). |
+| --prepare-options | | JSON object | Unset | Pass workspace preparation options to the initial Super |
+| --task-name | | str | Unset | Name the initial Multi task and its `task-<name>` directory |
 | --max-subs | | int | Unset | Per-Super limit for concurrently running Sub agents (1–128) |
 | --backend | | str | None | Specify backend (overrides configuration file settings) |
 | --icmd | | str (repeatable) | [] | Initial commands to execute at startup, can be used multiple times |

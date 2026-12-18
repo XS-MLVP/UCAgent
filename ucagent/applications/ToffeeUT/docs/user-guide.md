@@ -41,7 +41,7 @@
 
 `init_<DUT>`、`test_<DUT>`、`test_multi_<DUT>` 和 `test_with_master_<DUT>` 使用 `APPLICATION`，默认 `toffee-ut:ut`。普通单任务从 `SRC/<DUT>`（默认 `examples/<DUT>`）准备到 `CWD/<DUT>/`，如 `workspace/Adder/Adder/`。`continue_<DUT>` 直接打开原工作区。ToffeeUT 的 `PREPARE_OPTIONS` 只接受空对象 `{}`，可省略。顶层、源文件、包含路径和仿真器在 `CFG` 中用[构建配方](../../../../docs/content/02_usage/15_simulators.md)指定。
 
-`make multi` 默认在 `./workspace` 管理项目，换项目用 `MULTI_WORKSPACE`。`MULTI_TASK_WORKFLOW` 选择初始任务工作流，`MULTI_WORKFLOW` 只限制目录。详见[多 Agent 启动](../../../../docs/content/02_usage/11_multi_agent.md)。
+`make multi` 默认在 `./workspace` 管理项目，换项目用 `WORKSPACE`。`MULTI_TASK_WORKFLOW` 选择初始任务工作流，`MULTI_WORKFLOW` 只限制目录。详见[多 Agent 启动](../../../../docs/content/02_usage/11_multi_agent.md)。
 
 ## 常用输入和运行选项
 
