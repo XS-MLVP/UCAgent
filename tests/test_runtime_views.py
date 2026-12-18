@@ -132,7 +132,7 @@ def test_global_delta_checks_scope_before_membership_and_keeps_source_cursor(run
     with pytest.raises(ValueError, match="outside"):
         runtime.views.children(private)
     with pytest.raises(ValueError, match="outside"):
-        runtime.task_views.logs(Stream(first, private["client_id"]))
+        runtime.task_views.events(Stream(first, private["client_id"]), private, view="message", after=0, generation=None)
     with pytest.raises(ValueError, match="outside"):
         runtime.task_views.initial_snapshot(first)
 

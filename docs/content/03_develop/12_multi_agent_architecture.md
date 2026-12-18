@@ -34,7 +34,9 @@ Global 宿主：持久对话、目录、任务复用与结果通知
 
 ## 项目路径与所有权
 
-`util/project.py` 解析项目根并读写 `.ucagent/project.json`；`launcher/preparation.py` 持有项目控制锁直到退出，派生执行目录和日志路径，将 `project_root` 与任务 workspace 分开传递。single 直接使用项目根，Global 使用 `output/default/global/`，内部 Super 保留自己的任务工作区，不再声明顶层项目。源码发现和准备复制排除项目日志及受管输出树。
+`util/project.py` 定义共享目录和身份规则。`launcher/preparation.py` 持有各执行目录的控制锁，分开传递 `project_root` 和任务 workspace。Single 与 Super 在各自目录使用 `.ucagent/project.json`，Global 使用 `global/.ucagent/global.json`。Master 管理数据库和准备队列。源码发现排除同级任务、控制器状态和日志。
+
+`runtime/project_runs.py` 维护本机项目执行标识、私有连接登记和只读快照。启动层为项目控制进程装配回环监听，复用 CMD 服务和既有运行时。Web 通过 `api_master/project_routes.py` 校验允许根目录并代理访问。附加 TUI 通过 `interfaces/server/project_client.py` 读取同一组查询。Global 的 `api_cmd/session_routes.py` 校验任务可见范围，`actor_proxy.py` 将任务页面绑定到执行与尝试。离线任务树由 `SavedGlobalViews` 读取，不启动 Master。
 
 `api_master/projects.py` 将项目根登记到现有工作区存储，复用 launch/relaunch 和任务执行器，校验相同的项目身份和控制锁，不另建调度器。独立 Web Master 将管理记录写入 `.ucagent/master_db/`，自己的控制状态写入 `.ucagent/master/`，避免覆盖业务项目的阶段检查点。目录、配置和使用限制以[项目工作区](../02_usage/15_workspaces.md)为准。
 
@@ -52,21 +54,21 @@ Master 持有唯一的任务集合、启动锁和执行器，`TaskQueue` 直接�
 
 持久化边界如下：
 
-- `TaskStore` 使用 `management.sqlite3` 的 WAL/FULL 事务，将变更记录、索引计数与变更事件原子提交（只读查询不会隐式提交待定修改）。私有启动材料仍保存在独立的受限文件中并通过摘要引用，日志、回执及已验收产物也留在原位，不纳入 SQLite 事务。旧 JSON 数据仅由显式停机导入命令读取。
-- 收件箱保留全部待处理输入、最近 20 条终态记录，以及每轮最多 2000 字符的最近 assistant 回复；历史记录只保留按 ID、请求和终态去重后的条目。状态保存独立于日志开关，过期输出被清理后也不会重新投递通知。
-- `EventBuffer` 只保存有界的实时事件，不负责输出归档或检查点恢复。可选文本文件由日志入口和运行时输出汇写入，按 actor 上下文分流到独立 handler，并用延迟标记避免消息、终端回显和 system/raw 重复输出；两类 multi 文件均支持轮转，Sub 结束后释放 handler。
+- `TaskStore` 使用 `management.sqlite3` 的 WAL/FULL 事务，同时提交改变的记录、索引计数与变更事件。读取不会隐式提交待完成的修改。私有启动材料保持独立的受限文件和摘要引用；日志、回执及已验收产物保持原位置，不声称与外部文件形成一个数据库事务。旧 JSON 数据仅由显式停机导入命令读取。
+- inbox 保留全部待处理输入、最近 20 条终态及每轮最多 2000 字符的最近 assistant 回复；历史只保留 ID/请求/终态去重记录。保存与日志开关独立，通知不会因输出淘汰而重新投递。
+- `EventBuffer` 在分页前划分 Message 和 Console，`Transcript` 按执行保存两路有界记录。可选文本文件由现有日志入口和 runtime 输出补充入口写入；通过 actor 上下文分流至独立 handler，显式延迟标记防止消息、终端回显和 system/raw 重复写入。两类 multi 文件均轮转，Sub 结束释放 handler。
 
 ## 多 Agent 运行视图
 
 - `GlobalViews` 从当前 `AgentSessions` 读取任务树、计数和对话。初始页和增量都按工作流、源目录校验范围。任务翻页位置与变更水位分开保存，即使整批变更都被过滤，也要推进来源游标。已显示的任务移出范围后，界面移除该行并重读当前页。
-- `TaskViews` 让 Global 和独立 attach 共用 Super/Sub 详情、事件和日志查询。执行由 `task_id` 和 `client_id` 确定，Sub 还需 `sub_id` 和 `sub_attempt`。重试后不能沿用旧尝试的统计或游标。暂时断连时可冻结同一身份的上次快照并标为只读。权限失败和记录删除必须向调用方报告。
+- `TaskViews` 让 Global 和独立 attach 共用 Super/Sub 详情和事件查询。执行由 `task_id` 和 `client_id` 确定，Sub 还需 `sub_id` 和 `sub_attempt`。重试后不能沿用旧尝试的统计或游标。暂时断连时可冻结同一身份的上次快照并标为只读。权限失败和记录删除必须向调用方报告。
 - `ManagementViews` 绑定当前 Master 的 `TaskStore` 和 `TaskQueue`，按页读取项目下的任务、执行历史和子项。每个 Master 独立查询自己的记录。服务端仍负责认证、发布、进程探测和退出后的日志收尾。
 
 `final` 表示展示快照已结束，`partial` 表示展示数据有缺失。只要所属 Super 仍在运行，Sub 页就会继续检查是否有新尝试，即使上一次尝试已标记为 `final`。只有 Master 确认 `history_complete` 且子项加载成功后，只读 Super 页才可停止补查最终历史。展示字段不能覆盖执行身份或验收结论。
 
 ## 事件归属与展示契约
 
-消息和系统输出由生产者通过 `source`/`kind`/`message_role` 区分。Super/Sub TUI 使用 `event_display.py` 分流到 Messages 或 Console（HTTP 不展示）；Console 没有标签栏，也不会通过解析正文中的 `[INFO]` 前缀来判断归属。Sub 事件使用 `sub_id`/`sub_attempt` 标识，私有 MCP 归属对应 Sub，共享服务则归属主实例。
+生产者通过 source/kind/message_role 区分消息与系统输出。Web 与 TUI 共用 `runtime/transcript.py` 的 Message 和 Console 分类，两路都排除 HTTP 访问记录。Web 在同一面板内切换，TUI 分区显示。分类不依赖正文中的 `[INFO]`。Sub 使用 sub_id/sub_attempt；私有 MCP 显式归 Sub，共享服务归宿主。
 
 工具事件的 `text` 只是展示文本，原始正文保存在 `content` 中。MCP 适配器优先调用工具的 `format_mcp_message`，未定义时对结果使用 `display_result`，其余字典或列表通过 `format_message_value` 格式化（字符串保持原文，MCP 实际返回值不变）。展示字段不能替代协议数据或验收证据；日志路径与保留边界见 [Global Agent](../02_usage/13_global_agent.md#消息与日志的本地保存)。
 
@@ -147,17 +149,18 @@ CMD 的 `operation_id` 必须属于当前执行器，不能仅凭业务结果包
 
 Super 历史保存在业务工作区的 `.ucagent/multi_agent/history/<history_id>.sqlite3` 中，进度文件记录对应的 `history_id`、累计指标和稳定预算身份（新工作流生成新身份，续跑沿用原身份）。归档过程仍消耗自动规划时间，人工等待和进程停止时间不计入剩余预算；原阶段和批次验收状态仍由 `StageManager` 管理，历史记录不作为批准恢复或补充预算的依据。
 
-当前 Multi 接口统一使用 `agent_role`、`sub_id`、`sub_attempt`、`task_ref` 和 `profile`，Super checkpoint 版本为 `3`，历史集合为 `subs`。旧命名的管理记录或 checkpoint 不会自动转换，请保留原目录和证据并使用新管理目录与独立任务重新验收；下面的离线导入工具只处理已使用当前字段的旧存储布局，不负责旧命名迁移。
+Super 历史位于业务工作区 `.ucagent/multi_agent/history/<history_id>.sqlite3`。进度记录保存 `history_id`、累计指标及稳定的预算身份。新工作流生成新身份，续跑沿用原身份；归档期间仍消耗自动规划时间，人工等待和进程停止时间不计入剩余预算。原阶段/批次验收状态保持由 StageManager 管理。历史不是批准恢复或补充预算的依据。
+
+当前 Multi 契约统一使用 `agent_role`、`sub_id`、`sub_attempt`、`task_ref` 和 `profile`，Super checkpoint 版本为 `3`，历史集合为 `subs`。旧命名的管理记录或 checkpoint 不自动转换；保留原目录和证据，使用新管理目录与独立任务重新验收。Global 会话使用当前目录和清单，没有旧会话导入入口。下面的离线导入只适用于 Master 和 Super。
 
 升级时先停止 Global、Master 和全部 Super，备份管理目录与任务进度文件，再显式运行：
 
 ```bash
 python -m ucagent.runtime.task_store import-json /absolute/project/.ucagent/master_db
-python -m ucagent.runtime.task_store import-session /absolute/session/default
 python -m ucagent.runtime.task_store import-super /absolute/workspace/.ucagent/ucagent_info.json
 ```
 
-如果使用了自定义进度文件名，传给 `import-super` 的应是实际进度 JSON 路径。Master/Global 导入会使用各自原有的写锁、临时库、完整性校验和原子发布（原 JSON 保留；Global 若数据库已发布但身份清单未更新，重复执行即可）。`import-super` 只转换预算引用并生成 `.pre-import.json`，不会重置原阶段或预算余额；由于旧版 Super 不受此导入锁约束，必须由操作者提前停止旧进程，未完成的旧 Master `pending_commit.json` 也需先用原版本恢复。新运行时不会静默猜测、转换或覆盖旧状态。
+自定义统一进度文件时，`import-super` 参数应为实际进度 JSON。Master 导入使用写入锁、临时数据库、完整性检查和原子发布，并保留原 JSON。Super 导入仅转换预算引用、保留原阶段与预算余额，生成 `.pre-import.json`；输入必须已包含 `previous_result`、`pending_submission` 和 `resume_required` 恢复证据，缺失时拒绝转换，不从已完成阶段推定委派验收；旧版本没有参与此导入锁，必须由操作者先停止原 Super。未完成的旧 Master `pending_commit.json` 必须先用原版本完成恢复。新运行时代码不自动猜测、转换或覆盖旧状态。
 
 规模回归见 `tests/test_runtime_scaling.py`：在 100、1000、10000 条历史规模下校验缓存、Python 内存分配、索引查询、单记录增量写入、迁移锁与发布故障恢复，并对操作归档做了 2000 次完成调用压测。这些确定性测试不能替代真实模型与 CLI 后端的长时间稳定运行验证。
 
@@ -166,10 +169,13 @@ python -m ucagent.runtime.task_store import-super /absolute/workspace/.ucagent/u
 
 任务摘要、界面展示和验收证据由不同模块独立保存：
 
-- **展示快照分工**：Master 的 `displays` 集合按 `task_id/client_id` 保存阶段完整标题、失败次数、耗时、统计、工具调用计数和最近文件（列表摘要接口不带这些详情）；Super 在运行期间保存最新展示，并在执行停止、释放资源前保存最终展示（本地副本位于 `.ucagent/display/<client_id>.json`）。Master 持久化后会返回版本确认，过期版本和最终快照之后的普通更新不能覆盖历史，展示记录也不参与任务验收。
-- **一致的渲染与采集**：运行中、断连和已完成页面共用同一套阶段渲染格式（断连保留最后有效值，正常结束后计时冻结，缺失的历史字段显示为不可用而非补零）。Sub 统计在关闭后端前采集，并在父级验收后更新阶段结果；查询单个 Sub 时通过父级 CMD 的 `/api/runtime/sub/{sub_id}` 获取，避免重复扫描兄弟任务。实时树、单个 Sub 查询与持久化展示共享同一次 attempt 的调度事实和展示数据；若采集期间发生重试、归档或切换，最多重试读取 3 次，持续冲突时实时接口返回 503，由前端保留最近有效内容而不把旧统计拼到新编号上（文件扫描不持有调度锁）。
-- **TUI 树与翻页**：Global 树按展开分支请求 `/api/task/{task_id}/children`，未展示页不进节点缓存；任务与 Sub 历史均支持游标翻页，活动总数按选定范围聚合得到（仅多页时在右侧树底部显示分页控件）。Super 左栏直接展示阶段与 Sub 树（历史分页在树内操作，Sub 页面不再展示下级区域）；左下角的 `ESC Back` 标签支持鼠标点击并共用 `ESC` 逻辑（若帮助、滚动或补全已打开，先关闭再返回）。Sub 命名为“阶段序号-阶段名-Sub 序号”（均从 1 开始，复用持久化创建序号，翻页/重开/恢复均不重编号），当前与历史 Sub 按阶段顺序合并展示，Web 历史链接指向 `/task/history/` 详情页。
-- **页面回收与定时采集**：被换出的页面会把草稿、已渲染消息尾部、Console、浏览位置与分栏尺寸保存到会话独占的匿名临时 SQLite（仅限当前 UI 会话，不作为跨进程日志归档，重启后的日志仍由原有日志开关控制）。隐藏页面会停止状态与事件轮询，切回时保留自动跟随或手动滚动状态；只有当最终展示已落盘且退出心跳确认历史完成时才停止补查。阶段与 Sub 状态未变化时，后台完整展示每 30 秒采集一次，状态切换和退出时则立即采集；文件相对时间由时间戳实时计算，详情页实时刷新保持不变。
+任务完成、断连和重新打开时沿用同一阶段渲染格式。断连时显示最近有效内容；正常结束后计时冻结。历史字段没有保存时显示不可用，不以零值补齐。Sub 的统计在关闭后端之前采集，父级验收后再更新阶段结果。精确的 Sub 状态通过父级 CMD 的 `/api/runtime/sub/{sub_id}` 获取，避免重复采集兄弟任务的文件和统计。
+
+实时树、单个 Sub 查询和持久展示共用同一次 attempt 的调度事实与展示数据。采集期间发生重试、归档或执行切换时重新读取，最多尝试三次；持续冲突时实时接口返回 503，前端保留最近有效内容，不能拼接旧统计与新执行编号。文件扫描不持有调度锁。
+
+Global 树按展开分支读取 `/api/task/{task_id}/children`，当前页之外的数据不进入节点缓存。任务与 Sub 历史支持前后游标分页；全局活动数量由范围内的活动任务聚合得到。Global 任务分页控件位于右侧 Agent 树底部，仅在存在多页时显示。Super 左栏直接展示阶段和 Sub 树，历史分页使用树内入口；Sub 页面不显示下级 Agent 区域。Super/Sub 左下角的 `ESC Back` 快捷键标签支持鼠标点击，与键盘 `ESC` 共用返回逻辑；若帮助、滚动或补全处于打开状态，先退出该状态，再返回上一界面。Sub 名称采用“阶段序号-阶段名-Sub 序号”，两个序号均从 1 开始，Sub 序号复用持久化的阶段内创建序列，翻页、重新打开和恢复执行均不重编号，当前与历史 Sub 按阶段顺序合并展示，读取错误在所属区域呈现。Web 历史链接进入 `/task/history/` 的可读详情页面。
+
+页面回收保留当前 UI 会话内的草稿、已渲染消息尾部、Console、浏览位置与分栏尺寸，保存到会话独占的匿名临时 SQLite；内存只保留最近页面，临时数据不作为跨进程日志归档。运行记录由 runtime 单独保存。历史详情和最终展示按需读取，隐藏页面停止状态与事件轮询。恢复页面同时恢复自动跟随或手动滚动状态。只有最终展示已保存且退出心跳确认历史上报完成后，浏览缓存才停止补查。阶段与 Sub 状态不变时，后台完整展示采集间隔为 30 秒；阶段／Sub 状态变化和退出时立即采集。文件相对时间由时间戳推算，不随每次心跳重复持久化；已打开详情页的实时刷新保持不变。
 
 对已完成但缺少展示快照的既有任务，可先停止 Master，再执行一次限定修复：
 

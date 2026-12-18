@@ -53,7 +53,9 @@ def clean_project(workspace):
             current = Path(current)
             if current != root and '.ucagent' in directories:
                 identity = current / '.ucagent/project.json'
-                if identity.exists() or identity.is_symlink():
+                if (current / "global/.ucagent/global.json").exists():
+                    raise ValueError(f"Nested project must be cleaned separately first: {current}")
+                if identity.is_symlink() or (identity.exists() and read_project(current)["mode"] != "super"):
                     raise ValueError(f"Nested project must be cleaned separately first: {current}")
             for name in files:
                 if name not in {'controller.lock', 'writer.lock', 'project.lock'} and not name.endswith('.import.lock'):

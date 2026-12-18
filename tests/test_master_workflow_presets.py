@@ -29,7 +29,7 @@ def test_web_preset_resolves_to_real_workflow_ref(tmp_path, name, selector, monk
     selected = next(option for option in options if option["name"] == name)
     assert selected["value"] == selector
     request = {**selected["defaults"], "use_zip_workspace": False}
-    command, _ = server._build_ucagent_command(request, {"workspace_dir": str(tmp_path), "dut_name": "DUT"},
+    command, _ = server._build_ucagent_command(request, {"workspace_dir": str(tmp_path / "DUT"), "dut_name": "DUT"},
                                               {"host": "127.0.0.1", "port": 8765, "password": ""})
     options = parse_launch_options(get_args(command[2:]))
     assert options["task_options"]["applications"] == [selector]
@@ -75,7 +75,7 @@ def test_master_empty_selection_suppresses_child_defaults(tmp_path):
     from ucagent.launcher.preparation import prepare_launch
     server = MasterApiServer(workspace=str(tmp_path), cfg=Config({}).freeze())
     request = {"applications": [], "plugin": [], "use_zip_workspace": False}
-    command, _ = server._build_ucagent_command(request, {"workspace_dir": str(tmp_path), "dut_name": "DUT"},
+    command, _ = server._build_ucagent_command(request, {"workspace_dir": str(tmp_path / "DUT"), "dut_name": "DUT"},
         {"host": "127.0.0.1", "port": 8765, "password": ""})
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(get_args(command[2:]))))
     assert prepared.workflow_ref is None
@@ -90,7 +90,7 @@ def test_master_pins_exact_manifest_source(tmp_path, monkeypatch):
     manifest = root / "ucagent/applications/ToffeeUT/ucagent-plugin.toml"
     server = MasterApiServer(workspace=str(tmp_path), cfg=Config({}).freeze())
     request = {"applications": ["toffee-ut:ut"], "application_sources": [str(manifest)], "use_zip_workspace": False}
-    command, env = server._build_ucagent_command(request, {"workspace_dir": str(tmp_path), "dut_name": "DUT"},
+    command, env = server._build_ucagent_command(request, {"workspace_dir": str(tmp_path / "DUT"), "dut_name": "DUT"},
         {"host": "127.0.0.1", "port": 8765, "password": ""})
     from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
     monkeypatch.setenv(CONFIG_APPLICATION_SOURCES_ENV, env[CONFIG_APPLICATION_SOURCES_ENV])

@@ -15,6 +15,8 @@ class LaunchRequest:
 
     task_options: dict[str, Any] = field(repr=False)
     plugin_selectors: tuple[str, ...] | None = None
+    task_name: str | None = None
+    preparation: dict[str, Any] | None = None
     initial_instruction: str | None = field(default=None, repr=False)
     workspace_base: str = "/tmp/ucagent_workspace_base"
     temporary_prefix: str | None = None

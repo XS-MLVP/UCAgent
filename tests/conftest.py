@@ -54,13 +54,16 @@ def wait_for_pty_exit():
 def cli_runtime(tmp_path):
     """Isolate argument-plumbing tests; real CLI lifecycle lives in test_runtime_cli."""
     with patch("ucagent.runtime.host.RuntimeHost") as factory, patch("ucagent.interfaces.terminal.console.Console") as console, \
-         patch("ucagent.launcher.launch.configure_agent_sessions"):
+         patch("ucagent.launcher.launch.configure_agent_sessions"), \
+         patch("ucagent.runtime.project_runs.prepare_run", return_value=True), \
+         patch("ucagent.runtime.project_runs.publish_owner"):
 
         host = factory.return_value
         host.agent.workspace = str(tmp_path)
         host.agent_sessions = None
         host.snapshot.return_value = {"instance": "closed"}
         host.wait.return_value = {"exit_code": 0}
+        host.services.start.return_value = {"ok": True}
         host.services.start_mcp.return_value = {"ok": True}
         host.services.status.return_value = {"state": "stopped"}
         host.registry.execute.return_value.data = {"ok": True}

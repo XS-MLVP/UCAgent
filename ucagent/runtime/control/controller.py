@@ -89,7 +89,10 @@ class Controller:
         """Queue guidance through the existing planning-boundary instruction contract."""
         service = getattr(self.agent, "multi_agent", None)
         if service is None:
-            raise ControlError("unsupported_mode", "Workflow guidance requires a Super agent")
+            if self.agent.cfg.get_value("runtime_options.agent_mode", "single") != "single":
+                raise ControlError("unsupported_mode", "Guidance requires a Single or Super task")
+            self.agent.queue_guidance(message)
+            return {"accepted": True}
         return service.queue_instruction(message)
 
     def workflow_recovery(self):

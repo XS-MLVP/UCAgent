@@ -8,6 +8,8 @@ Use the terminal UI to monitor progress, read model and tool messages and enter 
 - **Agents tree:** You are in the multi-agent interface. Talk to [Global](13_global_agent.md) or select an existing task to inspect progress.
 - **Mission and Console:** You are viewing execution details. If you came from the Agents tree, press `Esc` to return to Global. The single-mode view below shows how to inspect stages, run commands and control execution.
 
+From a second terminal, run `ucagent attach workspace/Adder` for an existing single project or `ucagent attach workspace` for Global. The attached window has its own draft, history and scroll position. Escape returns from a detail page. Ctrl-Q detaches from Global. Closing an attached window leaves the owner running. See [Global Agent](13_global_agent.en.md) for direct Super and Sub selection.
+
 ## Interface Components
 
 **Mission** on the left shows the current stage. **Message** on the right displays model and tool messages. **Console** at the bottom accepts commands and displays their output. The screenshot shows a manual input check before starting automatic verification with the OpenCode backend.

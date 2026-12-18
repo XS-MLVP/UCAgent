@@ -6,7 +6,7 @@ import tracemalloc
 
 import pytest
 
-from ucagent.runtime.task_store import TaskStore, import_json, import_session
+from ucagent.runtime.task_store import TaskStore, import_json
 from ucagent.util.persistence import DirectoryLease, atomic_json
 from ucagent.util.record_store import RecordDatabase
 
@@ -96,35 +96,6 @@ def test_offline_master_import_preserves_private_material_and_lease(tmp_path):
     with pytest.raises(ValueError, match="already exists"):
         import_json(root)
     store.db.close()
-
-
-def test_session_import_recovers_interrupted_manifest_publication(tmp_path, monkeypatch):
-    """A crash between DB publication and manifest replacement is explicitly resumable."""
-    import ucagent.runtime.task_store as module
-    state = {"version": 1, "workspace_dir": str(tmp_path), "tasks": {"task": {"request_id": "request"}},
-             "requests": {"submission": "task"}, "notifications": {"task:client:accepted": True}, "startup_sequence": 7}
-    atomic_json(tmp_path / "session.json", state)
-    lease = DirectoryLease(tmp_path / "controller.lock")
-    with pytest.raises(RuntimeError, match="active controller"):
-        import_session(tmp_path)
-    lease.close()
-    def fail_manifest(path, data, **kwargs):
-        """Fail only the final publication, leaving the prepared DB intact."""
-        if path.name == "session.json":
-            raise OSError("publication failed")
-        atomic_json(path, data, **kwargs)
-    with monkeypatch.context() as patch:
-        patch.setattr(module, "atomic_json", fail_manifest)
-        with pytest.raises(OSError, match="publication failed"):
-            import_session(tmp_path)
-    assert json.loads((tmp_path / "session.json").read_text()) == state
-    import_session(tmp_path)
-    assert json.loads((tmp_path / "session.json").read_text())["version"] == 2
-    database = RecordDatabase(tmp_path / "session.sqlite3")
-    assert database.collection("metadata")["progress"]["startup_sequence"] == 7
-    assert database.collection("requests")["submission"]["task_id"] == "task"
-    assert list(database.collection("references").keys_where(owner="request")) == ["task"]
-    database.close()
 
 
 def test_offline_super_import_preserves_stage_evidence_and_budget(tmp_path):

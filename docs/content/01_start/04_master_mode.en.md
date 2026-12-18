@@ -17,7 +17,7 @@ To specify a management directory, use this command instead:
 ucagent --as-master-persist ./web_management --as-master --export-cmd-api
 ```
 
-At the repository root, the equivalent Make commands are `make as_master` and `make as_master_persist PATH_PERSISTENT=./web_management`, respectively. Choose one way to start Master.
+At the repository root, the equivalent Make commands are `make as_master` and `make as_master WORKSPACE=./web_management`, respectively. Choose one way to start Master.
 
 In a local browser, open the Master `endpoint.url` from the startup output or `master_api_status` (usually `http://127.0.0.1:8800`). Master defaults to `0.0.0.0:8800` and selects a free port if the default is busy. To change the listener address, specify it after `--as-master`. Add `--as-master-password <password>` to protect the panel and `--as-master-key <key>` to restrict client registration.
 

@@ -1,4 +1,6 @@
 """Page-local navigation and interaction state for managed Agent screens."""
+from uuid import uuid4
+
 from ucagent.runtime.views.contracts import Stream
 from ucagent.runtime.views.tasks import TaskViews
 
@@ -10,6 +12,7 @@ class AgentView:
         """Attach to the current session's query and control owners."""
         self.views = views
         self.task_id = task_id
+        self.session_id = uuid4().hex
         self.generations = {}
         self.last_snapshot = None
 
@@ -24,11 +27,6 @@ class AgentView:
             while len(self.generations) > 64:
                 self.generations.pop(next(iter(self.generations)))
         return page
-
-    def logs(self):
-        """Select the currently displayed execution, including the exact Sub attempt."""
-        row = self.last_snapshot or self.initial_snapshot()
-        return self.views.logs(Stream(self.task_id, row["client_id"], row.get("sub_id", ""), row.get("sub_attempt")))
 
 
 class SuperAgentView(AgentView):
@@ -71,23 +69,20 @@ class SuperAgentView(AgentView):
 
     def submit_input(self, text, *, command=False):
         """Send either an explicit command or operator guidance."""
-        action = self.views.client.command if command else self.views.client.guide
-        return action(self.task_id, text)
+        row = self.last_snapshot or self.initial_snapshot()
+        if row.get("readonly"):
+            raise ValueError("This execution is read-only")
+        return self.views.send(row, text, command=command, session_id=self.session_id)
 
-    def recover(self, request):
-        """Recover through the existing session command owner."""
-        return self.views.client.recover(self.task_id, request)
-
-    def review(self, issue_id, index, expected_revision, message):
-        """Resume only after the selected control revision has been approved."""
-        result = self.views.client.review(self.task_id, index=index, expected_revision=expected_revision, message=message)
-        self.recover({"issue_id": issue_id, "action": "resume", "message": message})
-        return result
+    def recover(self, snapshot, request):
+        """Submit only for the execution observed when the operator opened the form."""
+        if snapshot["stream_id"] != self.last_snapshot["stream_id"]:
+            raise ValueError("Execution changed. Reopen the task.")
+        return self.views.recover(snapshot, request)
 
     def cancel_operation(self):
         """Pause only the execution displayed by this page."""
-        row = self.last_snapshot or self.initial_snapshot()
-        return self.views.client.pause_task(self.task_id, expected_client_id=row["client_id"])
+        return self.views.pause(self.last_snapshot or self.initial_snapshot())
 
 
 class SubAgentView(AgentView):
@@ -116,12 +111,12 @@ class SubAgentView(AgentView):
 
     def submit_input(self, text, *, command=False):
         """Route guidance through the Super without creating a second sub input owner."""
-        snapshot = self.snapshot()
+        snapshot = self.last_snapshot or self.snapshot()
         if snapshot["readonly"]:
             raise ValueError("This Sub execution is read-only; open the current Super page")
         if command:
             raise ValueError("Run control commands from the parent Super page")
-        return self.parent.submit_input(f"Regarding Sub {self.sub_id}: {text}")
+        return self.views.send(snapshot, text, command=False, session_id=self.session_id)
 
     def cancel_operation(self):
         """Keep cancellation at the parent workflow boundary."""

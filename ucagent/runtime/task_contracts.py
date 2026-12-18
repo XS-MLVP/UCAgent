@@ -33,10 +33,6 @@ class TaskClient(Protocol):
         """Read an actor's live events or its archived availability."""
         ...
 
-    def log_tail(self, task_id, *, client_id, channel, sub_id, sub_attempt):
-        """Read one channel for an exact execution and attempt."""
-        ...
-
     def sub_status(self, task_id, sub_id, client_id):
         """Project a parent containing only the requested Sub."""
         ...
@@ -84,6 +80,10 @@ class TaskClient(Protocol):
 
     def stop_task(self, task_id, *, expected_client_id=None):
         """Request task shutdown and return its current state."""
+        ...
+
+    def single_command(self, task_id, client_id, command, message):
+        """Address a Single command to the observed execution."""
         ...
 
     def guide(self, task_id, message):

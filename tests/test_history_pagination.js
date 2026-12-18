@@ -87,6 +87,13 @@ test('historical detail renders final stage metrics and escapes text through DOM
     }
   };
   const context = vm.createContext({document, URLSearchParams, encodeURIComponent,
+    UCAgentConsoleView: class {
+      constructor({tabs,output}) {
+        assert.equal(tabs.message,document.getElementById('message'));
+        assert.equal(tabs.console,document.getElementById('console'));
+        assert.equal(output,document.getElementById('output'));
+      }
+    },
     location: {search: '?task=task&client=run'},
     fetch: async () => ({ok: true, json: async () => ({task: {task_outcome: 'succeeded', display_snapshot: {
       display_name: 'forged', task_outcome: 'failed', summary: 'forged', client_id: 'another',

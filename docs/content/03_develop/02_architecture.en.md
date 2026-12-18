@@ -112,7 +112,7 @@ CMD resolves the saved workspace selected by `sub_workspace` once per request. C
 - Cancellation is cooperative: the model slot is freed only after the operation actually exits. `RuntimeHost` owns shutdown—draining active operations, persisting state, syncing the workspace, closing services, and restoring resources; detaching a frontend does not trigger cleanup.
 - `StageCoordinator` serializes stage writes and tracks `control_revision`. Human review and stage flag updates carry the observed revision to reject stale or conflicting writes. When approving and continuing, the approval is persisted before the continuation is submitted.
 - Check and Complete business rules still live in `StageManager` / `VerifyStage`. The coordinator only handles concurrency and revisions and never bypasses Checkers, reading records, stage journals, skills, or human review gates.
-- Stage state, history, and tool evidence keep their respective persistence mechanisms. Operation records and output buffers live primarily in memory, so resuming long operations across process restarts, replaying unified decision events, and reattaching remote TUI sessions are not currently supported.
+- Stage state, history, and tool evidence retain their existing persistence mechanisms. Local TUI and Web clients share runtime queries and bounded display transcripts. Process restarts invalidate operation IDs and cannot resume in-flight calls.
 
 Plugins register tools, Checkers, resources, stage hooks, and commands through explicit contribution interfaces (see [Runtime Commands](09_plugins.md#runtime-commands)). Backends are still loaded by class path from configuration and service wiring keeps dedicated entry points, rather than routing every capability through the plugin registry.
 

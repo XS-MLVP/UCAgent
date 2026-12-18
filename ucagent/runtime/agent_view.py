@@ -12,7 +12,7 @@ DISPLAY_FIELDS = frozenset({"task_id", "client_id", "revision", "captured_at", "
 
 
 _SUB_FIELDS = (DISPLAY_FIELDS - {"children"}) | {
-    "sub_id", "sub_attempt", "sub_sequence", "agent_role", "parent_id", "stage_index", "plan_id",
+    "workspace_active", "workspace_mode", "sub_id", "sub_attempt", "sub_sequence", "agent_role", "parent_id", "stage_index", "plan_id",
     "task_ref", "display_name", "state", "status", "instruction", "summary", "artifacts", "issue",
     "execution_issue", "batch_progress", "validation", "recovery_history", "evidence", "error",
     "warnings", "profile", "budget", "activity", "execution_started_at", "historical", "readonly", "connected",
@@ -148,8 +148,16 @@ def runtime_agent_snapshot(host, *, include_outcomes=False):
     state = host.snapshot()
     stages = host.operations.stages.snapshot() if host.operations.stages else {"stages": [], "stage_index": 0}
     multi = getattr(agent, "multi_agent", None)
-    task_id = agent.cfg.get_value("agent_run.task_id") if agent.cfg.has_attr("agent_run") else None
-    client_id = agent.cfg.get_value("agent_run.client_id") if agent.cfg.has_attr("agent_run") else None
+    identity = host.events.identity
+    task_id = identity.get("task_id")
+    client_id = identity.get("client_id")
+    recovery = multi.recovery_status() if multi else {}
+    if not multi and getattr(agent, "_need_human", False):
+        current = next((stage for stage in stages["stages"] if stage["index"] == stages["stage_index"]), None)
+        if current and current["needs_human_check"]:
+            recovery = {"issue": {"id": f"review-{stages['control_revision']}", "kind": "review",
+                                   "summary": current["name"], "next_action": "Review the current stage."},
+                        "actions": ["review"]}
     children = []
     if multi:
         for sub_id, item in multi.sub_snapshots().items():
@@ -159,7 +167,7 @@ def runtime_agent_snapshot(host, *, include_outcomes=False):
     return {**state, **stages, "status": task_status(state), "task_id": task_id,
             "client_id": client_id,
             "workflow": getattr(agent, "workflow_ref", ""), "children": children,
-            "recovery": multi.recovery_status() if multi else {},
+            "recovery": recovery, "agent_role": identity.get("agent_role", "single"),
             "stage_issues": multi.stage_issues() if multi else [],
             "instructions": copy.deepcopy(multi.operator_instructions[-100:]) if multi else [],
             **panel_snapshot(host.controller, include_outcomes=include_outcomes),

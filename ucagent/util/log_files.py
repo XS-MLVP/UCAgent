@@ -22,12 +22,15 @@ def sub_log_path(base, sub_id, attempt):
     return target
 
 
-def super_log_files(settings, task_id, client_id):
+def super_log_files(settings, workspace, client_id):
     """Derive one execution's files from trusted absolute launch paths."""
     if not settings:
         return {}
     import re
-    for value in (settings["run_id"], task_id, client_id):
+    root = Path(workspace)
+    if not root.is_absolute():
+        raise ValueError("Invalid workspace identity")
+    for value in (settings["run_id"], client_id):
         if not isinstance(value, str) or re.fullmatch(r"[A-Za-z0-9_-]+", value) is None:
             raise ValueError("Invalid log execution identity")
     result = {}
@@ -35,8 +38,8 @@ def super_log_files(settings, task_id, client_id):
         base = Path(settings[channel])
         if not base.is_absolute():
             raise ValueError("Launch log paths must be absolute")
-        target = base.parent / "agents" / settings["run_id"] / "super" / task_id / client_id / base.name
-        if not target.resolve().is_relative_to(base.parent.resolve()):
+        target = root / "log" / settings["run_id"] / client_id / base.name
+        if not target.resolve().is_relative_to(root.resolve()):
             raise ValueError("Super log path escapes its launch log directory")
         result[channel] = str(target)
     if Path(result["system"]).resolve() == Path(result["messages"]).resolve():
@@ -51,8 +54,7 @@ def log_source_exclusions(settings):
     paths = []
     for channel in ("system", "messages"):
         path = Path(settings[channel]).resolve()
-        paths.extend([path, *(Path(str(path) + f".{index}") for index in range(1, LOG_BACKUPS + 1)),
-                      path.parent / "agents"])
+        paths.extend([path, *(Path(str(path) + f".{index}") for index in range(1, LOG_BACKUPS + 1))])
     return paths
 
 

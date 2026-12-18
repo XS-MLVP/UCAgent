@@ -223,3 +223,7 @@ UCAGENT_RUN_XPRA_INTEGRATION=1 python -m pytest -q tests/test_api_xpra_full_runt
 该测试先用 Picker 和 Verilator 从 Adder RTL 导出并编译真实 DUT 包，再通过 UCAgent CLI 加载默认工作流，依次验证 Web Terminal、Web Console 模式与 CMD API、Xpra 的共存表现——包括真实 Console 命令执行、终端输入输出、心跳注册后的 Master 认证代理、GUI/Console 会话的创建与删除，以及正常退出 UCAgent 后的进程清理。
 
 测试采用自带的 `blank` 后端且不发起模型请求；仅在显式设置环境变量时运行，普通单元测试不要求本机安装 Xpra 服务端。
+
+## 运行工作区与历史副本
+
+从运行中的 Sub 打开 Xpra 时，默认目录与相对工作目录均在该 Sub 实际使用的共享或独立工作区内解析。Sub 只能访问本次尝试创建的会话，父 Super 可管理所属会话。重试后请从 Agents 重新进入。从 History 选择 **Open copies in Xpra**，服务会在临时目录中复制已保存文件或通过摘要校验的验收产物，不启动验证工作流。对临时副本的修改不回写归档。工具仍以服务账户的权限执行，工作目录不提供操作系统级沙箱。提供历史页面的 Global 或 Master 停止时释放查看进程和临时副本。

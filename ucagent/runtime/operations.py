@@ -454,10 +454,9 @@ class OperationExecutor:
                 if record.model:
                     self._model_id = None
                 if host is not None:
-                    host.events.append(f"{record.command}: {record.state}" +
-                                       (f" — {error['message']}" if error else "") + "\n",
-                                       source="command", kind="result", operation_id=record.id,
-                                       session_id=record.session_id, level="ERROR" if error else "INFO")
+                    receipt = {"state": record.state, "error": error} if record.model else (error or result)
+                    host.events.command(record.command, record.input_line, receipt, operation_id=record.id,
+                                        session_id=record.session_id, level="ERROR" if error else "INFO")
                 self._finish_record(record)
             self.on_change()
 

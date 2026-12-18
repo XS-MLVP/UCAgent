@@ -24,6 +24,7 @@ class GlobalInbox:
     def __init__(self, host, root, *, service=None):
         """Restore delivery state without replaying tool actions from interrupted turns."""
         self.host, self.events = host, host.events
+        self.events.identity.update(session_id=Path(root).name, agent_role="global")
         self.service = service
         self.path = Path(root) / "inbox.json"
         self.items = json.loads(self.path.read_text()) if self.path.exists() else []

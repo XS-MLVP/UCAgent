@@ -2,7 +2,7 @@
 
 ## Formal verification
 FORMAL_DIR   := examples/Formal
-FORMAL_CWD   ?= workspace/formal_$*
+FORMAL_CWD   ?= $(WORKSPACE)/formal_$*
 FORMAL_CMD = $(CMD) $(FORMAL_CWD)/ $* --application formal:formal -s -hm --tui
 
 formal_init_%: ## Prepare a formal verification workspace

@@ -1,6 +1,7 @@
 """Project one Master's live actors and saved execution history without UI state."""
 from copy import deepcopy
 from dataclasses import dataclass
+import shlex
 import time
 
 from ucagent.runtime.agent_view import freeze_display, label_sub_agents, project_task_status, sub_presentation
@@ -124,6 +125,8 @@ class TaskViews:
             if previous and previous["task_id"] != task_id:
                 raise
             return disconnected(previous, error), cache
+        if row.get("agent_role") == "single":
+            return project_super(row, previous), None
         key = (task_id, row["client_id"], after, before, row.get("process_status"),
                row.get("revision") if row.get("final") else None, bool(row.get("final")),
                bool(row.get("history_complete")))
@@ -222,10 +225,31 @@ class TaskViews:
                 return page
         return self.client.events_page(stream.task_id, live=False, **selection)
 
-    def logs(self, stream: Stream):
-        """Read exact saved actor logs and reserve preparation logs for Super."""
-        if self.session:
-            self.session.require_visible(self.client.task(stream.task_id))
-        channels = ("messages", "system") if stream.sub_id else ("messages", "system", "preparation")
-        return {channel: self.client.log_tail(stream.task_id, client_id=stream.client_id,
-                sub_id=stream.sub_id, sub_attempt=stream.sub_attempt or 1, channel=channel) for channel in channels}
+    def _verify_target(self, row):
+        """Reauthorize a rendered selection before dispatching an operator action."""
+        current = self.initial_snapshot(row["task_id"])
+        if current["client_id"] != row["client_id"] or current["readonly"]:
+            raise ValueError("Execution changed or ended. Reopen the task.")
+
+    def send(self, row, text, *, command, session_id):
+        """Route actor input to the pinned parent command owner."""
+        self._verify_target(row)
+        params = {"expected_client_id": row["client_id"]}
+        if row.get("sub_id"):
+            params.update(guide_sub=row["sub_id"], attempt=row["sub_attempt"])
+            text = f"Regarding Sub {row['sub_id']}: {text}"
+        line = text if command else "workflow_message " + shlex.quote(text)
+        return self.client.cmd(row["task_id"], "cmd", params=params, method="POST", body={"cmd": line, "session_id": session_id})
+
+    def recover(self, row, request):
+        """Use the same interruption fence as the browser."""
+        from uuid import uuid4
+        self._verify_target(row)
+        body = {**request, "client_id": row["client_id"], "expected_revision": row["control_revision"],
+                "session_id": uuid4().hex}
+        return self.client.cmd(row["task_id"], "runtime/recover", method="POST", body=body)
+
+    def pause(self, row):
+        """Fence a local pause to the observed child process."""
+        self._verify_target(row)
+        return self.client.pause_task(row["task_id"], expected_client_id=row["client_id"])

@@ -189,7 +189,8 @@ def test_interrupted_preparation_preserves_partial_assets(managed):
     task["process_status"] = "preparing"
     ws["workflow_preparation"]["status"] = "preparing"
     partial = Path(ws["picker_workspace"])
-    partial.mkdir(parents=True)
+    from ucagent.util.project import declare_project
+    declare_project(partial, "super", task["dut_name"], task_id=task["task_id"], task_name=task["task_name"])
     (partial / "partial.txt").write_text("preserve me")
     server._save_db()
     server.stop()
@@ -231,8 +232,8 @@ def test_scoped_credentials_and_late_heartbeat_cannot_release_new_capacity(manag
         assert "child-test" not in response.text and "secret=value" not in response.text
 
 
-def test_old_web_workspace_uses_common_relaunch_validation(managed, monkeypatch):
-    """An existing Web workspace enters Multi without copying or resetting stage progress."""
+def test_single_cannot_be_relaunched_as_super(managed):
+    """A Single retains its own workflow and progress when a Super launch targets it."""
     server, request = managed
     original = Path(server.workspace) / "web-task/workspace"
     (original / ".ucagent").mkdir(parents=True)
@@ -241,15 +242,8 @@ def test_old_web_workspace_uses_common_relaunch_validation(managed, monkeypatch)
     (original / ".ucagent/ucagent_info.json").write_text(json.dumps(progress))
     (original / "partial-ut.py").write_text("# existing tests")
     ws = server._register_relaunch_workspace_from_path(str(original))
-    def launch(req, current_ws, prepared, compile_info, picker_status):
-        """Verify that the shared relaunch builder targets the original business directory."""
-        assert prepared["picker_workspace"] == str(original)
-        assert not req.get("no_history")
-        return server._create_task_record({"task_id": ws["task_id"], "workspace_id": ws["workspace_id"],
-                                         "client_id": req["client_id"], "cli_args_structured": req})
-    monkeypatch.setattr(server, "_launch_validated_task", launch)
-    task = server._run_relaunch({**request, "task_id": ws["task_id"], "workspace_id": ws["workspace_id"]})
-    assert task["agent_role"] == "super" and task["workflow"] == request["workflow"]
+    with pytest.raises(ValueError, match="Single task"):
+        server._run_relaunch({**request, "task_id": ws["task_id"], "workspace_id": ws["workspace_id"]})
     assert json.loads((original / ".ucagent/ucagent_info.json").read_text())["stage_index"] == 1
     assert (original / "partial-ut.py").read_text() == "# existing tests"
 
@@ -362,40 +356,39 @@ def test_acceptance_publication_recovers_from_saved_snapshot(managed):
     assert archived.read_text() == "evidence" and receipt == result.artifacts[0].model_dump()
 
 
-@pytest.mark.parametrize("nested", [False, True])
-def test_workspace_output_base_and_preparation_exclusions(managed, nested):
-    """Global output is nested without copying its controller or earlier results as input."""
+@pytest.mark.parametrize("name", [None, "Adder-UT"])
+def test_workspace_output_base_and_preparation_exclusions(managed, name):
+    """Super and Global are siblings. Neither the controller nor other tasks are DUT inputs."""
     server, request = managed
-    base = Path(server.workspace) / "output" if nested else Path(server.workspace)
-    if nested:
-        controller = base / "default"
-        controller.mkdir(parents=True)
-        (controller / "controller.txt").write_text("generated controller state")
-        occupied = base / "task-000001"
-        occupied.mkdir()
-        (occupied / "old-result.txt").write_text("existing unmanaged output")
-        request.update(base_root=str(base), owner_session_id=str(controller))
+    root = Path(server.workspace)
+    controller = root / "global"
+    controller.mkdir()
+    (controller / "controller.txt").write_text("generated controller state")
+    occupied = root / "task-000001"
+    occupied.mkdir()
+    (occupied / "old-result.txt").write_text("existing unmanaged output")
+    if name:
+        request["task_name"] = name
     task = prepare(server, request)
     ws = server._get_workspace(task["workspace_id"])
-    assert Path(ws["workspace_dir"]) == base / task["task_id"]
-    assert Path(ws["picker_workspace"]) == base / task["task_id"] / "workspace"
-    assert Path(ws["base_root"]) == base
-    assert not (Path(ws["picker_workspace"]) / "output").exists()
-    if nested:
-        assert task["task_id"] == "task-000002"
-        assert (occupied / "old-result.txt").read_text() == "existing unmanaged output"
+    assert task["task_id"] == "task-000002"
+    assert Path(ws["workspace_dir"]) == root / ("task-" + name if name else task["task_id"])
+    assert ws["picker_workspace"] == ws["workspace_dir"]
+    assert Path(ws["base_root"]) == root
+    assert not (Path(ws["workspace_dir"]) / "global").exists()
+    assert (occupied / "old-result.txt").read_text() == "existing unmanaged output"
 
 
 def test_workspace_output_root_cannot_escape_master(managed, tmp_path):
     """Neither a direct path nor a directory symlink can allocate outside the project."""
-    server, _ = managed
+    server, request = managed
     outside = tmp_path / "outside"
     outside.mkdir()
-    link = Path(server.workspace) / "escaped-output"
+    link = Path(server.workspace) / "task-escape"
     link.symlink_to(outside, target_is_directory=True)
-    for base in (outside, link):
-        with pytest.raises(ValueError, match="base_root"):
-            server._create_workspace(base_root=str(base))
+    for name in ("../outside", str(outside), "escape", "000001", "task-duplicate"):
+        with pytest.raises(ValueError):
+            server._run_task_launch({**request, "task_name": name})
     assert not server._workspaces and not list(outside.iterdir())
 
 
@@ -864,3 +857,40 @@ def get_plugin():
     assert copied.read_text() == "evidence" and copied.stat().st_mode & 0o222 == 0
     assert server._run_task_launch(followup)["task_id"] == successor["task_id"]
     assert len(server._tasks) == 2 and len(server._workspaces) == 2
+
+
+def test_named_super_reserves_directory_before_preparation(managed):
+    """A pending reservation and an unrelated later directory both prevent reuse."""
+    server, request = managed
+    request["task_name"] = "Adder"
+    task = server._run_task_launch(request)
+    target = Path(server.workspace) / "task-Adder"
+    assert not target.exists()
+    with pytest.raises(ValueError, match="already in use"):
+        server._run_task_launch({**request, "submission_key": "other"})
+    target.mkdir()
+    (target / "external").write_text("unchanged")
+    server._dispatch_waiting_tasks()
+    server._preparation_jobs[task["task_id"]].thread.join(5)
+    server._refresh_workflow_tasks()
+    assert task["process_status"] == "failed"
+    with pytest.raises(ValueError, match="already in use"):
+        server._run_relaunch({"task_id": task["task_id"], "retry_preparation": True})
+    assert (target / "external").read_text() == "unchanged"
+
+
+@pytest.mark.parametrize("stop_first", [False, True])
+def test_delete_unprepared_super_releases_name(managed, stop_first):
+    """Deleting a task that never prepared releases its name without deleting files."""
+    server, request = managed
+    request["task_name"] = "Adder"
+    task = server._run_task_launch(request)
+    with TestClient(server._app) as client:
+        client.auth = ("", "operator-test")
+        if stop_first:
+            assert client.post(f"/api/task/{task['task_id']}/stop", json={}).status_code == 200
+        assert client.delete(f"/api/task/{task['task_id']}").status_code == 200
+    assert not (Path(server.workspace) / "task-Adder").exists()
+    replacement = server._run_task_launch({**request, "submission_key": "replacement"})
+    assert replacement["task_id"] != task["task_id"]
+    assert replacement["workspace_dir"] == task["workspace_dir"]

@@ -127,7 +127,7 @@ test('Workspace resets and completion requests carry the page session identity',
 
 test('Session creation works with UUID, random bytes, and no crypto object', () => {
   const begin=agentHtml.indexOf('const _commandSession =');
-  const declaration=agentHtml.slice(begin,agentHtml.indexOf('let _runtimeInTui',begin));
+  const declaration=agentHtml.slice(begin,agentHtml.indexOf('let _consoleChatMode',begin));
   for (const crypto of [{randomUUID:()=> 'uuid-session'}, {getRandomValues:bytes=>bytes.fill(23)}, undefined]) {
     const context=vm.createContext({crypto,Uint8Array});
     vm.runInContext(declaration,context);
@@ -191,3 +191,34 @@ for (const saved of [null, '[0,1,2,3]', '[]']) {
     await renderAndCheck();
   });
 }
+
+test('Global offers controls for the observed process, execution and acceptance state', () => {
+  const tree=fs.readFileSync(path.join(server,'static/share/agents.js'),'utf8');
+  const context=vm.createContext({});
+  vm.runInContext(tree.slice(tree.indexOf('function taskActions('),tree.indexOf('function entry(')),context);
+  const actions=(process_status,status,extra={})=>Array.from(context.taskActions({
+    process_status,status,cmd_api:{status:'running'},...extra,
+  }));
+  assert.deepEqual(actions('waiting','queued'),['cancel']);
+  assert.deepEqual(actions('preparing','preparing'),['cancel']);
+  assert.deepEqual(actions('running','running'),['pause','cancel']);
+  assert.deepEqual(actions('running','paused'),['continue','cancel']);
+  assert.deepEqual(actions('running','waiting_human'),['cancel']);
+  assert.deepEqual(actions('running','pausing'),['cancel']);
+  assert.deepEqual(actions('stopping','stopping'),[]);
+  assert.deepEqual(actions('failed','failed'),['continue']);
+  assert.deepEqual(actions('stopped','cancelled',{continuation:{status:'pending'}}),[]);
+  assert.deepEqual(actions('stopped','succeeded',{task_outcome:'succeeded',evidence_status:'accepted'}),[]);
+});
+
+test('Sub guidance keeps Tab navigation and cannot enter runtime chat mode', () => {
+  const p=page(agentHtml,'function _consoleChatToggleAvailable()', 'function _setRuntimeBusy(', {
+    _runtimeBusy:false, _acItems:[], setTimeout(){},
+  });
+  p.context.document.documentElement={dataset:{role:'sub'}};
+  p.elements['#runtime-autocomplete']={style:{display:'none'}};
+  assert.equal(p.run('_consoleChatToggleAvailable()'),false);
+  p.run("handleCmdKeydown({key:'Tab'})");
+  p.context.document.documentElement.dataset.role='single';
+  assert.equal(p.run('_consoleChatToggleAvailable()'),true);
+});

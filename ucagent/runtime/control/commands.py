@@ -269,7 +269,13 @@ class CommandRegistry:
         spec = self.resolve(name)
         spec.parse(tail[0] if tail else "")
         if spec.owner not in {"services", "stages"} and not spec.blocking:
-            return self.execute(command, session)
+            result = self.execute(command, session)
+            host = getattr(self.controller, "host", None)
+            if host and session.workspace == Path(host.agent.workspace).resolve() and spec.owner != "view":
+                data = result.data
+                if not (isinstance(data, dict) and "id" in data and "state" in data):
+                    host.events.command(spec.name, command, data, session_id=session.id)
+            return result
         owner = self.controller._operation_owner()
         request = replace(session)
         request.cwd = session.cwd

@@ -57,7 +57,8 @@ class TaskQueue:
     @staticmethod
     def active_count(tasks):
         """Count reserved process slots until their actual executor has drained."""
-        return sum(task.get("process_status") in ACTIVE_TASK_STATUSES for task in tasks)
+        return sum(task.get("process_status") in ACTIVE_TASK_STATUSES and task.get("agent_role") != "global"
+                   for task in tasks)
 
     @staticmethod
     def capacity(tasks, request, *, exclude=None):

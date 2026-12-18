@@ -30,11 +30,11 @@ def register_master_xpra_routes(app, server, browser_access):
             await websocket.close(code=4503, reason="The task CMD service is unavailable.")
             return
         try:
-            target = server._cmd_proxy_url(task, f"api/xpra/sessions/{session_id}/client/")
+            target, password = server._task_cmd_target(task, f"api/xpra/sessions/{session_id}/client/")
         except ValueError:
             await websocket.close(code=4503, reason="The task CMD service has no connection address.")
             return
-        await connect(websocket, target, cmd.get("password", ""))
+        await connect(websocket, target, password)
 
     @app.websocket("/agent/{agent_id}/cmd/api/xpra/sessions/{session_id}/client/")
     async def agent_client(websocket: WebSocket, agent_id: str, session_id: str):

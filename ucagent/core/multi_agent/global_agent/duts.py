@@ -3,6 +3,8 @@ from pathlib import Path
 import os
 import re
 
+from ucagent.util.project import source_roots
+
 
 class DUTCatalog:
     """Resolve concrete DUT/source pairs, requiring clarification for ambiguous names."""
@@ -10,7 +12,7 @@ class DUTCatalog:
     def __init__(self, project, roots=(), runtime_root=None):
         """Retain the project and additional explicitly allowed source roots."""
         self.project = Path(project).resolve()
-        self.roots = list(dict.fromkeys([self.project, *[(self.project / p).resolve() for p in roots]]))
+        self.roots = list(source_roots(self.project, roots))
         self.runtime_root = Path(runtime_root).resolve() if runtime_root else None
         self.excluded_paths = ()
 
@@ -37,7 +39,8 @@ class DUTCatalog:
                 dirs[:] = sorted(name for name in dirs if not name.startswith('.') and name not in {
                     "node_modules", "__pycache__", "guide_doc", "docs", "tests", "ucagent", "build"}
                     and not (path / name).is_symlink()
-                    and not ((path / name / ".ucagent/project.json").is_file()
+                    and not (((path / name / ".ucagent/project.json").is_file()
+                              or (path / name / "global/.ucagent/global.json").is_file())
                              and (path / name).resolve() != self.project)
                     and not any((path / name).resolve().is_relative_to(root) for root in self.excluded_paths)
                     and not (self.runtime_root and (path / name).resolve().is_relative_to(self.runtime_root)))

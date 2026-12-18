@@ -1,31 +1,29 @@
-"""Connect a TUI to an existing Agent without constructing a workflow."""
+"""Connect a TUI to a project without constructing a workflow."""
 
 
 def add_attach_arguments(parser):
-    """Declare the target session directory and Agent ID."""
-    parser.add_argument("session_dir")
-    parser.add_argument("--agent", required=True)
+    """Select a project, optional managed actor and optional archived controller."""
+    parser.add_argument("workspace", help="Single or multi project root")
+    parser.add_argument("--agent", help="Super task ID in the Global tree")
+    parser.add_argument("--sub", help="Sub ID under the selected Super")
+    parser.add_argument("--execution", help="Saved project execution ID")
 
 
-def discover_task_views(directory):
-    """Bind an independent attachment to the Master named by its session directory."""
-    import json
-    from pathlib import Path
-    from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
-    from ucagent.runtime.views.tasks import TaskViews
+def attach(workspace, agent=None, sub=None, execution=None):
+    """Open a non-owning TUI and leave the original controller running on detach."""
+    from ucagent.interfaces.server.project_client import ProjectClient
+    from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView, SubAgentView
+    from ucagent.interfaces.terminal.tui.global_app import AttachApp, GlobalApp
 
-    state = json.loads((Path(directory) / "session.json").read_text())
-    client = MasterTaskClient.discover(state["workspace_dir"])
-    if client is None:
-        raise ValueError("Master is offline; reopen this project's Global or Web manager")
-    return TaskViews(client)
-
-
-def attach(session_dir, agent):
-    """Open the named Agent's session in a TUI."""
-    from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView
-    from ucagent.interfaces.terminal.tui.global_app import AttachApp
-
-    view = SuperAgentView(discover_task_views(session_dir), agent)
+    client = ProjectClient(workspace, client_id=execution)
+    if agent and client.role != "global":
+        raise ValueError("--agent requires a multi project")
+    if client.role == "global" and not agent:
+        GlobalApp(remote=client).run()
+        return
+    view = SuperAgentView(client, agent or client.task_id)
     view.initial_snapshot()
+    if sub:
+        view = SubAgentView(view, sub)
+        view.snapshot()
     AttachApp(view).run()

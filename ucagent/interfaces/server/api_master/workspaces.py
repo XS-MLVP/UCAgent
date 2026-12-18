@@ -10,6 +10,7 @@ import secrets
 import shutil
 from typing import Any, Dict, List, Optional, Tuple
 from ucagent.util.log import warning
+from ucagent.util.project import super_directory
 
 from ucagent.interfaces.server.api_master.common import (
     _CATEGORY_DIRS,
@@ -83,16 +84,13 @@ class WorkspaceMixin:
         if "compile" not in ws:
             ws["compile"] = {}
             changed = True
-        if "picker_workspace" not in ws and root:
-            ws["picker_workspace"] = os.path.join(root, "workspace")
-            changed = True
         if not ws.get("base_root"):
             ws["base_root"] = self.workspace
             changed = True
         if not ws.get("task_id") and workspace_id:
             ws["task_id"] = workspace_id
             changed = True
-        manual_relaunch = bool(ws.get("manual_relaunch_workspace"))
+        manual_relaunch = bool(ws.get("manual_relaunch_workspace") or ws.get("workflow_preparation"))
         file_status = str(status_data.get("status") or "").strip()
         launch_status = str(ws.get("launch_status") or ws.get("status") or file_status or "").strip()
         if file_status == "launched":
@@ -257,14 +255,18 @@ class WorkspaceMixin:
         self._mark_dirty()
         return self._workspace_public(self._get_workspace(workspace_id))
 
-    def _create_workspace(self, base_root: str | None = None) -> Dict[str, Any]:
-        """Reserve a shared workspace under the selected in-project output root."""
-        base_root = os.path.realpath(os.path.join(self.workspace, base_root or self.workspace))
-        if not _path_is_under(os.path.realpath(self.workspace), base_root):
-            raise ValueError("Workspace base_root must be inside the management root")
+    def _create_workspace(self, *, workflow=False, task_name=None) -> Dict[str, Any]:
+        """Reserve a persistent Super directory or an isolated upload staging area."""
+        base_root = self.workspace if workflow else os.path.join(self.workspace, ".ucagent", "staging")
         workspace_id = self._allocate_task_id(base_root=base_root)
-        ws_dir = os.path.join(base_root, workspace_id)
-        picker_workspace = os.path.join(ws_dir, "workspace")
+        if workflow:
+            ws_dir = str(super_directory(base_root, workspace_id, task_name))
+            if os.path.lexists(ws_dir) or next(self._workspaces.keys_where(workspace=ws_dir, limit=1), None):
+                raise ValueError(f"Task directory already in use: {ws_dir}. Select the existing task or another name.")
+            picker_workspace = ws_dir
+        else:
+            ws_dir = os.path.join(base_root, workspace_id)
+            picker_workspace = os.path.join(ws_dir, "workspace")
         now = _now()
         ws = {
             "workspace_id": workspace_id,
@@ -289,15 +291,15 @@ class WorkspaceMixin:
     def _safe_launch_workspace_dir(self, workspace_id: str, ws_dir: str) -> bool:
         if not ws_dir:
             return False
-        base_root = os.path.realpath(self.workspace)
+        base_root = os.path.join(os.path.realpath(self.workspace), ".ucagent", "staging")
         root = os.path.realpath(ws_dir)
-        if root == base_root or not _path_is_under(base_root, root):
+        if os.path.dirname(root) != base_root or os.path.islink(ws_dir):
             return False
         name = os.path.basename(root)
         workspace_id = str(workspace_id or "").strip()
         if workspace_id:
             return name == workspace_id
-        return bool(name.startswith("ucagent_launch_") or re.fullmatch(r"(?:[0-9a-f]{16}|task-[0-9]{6,})", name))
+        return bool(re.fullmatch(r"task-[0-9]{6,}", name))
 
     def _launch_tmp_marker_path(self, ws_dir: str) -> str:
         return os.path.join(ws_dir, _LAUNCH_TMP_MARKER_FILE)
@@ -410,7 +412,7 @@ class WorkspaceMixin:
                     raise KeyError(f"Workspace '{workspace_id}' not found")
                 self._normalize_workspace_locked(ws)
                 ws_dir = str(ws.get("workspace_dir") or "")
-                picker_workspace = str(ws.get("picker_workspace") or os.path.join(ws_dir, "workspace"))
+                picker_workspace = ws["picker_workspace"]
                 task_id = str(ws.get("task_id") or workspace_id)
             if not self._safe_launch_workspace_dir(workspace_id, ws_dir):
                 raise ValueError(f"Refusing to create unsafe launch workspace directory: {ws_dir}")
@@ -439,6 +441,8 @@ class WorkspaceMixin:
 
     def _mark_workspace_launched(self, workspace_id: str, task_id: str) -> None:
         try:
+            if self._get_workspace(workspace_id).get("launch_status") == "launched":
+                return
             ws = self._touch_workspace_launch_session(workspace_id, status="launched")
         except KeyError:
             return
@@ -483,10 +487,11 @@ class WorkspaceMixin:
                 cleaned += 1
                 self._mark_dirty()
             # A scandir iterator retains a directory handle, not all historical paths.
-            if not os.path.isdir(self.workspace):
+            staging = os.path.join(self.workspace, ".ucagent", "staging")
+            if not os.path.isdir(staging):
                 return cleaned
             if getattr(self, "_orphan_scan", None) is None:
-                self._orphan_scan = os.scandir(self.workspace)
+                self._orphan_scan = os.scandir(staging)
             for _ in range(50):
                 entry = next(self._orphan_scan, None)
                 if entry is None:

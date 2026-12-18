@@ -574,6 +574,30 @@
     "required": false,
     "hidden": true
   },
+  "task_name": {
+    "options": [
+      "--task-name"
+    ],
+    "default": null,
+    "const": null,
+    "nargs": null,
+    "type": null,
+    "choices": null,
+    "required": false,
+    "hidden": false
+  },
+  "prepare_options": {
+    "options": [
+      "--prepare-options"
+    ],
+    "default": null,
+    "const": null,
+    "nargs": null,
+    "type": "parse_preparation_options",
+    "choices": null,
+    "required": false,
+    "hidden": false
+  },
   "max_parallel_subs": {
     "options": [
       "--max-subs"

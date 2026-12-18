@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def project(root, mode='multi'):
     """Build a project with representative state, logs and user inputs."""
     declare_project(root, mode, 'Adder' if mode == 'single' else None)
-    for name in ('.ucagent/master_db/management.sqlite3', 'output/task-000001/workspace/result',
+    for name in ('.ucagent/master_db/management.sqlite3', 'task-000001/result',
                  'ut_project/results/test.fst', 'log/global/run.log', 'Adder/Adder.sv'):
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -38,8 +38,8 @@ def test_clean_one_project_completely_and_keep_sources(tmp_path, mode):
     (a / 'source-link').symlink_to(source, target_is_directory=True)
     assert clean_project(a)
     assert not a.exists()
-    assert (b / '.ucagent/project.json').is_file()
-    assert (b / 'output/task-000001/workspace/result').is_file()
+    assert (b / 'global/.ucagent/global.json').is_file()
+    assert (b / 'task-000001/result').is_file()
     assert (source / 'input.dat').read_text() == 'source'
     assert clean_project(a) is False
     assert not a.exists()
@@ -47,8 +47,8 @@ def test_clean_one_project_completely_and_keep_sources(tmp_path, mode):
 
 @pytest.mark.parametrize('lease_path', [
     '.ucagent/controller.lock', '.ucagent/master_db/writer.lock',
-    'output/default/controller.lock',
-    'output/task-000001/workspace/.ucagent/controller.lock',
+    'global/.ucagent/controller.lock',
+    'task-000001/.ucagent/controller.lock',
 ])
 def test_cleanup_refuses_active_controller_master_or_child(tmp_path, lease_path):
     """A live child still protects the project after its parent controller exits."""
@@ -58,7 +58,7 @@ def test_cleanup_refuses_active_controller_master_or_child(tmp_path, lease_path)
         stack.callback(lease.close)
         with pytest.raises(RuntimeError, match='in use'):
             clean_project(root)
-        assert (root / 'output/task-000001/workspace/result').is_file()
+        assert (root / 'task-000001/result').is_file()
     assert clean_project(root)
 
 
@@ -165,7 +165,7 @@ def test_cache_cleanup_preserves_project_sources_venv_and_arbitrary_outputs(repo
     assert all(not (repository / name).exists() for name in removable)
     assert all((repository / name).exists() for name in preserved)
     assert (repository / 'workspace/ut_project/results/test.fst').is_file()
-    assert (repository / 'ucagent/custom-project/.ucagent/project.json').is_file()
+    assert (repository / 'ucagent/custom-project/global/.ucagent/global.json').is_file()
 
 
 def test_cache_cleanup_preserves_project_named_like_build_output(repository, tmp_path):
@@ -176,7 +176,7 @@ def test_cache_cleanup_preserves_project_named_like_build_output(repository, tmp
     (external / 'keep').touch()
     (repository / 'site').symlink_to(external, target_is_directory=True)
     clean_repository_cache(repository)
-    assert (repository / 'build/.ucagent/project.json').is_file()
+    assert (repository / 'build/global/.ucagent/global.json').is_file()
     assert (external / 'keep').is_file()
 
 
@@ -189,7 +189,7 @@ def test_make_clean_selects_default_or_custom_project(repository, selection):
     env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE='1', PYTHONSAFEPATH='1')
     command = ['make', '--no-print-directory', 'clean', f'PYTHON={sys.executable} -S']
     if selection:
-        command.append(f'MULTI_WORKSPACE={selection}')
+        command.append(f'WORKSPACE={selection}')
     result = subprocess.run(command, cwd=repository, env=env, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
     assert not (repository / (selection or 'workspace')).exists()
@@ -265,7 +265,7 @@ def test_cache_cleanup_skips_active_project_and_symlinked_source_tree(repository
         clean_repository_cache(repository)
     finally:
         lease.close()
-    assert (active / '.ucagent/project.json').is_file()
+    assert (active / 'global/.ucagent/global.json').is_file()
     assert (external / '__pycache__/keep.pyc').is_file()
 
 

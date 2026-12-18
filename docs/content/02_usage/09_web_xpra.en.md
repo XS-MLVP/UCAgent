@@ -223,3 +223,7 @@ UCAGENT_RUN_XPRA_INTEGRATION=1 python -m pytest -q tests/test_api_xpra_full_runt
 The test builds a real DUT package from Adder RTL using Picker and Verilator, then loads the default workflow through the UCAgent CLI to verify CMD API and Xpra alongside both Web Terminal and Web Console modes—covering Console command execution, terminal I/O, authenticated Master proxying after heartbeat registration, GUI and Console session lifecycle, and process cleanup on clean exit.
 
 It uses the built-in `blank` backend without making model requests, and runs only when explicitly enabled; standard unit tests do not require a local Xpra server.
+
+## Live and archived workspaces
+
+On a running Sub, the initial directory and relative working directory are resolved inside its actual shared or isolated workspace. A Sub can access only its own attempt’s sessions. Its parent Super can manage all sessions it owns. Reopen Agents after a retry. From History, **Open copies in Xpra** creates a temporary directory containing only saved files or accepted, digest-verified artifacts. This does not launch a verification workflow. Changes in this directory are disposable. The viewer still runs local programs with the service account’s permissions. A working directory is not an OS sandbox. The serving Global or Master releases viewer processes and copies when it stops.

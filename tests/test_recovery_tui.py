@@ -35,8 +35,10 @@ class View:
         """No messages are needed to render persisted interruption state."""
         return {"data": [], "cursor": cursor}
 
-    def recover(self, request):
+    def recover(self, snapshot, request):
         """Record an explicit action without creating a model or process."""
+        assert snapshot["control_revision"] == 4
+        assert request["issue_id"] == snapshot["recovery"]["issue"]["id"]
         self.calls.append(request)
         self.data["recovery"]["issue"] = None
         self.data["recovery"]["actions"] = []

@@ -765,3 +765,17 @@ def test_terminal_console_and_xpra_remain_independent(cmd_server):
     finally:
         console.stop()
         terminal.stop()
+
+
+def test_sub_viewer_belongs_to_one_attempt(manager):
+    """A shared cwd does not grant one Sub access to another attempt's application."""
+    actor = ("stage-001-test-sub-001", 1)
+    session = manager.create(sys.executable, actor=actor)
+    key = session["id"]
+    assert manager.list(actor=actor)["sessions"][0]["id"] == key
+    for other in [(actor[0], 2), ("stage-001-test-sub-002", 1)]:
+        assert manager.list(actor=other)["sessions"] == []
+        for operation in (manager.get, manager.socket_path, manager.delete):
+            with pytest.raises(XpraError, match="does not exist"):
+                operation(key, actor=other)
+    assert manager.delete(key, actor=actor)["deleted"]

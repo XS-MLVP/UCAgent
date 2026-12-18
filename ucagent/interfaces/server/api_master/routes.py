@@ -139,7 +139,7 @@ class RoutesMixin:
                         return xpra_browser_access.grant(request, response)
                 except (aiohttp.ClientConnectorError, aiohttp.ServerDisconnectedError, aiohttp.ClientOSError, asyncio.TimeoutError) as exc:
                     last_exc = exc
-                    if attempt >= 2:
+                    if request.method not in {"GET", "HEAD"} or attempt >= 2:
                         break
                     await asyncio.sleep(0.15 * (attempt + 1))
             raise HTTPException(status_code=502, detail=f"Failed to proxy {failure_label}: {last_exc}") from last_exc
@@ -773,10 +773,8 @@ class RoutesMixin:
                 "files": files,
             }
 
-        @app.get("/api/projects", dependencies=[Depends(_check_password)])
-        def list_projects():
-            """List registered project roots without reading their task artifacts."""
-            return {"projects": self.views.projects(self._task_public)}
+        from ucagent.interfaces.server.api_master.project_routes import cmd_mount, register_project_routes
+        register_project_routes(app, self, _check_password, _proxy_http_request, xpra_browser_access)
 
         @app.post("/api/projects", dependencies=[Depends(_check_password)])
         def open_project(body: Dict[str, Any] = Body(...)):
@@ -1351,7 +1349,8 @@ class RoutesMixin:
         @app.get("/api/management", dependencies=[Depends(_check_password)])
         def management_identity():
             """Identify a management root before another frontend attaches to it."""
-            return {"workspace": os.path.realpath(self.workspace)}
+            return {"workspace": os.path.realpath(self.workspace),
+                    "source_roots": [str(path) for path in self.workflow_source_roots()]}
 
         @app.get("/api/workspaces", dependencies=[Depends(_check_password)])
         def list_workspaces(source_workspace: str = "", workspace_id: str = "", after: str = "",
@@ -1416,12 +1415,16 @@ class RoutesMixin:
 
         @app.get("/api/task/{task_id}/events", dependencies=[Depends(_check_password)])
         def historical_events(task_id: str, client_id: str, after: int = 0, view: str = "combined",
+                              generation: Optional[str] = None, tail: bool = False,
                               recent: bool = False, limit: int = Query(default=200, ge=1, le=1000),
                               sub_id: Optional[str] = None,
                               sub_attempt: Optional[int] = Query(default=None, ge=0)):
-            """Explain the live-only event contract without interpreting old output archives."""
+            """Page through an exact execution or Sub attempt."""
             try:
-                return self.views.historical_events(task_id, client_id, view, after)
+                return self.views.historical_events(task_id, client_id, view, after, recent=recent, limit=limit,
+                    generation=generation, tail=tail, sub_id=sub_id or "", sub_attempt=sub_attempt)
+            except TaskNotFound as error:
+                raise HTTPException(404, str(error)) from error
             except ValueError as error:
                 raise HTTPException(400, str(error)) from error
 
@@ -1570,6 +1573,16 @@ class RoutesMixin:
                     raise HTTPException(409, "Stale client_id; inspect the current task before stopping")
                 if task["process_status"] in {"stopped", "failed"}:
                     return {"status": "ok", "task": self._task_public(task), "message": "Task already stopped"}
+                if task.get("observed"):
+                    from ucagent.runtime.task_contracts import TaskUnavailable
+                    try:
+                        result = self._single_endpoint(task).request("POST", "/api/cmd",
+                            params={"expected_client_id": task["client_id"]}, body={"cmd": "shutdown"})
+                    except (ValueError, TaskUnavailable) as error:
+                        raise HTTPException(409, str(error)) from error
+                    if result["data"]["state"] in {"failed", "cancelled"}:
+                        raise HTTPException(409, "Single rejected shutdown")
+                    return {"status": "ok", "task": self._task_public(task), "message": "Shutdown requested"}
                 task["stop_requested"] = True
                 if task["process_status"] == "preparing":
                     self._preparation_jobs[task_id].cancelled.set()
@@ -1620,9 +1633,10 @@ class RoutesMixin:
                     task_snapshot = dict(task)
                     self.store.archive(task_snapshot)
                     del self._tasks[task_id]
-                if task_snapshot.get("process_status") == WAITING_TASK_STATUS:
-                    # Cancelling a waiting task also drops its workspace so the
-                    # queued submission leaves nothing behind.
+                workspace = self._workspaces.get(task_snapshot["workspace_id"], {})
+                if (task_snapshot["process_status"] == WAITING_TASK_STATUS
+                        or workspace.get("workflow_preparation", {}).get("status") == "pending"):
+                    # Drop unused reservations, including a task stopped before preparation.
                     removed_dir = self._purge_waiting_task_workspace(task_snapshot)
                     self._close_task_runtime(task_id)
                     self._save_db()
@@ -1642,30 +1656,18 @@ class RoutesMixin:
             if task["cmd_api"].get("status") not in {"running", "starting", "unavailable"}:
                 raise HTTPException(status_code=503, detail="CMD API service is not available")
 
-            target_url = self._cmd_proxy_url(task, quote(subpath, safe="/"))
+            try:
+                target_url, password = self._task_cmd_target(task, quote(subpath, safe="/"))
+            except ValueError as error:
+                raise HTTPException(409, str(error)) from error
             if request.url.query:
                 target_url += "?" + request.url.query
-            headers = self._build_proxy_headers(task["cmd_api"].get("password", ""), dict(request.headers))
+            headers = self._build_proxy_headers(password, dict(request.headers))
             return await _proxy_http_request(
                 request,
                 target_url,
                 headers,
-                {
-                    '"/api/': f'"/task/{task_id}/cmd/api/',
-                    "'/api/": f"'/task/{task_id}/cmd/api/",
-                    '"/workspace': f'"/task/{task_id}/cmd/workspace',
-                    "'/workspace": f"'/task/{task_id}/cmd/workspace",
-                    '"/view/': f'"/task/{task_id}/cmd/view/',
-                    "'/view/": f"'/task/{task_id}/cmd/view/",
-                    '"/complete': f'"/task/{task_id}/cmd/complete',
-                    "'/complete": f"'/task/{task_id}/cmd/complete",
-                    '"/static/': f'"/task/{task_id}/cmd/static/',
-                    "'/static/": f"'/task/{task_id}/cmd/static/",
-                    '"/wave': f'"/task/{task_id}/cmd/wave',
-                    "'/wave": f"'/task/{task_id}/cmd/wave",
-                    '"/surfer': f'"/task/{task_id}/cmd/surfer',
-                    "'/surfer": f"'/task/{task_id}/cmd/surfer",
-                },
+                cmd_mount(f"/task/{task_id}/cmd"),
                 "CMD API",
                 f"/task/{task_id}/cmd",
             )
@@ -1699,22 +1701,7 @@ class RoutesMixin:
                 request,
                 target_url,
                 headers,
-                {
-                    '"/api/': f'"/agent/{agent_id}/cmd/api/',
-                    "'/api/": f"'/agent/{agent_id}/cmd/api/",
-                    '"/workspace': f'"/agent/{agent_id}/cmd/workspace',
-                    "'/workspace": f"'/agent/{agent_id}/cmd/workspace",
-                    '"/view/': f'"/agent/{agent_id}/cmd/view/',
-                    "'/view/": f"'/agent/{agent_id}/cmd/view/",
-                    '"/complete': f'"/agent/{agent_id}/cmd/complete',
-                    "'/complete": f"'/agent/{agent_id}/cmd/complete",
-                    '"/static/': f'"/agent/{agent_id}/cmd/static/',
-                    "'/static/": f"'/agent/{agent_id}/cmd/static/",
-                    '"/wave': f'"/agent/{agent_id}/cmd/wave',
-                    "'/wave": f"'/agent/{agent_id}/cmd/wave",
-                    '"/surfer': f'"/agent/{agent_id}/cmd/surfer',
-                    "'/surfer": f"'/agent/{agent_id}/cmd/surfer",
-                },
+                cmd_mount(f"/agent/{agent_id}/cmd"),
                 "Agent CMD API",
                 f"/agent/{agent_id}/cmd",
             )
