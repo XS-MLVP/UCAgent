@@ -6,9 +6,11 @@ import textwrap
 from xml.etree import ElementTree as XML
 
 from .contracts import CONTRACT, bare_value, contract_rows, tables_by_section
+from .documents import diagram_tokens
 
 
 WARNING = '参考草图（未核验，非实测）'
+FONT_FAMILY = 'Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif'
 TEXT = r'[\w\u3000-\u303f\uff00-\uffef /+.,:（）()-]{1,48}'
 EDGE = re.compile(rf'(?:已知：({TEXT}) \[(E-[A-Z0-9]+(?:-[A-Z0-9]+)*)\]|待核：({TEXT})？) ┄\?→ 待核：({TEXT})？')
 
@@ -25,16 +27,16 @@ def sketch_fence(token):
     return token.type == 'fence' and token.info.strip().lower().split()[:1] == ['rtl-sketch']
 
 
-def reference_sketches(design, tokens):
+def reference_sketches(design, tokens, plan):
     """Require exactly one adjacent sketch per gap, in row order, using only local evidence."""
-    fences = {token.map[0]: token for token in tokens if sketch_fence(token)}
+    fences = {token.map[0]: token for token in diagram_tokens(tokens) if sketch_fence(token)}
     header = CONTRACT['figure_gap_header']
     if not fences and header[0] not in design:
         return []
     tables = sorted((table for group in tables_by_section(design).values() for table in group
                      if table['header'] == header and table['rows']), key=lambda table: table['line'])
     lines = design.splitlines()
-    rows = contract_rows(design)
+    rows = contract_rows(plan)
     evidence = {row['cells'][0] for row in rows['evidence']}
     active = {row['cells'][0] for row in rows['open'] if row['cells'][4] in {'Open', 'Deferred'}}
     sketches = []
@@ -80,7 +82,7 @@ def sketch_svg(sketch):
 
     def label(left, top, value, size=16):
         XML.SubElement(canvas, 'text', x=str(left), y=str(top), fill='#253749',
-                       **{'font-family': 'sans-serif', 'font-size': str(size)}).text = value
+                       **{'font-family': FONT_FAMILY, 'font-size': str(size)}).text = value
 
     label(20, 30, WARNING, 21)
     top = 57
@@ -108,4 +110,6 @@ def sketch_svg(sketch):
         label(431, middle-5, '?')
         top += height + 12
     canvas.set('viewBox', f'0 0 884 {top}')
+    canvas.set('width', '884')
+    canvas.set('height', str(top))
     return XML.tostring(canvas, encoding='utf-8', xml_declaration=True)

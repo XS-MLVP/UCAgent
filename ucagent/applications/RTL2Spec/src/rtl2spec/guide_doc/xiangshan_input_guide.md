@@ -3,6 +3,38 @@
 
 工作区提供干净的 `third_party/XiangShan` Git checkout 及递归子模块。DUT 使用准确的 Chisel class 名，配置使用实际配置 class；可选 `inputs/{DUT}/` 中的 spec 仅表达待核对的设计意图。
 
+## 先辨认微架构和资料版本
+
+先在 `third_party/XiangShan/` 查当前提交的 `README.zh-cn.md`、其中的架构图和模块设计资料。需要且允许联网时再查[香山项目](https://github.com/OpenXiangShan/XiangShan)和 README 指向的设计文档。核对分支、提交、图题和资料标注的代际；资料不可用就直接读 RTL，不猜图意，不要求下载。
+
+例如昆明湖 V3 可从[中文 README](https://github.com/OpenXiangShan/XiangShan/blob/kunminghu-v3/README.zh-cn.md)和[总体架构图](https://github.com/OpenXiangShan/XiangShan/blob/kunminghu-v3/images/xs-arch-kunminghu.svg)辨认上下游。分支名不保证图也属于 V3：若图题标为 V2，只借用术语和系统背景，不照搬通道数、队列深度、连线或时序。
+
+## 标出模块在核中的位置
+
+概览先举一个程序或硬件场景。术语表后写 `## 系统位置`，从香山核讲到子系统、目标实例和直接对端。查父模块的实例化、接线及本次生成的 RTL，先确定职责再选标记。沿编号说明谁送来什么、模块做了什么、结果或反馈去了哪里，最后回答开头的问题。
+
+昆明湖底图适用时，用一个顶层 `xiangshan-arch` 围栏。只填本次 `module` 和按读图顺序排列的 `regions`（1–3 个不同功能区）。例如，CtrlBlock 的译码、重命名与派发、按序提交在原图中分属三处：
+
+````markdown
+```xiangshan-arch
+{"module":"CtrlBlock","regions":["decode","rename-dispatch","rob"]}
+```
+
+[图 1 CtrlBlock 在香山核中的位置](#图示依据) 先看译码和派发，再到右上方找负责按序提交的重排序缓冲区。
+````
+
+可选区域按原图含义划分：
+
+- 预测和取指：`bpu` 分支预测、`ftq` 取指目标队列、`icache` 指令缓存、`ifu` 取指、`ibuffer` 指令缓冲。
+- 指令处理：`decode` 译码、`rename-dispatch` 重命名与派发、`rob` 重排序缓冲区、`integer` 整数、`float` 浮点、`vector` 向量执行区。
+- 访存：`lsq` 访存队列、`sbuffer` 已提交存储缓冲区、`dcache` 数据缓存、`l2` 二级缓存、`l3` 三级缓存。
+
+原图没有单独画出目标时，只圈能证实的所属区域，明确标记是功能位置而非精确实例边界。例如 V2 图把译码放在前端色块里，若本次译码实际在后端的 CtrlBlock 内，就在图前说明差别。不要圈整个后端，也不要照抄示例区域。
+
+正文链接 `[底图与版本](#参考资料)`。附录“参考资料”用 `https://github.com/OpenXiangShan/XiangShan/blob/` 加清单中的完整提交号和 `/images/xs-arch-kunminghu.svg` 组成原图的 Markdown 链接，注明项目、图题版本、改动和差异。“图示依据”按 guide_doc/design_document_guide.md 登记图号、范围与支持定位的 `P-*`、`E-*`。网站和图片不作实现证据。
+
+运行 `metadata`，查看正文中自动标注的离线图，核对编号和位置。原图或授权文件缺失、版式不匹配或无法对应目标时，改用 `mermaid` 按本次实现重绘位置图，目标节点写明“目标模块”和本次模块名，只连已核实的对端。若连位置也无法确认，不猜拓扑，在“系统位置”说明 `OPEN-LOCATION` 缺少什么证据，在验证计划的开放项表登记为 Open 或 Deferred。不手改项目原图，不直接嵌入远程图片。
+
 ## 本阶段操作
 
 1. 先用 ReadTextFile 读取本阶段 reference_files。确认 `{OUT}` 无旧产物；已有结果按用户授权清理或另选输出目录。

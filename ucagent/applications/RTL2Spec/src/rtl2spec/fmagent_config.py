@@ -1,4 +1,4 @@
-"""Resolve checkout-local FM-Agent paths without consulting shell configuration."""
+"""Resolve FM-Agent paths for source and standalone RTL2Spec installations."""
 
 from __future__ import annotations
 
@@ -16,21 +16,21 @@ DEFAULT_BRANCH = "main"
 DEFAULT_COMMIT = "6544919f9cbcbcc6aba75cc56edc05a6d0901b4f"
 
 
-def plugin_source_root() -> Path:
-    """Find the retained local source for source, editable, or directory installs."""
-    candidate = Path(__file__).resolve().parents[2]
-    if (candidate / "src/rtl2spec/fmagent_config.py").is_file():
-        return candidate
+def management_root() -> Path:
+    """Use the retained application checkout, otherwise a per-user directory."""
+    module = Path(__file__).resolve()
+    if module.parents[1].name == "src":
+        return module.parents[2]
     try:
         source = json.loads(metadata.distribution("ucagent-rtl2spec").read_text("direct_url.json") or "{}")
         url = urlsplit(source.get("url", ""))
         candidate = Path(unquote(url.path))
-        if (url.scheme == "file" and url.netloc in {"", "localhost"} and "dir_info" in source
+        if (url.scheme == "file" and url.netloc in {"", "localhost"} and isinstance(source.get("dir_info"), dict)
                 and candidate.is_absolute() and (candidate / "src/rtl2spec/fmagent_config.py").is_file()):
             return candidate.resolve()
     except (metadata.PackageNotFoundError, ValueError, TypeError, AttributeError):
         pass
-    raise ValueError("FM-Agent management requires retained RTL2Spec local source; install from a local directory (wheel-only installs are unsupported)")
+    return Path.home() / ".ucagent/rtl2spec"
 
 
 @dataclass(frozen=True)
@@ -46,8 +46,8 @@ class FMAgentPaths:
 
 def resolve_paths(root: str | None = None, python: str | None = None, *, use_environment: bool = True) -> FMAgentPaths:
     """Select paired paths; standalone binding excludes temporary process overrides."""
-    source = plugin_source_root()
-    config = source / "rtl2spec.local.toml"
+    base = management_root()
+    config = base / "rtl2spec.local.toml"
     layers = [
         ("argument", {"root": root, "python": python}),
     ]
@@ -67,7 +67,7 @@ def resolve_paths(root: str | None = None, python: str | None = None, *, use_env
             raise ValueError(f"Invalid local configuration {config}; fix its TOML/path fields or supply both --fmagent-root and --fmagent-python") from exc
     layers.append(("local TOML", local))
     root_index = len(layers)
-    root_value = str(source / "third_party/FM-Agent")
+    root_value = str(base / "third_party/FM-Agent")
     root_source = "default"
     for index, (label, values) in enumerate(layers):
         value = values.get("root")
@@ -92,7 +92,7 @@ def bind_paths(paths: FMAgentPaths) -> None:
         from tomlkit import dumps, parse, table
         from tomlkit.exceptions import TOMLKitError
     except ImportError as exc:
-        raise ValueError("Binding requires the declared tomlkit dependency; reinstall the local RTL2Spec package") from exc
+        raise ValueError("Binding requires the declared tomlkit dependency; reinstall the RTL2Spec package") from exc
 
     try:
         document = parse(paths.local_config.read_text(encoding="utf-8")) if paths.local_config.exists() else parse("")
@@ -105,5 +105,6 @@ def bind_paths(paths: FMAgentPaths) -> None:
         content = dumps(document)
     except (TOMLKitError, TypeError, ValueError) as exc:
         raise ValueError(f"Cannot update {paths.local_config}; repair its fmagent table first") from exc
+    paths.local_config.parent.mkdir(parents=True, exist_ok=True)
     with paths.local_config.open("w", encoding="utf-8", newline="") as stream:
         stream.write(content)

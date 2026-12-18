@@ -1,4 +1,4 @@
-"""Test checkout-local path selection and TOML-preserving binding without installations."""
+"""Test source and wheel path selection and TOML-preserving binding."""
 
 import json
 from pathlib import Path
@@ -8,7 +8,7 @@ import pytest
 import tomllib
 
 from rtl2spec import fmagent_config
-from rtl2spec.fmagent_config import bind_paths, plugin_source_root, resolve_paths
+from rtl2spec.fmagent_config import bind_paths, management_root, resolve_paths
 from rtl2spec.fmagent_workflow import FMAgentAnalysisRunSettings
 
 
@@ -38,7 +38,7 @@ def test_analysis_settings_defaults():
 @pytest.fixture
 def local_plugin(tmp_path, monkeypatch):
     """Isolate all local configuration writes from the actual plugin source checkout."""
-    monkeypatch.setattr(fmagent_config, "plugin_source_root", lambda: tmp_path)
+    monkeypatch.setattr(fmagent_config, "management_root", lambda: tmp_path)
     monkeypatch.delenv("RTL2SPEC_FMAGENT_ROOT", raising=False)
     monkeypatch.delenv("RTL2SPEC_FMAGENT_PYTHON", raising=False)
     return tmp_path
@@ -152,28 +152,46 @@ def test_installed_package_uses_retained_direct_url_not_cwd(tmp_path, monkeypatc
 
     monkeypatch.setattr(fmagent_config.metadata, "distribution", lambda name: Distribution())
     monkeypatch.chdir(tmp_path)
-    assert plugin_source_root() == source
+    assert management_root() == source
 
 
-@pytest.mark.parametrize("provenance", [None, "{}", "not json", '{"url":"https://example.invalid/plugin","dir_info":{}}', '{"url":"file:///missing","dir_info":{}}'])
-def test_missing_retained_source_reports_wheel_limit(tmp_path, monkeypatch, provenance):
-    """Do not search cwd, HOME, or another checkout when installer provenance is absent."""
+@pytest.mark.parametrize("provenance", [
+    None, "{}", "not json", '{"url":"file:///missing","dir_info":{}}',
+    '{"url":"file:///tmp/plugin.whl","archive_info":{}}',
+    '{"url":"https://example.invalid/plugin","vcs_info":{"vcs":"git"}}',
+])
+def test_standalone_install_uses_user_directory(tmp_path, monkeypatch, provenance):
+    """Reading defaults is side-effect free; explicit binding persists outside the task."""
     monkeypatch.setattr(fmagent_config, "__file__", str(tmp_path / "site-packages/rtl2spec/fmagent_config.py"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("RTL2SPEC_FMAGENT_ROOT", raising=False)
+    monkeypatch.delenv("RTL2SPEC_FMAGENT_PYTHON", raising=False)
+    monkeypatch.chdir(tmp_path)
 
     class Distribution:
-        """Supply invalid or absent source metadata."""
+        """Supply installer metadata without a retained local checkout."""
 
         def read_text(self, name):
             """Return the current invalid metadata fixture."""
             return provenance
 
     monkeypatch.setattr(fmagent_config.metadata, "distribution", lambda name: Distribution())
-    with pytest.raises(ValueError, match="retained RTL2Spec local source"):
-        plugin_source_root()
+    base = tmp_path / "home/.ucagent/rtl2spec"
+    defaults = resolve_paths()
+    assert defaults.local_config == base / "rtl2spec.local.toml"
+    assert defaults.root == base / "third_party/FM-Agent"
+    assert not base.exists()
+    paths = resolve_paths(str(tmp_path / "FM-Agent"), str(tmp_path / "env/bin/python"))
+    bind_paths(paths)
+    monkeypatch.chdir(base.parent)
+    saved = resolve_paths()
+    assert (saved.root, saved.python) == (paths.root, paths.python)
+    assert saved.root_source == saved.python_source == "local TOML"
 
 
-def test_source_root_and_ignore_are_checkout_specific():
+def test_source_root_and_ignore_are_checkout_specific(monkeypatch):
     """Management belongs to the current source tree and local TOML has an exact ignore."""
     source = Path(__file__).resolve().parents[1]
-    assert plugin_source_root() == source
+    monkeypatch.setattr(fmagent_config, "__file__", str(source / "src/rtl2spec/fmagent_config.py"))
+    assert management_root() == source
     assert "/rtl2spec.local.toml" in (source / ".gitignore").read_text().splitlines()

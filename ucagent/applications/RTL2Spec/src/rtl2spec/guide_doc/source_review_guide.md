@@ -1,17 +1,21 @@
 
 # 源码语义复核
 
-本阶段逐项核对设计文档、验证计划与源码。不能用文档中的结论给同一结论作证。对每个 P-* 重新定位对应实现，发现问题时同时修正行为、Testplan、Coverage 和场景。
+本阶段逐项核对设计文档、验证计划与源码。不能用文档中的结论给同一结论作证。逐组件核实“功能和特性描述”的能力与限制；在“接口和数据流”中从真实驱动追到对端采样，区分内部连线与顶层端口。对每个 P-* 重新定位对应实现，发现问题时同时修正行为、Testplan、Coverage 和场景。
 
-对照 guide_doc/design_document_guide.md 复核行为与证据，再按 guide_doc/verification_plan_guide.md 核对相同行为对应的检查、覆盖和场景：省略内部控制 FSM 的定义与运转，以端口、事务历史和可观察事件检查功能、时序及恢复要求。semantic_review.json 的 facts、guards 和 evidence 保留真实内部 RTL 表达作为源码证据；文档修订同步 P/CK/COV/CASE 追溯。
+从附录“行为依据”逐行对照 guide_doc/design_document_guide.md 复核行为与证据，再按 guide_doc/verification_plan_guide.md 核对相同行为对应的检查、覆盖和场景：省略内部控制 FSM 的定义与运转，以端口、事务历史和可观察事件检查功能、时序及恢复要求。semantic_review.json 的 facts、guards 和 evidence 保留真实内部 RTL 表达作为源码证据；文档修订同步 P/CK/COV/CASE 追溯。
 
-逐个核对公开输出的实际驱动式、完整条件及寄存延迟，区分内部控制退出条件与公开完成输出；确认配置分支确实影响该输出。内部条件可保留在源码分析和复核证据中，设计文档须删除隐去状态名后仍描述控制阶段进入/退出的内容。将发现的差异同步核对至行为、CK、Coverage 和场景；参考 spec/info 与实现冲突时如实登记，保留原始参考资料。
+逐个核对公开输出的实际驱动式、完整条件及寄存延迟，区分内部控制退出条件与公开完成输出；确认配置分支确实影响该输出。内部条件可保留在源码分析和复核证据中，图中用于解释结果的内部状态必须有建立条件和驱动依据，不用逐状态清单代替时序说明。将发现的差异同步核对至行为、CK、Coverage 和场景；参考 spec/info 与实现冲突时如实登记，保留原始参考资料。
+
+只读概览，能否用自己的话说明开头的问题、举例中的结果和本模块不负责的工作？香山定位图逐个标记对照所在子系统、实例和连接，检查图例清晰、没有遮住目标，正文说明了版本差异。底图不能证明接线、容量或时序。
+
+核对“接口概述”每一行的方向、类型和对端是否符合附录与实际连接；组件内的接口表以组件为观察点。逐行检查条件表的优先级和初始化表的进入条件。打开设计文档确认 SVG 能显示，改动图源后先重跑 metadata/generic_metadata，再复核图与正文是否一致。
 
 ## 七类复核项
 
-若有图，沿每条箭头找驱动与接收端，沿每个拍点数寄存级、核对采样沿和配置。只有事件的依据不得画成连续电平。检查验证计划引用同一图号且没有把可变等待断言为固定延迟。
+从复位释放跟到首个合法输入与有效结果，核对并行启动条件、共享握手和外部责任。若引用外部资料，检查出处、代际与本次 RTL 的差异；若有图，逐条核实箭头、内部观察点与实际端口；同一场景下按采样沿核对总线值、状态和模式分歧。只有事件的依据不得画成连续电平。从图名跳到附录“图示依据”，核对条件、行为和证据，检查验证计划是否引用对应的图 ID，是否把可变等待误判为固定延迟。
 
-有软件视图时逐行核对寄存器说明：地址单位、译码方向、作用的字段及别名等价性要沿实际读写路径核实，不能仅靠常量相等。用不同周期的数据检查分次读取是否来自同一快照、分次写入何时整体生效。定量关系用边界算例复算；随相位而变的已知结果集合按实际采样条件检查，只有缺证据才记 OPEN-*。
+从实际地址译码、配置输入和采样沿复核验证计划中三项适用性，尤其核对是否漏掉软件配置或关键时序图。有软件视图时逐行核对内置寄存器：地址单位、译码方向、作用的字段及别名等价性要沿实际读写路径核实，不能仅靠常量相等。用不同周期的数据检查分次读取是否来自同一快照、分次写入何时整体生效。定量关系用边界算例复算；随相位而变的已知结果集合按实际采样条件检查，只有缺证据才记 OPEN-*。
 
 - acceptance：逐个接口区分入口、目标与响应缓冲的接受和消费事件，核对等待、完成边沿与沿后结果；有软件访问时从地址译码跟到读数据选择和写使能，核对读写副作用、保留位、未命中与同拍优先级。
 - storage_backpressure：占用、满空、释放条件、同周期入出队与背压期间的有效性/载荷保持。
@@ -21,15 +25,15 @@
 - assumptions：按接口域区分 RTL 保证与集成方的采样、复位释放、输入稳定、合法响应、互斥或公平性义务；不能凭同步器缺失推断系统连接。
 - verification_plan：CK 触发及预期与行为一致；每个覆盖分箱的采样事件确实可达，等待或空选择不要求完成握手。
 
-复核信号说明的信号属性时，从对应端口追到采样点或驱动点，分别核对时钟、极性与边界寄存。对存在条件查当前构建配置及生成源码。用户声明与观察不符时，按 guide_doc/interface_definition.md 保留原值并登记具体差异。
+复核端口明细的信号属性时，从对应端口追到采样点或驱动点，分别核对时钟、极性与边界寄存。对存在条件查当前构建配置及生成源码。用户声明与观察不符时，按 guide_doc/interface_definition.md 保留原值并登记具体差异。
 
 ## 记录流程
 
 1. 修订文档和质量报告后执行 metadata/generic_metadata，再运行 review/generic_review；工具在 `{OUT}/semantic_review.json` 创建绑定当前证据的复核问题。
-2. 每个行为先填写 `fact_status` 和 `facts`。使用 `fact_status: asserted` 时，每条事实的 `kind` 为 `assignment`，填写 `lhs`、`rhs`、`operator`、`process`、`event`、`guards` 和 `evidence`。`operator` 为 `=` 或 `<=`；`process` 为 `continuous`、`always`、`always_ff`、`always_comb` 或 `always_latch`。连续赋值的 `event` 为 null、`guards` 为 []；`always_comb`/`always_latch` 使用隐式事件控制时，`event` 为 null，但仍须填写全部外层 if/else 条件；普通 `always` 以及其他显式时序赋值必须填写真实事件（如 `@(posedge clock)`）；`always_ff` 还必须使用包含 `posedge`、`negedge` 或 `edge` 的单一事件；所有过程赋值都要记录从外到内的全部条件，每个条件包含 `condition` 与 `branch: then/else`。无事件控制的普通 `always` 或 `always_ff` 不属于当前确定性范围。引用范围必须覆盖目标模块的完整赋值，不能引用注释或只引用一段条件；每个 fact 的 path/line 范围必须与该 P-* 正文引用的 E-* 范围相交，七类 check 的每段 evidence 也必须与正文引用的至少一个 E-* 范围在同一文件内相交。通用输入存在宏、include 或条件编译时引用捕获的 `{OUT}/evidence/{DUT}.preprocessed.sv`，不能重新猜测宏配置。工具核对真实赋值、条件极性和时钟事件。case、循环、generate、函数体内赋值、额外延迟或多重事件控制及其他复杂性质不属于当前确定性检查范围；函数调用 RHS 可以记录为赋值事实，但工具不展开或证明被调用函数的内部行为，依赖该内部行为的结论仍应使用 `no_deterministic_fact`。此时使用 `facts: []` 和具体 `fact_reason`，并在原因中引用一个状态为 `Open` 或 `Deferred` 的 `OPEN-*`，按七类问题继续人工复核，不能宣称机器已证明结论。
-3. 每个行为的七个 checks 均填写 status、conclusion 和 evidence。status 为 reviewed、not_applicable 或 open；不适用仍需说明源码理由。每项至少引用一个捕获 RTL 或已登记相关源文件的真实非空范围，每段不超过 100 行。asserted 和 no_deterministic_fact 均须满足与正文 E-* 范围相交的要求；OPEN-* 解释判定缺口，不能替代实际源码引用。
-4. open 项还须包含 open_id，并在设计文档定义对应 OPEN-* 及关闭条件。verification_plan 的 ck_ids 必须引用 Testplan 中关联当前 P-* 的检查；coverage_ids 必须来自所选检查关联的 COV-*。reviewed 时两者都不能空；没有适用覆盖项时可用 not_applicable 并说明理由，不制造覆盖项。open_id 必须在开放项表定义且状态为 Open/Deferred。
-5. 不改 baseline 或 fingerprint。重新运行 review 时，行为正文、引用的其他行为或关联 CK/COV/CASE/E 定义变化会重置受影响 P-*；共享接口、配置、环境假设或开放项表变化会重置全部行为。输入证据变化会使原复核失效。仅调整空行不会重置答案；工具返回 changed_behaviors 和 changed_count，指出需重新填写的项；其余行为的 facts 和 checks 会保留。需要诊断时运行 lint/generic_lint，然后记录日志并 Complete。
+2. 每个行为先填写 `fact_status` 和 `facts`。使用 `fact_status: asserted` 时，每条事实的 `kind` 为 `assignment`，填写 `lhs`、`rhs`、`operator`、`process`、`event`、`guards` 和 `evidence`。`operator` 为 `=` 或 `<=`；`process` 为 `continuous`、`always`、`always_ff`、`always_comb` 或 `always_latch`。连续赋值的 `event` 为 null、`guards` 为 []；`always_comb`/`always_latch` 使用隐式事件控制时，`event` 为 null，但仍须填写全部外层 if/else 条件；普通 `always` 以及其他显式时序赋值必须填写真实事件（如 `@(posedge clock)`）；`always_ff` 还必须使用包含 `posedge`、`negedge` 或 `edge` 的单一事件；所有过程赋值都要记录从外到内的全部条件，每个条件包含 `condition` 与 `branch: then/else`。无事件控制的普通 `always` 或 `always_ff` 不属于当前确定性范围。引用范围必须覆盖目标模块的完整赋值，不能引用注释或只引用一段条件；每个 fact 的 path/line 范围必须与附录“行为依据”中该 P-* 引用的 E-* 范围相交，七类 check 的每段 evidence 也必须与该行引用的至少一个 E-* 范围在同一文件内相交。通用输入存在宏、include 或条件编译时引用捕获的 `{OUT}/evidence/{DUT}.preprocessed.sv`，不能重新猜测宏配置。工具核对真实赋值、条件极性和时钟事件。case、循环、generate、函数体内赋值、额外延迟或多重事件控制及其他复杂性质不属于当前确定性检查范围；函数调用 RHS 可以记录为赋值事实，但工具不展开或证明被调用函数的内部行为，依赖该内部行为的结论仍应使用 `no_deterministic_fact`。此时使用 `facts: []` 和具体 `fact_reason`，并在原因中引用一个状态为 `Open` 或 `Deferred` 的 `OPEN-*`，按七类问题继续人工复核，不能宣称机器已证明结论。
+3. 每个行为的七个 checks 均填写 status、conclusion 和 evidence。status 为 reviewed、not_applicable 或 open；不适用仍需说明源码理由。每项至少引用一个捕获 RTL 或已登记相关源文件的真实非空范围，每段不超过 100 行。asserted 和 no_deterministic_fact 均须满足与该行 E-* 范围相交的要求；OPEN-* 解释判定缺口，不能替代实际源码引用。
+4. open 项还须包含 open_id，并在验证计划定义对应 OPEN-* 及关闭条件。verification_plan 的 ck_ids 必须引用 Testplan 中关联当前 P-* 的检查；coverage_ids 必须来自所选检查关联的 COV-*。reviewed 时两者都不能空；没有适用覆盖项时可用 not_applicable 并说明理由，不制造覆盖项。open_id 必须在开放项表定义且状态为 Open/Deferred。
+5. 不改 baseline 或 fingerprint。重新运行 review 时，所属组件的特性或接口说明、行为正文、引用的其他行为或关联 CK/COV/CASE/E 定义变化会重置受影响 P-*；共享接口、配置、环境假设或开放项表变化会重置全部行为。输入证据变化会使原复核失效。仅调整空行不会重置答案；工具返回 changed_behaviors 和 changed_count，指出需重新填写的项；其余行为的 facts 和 checks 会保留。需要诊断时运行 lint/generic_lint，然后记录日志并 Complete。
 
 格式、引用、摘要校验只证明复核记录完整且对应当前工件，不证明结论的语义正确，更不代表仿真或形式化通过。
 

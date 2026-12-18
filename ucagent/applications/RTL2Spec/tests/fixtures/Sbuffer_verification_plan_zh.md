@@ -1,9 +1,9 @@
 
 # Sbuffer 验证计划
 
-> 模板结构版本：v14.0.0
+> 模板结构版本：v21.0.0
 
-适用范围、接口、行为、开放项和证据索引见同一基线的[设计文档](Sbuffer_design_document_zh.md)。
+接口与功能见[设计文档](Sbuffer_design_document_zh.md)。
 
 ## 验证策略与 Testplan
 
@@ -25,11 +25,6 @@
 | `monitor` | 采集组合输出 | `output.data` | 输出值 |
 | `checker` | 比较输入和输出 | 输入 / 输出 | 等值检查 |
 | `formal harness` | 不适用 | N/A | 未执行 |
-
-| 场景 | 图号 | 驱动与前置条件 | 采样点与预期 | CASE 与 CK |
-| --- | --- | --- | --- | --- |
-| 正常 | FIG-FORWARD-NORMAL | 输入已知，将 input.data 从 0 改为 1 | 稳定后 output.data 为 1 | CASE-NORMAL、CK-EVENT-RESULT |
-| 对照 | FIG-FORWARD-RESET | 输入保持 1，切换 control.reset | 稳定后 output.data 仍为 1 | CASE-RECOVERY、CK-RECOVERY |
 
 ### 功能分组
 
@@ -104,6 +99,36 @@ CK-COVER-BOUNDARY：在组合等值关系成立时分别到达全零和全一输
 | Formal / assertion | Unrun | `OPEN-FORMAL-01` |
 | Regression / coverage | Unrun | `OPEN-FORMAL-01` |
 | 当前文档状态 | Draft | `OPEN-FORMAL-01` |
+
+## 设计依据与范围
+
+### 适用性
+
+| 范围或条件 | 裁定 | 理由 / 证据 |
+| --- | --- | --- |
+| 软件寄存器映射 | None | 无软件访问接口，E-RTL-01 |
+| 软件配置 | None | 直连路径没有软件使能，E-RTL-01 |
+| 关键时序 | None | 无采样边沿或事务顺序，E-RTL-01 |
+
+### 开放项
+
+| ID | 缺口或问题 | 影响 | 关闭动作与所需证据 | 状态 |
+| --- | --- | --- | --- | --- |
+| `OPEN-FORMAL-01` | 未运行形式化工具 | Formal / assertion | 编译并运行属性，保存工件 | Open |
+
+### 范围与文档控制
+
+| 项目 | 内容 |
+| --- | --- |
+| 文档状态 | Draft |
+| 适用配置 | `DefaultConfig` |
+| 设计图数 | 1 |
+
+### 证据索引
+
+| Evidence ID | 类型 | 来源位置 | Commit / 配置 | 支持内容 |
+| --- | --- | --- | --- | --- |
+| `E-RTL-01` | RTL/ports | `outputs/evidence/Sbuffer.sv:1-8` | `fixture/DefaultConfig` | `组合转发` |
 
 ## 附录 A：CK 追溯矩阵
 

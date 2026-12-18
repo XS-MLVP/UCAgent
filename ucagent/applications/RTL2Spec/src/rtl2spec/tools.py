@@ -132,7 +132,8 @@ class RTL2SpecCommand(UCTool):
         "use third_party/XiangShan; generic actions capture a supplied Verilog/SystemVerilog "
         "module under inputs/{module}. All artifacts use the selected --output directory. Start with an empty output directory; "
         "For existing output, select a new directory or ask the user to archive and clear it. Generate or capture evidence "
-        "before drafting. Use ports for the I/O scaffold, metadata before review, and finalize before Complete. "
+        "before drafting. Use ports for the I/O scaffold, metadata to refresh facts and inline SVGs before review, "
+        "and finalize before Complete. "
         "When configured, finalize includes an offline figure atlas in the expert ZIP."
     )
     args_schema: type[BaseModel] = RTL2SpecCommandArgs
@@ -251,6 +252,8 @@ class RTL2SpecCommand(UCTool):
             targets.append(evidence)
         elif action in {"metadata", "generic_metadata", "scaffold", "generic_scaffold"}:
             targets += documents
+            if action in {"metadata", "generic_metadata"}:
+                targets.append(self.output_dir + '/diagrams')
         elif action in {"ports", "generic_ports"}:
             targets.append(evidence + "/ports.md")
         elif action == 'fill_ports':

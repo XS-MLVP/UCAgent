@@ -183,10 +183,9 @@ def test_generic_array_scaffold_and_frontend_version_are_checked(tmp_path, monke
     manifest, ports = validate_generic_evidence(tmp_path, "Block", "Generic")
     assert manifest["tool_versions"] == {"pyslang": sv_frontend.load_frontend().__version__}
     scaffold = generate_port_scaffold(tmp_path, "Block", "Generic", generic=True).read_text()
-    # The scaffold's canonical header is sufficient inside the template's Signal Descriptions heading.
     appendix = "\n## " + ARTIFACT_TEXT["contract"]["sections"]["ports"] + "\n\n" + scaffold.split("\n\n", 2)[2]
     assert validate_ports(appendix, ports) == []
-    assert validate_ports(appendix.replace("I/8[0:3]", "I/8"), ports)
+    assert validate_ports(appendix.replace("8[0:3]", "8"), ports)
     monkeypatch.setattr(sv_frontend.load_frontend(), "__version__", "different")
     with pytest.raises(ValueError, match="frontend version changed"):
         validate_generic_evidence(tmp_path, "Block", "Generic")

@@ -69,7 +69,7 @@ mission:
       使用 RTL2SpecCommand 的 evidence、related_sources、ports、metadata、review、finalize 操作。preflight 用于独立排查输入与环境；validate 用于草稿诊断，lint
       用于复核记录诊断；正常收尾只需 finalize 后 Complete，失败时再按诊断修订。
 
-      正文区分入口接受、目标接受和响应消费；逐项确认存储、旁路、实时配置、复位和环境假设。正文逻辑接口名可以独立于 RTL 名称，信号说明必须精确映射 ports.csv 每个端口及其方向/位宽。
+      正文区分入口接受、目标接受和响应消费；逐项确认存储、旁路、实时配置、复位和环境假设。正文逻辑接口名可以独立于 RTL 名称，端口明细必须精确映射 ports.csv 每个端口及其方向和位宽。
 
       开始前确认 {OUT} 无旧产物；已有产物需按用户授权清理或另选输出目录。同一次运行允许修订本次文档。不得修改 DUT 输入源码、guide_doc 或检查脚本；无法确认的内容登记 OPEN-*。
 
@@ -81,7 +81,7 @@ stage:
   skill_list: [ext/rtl2spec/interface-transactions]
   force_use_skill: false
   task:
-  - 先读取 guide_doc/xiangshan_input_guide.md，检查输入、配置和输出目录。
+  - 先读取 guide_doc/xiangshan_input_guide.md，检查输入、配置和输出目录。优先查对应提交的香山 README、架构图与相关设计资料，核对版本；资料不可用时直接从 RTL 分析。
   - 如有 inputs/{DUT}.interfaces.json，读取该只读用户定义；按 guide_doc/interface_definition.md 核对接口与本次配置，不自行补写缺失的定义文件。
   - 执行 RTL2SpecCommand(action='evidence', module='{DUT}', config='{XS_CONFIG}')，该操作包含输入与环境预检；失败时按诊断修复，需要单独排查时使用 preflight。成功后读取 {OUT}/evidence/manifest.json、ports.csv 和 {DUT}.sv。
   - 若启用 Skill，可用 ListSkill 查找接口事务分析方法并用 ReadTextFile 阅读；否则直接对照 RTL 驱动、采样条件和端口清单识别事务。
@@ -108,27 +108,22 @@ stage:
   force_use_skill: false
   task:
   - 读取本阶段参考文件，确定本次证据基线。执行 RTL2SpecCommand(action='scaffold', module='{DUT}', config='{XS_CONFIG}')，打开返回的三个文档，已有草稿继续编辑，不覆盖。
-  - 按 guide_doc/design_document_guide.md 的“画一张能复核的图”选择边界、通路或单事务图；简单直连可不画。计划只引用图号并说明采样与判定。启用 Skill 时可参考 evidence-figures，否则直接按该指南操作。
-  - 若启用 Skill，可用 ListSkill 和 ReadTextFile 参考行为到检查点的方法；否则直接按 guide_doc/verification_plan_guide.md 将行为对应到检查、场景与覆盖。
-  - 有架构依据时，先说明 DUT 在系统中的位置、对端、功能组职责和责任边界；只有 RTL 时只描述可证实的逻辑接口，不猜系统连接。仅依据权威定义或用户声明填写标准协议，列出本设计支持与不支持的特性；多阶段事务写清正常、等待、失败和恢复分支。
-  - 正文逐组说明接口用途，已提供 purpose 时保留原文。仅有 RTL 的接口按实际驱动和采样关系归组。信号说明的端口映射表中每组端口连续排列，保留 IO-ID 和证据位置。按 guide_doc/interface_definition.md 逐项核对接口规则和信号属性，填写实现 E-* 或待确认的 OPEN-*。
-  - 有软件寄存器、等待事务或配置门控时，按 guide_doc/peripheral_example.md 的适用部分写字段访问、逐拍结果、集成责任及操作步骤；不从示例推断 DUT 能力。
-  - 按产品概述、功能说明、参数说明、信号说明、寄存器说明、使用流程、验证说明、集成注意事项的顺序编写，开放项和证据集中在追溯附录。在“寄存器说明”裁定有无软件地址空间；有分次访问、计数边界时，参照 guide_doc/counter_example.md 核对快照、提交沿及定量算例。
-  - 按 guide_doc/design_document_guide.md 填写 {OUT}/{DUT}_design_document_zh.md，删除模板说明和占位符；功能说明按 P-* 定义职责、激励、结果、时序、边界及配置行为。信号说明的端口名称、方向和位宽须与本次构建完全一致。
-  - 按 guide_doc/verification_plan_guide.md 单独填写 {OUT}/{DUT}_verification_plan_zh.md，写验证策略、检查点、覆盖、属性、签核和测试场景；用 P-*、E-* 和 OPEN-* 引用设计文档，不重复制表。
-  - 按 guide_doc/design_document_guide.md 的香山 Databook 小节填写首次接入、关键子通道、场景对照和配置影响表。优先沿关键事务说明哪一侧在何时可依赖什么，正文只用逻辑接口名，物理端口在信号说明查找。
-  - 为同一关键行为画正常和对照两张时序图，并按 guide_doc/verification_plan_guide.md 的香山场景复现小节写出逐步激励和观察点，连接对应图号、CASE 和 Testplan 检查点。未知等待不画固定拍数。
-  - 按 guide_doc/design_document_guide.md 的“读者在哪里需要图或表”将图表放在对应子节。值得画但证据不足的额外视图，在正文就地登记待专家补图、原因、缺少的资料、专家验收动作及未关闭的开放项，表后逐行画 rtl-sketch 参考草图，以虚线区分已知观察点和待核问题；不替代可推导的图。
-  - 对照两份草稿：每个 P-* 有对应 CK 或明确的未关闭规划缺口；E-*、OPEN-* 回指设计文档的唯一条目，签核状态与实际执行一致。
-  - 逐个接口区分握手边界、资源占用和释放；明确旁路触发、配置锁存/实时属性、复位恢复及环境假设；Testplan、Coverage 和场景与 P-* 一致。等待/空选择覆盖按有效等待条件采样，不要求不存在的完成握手。
+  - 按 guide_doc/design_document_guide.md 写 {OUT}/{DUT}_design_document_zh.md。正文依次写概览、功能说明、接口描述、时钟与复位（一个标题）。概览面向新手，用一个具体场景说明为什么需要该模块，首段后用术语与缩写表给出中英文和通俗解释。沿一笔操作说明上游、模块职责、下游及容易误解的边界，回应开头的问题。用附录接口组名标识对外接口。端口、寄存器和完整矩阵集中在末尾附录，从正文逐节链接。删除提示和不适用的章节。
+  - 术语后写“系统位置”，按 guide_doc/xiangshan_input_guide.md 的“标出模块在核中的位置”从整核讲到子系统和 {DUT}。用 xiangshan-arch 在昆明湖底图圈出经核实的功能区，按编号讲解。底图不适用时用 mermaid 标明目标与已知对端，位置无法核实时说明 OPEN-LOCATION 并在验证计划登记。附录注明出处、版本及差异，图和结论以本次 RTL 为准。按需写微架构与分工图、接口概述短表。功能说明先串起典型操作，分条列出组件分工。每个二级组件依次写三级“功能和特性描述”（职责、能力与限制）和“接口和数据流”（先讲对端、载荷与交接条件，再用四级 P-* 分别追踪各条路径，每条至少两个动作）。多对端用组件接口短表，条件竞争用优先级短表，每节最多一张、至多八行。分流或回流配局部图，按图追踪一笔事务。简单设计用一个组件，不凑图表。
+  - 在相关 P-* 内按 guide_doc/design_document_guide.md 的“画一张能复核的图”对照关键时序，统一初态、合法驱动、采样边沿和观察点。区分内部解释与可接线端口，步骤号不是周期。等待不定用事件图；简单组合直连无需时序图。图下只写“[图 1 中文短标题](#图示依据) 一句读图要点。”，附录“图示依据”按图号列图 ID、条件、行为和证据。待核问题链接到附录“补图需求”，表后紧跟 rtl-sketch。
+  - 按需说明协议与序控制。按域说明复位、跨域责任、启动依赖、首次接受和首个有效结果，复杂启动可按阶段列表。附录接口分组保留用户 purpose，说明对端、协议和约束，用一组实际接线解释通道共享、接受条件和例外。端口明细同组连续列精确 RTL I/O、说明、位置、方向、位宽和时钟域。按 guide_doc/interface_definition.md 核对规则与属性。
+  - 附录“行为依据”逐个 P-* 列对应 E-*，按需在“寄存器明细”给出地址总表和分组字段表，说明访问副作用及默认值。软件配置单列，按使用目标写操作、等待、生效、确认和恢复，参考 guide_doc/peripheral_example.md 和 guide_doc/counter_example.md。按需补充 Corner Case、性能指标要求和跨组件专题，如故障恢复或低功耗唤醒。
+  - 按 guide_doc/verification_plan_guide.md 单独填写 {OUT}/{DUT}_verification_plan_zh.md，在计划中统一定义 E-* 和 OPEN-*、说明可选内容适用性与关键时序图对应行为。逐个 P-* 对应 CK 或未关闭规划缺口；核对场景、采样、覆盖、属性和签核。等待覆盖不要求完成握手。
+  - 若启用 Skill，可参考 evidence-figures 和 behavior-to-checks；否则按上述指南执行。
   - 按 guide_doc/quality_review_guide.md 生成 {OUT}/{DUT}_document_quality_review.md，完整填写输入基线、源码复核发现、结构化事实统计、OPEN 与限制、未执行验证、验收范围；只记录实际工具结果，未执行的验证保持 Unrun/Open。
-  - 执行 RTL2SpecCommand(action='metadata', module='{DUT}', config='{XS_CONFIG}')；需要草稿诊断时调用 validate。
+  - 执行 RTL2SpecCommand(action='metadata', module='{DUT}', config='{XS_CONFIG}')，检查正文自动嵌入的本地 SVG、图注及折叠图源；改图后重跑该操作。需要草稿诊断时调用 validate。
   reference_files:
   - guide_doc/design_document_guide.md
   - guide_doc/verification_plan_guide.md
   - guide_doc/quality_review_guide.md
   - '{OUT}/evidence/manifest.json'
   - '{OUT}/evidence/ports.md'
+  - guide_doc/xiangshan_input_guide.md
   output_files:
   - '{OUT}/{DUT}_design_document_zh.md'
   - '{OUT}/{DUT}_verification_plan_zh.md'
@@ -144,13 +139,13 @@ stage:
 - name: review_source_semantics
   desc: 逐项复核源码语义
   task:
-  - 先读取 guide_doc/source_review_guide.md、当前设计文档、验证计划以及本阶段列出的源文件；逐个 P-* 对照真实源码，不能只重复草稿中的结论。
+  - 先读取 guide_doc/source_review_guide.md、当前设计文档、验证计划以及本阶段列出的源文件；先核对概览中的例子与架构图标记，区分原图功能区与当前实例边界。逐组件核对“功能和特性描述”的能力边界，再沿“接口和数据流”的每个 P-* 对照驱动、交接条件和最终结果。
   - 对照当前配置的端口、驱动与采样逻辑，复核用户规则和逐信号属性。与实现冲突或缺证据的声明保留原值并登记 Open/Deferred 的 OPEN-*。端口存在条件须核实构建参数，电源域须有独立依据。
-  - 核对关键子通道的接受与取消、首次输出的有效条件、配置的可观察影响，以及两张场景图的观察点。FM-Agent 规格（若有）是预期要求，不替代 RTL、构建配置或 Chisel 源码证据。
+  - 核对关键子通道的接受与取消、首次输出的有效条件、配置的可观察影响，以及各关键时序图的驱动条件和观察点。FM-Agent 规格（若有）是预期要求，不替代 RTL、构建配置或 Chisel 源码证据。
   - 修正正文、Testplan 和 Coverage 中的矛盾；将无法确认的内容写为 OPEN-*，在质量报告中记录实际复核发现。
   - 文档修订完后执行 metadata，再执行 RTL2SpecCommand(action='review', module='{DUT}', config='{XS_CONFIG}')。
-  - 填写 {OUT}/semantic_review.json：先为每个 P-* 填写可由 RTL 直接支持的 assignment facts（lhs/rhs、operator、process、event、guards）及完整赋值的源码范围，范围必须与该 P-* 正文引用的 E-* 范围相交；无法确定的复杂关系使用
-    fact_status=no_deterministic_fact 并在 fact_reason 中引用状态为 Open/Deferred 的 OPEN-*。再填写七类复核项、结论、适用性和有效源码行范围，每段范围均须与该 P-* 正文引用的 E-* 源码范围在同一文件内相交，no_deterministic_fact 同样遵守此要求；verification_plan 引用 Testplan 中属于当前行为的 CK 及其 COV。
+  - 填写 {OUT}/semantic_review.json：先为每个 P-* 填写可由 RTL 直接支持的 assignment facts（lhs/rhs、operator、process、event、guards）及完整赋值的源码范围，范围必须与附录“行为依据”中该 P-* 引用的 E-* 范围相交；无法确定的复杂关系使用
+    fact_status=no_deterministic_fact 并在 fact_reason 中引用状态为 Open/Deferred 的 OPEN-*。再填写七类复核项、结论、适用性和有效源码行范围，每段范围均须与附录“行为依据”中该 P-* 引用的 E-* 源码范围在同一文件内相交，no_deterministic_fact 同样遵守此要求；verification_plan 引用 Testplan 中属于当前行为的 CK 及其 COV。
     重新 review 时只需复核发生变化的 P-*，不可手改 baseline。
   - 需要定位复核问题时调用 lint；随后记录阶段日志并 Complete。
   reference_files:

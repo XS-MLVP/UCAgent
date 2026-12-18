@@ -6,6 +6,7 @@
 uc_test_report/
 examples/template/report/
 examples/template/uc_test_report/
+/examples/RTL2Spec/
 output/
 .history/
 *.cov

@@ -24,7 +24,7 @@
 
 预处理保留当前分支中生效的 `timescale`、`default_nettype`、`celldefine` 和 `endcelldefine`；例如 `default_nettype none` 下未声明的信号会阻止证据生成，不能用自动推断的 wire 掩盖输入错误。
 
-ports.csv 的 range/packed_dimensions 为解析后的 packed 维度，width 为每个数组元素的 packed 位宽，unpacked_range/unpacked_dimensions 为固定数组维度；signedness 和 canonical_type 保留元素的 signed/unsigned 与 pyslang 展开的 canonical 类型，type 保留源码类型写法，完整 unpacked 维度以对应的 unpacked_dimensions 为准。信号说明的方向/位宽使用 `I/8`、`O/16` 等形式；unpacked 数组追加真实维度，如 `I/8[0:3]`，不得遗漏数组维度；需要区分 signed、packed 布局或逻辑类型时，以 ports.csv 的完整字段为准。端口表骨架自动填写这些事实。manifest 的 tool_versions 记录 pyslang 版本；升级前端后需使用新的空输出目录重新获取证据。
+ports.csv 的 range/packed_dimensions 为解析后的 packed 维度，width 为每个数组元素的 packed 位宽，unpacked_range/unpacked_dimensions 为固定数组维度；signedness 和 canonical_type 保留元素的 signed/unsigned 与 pyslang 展开的 canonical 类型，type 保留源码类型写法，完整 unpacked 维度以对应的 unpacked_dimensions 为准。端口明细分列方向和位宽，如 `I` 和 `8`；unpacked 数组在位宽列追加真实维度，如 `8[0:3]`，不得遗漏数组维度；需要区分 signed、packed 布局或逻辑类型时，以 ports.csv 的完整字段为准。端口表骨架自动填写这些事实。manifest 的 tool_versions 记录 pyslang 版本；升级前端后需使用新的空输出目录重新获取证据。
 
 ## 本阶段操作
 

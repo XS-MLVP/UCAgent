@@ -11,7 +11,7 @@ from urllib.parse import quote
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from .contracts import analysis_evidence_files, source_locations
-from .documents import markdown_tokens
+from .documents import diagram_paths, markdown_tokens
 from .evidence import digest, read_json, receipt
 from .figures import atlas
 from .generic_evidence import GENERIC_SCHEMA_VERSION
@@ -81,7 +81,7 @@ def reading_guide(module: str, output_dir: str, record: dict, manifest: dict, re
     behaviors = '、'.join(f"`{item['id']}`" for item in review['behaviors'])
     limitation = '生成不完整，请先核对 OPEN-GENERATION-PARTIAL。' if manifest['generation_status'] == 'partial' else ''
     definition = manifest.get('interface_definition')
-    interface_note = f" 对照[用户接口定义]({quote(definition['path'])})复核信号说明的接口规则和逐信号属性，优先确认缺少实现依据的开放项。" if definition else ''
+    interface_note = f" 对照[用户接口定义]({quote(definition['path'])})复核端口明细的接口规则和逐信号属性，优先确认缺少实现依据的开放项。" if definition else ''
     analysis_note = ''
     if analysis_evidence_files(manifest):
         evidence = f'{folder}/evidence'
@@ -99,10 +99,13 @@ def reading_guide(module: str, output_dir: str, record: dict, manifest: dict, re
 
 本次复核行为：{behaviors}。
 
-1. 先读[设计文档]({folder}/{module}_design_document_zh.md)的产品概述、功能说明和追溯附录。请核对接受条件、优先级和逐拍时序。遇到“待专家补图”，先读表后的参考草图：左侧标明依据或疑问，虚线通向待核问题。请用同配置资料逐条修正；草图不是实测波形或验证结果。
-2. 在[验证计划]({folder}/{module}_verification_plan_zh.md)中按行为编号核对检查点、覆盖与场景。计划项不代表已执行。
-3. 再看[质量报告]({folder}/{module}_document_quality_review.md)和[逐项复核]({folder}/semantic_review.json)。反馈请给出行为编号、源码行和反例。
-4. 对照[模块 RTL]({folder}/evidence/{module}.sv)、[端口表]({folder}/evidence/ports.csv)及[证据清单]({folder}/evidence/manifest.json)。源码行号以解压目录为根。{interface_note}{analysis_note}
+1. 先读[设计文档]({folder}/{module}_design_document_zh.md)，沿一笔请求核对组件分工、接口交接和时序。接线时按正文链接查附录的端口明细。待补图中的虚线只表示待核问题，不代表实测结果。
+2. 在[验证计划]({folder}/{module}_verification_plan_zh.md)中按行为编号核对证据索引、开放项、检查点、覆盖与场景。计划项不代表已执行。
+
+## 评审附件
+
+- [质量报告]({folder}/{module}_document_quality_review.md)和[逐项复核]({folder}/semantic_review.json)。反馈请给出行为编号、源码行和反例。
+- [模块 RTL]({folder}/evidence/{module}.sv)、[端口表]({folder}/evidence/ports.csv)及[证据清单]({folder}/evidence/manifest.json)。源码行号以解压目录为根。{interface_note}{analysis_note}
 
 [文档验收记录]({folder}/validation.json)仅证明文档和证据通过本次检查，不代表硬件功能签核。仿真：{record['simulation']}；形式化：{record['formal']}；语义证明：{record['semantic_proof']}。
 
@@ -133,6 +136,8 @@ def publish_bundle(root: Path, module: str, output_dir: str, accepted: bytes, ch
     if manifest['schema_version'] == GENERIC_SCHEMA_VERSION:
         allowed.update({'evidence/source_map.json', f'evidence/{module}.preprocessed.sv'})
     allowed.update(f'evidence/{name}' for name in analysis_evidence_files(manifest))
+    design_path = workspace_file(root, f'{output_dir}/{module}_design_document_zh.md')
+    allowed.update(path.relative_to(design_path.parent).as_posix() for path in diagram_paths(design_path))
     if signed.keys() - allowed:
         raise ValueError(f'Unexpected expert review evidence: {sorted(signed.keys() - allowed)}; move unrelated files out of evidence and rerun finalize')
     hashes = {f'{output_dir}/{relative}': expected for relative, expected in signed.items()}
@@ -150,10 +155,15 @@ def publish_bundle(root: Path, module: str, output_dir: str, accepted: bytes, ch
             design = workspace_file(root, f'{output_dir}/{design_name}').read_bytes()
             if hashlib.sha256(design).hexdigest() != signed[design_name]:
                 raise ValueError(f'{design_name} changed before figure export; rerun finalize')
-            figure_files = atlas(design.decode('utf-8'), include_formal=export_figures)
+            plan_name = f'{module}_verification_plan_zh.md'
+            plan = workspace_file(root, f'{output_dir}/{plan_name}').read_bytes()
+            if hashlib.sha256(plan).hexdigest() != signed[plan_name]:
+                raise ValueError(f'{plan_name} changed before figure export; rerun finalize')
+            figure_files = atlas(design.decode('utf-8'), plan.decode('utf-8'), include_formal=export_figures,
+                                 design_path=f'{output_dir}/{design_name}', root=root, manifest=manifest)
             if export_figures:
                 guide += '\n[离线设计图册（SVG、图源与证据编号）](figures/README.md)\n'.encode()
-            elif figure_files:
+            elif 'figures/README.md' in figure_files:
                 guide += '\n[专家参考草图（未核验，非实测；含 SVG 和可编辑图源）](figures/README.md)\n'.encode()
             bundle.writestr('README.md', guide)
             for relative, expected in sorted(hashes.items()):

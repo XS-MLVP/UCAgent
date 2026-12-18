@@ -158,6 +158,23 @@ def test_handoff_all_bytes_and_zero_specs(tmp_path, specs):
     assert before == {path.relative_to(source): path.read_bytes() for path in source.rglob("*") if path.is_file()}
 
 
+def test_handoff_only_copies_linked_diagrams_and_preflights_their_destination(artifacts):
+    """A light export preserves image paths and neither leaks unrelated files nor follows redirects."""
+    source = artifacts / 'outputs'
+    (source / 'diagrams/other.svg').write_text('not referenced')
+    destination = artifacts / 'Sbuffer_Doc'
+    destination.mkdir()
+    (destination / 'diagrams').symlink_to(source / 'diagrams')
+    with pytest.raises(ValueError, match='directory conflict'):
+        handoff_documents(source, destination, 'Sbuffer')
+    assert not list(destination.glob('*.md'))
+    (destination / 'diagrams').unlink()
+    handoff_documents(source, destination, 'Sbuffer', include_specs=False)
+    assert list((destination / 'diagrams').iterdir()) == [destination / 'diagrams/01.svg']
+    for relative in ('Sbuffer_design_document_zh.md', 'Sbuffer_verification_plan_zh.md', 'diagrams/01.svg'):
+        assert (destination / relative).read_bytes() == (source / relative).read_bytes()
+
+
 @pytest.mark.parametrize("failure", ["duplicate", "same-duplicate", "target", "missing", "missing-plan", "target-directory", "destination-file", "target-symlink", "source-directory"])
 def test_handoff_preflights_without_partial_copy(tmp_path, failure):
     """Name conflicts or missing design input never leave partial document delivery."""

@@ -254,7 +254,7 @@ def test_invalid_artifacts_fail_with_diagnostics(artifacts, target):
     elif target == "template":
         design.write_text(
             design.read_text().replace(
-                f"| 使用模板版本 | {template_version()} |", "| 使用模板版本 | v2.0.0 |"
+                template_version(), "v2.0.0"
             )
         )
     elif target == "empty":
@@ -266,8 +266,8 @@ def test_invalid_artifacts_fail_with_diagnostics(artifacts, target):
     elif target == "width":
         design.write_text(
             design.read_text().replace(
-                "| `IO-INPUT-01` | `input.data` | 数据 | `outputs/evidence/Sbuffer.sv:5` | `I/8` |",
-                "| `IO-INPUT-01` | `input.data` | 数据 | `outputs/evidence/Sbuffer.sv:5` | `I/32` |",
+                "| `io_data` | `input.data` | 数据 | `outputs/evidence/Sbuffer.sv:5` | I | 8 |",
+                "| `io_data` | `input.data` | 数据 | `outputs/evidence/Sbuffer.sv:5` | I | 32 |",
             )
         )
     elif target == "comments":
@@ -302,15 +302,8 @@ def test_fabricated_documents_without_tool_evidence_fail(tmp_path):
 def test_content_remains_flexible_within_template(artifacts, command):
     """Table row counts, cell formatting, prose and Mermaid source are not fixed by the template."""
     design = artifact_paths(artifacts, "Sbuffer")[0]
-    design.write_text(
-        design.read_text()
-        .replace(
-            "| 直连实例 | 1 | 转发 8 位数据 |",
-            "| 直连实例 | 1 | 转发 8 位数据 |\n| 未启用实例 | 0 | 不适用 |",
-        )
-        .replace("#### `P-FORWARD`：组合转发", "#### P-FORWARD：更新后的行为名称")
-    )
-    result = validate(artifacts, "Sbuffer", "DefaultConfig")
+    design.write_text(design.read_text().replace("#### P-FORWARD：组合转发", "#### P-FORWARD：更新后的行为名称"))
+    result = validate(artifacts, "Sbuffer", "DefaultConfig", "draft")
     assert result["ok"], result
 
 
@@ -531,6 +524,9 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
             if index == 1:
                 assert f"{output_dir}/evidence/manifest.json" in stage.reference_files
                 assert f"{output_dir}/evidence/ports.md" in stage.reference_files
+            if index in (1, 2):
+                instructions = '\n'.join(agent.cfg.stage[stage_index].task)
+                assert '功能和特性描述' in instructions and '接口和数据流' in instructions
             for name in stage.reference_files:
                 agent.tool_read_text.invoke({"path": name})
             if index == -1:
@@ -548,6 +544,13 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
                 result = command._run(f"{action_prefix}scaffold", "Sbuffer", config="TestConfig")
                 assert result["ok"], result
                 assert len(json.loads(result["stdout"])["created"]) == 3
+                scaffold = (workspace / output_dir / 'Sbuffer_design_document_zh.md').read_text()
+                assert '(Sbuffer_verification_plan_zh.md#证据索引)' in scaffold
+                assert '## 术语与缩写' in scaffold and scaffold.index('# 附录') < scaffold.index('## 端口明细')
+                functions = scaffold.split('# 功能说明', 1)[1].split('# 接口描述、时钟与复位', 1)[0]
+                assert [line for line in functions.splitlines() if line.startswith('#')] == [
+                    '## [组件名称]', '### 功能和特性描述', '### 接口和数据流', '#### P-[NAME]：[数据流名称]',
+                ]
                 assert not stage.do_check(is_complete=True)[0]
                 draft(workspace, output_dir)
                 assert command._run(
@@ -605,13 +608,13 @@ def test_partial_finalization_enforces_the_final_stage_contract(command, workspa
     monkeypatch.setenv("RTL2SPEC_TEST_RC", "7")
     assert command._run("evidence", "Sbuffer")["ok"]
     draft(workspace)
-    design, _, report = artifact_paths(workspace, "Sbuffer")
+    _, plan, report = artifact_paths(workspace, "Sbuffer")
     if open_state is not None:
-        text = design.read_text()
+        text = plan.read_text()
         row = contract_rows(text)["open"][0]
         lines = text.splitlines()
         lines.insert(row["line"], f"| `OPEN-GENERATION-PARTIAL` | Downstream generation failed | Only captured target RTL is covered | Repair the downstream build and regenerate | {open_state} |")
-        design.write_text("\n".join(lines) + "\n")
+        plan.write_text("\n".join(lines) + "\n")
     report.write_text(report.read_text() + "\nDownstream generation failed; conclusions cover only the captured target RTL.\n")
     assert command._run("metadata", "Sbuffer")["ok"]
     complete_review(workspace)
@@ -710,11 +713,9 @@ def test_stage_gates_template_structure(artifacts, phase, defect):
     path = artifact_paths(artifacts, "Sbuffer")[0]
     text = path.read_text(encoding="utf-8")
     if defect == "heading":
-        text = text.replace("## 产品概述", "## 自定义标题")
+        text = text.replace("# 概览", "# 自定义标题")
     else:
-        text = text.replace(
-            "| 参数 ID | 参数 / 派生常量 | 配置值 | 约束或裁剪 | 证据 |\n| --- | --- | --- | --- | --- |\n| `PARAM-01` | 数据宽度 | `8` | 声明常量，不是可覆盖参数 | `E-RTL-01` |", ""
-        )
+        text = text.replace("| 逻辑接口 | 接口用途 | 生产者 / 消费者 | 接入约束 |", "")
     path.write_text(text, encoding="utf-8")
     checker = RTL2SpecArtifactsChecker(
         "Sbuffer", phase=phase

@@ -32,7 +32,7 @@ def published_draft(tmp_path, peripheral_example):
     """Bind the published register map to the captured top and verified evidence ranges."""
     source, document, plan_text = peripheral_example
     module = source.stem
-    assert f"> 模板结构版本：{template_version()}" in document
+    assert f"> 模板结构版本：{template_version()}" in plan_text
     generate_generic(tmp_path, module, "DefaultConfig")
     design, plan, report = artifact_paths(tmp_path, module)
     plan.write_text(plan_text)
@@ -50,6 +50,20 @@ def test_peripheral_document_uses_current_evidence(tmp_path, published_draft):
     assert result["ok"], result
 
 
+@pytest.mark.parametrize('edit', ['misplaced', 'contradictory'])
+def test_timing_diagram_matches_its_behavior(tmp_path, published_draft, edit):
+    design, module = published_draft
+    if edit == 'misplaced':
+        text = design.read_text()
+        timing = text[text.index('![图 2 '):text.index('实际等待时间取决于')]
+        design.write_text(text.replace(timing, '').replace('# 接口描述、时钟与复位', timing + '# 接口描述、时钟与复位'))
+    else:
+        plan = artifact_paths(tmp_path, module)[1]
+        plan.write_text(plan.read_text().replace('| 关键时序 | P-ACCESS |', '| 关键时序 | None、P-ACCESS |'))
+    result = validate(tmp_path, module, 'DefaultConfig', 'draft', generic=True)
+    assert any(issue.get('rule') == 'TIMING_FIGURE' for issue in result['observed']), result
+
+
 @pytest.mark.parametrize('peripheral_example', [('ByteCounter', 'counter_example.md')], indirect=True)
 def test_register_map_uses_captured_xiangshan_top(tmp_path, peripheral_example):
     """Bind offsets to the captured top in the selected output directory, not generic-only views."""
@@ -59,12 +73,15 @@ def test_register_map_uses_captured_xiangshan_top(tmp_path, peripheral_example):
     captured = tmp_path / output_dir / 'evidence' / source.name
     captured.parent.mkdir(parents=True)
     shutil.copyfile(source, captured)
+    plan_text = plan_text.replace('outputs/evidence/', 'deliverables/evidence/').replace('.preprocessed.sv:', '.sv:')
     document = document.replace('outputs/evidence/', 'deliverables/evidence/').replace('.preprocessed.sv:', '.sv:')
     ports = parse_ports(captured.read_text(), module)
+    from rtl2spec.figures import design_figures
+    figures = design_figures(document, markdown_tokens(document), plan_text)
     for replacement, rule in [('ByteCounter.sv:18', None), ('ByteCounter.sv:19', 'REGISTER_OFFSET'),
                               ('ByteCounter.preprocessed.sv:18', 'REGISTER_EVIDENCE')]:
         issues = validate_contract(tmp_path, module, {'schema_version': 2, 'related_sources': []}, ports,
-                                   document.replace('ByteCounter.sv:18`', replacement + '`'), plan_text, '', output_dir)
+                                   document, plan_text.replace('ByteCounter.sv:18`', replacement + '`'), '', output_dir, figures=figures)
         if rule is None:
             assert not issues, issues
         else:
@@ -86,17 +103,26 @@ def test_register_table_outside_register_chapter_fails(tmp_path, published_draft
     design, module = published_draft
     text = design.read_text()
     address_table = next(block for block in text.split('\n\n') if block.startswith('| 字节偏移 |'))
-    design.write_text(text.replace(address_table, '').replace('## 信号说明', address_table + '\n\n## 信号说明'))
+    design.write_text(text.replace(address_table, '').replace('# 接口描述、时钟与复位', address_table + '\n\n# 接口描述、时钟与复位'))
     result = validate(tmp_path, module, 'DefaultConfig', 'draft', generic=True)
     assert any(issue.get('rule') == 'REGISTER_TABLE' for issue in result['observed'])
+
+
+def test_field_overlap_checked_across_split_tables(tmp_path, published_draft):
+    design, module = published_draft
+    text = design.read_text()
+    assert text.count('| 寄存器 | 位段 |') == 2
+    design.write_text(text.replace('| ACK | 0 | clear', '| STATUS | 0 | clear'))
+    result = validate(tmp_path, module, 'DefaultConfig', 'draft', generic=True)
+    assert any(issue.get('rule') == 'REGISTER_BITS' for issue in result['observed'])
 
 
 def test_interleaved_logical_group_fails_without_an_interface_file(tmp_path, published_draft):
     design, module = published_draft
     lines = design.read_text().splitlines(keepends=True)
-    grant = next(line for line in lines if line.startswith('| IO-GRANT |'))
+    grant = next(line for line in lines if line.startswith('| `grant_i` |'))
     lines.remove(grant)
-    lines.insert(next(index for index, line in enumerate(lines) if line.startswith('| IO-WRITE |')), grant)
+    lines.insert(next(index for index, line in enumerate(lines) if line.startswith('| `write_i` |')), grant)
     design.write_text(''.join(lines))
     result = validate(tmp_path, module, 'DefaultConfig', 'draft', generic=True)
     assert not result['ok'] and any(issue.get('rule') == 'PORT_GROUP_ORDER' for issue in result['observed'])
@@ -120,10 +146,11 @@ def test_rtl_only_signal_attributes(tmp_path, published_draft, original, replace
 @pytest.mark.parametrize('before,after,rule', [
     ('0x01 | ACK', '0x02 | ACK', 'REGISTER_OFFSET'),
     ('0x01 | ACK', '0x00 | ACK', 'REGISTER_OFFSET'),
-    ('7:1 | 保留 | RO', '8:1 | 保留 | RO', 'REGISTER_BITS'),
-    ('7:1 | 保留 | RO', '7:0 | 保留 | RO', 'REGISTER_BITS'),
-    ('pending | RO | 0', 'pending | RO | 2', 'REGISTER_RESET'),
-    ('pending | RO | 0', 'pending | RW | 0', 'REGISTER_ACCESS'),
+    ('7:1 | 保留 | 7 | RO', '8:1 | 保留 | 7 | RO', 'REGISTER_BITS'),
+    ('7:1 | 保留 | 7 | RO', '7:0 | 保留 | 7 | RO', 'REGISTER_BITS'),
+    ('pending | 1 | RO', 'pending | 2 | RO', 'REGISTER_WIDTH'),
+    ('pending | 1 | RO | 0', 'pending | 1 | RO | 2', 'REGISTER_RESET'),
+    ('pending | 1 | RO | 0', 'pending | 1 | RW | 0', 'REGISTER_ACCESS'),
     ('| STATUS | 0 | pending', '| STATUS | 0 | P-UNKNOWN pending', 'ID_UNDEFINED'),
     ('| STATUS | 0 | pending', '| ABSENT | 0 | pending', 'REGISTER_FIELD'),
     ('| 字节偏移 | 寄存器', '| 偏移错误 | 寄存器', 'REGISTER_TABLE'),
@@ -138,6 +165,8 @@ def test_rtl_only_signal_attributes(tmp_path, published_draft, original, replace
 def test_register_defects_fail_draft(tmp_path, published_draft, before, after, rule):
     """Require a repair at the offending register row, not just a successful Markdown parse."""
     design, module = published_draft
+    if before in (tmp_path / f"outputs/{module}_verification_plan_zh.md").read_text():
+        design = artifact_paths(tmp_path, module)[1]
     text = design.read_text(encoding="utf-8")
     assert before in text
     design.write_text(text.replace(before, after), encoding="utf-8")
@@ -175,9 +204,11 @@ def test_indirect_decode_needs_unresolved_item_not_a_guessed_offset(tmp_path, pe
     report.write_text('Draft; no execution results.\n')
     update_metadata(tmp_path, module, 'DefaultConfig', generic=True)
     original = design.read_text()
+    original_plan = plan.read_text()
     for state, offset, expected in [('Open', '0x01', 'REGISTER_DECODE'), ('Closed', 'OPEN-DECODE-ACK', 'REGISTER_OFFSET'),
                                     ('Open', 'OPEN-DECODE-ACK', None)]:
-        design.write_text(original.replace('0x01 | ACK', offset + ' | ACK').replace('| OPEN-RUN | 未执行',
+        design.write_text(original.replace('0x01 | ACK', offset + ' | ACK'))
+        plan.write_text(original_plan.replace('| OPEN-RUN | 未执行',
                           f'| OPEN-DECODE-ACK | Masked decode | ACK alias range unknown | Inspect active address mask | {state} |\n| OPEN-RUN | 未执行', 1))
         result = validate(tmp_path, module, 'DefaultConfig', 'draft', generic=True)
         assert (result['ok'] if expected is None else any(issue.get('rule') == expected for issue in result['observed'])), result

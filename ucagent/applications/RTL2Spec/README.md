@@ -1,37 +1,75 @@
 
 # RTL2Spec
 
-面向香山模块生成独立的中文设计文档和验证计划，两者按行为编号关联，共享源码证据和质量报告。通用 Verilog/SystemVerilog 流程可用 GenericBlock 学习如何启动和阅读产物；香山成品见 [CtrlBlock 评审示例](../../../examples/RTL2Spec/XiangShan_CtrlBlock/README.md)。
+面向香山模块生成独立的中文设计文档和验证计划，两者按行为编号关联，共享源码证据和质量报告。通用 Verilog/SystemVerilog 流程可用 GenericBlock 学习如何启动和阅读产物；运行完成后，设计文档、验证计划和专家评审包均保存在任务工作区的输出目录。
 
 ## 安装
 
-需要 Python 3.11+（含 pip）、Linux/macOS 和 UCAgent `>=2.0.0,<3.0.0`。RTL2Spec 不随 UCAgent 核心 wheel 分发。从 UCAgent 仓库根目录将核心和应用装到同一 Python 环境：
+需要 Linux/macOS、Python 3.11+（含 pip）和 Git。RTL2Spec 是独立应用，**只安装 `UCAgent` 不会得到 `rtl2spec` 命令**。以下两种方式二选一；新终端中先重新激活对应的虚拟环境。
+
+### 从 pip 安装与使用
+
+适合在自己的项目中使用，无需保留 UCAgent 仓库。将[独立 wheel](docs/development.md#打包验证) 放在当前目录（仅一个版本），pip 会从 PyPI 安装兼容的 UCAgent 核心和 Python 依赖：
 
 ```bash
-cd "[你的UCAgent仓库绝对路径]"
-python -m pip install .
-python -m pip install ./ucagent/applications/RTL2Spec
+python3 -m venv ~/.venvs/rtl2spec
+source ~/.venvs/rtl2spec/bin/activate
+python -m pip install ./ucagent_rtl2spec-*.whl
+```
+
+没有 wheel 时，可将最后一条替换为以下命令，由 pip 从官方仓库的应用子目录构建。示例固定使用实测的核心版本；使用开发分支时将 `@main` 换成对应分支或提交。
+
+```bash
+python -m pip install 'UCAgent==2.4.4' 'ucagent-rtl2spec @ git+https://github.com/XS-MLVP/UCAgent.git@main#subdirectory=ucagent/applications/RTL2Spec'
+```
+
+只有所用包索引已发布该应用时，才可直接执行 `python -m pip install ucagent-rtl2spec`。
+
+### 从源码安装与使用
+
+适合修改应用、调试工作流或直接使用仓库示例。已有仓库时直接进入根目录。将核心与应用一起可编辑安装，修改 Python 源码后重启命令即可生效：
+
+```bash
+git clone https://github.com/XS-MLVP/UCAgent.git
+cd UCAgent
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e . -e ./ucagent/applications/RTL2Spec
+```
+
+### 检查安装并选择任务
+
+两种方式安装后都可在仓库外执行，无需模型或 FM-Agent 即可检查安装：
+
+```bash
 ucagent --validate-plugin rtl2spec
+rtl2spec --help
 ```
 
-上述命令安装 `rtl2spec` 命令和文档工作流依赖，无需 FM-Agent。下文生成示例使用 Codex 后端，请先按 [UCAgent 使用说明](https://github.com/XS-MLVP/UCAgent/blob/main/README.zh.md)配置后端。
+确认能看到 `rtl2spec` 的工作流和命令帮助。已有 RTL 按 [GenericBlock 示例](#示例一通用-rtlexample-genericblock)准备输入；从香山源码生成 RTL 则按 [Sbuffer 示例](#示例二香山example-sbuffer)操作。两者都用 `rtl2spec --config rtl2spec.yaml` 启动。模板使用 `codex` 后端，生成前请先配置可用的 [UCAgent 后端](https://github.com/XS-MLVP/UCAgent/blob/main/README.zh.md)。
 
-### 安装或复用 FM-Agent（可选）
+### 安装或复用 FM-Agent
 
-使用 `fmagent.mode: run` 生成原生模块规格时，需要单独的 FM-Agent Python 3.12+ 环境。以下脚本安装 RTL2Spec，再获取 FM-Agent 源码、调用原生安装器并保存路径。原生安装可能联网并更新用户工具及配置；认证与模型配置见 [FM-Agent 文档](https://github.com/fmagent-project/FM-Agent)。
+`generic` 和 `xiangshan` 模板默认启用 FM-Agent。只从 RTL 生成文档时，可跳过本节，导出 YAML 后将 `fmagent` 下的 `enabled` 改为 `false`。
+
+默认的 `fmagent.mode: run` 需要独立的 Python 3.12+ 环境。两种安装方式均可执行以下命令。原生安装器可能联网并更新用户工具及配置；认证与模型配置见 [FM-Agent 文档](https://github.com/fmagent-project/FM-Agent)。
 
 ```bash
-bash ucagent/applications/RTL2Spec/scripts/install.sh --python python
+rtl2spec fmagent fetch
+rtl2spec fmagent install
+rtl2spec fmagent bind
+rtl2spec fmagent status
 ```
 
-已有源码时可跳过获取；已有完整环境时可跳过原生安装并绑定现成的解释器：
+已有 FM-Agent 环境时，不必重新安装，直接绑定实际路径：
 
 ```bash
-bash ucagent/applications/RTL2Spec/scripts/install.sh --python python --fmagent-root /path/to/FM-Agent --skip-fetch
-bash ucagent/applications/RTL2Spec/scripts/install.sh --python python --fmagent-root /path/to/FM-Agent --fmagent-python /path/to/env/bin/python --skip-fetch --skip-install
+rtl2spec fmagent bind --fmagent-root /path/to/FM-Agent --fmagent-python /path/to/env/bin/python
+rtl2spec fmagent status
 ```
 
-源码默认放在插件的 `third_party/FM-Agent`，路径选择保存在 `rtl2spec.local.toml`。使用 FM-Agent 管理命令时须保留用于安装 RTL2Spec 的本地源码目录。分步管理命令、路径覆盖和安装选项见 [FM-Agent 管理参考](docs/reference.md#fm-agent-管理)。
+`status: ready` 表示本地环境检查通过，不代表模型凭据有效。默认存放位置、路径覆盖与源码一键安装脚本见 [FM-Agent 管理参考](docs/reference.md#fm-agent-管理)。
 
 ## 目录约定
 
@@ -39,7 +77,7 @@ bash ucagent/applications/RTL2Spec/scripts/install.sh --python python --fmagent-
 
 | 位置 | 用途 |
 | --- | --- |
-| UCAgent 仓库根目录 | 执行安装命令，提供插件源码和示例 RTL |
+| UCAgent 仓库根目录（仅源码安装） | 执行源码安装命令，提供应用源码和示例 RTL |
 | 任务目录 | 存放 `rtl2spec.yaml`，执行模板导出和启动命令 |
 | YAML 的 `rtl2spec.workspace` | 存放输入与生成结果；相对路径以 YAML 所在目录为基准 |
 | YAML 的 `rtl2spec.output` | 工作区内的输出目录，必须为空或尚不存在 |
@@ -92,7 +130,19 @@ cd ~/rtl2spec-runs/generic
 rtl2spec --init generic
 ```
 
-接着创建工作区的 `inputs/GenericBlock/`。插件按 `inputs/模块名/` 查找通用 RTL，因此把示例源码和参数配置复制到这里，作为本次生成的输入：
+应用按 `inputs/模块名/` 查找通用 RTL。以下两种方法任选一种，准备示例源码和参数配置。
+
+**pip 安装**：只下载两个示例文件，不需要本地仓库：
+
+```bash
+example=https://raw.githubusercontent.com/XS-MLVP/UCAgent/main/ucagent/applications/RTL2Spec/examples/GenericBlock
+target=generic-spec-workspace/inputs/GenericBlock
+mkdir -p "$target"
+curl -fsSL "$example/GenericBlock.sv" -o "$target/GenericBlock.sv"
+curl -fsSL "$example/rtl2spec.json" -o "$target/rtl2spec.json"
+```
+
+**源码安装**：从本地仓库复制这两个文件：
 
 ```bash
 mkdir -p generic-spec-workspace/inputs/GenericBlock
@@ -133,7 +183,13 @@ fmagent:
   submodule: .
 ```
 
-GenericBlock 仅用于练习入口和产物。若只想从 RTL 跑通教程，可显式设 `fmagent.enabled: false`，无需准备 FM-Agent 环境。
+若只想从 RTL 跑通教程，设 `fmagent.enabled: false` 即可。保留默认的 FM-Agent 生成模式时，输入项目需要有 Git 提交，输出目录必须在该仓库外。对于上面新建的示例，在 `inputs/` 初始化仓库，**不要在整个工作区初始化**：
+
+```bash
+git -C generic-spec-workspace/inputs init
+git -C generic-spec-workspace/inputs add GenericBlock/GenericBlock.sv GenericBlock/rtl2spec.json
+git -C generic-spec-workspace/inputs commit -m "Add GenericBlock example inputs"
+```
 
 准备后的目录为：
 
@@ -150,9 +206,9 @@ GenericBlock 仅用于练习入口和产物。若只想从 RTL 跑通教程，�
 
 `GenericBlock.sv` 是带同步复位和使能的寄存器示例。输入目录中的 `rtl2spec.json` 将 `WIDTH` 设为 32；它配置 HDL 文件顺序、include、宏和参数，与任务目录中的启动 YAML 用途不同。简单输入可以省略 `rtl2spec.json`，支持范围见[通用输入指南](src/rtl2spec/guide_doc/generic_generation_guide.md)。
 
-可从两个完整示例对照设计文档、验证计划和离线图册。GenericBlock 用四个时钟沿解释写入、保持与复位，香山 CtrlBlock 用三张图解释接口边界、派发通路和一次异常冲刷。见[示例与复现配置](../../../examples/RTL2Spec/README.md)。
+运行完成后，可在输出目录对照设计文档、验证计划和离线图册。GenericBlock 适合用四个时钟沿理解整字写入、保持与复位；香山模块则可用派发路径和异常冲刷场景理解复杂控制逻辑。具体输入和配置以本节命令为准。
 
-只有 RTL 时可直接启动。若希望生成的文档逐条核对你提供的接口约定，启动前把示例 JSON 保存为 `generic-spec-workspace/inputs/GenericBlock.interfaces.json`，无需修改 YAML。见[可直接使用的 GenericBlock 示例](src/rtl2spec/guide_doc/interface_definition.md#genericblock-示例)。
+若希望生成的文档逐条核对你提供的接口约定，启动前把示例 JSON 保存为 `generic-spec-workspace/inputs/GenericBlock.interfaces.json`，无需修改 YAML。见[可直接使用的 GenericBlock 示例](src/rtl2spec/guide_doc/interface_definition.md#genericblock-示例)。
 
 ### 替换成自己的模块
 
@@ -306,18 +362,18 @@ rtl2spec --config ~/rtl2spec-runs/generic/rtl2spec.yaml
 
 | 文件或目录 | 内容 |
 | --- | --- |
-| `[模块名]_design_document_zh.md` | 以 Databook 的顺序说明产品、功能、参数、信号、寄存器、使用流程、验证范围和集成要求；附录供追溯。[设计模板](src/rtl2spec/templates/design_document_zh.md) · [写法与完整示例](src/rtl2spec/guide_doc/design_document_guide.md) |
-| `[模块名]_verification_plan_zh.md` | 检查点、覆盖、属性、签核与场景。[验证计划模板](src/rtl2spec/templates/verification_plan_zh.md) · [写法与完整示例](src/rtl2spec/guide_doc/verification_plan_guide.md) |
+| `[模块名]_design_document_zh.md` | 面向 CPU 集成，开篇解释中英文术语，正文讲功能、接线与启动，按需补充专题；从正文链接到附录查明细。[设计模板](src/rtl2spec/templates/design_document_zh.md) · [写法与完整示例](src/rtl2spec/guide_doc/design_document_guide.md) |
+| `[模块名]_verification_plan_zh.md` | 检查点、覆盖、属性、签核、场景、证据索引与开放项。[验证计划模板](src/rtl2spec/templates/verification_plan_zh.md) · [写法与完整示例](src/rtl2spec/guide_doc/verification_plan_guide.md) |
 | `[模块名]_document_quality_review.md` | 两份文档共用一份报告，记录复核发现、限制与自动验收结果。[质量报告模板](src/rtl2spec/templates/document_quality_review.md) · [写法与完整示例](src/rtl2spec/guide_doc/quality_review_guide.md) |
 | `semantic_review.json` | 各行为的源码复核记录 |
 | `validation.json` | 最终验收结果和文件摘要 |
-| `[模块名]_ExpertReview.zip` | 可直接发给专家的离线评审包，含两份文档、质量报告及核对用的源码和证据；`expert_review.json` 在工作区保留归档校验记录 |
-| `evidence/` | RTL、精确端口清单、输入基线；`ports.md` 提供信号说明骨架 |
+| `[模块名]_ExpertReview.zip` | 可直接发给专家的[离线评审包](docs/reference.md#专家评审包)，含已验收的设计文档、验证计划及评审附件；`expert_review.json` 在工作区保留归档校验记录 |
+| `evidence/` | RTL、精确端口清单、输入基线；`ports.md` 提供端口明细骨架 |
 | `logs/` | 工具调用和阶段耗时 |
 
 先读设计文档，再按行为编号对照验证计划，最后查看质量报告与验收记录。文档验收检查结构、引用和证据一致性；未执行的硬件验证保留 `Unrun`/`Open`。启用单元测试接续后，实际测试结果另见验证工作区的 `ut_project/results/`；常见报错与修复入口见[工具参考](docs/reference.md#常见问题)。
 
-可选 Skill 辅助辨别接口事务、把行为转成检查点，以及绘制有证据的图解；关闭 Skill 不改变验收标准。待补图项的参考草图随专家包交付；还需要正式设计图的 SVG 时，启用[离线图册](docs/reference.md#离线图册)。
+可选 Skill 辅助辨别接口事务、把行为转成检查点，以及绘制有证据的图解；关闭 Skill 不改变验收标准。设计文档直接显示本地 SVG，单独复制 Markdown 时请带上同目录的 `diagrams/`。需要按图号浏览并取得独立图源时，启用[离线图册](docs/reference.md#离线图册)。
 
 ## 相关文档
 

@@ -19,8 +19,7 @@ def paths(tmp_path, monkeypatch):
     """Resolve into temporary source and plugin directories, never real installations."""
     plugin = tmp_path / "plugin"
     plugin.mkdir()
-    monkeypatch.setattr(fmagent_config, "plugin_source_root", lambda: plugin)
-    monkeypatch.setattr(fmagent, "plugin_source_root", lambda: plugin)
+    monkeypatch.setattr(fmagent_config, "management_root", lambda: plugin)
     monkeypatch.delenv("RTL2SPEC_FMAGENT_ROOT", raising=False)
     monkeypatch.delenv("RTL2SPEC_FMAGENT_PYTHON", raising=False)
     return resolve_paths(str(tmp_path / "FM Agent"))
@@ -125,14 +124,12 @@ def test_failed_pinned_checkout_stops_before_binding(paths, tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize("default,explicit,warning", [(False, False, False), (False, True, True), (True, False, True)])
-def test_checkout_difference_warning_is_local_nonblocking(paths, monkeypatch, capsys, default, explicit, warning):
+def test_checkout_difference_warning_is_local_nonblocking(paths, capsys, default, explicit, warning):
     """Default directories warn by default; custom directories compare only explicit choices."""
     checkout(paths.root)
     git(paths.root, "checkout", "--detach", "-q")
     if default:
-        source_base = paths.root.parent
-        monkeypatch.setattr(fmagent, "plugin_source_root", lambda: source_base)
-        root = paths.root.parent / "third_party/FM-Agent"
+        root = paths.local_config.parent / "third_party/FM-Agent"
         root.parent.mkdir()
         paths.root.rename(root)
         paths = FMAgentPaths(root, root / ".venv/bin/python", "default", "root default", paths.local_config)

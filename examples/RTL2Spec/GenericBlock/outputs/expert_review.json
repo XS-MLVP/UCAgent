@@ -1,7 +1,0 @@
-{
-  "archive": "outputs/GenericBlock_ExpertReview.zip",
-  "archive_sha256": "7ae279023d671336b62c4b5f5fda6e42eda4923d826b6592647ed8daf0fd8eb7",
-  "validation_sha256": "4be3674b3811916aa5e94bb3059f5ede42479d5085be95c248b1187fa059b074",
-  "export_figures": true,
-  "signature": "c1524fa873f236f679a762b0c3653b8b97642ebe3409833409cb1a3a68b67e0d"
-}

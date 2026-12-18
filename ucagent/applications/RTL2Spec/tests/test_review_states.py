@@ -32,23 +32,25 @@ def publish_analysis(root, capture_evidence, *, flag_citation=None):
     reset = next(i for i, line in enumerate(lines, 1) if 'ready_q <=' in line and 'if' in line)
     none = next(i for i, line in enumerate(lines, 1) if 'status_q <=' in line)
     flag = next(i for i, line in enumerate(lines, 1) if 'wire flag' in line)
-    text = design.read_text().replace('没有公开状态或协议编码，本表不适用，依据 E-RTL-01；复位电平不改变输出关系。',
-        '下表列出本次可观察的编码。')
-    open_item = ('| OPEN-STATE-03 | flag 由 ready_q 与 status_q 的组合逻辑共同驱动 | 复位期间的编码 | '
-                 '核对两个寄存器的取样与复位时序 | Open |')
-    text = text.replace('\n\n### 范围与文档控制', f'\n{open_item}\n\n### 范围与文档控制')
-    text = text.replace('| --- | --- | --- | --- | --- | --- |\n\n下表列出',
+    text = design.read_text().replace('# 附录', '[状态编码](#编码状态与复位)\n\n# 附录')
+    states = (
+        '## 编码、状态与复位\n\n'
+        '| 状态/编码 ID | 名称或编码 | 进入条件 | 退出条件 | reset 值 / 复位行为 | 证据 |\n'
         '| --- | --- | --- | --- | --- | --- |\n'
         "| STATE-01 | ready | 接受 | 再取样 | `1'b0` | E-STATE-01 |\n"
         '| STATE-02 | status | 取样 | 再取样 | 无复位 | E-STATE-02 |\n'
-        '| STATE-03 | flag | 组合 | 输入改变 | OPEN-STATE-03 | E-STATE-03 / OPEN-STATE-03 |\n\n下表列出')
+        '| STATE-03 | flag | 组合 | 输入改变 | OPEN-STATE-03 | E-STATE-03 / OPEN-STATE-03 |\n')
+    design.write_text(text.replace('## 端口明细', states + '\n## 端口明细'))
+    open_item = ('| OPEN-STATE-03 | flag 由 ready_q 与 status_q 的组合逻辑共同驱动 | 复位期间的编码 | '
+                 '核对两个寄存器的取样与复位时序 | Open |')
+    text = plan.read_text().replace('\n\n### 范围与文档控制', f'\n{open_item}\n\n### 范围与文档控制')
     citations = (f'{view}:{reset}', f'{view}:{none}', flag_citation or f'{view}:{flag}')
     text = text.replace('| `E-RTL-01` | RTL/ports', ''.join(
         f'| E-STATE-{index:02d} | RTL | `{citation}` | fixture | 状态驱动 |\n'
         for index, citation in enumerate(citations, 1)) + '| `E-RTL-01` | RTL/ports')
     if flag_citation:
         text = text.replace('`outputs/evidence/Sbuffer.sv:1-8`', f'`{view}:1-8`')
-    design.write_text(text)
+    plan.write_text(text)
     update_metadata(root, 'Sbuffer', 'DefaultConfig')
     complete_review(root, analysis=FMAgentAnalysisSettings())
     target = root / 'outputs/semantic_review.json'
@@ -117,15 +119,16 @@ def test_state_baseline_refresh_rechecks_current_design(published_analysis, chan
     """Bind entire OPEN and E definitions and enforce current exemptions after re-review."""
     root, manifest, ports, (design, _, _), target = published_analysis
     value = json.loads(target.read_bytes())
-    old = design.read_text()
-    before = state_baseline(old, 'reset')
+    plan = artifact_paths(root, 'Sbuffer')[1]
+    before = state_baseline(design.read_text() + '\n\n' + plan.read_text(), 'reset')
     replacements = {'missing_driver': ('E-STATE-03 / OPEN-STATE-03', 'OPEN-STATE-03'),
                     'closed': ('核对两个寄存器的取样与复位时序 | Open |', '核对两个寄存器的取样与复位时序 | Closed |'),
                     'open_description': ('核对两个寄存器的取样与复位时序 | Open |', '核对两个寄存器的初始编码 | Open |'),
                     'evidence_description': ('fixture | 状态驱动 |', 'fixture | 状态更新 |'),
                     'reset_column': ("`1'b0` | E-STATE-01", "`1'b1` | E-STATE-01")}
-    design.write_text(old.replace(*replacements[change]))
-    assert state_baseline(design.read_text(), 'reset') != before
+    document = design if change in {'missing_driver', 'reset_column'} else plan
+    document.write_text(document.read_text().replace(*replacements[change]))
+    assert state_baseline(design.read_text() + '\n\n' + plan.read_text(), 'reset') != before
     with pytest.raises(ValueError, match='stale review'):
         validate_review(root, 'Sbuffer', manifest, 'outputs', ports=ports)
     complete_review(root, analysis=FMAgentAnalysisSettings())
@@ -162,14 +165,14 @@ def test_changed_settings_apply_only_when_review_is_rerun(published_analysis):
     assert 'state_fingerprint' not in json.loads(target.read_bytes())['baseline']
 
 
-def test_state_tables_use_canonical_v13_sections(published_analysis):
-    """Read the actual state and open IDs from the v13 design sections."""
-    _, _, _, (design, _, _), _ = published_analysis
-    text = design.read_text()
+def test_state_tables_use_canonical_sections(published_analysis):
+    """Read the actual state and open IDs from the design and plan sections."""
+    _, _, _, (design, plan, _), _ = published_analysis
+    text = design.read_text() + '\n\n' + plan.read_text()
     states, opens, _ = state_tables(text)
     assert [row['cells'][0] for row in states] == ['STATE-01', 'STATE-02', 'STATE-03']
     assert [row['cells'][0] for row in opens] == ['OPEN-FORMAL-01', 'OPEN-STATE-03']
-    states, opens, _ = state_tables(text.replace('### 编码、状态与复位', '### Other state')
+    states, opens, _ = state_tables(text.replace('## 编码、状态与复位', '## Other state')
                                      .replace('### 开放项', '### Other open'))
     assert states == opens == []
 
@@ -217,7 +220,8 @@ def test_open_exemption_rejects_non_driving_rtl(published_analysis, citation):
     cited = next(i for i, line in enumerate((root / cited_path).read_text().splitlines(), 1) if citation in line)
     flag = next(i for i, line in enumerate(lines, 1) if 'wire flag' in line)
     original = json.loads(target.read_bytes())['states']
-    design.write_text(design.read_text().replace(f'`{view}:{flag}`', f'`{cited_path}:{cited}`'))
+    plan = artifact_paths(root, 'Sbuffer')[1]
+    plan.write_text(plan.read_text().replace(f'`{view}:{flag}`', f'`{cited_path}:{cited}`'))
     complete_review(root, analysis=FMAgentAnalysisSettings())
     refreshed = json.loads(target.read_bytes())
     refreshed['states'] = original
@@ -257,7 +261,8 @@ def test_raw_state_citations_use_active_view_coordinates(hierarchy_workspace, ca
     raw = 'outputs/evidence/Sbuffer.sv'
     inactive = next(i for i, line in enumerate(compiled.splitlines(), 1) if 'always @(posedge clock) if' in line)
     replacement = f'`{raw}:{inactive}`' if inactive_only else f'`{view}:{active}` / `{raw}:{active}`'
-    design.write_text(design.read_text().replace(f'`{view}:{active}`', replacement)
+    plan = artifact_paths(root, 'Sbuffer')[1]
+    plan.write_text(plan.read_text().replace(f'`{view}:{active}`', replacement)
                       .replace(f'`{raw}:1-8`', f'`{view}:1-8`'))
     fact['evidence'].append({'path': raw, 'start_line': active, 'end_line': active})
     complete_review(root, analysis=FMAgentAnalysisSettings())

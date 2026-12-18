@@ -76,11 +76,19 @@ def test_formatting_change_preserves_reviewed_behavior(artifacts):
     assert all(check["status"] != "pending" for b in value["behaviors"] for check in b["checks"].values())
 
 
+@pytest.mark.parametrize('replacement', ['### P-FORWARD', '#### P-FORWARD：重复\n\n#### P-FORWARD'])
+def test_review_requires_unique_flows_under_components(artifacts, replacement):
+    design, _, _ = artifact_paths(artifacts, 'Sbuffer')
+    design.write_text(design.read_text().replace('#### P-FORWARD', replacement))
+    with pytest.raises(ValueError, match='Sbuffer_design_document_zh.md.*接口和数据流.*四级标题'):
+        prepare_review(artifacts, 'Sbuffer', 'DefaultConfig')
+
+
 def test_changed_behavior_is_reset(artifacts):
     """Changing a behavior's section resets its completed review answers."""
     design, _, _ = artifact_paths(artifacts, "Sbuffer")
     original = design.read_text()
-    heading = next(line for line in original.splitlines() if line.startswith("### P-FORWARD"))
+    heading = next(line for line in original.splitlines() if line.startswith("#### P-FORWARD"))
     design.write_text(original.replace(heading, heading + " (revised)"))
     prepared = prepare_review(artifacts, "Sbuffer", "DefaultConfig")
     value = json.loads((artifacts / "outputs/semantic_review.json").read_text())
@@ -94,8 +102,8 @@ def test_new_behavior_gets_fresh_record_while_existing_behavior_is_preserved(art
     text = design.read_text()
     sections = document_sections(text)
     index = next(i for i, s in enumerate(sections) if s["title"].startswith("P-FORWARD"))
-    heading = "## " + sections[index + 1]["title"]
-    text = text.replace(heading, "### P-SECOND: Additional behavior\n\nNew behavior.\n\n" + heading)
+    heading = "# " + sections[index + 1]["title"]
+    text = text.replace(heading, "#### P-SECOND：第二条流程\n\nNew behavior.\n\n" + heading)
     design.write_text(text)
     before = json.loads((artifacts / "outputs/semantic_review.json").read_text())
     prepared = prepare_review(artifacts, "Sbuffer", "DefaultConfig")

@@ -12,14 +12,30 @@ The workflow has four stages:
 
 The `generic` and `xiangshan` templates use FM-Agent to prepare module specifications before evidence capture by default. Set `fmagent.enabled: false` to run without FM-Agent. The separate `xiangshan-fmagent-analysis` workflow analyzes module hierarchy and ports after evidence capture. Optional Skills help identify interface transactions and derive checks; the same acceptance criteria apply without them.
 
-RTL2Spec requires Python 3.11+ and UCAgent `>=2.0.0,<3.0.0`. Install UCAgent first, then install the application from the repository root in the same Python environment. FM-Agent is optional for documentation generation:
+## Installation and launch
+
+Use Python 3.11+ and Git. Activate a [virtual environment](../01_start/00_installation.md) and choose one method. The core package does not bundle RTL2Spec.
+
+**pip**: No local checkout is required. Install a standalone wheel with `python -m pip install ./ucagent_rtl2spec-*.whl`, or install directly from the official repository:
 
 ```bash
-python -m pip install ./ucagent/applications/RTL2Spec
-ucagent --validate-plugin rtl2spec
+python -m pip install 'UCAgent==2.4.4' 'ucagent-rtl2spec @ git+https://github.com/XS-MLVP/UCAgent.git@main#subdirectory=ucagent/applications/RTL2Spec'
 ```
 
-Use `rtl2spec --init generic` or `rtl2spec --init xiangshan` to write a task YAML. Prepare the inputs and edit the configuration, then run `rtl2spec --config rtl2spec.yaml`.
+**Source**: Install both projects in editable mode from the UCAgent repository root.
+
+```bash
+python -m pip install -e . -e ./ucagent/applications/RTL2Spec
+```
+
+For either method, check the application and create a configuration in a separate task directory without starting a model:
+
+```bash
+ucagent --validate-plugin rtl2spec
+rtl2spec --init generic
+```
+
+Put generic RTL in `generic-spec-workspace/inputs/<module>/` and set `rtl2spec.module` and the backend in `rtl2spec.yaml`. For XiangShan, use `rtl2spec --init xiangshan` instead and prepare the project. Once FM-Agent is ready or explicitly disabled, run `rtl2spec --config rtl2spec.yaml`.
 
 See the [RTL2Spec README](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) for input preparation, the GenericBlock and Sbuffer examples, optional FM-Agent setup, and output paths. Document acceptance still calls for human review of design intent; it does not establish successful simulation, SVA compilation, or formal proof. For an optional unit testing handoff, set `toffee_ut.enabled: true` in the launch YAML. RTL2Spec prepares and starts the independent `toffee-ut:ut` workflow. Select `formal:formal` separately for formal verification.
 

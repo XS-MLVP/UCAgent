@@ -59,7 +59,7 @@ UCAgent/ucagent/applications/RTL2Spec/
 
 ## 修改约定
 
-- 发行包依赖与 `requires_ucagent` 均声明 `UCAgent>=2.0.0,<3.0.0`。安装态核心会执行运行时版本检查；直接运行核心检出源码时不按版本字符串拒绝加载。单元测试接续还依赖当前核心提供的 `toffee-ut:ut`、Picker 编译接口与所选仿真器支持。使用同一检出版本验证，以免将声明的版本范围误当成下游的实机兼容矩阵。
+- 发行包依赖与 `requires_ucagent` 均声明 `UCAgent>=2.0.0,<2.4.5`。本分支工作流通过 `multi.sub.roles.worker` 授权 `RTL2SpecCommand`，UCAgent 2.4.5 不再接受该字段。提升上限前须实测工作流启动和工具授权，不能只检查插件发现。单元测试接续还依赖当前核心提供的 `toffee-ut:ut`、Picker 编译接口与所选仿真器支持。
 - 格式或行为变化时，同步工作流、guide_doc、模板、Checker 和相关测试；阶段所需规范文件列入 `reference_files`。修改资源后用新工作区验证。
 - 写作规则维护在[设计写作指南](../src/rtl2spec/guide_doc/design_document_guide.md)、[验证计划写作指南](../src/rtl2spec/guide_doc/verification_plan_guide.md)、[设计模板](../src/rtl2spec/templates/design_document_zh.md)和[验证计划模板](../src/rtl2spec/templates/verification_plan_zh.md)。两份模板共享结构版本，独立于插件版本。
 - `tests/fixtures/Sbuffer_design_document_zh.md` 与 `tests/fixtures/Sbuffer_verification_plan_zh.md` 是同一合成 RTL 的配套样例。模板结构变化时同步审阅两份样例；测试样例随 sdist 发布；运行指南中的完整教学例与其保持结构一致。
@@ -105,20 +105,21 @@ UCAGENT_TEST_OPENCODE=1 python -m pytest -q tests/test_opencode_backend_permissi
 
 ## 打包验证
 
-在已安装 UCAgent 和开发依赖的临时 Python 环境中执行，`dist/` 只保留本次构建的 wheel：
+在 UCAgent 仓库的 `ucagent/applications/RTL2Spec/` 目录执行。使用已安装开发依赖的临时 Python 环境，`dist/` 只保留本次构建的包：
 
 ```bash
 python -m build
-python -m pip install --force-reinstall --no-deps dist/*.whl
+python -m pip install --force-reinstall --no-deps dist/ucagent_rtl2spec-*.whl
 ucagent --validate-plugin rtl2spec
+rtl2spec --help
 python -I -m pytest -q --import-mode=append -o pythonpath=''
 ```
 
 默认构建先生成 sdist，再从 sdist 构建 wheel。wheel 包含代码、脚本、工作流、启动配置模板及 guide_doc，并注册 `rtl2spec` 命令；sdist 还包含清单、`docs/`、示例和测试。恢复源码开发时重新执行可编辑安装。
 
-检查 wheel 中的 `sv_frontend.py`、`assets/artifact_templates.json`、三份文档模板、两份 SKILL.md、全部运行指南和四份工作流均存在，安装后可以加载。通过 `python -I` 运行测试可避免源码目录和 `PYTHONPATH` 遮蔽已安装的包；测试仍须使用 sdist 携带的完整 fixtures。构建和安装测试应在临时环境执行，不覆盖正在使用的 UCAgent 环境。
+将 `dist/ucagent_rtl2spec-*.whl` 单独交给使用者即可，无需复制 UCAgent 仓库。验证独立安装时，在仓库外的新虚拟环境按 [pip 安装说明](../README.md#从-pip-安装与使用)安装该 wheel，不加 `--no-deps`，由 pip 解析核心和应用依赖。清除 `PYTHONPATH`，运行 `ucagent --validate-plugin rtl2spec`、`rtl2spec --init generic` 和 `rtl2spec fmagent status`，确认工作流和配置模板可加载、绑定路径指向用户目录。未安装 FM-Agent 时，`status` 返回 1 是预期结果。
 
-文档工作流与 `rtl2spec --init` 模板均随 wheel 分发。FM-Agent 管理另需从保留的本地源码安装，安装态通过 `direct_url.json` 定位该来源。独立 wheel 不提供这些源码管理功能。`tomlkit` 用于保留本地 TOML 的注释和其他内容。
+检查 wheel 中的 `sv_frontend.py`、`assets/artifact_templates.json`、文档模板、Skill、运行指南和工作流均可加载。普通本地目录安装通过 `direct_url.json` 定位源码；独立安装的配置位置见 [FM-Agent 管理](reference.md#fm-agent-管理)。
 
 插件沿用 UCAgent 根目录的 [Apache-2.0 许可证](https://github.com/XS-MLVP/UCAgent/blob/main/LICENSE)；发行包包含构建时复制的许可证和版权声明。打包规则见 [UCAgent 插件开发文档](https://github.com/XS-MLVP/UCAgent/blob/main/docs/content/03_develop/09_plugins.md#发行包中的许可证)。
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from copy import copy
 from datetime import date
 from pathlib import Path
 
@@ -25,9 +26,11 @@ ARTIFACT_TEXT = json.loads((PACKAGE / "assets/artifact_templates.json").read_tex
 FIELDS = ARTIFACT_TEXT["metadata_fields"]
 MARKDOWN = MarkdownIt("commonmark").enable("table")
 METADATA_RE = re.compile(r"<!-- rtl2spec: (.*?) -->", re.S)
-ID_RE = re.compile(r'(?<![\w-])(?:FG|FC|CK|P|E|COV|CASE|OPEN|IO|PARAM|STATE|CHANGE)-[A-Z0-9]+(?:-[A-Z0-9]+)*(?![\w-])')
+ID_RE = re.compile(r'(?<![\w-])(?:FG|FC|CK|P|E|COV|CASE|OPEN|STATE)-[A-Z0-9]+(?:-[A-Z0-9]+)*(?![\w-])')
 RELATED_SOURCES_START = "<!-- rtl2spec-related-sources:start -->"
 RELATED_SOURCES_END = "<!-- rtl2spec-related-sources:end -->"
+DIAGRAM_DETAILS = '<details><summary>查看图源</summary>'
+DIAGRAM_IMAGE = re.compile(r'!\[[^\[\]\n]+\]\((diagrams/(?:sketch-)?[0-9]{2}\.svg)\)')
 
 
 def markdown_rows(text: str) -> list[dict]:
@@ -63,7 +66,7 @@ def markdown_rows(text: str) -> list[dict]:
 
 
 def signal_port_rows(text: str) -> list[dict]:
-    """Return Signal Descriptions interface rows with their exact original cell contents."""
+    """Return 端口明细 interface rows with their exact original cell contents."""
     sections = document_sections(text)
     section = next((s for s in sections if s["title"] == ARTIFACT_TEXT["contract"]["sections"]["ports"]), None)
     if section is None:
@@ -100,6 +103,41 @@ def markdown_tokens(text: str) -> list[Token]:
                 f"unclosed Markdown fence at line {start + 1}; close the block before Check"
             )
     return tokens
+
+
+def diagram_tokens(tokens: list[Token]) -> list[Token]:
+    """Treat a generated image and its folded source as one fence with the original line span."""
+    result = []
+    for token in tokens:
+        if (token.type == 'html_block' and token.content.strip() == '</details>' and len(result) >= 5
+                and result[-1].type == 'fence'
+                and result[-1].info.strip() in {'mermaid', 'wavedrom', 'rtl-events', 'rtl-sketch', 'xiangshan-arch'}
+                and result[-2].type == 'html_block' and result[-2].content.strip() == DIAGRAM_DETAILS
+                and result[-3].type == 'paragraph_close' and result[-4].type == 'inline'
+                and result[-5].type == 'paragraph_open' and not result[-5].level):
+            image = result[-4]
+            match = DIAGRAM_IMAGE.fullmatch(image.content)
+            if match and len(image.children) == 1 and image.children[0].type == 'image':
+                fence = copy(result[-1])
+                fence.meta = {'source_span': fence.map, 'image': match[1]}
+                fence.map = [image.map[0], token.map[1]]
+                result[-5:] = [fence]
+                continue
+        result.append(token)
+    return result
+
+
+def diagram_paths(design: Path) -> list[Path]:
+    """Select only the local SVGs linked to genuine diagram fences, never arbitrary Markdown paths."""
+    text = design.read_text(encoding='utf-8')
+    if 'diagrams/' not in text:
+        return []
+    paths = [design.parent / token.meta['image'] for token in diagram_tokens(markdown_tokens(text))
+             if token.type == 'fence' and 'image' in token.meta]
+    for path in paths:
+        if path.parent.is_symlink() or path.is_symlink():
+            raise ValueError(f'{path}: replace the symlink with a local diagram and rerun metadata')
+    return paths
 
 
 def prose_text(text: str) -> str:
@@ -173,12 +211,63 @@ def document_sections(text: str, *, template: bool = False) -> list[dict]:
     return sections
 
 
+def function_components(sections: list[dict]) -> list[list[dict]]:
+    """Group each functional component with its own subsections and flows."""
+    components = []
+    in_functions = False
+    for section in sections:
+        if section['level'] == 1:
+            in_functions = section['title'] == '功能说明'
+        elif in_functions and section['level'] == 2:
+            components.append([section])
+        elif in_functions and components:
+            components[-1].append(section)
+    return components
+
+
+def design_outline(sections: list[dict], expected: list[dict], errors: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Expand the template's complete component block once per named component."""
+    reserved = {item['title'] for item in expected} | set(ARTIFACT_TEXT['contract']['sections'].values())
+    components = function_components(sections)
+    names = set()
+    for component in components:
+        heading = component[0]
+        name = heading['title'].strip()
+        if not name or name in names or name in reserved or name.startswith(('P-', 'CASE-')):
+            errors.append(dict(error='功能说明中用唯一的二级组件名称，不用行为编号或保留标题。',
+                               line=heading['line'], expected='## 组件名称', observed=name))
+        names.add(name)
+    blocks = function_components(expected)
+    if len(blocks) != 1:
+        raise ValueError('设计文档模板的“功能说明”须包含一个可重复的组件区块。')
+    block = blocks[0]
+    start = expected.index(block[0])
+    expected = expected[:start] + block * max(1, len(components)) + expected[start + len(block):]
+    chapter = ''
+    outline = []
+    for section in sections:
+        title, level = section['title'], section['level']
+        if level == 1:
+            chapter = title
+        custom = title.strip() and title not in reserved and not title.startswith(('P-', 'CASE-'))
+        if custom and level == 2 and chapter in {'概览', '软件配置', 'Corner Case', '性能指标要求'}:
+            if chapter != '概览' or any(item['title'] == '术语与缩写' for item in outline):
+                continue
+        outline.append(section)
+    return outline, expected
+
+
 def validate_structure(text: str, module: str, *, plan: bool = False) -> list[dict]:
     """Match required headings/order and minimum table counts to the template."""
     template = PLAN_TEMPLATE if plan else TEMPLATE
     expected = document_sections(template.read_text(encoding="utf-8"), template=True)
     observed = document_sections(text)
     errors = []
+    if not plan:
+        observed, expected = design_outline(observed, expected, errors)
+        title = f'**{module} 设计文档**'
+        if not text.lstrip().startswith(title):
+            errors.append(dict(error='Use the module title above the first chapter', expected=title, line=1))
     position = 0
     for section in expected:
         # Only bracketed template values vary; fixed titles and levels remain exact.
@@ -229,7 +318,7 @@ def validate_structure(text: str, module: str, *, plan: bool = False) -> list[di
     for error in errors:
         guide = "verification_plan_guide.md" if plan else "design_document_guide.md"
         error["next_action"] = (
-            f"Follow guide_doc/{guide}: restore the indicated heading/order/minimum table; retain inapplicable sections with a reason. Additional evidence tables are allowed when they do not redefine an existing fact."
+            f"Follow guide_doc/{guide}: restore the indicated title, heading order and required tables. Omit inapplicable optional chapters."
         )
     return errors
 
@@ -276,7 +365,7 @@ def scaffold_documents(root: Path, module: str, config: str, *, generic: bool = 
             raise ValueError(f"Expected a regular document, not a link or directory: {path.name}")
         text = template.read_text(encoding="utf-8").replace('[DUT]', module).replace('[config]', config)
         for companion in (TEMPLATE, PLAN_TEMPLATE):
-            text = text.replace(f']({companion.name})', f']({module}_{companion.name})')
+            text = re.sub(rf'\]\({re.escape(companion.name)}(?=[)#])', f']({module}_{companion.name}', text)
         pending[path] = text.replace('{OUT}', output_dir).replace('{DUT}', module)
     created, preserved = [], []
     for path, text in pending.items():
@@ -313,13 +402,21 @@ def require_clean_output(root: Path, output_dir: str = "outputs") -> None:
         )
 
 
+def port_row(port: dict, location: tuple[str, int], group: str, description: str, clock: str) -> str:
+    """Render the same exact interface facts for both port drafting actions."""
+    direction, width = port_shape(port).split('/', 1)
+    path, line = location
+    cells = (port['name'], group, description, f'{path}:{line}', direction, width, clock)
+    return '| ' + ' | '.join(map(markdown_cell, cells)) + ' |'
+
+
 def generate_port_scaffold(root: Path, module: str, config: str, *, generic: bool = False,
                            output_dir: str = "outputs") -> Path:
-    """Generate a Signal Descriptions drafting aid from verified ports, leaving only prose to fill."""
+    """Generate a 端口明细 drafting aid from verified ports, leaving only prose to fill."""
     validator = validate_generic_evidence if generic else validate_evidence
     manifest, ports = validator(root, module, config, output_dir)
     definition = verified_definition(root, module, manifest) if 'interface_definition' in manifest else None
-    signals = {signal.name: (interface, signal.role) for interface in definition.interfaces
+    signals = {signal.name: (interface.name, signal.role, signal.attributes.get('synchronous_to', interface.clock)) for interface in definition.interfaces
                for signal in interface.ports} if definition else {}
     locations = port_locations(root, module, ports, generic=generic, output_dir=output_dir)
     lines = ["", "# " + ARTIFACT_TEXT["ports_title"], ""]
@@ -333,16 +430,10 @@ def generate_port_scaffold(root: Path, module: str, config: str, *, generic: boo
         by_name = {port['name']: port for port in ports}
         ports = [by_name[name] for name in signals] + [port for port in ports if port['name'] not in signals]
     lines.extend([ARTIFACT_TEXT["ports_instruction"], "", "| " + " | ".join(ARTIFACT_TEXT["port_header"]) + " |",
-                  "| " + " | ".join(["---"] * 9) + " |"])
+                  "| " + " | ".join(["---"] * len(ARTIFACT_TEXT['port_header'])) + " |"])
     for port in ports:
-        path, line = locations[port['name']][0]
-        location = f"{path}:{line}"
-        cells = [f"`IO-{port['index']:03d}`", "TODO", "TODO", f"`{location}`",
-                 f"`{port_shape(port)}`", "Generated", f"`{port['name']}`", "TODO", "`E-RTL-PORTS`"]
-        if port['name'] in signals:
-            interface, role = signals[port['name']]
-            cells[1], cells[2], cells[7] = map(markdown_cell, (interface.name, role, f'{interface.protocol_label} / {interface.peer}'))
-        lines.append("| " + " | ".join(cells) + " |")
+        fields = signals.get(port['name'], ('TODO', 'TODO', 'TODO'))
+        lines.append(port_row(port, locations[port['name']][0], *fields))
     if definition:
         header = ARTIFACT_TEXT['interface_contract_header']
         lines.extend(['', '| ' + ' | '.join(header) + ' |', '| ' + ' | '.join(['---'] * len(header)) + ' |'])
@@ -365,9 +456,9 @@ def generate_port_scaffold(root: Path, module: str, config: str, *, generic: boo
 
 def validate_port_mapping(value: object, location: str, *, rule: bool) -> None:
     """Check the fields of an ordered rule or exact-port override."""
-    required = {'logical_interface', 'protocol'} | ({'match'} if rule else set())
-    if not isinstance(value, dict) or not required <= value.keys() or value.keys() - required - {'source_field'}:
-        raise ValueError(f'{location}: expected {sorted(required)} and optional source_field')
+    required = {'logical_interface', 'description', 'clock_domain'} | ({'match'} if rule else set())
+    if not isinstance(value, dict) or value.keys() != required:
+        raise ValueError(f'{location}: expected {sorted(required)}')
     for key, cell in value.items():
         if not isinstance(cell, str) or not cell.strip() or cell.splitlines() != [cell]:
             raise ValueError(f'{location}.{key}: expected a nonempty single-line string')
@@ -386,7 +477,7 @@ def fill_port_table(root: Path, module: str, config: str, *, output_dir: str = '
     root = root.resolve()
     manifest, ports = validate_evidence(root, module, config, output_dir, expected_schema=XIANGSHAN_SCHEMA_VERSION)
     definition = verified_definition(root, module, manifest)
-    declared = {signal.name: (interface.name, signal.role, f'{interface.protocol_label} / {interface.peer}')
+    declared = {signal.name: (interface.name, signal.role, signal.attributes.get('synchronous_to', interface.clock))
                 for interface in definition.interfaces for signal in interface.ports} if definition else {}
     user_interfaces = {interface.name for interface in definition.interfaces} if definition else set()
     rules_name = port_rules_file if port_rules_file is not None else f'{output_dir}/port_mapping.json'
@@ -449,7 +540,7 @@ def fill_port_table(root: Path, module: str, config: str, *, output_dir: str = '
         raise ValueError(f'{artifact}:{locations}: ambiguous signal port table; keep one canonical table directly under {title}')
 
     interfaces = {row['cells'][0] for row in contract_rows(text)['interfaces']}
-    fields = ('logical_interface', 'source_field', 'protocol')
+    fields = ('logical_interface', 'description', 'clock_domain')
     groups = {}
     for name in (*declared, *(name for name in by_name if name not in declared)):
         override = overrides.get(name)
@@ -466,22 +557,16 @@ def fill_port_table(root: Path, module: str, config: str, *, output_dir: str = '
             interface = mapping['logical_interface']
             if interface in user_interfaces:
                 raise ValueError(f'{rules_name}: {name}.logical_interface cannot extend declared interface {interface!r}')
-            source = re.sub(r'\.([0-9]+)(?=\.|$)', r'[\1]', name.replace('_', '.'))
-            cells = (interface, mapping.get('source_field', source), mapping['protocol'])
+            cells = tuple(mapping[field] for field in fields)
         if cells[0] not in interfaces:
             raise ValueError(f'{artifact}: {name}.logical_interface {cells[0]!r} is absent from {SECTIONS["interfaces"]}')
         groups.setdefault(cells[0], []).append((name, cells))
 
     locations = port_locations(root, module, ports, output_dir=output_dir)
-    rendered = ['| ' + ' | '.join(header) + ' |', '| ' + ' | '.join(['---'] * 9) + ' |']
+    rendered = ['| ' + ' | '.join(header) + ' |', '| ' + ' | '.join(['---'] * len(header)) + ' |']
     for group in groups.values():
         for name, mapping in group:
-            interface, source, protocol = map(markdown_cell, mapping)
-            path, line = locations[name][0]
-            port = by_name[name]
-            cells = [f'`IO-{port["index"]:03d}`', interface, source, f'`{path}:{line}`',
-                     f'`{port_shape(port)}`', 'Generated', f'`{name}`', protocol, '`E-RTL-PORTS`']
-            rendered.append('| ' + ' | '.join(cells) + ' |')
+            rendered.append(port_row(by_name[name], locations[name][0], *mapping))
     eol_match = re.search(r'\r\n|\n|\r', lines[tables[0].map[0] if tables else start - 1])
     eol = eol_match.group() if eol_match else '\n'
     table_text = eol.join(rendered) + eol
@@ -565,10 +650,13 @@ def update_metadata(
     output_dir: str = "outputs",
 ) -> None:
     """Stamp both deliverables and their quality report with the same evidence baseline."""
+    from .figures import update_diagrams
+
     validator = validate_generic_evidence if generic else validate_evidence
     manifest, _ = validator(root, module, config, output_dir)
     paths = artifact_paths(root, module, output_dir)
     texts = [path.read_bytes().decode("utf-8") for path in paths]
+    texts[0] = update_diagrams(paths[0].parent, texts[0], texts[1], root=root, manifest=manifest)
     source_field = "source_baseline" if generic else "xiangshan_commit"
     values = {
         key: manifest[key]

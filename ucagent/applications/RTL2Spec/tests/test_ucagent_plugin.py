@@ -88,10 +88,11 @@ def test_command_rejects_shell_like_arguments(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "version,compatible",
-    [("1.9.9", False), ("2.0.0.dev14", False), ("2.0.0", True), ("26.9.2.dev14", False), ("3.0.0", False)],
+    [("1.9.9", False), ("2.0.0.dev14", False), ("2.0.0", True), ("2.4.4", True),
+     ("2.4.5", False), ("26.9.2.dev14", False), ("3.0.0", False)],
 )
 def test_ucagent_compatibility_matches_verified_baseline(monkeypatch, version, compatible):
-    """Reject unverified old cores while allowing the declared tested baseline."""
+    """Enforce both the minimum version and the workflow configuration boundary."""
     # The gate protects installed hosts; the repository source tree is exempt.
     monkeypatch.setattr("ucagent.core.plugins.SOURCE_TREE_RUNTIME", False)
     monkeypatch.setattr("ucagent.core.plugins.__version__", version)

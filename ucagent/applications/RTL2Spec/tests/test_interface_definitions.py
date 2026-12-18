@@ -53,15 +53,18 @@ def test_optional_interfaces_end_to_end(workspace, command, generic):
         'TODO', 'OPEN-SENDER-01：等待上游提供实现以核对。', 1).replace('TODO', 'E-RTL-01：组合输出取当前输入。')
     table = table.replace('`PD_IO` | `用户定义` | E-RTL-01：组合输出取当前输入。',
                           '`PD_IO` | `用户定义` | OPEN-DOMAIN：需集成方提供域映射。')
-    text = design.read_text().replace('连续输入，无握手', 'AXI4-Stream (未指定) / 上游发送方').replace(
-        '连续输出，无背压', '自定义 / 错误收集器').replace('## 寄存器说明', table + '\n\n## 寄存器说明')
+    text = design.read_text().replace('I | 8 | 组合', 'I | 8 | aclk 上升沿采样').replace(
+        'O | 8 | 组合', 'O | 8 | aclk 上升沿更新') + '\n' + table
     text = text.replace('测试激励 / DUT', '上游发送方 / DUT').replace('DUT / 检查器', 'DUT / 错误收集器')
     assert '| `input.data` | `接收上游数据供组合转发` |' in scaffold
     text = text.replace('提供需组合转发的数据', '接收上游数据供组合转发')
-    design.write_text(text.replace('\n\n### 范围与文档控制', '\n| `OPEN-SENDER-01` | input.data 未见发送端 | 环境假设 | 核对上游实现 | Open |\n'
+    design.write_text(text)
+    plan = artifact_paths(workspace, 'Sbuffer')[1]
+    plan.write_text(plan.read_text().replace('\n\n### 范围与文档控制', '\n| `OPEN-SENDER-01` | input.data 未见发送端 | 环境假设 | 核对上游实现 | Open |\n'
                                    '| `OPEN-DOMAIN` | io_result.power_domain 缺电源域资料 | 域归属 | 确认域映射 | Open |\n\n### 范围与文档控制'))
     update_metadata(workspace, 'Sbuffer', config, generic=generic)
     original = design.read_text()
+    original_plan = plan.read_text()
 
     def check(phase):
         return validate(workspace, 'Sbuffer', config, phase, generic=generic)
@@ -69,7 +72,7 @@ def test_optional_interfaces_end_to_end(workspace, command, generic):
     assert check('draft')['ok'], check('draft')
     domain_row = next(line for line in original.splitlines() if '`PD_IO`' in line)
     for before, after, rule in [
-        ('自定义 / 错误收集器', '自定义 / 其他', 'INTERFACE_PORT'),
+        ('O | 8 | aclk 上升沿更新', 'O | 8 | bclk', 'INTERFACE_PORT'),
         ('DUT / 错误收集器', 'DUT / 其他', 'INTERFACE_PEER'),
         ('接收上游数据供组合转发', '记录中断事件', 'INTERFACE_PURPOSE'),
         ('`input.data` | `standard`', '`input.data` | `custom`', 'INTERFACE_REQUIREMENT'),
@@ -83,11 +86,13 @@ def test_optional_interfaces_end_to_end(workspace, command, generic):
         (domain_row, '', 'SIGNAL_ATTRIBUTE'),
         (domain_row, domain_row + '\n' + domain_row, 'SIGNAL_ATTRIBUTE'),
     ]:
-        assert before in original
+        assert before in original or before in original_plan
         design.write_text(original.replace(before, after))
+        plan.write_text(original_plan.replace(before, after))
         result = check('draft')
         assert not result['ok'] and rule in {issue.get('rule') for issue in result['observed']}, result
     design.write_text(original)
+    plan.write_text(original_plan)
     complete_review(workspace, 'Sbuffer', config, generic=generic)
     result = finalize(workspace, 'Sbuffer', config, generic=generic)
     assert result['ok'], result
@@ -181,16 +186,16 @@ endmodule
         tables = tables_by_section(scaffold)[ARTIFACT_TEXT['ports_title']]
         return next(table['rows'] for table in tables if table['header'] == ARTIFACT_TEXT['port_header'])
 
-    original = {row['cells'][6]: row['cells'] for row in port_table('rtl_only')}
+    original = {row['cells'][0]: row['cells'] for row in port_table('rtl_only')}
     assert list(original) == ['clock', 'io_data', 'reset', 'io_result', 'io_valid']
     path, value = write_definition(tmp_path)
     value['interfaces'][0]['ports'].insert(0, {'name': 'io_valid', 'shape': 'I/1', 'role': '输入有效'})
     path.write_text(json.dumps(value))
     grouped = [row['cells'] for row in port_table('with_definition')]
-    assert [row[6] for row in grouped] == ['io_valid', 'io_data', 'io_result', 'clock', 'reset']
+    assert [row[0] for row in grouped] == ['io_valid', 'io_data', 'io_result', 'clock', 'reset']
     for cells in grouped:
-        previous = original[cells[6]]
-        assert (cells[0], cells[3:7], cells[8]) == (previous[0], previous[3:7], previous[8])
+        previous = original[cells[0]]
+        assert cells[3:6] == previous[3:6]
 
 
 @pytest.mark.parametrize('attributes', [None, {}, {'register': 'yes'}, {'registered': True},

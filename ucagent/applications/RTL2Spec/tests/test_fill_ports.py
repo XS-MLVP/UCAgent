@@ -20,10 +20,10 @@ def port_draft(hierarchy_workspace, capture_evidence):
     draft(root)
     rules = root / 'outputs/port_mapping.json'
     rules.write_text(json.dumps({'rules': [
-        {'match': f'^{port}$', 'logical_interface': interface, 'protocol': 'fixture'}
+        {'match': f'^{port}$', 'logical_interface': interface, 'description': 'fixture', 'clock_domain': 'clock'}
         for port, interface in [('clock', 'control.clock'), ('reset', 'control.reset'),
                                 ('io_data', 'input.data'), ('io_result', 'output.data')]
-    ], 'overrides': {'io_result': {'logical_interface': 'output.data', 'protocol': 'a | b', 'source_field': 'result'}}}))
+    ], 'overrides': {'io_result': {'logical_interface': 'output.data', 'description': 'a | b', 'clock_domain': 'clock'}}}))
     return root, artifact_paths(root, 'Sbuffer')
 
 
@@ -37,7 +37,7 @@ def test_splice_only_the_direct_canonical_table(port_draft, layout):
     aux = '\n| field | result |\n| --- | --- |\n| untouched | reviewed |\n\n'
     replacements = {'missing': '', 'empty': empty, 'existing': table,
                     'nested': '#### Nested\n\n' + empty, 'multiple': table + '\n#### Nested\n\n' + empty,
-                    'same_title': f'#### {SECTIONS["ports"]}\n\n' + empty}
+                    'same_title': f'### {SECTIONS["ports"]}\n\n' + empty}
     text = text.replace(table, replacements[layout] + aux)
     design.write_bytes(text.replace('\n', '\r\n').encode())
     before = [item.read_bytes() for item in (design, plan, report)]
@@ -50,8 +50,8 @@ def test_splice_only_the_direct_canonical_table(port_draft, layout):
     result = fill_port_table(root, 'Sbuffer', 'DefaultConfig')
     assert result['port_count'] == 4
     rows = signal_port_rows(design.read_text())
-    assert [row['cells'][6] for row in rows] == ['`clock`', '`reset`', '`io_data`', '`io_result`']
-    assert rows[-1]['cells'][7] == '`a | b`'
+    assert [row['cells'][0] for row in rows] == ['`clock`', '`reset`', '`io_data`', '`io_result`']
+    assert rows[-1]['cells'][2] == '`a | b`'
     assert aux.replace('\n', '\r\n').encode() in design.read_bytes()
     assert [plan.read_bytes(), report.read_bytes()] == before[1:]
     filled = design.read_bytes()
@@ -62,7 +62,7 @@ def test_splice_only_the_direct_canonical_table(port_draft, layout):
 def test_duplicate_peer_headings_preserve_draft(port_draft):
     """Reject two port index headings at the same level before inserting a table."""
     root, (design, _, _) = port_draft
-    heading = f'### {SECTIONS["ports"]}'
+    heading = f'## {SECTIONS["ports"]}'
     text = design.read_text().replace(heading, f'{heading}\n\n{heading}', 1)
     first, second = [line for line, value in enumerate(text.splitlines(), 1) if value == heading]
     original = text.replace('\n', '\r\n').encode()
@@ -108,16 +108,16 @@ def test_user_declarations_win_and_conflicts_preserve_bytes(hierarchy_workspace,
     original = design.read_bytes()
     data = {'rules': [], 'overrides': {}}
     if mapping in {'wide', 'conflict', 'extends', 'unknown_interface'}:
-        data['rules'] = [{'match': '.*', 'logical_interface': 'control.clock', 'protocol': 'fixture'}]
+        data['rules'] = [{'match': '.*', 'logical_interface': 'control.clock', 'description': 'fixture', 'clock_domain': 'clock'}]
     if mapping == 'conflict':
-        data['overrides']['io_result'] = {'logical_interface': 'output.data', 'protocol': 'different'}
+        data['overrides']['io_result'] = {'logical_interface': 'output.data', 'description': 'data | flag', 'clock_domain': 'different'}
     if mapping == 'extends':
         data['rules'][0]['logical_interface'] = 'output.data'
     if mapping == 'unknown_interface':
         data['rules'][0]['logical_interface'] = 'undefined'
     if mapping != 'default_missing':
         (root / 'outputs/port_mapping.json').write_text(json.dumps(data))
-    errors = {'conflict': r'io_result/output.data.protocol', 'extends': r'clock.logical_interface.*output.data',
+    errors = {'conflict': r'io_result/output.data.clock_domain', 'extends': r'clock.logical_interface.*output.data',
               'unmatched': 'unmatched port clock', 'unknown_interface': r'clock.logical_interface.*undefined'}
     if mapping in errors:
         with pytest.raises(ValueError, match=errors[mapping]):
@@ -126,5 +126,5 @@ def test_user_declarations_win_and_conflicts_preserve_bytes(hierarchy_workspace,
     else:
         fill_port_table(root, 'Sbuffer', 'DefaultConfig')
         rows = signal_port_rows(design.read_text())
-        assert [row['cells'][6] for row in rows] == ['`io_result`', '`clock`', '`reset`', '`io_data`']
+        assert [row['cells'][0] for row in rows] == ['`io_result`', '`clock`', '`reset`', '`io_data`']
         assert rows[0]['cells'][2:3] == ['`data | flag`']

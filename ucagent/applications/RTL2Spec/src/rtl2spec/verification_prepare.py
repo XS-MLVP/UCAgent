@@ -14,6 +14,7 @@ from pathlib import Path
 
 from ucagent.core.workspace.preparation import picker_export_command
 
+from .documents import diagram_paths
 from .evidence import local_path, read_json
 from .generic_evidence import generic_input_preflight
 from .runtime import SCRIPTS, preflight_environment
@@ -27,20 +28,23 @@ def handoff_documents(source: Path, destination: Path, module: str, *, include_s
     if not design.is_file():
         raise ValueError(f"Missing design document: {design}")
     specs = sorted((source / 'specs').rglob('*_spec.md')) if include_specs else []
-    documents = [*specs, design, source / f"{module}_verification_plan_zh.md"]
+    diagrams = diagram_paths(design)
+    documents = [*specs, design, source / f"{module}_verification_plan_zh.md", *diagrams]
     copies = {}
     for path in documents:
         if not path.is_file():
             raise ValueError(f"Document source is not a file: {path}")
-        target = destination / path.name
+        target = destination / (path.relative_to(source) if path in diagrams else path.name)
+        if target.parent.is_symlink() or (target.parent.exists() and not target.parent.is_dir()):
+            raise ValueError(f"Document directory conflict: {target.parent}")
         if target in copies:
             raise ValueError(f"Flattened document name collision: {copies[target]} and {path}")
         if target.is_symlink() or target.exists() and (not target.is_file() or target.read_bytes() != path.read_bytes()):
             raise ValueError(f"Document target conflict: {path} -> {target}")
         copies[target] = path
-    destination.mkdir(parents=True, exist_ok=True)
     for target, path in copies.items():
         if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
             with target.open("xb") as stream:
                 stream.write(path.read_bytes())
 

@@ -174,6 +174,10 @@ def test_generic_workflow_config_contains_generic_actions() -> None:
     joined = "\n".join(config["mission"]["prompt"]["system"].splitlines())
     assert "generic_evidence" in joined
     assert "third_party/XiangShan" not in joined
+    drafting = '\n'.join(config['stage'][1]['task'])
+    assert '面向新手' in drafting and 'xiangshan-arch' not in drafting
+    assert all(term in drafting for term in ('术语与缩写', '微架构与分工', '接口概述', '本地 SVG',
+                                              '功能和特性描述', '接口和数据流', '四级 P-*', '行为依据', '附录', '专题'))
     assert len(config["stage"]) == 4
     assert config["stage"][2]["name"] == "review_source_semantics"
     assert config["stage"][3]["reference_files"] == ["guide_doc/finalization_guide.md"]
@@ -278,13 +282,13 @@ def test_generic_document_metadata_uses_source_baseline(
     marker = json.loads(METADATA_RE.findall(design.read_text())[0])
     assert "source_baseline" in marker
     assert "xiangshan_commit" not in marker
-    assert "RTL/source 基线" in design.read_text()
+    assert "RTL/source 基线" not in design.read_text()
 
 
 def test_generic_lint_accepts_arbitrary_port_names_mapped_in_appendix_a(
     generic_workspace: Path, generic_command: RTL2SpecCommand
 ) -> None:
-    """Signal Descriptions supplies coverage when the body uses logical aliases."""
+    """The port table supplies coverage when the body uses logical aliases."""
 
     source = generic_workspace / "inputs/GenericBlock/GenericBlock.sv"
     source.write_text(

@@ -168,7 +168,7 @@ def check_signal_attributes(definition, tables, port_map, rtl_ids, gaps, fail):
     declared = {(port, key): value for _, port, key, value in definition.signal_attributes()} if definition else {}
     seen = set()
     if len(tables) > 1:
-        fail('SIGNAL_ATTRIBUTE', 'Merge the signal attribute rows into one Signal Descriptions table', tables[1]['line'])
+        fail('SIGNAL_ATTRIBUTE', 'Merge the signal attribute rows into one 端口明细 table', tables[1]['line'])
     for table in tables:
         if not table['rows']:
             fail('SIGNAL_ATTRIBUTE', 'Fill the signal attribute table or remove it when there are no attributes', table['line'])
@@ -199,12 +199,12 @@ def check_signal_attributes(definition, tables, port_map, rtl_ids, gaps, fail):
                     action += f', or track the discrepancy in an active OPEN-* naming {label}'
                 fail('SIGNAL_ATTRIBUTE_FINDING', f'{label}: {action}', row['line'])
     for port, attribute in sorted(declared.keys() - seen):
-        fail('SIGNAL_ATTRIBUTE', f'{port}.{attribute}: restore the missing Signal Descriptions row from ports.md', port_map.get(port, {}).get('line', 1))
+        fail('SIGNAL_ATTRIBUTE', f'{port}.{attribute}: restore the missing 端口明细 row from ports.md', port_map.get(port, {}).get('line', 1))
 
 
 def check_document_interfaces(definition, rows, contract_tables, attribute_tables, rtl_ids, fail):
-    """Check exact Signal Descriptions mappings and account for each supplied rule once."""
-    port_map = {row['cells'][6]: row for row in rows['ports']}
+    """Check exact 端口明细 mappings and account for each supplied rule once."""
+    port_map = {row['cells'][0]: row for row in rows['ports']}
     gaps = {row['cells'][0]: row['cells'][1] for row in rows['open'] if row['cells'][4] in {'Open', 'Deferred'}}
     check_signal_attributes(definition, attribute_tables, port_map, rtl_ids, gaps, fail)
     if not definition:
@@ -219,18 +219,18 @@ def check_document_interfaces(definition, rows, contract_tables, attribute_table
             fail('INTERFACE_PEER', f'{interface.name}: use the defined peer {interface.peer!r} and DUT in the producer / consumer cell',
                  owner['line'] if owner else 1)
         if interface.purpose is not None and (not owner or owner['cells'][1] != interface.purpose):
-            fail('INTERFACE_PURPOSE', f'{interface.name}: copy its declared purpose into the 接口用途 cell in 数据与控制通路',
+            fail('INTERFACE_PURPOSE', f'{interface.name}: copy its declared purpose into the 接口用途 cell in 接口分组',
                  owner['line'] if owner else 1)
         for port in interface.ports:
             row = port_map.get(port.name)
-            fields = [interface.name, port.role, f'{interface.protocol_label} / {interface.peer}']
-            if not row or [row['cells'][index] for index in (1, 2, 7)] != fields:
-                fail('INTERFACE_PORT', f'{port.name}: restore the defined interface, signal role and protocol/peer from ports.md',
+            fields = [interface.name, port.role, port.attributes.get('synchronous_to', interface.clock)]
+            if not row or [row['cells'][index] for index in (1, 2, 6)] != fields:
+                fail('INTERFACE_PORT', f'{port.name}: restore the defined interface, signal role and clock domain from ports.md',
                      row['line'] if row else 1)
         for rule in interface.rules:
             expected[interface.name, rule] = contract_cells(interface, rule)
     if len(contract_tables) != 1:
-        fail('INTERFACE_DEFINITION', 'Signal Descriptions needs exactly one user requirements table; use the table from ports.md')
+        fail('INTERFACE_DEFINITION', '端口明细 needs exactly one user requirements table; use the table from ports.md')
         return
     table = contract_tables[0]
     for row in table['rows']:

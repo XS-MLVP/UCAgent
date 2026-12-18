@@ -7,9 +7,9 @@
 
 ## 发送专家评审包
 
-有待补图项时，从 ZIP 首页进入 `figures/README.md` 查看参考草图 SVG 和可编辑图源；设计文档的补图表后也保留文字草图。启用正式图导出时，在同一索引中分开查看正式图与参考草图。不要手工补画 SVG，也不把草图作为执行证据。
+确认设计文档能直接显示 `diagrams/` 下的图片；若缺失或与图源不符，核对围栏后重跑 metadata/generic_metadata 并重新复核。有待补图项时，从 ZIP 首页进入 `figures/README.md` 查看参考草图 SVG 和可编辑图源；设计文档的补图表后可展开草图源。启用正式图导出时，在同一索引中分开查看正式图与参考草图。不要手工补画 SVG，也不把草图作为执行证据。
 
-同一次 finalize 会生成 `{OUT}/{DUT}_ExpertReview.zip`。Complete 通过后只需发送该 ZIP，不发送工作区。专家解压到空目录，从 `README.md` 进入已验收的设计文档、验证计划、质量报告、复核记录、端口和 RTL；源位置以解压目录为根。`SHA256SUMS` 用于离线核对每个文件，`expert_review.json` 留在工作区。若 ZIP 缺失、损坏或与本次验收不一致，重新执行对应的 finalize，不手工修补 ZIP 或校验记录。
+同一次 finalize 会生成 `{OUT}/{DUT}_ExpertReview.zip`。Complete 通过后只需发送该 ZIP，不发送工作区。正式文档只有 `{OUT}/{DUT}_design_document_zh.md` 和 `{OUT}/{DUT}_verification_plan_zh.md`，不要另写副本。专家解压到空目录，从 `README.md` 进入这两份原件，按需查看质量报告、复核记录、端口、RTL 和图册等评审附件；源位置以解压目录为根。`SHA256SUMS` 用于离线核对每个文件，`expert_review.json` 留在工作区。若 ZIP 缺失、损坏或与本次验收不一致，重新执行对应的 finalize，不手工修补 ZIP 或校验记录。
 
 包内保持工作区的相对路径，只附用于核对的 HDL/Scala 源文件和可用的项目许可证，不打包日志、配置环境、密钥或整个输入目录。FM-Agent 的 `specs/` 按原流程单独交付，不混入已验收材料。发送前确认接收方有权查看其中的源码。
 

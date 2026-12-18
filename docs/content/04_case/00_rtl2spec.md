@@ -12,15 +12,30 @@ RTL2Spec 是按需安装的 UCAgent 应用。输入可以是已有的 Verilog/Sy
 
 `generic` 和 `xiangshan` 模板默认在采证前用 FM-Agent 准备模块规格。不使用 FM-Agent 时，设置 `fmagent.enabled: false`。独立的 `xiangshan-fmagent-analysis` 工作流则在采证后分析模块层次和端口。接口事务分析和检查点设计可借助 Skill；不使用 Skill 也执行相同的验收。
 
-需要 Python 3.11+ 和 UCAgent `>=2.0.0,<3.0.0`。在同一 Python 环境中先安装 UCAgent，
-再从仓库根目录安装应用。只生成文档时无需安装 FM-Agent：
+## 安装与启动
+
+需要 Python 3.11+ 和 Git。激活[虚拟环境](../01_start/00_installation.md)后，选择一种方式安装。RTL2Spec 不随核心包分发。
+
+**pip 安装**：无需保留仓库。已有独立 wheel 时用 `python -m pip install ./ucagent_rtl2spec-*.whl`，否则可直接从官方仓库安装：
 
 ```bash
-python -m pip install ./ucagent/applications/RTL2Spec
-ucagent --validate-plugin rtl2spec
+python -m pip install 'UCAgent==2.4.4' 'ucagent-rtl2spec @ git+https://github.com/XS-MLVP/UCAgent.git@main#subdirectory=ucagent/applications/RTL2Spec'
 ```
 
-`rtl2spec --init generic` 或 `rtl2spec --init xiangshan` 导出任务 YAML；准备输入并编辑配置后，运行 `rtl2spec --config rtl2spec.yaml`。
+**源码安装**：从 UCAgent 仓库根目录将核心和应用一起可编辑安装。
+
+```bash
+python -m pip install -e . -e ./ucagent/applications/RTL2Spec
+```
+
+两种方式都可在独立任务目录中检查应用并导出配置，无需启动模型：
+
+```bash
+ucagent --validate-plugin rtl2spec
+rtl2spec --init generic
+```
+
+将通用 RTL 放入 `generic-spec-workspace/inputs/<模块名>/`，在 `rtl2spec.yaml` 中设置 `rtl2spec.module` 和后端。香山任务改用 `rtl2spec --init xiangshan` 并准备对应工程。确认 FM-Agent 已就绪或已显式关闭后，运行 `rtl2spec --config rtl2spec.yaml`。
 
 完整输入准备、GenericBlock 和 Sbuffer 示例、可选 FM-Agent 配置及产物路径见
 [RTL2Spec README](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md)。

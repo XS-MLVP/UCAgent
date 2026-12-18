@@ -11,7 +11,7 @@ from urllib.parse import unquote, urlsplit
 from .evidence import local_path, validate_evidence
 from .generic_evidence import validate_generic_evidence
 from .expert_review import bundle_name, validate_bundle
-from .figures import design_figures, check_plan
+from .figures import design_figures, check_plan, inline_diagrams
 from .sketches import reference_sketches
 from .contracts import contract_rows, validate_contract, ID_RE
 from .review import ACCEPTANCE_START, ACCEPTANCE_END, validate_review, validate_acceptance
@@ -78,36 +78,29 @@ def validate_quality_report(text: str) -> list[dict]:
 
 
 def validate_ports(text: str, ports: list[dict]) -> list[dict]:
-    """Require exactly one correctly sized/directed Signal Descriptions row per actual port."""
+    """Require exactly one correctly sized/directed 端口明细 row per actual port."""
     expected = {p["name"]: p for p in ports}
     seen = set()
-    ids = set()
     errors = []
     for row in signal_port_rows(text):
-        cells = [c.strip("` ") for c in row["cells"]]
+        name, _, _, _, direction, width, _ = [cell.strip("` ") for cell in row["cells"]]
         issue = None
-        if len(cells) != 9:
-            issue = "interface row must have all 9 Signal Descriptions columns"
-        elif cells[0] in ids:
-            issue = f"duplicate interface ID: {cells[0]}"
-        elif cells[6] not in expected:
-            issue = f"RTL port not present: {cells[6]}"
-        elif cells[6] in seen:
-            issue = f"duplicate RTL port mapping: {cells[6]}"
+        if name not in expected:
+            issue = f"RTL port not present: {name}"
+        elif name in seen:
+            issue = f"duplicate RTL port mapping: {name}"
         else:
-            port = expected[cells[6]]
-            shape = port_shape(port)
-            if cells[4] != shape:
-                issue = f"RTL direction/width contradicts ports.csv for {cells[6]}; expected {shape}"
-            seen.add(cells[6])
-        ids.add(cells[0])
+            shape = port_shape(expected[name])
+            if f'{direction}/{width}' != shape:
+                issue = f"RTL direction/width contradicts ports.csv for {name}; expected {shape}"
+            seen.add(name)
         if issue:
             errors.append({"error": issue, "line": row["line"] + 1})
     missing = sorted(expected.keys() - seen)
     if missing:
         errors.append({"error": "unmapped RTL ports", "count": len(missing), "ports": missing[:12]})
     for error in errors:
-        error["next_action"] = "Reconcile Signal Descriptions with evidence/ports.csv; use the ports action to regenerate its scaffold."
+        error["next_action"] = "Reconcile 端口明细 with evidence/ports.csv; use the ports action to regenerate its scaffold."
     return errors
 
 
@@ -149,22 +142,22 @@ def validate(
                     scaffold = "generic_scaffold" if generic else "scaffold"
                     raise ValueError(f"Missing required document: {artifact}; run {scaffold} to create missing drafts, complete them, then run {metadata_action}")
             current_template = template_version()
-            texts = []
+            texts = [path.read_text(encoding='utf-8') for path in paths]
             figures = []
             for index, path in enumerate(paths):
                 artifact = str(path.relative_to(root))
-                text = path.read_text(encoding="utf-8")
-                texts.append(text)
+                text = texts[index]
                 tokens = markdown_tokens(text)
                 try:
                     if index == 0:
-                        figures = design_figures(text, tokens)
-                        reference_sketches(text, tokens)
+                        figures = design_figures(text, tokens, texts[1], root=root, manifest=manifest)
+                        sketches = reference_sketches(text, tokens, texts[1])
+                        inline_diagrams(path.parent, text, tokens, figures, sketches, check=True)
                     elif index == 1:
                         check_plan(tokens, figures)
                 except ValueError as exc:
                     errors.append({'artifact': artifact, 'rule': 'FIGURE_CONTRACT', 'error': str(exc),
-                                   'next_action': 'Correct the figure source, caption or FIG- reference using guide_doc/design_document_guide.md, then rerun Check.'})
+                                   'next_action': '按 guide_doc/design_document_guide.md 核对图源、短图注和附录“图示依据”，修正后重新 Check。'})
                 # Template comments are authoring constraints and must not leak
                 # into a formal artifact. Keep only the tool-owned metadata and
                 # related-source markers that are required for auditability.
@@ -305,17 +298,18 @@ def validate(
                                 }
                             )
             artifact = str(paths[0].relative_to(root))
+            plan_artifact = str(paths[1].relative_to(root))
             prose = prose_text(texts[0] + "\n\n" + texts[1])
             related_sources = manifest["related_sources"]
             related_ids = {source["evidence_id"] for source in related_sources}
             errors.extend(validate_contract(root, module, manifest, ports, *texts, output_dir, figures=figures))
-            design_rows = contract_rows(texts[0])
-            counts = [row for row in design_rows['control'] if row['cells'][0] == '设计图数']
+            plan_rows = contract_rows(texts[1])
+            counts = [row for row in plan_rows['control'] if row['cells'][0] == '设计图数']
             if [row['cells'][1] for row in counts] != [str(len(figures))]:
-                errors.append({'artifact': artifact, 'rule': 'FIGURE_COUNT', 'line': counts[0]['line'] if counts else 1,
+                errors.append({'artifact': plan_artifact, 'rule': 'FIGURE_COUNT', 'line': counts[0]['line'] if counts else 1,
                                'error': f'范围与文档控制 must have one 设计图数 row counting only the {len(figures)} evidence-linked figures',
                                'next_action': 'Reconcile the figure sources and captions, exclude 待专家补图 and references, then update 设计图数 and rerun Check.'})
-            cited_rows = design_rows['evidence']
+            cited_rows = plan_rows['evidence']
             definitions = {row['cells'][0] for row in cited_rows}
             unknown_related = sorted(
                 tag
@@ -330,10 +324,10 @@ def validate(
                         "next_action": "Record each cited related module with related_sources, or remove the unsupported E-REL citation.",
                     }
                 )
-            citation_lines = prose.splitlines()
+            citation_lines = prose_text(texts[1]).splitlines()
             for row in cited_rows:
                 citation_lines[row["line"] - 1] = ""
-            citation_text = "\n".join(citation_lines)
+            citation_text = prose_text(texts[0]) + "\n" + "\n".join(citation_lines)
             report_text = texts[2]
             for source in related_sources:
                 evidence_id = source["evidence_id"]
@@ -343,22 +337,22 @@ def validate(
                 # A related source may have been read for context and retained
                 # in the run report without supporting a final document claim.
                 # Only a source cited by the document body must be defined in
-                # the traceability appendix; the report remains the complete read-source audit.
+                # the verification plan evidence index; the report remains the complete read-source audit.
                 if cited_by_body and evidence_id not in definitions:
                     errors.append(
                         {
-                            "artifact": artifact,
-                            "error": f"cited related source evidence {evidence_id} is missing from the traceability appendix",
-                            "next_action": "Add the cited source path and hash to the evidence table in the traceability appendix.",
+                            "artifact": plan_artifact,
+                            "error": f"cited related source evidence {evidence_id} is missing from the verification plan evidence index",
+                            "next_action": "Add the cited source path and hash to the evidence table in the verification plan evidence index.",
                         }
                     )
-                if cited_by_body:
-                    rows = [row["cells"] for row in markdown_rows(texts[0])
+                elif cited_by_body:
+                    rows = [row["cells"] for row in cited_rows
                             if row["cells"][0].strip("` ") == evidence_id]
                     if not any(source["path"] in " ".join(row) and source["sha256"] in " ".join(row) for row in rows):
-                        errors.append({"artifact": artifact,
+                        errors.append({"artifact": plan_artifact,
                                        "error": f"{evidence_id}: evidence row must identify its own registered path and source hash",
-                                       "next_action": f"Correct the evidence row in the traceability appendix, then run {metadata_action}."})
+                                       "next_action": f"Correct the evidence row in the verification plan evidence index, then run {metadata_action}."})
                 if not (
                     RELATED_SOURCES_START in report_text
                     and RELATED_SOURCES_END in report_text
@@ -376,14 +370,14 @@ def validate(
                     )
             errors.extend({"artifact": artifact, **issue} for issue in validate_ports(texts[0], ports))
             if phase == "final" and manifest.get("generation_status") == "partial":
-                open_rows = contract_rows(texts[0])["open"]
+                open_rows = plan_rows["open"]
                 partial_open = next(
                     (row for row in open_rows if row["cells"][0] == "OPEN-GENERATION-PARTIAL"),
                     None,
                 )
                 if partial_open is None or partial_open["cells"][4] not in {"Open", "Deferred"}:
                     errors.append({
-                        "artifact": artifact,
+                        "artifact": plan_artifact,
                         "rule": "PARTIAL_SIGNOFF",
                         "error": "partial RTL generation cannot reach final without OPEN-GENERATION-PARTIAL in Open or Deferred state",
                         "next_action": "Add OPEN-GENERATION-PARTIAL with the failed generation scope and constrained conclusion, then rerun Check.",

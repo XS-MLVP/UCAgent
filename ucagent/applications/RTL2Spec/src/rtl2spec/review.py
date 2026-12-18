@@ -12,7 +12,8 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .documents import ARTIFACT_TEXT, artifact_paths, document_sections, prose_text, template_version, markdown_tokens
+from .documents import (ARTIFACT_TEXT, artifact_paths, diagram_paths, document_sections, function_components,
+                        prose_text, template_version, markdown_tokens)
 from .evidence import XIANGSHAN_SCHEMA_VERSION, digest, local_path, output_root, read_json, receipt, validate_evidence
 from .generic_evidence import validate_generic_evidence
 from .expert_review import publish_bundle, workspace_file
@@ -55,9 +56,17 @@ def write_record(path: Path, value: dict | str, *, expected_bytes: bytes | None,
 
 def behavior_ids(text: str) -> list[str]:
     """Extract actual P-* heading definitions, excluding prose and examples."""
-    return [match.group() for section in document_sections(text)
-            if section["level"] == 3
+    return [match.group() for component in function_components(document_sections(text)) for section in component
+            if section["level"] == 4
             and (match := re.match(r"P-[A-Z0-9]+(?:-[A-Z0-9]+)*", section["title"]))]
+
+
+def review_behavior_ids(design: Path, text: str) -> list[str]:
+    """Require unambiguous behavior keys before preparing or verifying review records."""
+    identifiers = behavior_ids(text)
+    if not identifiers or len(identifiers) != len(set(identifiers)):
+        raise ValueError(f'{design}: 在各组件的“接口和数据流”下用四级标题定义全篇唯一的 P-*，再生成复核记录。')
+    return identifiers
 
 
 def document_projection(text: str) -> list:
@@ -80,17 +89,27 @@ def behavior_fingerprints(text: str, ids: list[str]) -> dict[str, str]:
     shared = list(lines)
     sections = document_sections(text)
     entities = {}
+    contexts = {}
+    for component in function_components(sections):
+        flows = [item for item in component if item['level'] == 4 and item['title'].startswith('P-')]
+        if not flows:
+            continue
+        start, end = component[0]['line'] - 1, flows[0]['line'] - 1
+        context = '\n'.join(lines[start:end])
+        shared[start:end] = [''] * (end - start)
+        for flow in flows:
+            contexts[flow['line']] = context
     for index, section in enumerate(sections):
         match = re.match(r"(?:P|CASE)-[A-Z0-9]+(?:-[A-Z0-9]+)*", section["title"])
-        if section["level"] != 3 or match is None:
+        if match is None or section['level'] != (4 if match.group().startswith('P-') else 3):
             continue
         start = section["line"] - 1
-        end = next((s["line"] - 1 for s in sections[index + 1:] if s["level"] <= 3), len(lines))
-        entities[match.group()] = "\n".join(lines[start:end])
+        end = next((s["line"] - 1 for s in sections[index + 1:] if s["level"] <= section['level']), len(lines))
+        entities[match.group()] = '\n'.join([contexts.get(section['line'], ''), *lines[start:end]])
         shared[start:end] = [""] * (end - start)
     tables = contract_rows(text)
     rows = []
-    for key in ("plan", "coverage", "properties", "open", "evidence", "fc_trace", "ck_trace"):
+    for key in ("basis", "figures", "plan", "coverage", "properties", "open", "evidence", "fc_trace", "ck_trace"):
         for row in tables[key]:
             cells = row["cells"]
             owner = cells[2] if key == "plan" else cells[0]
@@ -170,7 +189,7 @@ def validate_behavior_facts(root: Path, behaviors: list[dict], baseline: dict, t
                         and _ranges_overlap(start, end, evidence_start, evidence_end)
                         for evidence_path, evidence_start, evidence_end in evidence_ranges.get(behavior.get("id"), [])
                     ):
-                        raise ValueError(f"{target}: {behavior.get('id', '<unknown>')}/{aspect}: review evidence must overlap an E-* range cited by the P-* body")
+                        raise ValueError(f"{target}: {behavior.get('id', '<unknown>')}/{aspect}: review evidence must overlap an E-* range in the matching 行为依据 row")
         facts = behavior.get("facts")
         status = behavior.get("fact_status")
         if status == "no_deterministic_fact":
@@ -211,7 +230,7 @@ def validate_behavior_facts(root: Path, behaviors: list[dict], baseline: dict, t
             if not isinstance(evidence, list) or not evidence:
                 raise ValueError(f"{location}: cite at least one complete RTL assignment range")
             if evidence_ranges is not None and not evidence_ranges.get(behavior.get("id")):
-                raise ValueError(f"{location}: asserted facts require an E-* citation in the matching P-* body")
+                raise ValueError(f"{location}: asserted facts require an E-* citation in the matching 行为依据 row")
             for item in evidence:
                 if not isinstance(item, dict) or not isinstance(item.get("path"), str) or item["path"] not in baseline["sources"]:
                     raise ValueError(f"{location}: cite captured RTL or a registered source")
@@ -244,7 +263,7 @@ def validate_behavior_facts(root: Path, behaviors: list[dict], baseline: dict, t
                     and _ranges_overlap(start, end, evidence_start, evidence_end)
                     for evidence_path, evidence_start, evidence_end in evidence_ranges[behavior.get("id")]
                 ):
-                    raise ValueError(f"{location}: fact evidence must overlap the source range of an E-* cited by the matching P-* body")
+                    raise ValueError(f"{location}: fact evidence must overlap the source range of an E-* in the matching 行为依据 row")
 
 
 def review_sources(root: Path, manifest: dict, output_dir: str) -> dict[str, str]:
@@ -280,9 +299,7 @@ def prepare_review(root: Path, module: str, config: str, *, generic: bool = Fals
     previous_bytes = target.read_bytes() if target.exists() else None
     design_text = design.read_bytes().decode("utf-8")
     plan_text = plan.read_bytes().decode("utf-8")
-    ids = behavior_ids(design_text)
-    if not ids or len(ids) != len(set(ids)):
-        raise ValueError("Define unique P-* behavior headings before preparing semantic_review.json")
+    ids = review_behavior_ids(design, design_text)
     fingerprints = behavior_fingerprints(design_text + "\n\n" + plan_text, ids)
     baseline = {
         "module": module, "config": config, "document_sha256": hashlib.sha256(design_text.encode()).hexdigest(),
@@ -301,7 +318,7 @@ def prepare_review(root: Path, module: str, config: str, *, generic: bool = Fals
                                     analysis.review_reset_port)
         action = 'Read guide_doc/fmagent_analysis_guide.md and check the reset observation against the cited RTL.'
         if analysis.review_states:
-            baseline.update(state_baseline(design_text, analysis.review_reset_port))
+            baseline.update(state_baseline(design_text + '\n\n' + plan_text, analysis.review_reset_port))
             state_records['states'] = []
             if observation['has_reset_port']:
                 action += ' Complete the public states records in semantic_review.json.'
@@ -394,9 +411,7 @@ def validate_review(root: Path, module: str, manifest: dict, output_dir: str, *,
         receipt(root, baseline)
         baseline.pop('signature')
     check_states = analysis and 'state_fingerprint' in baseline
-    ids = behavior_ids(text)
-    if not ids or len(ids) != len(set(ids)):
-        raise ValueError(f"{target}: define unique P-* behavior headings before review")
+    ids = review_behavior_ids(design, design_text)
     fingerprints = behavior_fingerprints(text, ids)
     expected = {"module": module, "config": manifest["config"], "document_sha256": digest(design),
                 "verification_plan_sha256": digest(plan),
@@ -406,7 +421,7 @@ def validate_review(root: Path, module: str, manifest: dict, output_dir: str, *,
     if check_states:
         from .review_states import state_baseline, validate_states
 
-        expected.update(state_baseline(design_text, baseline['state_reset_port']))
+        expected.update(state_baseline(text, baseline['state_reset_port']))
     if baseline != expected:
         raise ValueError(f"{target}: stale review after document/source changes; run review to refresh changed behaviors")
     behaviors = value.get("behaviors")
@@ -430,18 +445,16 @@ def validate_review(root: Path, module: str, manifest: dict, output_dir: str, *,
         )
     behavior_evidence = {}
     behavior_check_ranges = {}
-    sections = document_sections(text)
-    for index, section in enumerate(sections):
-        match = re.match(r"P-[A-Z0-9]+(?:-[A-Z0-9]+)*", section['title'])
-        if section['level'] != 3 or match is None:
-            continue
-        end = next((candidate['line'] - 1 for candidate in sections[index + 1:] if candidate['level'] <= 3), len(text.splitlines()))
-        body = "\n".join(text.splitlines()[section['line']:end])
-        cited = reference_ids(body, 'E')
+    citations = {row['cells'][0]: reference_ids(row['cells'][1], 'E') for row in tables['basis']}
+    if len(citations) != len(tables['basis']) or set(citations) != set(ids):
+        raise ValueError(f'{design}: 在附录“行为依据”中为每个 P-* 填写唯一一行对应的 E-*，再重新复核。')
+    for behavior in behaviors:
+        identifier = behavior['id']
+        cited = citations[identifier]
         ranges = [location for evidence_id in cited for location in evidence_rows.get(evidence_id, [])]
-        behavior_evidence[match.group()] = ranges
-        checks = next((item for item in behaviors if item.get('id') == match.group()), {}).get('checks', {})
-        behavior_check_ranges[match.group()] = {
+        behavior_evidence[identifier] = ranges
+        checks = behavior['checks']
+        behavior_check_ranges[identifier] = {
             aspect: [
                 (item.get('path'), item.get('start_line'), item.get('end_line'))
                 for item in check.get('evidence', [])
@@ -455,7 +468,7 @@ def validate_review(root: Path, module: str, manifest: dict, output_dir: str, *,
     validate_behavior_facts(root, behaviors, baseline, target, open_states, behavior_evidence, behavior_check_ranges,
                             analysis=analysis, source_modules=source_modules)
     if check_states:
-        validate_states(root, module, output_dir, baseline, design, design_text, target, value.get('states'), ports,
+        validate_states(root, module, output_dir, baseline, design, text, target, value.get('states'), ports,
                         source_modules)
     plans = {row['cells'][2]: row['cells'] for row in tables['plan']}
     for behavior in behaviors:
@@ -502,6 +515,7 @@ def acceptance_hashes(root: Path, module: str, output_dir: str) -> dict[str, str
     """Hash all published evidence and the three authored/reviewed documents."""
     folder = output_root(root, output_dir)
     paths = [*artifact_paths(root, module, output_dir), local_path(root, folder / "semantic_review.json")]
+    paths.extend(path for path in diagram_paths(paths[0]) if path.is_file())
     paths.extend(path for path in local_path(root, folder / "evidence").rglob("*") if path.is_file())
     return {str(path.relative_to(folder)): digest(local_path(root, path)) for path in sorted(paths)}
 

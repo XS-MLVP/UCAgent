@@ -10,7 +10,7 @@ import yaml
 
 from conftest import complete_review, draft
 from rtl2spec import fmagent_checker, fmagent_workflow, tools
-from rtl2spec.documents import artifact_paths, markdown_rows
+from rtl2spec.documents import artifact_paths, signal_port_rows
 from rtl2spec.evidence import validate_evidence
 from rtl2spec.fmagent_workflow import ANALYSIS_WORKFLOW
 from rtl2spec.launch import build_command, main as launch_main
@@ -84,6 +84,12 @@ def test_analysis_evidence_reuse_and_downstream_references(hierarchy_workspace, 
     assert len(stages[2].skill_list) == 2 * int(skill)
     assert agent.cfg.stage[0].force_use_skill is False
     assert agent.cfg.stage[2].force_use_skill is False
+    assert '架构图' in agent.cfg.stage[0].task[0]
+    drafting = '\n'.join(agent.cfg.stage[2].task)
+    assert '面向新手' in drafting and 'xiangshan-arch' in drafting
+    assert 'guide_doc/xiangshan_input_guide.md' in agent.cfg.stage[2].reference_files
+    assert all(term in drafting for term in ('术语与缩写', '微架构与分工', '接口概述', '本地 SVG',
+                                              '功能和特性描述', '接口和数据流', '四级 P-*', '行为依据', '附录', 'fill_ports', '以本次 RTL 为准'))
     assert len(agent.cfg.stage[2].output_files) == 3
     assert len(agent.cfg.stage[4].output_files) == 7
     review_inputs = agent.cfg.stage[3].reference_files
@@ -116,22 +122,18 @@ def test_analysis_evidence_reuse_and_downstream_references(hierarchy_workspace, 
     design, _, _ = artifact_paths(root, 'Sbuffer')
     text = design.read_text()
     mappings = {}
-    for row in markdown_rows(text):
-        cells = row['cells']
-        if not row['header'] and cells[0].startswith('`IO-'):
-            mappings[cells[6].strip('`')] = dict(logical_interface=cells[1].strip('`'),
-                                                 source_field=cells[2], protocol=cells[7])
+    for row in signal_port_rows(text):
+        cells = [cell.strip('`') for cell in row['cells']]
+        mappings[cells[0]] = dict(logical_interface=cells[1], description=cells[2], clock_domain=cells[6])
     (root / 'outputs/port_mapping.json').write_text(json.dumps({'rules': [], 'overrides': mappings}))
-    design.write_text(text.replace('| `E-RTL-01` | RTL/ports',
-        '| E-RTL-PORTS | RTL/ports | `outputs/evidence/Sbuffer.sv:2-6` | fixture | 端口 |\n| `E-RTL-01` | RTL/ports'))
     for action in ('fill_ports', 'metadata'):
         result = tool._run(action, 'Sbuffer')
         assert result['ok'], result
     if not skill:
         text = design.read_text()
-        design.write_text(text.replace('| FIG-FORWARD-RESET |', '| FIG-FORWARD-NORMAL |'))
+        design.write_text(text.replace('| `组合` |', '| `N/A` |'))
         result = validate(root, 'Sbuffer', 'DefaultConfig', 'draft', analysis=True)
-        assert any(issue['rule'] == 'XS_SCENARIO_PAIR' for issue in result['observed']), result
+        assert any(issue['rule'] == 'PORT_FIELDS' for issue in result['observed']), result
         design.write_text(text)
     for index, stage in enumerate(stages[2:], 2):
         if index == 3:
@@ -150,9 +152,7 @@ def test_analysis_evidence_reuse_and_downstream_references(hierarchy_workspace, 
     assert not (root / "outputs/specs").exists()
     with ZipFile(root / 'outputs/Sbuffer_ExpertReview.zip') as bundle:
         figures = {name for name in bundle.namelist() if name.startswith('figures/')}
-        assert figures == ({'figures/README.md', 'figures/FIG-FORWARD.svg', 'figures/FIG-FORWARD.mmd',
-                            'figures/FIG-FORWARD-NORMAL.svg', 'figures/FIG-FORWARD-NORMAL.events.json',
-                            'figures/FIG-FORWARD-RESET.svg', 'figures/FIG-FORWARD-RESET.events.json'} if skill else set())
+        assert figures == ({'figures/README.md', 'figures/FIG-FORWARD.svg', 'figures/FIG-FORWARD.mmd'} if skill else set())
 
 
 @pytest.mark.parametrize("scenario", ["skip-evidence", "skip-analysis", "force", "negative-force", "saved", "rewind", "saved-skip", "other-workflow"])

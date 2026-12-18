@@ -66,11 +66,11 @@ def test_exact_port_contract_rejects_invalid_mappings(documents, mutation):
     design, _, _ = artifact_paths(documents, "Sbuffer")
     text = design.read_text()
     _, ports = validate_generic_evidence(documents, "Sbuffer", "Generic")
-    row = next(line for line in text.splitlines() if line.startswith('| `IO-INPUT-01`'))
+    row = next(line for line in text.splitlines() if line.startswith('| `io_data`'))
     replacement = {
-        "missing": "", "duplicate": row + "\n" + row.replace("IO-INPUT-01", "IO-EXTRA"),
+        "missing": "", "duplicate": row + "\n" + row,
         "extra": row.replace("`io_data`", "`invented`"),
-        "direction": row.replace("I/8", "O/8"), "width": row.replace("I/8", "I/9"),
+        "direction": row.replace("I | 8", "O | 8"), "width": row.replace("I | 8", "I | 9"),
         "fenced": "\n```markdown\n\n" + row + "\n```\n",
     }[mutation]
     assert validate_ports(text.replace(row, replacement), ports)
@@ -94,15 +94,16 @@ def test_port_scaffold_contains_exact_facts(documents):
     _, ports = validate_generic_evidence(documents, "Sbuffer", "Generic")
     for port in ports:
         assert f"`{port['name']}`" in text
-        assert f"`IO-{port['index']:03d}`" in text
-    assert "`I/8`" in text and "`O/8`" in text
+    assert "`I` | `8`" in text and "`O` | `8`" in text
+    assert "| 方向 | 位宽 | 时钟域 |" in text
     assert "inputs/Sbuffer/top.sv:5" in text
 
 
 def test_declared_figure_count_must_exclude_expert_handoffs(documents):
     design, _, _ = artifact_paths(documents, 'Sbuffer')
     update_metadata(documents, 'Sbuffer', 'Generic', generic=True)
-    text = design.read_text().replace('### 时序与状态', '''### 时序与状态
+    text = design.read_text().replace('# 附录', '[待核问题](#补图需求)\n\n# 附录')
+    text = text.replace('## 端口明细', '''## 补图需求
 
 | 待专家补图 | 关联开放项 | 无法可靠绘制的原因 | 缺少的输入 | 专家补齐动作与验收条件 |
 | --- | --- | --- | --- | --- |
@@ -111,82 +112,94 @@ def test_declared_figure_count_must_exclude_expert_handoffs(documents):
 ```rtl-sketch
 参考草图（未核验，非实测）｜OPEN-FORMAL-01｜复位场景见证轨迹
 已知：输入组合转发到输出 [E-RTL-01] ┄?→ 待核：覆盖见证在何时采样？
-```''')
+```
+
+## 端口明细''')
     design.write_text(text)
+    update_metadata(documents, 'Sbuffer', 'Generic', generic=True)
+    text = design.read_text()
     assert validate(documents, 'Sbuffer', 'Generic', 'draft', generic=True)['ok']
-    start = text.index('```rtl-sketch')
-    design.write_text(text[:start] + text[text.index('\n```', start)+4:])
+    start = text.index('![未核验参考草图')
+    design.write_text(text[:start] + text[text.index('</details>', start)+10:])
     result = validate(documents, 'Sbuffer', 'Generic', 'draft', generic=True)
     assert not result['ok'] and any('rtl-sketch' in issue.get('error', '') for issue in result['observed'])
-    design.write_text(text.replace('| 设计图数 | `3` |', '| 设计图数 | `4` |'))
+    design.write_text(text)
+    plan = artifact_paths(documents, 'Sbuffer')[1]
+    plan.write_text(plan.read_text().replace('| 设计图数 | 1 |', '| 设计图数 | 2 |'))
     result = validate(documents, 'Sbuffer', 'Generic', 'draft', generic=True)
     assert not result['ok'] and any(issue.get('rule') == 'FIGURE_COUNT' for issue in result['observed'])
 
 
-def test_xiangshan_databook_rejects_untraceable_integration_views():
-    """The XiangShan-specific review keeps integration tables evidence-linked."""
-    from types import SimpleNamespace
-    from rtl2spec.contracts import check_xiangshan_databook
-
-    def row(cells, line):
-        return {"cells": cells.split(" | "), "line": line, "raw_count": len(cells.split(" | "))}
-
-    def table(header, *rows):
-        return [{"header": header.split(" / "), "rows": list(rows)}]
-
-    tables = {
-        "初始化到首次结果": table("步骤 / 参与方 / 前置条件 / 操作 / 可观察结果 / 行为与证据",
-            row("初始化 | 测试控制 | 有效 | 建立状态 | 清除有效位 | P-FORWARD、E-RTL-01", 1),
-            row("首次输入 | 输入源 | 就绪 | 驱动 | 捕获输入 | P-FORWARD、E-RTL-01", 2),
-            row("首次观察 | 检查器 | 稳定 | 采样 | 输出相等 | P-FORWARD、E-RTL-01", 3)),
-        "子通道与对端责任": table("逻辑接口 / 子通道 / 接受或生效条件 / 采样与载荷 / 等待或取消 / DUT 保证与对端义务 / 行为与证据",
-            row("input.data | 组合直连 | 输入变化 | 组合稳定 | 无队列 | DUT 转发，检查器稳定后采样 | P-FORWARD、E-RTL-01", 4)),
-        "关键资源与冲突": table("事务或资源关系 / 触发与比较条件 / 保证顺序或优先级 / 不应推断什么 / 行为与证据",
-            row("输入与组合输出 | 驱动已知值 | 输入在组合稳定后可观察 | 不推断寄存周期 | P-FORWARD、E-RTL-01", 10)),
-        "配置对接口的影响": table("参数 ID / 默认值或来源 / 受影响的逻辑接口 / 可观察差异 / 适用范围 / 证据",
-            row("PARAM-01 | RTL 固定 | input.data | 8 位 | 当前声明 | E-RTL-01", 5)),
-        "正常与对照场景": table("场景 / 触发与观测条件 / 接受或完成判定 / 图号 / 行为与证据",
-            row("正常 | 输入变化 | 输出跟随 | FIG-NORMAL | P-FORWARD、E-RTL-01", 6),
-            row("对照 | 复位变化 | 输出不变 | FIG-RESET | P-FORWARD、E-RTL-01", 7)),
-        "验证架构与采样点": table("场景 / 图号 / 驱动与前置条件 / 采样点与预期 / CASE 与 CK",
-            row("正常 | FIG-NORMAL | 驱动输入 | 输出相等 | CASE-NORMAL、CK-RESULT", 8),
-            row("对照 | FIG-RESET | 切换复位 | 输出不变 | CASE-RECOVERY、CK-RESULT", 9)),
-    }
-    sections = [{'title': '正常与对照场景', 'line': 5}]
-    figures = [SimpleNamespace(identifier="FIG-NORMAL", kind="rtl-events", references="P-FORWARD, E-RTL-01", line=8),
-               SimpleNamespace(identifier="FIG-RESET", kind="wavedrom", references="P-FORWARD, E-RTL-01", line=9)]
-    definitions = {prefix: set(values) for prefix, values in {
-        "PARAM": ["PARAM-01"], "P": ["P-FORWARD"], "E": ["E-RTL-01"],
-        "CASE": ["CASE-NORMAL", "CASE-RECOVERY"], "CK": ["CK-RESULT"],
-    }.items()}
-    errors = []
-    check_xiangshan_databook(sections, tables, {"input.data": {}}, definitions,
-        {"CK-RESULT": {"case": {"CASE-NORMAL", "CASE-RECOVERY"}, "p": {"P-FORWARD"}}},
-        figures, lambda code, detail, line=1: errors.append(code))
-    assert errors == []
-    figures[1].line = 2
-    check_xiangshan_databook(sections, tables, {"input.data": {}}, definitions,
-        {"CK-RESULT": {"case": {"CASE-NORMAL", "CASE-RECOVERY"}, "p": {"P-FORWARD"}}},
-        figures, lambda code, detail, line=1: errors.append(code))
-    assert 'XS_SCENARIO_FIGURE' in errors
-    tables["正常与对照场景"][0]["rows"][1]["cells"][3] = "FIG-NORMAL"
-    errors = []
-    check_xiangshan_databook(sections, tables, {"input.data": {}}, definitions,
-        {"CK-RESULT": {"case": {"CASE-NORMAL", "CASE-RECOVERY"}, "p": {"P-FORWARD"}}},
-        figures, lambda code, detail, line=1: errors.append(code))
-    assert "XS_SCENARIO_PAIR" in errors and "XS_SCENARIO_TRACE" in errors
-    figures[0].references = 'E-RTL-01'
-    errors.clear()
-    check_xiangshan_databook(sections, tables, {"input.data": {}}, definitions,
-        {"CK-RESULT": {"case": {"CASE-NORMAL", "CASE-RECOVERY"}, "p": {"P-FORWARD"}}},
-        figures, lambda code, detail, line=1: errors.append(code))
-    assert "XS_SCENARIO_FIGURE" in errors
+@pytest.mark.parametrize('before,after,rule', [
+    ('| 软件配置 | None |', '| 软件配置 | Present |', 'SOFTWARE_CONFIG'),
+    ('| 关键时序 | None |', '| 关键时序 | P-FORWARD |', 'TIMING_FIGURE'),
+    ('无采样边沿或事务顺序，E-RTL-01', 'E-RTL-01', 'DESIGN_SCOPE'),
+])
+def test_plan_decisions_require_matching_design_content(documents, before, after, rule):
+    update_metadata(documents, 'Sbuffer', 'Generic', generic=True)
+    plan = artifact_paths(documents, 'Sbuffer')[1]
+    plan.write_text(plan.read_text().replace(before, after))
+    result = validate(documents, 'Sbuffer', 'Generic', 'draft', generic=True)
+    assert any(issue.get('rule') == rule for issue in result['observed']), result
 
 
-def test_verification_chapter_links_to_its_own_plan(documents):
+@pytest.mark.parametrize('start,end,replacement,rule', [
+    ('# 概览', '## 术语与缩写', '无。', 'REQUIRED_PROSE'),
+    ('# 功能说明', '## 数据通路', '- 组合转发。', 'REQUIRED_PROSE'),
+    ('# 功能说明', '## 数据通路', '- 组合转发。\n\n输入直达输出。', 'REQUIRED_PROSE'),
+    ('# 功能说明', '## 数据通路', '输入直达输出。', 'FEATURE_LIST'),
+    ('# 功能说明', '## 数据通路', '输入直达输出。\n\n- 暂无', 'FEATURE_LIST'),
+    ('**时序与结果**', '```mermaid', '：', 'BEHAVIOR_FIELD'),
+    ('# 接口描述、时钟与复位', '# 附录', 'N/A', 'REQUIRED_PROSE'),
+])
+def test_design_requires_explanation_before_details(documents, start, end, replacement, rule):
     design, _, _ = artifact_paths(documents, 'Sbuffer')
-    before, chapter = design.read_text().split('## 验证说明', 1)
-    design.write_text(before + '## 验证说明' + chapter.replace('[验证计划](Sbuffer_verification_plan_zh.md)', '验证计划'))
+    text = design.read_text()
+    design.write_text(text[:text.index(start) + len(start)] + '\n\n' + replacement + '\n\n' + text[text.index(end):])
+    result = validate(documents, 'Sbuffer', 'Generic', 'draft', generic=True)
+    assert any(issue.get('rule') == rule for issue in result['observed']), result
+
+
+@pytest.mark.parametrize('title', ['功能和特性描述', '接口和数据流'])
+@pytest.mark.parametrize('replacement', [
+    '', 'N/A', '> 仅引用说明。', '```text\n示例\n```', '[见附录](#接口分组)',
+    '![接口图](example.svg)', '- P-FORWARD、E-RTL-01',
+])
+def test_component_subsections_need_their_own_explanation(documents, title, replacement):
+    design, plan, report = artifact_paths(documents, 'Sbuffer')
+    manifest, ports = validate_generic_evidence(documents, 'Sbuffer', 'Generic')
+    text = design.read_text()
+    chapter = '# 接口描述、时钟与复位'
+    block = text[text.index('## 数据通路'):text.index(chapter)]
+    second = block.replace('数据通路', '控制通路').replace('P-FORWARD', 'P-CONTROL')
+    begin = second.index('### ' + title) + len('### ' + title)
+    second = second[:begin] + '\n\n' + replacement + '\n\n' + second[second.index('#', begin):]
+    issues = validate_contract(documents, 'Sbuffer', manifest, ports, text.replace(chapter, second + chapter),
+                               plan.read_text(), report.read_text(), 'outputs')
+    missing = [issue for issue in issues if issue['rule'] == 'REQUIRED_PROSE']
+    assert len(missing) == 1 and f'控制通路 / {title}' in missing[0]['error']
+
+
+def test_component_features_and_interfaces_can_use_lists(documents):
+    design, _, _ = artifact_paths(documents, 'Sbuffer')
+    text = design.read_text().replace('这条通路不缓存', '- 这条通路不缓存').replace('上游驱动 `input.data`', '1. 上游驱动 `input.data`')
+    design.write_text(text)
+    update_metadata(documents, 'Sbuffer', 'Generic', generic=True)
+    result = validate(documents, 'Sbuffer', 'Generic', 'draft', generic=True)
+    assert result['ok'], result
+
+
+@pytest.mark.parametrize('title', ['Corner Case', '性能指标要求'])
+def test_optional_design_chapters_cannot_be_empty(documents, title):
+    design, _, _ = artifact_paths(documents, 'Sbuffer')
+    design.write_text(design.read_text().replace('# 附录', f'# {title}\n\n不适用。\n\n# 附录'))
+    result = validate(documents, 'Sbuffer', 'Generic', 'draft', generic=True)
+    assert any(issue.get('rule') == 'REQUIRED_PROSE' and title in issue['error'] for issue in result['observed'])
+
+
+def test_design_title_links_to_its_own_plan(documents):
+    design, _, _ = artifact_paths(documents, 'Sbuffer')
+    design.write_text(design.read_text().replace('[配套验证计划](Sbuffer_verification_plan_zh.md)', '验证计划'))
     result = validate(documents, 'Sbuffer', 'Generic', 'draft', generic=True)
     assert any(issue.get('rule') == 'VERIFICATION_PLAN_LINK' for issue in result['observed'])
 
@@ -226,22 +239,87 @@ def test_runtime_guide_example_satisfies_the_draft_contract(tmp_path):
 
 @pytest.mark.parametrize("public_status", [False, True])
 def test_public_status_table_keeps_the_existing_structure(documents, public_status):
-    """Synthetic public encodings and an evidence-backed empty table keep draft structure valid."""
+    """Synthetic public encodings and omitted inapplicable encodings keep draft structure valid."""
     design, _, _ = artifact_paths(documents, "Sbuffer")
     text = design.read_text(encoding="utf-8")
     if public_status:
         header = "| 状态/编码 ID | 名称或编码 | 进入条件 | 退出条件 | reset 值 / 复位行为 | 证据 |"
         table = header + "\n| --- | --- | --- | --- | --- | --- |"
-        text = text.replace(table, table + "\n| `STATE-STATUS` | public response status: OK=0 | response accepted | next response | response invalid during reset | `E-RTL-01` |")
-        text = text.replace("没有公开状态或协议编码，本表不适用，依据 E-RTL-01；复位电平不改变输出关系。",
-                            "Synthetic structure-only example: public response status encoding; no hardware behavior is proved.")
+        state = "## 编码、状态与复位\n\n" + table + "\n| `STATE-STATUS` | public response status: OK=0 | response accepted | next response | response invalid during reset | `E-RTL-01` |\n"
+        text = text.replace('# 附录', '[状态编码](#编码状态与复位)\n\n# 附录')
+        text = text.replace('## 端口明细', state + '\n## 端口明细')
     else:
-        assert "`STATE-01`" not in text
-        assert "本表不适用" in text
+        assert "编码、状态与复位" not in text
     design.write_text(text, encoding="utf-8")
     update_metadata(documents, "Sbuffer", "Generic", generic=True)
     result = validate(documents, "Sbuffer", "Generic", "draft", generic=True)
     assert result["ok"], result
+
+
+@pytest.mark.parametrize('original,replacement,rule', [
+    ('Combinational Logic', '组合逻辑', 'GLOSSARY'),
+    ('输出只取决于当前输入，不需要等待时钟。', 'N/A', 'GLOSSARY'),
+    ('[按功能查接口](#接口分组)', '`[按功能查接口](#接口分组)`', 'APPENDIX_LINK'),
+    ('(#端口明细)', '(#端口定义)', 'APPENDIX_LINK'),
+    ('Sbuffer_verification_plan_zh.md#证据索引', 'Sbuffer_verification_plan_zh.md#证据', 'APPENDIX_LINK'),
+    ('## 行为依据\n\n[查看验证计划中的证据索引](Sbuffer_verification_plan_zh.md#证据索引)',
+     '[证据索引](Sbuffer_verification_plan_zh.md#证据索引)\n\n## 行为依据', 'APPENDIX_LINK'),
+    ('[返回概览](#概览)', '[返回概览](#概况)', 'APPENDIX_LINK'),
+    ('# 附录', '[地址](#寄存器明细)\n\n# 附录', 'APPENDIX_LINK'),
+    ('# 附录', '| 参数 | 值 |\n| --- | --- |\n| 位宽 | 8 |\n\n# 附录', 'BODY_TABLE'),
+    ('| P-FORWARD | E-RTL-01 |', '', 'BEHAVIOR_EVIDENCE'),
+    ('| P-FORWARD | E-RTL-01 |', '| P-FORWARD | E-RTL-01 |\n| P-FORWARD | E-RTL-01 |', 'BEHAVIOR_EVIDENCE'),
+    ('| P-FORWARD | E-RTL-01 |', '| P-FORWARD | E-MISSING |', 'ID_UNDEFINED'),
+    ('# 附录', '# 专题：时钟域边界\n\n不适用。\n\n# 附录', 'DESIGN_TOPIC'),
+])
+def test_reader_contract_rejects_incomplete_navigation_or_basis(documents, original, replacement, rule):
+    design, _, _ = artifact_paths(documents, 'Sbuffer')
+    text = design.read_text()
+    assert original in text
+    design.write_text(text.replace(original, replacement, 1))
+    update_metadata(documents, 'Sbuffer', 'Generic', generic=True)
+    result = validate(documents, 'Sbuffer', 'Generic', 'draft', generic=True)
+    assert any(issue.get('rule') == rule for issue in result['observed']), result
+
+
+@pytest.mark.parametrize('defect', ['unknown', 'empty', 'blank', 'extra', 'long', 'duplicate', 'wrong_section'])
+def test_summary_tables_are_bounded_and_use_declared_interfaces(documents, defect):
+    """Keep inventories out of the body and distinguish top-level groups from internal endpoints."""
+    design, _, _ = artifact_paths(documents, 'Sbuffer')
+    header = '| 接口名 | 接口类型 | 对接模块 | 功能简述 |\n| --- | --- | --- | --- |\n'
+    row = '| input.data | 输入 | 上游 | 提供数据 |\n'
+    table = header + row
+    mutations = {'unknown': table.replace('input.data', 'missing'), 'empty': header,
+                 'blank': table.replace('上游', ''), 'extra': table.replace('上游', '上游 | 数据'),
+                 'long': header + row * 9, 'duplicate': table + '\n' + table, 'wrong_section': table}
+    title = '系统位置' if defect == 'wrong_section' else '接口概述'
+    design.write_text(design.read_text().replace('# 功能说明', f'## {title}\n\n数据由上游送入。\n\n{mutations[defect]}\n# 功能说明'))
+    update_metadata(documents, 'Sbuffer', 'Generic', generic=True)
+    result = validate(documents, 'Sbuffer', 'Generic', 'draft', generic=True)
+    assert any(issue.get('rule') == 'BODY_TABLE' for issue in result['observed']), result
+
+
+def test_module_specific_topics_are_repeatable_with_linked_details(documents):
+    design, _, _ = artifact_paths(documents, 'Sbuffer')
+    text = design.read_text().replace('# 附录', '''# 专题：跨域责任
+
+组合转发不提供时钟同步（P-FORWARD），跨域时由集成方处理。
+
+# 专题：采样窗口
+
+在输入传播稳定后取样（P-FORWARD），见[采样表](#专项明细)。
+
+# 附录''')
+    design.write_text(text.replace('## 端口明细', '''## 专项明细
+
+| 条件 | 允许采样 |
+| --- | --- |
+| 输入未稳定 | 否 |
+
+## 端口明细'''))
+    update_metadata(documents, 'Sbuffer', 'Generic', generic=True)
+    result = validate(documents, 'Sbuffer', 'Generic', 'draft', generic=True)
+    assert result['ok'], result
 
 
 def test_generation_resources_preserve_the_behavioral_boundary():
@@ -249,24 +327,15 @@ def test_generation_resources_preserve_the_behavioral_boundary():
     template = TEMPLATE.read_text(encoding="utf-8")
     generation = (GUIDES / "design_document_guide.md").read_text(encoding="utf-8")
     review = (GUIDES / "source_review_guide.md").read_text(encoding="utf-8")
-    for text in (template, generation, review):
-        for obligation in ("内部控制 FSM", "事务历史", "P/CK/COV/CASE"):
-            assert obligation in text
-    assert "generic_scaffold" in generation
-    assert "guide_doc/design_document_guide.md" in review
-    for obligation in ("公开状态", "payload 保持", "吞吐"):
+    for text in (generation, review):
+        assert '事务历史' in text and 'P/CK/COV/CASE' in text
+    assert 'generic_scaffold' in generation
+    assert 'guide_doc/design_document_guide.md' in review
+    for obligation in ('时钟域', '关键时序图', '软件配置', '预期输出', '字段位宽'):
         assert obligation in template
-    for text in (template, review):
-        for obligation in ("公开输出的实际驱动式", "完整条件及寄存延迟",
-                           "内部控制退出条件与公开完成输出", "控制阶段进入/退出"):
-            assert obligation in text
-    assert "配置对输出的作用须有驱动路径依据" in template
-    assert "确认配置分支确实影响该输出" in review
-    assert "semantic_review.json" in review and "真实内部 RTL 表达" in review
-    timing = next(section for section in ARTIFACT_TEXT["contract"]["required_prose_sections"]
-                  if section["title"] == "时序与状态")
-    assert "内部控制 FSM" in timing["description"]
-    assert "仍须描述接口时序" in timing["description"]
+    assert '公开输出的实际驱动式' in review and '确认配置分支确实影响该输出' in review
+    assert 'semantic_review.json' in review and '真实内部 RTL 表达' in review
+    assert '证据索引' not in {section['title'] for section in document_sections(template)}
 
 
 def test_quality_report_blocks_keep_canonical_order_and_level(documents):
