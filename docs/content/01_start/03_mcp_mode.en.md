@@ -12,7 +12,7 @@ The Model Context Protocol (MCP) lets an external AI agent call UCAgent workflow
 
 [Install UCAgent](00_installation.md), connect a model in your chosen client and prepare the workflow inputs. Start only one UCAgent process per workspace.
 
-The ToffeeUT commands below require `workspace/Adder/` as described in the [single-task guide](02_normal_mode.md). For the [documentation workflow](../03_develop/08_mini_example.md), start the service using that example's command, then follow the client connection instructions here.
+The ToffeeUT commands below require `workspace/task-1@Adder@toffee-ut@ut/` as described in the [single-task guide](02_normal_mode.md). For the [documentation workflow](../03_develop/08_mini_example.md), start the service using that example's command, then follow the client connection instructions here.
 
 ## Using the Command-line Backend {#32-using-the-command-line-backend}
 
@@ -25,7 +25,7 @@ export UC_ENV_CMD_BACKEND_EX_ARGS="--model <provider/model>"
 Start unit testing with OpenCode:
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --agent-mode single \
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single \
   --backend opencode --tui --loop
 ```
 
@@ -36,7 +36,7 @@ On the first model call, the managed CLI backend starts a private authenticated 
 In Terminal A, start the unit testing task and its MCP Server, then wait for Terminal B to connect:
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --agent-mode single \
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single \
   --backend codex --no-embed-tools --mcp-server --tui
 ```
 
@@ -59,7 +59,7 @@ Codex uses `url` to configure streamable HTTP MCP; there is no need to write `tr
 In Terminal B, switch to the same workspace and start the client:
 
 ```bash
-cd workspace/Adder
+cd workspace/task-1@Adder@toffee-ut@ut
 codex
 ```
 

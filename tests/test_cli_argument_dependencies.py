@@ -25,6 +25,13 @@ from ucagent.launcher.entry import run
 pytestmark = pytest.mark.usefixtures("cli_runtime")
 
 
+@pytest.fixture(autouse=True)
+def _create_named_dut_sources(tmp_path):
+    """Provide the conventional source directories used by CLI integration calls."""
+    (tmp_path / "dut").mkdir(exist_ok=True)
+    (tmp_path / "DUT").mkdir(exist_ok=True)
+
+
 def _parse_args(*arguments):
     with mock.patch("sys.argv", ["ucagent", *arguments]):
         return get_args()

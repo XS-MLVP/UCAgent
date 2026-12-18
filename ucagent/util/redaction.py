@@ -45,3 +45,21 @@ def redact_config(value, path=()):
             except ValueError:
                 return REDACTED
     return value
+
+
+def redact_command(arguments):
+    """Mask credentials and configuration overrides in an operator-facing CLI preview."""
+    command = list(arguments)
+    for index, value in enumerate(command):
+        if value == "--master" and index + 2 < len(command) and not command[index + 2].startswith("--"):
+            command[index + 2] = "<redacted>"
+        if value in {"--export-cmd-api", "--web-console", "--web-terminal"} and index + 1 < len(command):
+            address, separator, _secret = command[index + 1].partition(" ")
+            if separator:
+                command[index + 1] = address + " <redacted>"
+        if value in {"--override", "--template-cfg-override"} and index + 1 < len(command):
+            command[index + 1] = "<configured overrides>"
+    for index, value in enumerate(command):
+        if value.startswith("--") and "=" not in value and secret_field(value.lstrip("-")) and index + 1 < len(command):
+            command[index + 1] = "<redacted>"
+    return redact_config(command)

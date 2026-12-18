@@ -46,7 +46,6 @@ from ucagent.interfaces.server.api_master.common import (
     _master_log,
     _normalize_launch_mode_list,
     _now,
-    _parse_module_names,
     _path_is_under,
     _plain_config_value,
     _rewrite_html,
@@ -58,6 +57,123 @@ from ucagent.interfaces.server.api_master.common import (
 
 class RoutesMixin:
     """Master HTTP and WebSocket routes, authentication, and UI resources."""
+
+    def _stop_managed_task(self, task_id, *, expected_client_id=None, force=False):
+        """Request graceful shutdown and fall back to executor termination when needed."""
+        with self._launch_lock:
+            try:
+                task = self._get_task(task_id)
+            except KeyError as error:
+                raise HTTPException(status_code=404, detail=str(error)) from error
+            if expected_client_id is not None and task["client_id"] != expected_client_id:
+                raise HTTPException(409, "Stale client_id; inspect the current task before stopping")
+            if task["process_status"] in {"stopped", "failed"}:
+                return {"status": "ok", "task": self._task_public(task), "message": "Task already stopped"}
+            if task.get("observed"):
+                from ucagent.runtime.task_contracts import TaskUnavailable
+                try:
+                    result = self._single_endpoint(task).request("POST", "/api/cmd",
+                        params={"expected_client_id": task["client_id"]}, body={"cmd": "shutdown"})
+                except (ValueError, TaskUnavailable) as error:
+                    raise HTTPException(409, str(error)) from error
+                if result["data"]["state"] in {"failed", "cancelled"}:
+                    raise HTTPException(409, "Single rejected shutdown")
+                return {"status": "ok", "task": self._task_public(task), "message": "Shutdown requested"}
+            task["stop_requested"] = True
+            if task["process_status"] == "preparing":
+                self._preparation_jobs[task_id].cancelled.set()
+                return {"status": "ok", "task": self._task_public(task), "message": "Preparation is draining"}
+            if task["process_status"] == WAITING_TASK_STATUS:
+                task["process_status"] = "stopped"
+                task["task_outcome"] = "cancelled"
+                task["finished_at"] = _now()
+                task["cmd_api"]["status"] = "stopped"
+                task["terminal_api"]["status"] = "stopped"
+                self._append_task_log(task["stderr_log_path"], "Task removed from the waiting queue before it started.")
+                self._mark_dirty()
+                return {"status": "ok", "task": self._task_public(task), "message": "Task removed from waiting queue"}
+            if task["process_status"] == "stopping" and not force:
+                return {"status": "ok", "task": self._task_public(task), "message": "Task is still draining"}
+            task["process_status"] = "stopping"
+            graceful = False
+            if (not force and task.get("agent_role") == "super"
+                    and task.get("cmd_api", {}).get("status") == "running"):
+                import requests
+                try:
+                    response = requests.post(self._cmd_proxy_url(task, "api/cmd"), json={"cmd": "shutdown"},
+                        headers=self._build_proxy_headers(task["cmd_api"].get("password", ""), {}), timeout=5)
+                    response.raise_for_status()
+                    result = response.json()
+                    graceful = (result.get("status") == "accepted"
+                                and result.get("data", {}).get("state") in {"queued", "running", "succeeded"})
+                except requests.RequestException as error:
+                    self._append_task_log(task["stderr_log_path"], f"Graceful shutdown unavailable: {error}")
+            if not graceful:
+                self._terminate_task(task, force=force)
+            self._mark_dirty()
+            return {"status": "ok", "task": self._task_public(task)}
+
+    def _orphan_task_id(self, agent):
+        """Read the task prefix from a live Agent workspace below this Master's root."""
+        workspace = str((agent.get("extra") or {}).get("workspace") or "").strip()
+        if not workspace:
+            return ""
+        path = pathlib.Path(os.path.abspath(workspace))
+        if path.parent != pathlib.Path(self.workspace):
+            return ""
+        task_id = path.name.split("@", 1)[0]
+        return task_id if re.fullmatch(r"task-[1-9][0-9]*", task_id) else ""
+
+    def stop_verification_tasks(self, task_id=None):
+        """Stop active managed tasks and live task Agents whose records were removed."""
+        if task_id is not None and not re.fullmatch(r"task-[1-9][0-9]*", str(task_id)):
+            raise ValueError("Expected a task ID such as task-2")
+        with self._launch_lock:
+            process_statuses = ("unknown", "pending", "starting", "running", "stopping")
+            tasks = {task["task_id"]: task for task in self._tasks.select(status=process_statuses)
+                     if task.get("agent_role") in {"single", "super"}}
+            for task in self._tasks.select(status=("running",)):
+                if task.get("observed") and task.get("agent_role") == "single":
+                    tasks[task["task_id"]] = task
+            target_ids = [task_id] if task_id else list(tasks)
+            results = []
+            handled = set()
+            for current_id in target_ids:
+                task = tasks.get(current_id)
+                if task is not None:
+                    try:
+                        result = self._stop_managed_task(current_id)
+                        results.append({"task_id": current_id, "state": "stop_requested",
+                                        "message": result.get("message", "Shutdown requested")})
+                    except HTTPException as error:
+                        results.append({"task_id": current_id, "state": "failed", "message": str(error.detail)})
+                    except Exception as error:
+                        results.append({"task_id": current_id, "state": "failed", "message": str(error)})
+                    handled.add(current_id)
+            with self._agents_lock:
+                agents = [dict(agent) for agent in self._agents.values()
+                          if agent.get("id") != "self" and self._agent_is_online(agent)]
+            for agent in agents:
+                orphan_id = self._orphan_task_id(agent)
+                if not orphan_id or orphan_id in handled or (task_id and orphan_id != task_id):
+                    continue
+                handled.add(orphan_id)
+                try:
+                    import requests
+                    response = requests.post(self._agent_cmd_proxy_url(agent, "api/cmd"),
+                        json={"cmd": "shutdown"},
+                        headers=self._build_proxy_headers(agent.get("cmd_api_password", ""), {}), timeout=5)
+                    response.raise_for_status()
+                    payload = response.json()
+                    if payload.get("status") != "accepted" or payload.get("data", {}).get("state") not in {
+                            "queued", "running", "succeeded"}:
+                        raise ValueError("Agent rejected shutdown")
+                    results.append({"task_id": orphan_id, "state": "stop_requested", "message": "Shutdown requested"})
+                except (HTTPException, requests.RequestException, ValueError) as error:
+                    results.append({"task_id": orphan_id, "state": "failed", "message": str(error)})
+            if task_id and not handled:
+                raise ValueError(f"No running verification task found for '{task_id}'")
+            return {"requested": len(results), "tasks": results}
 
     def _build_app(self):  # noqa: C901
         """Build the authenticated Master application and its HTTP and WebSocket routes."""
@@ -660,16 +776,56 @@ class RoutesMixin:
             _master_log(f"Agent '{agent_id}' {action} by operator")
             return {"status": "ok", "message": f"Agent '{agent_id}' {action}.", "block_rejoin": block_rejoin}
 
-        @app.get("/api/launch/file-roots", summary="List configured launch file roots", dependencies=[Depends(_check_password)])
+        @app.get("/api/launch/file-roots", summary="List launch DUT source roots", dependencies=[Depends(_check_password)])
         def launch_file_roots():
             return {"status": "ok", "roots": self._launch_roots}
 
+        @app.post("/api/launch/file-roots", summary="Add a DUT source root", dependencies=[Depends(_check_password)])
+        def add_launch_file_root(body: Dict[str, Any] = Body(...)):
+            try:
+                root = self._add_launch_root(str(body.get("path", "")))
+            except (OSError, ValueError) as error:
+                raise HTTPException(status_code=400, detail=str(error)) from error
+            return {"status": "ok", "root": root, "roots": self._launch_roots}
+
+        @app.get("/api/launch/workflows", summary="List launchable application workflows", dependencies=[Depends(_check_password)])
+        def launch_workflows():
+            from ucagent.core.plugins import resolve_application_selection
+            catalog, workflows, profiles = self._manual_launch_definitions()
+            selectors = self.cfg.get_value("launch.default_args.applications", self.cfg.get_value("applications", []))
+            _, selected = resolve_application_selection(selectors, list(catalog.plugins.values()), check_dependencies=False)
+            default_workflow = f"{selected[0].plugin.name}:{selected[1].name}" if selected else ""
+            available_workflows = {item["workflow"] for item in workflows if not item["unavailable"]}
+            if not default_workflow and "toffee-ut:ut" in available_workflows:
+                default_workflow = "toffee-ut:ut"
+            return {"status": "ok", "workflows": workflows, "profiles": sorted(profiles),
+                    "default_workflow": default_workflow}
+
+        @app.post("/api/launch/preview", summary="Preview the task command", dependencies=[Depends(_check_password)])
+        def launch_preview(body: Dict[str, Any] = Body(...)):
+            try:
+                return self._preview_manual_launch(body)
+            except (KeyError, ValueError, OSError, RuntimeError) as error:
+                raise HTTPException(status_code=400, detail=str(error)) from error
+
+        @app.post("/api/launch/start", summary="Create a Single or Multi task", dependencies=[Depends(_check_password)])
+        async def launch_start(request: Request):
+            try:
+                form = await request.form()
+                fields = {str(key): str(value) for key, value in form.multi_items()
+                          if not hasattr(value, "read")}
+                task = await asyncio.to_thread(self._start_manual_launch, fields)
+            except (KeyError, ValueError, OSError, RuntimeError) as error:
+                raise HTTPException(status_code=400, detail=str(error)) from error
+            self._save_db()
+            status = "failed" if task.get("process_status") == "failed" else "ok"
+            return {"status": status, "task": self._task_public(task, include_logs=True)}
+
         @app.get("/api/launch/config", summary="Get launch default configuration", dependencies=[Depends(_check_password)])
         def launch_config():
-            """Expose launch defaults and current runtime and simulator availability."""
+            """Expose launch defaults and configured executor availability."""
             default_args = _plain_config_value(self.cfg.get_value("launch.default_args", {}) or {})
             backend_cfg = _plain_config_value(self.cfg.get_value("agent.backend", {}) or {})
-            backend_key_name = backend_cfg.get("key_name", "") if isinstance(backend_cfg, dict) else ""
             backend_options = []
             if isinstance(backend_cfg, dict):
                 for key in backend_cfg.keys():
@@ -694,32 +850,35 @@ class RoutesMixin:
                 default_launch_mode = first_available
             elif not any(item["value"] == default_launch_mode and item["enabled"] for item in launch_modes):
                 default_launch_mode = "process"
-            simulators = self._picker_simulator_options()
             return {
                 "status": "ok",
                 "default_args": default_args,
-                "backend_key_name": backend_key_name,
                 "backend_options": backend_options,
-                "simulators": simulators,
-                "default_simulator": next((item["value"] for item in simulators if item["enabled"]), ""),
                 "launch_modes": launch_modes,
                 "default_launch_mode": default_launch_mode,
                 "cluster": self._launch_cluster_config(),
             }
 
-        @app.get("/api/launch/simulators", summary="Detect Picker simulators in the Master environment", dependencies=[Depends(_check_password)])
-        def launch_simulators():
-            """Refresh simulator executable availability without starting a compile."""
-            simulators = self._picker_simulator_options()
-            return {
-                "status": "ok",
-                "simulators": simulators,
-                "default_simulator": next((item["value"] for item in simulators if item["enabled"]), ""),
-            }
-
         @app.get("/api/launch/env-preview", summary="Preview inherited launch environment", dependencies=[Depends(_check_password)])
         def launch_env_preview():
             return {"status": "ok", "items": self._launch_env_preview()}
+
+        @app.post("/api/launch/upload", summary="Upload DUT files for launch", dependencies=[Depends(_check_password)])
+        async def launch_upload(request: Request):
+            try:
+                form = await request.form()
+                files = [value for _, value in form.multi_items() if hasattr(value, "filename") and value.filename]
+                uploaded = await asyncio.to_thread(self._manual_upload_files, files)
+            except (KeyError, ValueError, OSError, RuntimeError) as error:
+                raise HTTPException(status_code=400, detail=str(error)) from error
+            return {"status": "ok", **uploaded}
+
+        @app.post("/api/launch/apply-yaml", summary="Apply a launch YAML", dependencies=[Depends(_check_password)])
+        def launch_apply_yaml(body: Dict[str, Any] = Body(...)):
+            try:
+                return {"status": "ok", **self._manual_apply_yaml(str(body.get("root_id", "")), str(body.get("path", "")))}
+            except (KeyError, ValueError, OSError, RuntimeError) as error:
+                raise HTTPException(status_code=400, detail=str(error)) from error
 
         @app.get("/api/launch/files", summary="Browse server files for launch", dependencies=[Depends(_check_password)])
         def launch_files(root_id: str, path: str = "", q: str = ""):
@@ -780,7 +939,8 @@ class RoutesMixin:
         def open_project(body: Dict[str, Any] = Body(...)):
             """Create or open a project with the same layout used by the CLI."""
             try:
-                project = self._open_project(body.get("workspace"), body.get("mode"), body.get("dut"))
+                project = self._open_project(body.get("workspace"), body.get("mode"), body.get("dut"),
+                                             body.get("application"), body.get("task_name"))
                 return {"project": project}
             except (ValueError, RuntimeError, OSError) as error:
                 raise HTTPException(400, str(error)) from error
@@ -795,477 +955,6 @@ class RoutesMixin:
                 raise HTTPException(404, str(error)) from error
             except (ValueError, RuntimeError, OSError) as error:
                 raise HTTPException(400, str(error)) from error
-
-        @app.post("/api/workspace", summary="Create launch workspace", dependencies=[Depends(_check_password)])
-        def create_workspace():
-            ws = self._create_workspace()
-            return {"status": "ok", "workspace": self._workspace_public(ws)}
-
-        @app.post("/api/workspace/{workspace_id}/heartbeat", summary="Refresh launch workspace page heartbeat", dependencies=[Depends(_check_password)])
-        def workspace_heartbeat(workspace_id: str, body: Dict[str, Any] = Body(default_factory=dict)):
-            try:
-                status = str((body or {}).get("status") or "").strip()
-                ws = self._touch_workspace_launch_session(workspace_id, status=status)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            if ws.get("launch_status") == "released":
-                self._cleanup_stale_workspaces()
-            return {"status": "ok", "workspace": self._workspace_public(ws)}
-
-        @app.get("/api/workspace/{workspace_id}.tar.gz", summary="Download compiled DUT workspace archive", dependencies=[Depends(_check_workspace_archive_access)])
-        def workspace_download_compiled_archive(workspace_id: str):
-            return _workspace_download_compiled(workspace_id)
-
-        @app.get("/api/workspace/{workspace_id}", summary="Workspace detail", dependencies=[Depends(_check_password)])
-        def get_workspace(workspace_id: str):
-            try:
-                ws = self._get_workspace(workspace_id)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            return {"status": "ok", "workspace": self._workspace_public(ws)}
-
-        @app.get("/api/workspace/{workspace_id}/files", summary="List workspace files", dependencies=[Depends(_check_password)])
-        def workspace_files(workspace_id: str):
-            try:
-                entries = self._list_workspace_tree(workspace_id)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            return {"status": "ok", "files": entries}
-
-        @app.post("/api/workspace/{workspace_id}/file/upload", summary="Upload a file into launch workspace", dependencies=[Depends(_check_password)])
-        async def workspace_upload_file(workspace_id: str, request: Request):
-            try:
-                self._get_workspace(workspace_id)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            try:
-                form = await request.form()
-            except Exception as exc:
-                warning(f"Launch upload parse failed for workspace '{workspace_id}': {exc}")
-                raise HTTPException(status_code=400, detail=f"Failed to parse upload form: {exc}") from exc
-            category = str(form.get("category") or "misc").strip() or "misc"
-            upload_file = None
-            for key in ("file", "upload", "files"):
-                candidate = form.get(key)
-                if hasattr(candidate, "read"):
-                    upload_file = candidate
-                    break
-            if upload_file is None:
-                form_keys = sorted(str(key) for key in form.keys())
-                detail = "Missing uploaded file"
-                if form_keys:
-                    detail += f"; received form fields: {', '.join(form_keys)}"
-                raise HTTPException(status_code=400, detail=detail)
-            category = str(category or "misc").strip() or "misc"
-            if not hasattr(upload_file, "read"):
-                raise HTTPException(status_code=400, detail="Invalid uploaded file")
-            data = await upload_file.read()
-            item = self._store_file_bytes(
-                workspace_id,
-                category,
-                upload_file.filename or "upload.bin",
-                data,
-                "upload",
-                upload_file.filename or "",
-            )
-            ws = self._get_workspace(workspace_id)
-            return {"status": "ok", "file": self._workspace_file_public(ws, item), "workspace": self._workspace_public(ws)}
-
-        @app.post("/api/workspace/{workspace_id}/import-files", summary="Import files from server into launch workspace", dependencies=[Depends(_check_password)])
-        def workspace_import_files(workspace_id: str, body: Dict[str, Any] = Body(default_factory=dict)):
-            root_id = str(body.get("root_id") or "").strip()
-            if not root_id and self._launch_roots:
-                root_id = self._launch_roots[0]["id"]
-            category = str(body.get("category") or "misc").strip() or "misc"
-            raw_paths = body.get("paths") or []
-            if isinstance(raw_paths, str):
-                paths = [raw_paths]
-            elif isinstance(raw_paths, list):
-                paths = [str(item).strip() for item in raw_paths if str(item).strip()]
-            else:
-                raise HTTPException(status_code=400, detail="'paths' must be a list of relative file paths")
-            if not paths:
-                raise HTTPException(status_code=400, detail="No files were selected for import")
-            try:
-                self._get_workspace(workspace_id)
-                root = self._get_launch_root(root_id)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            imported = []
-            for rel_path in paths:
-                try:
-                    abs_path = self._safe_under_root(root["path"], rel_path)
-                except ValueError as exc:
-                    raise HTTPException(status_code=403, detail=str(exc)) from exc
-                if not os.path.isfile(abs_path):
-                    raise HTTPException(status_code=400, detail=f"'{rel_path}' is not a file")
-                imported.append(self._store_existing_file(workspace_id, category, abs_path))
-            ws = self._get_workspace(workspace_id)
-            return {
-                "status": "ok",
-                "files": [self._workspace_file_public(ws, item) for item in imported],
-                "workspace": self._workspace_public(ws),
-            }
-
-        @app.post("/api/workspace/{workspace_id}/apply-yaml", summary="Apply launch YAML spec to workspace", dependencies=[Depends(_check_password)])
-        def workspace_apply_yaml(workspace_id: str, body: Dict[str, Any] = Body(default_factory=dict)):
-            root_id = str(body.get("root_id") or "").strip()
-            if not root_id and self._launch_roots:
-                root_id = self._launch_roots[0]["id"]
-            rel_path = str(body.get("path") or body.get("yaml_path") or "").strip()
-            if not rel_path:
-                raise HTTPException(status_code=400, detail="'path' is required")
-            try:
-                self._get_workspace(workspace_id)
-                root = self._get_launch_root(root_id)
-                yaml_path = self._safe_under_root(root["path"], rel_path)
-                result = self._apply_launch_yaml_spec(workspace_id, yaml_path)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            return {"status": "ok", **result}
-
-        @app.patch("/api/workspace/{workspace_id}/file", summary="Update launch workspace file metadata", dependencies=[Depends(_check_password)])
-        def workspace_update_file(workspace_id: str, body: Dict[str, Any] = Body(default_factory=dict)):
-            try:
-                item_id = str(body.get("item_id") or "").strip()
-                category = str(body.get("category") or "").strip()
-                if not item_id:
-                    raise ValueError("'item_id' is required")
-                if not category:
-                    raise ValueError("'category' is required")
-                ws = self._update_workspace_item_category(workspace_id, item_id, category)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            return {"status": "ok", "workspace": ws}
-
-        @app.delete("/api/workspace/{workspace_id}/file", summary="Delete file from launch workspace", dependencies=[Depends(_check_password)])
-        def workspace_delete_file(workspace_id: str, path: str = Query(...)):
-            try:
-                ws = self._get_workspace(workspace_id)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            item_id = str(path or "").strip()
-            item_by_id = self._find_workspace_item_by_id(ws, item_id)
-            if item_by_id is not None:
-                stored_path = item_by_id.get("stored_path", "")
-                with self._workspaces_lock:
-                    ws_locked = self._workspaces.get(workspace_id)
-                    if ws_locked is not None:
-                        ws_locked["files"] = [
-                            item for item in ws_locked.get("files", [])
-                            if item.get("item_id") != item_id
-                        ]
-                        self._clear_workspace_compile_locked(ws_locked)
-                if stored_path and _path_is_under(ws["workspace_dir"], stored_path) and os.path.exists(stored_path):
-                    if os.path.isdir(stored_path):
-                        shutil.rmtree(stored_path)
-                    else:
-                        os.unlink(stored_path)
-                self._mark_dirty()
-                return {"status": "ok"}
-            try:
-                abs_path = self._safe_under_root(ws["workspace_dir"], path)
-            except ValueError as exc:
-                raise HTTPException(status_code=403, detail=str(exc)) from exc
-            if not os.path.exists(abs_path):
-                raise HTTPException(status_code=404, detail="Path not found")
-            if os.path.isdir(abs_path):
-                shutil.rmtree(abs_path)
-            else:
-                os.unlink(abs_path)
-            with self._workspaces_lock:
-                ws = self._workspaces.get(workspace_id)
-                if ws is not None:
-                    ws["files"] = [item for item in ws.get("files", []) if os.path.abspath(item.get("stored_path", "")) != os.path.abspath(abs_path)]
-                    self._clear_workspace_compile_locked(ws)
-            self._mark_dirty()
-            return {"status": "ok"}
-
-        @app.get("/api/workspace/{workspace_id}/file/download", summary="Download workspace file", dependencies=[Depends(_check_password)])
-        def workspace_download_file(workspace_id: str, path: str):
-            from fastapi.responses import FileResponse
-
-            try:
-                ws = self._get_workspace(workspace_id)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            item = self._find_workspace_item_by_id(ws, str(path or "").strip())
-            if item is not None:
-                abs_path = item.get("stored_path", "")
-            else:
-                try:
-                    abs_path = self._safe_under_root(ws["workspace_dir"], path)
-                except ValueError as exc:
-                    raise HTTPException(status_code=403, detail=str(exc)) from exc
-            if not os.path.isfile(abs_path):
-                raise HTTPException(status_code=404, detail="File not found")
-            return FileResponse(abs_path, filename=os.path.basename(abs_path))
-
-        def _workspace_download_compiled(workspace_id: str):
-            from starlette.background import BackgroundTask
-            from fastapi.responses import FileResponse
-
-            try:
-                ws = self._get_workspace_by_id_or_dirname(workspace_id)
-                archive_path, filename, temp_dir = self._create_compiled_workspace_archive(ws, workspace_id)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            return FileResponse(
-                archive_path,
-                filename=filename,
-                media_type="application/gzip",
-                background=BackgroundTask(shutil.rmtree, temp_dir, ignore_errors=True),
-            )
-
-        @app.get("/api/workspace/{workspace_id}/download", summary="Download compiled DUT workspace", dependencies=[Depends(_check_password)])
-        def workspace_download_compiled(workspace_id: str):
-            return _workspace_download_compiled(workspace_id)
-
-        @app.post("/api/workspace/{workspace_id}/verilog/modules", summary="Parse Verilog modules or the FIRRTL circuit from Main RTL", dependencies=[Depends(_check_password)])
-        def workspace_parse_modules(workspace_id: str, body: Dict[str, Any] = Body(default_factory=dict)):
-            try:
-                ws = self._get_workspace(workspace_id)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            file_path = str(body.get("file_path") or "").strip()
-            try:
-                item = self._select_main_item(ws, file_path)
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            if item is None:
-                raise HTTPException(status_code=400, detail="No Main RTL file found in workspace")
-            try:
-                with open(item["stored_path"], "r", encoding="utf-8", errors="replace") as fh:
-                    modules = _parse_module_names(fh.read(), os.path.splitext(fh.name)[1])
-            except Exception as exc:
-                raise HTTPException(status_code=400, detail=f"Failed to parse Main RTL: {exc}") from exc
-            return {"status": "ok", "file": self._workspace_file_public(ws, item), "modules": modules}
-
-        @app.post("/api/workspace/{workspace_id}/compile", summary="Compile DUT in launch workspace", dependencies=[Depends(_check_password)])
-        @app.post("/api/workspace/{workspace_id}/picker", summary="Run picker export in launch workspace", dependencies=[Depends(_check_password)])
-        def workspace_picker(workspace_id: str, body: Dict[str, Any] = Body(default_factory=dict)):
-            """Compile a workspace using validated simulator settings and return its result."""
-            try:
-                selected_module = str(body.get("selected_module") or "").strip()
-                if not selected_module:
-                    raise ValueError("'selected_module' is required")
-                result = self._compile_workspace_dut(
-                    workspace_id=workspace_id,
-                    effective_dut=str(body.get("dut_name") or "").strip() or selected_module,
-                    selected_module=selected_module,
-                    main_verilog_path=str(body.get("main_verilog_path") or ""),
-                    picker_extra_args=body.get("picker_args", body.get("picker_extra_args", None)),
-                    simulator=body.get("simulator"),
-                )
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            ws = self._get_workspace(workspace_id)
-            return {
-                "status": "ok" if result["picker"]["success"] else "failed",
-                "workspace": self._workspace_public(ws),
-                "compile": self._workspace_compile_public(ws),
-                "result": result["picker"],
-                "prepared": result["prepared"],
-            }
-
-        @app.post("/api/workspace/{workspace_id}/compile/stream", summary="Compile DUT with streaming logs", dependencies=[Depends(_check_password)])
-        def workspace_compile_stream(workspace_id: str, body: Dict[str, Any] = Body(default_factory=dict)):
-            """Compile a workspace with NDJSON progress and a final simulator-specific result."""
-            from fastapi.responses import StreamingResponse
-
-            selected_module = str(body.get("selected_module") or "").strip()
-            if not selected_module:
-                raise HTTPException(status_code=400, detail="'selected_module' is required")
-            effective_dut = str(body.get("dut_name") or "").strip() or selected_module
-            main_verilog_path = str(body.get("main_verilog_path") or "")
-            try:
-                simulator, picker_extra_args = self._validate_compile_options(
-                    body.get("simulator"), body.get("picker_args", body.get("picker_extra_args", None)),
-                )
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-            def emit(event: Dict[str, Any]) -> bytes:
-                return (json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8")
-
-            def stream():
-                """Emit preparation, process output, and the persisted compilation result as NDJSON."""
-                try:
-                    prepared = self._prepare_workspace_layout(
-                        workspace_id,
-                        effective_dut=effective_dut,
-                        selected_module=selected_module,
-                        main_verilog_path=main_verilog_path,
-                        picker_extra_args=picker_extra_args,
-                        simulator=simulator,
-                    )
-                    yield emit({
-                        "type": "info",
-                        "message": (
-                            f"Prepared workspace layout: RTL={prepared['rtl_dir']} DOC={prepared['doc_dir']}\n"
-                            f"Picker: {shlex.join(prepared['picker_command'])}"
-                        ),
-                    })
-                    picker = yield from self._stream_picker_run(
-                        workspace_dir=prepared["workspace_dir"],
-                        picker_workspace=prepared["picker_workspace"],
-                        dut_name=prepared["dut_name"],
-                        selected_module=selected_module,
-                        main_verilog_path=prepared["main_verilog_path"],
-                        filelist_path=prepared["filelist_path"],
-                        f_filelist_paths=prepared["f_filelist_paths"],
-                        picker_extra_args=prepared["picker_extra_args"],
-                        command=prepared["picker_command"],
-                    )
-                    if self._picker_create_conflict(prepared["picker_workspace"], prepared["dut_name"], picker["stdout"] + picker["stderr"]):
-                        yield emit({
-                            "type": "info",
-                            "message": f"Detected existing package directory, cleaning {os.path.join(prepared['picker_workspace'], prepared['dut_name'])} and retrying...",
-                        })
-                        shutil.rmtree(os.path.join(prepared["picker_workspace"], prepared["dut_name"]), ignore_errors=True)
-                        picker = yield from self._stream_picker_run(
-                            workspace_dir=prepared["workspace_dir"],
-                            picker_workspace=prepared["picker_workspace"],
-                            dut_name=prepared["dut_name"],
-                            selected_module=selected_module,
-                            main_verilog_path=prepared["main_verilog_path"],
-                            filelist_path=prepared["filelist_path"],
-                            f_filelist_paths=prepared["f_filelist_paths"],
-                            picker_extra_args=prepared["picker_extra_args"],
-                            command=prepared["picker_command"],
-                        )
-                    readme_path = ""
-                    if picker["success"]:
-                        readme_path = self._copy_requirement_readme(self._get_workspace(workspace_id), prepared["dut_dir"])
-                    compile_info = {
-                        "status": "success" if picker["success"] else "failed",
-                        "dut_name": prepared["dut_name"],
-                        "selected_module": selected_module,
-                        "main_verilog_path": prepared["source_main_verilog_path"],
-                        "compiled_main_verilog_path": prepared["main_verilog_path"],
-                        "picker_workspace": prepared["picker_workspace"],
-                        "rtl_dir": prepared["rtl_dir"],
-                        "doc_dir": prepared["doc_dir"],
-                        "dut_dir": prepared["dut_dir"],
-                        "filelist_path": prepared["filelist_path"],
-                        "source_f_filelist_paths": prepared["source_f_filelist_paths"],
-                        "f_filelist_paths": prepared["f_filelist_paths"],
-                        "generated_filelist": prepared["generated_filelist"],
-                        "config_path": prepared.get("config_path", ""),
-                        "readme_path": readme_path,
-                        "compiled_at": _now(),
-                        "copied_files": prepared["copied_files"],
-                        "simulator": prepared["simulator"],
-                        "waveform_suffix": prepared["waveform_suffix"],
-                        "picker_command": picker["command"],
-                        "picker_extra_args": prepared["picker_extra_args"],
-                        "picker_exit_code": picker["exit_code"],
-                        "picker_stdout": picker["stdout"],
-                        "picker_stderr": picker["stderr"],
-                    }
-                    with self._workspaces_lock:
-                        ws = self._workspaces.get(workspace_id)
-                        if ws is None:
-                            raise KeyError(f"Workspace '{workspace_id}' not found")
-                        ws["compile"] = compile_info
-                    self._mark_dirty()
-                    ws = self._get_workspace(workspace_id)
-                    yield emit({
-                        "type": "final",
-                        "status": "ok" if picker["success"] else "failed",
-                        "workspace": self._workspace_public(ws),
-                        "compile": self._workspace_compile_public(ws),
-                        "result": picker,
-                        "prepared": prepared,
-                    })
-                except Exception as exc:
-                    yield emit({"type": "final", "status": "failed", "error": str(exc)})
-
-            return StreamingResponse(stream(), media_type="application/x-ndjson")
-
-        @app.post("/api/workspace/{workspace_id}/compile/start", summary="Start background DUT compile", dependencies=[Depends(_check_password)])
-        def workspace_compile_start(workspace_id: str, body: Dict[str, Any] = Body(default_factory=dict)):
-            """Validate a simulator selection and start or reuse its background compilation."""
-            try:
-                self._get_workspace(workspace_id)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            selected_module = str(body.get("selected_module") or "").strip()
-            if not selected_module:
-                raise HTTPException(status_code=400, detail="'selected_module' is required")
-            try:
-                runtime = self._start_compile_job(
-                    workspace_id,
-                    str(body.get("dut_name") or "").strip() or selected_module,
-                    selected_module,
-                    str(body.get("main_verilog_path") or ""),
-                    body.get("picker_args", body.get("picker_extra_args", None)),
-                    body.get("simulator"),
-                )
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            return {"status": "ok", "runtime": runtime}
-
-        @app.get("/api/workspace/{workspace_id}/compile/status", summary="Get background DUT compile status", dependencies=[Depends(_check_password)])
-        def workspace_compile_status(workspace_id: str, cursor: int = 0):
-            try:
-                self._get_workspace(workspace_id)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            return {"status": "ok", "runtime": self._compile_runtime_public(workspace_id, cursor)}
-
-        @app.get("/api/workspace/{workspace_id}/config-options", summary="Get available config options for workspace", dependencies=[Depends(_check_password)])
-        def workspace_config_options(workspace_id: str):
-            ws = self._get_workspace(workspace_id)
-            compile_info = ws.get("compile") or {}
-            doc_dir = compile_info.get("doc_dir") or ""
-            default_args = self.cfg.get_value("launch.default_args", {}) or {}
-            if hasattr(default_args, "as_dict"):
-                default_args = default_args.as_dict()
-            predefined_configs = default_args.get("configs", {}) if isinstance(default_args, dict) else {}
-            options = []
-            if isinstance(predefined_configs, dict):
-                for name, value in predefined_configs.items():
-                    name_str = str(name)
-                    if name_str.startswith("_"):
-                        continue
-                    cfg_value = ""
-                    defaults: Dict[str, Any] = {}
-                    value = _plain_config_value(value)
-                    if isinstance(value, dict):
-                        defaults = dict(value)
-                        cfg_value = defaults.pop("cfg", defaults.get("config", ""))
-                        if cfg_value not in (None, ""):
-                            defaults["config"] = cfg_value
-                    else:
-                        cfg_value = value
-                        if cfg_value not in (None, ""):
-                            defaults["config"] = cfg_value
-                    applications = defaults.get("applications", [])
-                    selected_application = next((value for value in applications if ":" in value), None)
-                    options.append({
-                        "name": name_str,
-                        "value": str(selected_application or (applications[0] if applications else None) or cfg_value or name_str),
-                        "source": "predefined",
-                        "defaults": defaults,
-                        "preset_name": name_str,
-                    })
-            if doc_dir and os.path.isdir(doc_dir):
-                try:
-                    for entry in sorted(os.listdir(doc_dir)):
-                        if entry.lower().endswith((".yaml", ".yml")):
-                            options.append({"name": entry, "value": entry, "source": "doc_dir"})
-                except OSError:
-                    pass
-            return {"status": "ok", "options": options, "doc_dir": doc_dir}
 
         @app.post("/api/tasks", summary="Create and start a managed task", dependencies=[Depends(_check_password)])
         def create_task(body: Dict[str, Any] = Body(default_factory=dict)):
@@ -1316,7 +1005,7 @@ class RoutesMixin:
 
         @app.post("/api/relaunch", summary="Relaunch a completed managed task", dependencies=launch_dependencies)
         def relaunch_task(body: Dict[str, Any] = Body(default_factory=dict)):
-            """Relaunch a completed task with its recorded DUT package and simulator."""
+            """Resume a completed task in its existing workspace."""
             validate_workspace_selector(body)
             try:
                 task = self._run_relaunch(body)
@@ -1351,6 +1040,20 @@ class RoutesMixin:
             """Identify a management root before another frontend attaches to it."""
             return {"workspace": os.path.realpath(self.workspace),
                     "source_roots": [str(path) for path in self.workflow_source_roots()]}
+
+        @app.get("/api/workspace/{workspace_id}/files", dependencies=[Depends(_check_password)])
+        def task_workspace_files(workspace_id: str):
+            """List task artifacts without creating or changing task inputs."""
+            try:
+                ws = self._get_workspace(workspace_id)
+                root = pathlib.Path(self._launchable_workspace_dir(ws)).resolve()
+                files = [{"path": path.relative_to(root).as_posix(), "size": path.stat().st_size}
+                         for path in sorted(root.rglob("*")) if path.is_file()
+                         and path.resolve().is_relative_to(root)
+                         and not any(part.startswith(".") for part in path.relative_to(root).parts)]
+                return {"files": files}
+            except (KeyError, ValueError, OSError) as error:
+                raise HTTPException(404, str(error)) from error
 
         @app.get("/api/workspaces", dependencies=[Depends(_check_password)])
         def list_workspaces(source_workspace: str = "", workspace_id: str = "", after: str = "",
@@ -1563,61 +1266,8 @@ class RoutesMixin:
 
         @app.post("/api/task/{task_id}/stop", summary="Stop managed task", dependencies=[Depends(_check_password)])
         def stop_task(task_id: str, body: Dict[str, Any] = Body(default_factory=dict)):
-            with self._launch_lock:
-                try:
-                    task = self._get_task(task_id)
-                except KeyError as exc:
-                    raise HTTPException(status_code=404, detail=str(exc)) from exc
-                expected = body.get("expected_client_id")
-                if expected is not None and task["client_id"] != expected:
-                    raise HTTPException(409, "Stale client_id; inspect the current task before stopping")
-                if task["process_status"] in {"stopped", "failed"}:
-                    return {"status": "ok", "task": self._task_public(task), "message": "Task already stopped"}
-                if task.get("observed"):
-                    from ucagent.runtime.task_contracts import TaskUnavailable
-                    try:
-                        result = self._single_endpoint(task).request("POST", "/api/cmd",
-                            params={"expected_client_id": task["client_id"]}, body={"cmd": "shutdown"})
-                    except (ValueError, TaskUnavailable) as error:
-                        raise HTTPException(409, str(error)) from error
-                    if result["data"]["state"] in {"failed", "cancelled"}:
-                        raise HTTPException(409, "Single rejected shutdown")
-                    return {"status": "ok", "task": self._task_public(task), "message": "Shutdown requested"}
-                task["stop_requested"] = True
-                if task["process_status"] == "preparing":
-                    self._preparation_jobs[task_id].cancelled.set()
-                    return {"status": "ok", "task": self._task_public(task), "message": "Preparation is draining"}
-                if task["process_status"] == WAITING_TASK_STATUS:
-                    # Nothing is executing yet; leaving the queue keeps the record
-                    # and its workspace so the task can be relaunched later.
-                    task["process_status"] = "stopped"
-                    task["task_outcome"] = "cancelled"
-                    task["finished_at"] = _now()
-                    task["cmd_api"]["status"] = "stopped"
-                    task["terminal_api"]["status"] = "stopped"
-                    self._append_task_log(task["stderr_log_path"], "Task removed from the waiting queue before it started.")
-                    self._mark_dirty()
-                    return {"status": "ok", "task": self._task_public(task), "message": "Task removed from waiting queue"}
-                force = bool((body or {}).get("force"))
-                if task["process_status"] == "stopping" and not force:
-                    return {"status": "ok", "task": self._task_public(task), "message": "Task is still draining"}
-                task["process_status"] = "stopping"
-                graceful = False
-                if not force and task.get("agent_role") == "super" and task.get("cmd_api", {}).get("status") == "running":
-                    import requests
-                    try:
-                        response = requests.post(self._cmd_proxy_url(task, "api/cmd"), json={"cmd": "shutdown"},
-                            headers=self._build_proxy_headers(task["cmd_api"].get("password", ""), {}), timeout=5)
-                        response.raise_for_status()
-                        result = response.json()
-                        graceful = (result.get("status") == "accepted"
-                                    and result.get("data", {}).get("state") in {"queued", "running", "succeeded"})
-                    except requests.RequestException as error:
-                        self._append_task_log(task["stderr_log_path"], f"Graceful shutdown unavailable: {error}")
-                if not graceful:
-                    self._terminate_task(task, force=force)
-                self._mark_dirty()
-                return {"status": "ok", "task": self._task_public(task)}
+            return self._stop_managed_task(task_id,
+                expected_client_id=(body or {}).get("expected_client_id"), force=bool((body or {}).get("force")))
 
         @app.delete("/api/task/{task_id}", summary="Delete managed task record", dependencies=[Depends(_check_password)])
         def delete_task(task_id: str):
@@ -1633,6 +1283,7 @@ class RoutesMixin:
                     task_snapshot = dict(task)
                     self.store.archive(task_snapshot)
                     del self._tasks[task_id]
+                self._cleanup_manual_upload(task_snapshot.get("cli_args_structured", {}).get("submission_request", {}))
                 workspace = self._workspaces.get(task_snapshot["workspace_id"], {})
                 if (task_snapshot["process_status"] == WAITING_TASK_STATUS
                         or workspace.get("workflow_preparation", {}).get("status") == "pending"):

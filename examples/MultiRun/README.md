@@ -27,21 +27,21 @@ ucagent toffee-ut workspace_B Mux --backend langchain --tui --loop
 
 ```bash
 # 终端 1
-make test_Adder CWD=workspace/multirun/adder BACKEND=blank LOOP= ARGS='--mcp-server-port -1'
+make test_Adder WORKSPACE=workspace/multirun/adder BACKEND=blank LOOP= ARGS='--mcp-server-port -1'
 # 终端 2
-make test_Mux CWD=workspace/multirun/mux BACKEND=blank LOOP= ARGS='--mcp-server-port -1'
+make test_Mux WORKSPACE=workspace/multirun/mux BACKEND=blank LOOP= ARGS='--mcp-server-port -1'
 ```
 
 在每个任务的控制台输入 `mcp_server_status`。等 `state` 为 `ready` 后，将该任务的 `endpoint.url` 加上 `/mcp` 作为客户端地址，并把客户端工作目录设为对应的 workspace。
 
-停止服务并备份结果后，在仓库根目录用启动时的 `CWD` 分别清理项目。省略 `CWD` 会选中标准工作区 `workspace/Adder` 或 `workspace/Mux`。
+停止服务并备份结果后，在仓库根目录用任务 ID 清理对应任务，例如 `make clean_task-1 WORKSPACE=workspace/multirun/adder`。每个 `WORKSPACE` 管理根独立编号任务。
 
 ```bash
-make clean_Adder CWD=workspace/multirun/adder
-make clean_Mux CWD=workspace/multirun/mux
+make clean_task-1 WORKSPACE=workspace/multirun/adder
+make clean_task-1 WORKSPACE=workspace/multirun/mux
 ```
 
-本目录的 [Makefile](Makefile) 保留了旧的 tmux/iFlow 示例 `api_mul` 和 `mcp_mul`。两者都会先运行仓库级 `make clean`，尝试删除 `MULTI_WORKSPACE`（默认 `workspace`）及清理开发缓存，不能用于共享工作树或并发重启。`mcp_mul` 还依赖 `~/.iflow/settings.json` 的原始 MCP 端口为 `5000`，通过 `npx` 启动 iFlow。
+本目录的 [Makefile](Makefile) 也提供 tmux/iFlow 示例 `api_mul` 和 `mcp_mul`。`api_mul` 在 `workspace/multirun/` 管理根下创建两个编号任务；`mcp_mul` 按端口在 `examples/MultiRun/output/` 下建立独立管理根。两个目标启动前会运行仓库级 `make clean` 清理默认 `workspace/` 和开发缓存。`mcp_mul` 依赖 `~/.iflow/settings.json` 的原始 MCP 端口为 `5000`，通过 `npx` 启动 iFlow。
 
 ### 单个工作区内并行执行测试
 

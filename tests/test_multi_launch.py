@@ -19,6 +19,7 @@ from ucagent.core.multi_agent.super_agent.contracts import load_settings
 from ucagent.core.multi_agent.global_agent.session_contracts import load_global_settings, SuperSpec
 from ucagent.interfaces.server.api_master.server import MasterApiServer
 from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
+from ucagent.util.project import allocate_task_workspace, declare_project
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -74,11 +75,11 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path, continua
     assert settings.launch_profiles["standard"].super.delegation.max_parallel_subs == 3
     assert plan.backend == "opencode"
     assert prepared.output == "mission" and "mcp" not in plan.services
-    child = tmp_path / "child"
-    child.mkdir()
     server = MasterApiServer(workspace=str(tmp_path), cfg=prepared.cfg)
-    ws = server._create_workspace()
-    server._workspaces[ws["workspace_id"]]["picker_workspace"] = str(child)
+    task_id, child = allocate_task_workspace(tmp_path, "Adder", "toffee-ut:ut")
+    child.mkdir()
+    declare_project(child, "super", "Adder", task_id=task_id, workflow="toffee-ut:ut")
+    ws = {"workspace_id": task_id, "task_id": task_id}
     profile = settings.launch_profiles["standard"]
     req = {"agent_role": "super", "task_id": ws["task_id"], "workspace_id": ws["workspace_id"], "client_id": "test-client",
            "profile": profile.model_dump(exclude_unset=True), "workflow": prepared.initial_workflow,
@@ -240,8 +241,9 @@ def test_real_cli_global_super_sub_completion(process_fixture, direct, max_paral
     selected = SubAgentView(parent, saved["children"][0]["sub_id"])
     assert selected.snapshot()["readonly"] and selected.events_since(0, view="message")["available"]
     child = Path(run["workspace_dir"])
-    assert child == workspace / ("task-DUT-UT" if logged else "task-000001")
-    assert run["task_id"] == "task-000001"
+    assert child == workspace / ("task-1@DUT@multi-evidence@verify" + ("@DUT-UT" if logged else ""))
+    assert saved["display_name"] == child.name
+    assert run["task_id"] == "task-1"
     assert json.loads((child / ".ucagent/project.json").read_text())["task_id"] == run["task_id"]
     assert (child / "out/result.txt").read_text() == "evidence"
     assert len(list(child.glob(".ucagent/multi_agent/**/invocations.jsonl"))) == 2
@@ -414,15 +416,16 @@ def test_real_reopen_named_super_reuses_accepted_task(process_fixture):
     assert first.returncode == 0, first.stdout[-4000:] + first.stderr[-2000:]
     task_path = workspace / ".ucagent/master_db/management.sqlite3"
     original = stored_records(task_path, "tasks")
-    assert (workspace / "task-Adder/out/result.txt").is_file()
-    assert original["task-000001"]["task_name"] == "Adder"
+    assert (workspace / "task-1@DUT@multi-evidence@verify@Adder/out/result.txt").is_file()
+    assert original["task-1"]["task_name"] == "Adder"
     original_client = next(iter(original.values()))["client_id"]
     second = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=40)
     assert second.returncode == 0, second.stdout[-4000:] + second.stderr[-2000:]
     reopened = stored_records(task_path, "tasks")
-    assert list(reopened) == ["task-000001"]
-    assert reopened["task-000001"]["client_id"] == original_client
-    assert reopened["task-000001"]["evidence_status"] == "accepted"
+    assert list(reopened) == ["task-1"]
+    assert reopened["task-1"]["client_id"] == original_client
+    assert reopened["task-1"]["workspace_dir"] == original["task-1"]["workspace_dir"]
+    assert reopened["task-1"]["evidence_status"] == "accepted"
 
 
 @pytest.mark.parametrize("repair_before_restart", [False, True])
@@ -529,7 +532,7 @@ def test_real_global_reuses_running_web_master(process_fixture):
         assert result.returncode == 0, result.stdout[-8000:] + result.stderr[-2000:]
         assert server.is_ready and MasterTaskClient.discover(workspace).url == original_url
         task = next(client.tasks())
-        assert task["task_id"] == "task-000001" and task["evidence_status"] == "accepted"
+        assert task["task_id"] == "task-1" and task["evidence_status"] == "accepted"
         old_client = task["client_id"]
         old_artifact = workspace / ".ucagent/master_db/task_history" / task["task_id"] / old_client / "accepted/out/result.txt"
         reopened = client.request("POST", "/api/relaunch", body={"task_id": task["task_id"],
@@ -587,7 +590,7 @@ def test_real_concurrent_supers_use_distinct_ports_and_output_workspaces(process
             assert len({task[service]["port"] for task in tasks}) == 2
             assert all(task[service]["port"] > 0 for task in tasks)
         for task in tasks:
-            assert Path(task["workspace_dir"]) == workspace / task["task_id"]
+            assert Path(task["workspace_dir"]) == workspace / f"{task['task_id']}@DUT@multi-evidence@verify"
             assert (Path(task["workspace_dir"]) / "out/result.txt").read_text() == "evidence"
     finally:
         for task in list(server._tasks.values()):

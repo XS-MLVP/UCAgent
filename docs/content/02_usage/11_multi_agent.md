@@ -22,7 +22,7 @@ make multi MULTI_BACKEND=opencode
 make multi MULTI_BACKEND=opencode WORKSPACE=workspace_B
 ```
 
-CLI 和 Make 会自动创建 `./workspace`。执行 `make multi MULTI_BACKEND=opencode` 后，输入“对 examples/Adder 进行 ToffeeUT 验证”即可；Global 使用原始源码并自动准备任务工作区，无需手动复制 DUT。项目内 `global/.ucagent/` 保存 Global 会话，`task-000001/` 保存任务，无需覆盖输出根。换 workspace 即可另起独立项目；`--output` 选择工作流产物目录，不是项目根。详见[项目工作区](15_workspaces.md)。
+CLI 和 Make 会自动创建 `./workspace`。执行 `make multi MULTI_BACKEND=opencode` 后，输入“对 examples/Adder 进行 ToffeeUT 验证”即可；Global 使用原始源码并自动准备任务工作区，无需手动复制 DUT。项目内 `global/.ucagent/` 保存 Global 会话，Adder 的 ToffeeUT 任务使用 `task-1@Adder@toffee-ut@ut/`，无需覆盖输出根。换 workspace 即可另起独立项目；`--output` 选择工作流产物目录，不是项目根。详见[项目工作区](15_workspaces.md)。
 
 启动行为按是否指定初始任务区分：
 

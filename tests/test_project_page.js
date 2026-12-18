@@ -43,15 +43,13 @@ test('opening an existing project reads its mode instead of overwriting it', asy
 
 test('launch and stop use the project execution without allocating a task workspace', async () => {
   const p = await page();
-  p.fields.set('application', 'toffee-ut:ut');
   p.fields.set('backend', 'opencode');
-  p.fields.set('dut', 'DUT');
   const article = p.elements.get('projects').children[0];
   assert.equal(article.children[0].textContent, '<project A>');
   const nav = article.children[2];
   await nav.children[0].onclick();
   const launch = p.requests.find(r => r.url === '/api/projects/project-a/start');
-  assert.deepEqual(launch.body, {dut_name: 'DUT', backend: 'opencode', applications: ['toffee-ut:ut']});
+  assert.deepEqual(launch.body, {backend: 'opencode'});
   await nav.children[1].onclick();
   assert(p.requests.some(r => r.url === '/api/task/project-a/stop'));
   assert(!p.requests.some(r => r.url === '/api/workspace'));

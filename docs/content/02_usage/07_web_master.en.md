@@ -1,16 +1,26 @@
 
 # Web Master User Guide
 
-Web Master manages projects, tasks and agents in a browser. For your first launch, see the [illustrated tutorial](../01_start/04_master_mode.md). If you already have the dashboard open, choose the page that matches your task.
+See [Project Workspaces](15_workspaces.md) for shared CLI, single/multi and Web project rules.
+
+This document provides the complete operational workflow for UCAgent Web Master:
+
+1. Access the Master dashboard to view Agent status
+2. Select DUT sources and Single/Multi mode in Launch, configure settings and start tasks
+3. Manage task lifecycle on the Task page
+4. Perform batch stage operations and review results on the Agent page
+
+---
 
 ## 1. Feature Overview
 
-- **Projects:** Create, open or resume single and multi projects in their [project workspaces](15_workspaces.md).
-- **Launch:** Upload circuit code and specifications, parse modules, compile and preview launch options.
-- **Dashboard:** View online and offline agents, filter by status and sort the list.
-- **Task:** Inspect managed tasks and logs, stop a task or delete it.
-- **Agent:** Inspect stage files, compare changes, configure reviews or skip a stage.
-- **Web Terminal:** Open a browser terminal alongside your local terminal.
+Web Master is not just a status display; it is a complete task management entry point. Core capabilities include:
+
+1. Dashboard: Agent list, filtering, sorting, pagination, and offline policies
+2. Launch supports DUT directory uploads, external source selection, workflow selection and execution settings
+3. Task: Hosted task list, status filtering, log viewing, stop/delete
+4. Agent: Stage quick actions (HM/Skip/LFail/LPass), stage file viewing, and Diff comparison
+5. Web Terminal: Online terminal access (can run in parallel with local terminals)
 
 ---
 
@@ -57,33 +67,33 @@ To run Master and child Agents in Docker Swarm, set up a 2- or 3-node cluster fo
 
 ### Projects and Launch
 
-**Projects** creates, opens and resumes single/multi projects using the same directories as CLI. The complete form and API contract is in [Project Workspaces](15_workspaces.md). Project processes use local execution; the **Launch** upload/compile flow retains its configured process/container executors. Choose Projects to reopen an existing CLI project without copying it.
+Use **Launch** to select a DUT directory and workflow, enter the module name, and choose **Single** or **Multi**. Single creates an independent verification task. Multi creates a Super that delegates to Subs according to its workflow. Every submission allocates a task directory under the Master management root.
 
-For a shared workspace, enter `.` in **Projects** for Multi and a directory such as `Adder` for Single. **Super task name** is optional when starting Multi with a DUT and workflow. Use **Attach** to join an existing controller. The separate **Launch** page stages uploaded packages in `.ucagent/staging/` and retains its archive and container execution options.
-
-A management root can register several project roots. Each multi project uses its own Master database; task IDs belong to that database, so two projects may both contain `task-000001`. Web process stdout/stderr are stored under the project’s `log/web/<client_id>/`.
+Use **Projects** to open and resume existing task directories or register the root's Global controller. **Attach** connects to a running instance. See [Project Workspaces](15_workspaces.md) for directory identity and resume commands.
 
 ### Sharing Management with Multi
 
-One Master owns database writes for each management root. Multi connects to it and reuses `/api/tasks`, `/api/relaunch`, stop, CMD control, and events, so the Web UI displays the same tasks:
+One Master writes each management root. Multi connects to it and reuses `/api/tasks`, `/api/relaunch`, stop, CMD control and events; Web displays the same tasks. New tasks receive persistent sequential IDs such as `task-1`, and completed records remain available. In-place relaunch retains `task_id/workspace_id`, uses a new `client_id`, and preserves preparation logs and accepted artifacts under `.ucagent/master_db/task_history/`; see [Global Agent](13_global_agent.md) for Global/Super/Sub text log locations.
 
-- New tasks receive persistent sequential IDs such as `task-000001`, and completed records remain accessible.
+- New tasks receive persistent sequential IDs such as `task-1`, and completed records remain accessible.
 - In-place relaunches keep `task_id/workspace_id` while assigning a new `client_id`, and store preparation logs and accepted artifacts under `.ucagent/master_db/task_history/` (see [Global Agent](13_global_agent.md) for Global/Super/Sub text log locations).
 
 The shared queue still enforces `master_api.max_task_count`. Multi also tracks session execution capacity and named resources; paused tasks release their execution slots only after active worker processes finish draining. See [Global Agent](13_global_agent.md) for default sessions, reuse rules, and capability differences.
+
+The Master Console/TUI provides `stop_tasks` to stop all running Single and Super verification tasks, or `stop_tasks task-2` to select one. It requests normal task shutdown and reports the result for each task. Shutting down the Master itself does not stop its managed tasks.
 
 ### 2.2 Connecting Agent to Master
 
 Add `--master` and the Master address to the task's launch command. These examples use a [prepared ToffeeUT workspace](../01_start/02_normal_mode.md). When Master requires a registration key:
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --master 127.0.0.1:8800 your_key
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --master 127.0.0.1:8800 your_key
 ```
 
 When no registration key is configured:
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --master 127.0.0.1:8800
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --master 127.0.0.1:8800
 ```
 
 ### 2.3 Single-host container startup
@@ -151,57 +161,27 @@ Recommendations:
 
 ### 4.1 Standard Workflow
 
-The Launch file browser defaults to the Master management workspace. List the required directories as absolute paths in `launch.file_browser_roots`. Relative paths resolve against Master's startup directory. Valid directories replace the default; if none are valid, the browser uses the management workspace.
+1. Browse `UCAgent/examples/` in **Select DUT**, enter the DUT directory in the same browser, then check the files to use. The first selection sets the current directory as the DUT source. To select files across subdirectories, first click **Select DUT Directory** in their common parent directory. Selected files appear in a table where their tags can be changed or rows removed. To add another location, enter it in **Add source path** and click **Add Path**.
+2. Confirm the DUT name in **Launch Settings**, choose **Single** or **Multi**. The application workflow defaults to `toffee-ut:ut` when available, and can be changed manually.
+3. Set the optional task name, backend, configuration file, output directory, execution mode and CLI flags.
+4. Edit values in **Environment Variables**. The table initially shows three rows, with controls to adjust the visible count, expand all rows, add variables and delete rows. Inherited credentials stay masked. Only explicitly edited values are submitted as overrides. Only environment variables configured as required block launch. Literal values and references continue to use inherited values.
+5. A yellow reminder lists missing requirements such as the DUT directory, RTL source, Verification Needs file, workflow or environment variables. Complete them, review **Resolved Command Preview** and click **Launch Task**. Successful submissions display the task ID and a task link. Failed submissions show the reason. **Latest Response** is initially collapsed and can be expanded to inspect the receipt.
 
-1. Open **Launch**, wait for automatic workspace reservation, and verify the **Workspace ID** and **Reserved Path**
-2. Upload or import RTL/Spec/Requirement/Config files. Ordinary files retain only their category and basename. For relative includes or duplicate basenames, use **Select On Server** to pick a server-side `.f` filelist in place and check its paths and include directories
-3. Tag **Main RTL** (or add a `.f` filelist) and **Verification Needs**, then parse or enter the top module
-4. Select the DUT name, module, and Picker simulator, then execute compilation
-5. Choose a preset under **Launch Settings → Config Path**, check the command preview, and launch the hosted task
+The browser starts in the `examples/` directory beside the source installation. Directories in `launch.file_browser_roots` appear as additional roots. Paths added with **Add Path** last for the current Master process. Put paths in the configuration to retain them across restarts. Launch copies only the selected files, preserves their paths relative to the DUT source directory, and writes prepared files into a new task directory.
 
-Built-in presets use `applications`: **UT** (unit testing) selects `toffee-ut:ut`, and **Formal** selects `formal:formal`.
-The command preview shows the selected workflow baseline as `--application`; optional YAML supplies user configuration. Leave output blank to use the workflow default. For **Formal**, install the application and FormalMC, enter `formal_test` in **Output Directory**, and confirm that the command preview contains `--output formal_test`.
+**Upload Files** stages selected local files on Master and adds them to the DUT file table. Uploaded files are removed after preparation finishes or when an unstarted task is deleted. Select one YAML file in the browser and click **Apply YAML Config** to apply its launch fields and file categories. Referenced files resolve relative to the YAML file and must remain within the selected browser root.
 
-The compilation form's **Picker Simulator** displays inline radio choices in the order of the `launch.default_args.simulator` list and selects the first available simulator. The default priority is `[verilator, vcs, gsim, uvs]`. To prefer VCS, for example, configure:
+Enable **Batch** to select multiple YAML files from the server browser and click **Add YAML Tasks**. **Launch Batch** submits one task per YAML in queue order, using the current Single/Multi choice and shared environment settings. Submission pauses at the first failure. Successful items retain their status, and another launch attempt skips them and retries from the failed item. Batch means multiple YAML launch requests and is separate from the Super/Sub workflow in Multi mode.
 
-```yaml
-launch:
-  default_args:
-    simulator: [vcs, verilator, gsim, uvs]
-```
+The DUT browser occupies the top of the page. Full-width launch settings follow, with compact Single/Multi choices beside the section heading. Environment variables and the command preview sit side by side on desktop and stack on narrow screens. Launch shares the Master Dark, Light and Graphite themes and retains the saved theme choice.
 
-The `simulator` list must be nonempty with unique entries; only configured simulators are shown and eligible for auto-selection. The page inspects the Master process's `PATH` for `picker` and each simulator binary:
+### 4.2 Settings and Execution
 
-- Unavailable options appear grayed out and disabled (hover to view the reason); click **Refresh** to re-detect.
-- Refreshing keeps your manual selection if it is still available, or falls back to the highest-priority available simulator. If none are available, nothing is selected and compilation is disabled.
-- Compilation runs in the Master environment, so check the compile logs for license and toolchain readiness.
+CLI controls are generated from `launch.default_args`. The command preview reuses the executor's command builder. Task paths, client identities and service ports use placeholders until launch. Previewing does not allocate a task ID or create a task directory, and credentials are masked.
 
-| Simulator | Waveform suffix configured at compile time | Access mode |
-| --- | --- | --- |
-| Verilator | `.fst` | `--rw mem_direct` |
-| GSim | None; recording is not wired up in the current Picker wrapper | `--rw mem_direct` |
-| VCS | `.fsdb` | `--rw dpi` |
-| UVS | `.usdb` | `--rw dpi` |
+**Advanced task options** starts collapsed and contains workflow settings, preparation options and the Multi launch profile. Workflows with required artifacts list their input paths. Each input reference supplies `task_id`, `client_id` and `path` from an accepted execution.
 
-Simulator selection works uniformly across single and batch runs:
-
-- **Batches and switching**: A batch keeps its selected simulator for all compile and launch requests. Changing the simulator requires recompilation before launching; Launch and Relaunch reuse the simulator recorded in an existing compiled package without rechecking compiler availability.
-- **YAML and API fields**: Single-task YAML imports use a top-level `simulator: vcs`, and compile API requests accept a string `simulator` field (omitting it picks the first available candidate by priority). Batch tasks share the form selection.
-- **Extra arguments**: Additional `picker_args` cannot override the simulator, access mode, waveform filename, or target name. See the [unit testing simulator guide](15_simulators.md) for backend inputs and configuration.
-
-Launch defaults to `mcp_server: true` and `mcp_server_no_file_tools: false`, starting MCP with file tools for new tasks (subject to workflow registration, `tools.ignore_tools` / `tools.selected_tools`, and file permissions). Switching backends, generating command previews, and submitting single or batch tasks all preserve your file-tool choice.
-
-Task workflows can declare required MCP tool names in `runtime_options.required_mcp_tools` (empty by default). Before MCP starts, the resolved tool set is checked and any missing required tools fail with a diagnostic and recovery steps. Multi-agent supervisor MCP endpoints expose tools based on delegation permissions rather than this workflow list.
-
-These defaults apply only to newly launched tasks. To enable file tools on an existing task, pause it, run `mcp_server_status` in its Console to note the listening host and port, run `stop_mcp_server`, and restart it with `start_mcp_server <host> <port>` (omitting `--no-file-ops`). Once `state` returns `ready`, reconnect to `/mcp` at that address and refresh the client's tool list.
-
-Docker, Docker Swarm, and Kubernetes launches preserve the application providers resolved by Master. Local application projects and extra Python import directories listed in their manifests are mounted at the exact same absolute paths inside the container (existing mounts covering those paths are reused); with `UCAGENT_MASTER_SOURCE`, repository application mounts map to that host checkout. Execution nodes must have access to those host directories, and container images still need the application's dependencies. Installed applications continue to resolve by ID inside the image.
-
-### 4.2 Best Practices
-
-1. Recompile after every adjustment to the main module
-2. Retain version tags for Requirement and Config to facilitate traceability
-3. Review the Command Preview before launching to confirm backend/master/export-cmd-api parameters
+Single supports configured process and container executors. Containers mount the canonical workspace at the same absolute path, which must be accessible on execution nodes. Multi runs Super as a local process using the selected `multi.global.launch_profiles` delegation settings. Workflow preparation runs inside the task queue. Failed preparation preserves the task directory for diagnosis. After correcting the cause, click **Retry preparation** in the task details. Finished tasks with prepared workspaces offer **Resume task**, retaining the directory and task ID.
 
 ### 4.3 Parallel Task Limit and Waiting Queue
 
@@ -213,7 +193,7 @@ Docker, Docker Swarm, and Kubernetes launches preserve the application providers
 4. The Launch Queue panel supports drag-and-drop or ▲▼ buttons to adjust the launch order of waiting tasks; resubmitted tasks are placed at the end of the queue
 5. The Waiting statistic on the Master page is displayed at the same level as TOTAL/ONLINE/OFFLINE to show the current number of waiting tasks
 6. The Task page summary bar persistently displays the current maximum concurrency (`master_api.max_task_count`)
-7. To cancel a waiting task, enable **Show delete** on the Task page, then select **Cancel** in Launch Queue. Confirming deletes the waiting task record and its workspace directory.
+7. Cancel in the Launch Queue panel removes the queue record and uploaded sources awaiting preparation. Prepared and existing project workspaces are retained.
 
 ---
 
@@ -291,7 +271,7 @@ Single, Super and Sub share the stage, tools, statistics, file and output layout
 
 When intervention is needed, the strip above the buttons shows **Details** and the actions allowed by the current issue. Details is read-only. Confirm a reply, budget addition, review or resume in its dialog. If the issue or revision has changed, refresh before acting. Sub guidance goes to the parent Super. A shared Sub edits the Super workspace directly. An isolated Sub uses its own attempt directory. File operations and Xpra use the selected workspace.
 
-**History** reads frozen snapshots and retained output. Missing data is marked unavailable. Changed file names alone do not establish that a copy was saved. See [Xpra](09_web_xpra.en.md) for opening saved artifacts and [Global Agent](13_global_agent.en.md#local-message-and-log-archives) for retention.
+**History** reads frozen snapshots and retained output. Missing data is marked unavailable. Changed file names alone do not establish that a copy was saved. See [Xpra](09_web_xpra.md) for opening saved artifacts and [Global Agent](13_global_agent.md#local-message-and-log-archives) for retention.
 
 ---
 
@@ -346,7 +326,7 @@ When connection issues occur, troubleshoot in the following order:
 
 ## 10. FAQ
 
-### Q1: Why does Launch compilation succeed but task launch fail?
+### Q1: Why can an accepted task fail during execution?
 
 Prioritize checking:
 

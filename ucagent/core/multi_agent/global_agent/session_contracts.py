@@ -52,7 +52,7 @@ class SuperRequest(StrictContract):
     dut_name: str | None = Field(default=None, min_length=1, pattern=r"^[A-Za-z_][A-Za-z0-9_$-]*$", description="Concrete DUT module name; required when the source contains multiple DUTs.")
     preparation: dict[str, Any] = Field(default_factory=dict, description="Workflow preparation options from ListWorkflows; omit to use defaults.")
     task_id: str | None = Field(default=None, pattern=ID_PATTERN, description="Explicit existing Master task to continue.")
-    task_name: str | None = Field(default=None, description="Only when explicitly named by the user. A new name creates independent work in task-<name>. Repeating the name selects that exact task.")
+    task_name: str | None = Field(default=None, description="Only when explicitly named by the user. A new name creates independent work. Repeating the name selects that exact task.")
     workspace_id: str | None = Field(default=None, pattern=ID_PATTERN, description="Existing Web workspace to continue in place.")
     independent: bool = Field(default=False, description="Create a separate task only when the user explicitly requests independent work.")
     inputs: dict[str, AgentArtifactRef] = Field(default_factory=dict)

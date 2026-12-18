@@ -7,7 +7,7 @@
 
 **从 Global 提交的任务**，先取[该次执行的验收快照](first_verification.md#read-delivery)。在 Global 对话框中提问，把编号换成自己的任务：
 
-> 请查看 task-000001 已验收的报告，告诉我这次运行测了什么、哪些用例没通过、哪些要求还没有验证。请列出执行 ID、运行 ID 和对应的报告位置。
+> 请查看 task-1 已验收的报告，告诉我这次运行测了什么、哪些用例没通过、哪些要求还没有验证。请列出执行 ID、运行 ID 和对应的报告位置。
 
 **直接启动的任务**，在[任务工作区](../04_case/toffee_ut/project.md#workspace)打开 `ut_project/docs/Report.md`。同目录的 `delivery-summary.json` 是机器可读摘要。若只执行了[部分阶段](../04_case/toffee_ut/ut.md#scope)，先确认本次是否包含交付阶段，避免读到上次的报告。
 

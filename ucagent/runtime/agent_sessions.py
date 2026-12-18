@@ -186,7 +186,7 @@ class AgentSessions:
                 ws = next((row for row in workspaces if (spec.workspace_id and row["workspace_id"] == spec.workspace_id)
                            or (spec.task_id and row.get("task_id") == spec.task_id)), None)
                 if ws:
-                    source = ws.get("picker_workspace") or ws["workspace_dir"]
+                    source = ws["workspace_dir"]
         dut, source = self.duts.resolve(spec.dut_name, source)
         schema = getattr(entry.workflow, "preparation_schema", None) or PreparationOptions
         options = schema.model_validate(spec.preparation).model_dump(exclude_unset=True)
@@ -284,13 +284,14 @@ class AgentSessions:
             self.save()
         return self.agent_status(task["task_id"])
 
-    def start_initial_task(self, *, workflow, dut_name, task_name=None, preparation=None, instruction=None, applications=None, plugins=()):
+    def start_initial_task(self, *, workflow, dut_name, task_name=None, preparation=None, source_workspace=None, instruction=None, applications=None, plugins=()):
         """Resolve a CLI task with the same default reuse rule as model tool calls."""
         with self.lock:
             self.startup_sequence += 1
             request_id = f"startup-{self.startup_sequence:06d}"
             self.save()
         return self.start_super(SuperRequest(workflow=workflow, dut_name=dut_name, task_name=task_name,
+            source_workspace=source_workspace,
             preparation=preparation if preparation is not None else {},
             instruction=instruction or f"Verify {dut_name} with {workflow}."), request_id=request_id, control_id=request_id,
             continuation_message=instruction or "", applications=applications, plugins=plugins)

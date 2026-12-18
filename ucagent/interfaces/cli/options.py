@@ -81,12 +81,16 @@ def parse_launch_options(args) -> dict:
         raise ValueError("Internal Super launches require agent_run.task_id/workspace_id/client_id and agent_run.result_path")
     agent_mode = discovery.get_value("runtime_options.agent_mode", "single")
     if args.task_name is not None:
-        if role != "global" or not has_startup_workflow or args.dut is None:
-            raise ValueError("--task-name requires multi mode, a DUT and an initial workflow")
+        if not has_startup_workflow or args.dut is None or internal_super or args.as_master is not None:
+            raise ValueError("--task-name requires a DUT and a task workflow")
         from ucagent.util.project import validate_task_name
         validate_task_name(args.task_name)
-    if args.prepare_options is not None and (role != "global" or not has_startup_workflow or args.dut is None):
-        raise ValueError("--prepare-options requires multi mode, a DUT and an initial workflow")
+    if args.prepare_options is not None and (not has_startup_workflow or args.dut is None or internal_super or args.as_master is not None):
+        raise ValueError("--prepare-options requires a DUT and a task workflow")
+    if args.prepare_only and (role == "global" or internal_super or args.as_master is not None):
+        raise ValueError("--prepare-only requires Single mode")
+    if args.source is not None and (internal_super or args.as_master is not None):
+        raise ValueError("--source is for creating a new Single or initial Super task")
     if args.dut is None and role == "global":
         if has_startup_workflow:
             raise ValueError("A startup application requires a DUT name")
@@ -315,6 +319,7 @@ def parse_launch_options(args) -> dict:
     return dict(
         applications=applications,
         task_name=args.task_name, preparation=args.prepare_options,
+        source=str(Path(args.source).expanduser().resolve()) if args.source else None, prepare_only=args.prepare_only,
         initial_instruction=args.loop_msg if role == "global" and has_startup_workflow else None,
         task_options=agent_options, plugin_selectors=tuple(args.plugin) if args.plugin is not None else None, workspace_base=args.workspace_base,
         temporary_prefix=temporary_prefix, create_workspace=create_workspace, create_dut=create_dut,

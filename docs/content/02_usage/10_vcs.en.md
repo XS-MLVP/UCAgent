@@ -75,7 +75,7 @@ Launch automatically builds and runs the Picker command with `--sim vcs`, DPI ac
 ```bash
 picker export /path/to/Adder.v --sim vcs --rw dpi \
   --sname Adder --tname Adder --tdir /path/to/workspace/ \
-  -c -w /path/to/workspace/Adder/Adder.fsdb
+  -c -w /path/to/workspace/task-1@Adder@toffee-ut@ut/Adder.fsdb
 ```
 
 ![Select VCS, compile the DUT, and launch from the Launch page](resource/vcs_launch.png)

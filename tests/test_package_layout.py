@@ -234,7 +234,7 @@ def test_user_config_search_preserves_user_files_and_bundled_presets(tmp_path, m
 
 
 @pytest.mark.parametrize("roots", [None, [], ["missing-directory"]])
-def test_master_default_browser_root_is_management_workspace(tmp_path, monkeypatch, roots):
+def test_master_default_browser_root_is_repository_examples(tmp_path, monkeypatch, roots):
     """Master never creates browsing roots in its package installation."""
     from ucagent.interfaces.server.api_master.server import MasterApiServer
     from ucagent.util.config import Config
@@ -246,7 +246,7 @@ def test_master_default_browser_root_is_management_workspace(tmp_path, monkeypat
     server.workspace = str(tmp_path / "management")
     Path(server.workspace).mkdir()
     server.cfg = Config({"launch": {"file_browser_roots": roots}})
-    assert server._resolve_launch_roots() == [{"id": "root-1", "name": "management", "path": server.workspace}]
+    assert server._resolve_launch_roots() == [{"id": "root-1", "name": "examples", "path": str(ROOT / "examples")}]
     assert not installation.exists()
 
 
@@ -259,7 +259,9 @@ def test_master_explicit_browser_roots_are_preserved(tmp_path):
     server = object.__new__(MasterApiServer)
     server.workspace = str(tmp_path / "management")
     server.cfg = Config({"launch": {"file_browser_roots": [{"name": "RTL", "path": str(root)}]}})
-    assert server._resolve_launch_roots() == [{"id": "root-1", "name": "RTL", "path": str(root)}]
+    assert server._resolve_launch_roots() == [
+        {"id": "root-1", "name": "examples", "path": str(ROOT / "examples")},
+        {"id": "root-2", "name": "RTL", "path": str(root)}]
 
 
 def test_runtime_import_root_handles_ancestor_named_ucagent(tmp_path, monkeypatch):

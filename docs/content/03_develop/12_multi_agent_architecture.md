@@ -38,6 +38,8 @@ Global 宿主：持久对话、目录、任务复用与结果通知
 
 `runtime/project_runs.py` 维护本机项目执行标识、私有连接登记和只读快照。启动层为项目控制进程装配回环监听，复用 CMD 服务和既有运行时。Web 通过 `api_master/project_routes.py` 校验允许根目录并代理访问。附加 TUI 通过 `interfaces/server/project_client.py` 读取同一组查询。Global 的 `api_cmd/session_routes.py` 校验任务可见范围，`actor_proxy.py` 将任务页面绑定到执行与尝试。离线任务树由 `SavedGlobalViews` 读取，不启动 Master。
 
+`util/project.py` 统一分配任务序号并生成目录名，`runtime/task_workspaces.py` 为 Single 和 Super 构造同一种准备作业。CLI 在启动流程中等待准备完成，Make 转发 CLI 参数，Master 将准备作业放入现有任务队列。Web 的 `api_master/manual_launch.py` 负责表单与 DUT 来源适配，任务分配、准备、进程执行及恢复继续复用共享实现。
+
 `api_master/projects.py` 将项目根登记到现有工作区存储，复用 launch/relaunch 和任务执行器，校验相同的项目身份和控制锁，不另建调度器。独立 Web Master 将管理记录写入 `.ucagent/master_db/`，自己的控制状态写入 `.ucagent/master/`，避免覆盖业务项目的阶段检查点。目录、配置和使用限制以[项目工作区](../02_usage/15_workspaces.md)为准。
 
 `tests/test_project_workspaces.py` 覆盖默认路径、独占锁、CLI/Web 互开、single/single、multi/multi 及混合项目的独立生命周期、本地插件发现和 Global→Super→Sub 完成链；`tests/test_project_page.js` 覆盖页面登记与执行控制。

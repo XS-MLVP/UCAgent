@@ -11,20 +11,19 @@
 
 ## 2. 准备单元测试工作区 {#22-准备单元测试工作区}
 
-以下命令中的 `--source` 是原始输入目录，`--workspace` 是准备后的任务目录，`--dut` 是 DUT 名称。这里三者分别使用 `Adder`、`workspace/Adder` 和 `Adder`。安装依赖后，从项目目录运行：
+以下命令中的 `--source` 是原始输入目录，`workspace` 是任务管理根，`Adder` 是 DUT 名称。准备命令会分配任务编号，最后一行输出新建的任务目录。安装依赖后，从项目目录运行：
 
 ```bash
-ucagent prepare-workspace --application toffee-ut:ut \
-  --source Adder --workspace workspace/Adder --dut Adder
+ucagent workspace Adder --source Adder --application toffee-ut:ut --prepare-only
 ```
 
-使用源码仓库自带的示例时，在仓库根目录运行，并将 `--source Adder` 换成 `--source examples/Adder`。用上面手建的输入时，准备后的工作区如下：
+使用源码仓库自带的示例时，在仓库根目录运行，并将 `--source Adder` 换成 `--source examples/Adder`。例如首次分配任务时，目录结构如下：
 
 ```text
-workspace/Adder/
-└── Adder/
-    ├── Adder.v
-    └── README.md
+workspace/task-1@Adder@toffee-ut@ut/
+├── .ucagent/
+├── Adder.v
+└── README.md
 ```
 
 准备命令会保留 RTL、规格和相对 include 路径，新工程默认把 DUT 名当作 RTL 顶层模块名。工作流启动后，先检查输入并初始化工程，再到构建阶段通过 `BuildToffeeDUT` 调用 Picker 和 Verilator。
@@ -35,16 +34,16 @@ workspace/Adder/
 
 ## 4. 启动验证 {#24-启动验证}
 
-使用本章准备的 `workspace/Adder/`，在项目目录中启动：
+将准备命令最后一行输出的完整路径传给启动命令。以下以首次分配的 `workspace/task-1@Adder@toffee-ut@ut` 为例：
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --agent-mode single \
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single \
   --backend opencode --tui --loop
 ```
 
 顶层名不同或需要多个源文件时，按[仿真器指南](../02_usage/15_simulators.md)登记构建配方，将 `--config <文件>` 加到上面的 `ucagent toffee-ut` 启动命令。`prepare-workspace` 不接受这个参数。
 
-`--loop` 在 TUI 就绪后开始执行；省略它时，可以在控制台输入 `loop` 或 `loop "补充要求"`。中途退出后重复启动命令即可续跑，跳过准备步骤，以保留工作区内的输入修改。
+`--loop` 在 TUI 就绪后开始执行；省略它时，可以在控制台输入 `loop` 或 `loop "补充要求"`。续跑时用相同的工作区、DUT、工作流、配置和输出目录重复启动命令，跳过准备步骤，以保留工作区内的输入修改。源码示例用 `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'`，重新传入[原有 Make 参数](../02_usage/15_workspaces.md)。
 
 ## 5. 运行中干预 {#25-运行中干预}
 
@@ -52,4 +51,4 @@ ucagent toffee-ut workspace/Adder Adder --agent-mode single \
 
 ## 6. 结果位置 {#26-结果位置}
 
-交付后，从第 4 步的启动目录打开 `workspace/Adder/ut_project/docs/Report.md`。按[核对交付报告](06_summary.md)找到 **本轮运行**，确认这一轮测了哪些输入、哪些用例未通过、还有哪些需求没测到。要找规格、测试代码或原始仿真文件，见[认识验证工程](../04_case/toffee_ut/project.md)。
+交付后，从第 4 步的启动目录打开 `workspace/task-1@Adder@toffee-ut@ut/ut_project/docs/Report.md`。按[核对交付报告](06_summary.md)找到 **本轮运行**，确认这一轮测了哪些输入、哪些用例未通过、还有哪些需求没测到。要找规格、测试代码或原始仿真文件，见[认识验证工程](../04_case/toffee_ut/project.md)。

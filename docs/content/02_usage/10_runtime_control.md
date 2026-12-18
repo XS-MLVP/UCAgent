@@ -7,10 +7,10 @@
 
 ## 1. 为同一个实例打开不同入口
 
-已有 single 实例时，可以直接在它的 Console 中操作。下面以 [ToffeeUT 示例](../01_start/02_normal_mode.md)为例，假设已经准备好 `workspace/Adder/`，先启动一个实例：
+已有 single 实例时，可以直接在它的 Console 中操作。下面以 [ToffeeUT 示例](../01_start/02_normal_mode.md)为例，假设已经准备好 `workspace/task-1@Adder@toffee-ut@ut/`，先启动一个实例：
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --human --loop
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --human --loop
 ```
 
 在该 Console 中依次输入以下命令，每条服务启动后可以用对应的状态命令确认：
@@ -26,7 +26,7 @@ tui
 随后 MCP 客户端可连接 `http://127.0.0.1:5000/mcp`，浏览器可访问 `http://127.0.0.1:8765/`。在 TUI 中按 `q` 会回到同一个 Console，再次输入 `tui` 会复用本地交互会话。也可以在启动命令中一次性开启这些入口：
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --human --tui --loop \
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --human --tui --loop \
   --mcp-server --mcp-server-host 127.0.0.1 --mcp-server-port 5000 \
   --export-cmd-api 127.0.0.1:8765
 ```

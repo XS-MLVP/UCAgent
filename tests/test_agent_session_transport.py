@@ -16,8 +16,8 @@ def view(tmp_path):
     host, _ = make_host(tmp_path / "workspace", mode="console")
     host.agent.cfg.set_value("cmd_api", {"xpra": {}})
     host.agent.cfg.set_value("agent.backend", {"key_name": "blank"})
-    host.agent.cfg.set_value("agent_run", {"task_id": "task-000001", "client_id": "client-1"})
-    host.events.identity = {"task_id": "task-000001", "client_id": "client-1"}
+    host.agent.cfg.set_value("agent_run", {"task_id": "task-1", "client_id": "client-1"})
+    host.events.identity = {"task_id": "task-1", "client_id": "client-1"}
     host.start()
     host.startup.release()
     server = ControlApiServer(host.controller, host_control=host, operations=host.operations,
@@ -34,7 +34,7 @@ def test_two_clients_share_existing_runtime_state(view):
     host, client = view
     one = client.get("/api/runtime/status").json()["data"]
     two = client.get("/api/runtime/status").json()["data"]
-    assert one["task_id"] == two["task_id"] == "task-000001"
+    assert one["task_id"] == two["task_id"] == "task-1"
     assert one["statistics"] == host.controller.status()
     assert one["mission"]["mission_name"] == "Stage control tests"
     assert len(one["mission"]["stages"]) == 3
@@ -58,7 +58,7 @@ def test_sub_metadata_and_cursor_preserved(view):
     page = client.get("/api/events", params={"view": "activity", "after": 0}).json()
     row = next(row for row in page["data"] if "sub content" in row["text"])
     assert row["sub_id"] == "plan/task" and row["sub_attempt"] == 2
-    assert row["task_id"] == "task-000001" and row["client_id"] == "client-1"
+    assert row["task_id"] == "task-1" and row["client_id"] == "client-1"
     assert not client.get("/api/events", params={"after": page["cursor"], "generation": page["generation"]}).json()["data"]
 
 

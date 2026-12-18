@@ -55,7 +55,7 @@ class WorkflowEvidence:
             if archive.exists() and json.loads((archive / "receipt.json").read_text()) != receipt.model_dump():
                 raise ValueError("Conflicting immutable acceptance snapshot")
             # Publication can precede the task database save; reconcile against the immutable version.
-            result = verify_workflow_run_result(reported, archive if archive.exists() else ws["picker_workspace"], spec,
+            result = verify_workflow_run_result(reported, archive if archive.exists() else ws["workspace_dir"], spec,
                      list(resolve_task_workflow(req).outputs), client_id=task["client_id"], workspace_id=task["workspace_id"])
             final_stages = ((client.get("task_list") or {}).get("task_list") or {}).get("stage_list", [])
             if (len(final_stages) != len(result.stages)
@@ -68,7 +68,7 @@ class WorkflowEvidence:
                 staging = history / "accepting"
                 staging.mkdir(exist_ok=True)
                 for artifact in result.artifacts:
-                    source = _artifact_path(Path(ws["picker_workspace"]), artifact.path)
+                    source = _artifact_path(Path(ws["workspace_dir"]), artifact.path)
                     destination = _artifact_path(staging, artifact.path)
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     if destination.exists():

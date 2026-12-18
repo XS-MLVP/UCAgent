@@ -18,7 +18,7 @@ ucagent prepare-workspace --application <app[:workflow]> --source <dir> --worksp
 
 `prepare-workspace` 要求所选工作流声明了工作区准备钩子。`clean-project` 用于彻底删除一个已停止的项目（默认目标目录为 `workspace/`），详见[项目清理](15_workspaces.md#清理项目与开发缓存)。
 
-### 输入与输出
+### 输入
 
 `workspace` 是项目目录，`dut` 是直接启动时的目标名。目标目录里放哪些文件由[工作流](../04_case/applications.md)决定。例如，[文档生成示例](../03_develop/08_mini_example.md)读取项目的 `README.md`；[ToffeeUT 单元验证](../01_start/02_normal_mode.md)使用待测电路的源码、依赖和规格。
 
@@ -58,8 +58,10 @@ ucagent prepare-workspace --application <app[:workflow]> --source <dir> --worksp
 | --loop / --no-loop   | -l   | flag                       | 关闭     | 初始化时提交自动执行循环（可配合 --loop-msg） |
 | --loop-msg           |      | str                        | 空       | 进入循环时注入的首条消息                                      |
 | --agent-mode | | single / multi | 未指定 | 选择单 Agent 或 Global→Super→Sub 三层模式；覆盖配置。详见[多 Agent](11_multi_agent.md)与 [Global Agent](13_global_agent.md) |
-| --prepare-options | | JSON 对象 | 未指定 | 传给 Multi 首个 Super 的工作区准备参数 |
-| --task-name | | str | 未指定 | 指定 Multi 首个 Super 的任务名，目录为 `task-<name>` |
+| --source | | 路径 | 未指定 | 新任务的 DUT 来源目录 |
+| --prepare-only | | flag | 否 | 准备 Single 任务目录后退出 |
+| --prepare-options | | JSON 对象 | 未指定 | 传给新建 Single 或首个 Super 的工作区准备参数 |
+| --task-name | | str | 未指定 | 为新建 Single 或首个 Super 指定自定义任务名 |
 | --max-subs | | int | 未指定 | 每个 Super 的 Sub 并发上限，范围 1—128 |
 | --backend               |      | str                        | 无         | 指定后端（覆盖配置文件设置）                                    |
 | --icmd               |      | str（可多次）              | []       | 启动时执行的初始命令，可多次使用                              |
@@ -78,8 +80,8 @@ ucagent prepare-workspace --application <app[:workflow]> --source <dir> --worksp
 `--web-console` 提供独立 Web 会话；`--web-terminal` 可与本地终端同时使用。例如：
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --tui --web-console '127.0.0.1:8000 mysecret'
-ucagent toffee-ut workspace/Adder Adder --human --web-terminal '127.0.0.1:8818 mysecret'
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --tui --web-console '127.0.0.1:8000 mysecret'
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --human --web-terminal '127.0.0.1:8818 mysecret'
 ```
 
 Master 的 Dashboard、Launch、Task 和 Agent 页面见 [Web Master 使用指南](07_web_master.md)。
@@ -174,20 +176,20 @@ ucagent --agent-mode multi --backend opencode --tui
 以下示例均使用[准备好的 ToffeeUT 工作区](../01_start/02_normal_mode.md)，按需选择一条。用 LangChain 直连模型并开始执行：
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --backend langchain --tui --loop
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --backend langchain --tui --loop
 ```
 
 为手动连接的外部客户端启动 [MCP 服务](../01_start/03_mcp_mode.md)，自动选择端口：
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --backend blank \
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --backend blank \
   --mcp-server --mcp-server-port -1 --tui
 ```
 
 临时覆盖配置：
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --config config.yaml \
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --config config.yaml \
   --override 'runtime_options.ut_reference_model=True' \
   --override 'common.agent.conversation_summary.max_tokens=16384'
 ```

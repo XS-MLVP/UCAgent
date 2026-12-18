@@ -27,12 +27,55 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
     role = agent_role(discovery)
     internal_super = discovery.get_value("agent_run.agent_role") == "super"
     mode = "multi" if role == "global" else "super" if internal_super else "single"
+    identity = read_project(project)
+    application_selectors = None
     if not request.master and not request.emulate_config:
+        workflow_task = False
+        if mode in {"single", "super"}:
+            from ucagent.core.plugins import (
+                configured_application_selectors,
+                configured_plugin_search_paths,
+                resolve_application_selection,
+            )
+            selectors = (application_selectors if application_selectors is not None else
+                         request.applications if request.applications is not None else
+                         configured_application_selectors(
+                             discovery, skip_default=discovery.get_value("workflow_config_file") is not None))
+            application_selectors = selectors
+            _, selected = resolve_application_selection(selectors, search_paths=configured_plugin_search_paths(discovery))
+            workflow_task = selected is not None
+        if mode == "single" and not (identity and identity["mode"] == "single") and workflow_task:
+            source = request.source
+            if source is None and (request.create_dut or (project / options["dut_name"]).is_dir()):
+                source = str(project / options["dut_name"])
+            if source is None:
+                raise ValueError("Creating a Single task requires --source DUT_DIRECTORY; resume by passing its task directory")
+            from ucagent.runtime.task_workspaces import prepare_new_task
+            loaded, workflow = selected
+            project = prepare_new_task(workspace_root=project, source=source,
+                dut=options["dut_name"], workflow_ref=f"{loaded.plugin.name}:{workflow.name}",
+                workflow=workflow, task_name=request.task_name, options=request.preparation)
+            identity = read_project(project)
+            configuration_workspace = options["workspace"] = str(project)
+        elif mode in {"single", "super"} and workflow_task:
+            if identity is None or identity["mode"] != mode:
+                raise ValueError("Internal Super requires its allocated task directory")
+            if request.source is not None or request.prepare_only or request.preparation is not None:
+                raise ValueError("Resume uses the existing task directory; omit source and preparation options")
+            if request.task_name is not None and request.task_name != identity.get("task_name"):
+                raise ValueError("Task name must match the existing task directory")
         if cleanup is not None:
             from ucagent.util.persistence import DirectoryLease
             lease = DirectoryLease(controller_lock(project, mode))
             cleanup.callback(lease.close)
-        declare_project(project, mode, options["dut_name"], task_id=discovery.get_value("agent_run.task_id"))
+        if mode in {"single", "super"} and workflow_task:
+            declare_project(project, mode, options["dut_name"], task_id=identity["task_id"],
+                            workflow=identity["workflow"], task_name=identity.get("task_name"))
+            configured_workflow = discovery.get_value("workflow_ref")
+            if configured_workflow and configured_workflow != identity["workflow"]:
+                raise ValueError("Selected application workflow does not match the task directory")
+        elif mode == "multi":
+            declare_project(project, mode, options["dut_name"])
     if role == "global" or request.master:
         roots = discovery.get_value("multi.global.policy.workspace_roots", [])
         manager = None
@@ -46,6 +89,8 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
                 saved = read_project(project) or {}
                 roots = saved.get("launch", {}).get("override", {}).get("multi.global.policy.workspace_roots")
                 roots = roots or [Path.cwd()]
+        if request.source is not None:
+            roots = [*roots, str(Path(request.source).resolve())]
         resolved = source_roots(project, roots)[1:]
         if manager:
             outside = [str(path) for path in resolved
@@ -96,14 +141,15 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
         options["workspace"], options["dut_name"], options.get("output"),
         options.get("config_file"), options.get("cfg_override"),
         plugin_selectors=request.plugin_selectors, configuration_workspace=configuration_workspace,
-        applications=request.applications if request.applications is not None else options.get("applications"),
+        applications=(application_selectors if application_selectors is not None else
+                      request.applications if request.applications is not None else options.get("applications")),
         **{key: options[key] for key in (
             "plugins", "workflow_config_file", "plugin_guide_doc_paths",
             "plugin_skill_paths", "template_dir", "template_target", "template_context_factory",
             "plugin_runtime_config_keys", "seed",
         ) if key in options},
     )
-    if not request.master and discovery.get_value("agent_run.agent_role") is None and not request.emulate_config:
+    if not request.master and discovery.get_value("agent_run.agent_role") is None and not request.emulate_config and (mode == "multi" or identity is not None):
         config_path = resolve_user_config_file(
             options.get("config_file"), os.path.expanduser("~"), prepared.cfg.get_value("lang", "zh"))
         # A startup Super belongs to its own task. Reopening Global must not resubmit it.
@@ -121,6 +167,9 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
         elif options.get("output") is not None:
             project_launch["output"] = options["output"]
         declare_project(project, mode, options["dut_name"],
+                        task_id=identity["task_id"] if mode == "single" else None,
+                        workflow=identity["workflow"] if mode == "single" else None,
+                        task_name=identity.get("task_name") if mode == "single" else None,
                         launch=project_launch)
     from ucagent.core.agent.settings import launch_settings
     from ucagent.core.backends import get_backend_class

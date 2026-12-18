@@ -60,7 +60,17 @@ class AgentTaskPanel(TaskPanel):
         self.child_rows = None
         self._clock_snapshot = {}
         self._clock_received = time.monotonic()
-        self.set_interval(1.0, self.update_clock)
+        self._clock_timer = None
+        self.call_after_refresh(self.start_clock)
+
+    def start_clock(self):
+        """Start ticking after the composed mission widgets have mounted."""
+        self._clock_timer = self.set_interval(1.0, self.update_clock)
+
+    def on_unmount(self):
+        """Stop the clock with the panel so no tick targets a detached widget tree."""
+        if self._clock_timer is not None:
+            self._clock_timer.stop()
 
     def update_clock(self):
         """Advance a connected stage clock without waiting for remote file or event queries."""
@@ -209,6 +219,7 @@ class AgentScreen(Screen):
         self.events_refreshing = False
         self.history_loaded_stream = None
         self.unavailable = {}
+        self._suppress_unavailable_message = False
         self.snapshot_data = {}
         self.key_handler = self
 
@@ -331,6 +342,14 @@ class AgentScreen(Screen):
             self.call_after_refresh(self.start_event_refresh)
         if snapshot.get("connected") and not self.snapshot_data.get("connected"):
             self.history_loaded_stream = None
+            if self.unavailable.get("message"):
+                self.messages_panel.remove_message(self.unavailable["message"])
+            # The first event read may have been issued while the task was
+            # still preparing.  Drop both unavailable markers so the next
+            # read is allowed to query the live channels again.  The console
+            # diagnostic remains painted in its panel and is preserved below.
+            self.unavailable = {}
+            self._suppress_unavailable_message = True
         self.stream_id = stream_id
         self.snapshot_data = snapshot
         role = snapshot.get("agent_role", "super").capitalize()
@@ -436,17 +455,26 @@ class AgentScreen(Screen):
             snapshot = self.snapshot_data
             role = snapshot.get("agent_role", "super").capitalize()
             unavailable = {view: page["message"] for view, page in pages.items() if page.get("available") is False}
+            suppressed = set()
+            if self._suppress_unavailable_message and snapshot.get("connected"):
+                if "message" in unavailable:
+                    unavailable.pop("message")
+                    suppressed.add("message")
+                if pages.get("message", {}).get("available", True):
+                    self._suppress_unavailable_message = False
             if unavailable != self.unavailable:
                 if not any(self.cursors.values()):
                     self.messages_panel.clear()
                     self.result_displayed = None
                     self.console_panel.clear_output(sync_to_console=False)
                 if "message" in unavailable:
-                    self.messages_panel.append_message(unavailable["message"] + "\n")
+                    if not any(self.cursors.values()):
+                        self.messages_panel.append_message(unavailable["message"] + "\n")
                 if "console" in unavailable:
                     self.console_panel.append_output(unavailable["console"] + "\n", sync_to_console=False)
                 self.unavailable = unavailable
-            pages = {view: page for view, page in pages.items() if view not in unavailable}
+            pages = {view: page for view, page in pages.items()
+                     if view not in unavailable and view not in suppressed}
             if any(page.get("reset") for page in pages.values()):
                 self.messages_panel.clear()
                 self.result_displayed = None

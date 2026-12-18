@@ -1,5 +1,6 @@
 """Common CMD projection of a Super and its live subs."""
 import copy
+from pathlib import Path
 import re
 import time
 
@@ -92,6 +93,13 @@ def project_sub_status(sub, task):
     return row
 
 
+def super_display_name(task):
+    """Project the canonical Single or Super task directory into every task view."""
+    if task.get("agent_role") in {"single", "super"} and task.get("workspace_dir"):
+        return {"display_name": Path(task["workspace_dir"]).name}
+    return {}
+
+
 def project_task_status(task, state=None):
     """Merge runtime presentation without overwriting authoritative execution identity or evidence."""
     row = copy.deepcopy(task)
@@ -120,6 +128,7 @@ def project_task_status(task, state=None):
         row.update(final=True, partial=bool(display.get("partial") or not display.get("final")))
     if ended:
         freeze_display(row)
+    row.update(super_display_name(row))
     row["status"] = task_status(row)
     row["accepted"] = True
     children = {}
@@ -164,7 +173,8 @@ def runtime_agent_snapshot(host, *, include_outcomes=False):
             children.append(project_sub_status({**item, "sub_id": sub_id,
                              "task_id": task_id, "client_id": client_id, "agent_role": "sub", "status": item["state"]}, state))
     label_sub_agents(children)
-    return {**state, **stages, "status": task_status(state), "task_id": task_id,
+    display = super_display_name({**identity, "workspace_dir": agent.workspace}) if identity.get("agent_role") == "super" else {}
+    return {**state, **stages, **display, "status": task_status(state), "task_id": task_id,
             "client_id": client_id,
             "workflow": getattr(agent, "workflow_ref", ""), "children": children,
             "recovery": recovery, "agent_role": identity.get("agent_role", "single"),
@@ -214,6 +224,7 @@ def task_summary(task) -> TaskSummary:
     for key in ("error", "preparation_progress"):
         if task.get(key):
             row[key] = str(task[key])[:1000]
+    row.update(super_display_name(row))
     row["status"] = task_status(row)
     row["accepted"] = True
     return copy.deepcopy(row)

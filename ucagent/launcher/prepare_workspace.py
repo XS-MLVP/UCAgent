@@ -1,5 +1,6 @@
 """Prepare Make and interactive task workspaces through the same plugin contract."""
 from pathlib import Path
+import sys
 import tempfile
 from uuid import uuid4
 
@@ -27,7 +28,7 @@ def prepare_workflow_workspace(*, application, source, workspace, dut, options=N
     with directory_scope(target), tempfile.TemporaryDirectory(prefix=".ucagent-prepare-", dir=target.parent) as temporary:
         prepared = Path(temporary) / "workspace"
         job = PreparationJob(selected, source, prepared, dut, options or {},
-                             timeout=timeout, progress=print, cache=target)
+                             timeout=timeout, progress=lambda line: print(line, file=sys.stderr), cache=target)
         job.thread.start()
         try:
             while not job.done.wait(.2):
