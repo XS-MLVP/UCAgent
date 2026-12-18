@@ -1,7 +1,7 @@
 
 # Incremental Repair and Version Management
 
-The incremental process organizes "approved findings, candidate modifications, formal deployment, regression evidence, and historical versions" into a single, identity-bound execution. It addresses controlled maintenance of generated workflows without replacing the regeneration of all business files.
+The incremental workflow ties approved items, candidate edits, controlled deployment, regression evidence, and version backups into a single tracked run. It handles controlled maintenance of a generated workflow rather than regenerating every file from scratch.
 
 ## Current Round Inputs
 
@@ -19,11 +19,11 @@ The plan includes only findings or user suggestions whose `decision` in `eval/ap
 
 Existing files are backed up before replacement under `tmp/inc_runs/<run-id>/history/<change-id>/before/<target>`. `eval/applied_changes.json` records the target, hashes, backups, and deployment authorization. Use the console to view records or restore from an available backup.
 
-A restore backs up the live file to `tmp/change_history/` if it exists, then atomically writes the selected version. Run the affected checks after restoring. Deleting a historical backup preserves its hash and deletion audit trail. Removing a deployment version from the list keeps the backup. See [Version Management Operations](../01_quickstart/04_console.md#version-management-operations).
+A restore backs up the live file to `tmp/change_history/` if it exists, then atomically writes the selected version back. Run the affected checks afterward. Deleting a historical backup preserves its hash and deletion audit trail, while removing a deployment version from the list leaves the backup intact. See [Version Management Operations](../01_quickstart/04_console.md#version-management-operations).
 
 ## Regression Failure Handling
 
-If `make check` fails after deployment and the cause is within scope, start a new attempt from the current live files, fix them, redeploy, and verify again. The original approval covers retries within the same scope; there is no version-by-version approval. An out-of-scope failure records `outside_approved_scope`. An external execution blocker records `external_execution_block`. Both keep the command receipt and end the run. Rollback of a failed deployment write is separate from a failed post-deployment regression, which does not guarantee automatic rollback.
+If `make check` fails after deployment and the cause is still within scope, start a new attempt from the live files, fix it, redeploy, and verify again. The original approval covers retries inside the same scope—there is no need to re-approve each attempt. An out-of-scope failure records `outside_approved_scope`, and an external blocker records `external_execution_block`; both keep the command receipt and end the run. Rollback of a failed deployment write is separate from a failed post-deployment regression, which does not automatically roll back.
 
 ## Completion Checklist
 
@@ -38,7 +38,7 @@ If `make check` fails after deployment and the cause is within scope, start a ne
 
 Group each approval or set of closely related components into a batch. Each batch starts at `attempt-001`. One approval can affect multiple files, and multiple approvals can authorize changes to one file. For deployment, attach each file's directly applicable `approval_ids`.
 
-The plan is not a deployment record. After actual deployment, the deployer records source/target hashes, backup, timestamp, and result; the Agent cannot pre-write plan items as applied.
+A plan is not a deployment record. The deployer writes source/target hashes, backup path, timestamp, and outcome only after deployment finishes; the Agent cannot mark planned items as applied ahead of time.
 
 ## Candidate Modification Rules
 

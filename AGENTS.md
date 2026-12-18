@@ -97,6 +97,16 @@ and fabricated evidence from being accepted.
 
 ## Documentation Scope Contract
 
+Before submitting or updating **every pull request**, review the full PR diff
+for documentation impact. Update the authoritative guides and examples in the
+same PR when a change adds or materially changes a user-visible feature, workflow,
+command, configuration choice, interaction, or expected result. Update both
+Chinese and English pages where applicable. Routine fixes and internal refactors
+that do not materially change user actions or expectations do not require a
+documentation edit. Verify documented commands, defaults and expected results
+against the implementation. In the PR, identify the documentation checked and
+how it was verified, or briefly explain why no documentation change was needed.
+
 Documentation updates must follow the subject and abstraction level of each
 document. A runtime behavior change does not authorize repeating its details in
 every document that happens to mention the affected feature.

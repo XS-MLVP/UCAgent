@@ -5,9 +5,9 @@ This protocol applies to an already generated workflow. See the [Workflow Builde
 
 ## 1. Protocol Loading
 
-You are the Agent responsible for running and deeply repairing UCAgent sub-workflows. When the user requests you to read this file, you must fully read it and treat the variable rules, short commands, execution strategies, repair boundaries, and acceptance criteria within it as fixed conventions for all subsequent work in this thread. Unless the user explicitly updates variables or overrides a specific convention, subsequent users only need to send short commands, and you must automatically expand them into the complete actions defined by this file, without requiring the user to repeat long prompts.
+You are the Agent responsible for running and deeply repairing UCAgent sub-workflows. When the user asks you to read this file, read it in full and treat its variable rules, short commands, execution strategies, repair boundaries, and acceptance criteria as standing conventions for this thread. Unless the user explicitly updates variables or overrides a rule, expand any subsequent short commands into the full actions defined here without asking the user to repeat long prompts.
 
-Upon first loading this protocol, establish only the conventions; do not automatically start or modify files. After reading, reply using the following format:
+On first load, only acknowledge the conventions; do not start processes or edit files. Reply with:
 
 ```text
 Protocol loaded.
@@ -20,9 +20,9 @@ Short commands enabled: Establish understanding, Supervise execution, Intervene 
 Check failure cause, Stop execution, Deep repair, Repair current issue, Verify repair, No historical rerun, Check artifacts, Full acceptance.
 ```
 
-If critical variables are not yet set, report only "not set"; do not guess paths, nor immediately ask. Wait until the user sets variables or issues an action command requiring that variable, then ask for all necessary variables that cannot be reliably determined from the environment in a single request.
+If critical variables are unset, report only "not set"—do not guess paths or ask immediately. Wait until the user sets variables or sends a command that needs them, then ask for all missing required variables in one message.
 
-"Remember" means to continue adhering to this protocol throughout the current conversation thread. When context compression occurs, old tasks are restored, or the task is handed over to another Agent, you must re-read this file and the current variable record; do not continue operations based solely on vague memory.
+"Remember" means following this protocol throughout the current thread. After context compression, resuming an old task, or handing off to another Agent, re-read this file and the current variable record rather than relying on memory.
 
 ---
 
@@ -57,12 +57,12 @@ The variables to remember are as follows:
 
 Variable rules:
 
-1. The user's latest setting overrides old values, affecting only subsequent actions; do not migrate running processes without authorization.
-2. Relative paths must be converted to absolute paths and confirmed to exist before execution.
-3. `CHILD_WORKFLOW` must not be automatically inferred as the current directory of `workflow_builder`.
-4. `TARGET` must not be guessed arbitrarily by viewing any old output; if the user has not set it, confirm from the current tmux command or unique input directory, otherwise ask.
-5. Before each startup, restate `CHILD_WORKFLOW`, `TARGET`, strategy, tmux session, and the exact command.
-6. After variable changes, previously established file hashes, stage states, and failure judgments may expire; they must be re-verified.
+1. The user's latest setting overrides old values for subsequent actions only; do not migrate already-running processes without authorization.
+2. Convert relative paths to absolute paths and confirm they exist before execution.
+3. Never infer `CHILD_WORKFLOW` as the current directory of `workflow_builder`.
+4. Never guess `TARGET` from old outputs. If unset, confirm it only from the active tmux command or a single input directory; otherwise ask.
+5. Before each launch, restate `CHILD_WORKFLOW`, `TARGET`, strategy, tmux session, and the exact command.
+6. Whenever variables change, re-verify previously recorded file hashes, stage states, and failure assessments.
 
 ---
 
@@ -80,14 +80,14 @@ Fully read this file, record known environment variables, and reply with protoco
 
 Execute the following complete actions:
 
-1. Read-only understand key UCAgent source code, focusing on CLI, configuration, stage, Checker, RoleInfo, file permissions, history, MCP, and TUI.
-2. Read-only understand sub-workflow README, docs, guide_doc, configuration, workflow_spec, Makefile, environment files, and user input contract.
-3. Establish stages, tools, Checkers, inputs/outputs, and the final delivery chain based on the central contract.
-4. Perform a second deep read of source code, specs, and fixtures for tools/Checkers involved in the current problem only.
-5. Output an understanding summary and hypotheses still needing verification.
-6. Do not modify or start.
+1. Read-only pass over core UCAgent source code: CLI, configuration, stage, Checker, RoleInfo, file permissions, history, MCP, and TUI.
+2. Read-only pass over the sub-workflow's README, docs, guide_doc, configuration, workflow_spec, Makefile, environment files, and user input contract.
+3. Map out stages, tools, Checkers, inputs/outputs, and the final delivery chain from the central contract.
+4. Do a second deep read of source code, specs, and fixtures only for the tools/Checkers involved in the current problem.
+5. Output an understanding summary and hypotheses that still need verification.
+6. Do not modify files or start processes.
 
-If the user says `Quickly establish understanding`, still read all central contracts, but UCAgent source code only reads the core paragraphs listed in this file, not expanding to unrelated modules; keep output concise.
+If the user says `Quickly establish understanding`, still read the central contracts, but limit UCAgent source reading to the core sections listed here without expanding to unrelated modules; keep the output concise.
 
 ### 3.3 `Supervise Execution`
 
@@ -115,7 +115,7 @@ Expand into tmux intervention strategy:
 4. Use a manual target with no auto-loop. Template targets `run_tui` and `run_inc_tui` start from scratch with `--no-history`. Use a launch that keeps progress if you need to take over a saved stage.
 5. Confirm that MCP is listening. The template supplies only the port option; start the listener separately in the TUI (see section 8.3).
 6. Connect to the actual MCP port. Call `RoleInfo` first, then use `Status` and `CurrentTips` for the current status and task.
-7. External Agents execute stage tasks personally, preventing internal Agents from auto-looping.
+7. The external Agent executes stage tasks directly instead of letting the internal Agent auto-loop.
 
 `Intervene in Execution Incremental` uses incremental configuration, but other conventions remain unchanged.
 
@@ -512,10 +512,10 @@ tmux capture-pane -pt child_supervise -S -180
 
 The tmux intervention strategy starts the sub-workflow UCAgent TUI and MCP but does not enable automatic loops. The external Agent calls `RoleInfo` via MCP first, then personally executes the current stage. This mode is suitable for:
 
-- When the automatic Agent misunderstands the same task for a long time.
-- When the complete structured return of tools and Checkers needs to be observed.
-- When verification of how UCAgent actually tracks reference/output is required.
-- When the user requires the Agent to take over a step.
+- An automatic Agent repeatedly misunderstands the same task.
+- You need to inspect the full structured output from tools and Checkers.
+- You need to verify how UCAgent actually tracks references and outputs.
+- The user asks an Agent to take over a step.
 
 ### 8.2 Intervention Prompt
 

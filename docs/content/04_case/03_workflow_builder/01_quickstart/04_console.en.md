@@ -29,7 +29,7 @@ Use a different port if you need to view another workspace in parallel:
 make WS="$HOME/work/ucagent_tasks/another-docx/workspace" EVAL_UI_PORT=8766 eval-ui
 ```
 
-Do not blindly restart the same port. After completing approvals, press `Ctrl+C` in the terminal where the console was started; the port will be released once the service process exits.
+Do not launch another instance on the same port. Once you finish approving items, press `Ctrl+C` in the console terminal to stop the server and free the port.
 
 ## Evaluation and Approval Interface
 
@@ -54,17 +54,17 @@ Files with known formats have structured views; other files have a text preview.
 
 ![Console Design Page](../resource/console_build_design.png)
 
-The left side displays the workflow file tree, the center shows the wider core content, basic document information is fixed at the top, current document navigation is located below the basic information, and the main text area scrolls independently. The right side displays the UCAgent current stage and runtime status.
+The left pane shows the workflow file tree, while the center displays the main content with pinned document metadata at the top, section navigation below it, and an independently scrollable body. The right pane shows UCAgent's current stage and runtime status.
 
 ## Backend and Security Boundaries
 
 ![HTTP request logs in the terminal running the console](../resource/console_terminal.png)
 
-The console uses the workspace selected at startup, and the server validates paths and data formats. The console listens on `127.0.0.1` by default. For remote access, use a trusted tunnel to avoid exposing approval and version operations directly.
+The console operates on the workspace chosen at startup, and the server validates all paths and data formats. It binds to `127.0.0.1` by default; for remote access, forward it over a trusted tunnel instead of exposing approval and file-version controls directly.
 
 ## Next Steps After Approval
 
-Console approvals only update structured approval data and do not automatically start the Incremental Agent. After completing approvals, you may exit or keep the console running; execute `make WS=... run_inc` in another terminal. After the incremental process finishes, refresh the page to view reports, deployment files, and historical versions, then run a new evaluation to close the loop.
+Approving items in the console only updates structured approval data—it does not start the Incremental Agent. When you finish, leave the console open or close it, then run `make WS=... run_inc` in another terminal. Once the incremental run finishes, refresh the page to review reports, deployed files, and version history, then run a fresh evaluation to close the loop.
 
 ## Page and Backend Status Mapping
 
@@ -77,7 +77,7 @@ Console approvals only update structured approval data and do not automatically 
 | Delete a historical backup | Delete the selected backup contents and keep the hash and deletion audit trail | Does not delete the live file |
 | Remove a deployment version record | Hide the selected record in the console and keep an audit trail | Does not delete live files or backups |
 
-Users should refresh and verify revision, status, and time after actions. If the browser shows success but JSON has not updated, this is a backend issue that cannot be masked by frontend prompts.
+Refresh after an action and check the revision, status, and timestamp. If the browser reports success while the JSON file did not update, treat that as a backend bug rather than trusting the UI toast.
 
 ## Structured Editing Limitations
 

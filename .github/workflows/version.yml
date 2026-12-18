@@ -97,7 +97,7 @@ jobs:
               raise SystemExit(f"Tag {tag} does not match package version {version}")
           PY
           git push origin "refs/tags/$TAG:refs/tags/$TAG"
-      - name: Start the tagged Python release
+      - name: Start the tagged package and handbook release
         if: steps.version.outputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}

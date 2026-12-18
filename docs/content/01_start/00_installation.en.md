@@ -1,22 +1,31 @@
 
-# Installation and First Run
+# Installation and Preflight
 
-Choose either the pip release or source installation. Both share the model and RTL tool setup steps; pip users do not need a repository clone or Make commands.
+Install UCAgent, connect a large language model that supports tool calls and prepare any extra tools your workflow needs. This guide uses OpenCode to connect to the model.
+
+- **Following the quick start?** Complete all steps in order. The built-in ToffeeUT application uses a simulator to run the circuit. The tutorial provides [all the inputs](first_verification.md#adder-input).
+- **Running another workflow?** Complete steps 1–3 and the general checks in step 5, then consult the [application requirements](../04_case/applications.md). For example, the [developer quick start](../03_develop/01_quick_start.md) works with documents and skips step 4.
 
 ## 1. System and input requirements
 
-- Linux / macOS; commands below use Bash/Zsh. Check `python3 --version` for Python 3.11 or newer. If the default is older, use an installed `python3.11` or newer interpreter to create the virtual environment. If Debian/Ubuntu reports missing `ensurepip`, install the matching venv package (for example, `sudo apt install python3.11-venv`) and recreate the environment.
-- Git for workspace history.
-- At least 4GB RAM is suggested; RTL compilation and simulation requirements depend on the DUT.
-- An accessible model service through OpenCode or a direct API connection; choose one method below.
-- RTL and independent requirements: include at least the top module, interfaces, timing, expected behavior, and verification scope. Try the [normal-mode Adder](02_normal_mode.md#21-prepare-the-dut) if you do not have an example.
+We recommend Linux x86-64, Bash or Zsh and at least 4 GB of RAM. Have a model provider account or your team's access instructions ready.
 
+Check `python3 --version` for Python 3.11 or newer. On Linux x86-64, prefer CPython 3.11 or 3.12. If the default is older, use an installed version such as `python3.12` instead of `python3` when creating your virtual environment.
+
+On Ubuntu 24.04 with system Python, install Git, curl and virtual environment support:
+
+```bash
+sudo apt update
+sudo apt install git curl python3-venv
+```
+
+On macOS, install the command line tools with `xcode-select --install`. If you need Python, run `brew install python3` with Homebrew.
 
 ## 2. Install UCAgent: choose one path
 
 ### Path A: pip release
 
-Use this to verify your own DUT. Installation provides the `ucagent` command; no UCAgent source directory is required.
+**Choose this for a released version or the quick start.** Use `ucagent` without cloning the repository. Choose path B to change the source or run the repository's examples.
 
 ```bash
 python3 -m venv ~/.venvs/ucagent
@@ -28,7 +37,7 @@ ucagent --list-apps
 
 Upgrade with `python -m pip install --upgrade UCAgent`. Run `source ~/.venvs/ucagent/bin/activate` again in each new terminal.
 
-For the unit testing examples, check that `ucagent --list-apps` includes `toffee-ut`. If it is absent from the installed release, use the source installation below in a separate environment.
+After installation, [connect a model](#3-configure-the-model-backend). For the quick start, confirm `ucagent --list-apps` includes `toffee-ut`. If it is missing, install from source in a separate environment.
 
 ### Path B: source installation
 
@@ -43,49 +52,74 @@ python -m pip install --upgrade pip
 python -m pip install .
 ```
 
-This path installs UCAgent, its dependencies, and the `ucagent` command from the current source. Make commands still run the source in the repository. In a new terminal, enter the repository and run `source .venv/bin/activate`. After changing source files, rerun `python -m pip install .` to update the installed command.
+This installs UCAgent, its dependencies, and the `ucagent` command from the current source into `.venv`, while Make targets run directly against your checkout. In a new terminal, return to the repository and run `source .venv/bin/activate`. Whenever you edit the source and want the installed `ucagent` command updated, rerun `python -m pip install .`.
 
 ### Packages and workflows
 
-The framework wheel built from the current source bundles ToffeeUT and installs its compatible runtime dependencies. Formal, RTL2Spec, DesignWithPPA, and ACT4 are not distributed in the framework wheel; repository extensions also have their own dependencies.
+The framework wheel built from the current source bundles ToffeeUT. Pip also installs `uc-toffee[runner]>=2.5.0,<3`, which both the workflow and the test runner require. If you reuse an environment, check the installed version with `python -m pip show uc-toffee`.
 
-`python -m ucagent --list-apps` lists applications discovered in your environment; `python -m ucagent toffee-ut --help` shows application help. The current source defaults new single tasks to `toffee-ut:ut`, unless user configuration overrides it; consult the installed release’s help when using pip and select ToffeeUT explicitly for the first run. See [Tasks, workspaces, and workflows](05_architecture.md) for explicit selection and the input requirements of other workflows.
+Formal, RTL2Spec, DesignWithPPA, and ACT4 are not distributed in the framework wheel; repository extensions also have their own dependencies.
 
-## 3. Configure the model backend
+`python -m ucagent --list-apps` lists discovered applications; `python -m ucagent toffee-ut --help` shows launch options. The screenshot shows a source checkout. With a pip install, finding `toffee-ut` is sufficient for the tutorial. For other inputs, see [Choose an application](../04_case/applications.md).
 
-The first run below uses OpenCode, so install and configure it first. If you choose [direct API access with LangChain](../02_usage/01_direct.md), no external Code Agent is needed.
+![Application discovery in the checkout, with toffee-ut on the last line](available-apps.png)
 
-The [Global quickstart](../02_usage/13_global_agent.md) uses OpenCode V2. Follow the [official installation instructions](https://opencode.ai/docs/) and check the installed version:
+## 3. Configure the model backend {#3-configure-the-model-backend}
+
+The following steps use OpenCode V2. For direct model API access, follow [LangChain configuration](../02_usage/01_direct.md#1-configure-the-model) instead. If you need the OpenCode command-line client, use the [official installer](https://opencode.ai/docs/):
+
+```bash
+curl -fsSL https://opencode.ai/v2/install | bash
+```
+
+Follow the installer's instructions to make `opencode` available in your terminal. If you open a new terminal, reactivate your virtual environment. Check the version and start OpenCode:
 
 ```bash
 opencode --version
+opencode
 ```
 
-In OpenCode, use [`/connect` and `/models`](https://opencode.ai/docs/cli/providers) to connect a provider and choose a model. Keep `opencode` on `PATH` when launching UCAgent.
+In the **OpenCode input box**:
 
-The command-line backends currently built into UCAgent include `claude`, `opencode`, `copilot`, `qwen`, `kilo`, and `codex`. After installing the client, select it via `--backend=<name>`; refer to the official documentation for client login, model, and version requirements.
+1. Enter `/connect`, choose your provider and follow the [sign-in instructions](https://opencode.ai/docs/cli/providers).
+2. Enter `/models` and select an authorized model that supports tool calls.
+3. Send “Reply with OK only.” After receiving a response, exit OpenCode and return to the shell. Resolve any authentication or quota error first. `opencode --version` only checks that the client is installed.
 
-## 4. RTL builds and simulation
+This `/models` selection tests connectivity. UCAgent starts a new OpenCode session, so do not rely on it inheriting your interactive selection. Launch with `--backend opencode`. To pin a model, run `opencode models` in the same terminal first and [set the provider and model ID](03_mcp_mode.md#32-using-the-command-line-backend) with `UC_ENV_CMD_BACKEND_EX_ARGS`. For other options, see [backend selection](01_modes_overview.md).
 
-Compiling RTL requires Picker, Verilator (including `verilator_coverage`), CMake, Make, a C++ compiler, and development headers for your Python version. Install Picker in the same virtual environment as UCAgent:
+## 4. ToffeeUT tutorial: build and simulation tools {#4-rtl-builds-and-simulation}
+
+The tutorial uses Picker to build circuit code (RTL) into a module that Python can call and Verilator to simulate the circuit. You need CMake, Make, a C++ compiler and development headers for your Python version.
+
+On Ubuntu 24.04 with system Python, run:
+
+```bash
+sudo apt install python3-dev build-essential cmake zlib1g-dev verilator
+```
+
+On Linux platforms with prebuilt wheels, run this in the same virtual environment as UCAgent:
 
 ```bash
 python -m pip install uc-picker
 ```
 
-For prebuilt Linux x86-64 tools, prefer CPython 3.11 or 3.12. Check that Picker and xcomm provide compatible wheels for your platform and interpreter.
-
-`uc-picker` installs SWIG. The remaining build tools come from your system. For other platforms, tool versions, and Python bindings, see the [Picker installation guide](https://github.com/XS-MLVP/picker/blob/master/doc/en/guides/installation.md). A prebuilt DUT package must match the current Python and xcomm ABI. The documentation-only [Mini Example](../03_develop/08_mini_example.md) does not require native build tools.
+`uc-picker` installs SWIG and xcomm. If no compatible package is available, check the operating system, CPU architecture and Python minor version. On macOS, run `brew install cmake pkgconf swig verilator zlib lz4`, then [build Picker and its Python bindings from source](https://github.com/XS-MLVP/picker/blob/master/doc/en/guides/installation.md).
 
 ## 5. Preflight checks
 
-Run these in the corresponding virtual environment; source users should run them from the repository root:
+**General checks:** Run these in the corresponding virtual environment. Source users should run them from the repository root:
 
 ```bash
 python -m pip check
 python -m ucagent --version
 python -m ucagent --list-apps
-opencode --version
+```
+
+Confirm that `pip check` reports `No broken requirements found` and that the version prints correctly. If using an application, check that it is listed. If using OpenCode, confirm the model replied in step 3.
+
+**ToffeeUT tutorial checks:** Look for `toffee-ut` in the list, then check the simulation tools:
+
+```bash
 picker --check
 verilator --version
 verilator_coverage --version
@@ -94,7 +128,9 @@ make --version
 c++ --version
 ```
 
-Inspect the output of `picker --check` for `[OK]` on templates and Python resources. For `mem_direct`, check C++ too. Unused language bindings are optional. The exit code alone cannot confirm that resources are present, and the command does not compile the DUT. Open OpenCode separately and confirm the selected model can hold a conversation. Verilator version requirements vary by Picker release; match them using the [Picker compatibility guide](https://github.com/XS-MLVP/picker/blob/master/doc/en/reference/compatibility.md).
+All version commands should work. In `picker --check`, the three lines containing `Template path`, `Cpp` and `Python` should each show `OK`. An `Err` for Go, Java, Lua or Scala is fine for this example.
+
+The tutorial Adder was built and simulated on Linux x86-64 using Python 3.12, UCAgent 2.4.5, Picker 3.1.1 and Verilator 5.020. For other designs, check the [Picker compatibility guide](https://github.com/XS-MLVP/picker/blob/master/doc/en/reference/compatibility.md).
 
 - Missing `ucagent`: pip users should reactivate the environment; source users can use Make or `python -m ucagent` from the repository root.
 - Model connection failure: check OpenCode authentication or the API URL, model, and credentials actually in use.
@@ -102,57 +138,4 @@ Inspect the output of `picker --check` for `[OK]` on templates and Python resour
 
 ## 6. First run
 
-### Pip users: use your own DUT
-
-Create `Adder/Adder.v` and `Adder/README.md` from the [complete normal-mode example](02_normal_mode.md#21-prepare-the-dut), or substitute your own DUT. In the project directory containing `Adder/`, run:
-
-```bash
-ucagent --agent-mode multi --backend opencode --tui --log
-```
-
-In the Global conversation, enter:
-
-> Perform ToffeeUT verification on Adder.
-
-### Source users: use the repository Adder
-
-From the repository root, run:
-
-```bash
-make multi
-```
-
-In the Global conversation, enter:
-
-> Perform ToffeeUT verification on examples/Adder.
-
-Alternatively, `make test_Adder` prepares and starts a single verification task directly, with artifacts in `workspace/Adder/ut_project/`.
-
-### Inspect results and continue
-
-Global initially waits for input; submitting a request starts preparation and execution. The project defaults to `./workspace`, with task results in `workspace/output/task-*/workspace/ut_project/`. Select tasks in the sidebar to inspect progress. The Adder intentionally contains a bit-width defect: inspect the evidence when tests fail rather than treating it as an installation failure.
-
-After reopening the same project, enter “Continue task task-000001” in Global using the actual task ID to resume a paused task. For an independent project, pip users can run `ucagent workspace_B --agent-mode multi --backend opencode --tui --log`; source users can run `make multi MULTI_WORKSPACE=workspace_B`.
-
-To run a fixed DUT directly, use the preparation and startup commands in [Normal mode](02_normal_mode.md). See [Global Agent](../02_usage/13_global_agent.md), [Results analysis](06_summary.md), and [Runtime troubleshooting](../02_usage/14_troubleshooting.md) for further steps.
-
-### Where is the project directory?
-
-Relative paths resolve from the directory where you launch UCAgent, not its virtual environment or package directory. The pip-installed command creates `<launch-directory>/workspace/` during startup preparation; source `make multi` creates `workspace/` under the repository root. Neither waits for an Adder request to create the project directory.
-
-Global sessions are stored in `workspace/output/default/`. ToffeeUT task results are in `workspace/output/task-000001/workspace/ut_project/`; use the actual task ID.
-
-Run these commands from the same directory where you launched UCAgent:
-
-```bash
-pwd  # Print the absolute launch directory
-ls workspace/output  # List the Global session and created task directories
-```
-
-Resolve initialization errors first; the directory may not exist if startup stopped before workspace preparation.
-
-Example interface of `ucagent --help`:
-
-![ucagent --help](ucagent_help.png)
-
-See [CLI options](../02_usage/03_option.md) for parameter descriptions.
+Keep the virtual environment active. For the quick start, [submit your first verification task with Global](first_verification.md). For an existing project, [choose a run mode](01_modes_overview.md).

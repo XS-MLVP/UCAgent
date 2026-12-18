@@ -1,21 +1,21 @@
 
 # Complete Usage Overview
 
-This directory describes the complete methodology of Workflow Builder from preparing business requirements to delivery, evaluation, and long-term incremental maintenance. QuickStart is suitable for first-time execution, while this directory explains why each directory and state file exists, who can modify them, and how to recover after failure.
+This section covers the full Workflow Builder workflow, from writing requirements to delivery, evaluation, and long-term incremental maintenance. While QuickStart walks you through a first run, these pages explain why each directory and state file exists, who owns it, and how to recover after a failure.
 
 ## Usage Lifecycle
 
-1. The user creates the business root directory and `input/`, writing requirements and examples.
-2. Workflow Builder copies public `wfgen/`, `guide_doc/`, and business inputs to the build workspace.
-3. The build generates designs and `workflow/` artifacts and runs static checks, unit tests, and MCP tool validation.
-4. The user inspects the generated workflow environment, documentation, examples, and `make check`.
-5. The workflow evaluation independently produces findings, which the user approves or suggests improvements on in the console.
-6. Incremental workflows establish candidates by run id, deploy fixes, save old versions, and perform regression.
-7. The user re-runs the affected evaluations to see whether the findings are resolved before deciding on further repairs.
+1. Create the business root directory and `input/`, then write the requirements and sample inputs.
+2. Workflow Builder copies `wfgen/`, `guide_doc/`, and your inputs into the build workspace.
+3. The build pipeline generates design files and `workflow/` artifacts, then runs static checks, unit tests, and MCP tool validation.
+4. Review the generated workflow's environment, docs, examples, and `make check` results.
+5. The evaluation workflow produces findings independently, which you approve or supplement with suggestions in the console.
+6. The incremental workflow stages candidates per run ID, deploys fixes, backs up old versions, and runs regression checks.
+7. Re-run the affected evaluations to confirm the fixes before deciding what to tackle next.
 
 ## Documentation Navigation
 
-- [Input Contract](01_input_contract.md): Building requirements, examples, and domain expertise.
+- [Input Contract](01_input_contract.md): Build requirements, samples, and domain knowledge.
 - [Outputs and Workspace Structure](02_outputs_and_workspace.md): Design, artifacts, reports, temporary files, and history.
 - [Complete Workflow Builder Usage](03_build_workflow.md): Supervision and intervention, resuming, and acceptance.
 - [Complete Evaluation and Approval Usage](04_evaluation_and_approval.md): Reports, severity levels, and approvals.
@@ -37,7 +37,7 @@ cd ~/work/ucagent_tasks/docx/workspace/workflow
 make run TARGET=example
 ```
 
-Most path errors, TUI behavior differences, and error history recovery stem from confusing these two layers.
+Most path mix-ups, TUI differences, and broken state restorations come from confusing these two layers.
 
 ## Permissions and Responsibilities
 
@@ -47,13 +47,13 @@ Most path errors, TUI behavior differences, and error history recovery stem from
 - The Incremental Agent handles only approved scopes, modifying `workflow/` through candidates and the deployer.
 - The console edits structured fields via the backend API and cannot arbitrarily write files.
 
-Any behavior attempting to bypass responsibility boundaries "to make checks pass" constitutes failure, even if the final command returns 0.
+Bypassing ownership boundaries just to make a check pass counts as a failure, even if the command exits with 0.
 
 ## Lifecycle States and Exit Conditions
 
 Build acceptance checks that the central design, public artifacts, and verification agree. After evaluation, read the report and its evidence. After incremental maintenance, use the final report, approval mappings, regression evidence for the deployed files, and deployment history to determine whether it passed. The TUI can finish a stage even when the report records unresolved findings or a blocker.
 
-When the user voluntarily stops, the current workspace should be preserved, along with the plan and report. Before restarting, decide whether to continue using history or run anew; do not clear `.ucagent`, `wfgen/`, and `eval/` simultaneously. These directories represent different states: history can reconstruct execution context, design represents business decisions, and evaluation serves as long-term audit.
+When you stop a run manually, keep the workspace, implementation plan, and reports. Before restarting, decide whether to resume from history or start fresh—never wipe `.ucagent`, `wfgen/`, and `eval/` all at once. Each holds distinct state: history restores execution context, design captures business decisions, and evaluation keeps the audit trail.
 
 ## Common Command Matrix
 
@@ -70,4 +70,4 @@ When the user voluntarily stops, the current workspace should be preserved, alon
 
 With standard GNU Make behavior, precedence is: command-line assignments, assignments in `.workflow_builder/local.mk`, exported environment variables, and Makefile defaults declared with `?=`, in that order. `make configure-show` shows what the setup script reads; `make -n WS=... run` shows the actual Makefile command expansion. A single Builder can manage multiple workspaces.
 
-Long-term projects should record the business root, input revision, start/end time, and artifact revision for each build; evaluation uses report run id; incremental uses inc run/change id. Key modifications are tracked through structured records; terminal screenshots serve only as auxiliary evidence.
+For long-lived projects, record the business root, input revision, start/end times, and artifact revision for each build; track evaluations by report run ID and incremental updates by inc run/change ID. Rely on structured records to trace key changes, using terminal screenshots only as supporting evidence.

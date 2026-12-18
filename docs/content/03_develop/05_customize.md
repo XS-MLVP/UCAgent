@@ -43,9 +43,9 @@ ex_tools:
   - my_tools.HelloTool
 ```
 
-临时注册可以使用 `--ex-tools my_tools.HelloTool`。配置和 CLI 中的外部工具都会被装配；配置文件之间的 `ex_tools` 列表仍遵循整体替换规则。工具类或工厂需要支持零参调用。
+临时注册可以使用 `--ex-tools my_tools.HelloTool`。配置和 CLI 传入的外部工具会合并装配；而不同配置文件层之间的 `ex_tools` 列表仍遵循整体替换规则。工具类或工厂需要支持零参调用。
 
-内置短名从 `ucagent.core.tools` 导出，目前通过 `ucagent/core/tools/__init__.py` 的延迟导出映射维护。项目工具通常使用完整模块路径即可。需要运行时上下文、包内资源或独立分发时，使用[插件](09_plugins.md)。
+内置短名由 `ucagent.core.tools` 导出（当前通过 `ucagent/core/tools/__init__.py` 的延迟导出映射维护）。项目自定义工具通常写完整模块路径即可；需要运行期上下文、包内资源或独立分发时，再使用[插件](09_plugins.md)。
 
 在 `my_tools` 可导入的环境中运行以下单元测试，验证本地调用和 MCP 转换：
 
@@ -106,14 +106,14 @@ class TextLength(UCTool, BaseReadWrite):
 
 `TextLength` 使用前需要工作区上下文。独立测试时，先执行 `tool = TextLength()`，再用已有的工作区路径调用 `tool.init_base_rw(workspace, write_dirs=[], un_write_dirs=[])`。接入工作流时，通过[插件工具工厂](09_plugins.md)取得工作区和读写策略并完成初始化；`ex_tools` 不会自动注入这些值。
 
-`get_real_path` 解析工作区路径；`check_file` 校验文件并返回 `(ok, error, real_path)`。写入工具用 `for_write=True` 应用写入策略；允许创建文件时，再传 `allow_missing=True`。路径校验不创建文件，工具还需处理父目录、已有文件和失败回滚。
+`get_real_path` 用于解析工作区相对路径；`check_file` 校验路径并返回 `(ok, error, real_path)`。写入类工具通过 `for_write=True` 应用目录写入策略，允许新建文件时再传 `allow_missing=True`。路径校验本身不会创建文件，工具还需自行处理父目录创建、已有文件及失败回滚。
 
 ## 通过 MCP 暴露
 
 `to_mcp_tool` 要求 `args_schema` 是 Pydantic `BaseModel` 的子类，且不支持 LangChain 的注入参数。single 模式的 MCP 服务会暴露工作流中已注册且符合工具筛选配置的外部工具：
 
 - `--mcp-server`：包含文件操作工具组。
-- `--mcp-server-no-file-tools`：省略该组；基础 `ReadTextFile` 和外部工具仍会暴露，因此自定义工具必须自行遵守权限。
+- `--mcp-server-no-file-tools`：省略该组。基础 `ReadTextFile`、外部工具和启用的 `RunSkillScript` 仍可能可用。自定义工具和脚本必须自行检查读写范围。
 - 默认端点：`http://127.0.0.1:5000/mcp`，可用 `--mcp-server-host`、`--mcp-server-port` 更改。
 
 控制台也可以执行 `start_mcp_server [host] [port]`。只有工作流不要求被省略的工具时，才能使用 `--mcp-server-no-file-tools` 或 `start_mcp_server --no-file-ops [host] [port]`；校验规则见 [MCP 接入](../01_start/03_mcp_mode.md)。
@@ -143,7 +143,9 @@ if __name__ == "__main__":
 
 ## 长任务与排查
 
-长任务可在 `_run` 中调用 `self.put_alive_data(message)` 报告进度。需要向 MCP 客户端推送日志时，可在构造工具时传入 `sync_block_log_to_client=True`。UCAgent 的默认工具超时由 `ucagent/setting.yaml` 的 `common.agent.call_time_out` 设置；MCP 客户端也要预留足够的调用时间。
+通过 MCP 调用且带有 `Context` 时，工具可在 `_run` 中调用 `self.put_alive_data(message)` 上报进度；构造时设置 `sync_block_log_to_client=True` 还可向客户端推送日志。本地直接调用和 LangChain 调用不一定具备该上下文，重要结果仍应通过返回值或产物文件交付。
+
+`common.agent.call_time_out` 控制默认的单次调用超时预算。MCP 超时会发出取消信号，但无法强制打断同步执行的 `_run`。耗时循环应定期检查 `self.is_force_exit()`，并为子进程和网络请求单独设置超时及清理逻辑。
 
 工具未出现时，先检查模块导入、零参构造、`ex_tools`、忽略列表和 `args_schema`；调用失败时，再检查输入路径、权限、依赖和超时。测试应覆盖成功、缺文件、非法路径和错误输入，且验证本地调用与 MCP 转换。
 

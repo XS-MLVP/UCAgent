@@ -1,7 +1,7 @@
 
 # Architecture and Operation
 
-UCAgent defines tasks through workflows, executes them through an Agent and its tools, and accepts artifacts through stages and Checkers. The package groups existing capabilities by responsibility: a complete Agent in `core/`, startup in `launcher/`, instance ownership in `runtime/`, and human/network access in `interfaces/`.
+UCAgent defines tasks as workflows, executes them with an Agent and tools, and accepts artifacts through stages and Checkers. The codebase is organized by responsibility across four top-level packages: `core/` holds the complete Agent runtime, `launcher/` orchestrates startup, `runtime/` manages live instances, and `interfaces/` provides CLI, terminal, and network access.
 
 ## Directory Responsibilities
 
@@ -12,7 +12,7 @@ UCAgent defines tasks through workflows, executes them through an Agent and its 
 | `core/interaction/` | Enhanced execution, reflection and adaptive tool orchestration |
 | `core/stage/` | Stage progression, Check/Complete, history, human/model review |
 | `core/checkers/` | Checker lifecycle, diagnostics and BatchTask |
-| `core/multi_agent/` | Global/Super/Sub contracts, delegation, authorization and acceptance coordination |
+| `core/multi_agent/` | Global/Super/Sub role definitions, delegation, authorization, and acceptance coordination |
 | `core/tools/` | Complete generic file, shell, planning, memory, context and Skill tools |
 | `core/workspace/` | Task documents/templates/skills, instruction generation and permission restoration |
 | `core/plugins.py` | Plugin declarations, discovery, validation and capability registries |
@@ -27,11 +27,11 @@ UCAgent defines tasks through workflows, executes them through an Agent and its 
 | `applications/` | Independently owned workflow projects and their documents/templates/skills and domain implementations |
 | `util/` | Shared configuration, file policy, logging and other foundation functions |
 
-`core/` contains the full Agent implementation, including concrete backends and tools. It is not limited to abstract interfaces. Plugin resources stay with their workflow; core preparation selects and materializes them as one task contract. Root `setting.yaml` remains the cross-layer defaults file.
+`core/` ships with concrete backends and tools alongside the core Agent runtime, not just abstract interfaces. Plugin resources stay bundled with their workflows and are selected and materialized during core initialization, while root `setting.yaml` holds the cross-layer default settings.
 
 ## Directory Dependency Direction
 
-The arrows show source dependency direction. The launcher selects the service and presentation implementations and supplies them to the runtime.
+The arrows show source-level dependency direction. The launcher assembles concrete service and presentation implementations and injects them into the runtime.
 
 ```mermaid
 flowchart TB
@@ -49,25 +49,25 @@ flowchart TB
     APPS --> UTIL
 ```
 
-`tests/test_dependency_boundaries.py` checks the package boundaries in the diagram across absolute, relative and function-local imports. The checks apply to package boundaries and allow dynamic plugin loading.
+`tests/test_dependency_boundaries.py` enforces the package boundaries shown above across absolute, relative, and function-local imports while still allowing dynamic plugin loading.
 
-The launcher supplies service constructors. Runtime sessions receive result-formatting callbacks from the launcher and terminal interfaces. Runtime control registers plugin commands.
+To keep dependencies one-way, the launcher injects service constructors, terminal and app callers pass result-formatting callbacks into runtime sessions, and `runtime/control/` registers plugin commands—so core session state and the plugin loader never import frontends or control implementations.
 
 ## Startup, Execution and Shutdown
 
-1. `ucagent`, `python -m ucagent`, and source `ucagent.py` reach `launcher/entry.py`, which calls CLI parsing and handles management requests before constructing an Agent.
-2. CLI conversion supplies launch data. The launcher creates a `LaunchRequest`, prepares the workspace and logging, and invokes core task configuration. Framework prompts and named launch presets come from `core/locales/<language>.yaml` and `launcher/presets/<language>/`, respectively. [Configuration precedence](03_workflow.md#3-configuration-loading-and-template-variables)
-3. `core/agent/construction.py` prepares selected workflow resources and constructs stages, tools, backends and execution state. Python callers use the same path through `from ucagent import VerifyAgent`, without importing application startup.
-4. The launcher creates RuntimeHost and sessions, supplies concrete service constructors and presentation callbacks, and hands over cleanup. MCP and other requested services become ready before user/model startup commands execute.
-5. Startup commands retain their ordering. TUI readiness releases the display gate; runtime owns their execution. Tasks without an interface or service default to execution; service and interactive launches wait for explicit model work.
-6. Runtime schedules Agent work. Backends invoke tools; stage tools enter the same StageManager and Checkers. HTTP controls the runtime, while MCP exposes the same task tools. MCP calls do not automatically create HTTP operation IDs.
-7. TUI detaches without closing the task. Instance shutdown drains work and services, persists state, and restores acquired resources. Workspace-contained shared-library links retain their original target permissions.
+1. `ucagent`, `python -m ucagent`, and source `ucagent.py` all enter `launcher/entry.py`, which parses CLI arguments and handles management commands before constructing an Agent.
+2. Parsed CLI options are turned into a `LaunchRequest` by `launcher`, which sets up the workspace and logging and then loads the core task configuration. Framework prompts come from `core/locales/<language>.yaml` and launch presets come from `launcher/presets/<language>/` (see [Configuration precedence](03_workflow.md#3-configuration-loading-and-template-variables)).
+3. `core/agent/construction.py` prepares the selected workflow's resources and builds stages, tools, backends, and execution state. Python callers using `from ucagent import VerifyAgent` go through the same path without importing `launcher/`.
+4. The launcher creates `RuntimeHost` and sessions, passes in service constructors and presentation callbacks, and hands off lifecycle cleanup to `RuntimeHost`. User or model startup commands run only after MCP and other requested services are ready.
+5. Startup commands run in configured order once TUI initialization releases the display gate, while the runtime handles scheduling. Headless batch tasks without services start immediately; launches with services or interactive UIs wait for an explicit work request.
+6. The runtime schedules Agent work: backend tool calls and stage tools feed into the same StageManager and Checkers. HTTP controls the live instance while MCP exposes task tools (MCP calls do not automatically generate HTTP operation IDs).
+7. Detaching the TUI does not terminate the task. Only an actual instance shutdown drains active operations and services, persists state, and restores acquired resources (such as restoring original permissions on the targets of workspace shared-library symlinks).
 
-LangChain prepares models on first model work. Command-line backends prepare against a ready MCP endpoint. Queries and deterministic tools do not prepare the main model; explicitly enabled embedding/review capabilities retain their own requirements. See [Runtime Control](../02_usage/10_runtime_control.md).
+Model initialization is lazy: LangChain backends initialize the main model before the first model request, and command-line backends configure themselves once the MCP endpoint is ready. Queries and deterministic tools do not initialize the main model, though explicitly enabled embedding or model-review features retain their own setup requirements. See [Runtime Control](../02_usage/10_runtime_control.md).
 
 ## Stage Execution Loop
 
-This diagram describes public tool calls in single mode. Multi reuses stage acceptance, but Sub checks/submits and the framework finalizes; see the [role tool matrix](../02_usage/11_multi_agent.md#role-tool-matrix) and [Multi-Agent Development Architecture](12_multi_agent_architecture.md) for permissions and ownership.
+This diagram shows public tool calls in single mode. Multi mode reuses the same stage acceptance engine, except Sub agents run checks and submissions while the framework handles finalization; see the [role tool matrix](../02_usage/11_multi_agent.md#role-tool-matrix) and [Multi-Agent Development Architecture](12_multi_agent_architecture.md) for permissions and ownership.
 
 ```mermaid
 flowchart TD
@@ -87,37 +87,37 @@ flowchart TD
     J -- No --> K[Workflow Complete]
 ```
 
-`Check` does not advance the stage, but batch Checkers can switch to the next batch after passing. `Complete` performs its own final check; ordinary stages do not require calling `Check` first. The "No Applicable Work" branch of skills additionally requires the current `Check` to pass; see [Skills](../02_usage/08_skill.md).
+`Check` does not advance the stage on its own, though batch Checkers can move to the next batch after passing. `Complete` runs its own final validation, so ordinary stages do not require calling `Check` manually first; however, the "No Applicable Work" branch in skills requires `Check` to currently pass (see [Skills](../02_usage/08_skill.md)).
 
 ## How Stages Accept
 
-- `reference_files` declares reference files that need to be read. Read records are generated by the `ReadTextFile` tool; file reads by external clients are not logged.
-- `output_files` declares required output paths or patterns. File existence is just the first condition; content rules are verified by the Checker.
-- `checker` executes in configuration order, returning a diagnosis upon the first failure.
-- `Complete` also requires applicable skills and human review for the current stage.
+- `reference_files` declares required reference files. Read records are recorded by `ReadTextFile`; file reads performed directly by external clients are not tracked.
+- `output_files` declares required output paths or patterns. File existence is only the first gate; content rules are enforced by Checkers.
+- `checker` runs in configuration order and stops with diagnostics on the first failure.
+- `Complete` also enforces applicable skill requirements and human review gates for the current stage.
 
-Checkers do not automatically pass just because the Agent claims "completed." Custom Checkers should verify observable facts and return specific locations, expected conditions, and next steps on failure. Lifecycle and batch rules are detailed in [Custom Checkers](07_checkers.md).
+Checkers verify actual artifacts and never pass solely because the Agent claims completion. Custom Checkers should check observable facts and return the failing location, expected condition, and next step. See [Custom Checkers](07_checkers.md) for lifecycle and batch rules.
 
 ## Operation, Stage Control, and Persistence Boundaries
 
-- `OperationExecutor` records IDs, states, results, errors, cancellation flags, sessions, and parent/child relationships for long operations. One top-level model operation is admitted per instance; queries need not wait for it to finish.
-- Cancellation is cooperative. The model slot is released only after work actually ends. `RuntimeHost` initiates shutdown, drains operations, persists state, synchronizes the workspace, closes services, and restores resources. Detaching a view does not own these steps.
-- `StageCoordinator` coordinates stage writes and maintains `control_revision`. Human review and flag updates use the observed revision to reject conflicts and stale writes. Approve-and-continue saves approval before submitting continuation.
-- Check/Complete business rules remain in `StageManager` / `VerifyStage`. Coordination does not bypass Checkers, reading records, stage journals, skills, or human review gates.
-- Stage state, history, and tool evidence retain their existing persistence mechanisms. Operation records and output buffers are primarily in memory. Long-operation recovery across process restarts, unified decision-event replay, and remote TUI reattachment are not implemented.
+- `OperationExecutor` tracks IDs, states, results, errors, cancellation flags, sessions, and parent/child relationships for long operations. Each instance admits one top-level model operation at a time, while status queries run concurrently without waiting for it to finish.
+- Cancellation is cooperative: the model slot is freed only after the operation actually exits. `RuntimeHost` owns shutdown—draining active operations, persisting state, syncing the workspace, closing services, and restoring resources; detaching a frontend does not trigger cleanup.
+- `StageCoordinator` serializes stage writes and tracks `control_revision`. Human review and stage flag updates carry the observed revision to reject stale or conflicting writes. When approving and continuing, the approval is persisted before the continuation is submitted.
+- Check and Complete business rules still live in `StageManager` / `VerifyStage`. The coordinator only handles concurrency and revisions and never bypasses Checkers, reading records, stage journals, skills, or human review gates.
+- Stage state, history, and tool evidence keep their respective persistence mechanisms. Operation records and output buffers live primarily in memory, so resuming long operations across process restarts, replaying unified decision events, and reattaching remote TUI sessions are not currently supported.
 
-Plugins explicitly contribute tools, Checkers, resources, stage hooks, and commands; see [Runtime Commands](09_plugins.md#runtime-commands). Backends still load classes from configuration and service assembly retains dedicated entry points; the current implementation does not place every capability behind one plugin contribution contract.
+Plugins register tools, Checkers, resources, stage hooks, and commands through explicit contribution interfaces (see [Runtime Commands](09_plugins.md#runtime-commands)). Backends are still loaded by class path from configuration and service wiring keeps dedicated entry points, rather than routing every capability through the plugin registry.
 
 ## Public API and Role Assembly
 
-`PUBLIC_API_NAMES` in `ucagent/api.py` lists the root package's lazy public extension interfaces using all keys in `_EXPORTS`. Dependency checks resolve these names to their defining modules. [Public interfaces](09_plugins.md#python-imports-and-public-interfaces)
+`PUBLIC_API_NAMES` in `ucagent/api.py` takes all keys from `_EXPORTS` to list the root package's lazily imported public extension interfaces. Dependency boundary tests resolve these names to their defining modules (see [Public interfaces](09_plugins.md#python-imports-and-public-interfaces)).
 
-Ordinary assembly selects services and tools by role during Agent construction: single retains business tools; Global exposes discovery, launch, and result tools; Super exposes delegation tools and assigns business tools to authorized Subs. The application injects process launchers, MCP endpoints, and presentation capabilities, without reverse imports from core. Global owns multi workflow orchestration; see [Workflow Handoff](../02_usage/12_workflow_handoff.md).
+During Agent construction, the standard assembly path allocates tools and services by role: single keeps business tools; Global holds discovery, launch, and result tools; Super holds delegation tools and leaves business tools to authorized Subs. The outer layer injects process launchers, MCP endpoints, and presentation capabilities without reverse imports from core. Global handles cross-workflow orchestration in multi mode; see [Workflow Handoff](../02_usage/12_workflow_handoff.md).
 
 ## Boundaries of Configuration and Resources
 
-Variables like `{DUT}` and `{OUT}` in workflow configurations are rendered after configuration loading. guide_doc is a file that must be read during runtime; initial templates are copied to the workspace via the template rendering process. Files listed in `reference_files` do not automatically imply their contents undergo variable substitution. See [Template Files and Generated Outputs](04_template.md) for writing guidelines for both resource types.
+Variables such as `{DUT}` and `{OUT}` in workflow configurations are rendered right after the configuration loads. In contrast, guide_doc files are read as-is at runtime—listing a file in `reference_files` does not trigger variable substitution in its body. Only initial templates copied into the workspace go through template rendering. See [Template Files and Generated Outputs](04_template.md) for how to author both.
 
-Skills can accelerate tasks, but when skills are disabled or the skill directory is missing, the stage must still have a complete task description, standard tool paths, and identical acceptance criteria.
+Skills can speed up execution, but even when skills are disabled or missing, the stage must still provide full task instructions, standard tool paths, and identical acceptance criteria.
 
-The Master page and task management mechanism are described in [Web Master User Guide](../02_usage/07_web_master.md). When beginning to write extensions, continue reading [Custom Development Introduction](01_quick_start.md) and [Workflow Configuration](03_workflow.md).
+See [Web Master User Guide](../02_usage/07_web_master.md) for Master's web UI and task management. When ready to build extensions, continue with [Custom Development Introduction](01_quick_start.md) and [Workflow Configuration](03_workflow.md).

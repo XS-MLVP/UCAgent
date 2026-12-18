@@ -1,7 +1,11 @@
 
 # Workflow Handoff
 
-In three-tier `multi` mode, Global owns cross-workflow orchestration. A Super completes its current workflow and returns accepted results; Global decides whether to launch another Super based on the original goal, latest instructions, and available artifacts.
+When a second workflow needs files produced by the first, tell Global what you want to accomplish and in which order. Ask it to check the receiving workflow's declared inputs before specifying which files to pass along. For example:
+
+> Check the accepted files from task-000001. Which ones can the target workflow use? List each source file and destination path, and wait for my confirmation before starting another task.
+
+Substitute your own task ID and name the target workflow. To continue the original task, see [pause and resume](00_lifecycle.md).
 
 ## Execution Flow
 
@@ -15,11 +19,11 @@ flowchart LR
     B --> V
 ```
 
-Users do not need to submit a DAG. Independent workflows may start in parallel; a workflow depending on upstream artifacts may start only after upstream acceptance succeeds. Every workflow is subject to Global's catalog, launch profiles, concurrency limits, and request budgets. See [Global Agent](13_global_agent.md) for configuration.
+You do not need to submit a DAG manually. Independent workflows start in parallel, while downstream workflows wait until upstream artifacts pass acceptance. All workflows follow Global's catalog, launch profiles, concurrency limits, and request budgets; see [Global Agent](13_global_agent.md) for configuration.
 
 ## Artifact Handoff
 
-When calling `StartSuper`, Global uses `inputs` to specify the target's declared input paths and their sources. This example assumes `ListWorkflows` contains `example:consume` with a declared `inputs/payload.json` input, and an upstream task has produced and accepted `result_a/payload.json`. Replace the workflow, DUT source, and execution identifiers with actual query results:
+When Global calls `StartSuper`, it uses `inputs` to map the receiving workflow's declared input paths to their upstream sources. This example assumes `ListWorkflows` includes `example:consume` declaring `inputs/payload.json`, and an upstream task has produced and accepted `result_a/payload.json` (replace the workflow, DUT source, and execution IDs with actual query results):
 
 ```json
 {
@@ -37,4 +41,4 @@ When calling `StartSuper`, Global uses `inputs` to specify the target's declared
 }
 ```
 
-The input mapping must exactly match the target workflow's declarations. The source `task_id` and `client_id` pin accepted files from one successful execution. Digests are rechecked during copying, and the target uses read-only copies in an independent workspace. Invalid or modified artifacts cannot serve as inputs. A `StartSuper` response means only that the task was accepted for execution; final success still depends on workflow Checkers and the run receipt.
+The input mapping must match the target workflow's declared inputs. `task_id` and `client_id` pin accepted files from a specific successful run; digests are verified again during copying, and the downstream task receives read-only copies in its own workspace (unaccepted or modified artifacts are rejected). Note that a `StartSuper` response only confirms the task was queued—final success depends on the workflow Checkers and run receipt.

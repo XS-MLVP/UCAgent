@@ -1,0 +1,59 @@
+
+# Formal Verification
+
+Formal (`formal:formal`) verifies RTL properties using SVA and FormalMC; choose `toffee-ut:ut` when you want simulation-based unit tests. See [Choose an application](applications.md) and [Install and check the environment](../01_start/00_installation.md).
+
+## 1. Setup
+
+- **Input**: An independent `README.md` alongside a top-level `<DUT>.v`/`.sv` file (matching module name, ANSI port declarations, and complete dependencies). If `<DUT>_Doc/` exists, it is copied to `<DUT>/Doc/`.
+- **Dependencies**: Python ≥ 3.11 and UCAgent (the framework wheel does not bundle Formal). Source mode picks up the app automatically, or you can install and validate it in the same environment:
+
+```bash
+python -m pip install ./ucagent/applications/Formal
+ucagent --validate-plugin formal
+```
+
+Actual formal proofs require Huada Empyrean `FormalMC` on `PATH` with an active license; neither the Python package nor the Docker image includes it.
+
+## 2. Verify Adder Properties
+
+Run from the repository root:
+
+```bash
+make formal_Adder
+```
+
+This prepares `workspace/formal_Adder/` from `examples/Formal/Adder` and opens the TUI; enter `loop` to begin. Adder's `sum` is intentionally one bit too narrow, so expect a counterexample to diagnose. For your own DUT, run:
+
+```bash
+ucagent prepare-workspace --application formal:formal \
+  --source /path/to/Adder --workspace ./formal-workspace --dut Adder
+ucagent formal ./formal-workspace Adder --output formal_test --tui
+```
+
+## 3. Checkpoints
+
+Keep `--output formal_test`. The workflow tracks state in `formal_test/.formal_records.yaml` and renders documents, SV, and TCL files from it. At each step, the agent runs `Check` to verify results, logs a stage journal, and advances with `Complete`. Handle any separate counterexample tests or static analysis files as directed by the active stage.
+
+1. **Basic info**: Populate `basic_info` to generate `02_{DUT}_basic_info.md`. Keep `FG-API` and `FG-COVERAGE` in the spec, and fill `sva_body` for each checkpoint (CK).
+2. **Script and log**: Run FormalMC. Make sure `avis.log` yields parseable results with zero blackboxes; defer `FALSE` outcomes to the next analysis step.
+3. **Environment analysis**: Document `TRIVIALLY_TRUE` cases with `<TT>` and `FALSE` or failed Cover cases with `<FA>`; resolve any `ENV_PENDING` issues and rerun. Passing this stage generates `07_{DUT}_env_analysis.md`.
+4. **Coverage and summary**: Bring Nets COI to ≥ 90% by adding assertions guided by `tests/avis/fanin.rep`, then fill `summary` to generate `05_{DUT}_formal_summary.md`.
+
+## 4. Results and Limits
+
+Start by inspecting `formal_test/.formal_records.yaml` inside your workspace (`workspace/formal_Adder/` for the Make target, or `formal-workspace/` for the custom command above).
+
+- Cross-check the specification, environment analysis, and summary in documents `01`, `02`, `03`, `05`, and `07` alongside the YAML records. Check `04_{DUT}_bug_report.md` if an `RTL_BUG` was confirmed; otherwise `bugs: []` stays empty and no bug report is needed.
+- Review the generated `{DUT}_checker.sv`, `{DUT}_wrapper.sv`, `{DUT}_formal.tcl`, `avis.log`, and `avis/fanin.rep` under `formal_test/tests/`.
+
+Keep these boundaries in mind when reading results: `TRUE` holds only for the exact RTL, parameters, and `assume` constraints used in the run, whereas `TRIVIALLY_TRUE` signals vacuity or over-constraining and does not count as a pass. Log a `FALSE` result as an RTL defect only after ruling out environment or property mistakes. Finally, COI ≥ 90% measures structural cone-of-influence coverage, which is distinct from functional coverage.
+
+## 5. Failure Handling
+
+- **Missing command or load failure**: Confirm UCAgent and Formal share the same Python environment; in source mode, run `python -m ucagent` from the repository root.
+- **Rendering fails or module header missing**: Check the top-level file, module name, ANSI ports, and dependencies. Fix `.formal_records.yaml` only, then rerun `Check`.
+- **FormalMC fails, times out, or blackboxes are nonzero**: Check `PATH`, license availability, and whether the script includes every RTL file. Missing tool results indicate an environment problem, not an `RTL_BUG`.
+- **Unclear TRIVIALLY_TRUE or FALSE**: Use `guide_doc/env_analysis.md` together with the counterexample, assumptions, and independent spec to pinpoint the cause. If COI is below 90%, add assertions covering the missed signals.
+
+See the [Formal application guide](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/Formal/README.md), [workflow configuration](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/Formal/src/formal/workflows/formal.yaml), and [examples and artifacts](https://github.com/XS-MLVP/UCAgent/blob/main/examples/Formal/README.md) for all stages, fields, and rules.
