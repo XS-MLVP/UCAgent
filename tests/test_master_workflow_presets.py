@@ -10,6 +10,14 @@ from ucagent.interfaces.cli.arguments import get_args
 from ucagent.interfaces.cli.options import parse_launch_options
 from ucagent.interfaces.server.api_master import MasterApiServer
 from ucagent.util.config import Config, load_yaml_with_env_vars
+from ucagent.util.project import allocate_task_workspace, declare_project
+
+
+def task_workspace(parent, workflow="toffee-ut:ut"):
+    """Declare a task before testing launch configuration against its identity."""
+    task_id, root = allocate_task_workspace(parent, "DUT", workflow)
+    declare_project(root, "single", "DUT", task_id=task_id, workflow=workflow)
+    return root
 
 
 @pytest.mark.parametrize("name,selector", [("UT", "toffee-ut:ut"), ("Formal", "formal:formal")])
@@ -21,15 +29,13 @@ def test_web_preset_resolves_to_real_workflow_ref(tmp_path, name, selector, monk
     (tmp_path / "config.yaml").write_text("applications: []\n")
     config = Config(load_yaml_with_env_vars(str(root / "ucagent/setting.yaml"))).freeze()
     server = MasterApiServer(workspace=str(tmp_path), cfg=config)
-    monkeypatch.setattr(server, "_get_workspace", lambda identifier: {"compile": {}})
     with TestClient(server._app) as client:
-        result = client.get("/api/workspace/test/config-options")
+        result = client.get("/api/launch/workflows")
     assert result.status_code == 200
-    options = result.json()["options"]
-    selected = next(option for option in options if option["name"] == name)
-    assert selected["value"] == selector
-    request = {**selected["defaults"], "use_zip_workspace": False}
-    command, _ = server._build_ucagent_command(request, {"workspace_dir": str(tmp_path / "DUT"), "dut_name": "DUT"},
+    selected = next(option for option in result.json()["workflows"] if option["workflow"] == selector)
+    assert selected["purpose"]
+    request = {"applications": [selected["workflow"]], "use_zip_workspace": False}
+    command, _ = server._build_ucagent_command(request, {"workspace_dir": str(task_workspace(tmp_path)), "dut_name": "DUT"},
                                               {"host": "127.0.0.1", "port": 8765, "password": ""})
     options = parse_launch_options(get_args(command[2:]))
     assert options["task_options"]["applications"] == [selector]
@@ -75,7 +81,7 @@ def test_master_empty_selection_suppresses_child_defaults(tmp_path):
     from ucagent.launcher.preparation import prepare_launch
     server = MasterApiServer(workspace=str(tmp_path), cfg=Config({}).freeze())
     request = {"applications": [], "plugin": [], "use_zip_workspace": False}
-    command, _ = server._build_ucagent_command(request, {"workspace_dir": str(tmp_path / "DUT"), "dut_name": "DUT"},
+    command, _ = server._build_ucagent_command(request, {"workspace_dir": str(task_workspace(tmp_path)), "dut_name": "DUT"},
         {"host": "127.0.0.1", "port": 8765, "password": ""})
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(get_args(command[2:]))))
     assert prepared.workflow_ref is None
@@ -90,7 +96,7 @@ def test_master_pins_exact_manifest_source(tmp_path, monkeypatch):
     manifest = root / "ucagent/applications/ToffeeUT/ucagent-plugin.toml"
     server = MasterApiServer(workspace=str(tmp_path), cfg=Config({}).freeze())
     request = {"applications": ["toffee-ut:ut"], "application_sources": [str(manifest)], "use_zip_workspace": False}
-    command, env = server._build_ucagent_command(request, {"workspace_dir": str(tmp_path / "DUT"), "dut_name": "DUT"},
+    command, env = server._build_ucagent_command(request, {"workspace_dir": str(task_workspace(tmp_path)), "dut_name": "DUT"},
         {"host": "127.0.0.1", "port": 8765, "password": ""})
     from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
     monkeypatch.setenv(CONFIG_APPLICATION_SOURCES_ENV, env[CONFIG_APPLICATION_SOURCES_ENV])
@@ -124,8 +130,7 @@ def test_master_local_provider_reaches_child(tmp_path, monkeypatch, installed_co
     server = MasterApiServer(workspace=str(tmp_path), cfg=Config(settings).freeze())
     try:
         request = server._normalized_launch_request(request)
-        child = tmp_path / "child"
-        child.mkdir()
+        child = task_workspace(tmp_path, "sample-app:analyze")
         command, env = server._build_ucagent_command(request,
             {"workspace_dir": str(child), "dut_name": "DUT"},
             {"host": "127.0.0.1", "port": 8765, "password": ""})

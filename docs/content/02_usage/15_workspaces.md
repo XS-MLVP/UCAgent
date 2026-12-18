@@ -1,40 +1,51 @@
 
 # 项目工作区
 
-同一管理根可以同时存放独立 Single 项目与 Multi 任务。Master 和 Global 的 workspace 参数指向管理根，Single 的 workspace 参数指向具体任务目录。相对路径默认按启动目录解析。
+同一管理根同时保存 Global、Single 和 Multi 任务。Master 和 Global 的 workspace 参数指向管理根，Single 与 Super 的 workspace 参数指向各自任务目录。相对路径默认按启动目录解析。
 
 ```text
 workspace/
   .ucagent/master_db/
   global/.ucagent/
-  Adder/
+  task-1@Adder@toffee-ut@ut/
     .ucagent/
     Adder/
     ut_project/
-  FIFO/
-  task-000001/
-    .ucagent/
-    ut_project/
-  task-Adder/
+  task-2@AAA@toffee-ut@ut@CCC/
     .ucagent/
     ut_project/
 ```
 
 每个任务独立持有执行锁，分别保存输入、检查点和工作流产物。Global 在 `global/.ucagent/global.json` 保存身份，会话也在该目录。Single 和 Super 在各自的 `.ucagent/project.json` 保存身份。同根仅一个 Master 写库。先启动 Master，Global 退出后仍可使用 Web。先启动 Global 时按需创建本地 Master，随后执行 `make as_master` 会显示已有服务地址。请使用新工作区开始运行。
 
-Make 各入口统一用 `WORKSPACE` 指定管理根。单任务和 Formal 也可用 `CWD`、`FORMAL_CWD` 指定具体目录。下例中 `Adder/` 和 `task-Adder/` 独立保存进度。在不同终端运行各服务。
+Single 和 Super 共用管理根下的任务编号序列。默认从 `task-1` 开始，不补零，之后依次为 `task-2`、`task-20`、`task-1020` 等。目录格式为 `task-<序号>@<DUT>@<应用ID>@<工作流>[@<任务名>]`，`@` 分隔字段，因此 `toffee-ut` 等名称中的连字符保持原样。Web、TUI 和文件系统均显示同一个完整目录名，API 和 Global 命令使用 `task-N`。
+
+Make 各入口统一用 `WORKSPACE` 指定管理根。`init_Adder` 分配任务编号并准备输入，`test_Adder` 一次完成准备和启动。每次 `test_Adder` 都会新建任务。恢复时把 `CWD` 指向现有的完整任务目录，并重新提供需要的启动选项。
 
 ```bash
 make as_master WORKSPACE=workspace
 make test_Adder WORKSPACE=workspace
-make test_multi_Adder WORKSPACE=workspace MULTI_TASK_NAME=Adder
+make test_multi_Adder WORKSPACE=workspace TASK_NAME=Adder
 ```
 
-仓库中有多个 Adder，上例通过 `SRC` 选择 `examples/Adder`。当源码唯一时，也可使用 `make multi MULTI_DUT=Adder MULTI_TASK_WORKFLOW=toffee-ut:ut MULTI_TASK_NAME=Adder` 或 `ucagent workspace Adder --agent-mode multi --application toffee-ut:ut --task-name Adder --tui`。名称允许 1–80 个英文字母、数字、下划线或连字符，不能是纯数字或带 `task-` 前缀。省略名称时新任务自动编号。即使命名了目录，控制任务仍使用任务 ID。`--output` 只选择工作流产物目录。
+仓库中有多个 Adder，上例通过 `SRC` 选择 `examples/Adder`。当源码唯一时，也可使用 `make multi MULTI_DUT=Adder MULTI_TASK_WORKFLOW=toffee-ut:ut TASK_NAME=Adder` 或 `ucagent workspace Adder --agent-mode multi --application toffee-ut:ut --task-name Adder --tui`。任务名允许 1–80 个英文字母、数字、下划线或连字符，不能是纯数字或带 `task-` 前缀。`--output` 只选择工作流产物目录。
 
 Master 自动发现管理根直接子目录中独立启动的 Single。Global 可以查看它们，并按用户明确指令进行控制。它们保持独立，不参与 Super 调度与验收。
 
-续跑单任务用 `make continue_Adder ARGS='--tui --loop'`。重新传入原先指定的 `CWD`、`DUT`、`APPLICATION`、`CFG`、`OUTPUT` 和 `BACKEND`；需要 `-s`、`-hm`、`--mcp-server` 等参数时也写入 `ARGS`。`continue_Adder` 使用当前 Make 变量，不读取 Web 启动记录。`make test_Adder` 每次先执行 `init_Adder`，从 `SRC/Adder` 重新复制输入，并把被替换的内容移到工作区的 `.ucagent/preparation-backups/`。重新准备输入不会重置阶段进度。
+Single 与 Super 的任务编号由管理根中的同一序列分配，因此不会因模式切换重复。Web 和 TUI 的任务标题直接采用任务目录名。
+
+恢复 Single 时运行 `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'`，并按需传入原先的 `DUT`、`APPLICATION`、`CFG`、`OUTPUT` 和 `BACKEND`。该命令使用当前 Make 变量，不读取 Web 启动记录。`init_Adder` 只准备一个新编号任务，不会覆盖其他任务的输入。
+
+新建 Single 时，位置参数指定管理根，`--source` 指定 DUT 来源；若管理根下已有与 DUT 同名的目录，可省略 `--source` 并直接使用该目录。恢复时，位置参数指定已有任务目录，不再提供来源。Make 的 `test_*` 和 `init_*` 分别调用同一 CLI 的启动与 `--prepare-only` 路径。
+
+```bash
+ucagent workspace Adder --source examples/Adder --application toffee-ut:ut --task-name smoke --tui --mcp-server
+ucagent workspace Adder --source examples/Adder --application toffee-ut:ut --prepare-only
+ucagent workspace Adder --source examples/Adder --application toffee-ut:ut --agent-mode multi --tui
+ucagent workspace/task-1@Adder@toffee-ut@ut@smoke Adder --application toffee-ut:ut --tui --mcp-server
+```
+
+编号与目录名由共享分配器生成。Single 与 Super 都使用运行层的任务准备服务声明身份并执行工作流准备钩子。CLI 同步等待准备完成，Web 和 Global 把准备交给 Master 队列。Sub 的共享或独立执行目录仍由所属 Super 管理，不占管理根的顶层任务编号。
 
 ## 配置、输入与日志
 
@@ -50,52 +61,29 @@ single 使用已准备的输入。multi 将原始源码与项目存储分开：�
 
 ## 从 Web 创建、打开和恢复
 
-启动管理服务后，打开首页 **Projects**：
+在 Master 的 Launch 页面上传本机 DUT 目录或选择外部目录，配置 Single/Multi 和应用工作流后提交。每次提交创建一个新任务，Single 与 Super 共用管理根下的编号序列。详细参数见 [Web Master 使用指南](07_web_master.md)。
 
-```bash
-ucagent workspace --as-master --log
-```
-
-Web Master 默认也是持久工作区；管理数据库位于其 `.ucagent/master_db/`，控制进程自己的执行状态在 `.ucagent/master/`。管理根用于保存项目登记和服务状态，不强制改变各业务项目的目录布局。
-
-Projects 自动发现当前用户在管理根或允许的启动目录内登记的项目。已有执行点 **Attach** 直接连接，不再获取执行锁。需要启动时才点 **Start / resume**。用 **History** 选择只读历史。single 正常退出时在 64 MiB 总量内保存最近最多 100 个输出文件的副本。私有登记目录和其中的副本位于工作区外，清理工作区后，Projects 仍可打开保留的只读历史。存放在工作区内部的证据会随工作区删除。
-
-1. 输入项目 workspace。同根 Global 填 `.`，Single 子目录可填 `Adder`。相对路径按 Web 管理根解析；绝对路径必须在管理根或 `launch.file_browser_roots` 声明的有效目录内。浏览根设置见 [Web Master](07_web_master.md)。
-2. 新项目选择 single 或 multi；已有项目选择 **Read existing project** 读取身份。
-3. single 填写 DUT。可指定应用/工作流、后端、配置文件和初始指令。
-4. 点击 **Create / open project** 登记项目，再点击 **Start / resume** 启动或恢复。启动参数读取当前表单，恢复时未填写的参数沿用已保存的启动请求。
-5. 使用 **Open console** 操作、**Execution and logs** 查看状态，或 **Stop project** 停止该项目。关闭页面不会停止执行。
-
-Web 项目入口使用本地进程，在项目原目录执行，不下载、复制或包装成另一个任务工作区。Web 可以打开 CLI 创建的项目，CLI 也可以在 Web 停止执行后继续使用同一路径。已经运行的 Web 项目返回已有执行；CLI 正占用项目时，Web 拒绝再启动一个写入者，应先停止原执行。
-
-API 对应 `GET /api/projects`、`POST /api/projects`（`workspace`、新项目的 `mode`、可选 `dut`）和 `POST /api/projects/{project_id}/start`。项目进程复用已有任务查询、Console 代理和停止接口。不同项目的默认服务端口自动分配；显式固定端口仍须避免冲突。
-
-原上传/编译任务页继续用于编译与启动准备好的 DUT；创建上述项目布局请使用 Projects 页面。项目输入准备方式与 Web 的编译任务流程是不同操作，不会隐式重编译已有项目。
+Projects 可以登记现有任务目录并恢复执行，Global 使用管理根。重新启动已有任务保留目录与 `task_id`，仅更新执行的 `client_id`。前端关闭不影响后台任务。查看任务页可访问阶段进度、Message/Console、文件系统及 Xpra 工具结果。
 
 ## 清理项目与开发缓存
 
-在仓库根目录使用以下命令；清理与启动使用相同的 `WORKSPACE` 参数：
+在仓库根目录运行，下列命令默认使用 `workspace/`。可传入 `WORKSPACE` 选择其他管理根。
 
-```bash
-make clean
-make clean WORKSPACE=workspace_B
-make clean_cache
-```
+| 命令 | 删除范围 |
+| --- | --- |
+| `make clean` | 强制删除整个 `workspace/`，然后清理仓库开发缓存和构建产物。 |
+| `make clean WORKSPACE=workspace_B` | 强制删除 `workspace_B/`，然后清理仓库开发缓存和构建产物。 |
+| `make clean_task-2` | 删除编号为 `task-2` 的 Single 或 Super 任务目录。 |
+| `make clean_task-2@AAA@toffee-ut@ut@CCC` | 删除同一个目录。 |
+| `make clean_task-2@AA` | 删除同一个目录。 |
+| `make clean_cache` | 仅清理仓库开发缓存和构建产物。 |
 
-- `make clean` 完整删除默认 `workspace/`，然后清理开发缓存及构建产物。
-- 指定 `WORKSPACE` 时只删除该项目，不会同时删除默认 workspace 或其他项目。
-- `make clean_cache` 保留项目，仅删除仓库根的 `.pytest_cache`、`__pycache__`、`UCAgent.egg-info`、`build`、`dist`、`site`，以及 `ucagent/`、`tests/` 源码树内的 Python 缓存；跳过其中的项目和虚拟环境。
+`make clean` 无需确认，跳过项目登记、运行锁和文件保护。管理根内的 Master 数据、Global、全部任务、日志、输入及手工文件随目录一起删除。命令不会停止进程，仍在运行的服务可能报错或重新创建目录。删除受操作系统权限约束。若工作区删除失败，命令返回错误，缓存清理不会开始。
 
-完整删除包含 `.ucagent/`、数据库与历史、输出、日志，以及项目内的输入和手工文件。项目外的 `examples/Adder` 等 DUT 源码不受影响。清理不再递归查找并删除整个仓库的 `output`、`.dat`、`.vcd` 或 `.fst`；仓库根的旧 `output/`、`log/` 也不会自动删除。
+清理任务时，`make clean_task-<序号>` 精确匹配目录第一个 `@` 前的完整编号，命令中提供的 `@` 后缀会忽略。`task-2` 不会匹配 `task-20`。同一编号对应多个目录时返回错误。其他 `make clean_<目录名>` 目标按一级目录名精确匹配。`CWD` 和 `FORMAL_CWD` 不影响清理目标。先停止该目录中的任务。清理会检查目标目录树中的运行锁。其他同级目录、根级 Master 数据和目标目录外保存的 Web 历史与产物副本都会保留，历史中依赖已删目录的文件会不可用。`make clean_cache` 是缓存专用目标。
 
-CLI 的工作区参数和 `clean-project --workspace` 相对当前目录解析，`--output` 相对工作区解析。Web Projects 的工作区字段相对管理根解析，配置文件相对项目解析。管理根是上例的 `workspace/`，省略工作区时默认为 `workspace/`。先核对 Projects 中的绝对路径，再从启动目录清理上例中的项目：
+两种工作区删除都把目录本身一并移除，目标不存在时正常返回。命令拒绝文件系统根、用户主目录、仓库根以及包含符号链接的目标路径。目标内部的符号链接随目录删除，其指向的位置不受影响。工作区外的 DUT 源码（例如 `examples/Adder`）会保留。
 
-```bash
-ucagent clean-project --workspace workspace/workspace_B
-```
+缓存清理涵盖仓库根的 `.pytest_cache`、`__pycache__`、`UCAgent.egg-info`、`build`、`dist`、`site`，以及 `ucagent/`、`tests/` 源码树内的 Python 缓存。其中的项目和虚拟环境会跳过。仓库根的 `output/` 和 `log/` 会保留。
 
-只选择完整项目根，勿单独删除 Global 会话或任务子目录。先停止项目及其子任务；关闭 Web 页面不等于停止项目。清理会检查目标目录树内的运行锁。路径不存在时正常返回；非空目录必须具有真实的 `.ucagent/` 目录，已有项目身份必须匹配路径。空目录、已准备但未启动的工作区和停止后的 Master 管理目录也可清理。文件系统根、用户主目录、仓库根、符号链接工作区及身份不匹配的项目会被拒绝。若目录内还有独立项目，必须先分别清理这些项目。
-
-`make clean_Adder` 完整删除 `CWD` 指定的 DUT 工作区（默认 `workspace/Adder`），不清理开发缓存；然后可用 `make init_Adder` 从源码重新准备输入。两条命令应使用相同的 `CWD`。`reset_Adder` 和 `clean_test_Adder` 不支持局部删除并会返回错误，避免仅删除产物而保留已完成的任务状态。Formal 使用 `make clean_formal FORMAL_CWD=workspace/formal_Adder` 明确选择一个工作区。
-
-若 `workspace/` 下存在已启动过的独立 single/Formal 项目，`make clean` 会拒绝递归删除；先停止并分别用 `make clean_Adder`、`make clean_formal FORMAL_CWD=workspace/formal_Adder` 清理对应项目。只运行过单任务、尚未启动 Global 时，外层 `workspace/` 可能不是受管项目，同样应按 DUT 单独清理。
+如果任务通过 `CWD` 或 `FORMAL_CWD` 放在管理根之外，用 `ucagent clean-project --workspace <目录>` 清理。该 CLI 路径相对当前目录解析，并保留运行锁、项目身份和嵌套独立项目检查。

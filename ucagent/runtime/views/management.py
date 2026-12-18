@@ -111,7 +111,7 @@ class ManagementViews:
                                               before=position if before else None)
                 return
             count = 0
-            for task in self.store.tasks.select(after=after, before=before, **filters):
+            for task in self.store.tasks.select(after=after, before=before, key_length_order=True, **filters):
                 if q and q.lower() not in " ".join(str(task.get(key, "")) for key in ("task_id", "task_name", "dut_name", "workspace_dir")).lower():
                     continue
                 yield task

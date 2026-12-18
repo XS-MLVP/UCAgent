@@ -18,6 +18,7 @@ class TaskSummary(TypedDict):
 
     task_id: str
     client_id: str
+    display_name: NotRequired[str]
     status: str
     process_status: str
     stage_count: int
@@ -31,6 +32,7 @@ class TaskSnapshot(TypedDict):
 
     task_id: str
     client_id: str
+    display_name: NotRequired[str]
     stream_id: str
     connected: bool
     readonly: bool

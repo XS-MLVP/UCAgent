@@ -447,7 +447,7 @@ function taskDutCell(task) {
 
 function getHashTaskId() {
   const hash = window.location.hash || '';
-  if (!hash.startsWith('#task-')) return '';
+  if (!hash.startsWith('#task-')) return new URLSearchParams(window.location.search).get('task_id') || '';
   try {
     return decodeURIComponent(hash.slice('#task-'.length));
   } catch {
@@ -612,7 +612,7 @@ function renderTaskRows() {
     const dangerActions = taskCleanupActions(task);
     return `
       <tr id="task-${encodeURIComponent(task.task_id)}">
-        <td><button class="btn truncate task-cell" onclick="showTask('${esc(task.task_id)}')" title="${esc(task.task_id)}">${esc(task.task_id)}</button></td>
+        <td><button class="btn truncate task-cell" onclick="showTask('${esc(task.task_id)}')" title="${esc(task.display_name || task.task_id)}">${esc(task.display_name || task.task_id)}</button></td>
         <td class="muted" title="${esc(formatTimestamp(task.created_at))}"><span class="truncate created-cell">${esc(formatTimestamp(task.created_at))}</span></td>
         <td>${badge(task.process_status)}</td>
         <td title="${esc(dutCell.title)}">${dutCell.html}</td>
@@ -730,6 +730,7 @@ async function showTask(taskId) {
       <div class="stack">
         <div class="detail-meta">
           <strong>Task ID</strong><div><code>${esc(task.task_id)}</code></div>
+          ${task.display_name ? `<strong>Task name</strong><div>${esc(task.display_name)}</div>` : ''}
           <strong>Status</strong><div>${badge(task.process_status)}</div>
           ${isWaitingTask(task) ? `<strong>Queue</strong><div>#${esc(task.queue_position || '—')} of the launch queue — starts automatically in submission order when a task slot frees up${maxTaskCount ? ` (max parallel: ${maxTaskCount})` : ''}</div>` : ''}
           <strong>Created</strong><div>${esc(formatTimestamp(task.created_at))}</div>
@@ -737,13 +738,14 @@ async function showTask(taskId) {
           <strong>Workspace</strong><div><code>${esc(task.workspace_dir)}</code></div>
           <strong>PID</strong><div>${task.pid || '—'}</div>
           <strong>Registered Agent</strong><div>${esc(task.registered_agent_id || '—')}</div>
-          <strong>Picker</strong><div>${badge(task.picker_status || 'not_started')}</div>
           <strong>CMD Proxy</strong><div>${isWaitingTask(task)
             ? `<code>/task/${esc(task.task_id)}/cmd/</code> <span class="muted">(available after the task starts)</span>`
             : `<a href="/task/${encodeURIComponent(task.task_id)}/cmd/" target="_blank">/task/${esc(task.task_id)}/cmd/</a>`}</div>
           <strong>Terminal</strong><div>${terminal ? `<a href="${terminal.href}" target="_blank">${esc(terminal.title)}</a>` : (isWaitingTask(task) ? '<span class="muted">available after the task starts</span>' : '—')}</div>
         </div>
         <div>
+          ${['stopped','failed'].includes(task.process_status) ? `<button class="btn btn-primary" onclick="resumeTask('${esc(task.task_id)}','${esc(task.client_id)}',${Boolean(task.preparation_failure)},this)">${task.preparation_failure ? 'Retry preparation' : 'Resume task'}</button>` : ''}
+          ${task.error ? `<p class="err">${esc(task.error)}</p>` : ''}
           <strong>History</strong>
           <div><button class="btn" onclick="openTaskHistory('${esc(task.task_id)}','executions')">Executions</button>
           <button class="btn" onclick="openTaskHistory('${esc(task.task_id)}','subs')">Subs</button></div>
@@ -897,6 +899,24 @@ async function cancelWaitingTask(taskId) {
     await loadTasks();
   } catch (err) {
     alert(err.message);
+  }
+}
+
+/** Recover a finished execution or explicitly retry its failed preparation. */
+async function resumeTask(taskId, clientId, retryPreparation, button) {
+  button.disabled = true;
+  try {
+    const data = await api('/api/relaunch', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({task_id: taskId, expected_client_id: clientId, retry_preparation: retryPreparation}),
+    });
+    if (data.status === 'failed') throw new Error(data.task.error || 'Task recovery failed');
+    await loadTasks();
+    await showTask(taskId);
+  } catch (error) {
+    alert(error.message);
+  } finally {
+    button.disabled = false;
   }
 }
 

@@ -19,12 +19,20 @@ def test_global_defaults_to_idle_tui(tmp_path):
     assert not any(c.startswith(("chat ", "loop", "continue")) for c in options["commands"])
 
 @pytest.mark.parametrize("flags", [
-    ["DUT", "--agent-mode", "single"], ["--agent-mode", "multi"],
+    ["--agent-mode", "multi"],
     ["DUT", "--agent-mode", "multi"],
 ])
 def test_task_name_requires_an_initial_super(tmp_path, flags):
     with pytest.raises(ValueError, match="--task-name"):
         parse_launch_options(get_args([str(tmp_path), *flags, "--task-name", "Adder"]))
+
+
+def test_single_accepts_task_name_with_source(tmp_path):
+    """Single passes its explicit task name to the shared workspace allocator."""
+    options = parse_launch_options(get_args([str(tmp_path), "DUT", "--source", str(tmp_path / "source"),
+                                            "--task-name", "Adder"]))
+    assert options["task_name"] == "Adder"
+    assert options["source"] == str(tmp_path / "source")
 
 
 def test_global_initial_prompt_is_one_turn(tmp_path):

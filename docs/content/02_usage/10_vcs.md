@@ -75,7 +75,7 @@ Launch 自动生成并执行 Picker 命令，使用 `--sim vcs`、DPI 访问（`
 ```bash
 picker export /path/to/Adder.v --sim vcs --rw dpi \
   --sname Adder --tname Adder --tdir /path/to/workspace/ \
-  -c -w /path/to/workspace/Adder/Adder.fsdb
+  -c -w /path/to/workspace/task-1@Adder@toffee-ut@ut/Adder.fsdb
 ```
 
 ![Launch 页面中选择 VCS、编译 DUT 和启动任务](resource/vcs_launch.png)

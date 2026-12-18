@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import shlex
 import time
 
-from ucagent.runtime.agent_view import freeze_display, label_sub_agents, project_task_status, sub_presentation
+from ucagent.runtime.agent_view import freeze_display, label_sub_agents, project_task_status, sub_presentation, super_display_name
 from ucagent.runtime.task_contracts import TaskClient, TaskUnavailable
 from ucagent.runtime.views.contracts import EventPage, Stream, TaskSnapshot
 from ucagent.util.redaction import redact_config
@@ -80,6 +80,7 @@ def project_super(row, previous=None) -> TaskSnapshot:
               "preparation_progress", "continuation", "action", "next_action", "subs_error",
               "subs_has_more", "subs_has_previous", *_SUB_PRESENTATION_FIELDS)
     result = redact_config({key: row[key] for key in fields if key in row})
+    result.update(super_display_name(row))
     if "children" in row:
         result["children"] = [sub_presentation(child) for child in row["children"]]
     identity = Stream(row["task_id"], row["client_id"])

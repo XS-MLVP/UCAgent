@@ -9,11 +9,11 @@ make prepare
 make verify
 ```
 
-`make baseline` 在仓库根下的 `workspace/Adder_baseline` 准备并启动原版验证。若已准备好基线，运行 `make resume_baseline` 续跑。完成后退出 TUI，再运行 `make prepare`，用 `Adder_new.v` 和 `Adder_new_README.md` 在 `workspace/Adder_changed` 生成 `Adder/Adder.v` 和 `Adder/README.md`。`make verify` 启动或续跑新版验证。
+`make baseline` 在默认管理根 `workspace/increment-test/` 下分配一个编号任务，准备并启动原版验证。目录名包含 `task-N@Adder@toffee-ut@ut@baseline`。若已准备好基线，运行 `make resume_baseline` 续跑。完成后退出 TUI，再运行 `make prepare`，用 `Adder_new.v` 和 `Adder_new_README.md` 准备名为 `changed` 的编号任务。`make verify` 启动或续跑新版验证。可用 `PROJECT_ROOT` 选择另一个管理根。
 
-两次准备均要求新目录。自定义 `BASELINE` 和 `WORKSPACE` 时，从本目录指定两个互不嵌套的路径，并在各步沿用。续跑会先核对相应版本的 RTL 和 README，保留已有结果。
+两次准备均要求新的任务名。可通过 `BASELINE_NAME` 和 `CHANGED_NAME` 修改默认名称。续跑会先核对相应版本的 RTL 和 README，保留已有结果。
 
-停止任务并备份结果后，在仓库根目录分别执行 `make clean_Adder_baseline CWD=workspace/Adder_baseline` 和 `make clean_Adder_changed CWD=workspace/Adder_changed`。自定义路径时，将 `CWD` 换成相应工作区的绝对路径。不要用不带 `CWD` 的 `make clean_Adder` 清理本示例，该命令会删除标准工作区 `workspace/Adder`。
+停止任务并备份结果后，在仓库根目录按每个目录名中的任务 ID 分别执行 `make clean_task-N WORKSPACE=workspace/increment-test`。清理基线和修改版时使用各自的序号。自定义管理根时，将 `WORKSPACE` 设置为对应的 `PROJECT_ROOT`。
 
 `BACKEND` 默认 `opencode`，可替换为已配置的后端。
 

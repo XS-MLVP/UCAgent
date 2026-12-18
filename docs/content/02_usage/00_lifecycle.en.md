@@ -18,7 +18,7 @@ Record the launch directory, absolute workspace path, target name (`dut` on the 
 
 **Single:** Check the current stage in the left panel of the [TUI](04_tui.md). In Console, enter `task_status` to list stages and `current_tips` for the current requirements.
 
-**Multi:** Enter `/agents` in Global and `/open task-000001` with your actual ID. A Super manages the whole workflow. A Sub handles an assignment within it.
+**Multi:** Enter `/agents` in Global and `/open task-1` with your actual ID. A Super manages the whole workflow. A Sub handles an assignment within it.
 
 | What you see | What to do |
 | --- | --- |
@@ -32,9 +32,9 @@ Record the launch directory, absolute workspace path, target name (`dut` on the 
 
 For a started task, use the following on the Global home screen:
 
-- Pause: enter `/pause task-000001` and wait for `paused`.
-- Continue in place: enter `/continue task-000001`. Request continuation explicitly after reopening a project. Handle formal reviews and budget increases on the Super page.
-- End this execution: enter `/cancel task-000001` and wait for shutdown. The task history and files remain available.
+- Pause: enter `/pause task-1` and wait for `paused`.
+- Continue in place: enter `/continue task-1`. Request continuation explicitly after reopening a project. Handle formal reviews and budget increases on the Super page.
+- End this execution: enter `/cancel task-1` and wait for shutdown. The task history and files remain available.
 
 In single mode, `Ctrl+C` requests cancellation of the foreground operation. Wait for it to end, address the issue, then enter `loop` to continue. `Ctrl+Q` returns from the TUI to Console. See [runtime control](10_runtime_control.md) to shut down the instance or recover from interruption.
 

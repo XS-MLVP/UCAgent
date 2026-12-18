@@ -22,7 +22,7 @@ make multi MULTI_BACKEND=opencode
 make multi MULTI_BACKEND=opencode WORKSPACE=workspace_B
 ```
 
-CLI and Make create `./workspace` automatically. After `make multi MULTI_BACKEND=opencode`, enter “Perform ToffeeUT verification on examples/Adder”. Global uses the original source and prepares the task workspace automatically; no manual DUT copy is needed. Its Global session uses `global/.ucagent/`, and tasks use `task-000001/`; no output-root override is needed. Change workspace for another independent project. `--output` selects workflow artifacts, not the project root. See [Project Workspaces](15_workspaces.md).
+CLI and Make create `./workspace` automatically. After `make multi MULTI_BACKEND=opencode`, enter “Perform ToffeeUT verification on examples/Adder”. Global uses the original source and prepares the task workspace automatically; no manual DUT copy is needed. Its Global session uses `global/.ucagent/`, and a new ToffeeUT task for Adder uses `task-1@Adder@toffee-ut@ut/`; no output-root override is needed. Change workspace for another independent project. `--output` selects workflow artifacts, not the project root. See [Project Workspaces](15_workspaces.md).
 
 Startup behavior depends on whether an initial task is provided:
 

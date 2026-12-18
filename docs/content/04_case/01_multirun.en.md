@@ -74,7 +74,7 @@ make multi MULTI_BACKEND=opencode WORKSPACE=workspace_A
 make multi MULTI_BACKEND=opencode WORKSPACE=workspace_B
 ```
 
-Each root owns `.ucagent/`, `global/`, `task-*/` and `log/`. Stopping A leaves B running; each project may have its own `task-000001`. Reusing a workspace resumes it and does not start another independent project. See [Project Workspaces](../02_usage/15_workspaces.md).
+Each root owns `.ucagent/`, `global/`, `task-*/` and `log/`. Stopping A leaves B running; each project may have its own `task-1`. Reusing a workspace resumes it and does not start another independent project. See [Project Workspaces](../02_usage/15_workspaces.md).
 
 ## 5. Master Multi-Tasking
 

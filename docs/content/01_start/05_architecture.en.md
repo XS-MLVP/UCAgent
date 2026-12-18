@@ -35,15 +35,15 @@ ucagent --list-apps
 ucagent toffee-ut --help
 ```
 
-New single-task runs in the source tree default to `toffee-ut:ut` unless overridden in user configuration (check `--help` for pip releases). Using an application prefix such as `ucagent toffee-ut ...` picks that application's default workflow, so the two commands below do the same thing (assuming `workspace/Adder` is already prepared as in [Normal mode](02_normal_mode.md)):
+New single-task runs in the source tree default to `toffee-ut:ut` unless overridden in user configuration (check `--help` for pip releases). Using an application prefix such as `ucagent toffee-ut ...` picks that application's default workflow, so the two commands below do the same thing (assuming `workspace/task-1@Adder@toffee-ut@ut` is already prepared as in [Normal mode](02_normal_mode.md)):
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --agent-mode single \
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single \
   --backend opencode --mcp-server --mcp-server-port -1 --tui --loop
 ```
 
 ```bash
-ucagent workspace/Adder Adder --application toffee-ut:ut --agent-mode single \
+ucagent workspace/task-1@Adder@toffee-ut@ut Adder --application toffee-ut:ut --agent-mode single \
   --backend opencode --mcp-server --mcp-server-port -1 --tui --loop
 ```
 

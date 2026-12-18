@@ -3,7 +3,7 @@
 
 When a second workflow needs files produced by the first, tell Global what you want to accomplish and in which order. Ask it to check the receiving workflow's declared inputs before specifying which files to pass along. For example:
 
-> Check the accepted files from task-000001. Which ones can the target workflow use? List each source file and destination path, and wait for my confirmation before starting another task.
+> Check the accepted files from task-1. Which ones can the target workflow use? List each source file and destination path, and wait for my confirmation before starting another task.
 
 Substitute your own task ID and name the target workflow. To continue the original task, see [pause and resume](00_lifecycle.md).
 
@@ -33,7 +33,7 @@ When Global calls `StartSuper`, it uses `inputs` to map the receiving workflow's
   "instruction": "Increment the validated value and check the result.",
   "inputs": {
     "inputs/payload.json": {
-      "task_id": "task-000001",
+      "task_id": "task-1",
       "client_id": "client-source",
       "path": "result_a/payload.json"
     }

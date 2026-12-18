@@ -14,6 +14,7 @@ from ucagent.core.tools.uctool import to_mcp_tool
 from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
 from ucagent.runtime.agent_sessions import AgentSessions
 from ucagent.util.persistence import DirectoryLease
+from ucagent.util.project import format_task_id, task_directory
 from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
 
 
@@ -145,9 +146,10 @@ class Client(MasterTaskClient):
         if path == "/api/workspaces":
             return {"workspaces": [{key: row[key] for key in ("workspace_dir", "workspace_id", "workflow_preparation") if key in row} for row in self.rows.values()]}
         if path == "/api/tasks":
-            task_id = f"task-{len(self.rows) + 1:06d}"
+            task_id = format_task_id(len(self.rows) + 1)
             row = {**body, "task_id": task_id, "workspace_id": task_id, "client_id": "client-1",
-                   "workspace_dir": f"/managed/{task_id}", "process_status": "waiting", "cmd_api": {}}
+                   "workspace_dir": str(task_directory("/managed", task_id, body["dut_name"], body["workflow"], body.get("task_name"))),
+                   "process_status": "waiting", "cmd_api": {}}
             self.rows[task_id] = row
         elif path == "/api/relaunch":
             row = self.rows[body["task_id"]]
@@ -284,7 +286,7 @@ def test_receipt_fences_identity_and_recomputes_evidence(tmp_path, mutation):
     (workspace / "out").mkdir(parents=True)
     artifact = workspace / "out/result.txt"
     artifact.write_text("evidence")
-    payload = {"task_id": "task-000001", "workspace_id": "task-000001", "client_id": "client-1",
+    payload = {"task_id": "task-1", "workspace_id": "task-1", "client_id": "client-1",
                "workflow": "p:produce", "status": "succeeded", "stages": [{"index": 0, "name": "verify", "completed": True}],
                "artifacts": [{"path": "out/result.txt", "size": 8, "sha256": hashlib.sha256(b"evidence").hexdigest()}]}
     if mutation == "client": payload["client_id"] = "client-old"
@@ -294,9 +296,9 @@ def test_receipt_fences_identity_and_recomputes_evidence(tmp_path, mutation):
     if mutation == "path": payload["artifacts"][0]["path"] = "../secret"
     receipt = tmp_path / "receipt.json"
     receipt.write_text(json.dumps(payload))
-    spec = SuperSpec(task_id="task-000001", workflow="p:produce", applications=["p:produce"], instruction="Verify")
+    spec = SuperSpec(task_id="task-1", workflow="p:produce", applications=["p:produce"], instruction="Verify")
     with pytest.raises(ValueError):
-        verify_workflow_run_result(receipt, workspace, spec, ["out/result.txt"], client_id="client-1", workspace_id="task-000001")
+        verify_workflow_run_result(receipt, workspace, spec, ["out/result.txt"], client_id="client-1", workspace_id="task-1")
 
 
 def test_model_configuration_change_does_not_discard_business_progress(runtime):
@@ -367,7 +369,7 @@ def test_global_output_does_not_change_source_identity(runtime):
     assert "base_root" not in runtime.client.calls[-1][2]
     engine.client.rows[first["task_id"]]["process_status"] = "running"
     (root / "runtime-state.txt").write_text("controller changed")
-    output = runtime.workspace / "task-000001"
+    output = runtime.workspace / "task-1@dut@p@produce"
     engine.client.rows[first["task_id"]]["workspace_dir"] = str(output)
     output.mkdir(parents=True)
     (output / "not-source.v").write_text("module not_source; endmodule")

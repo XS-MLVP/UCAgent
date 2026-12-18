@@ -644,7 +644,7 @@ class LaunchRuntimeMixin:
             "env": cluster_env,
             "mounts": mounts,
             "network": str(cfg.get("docker_network") or "").strip() if mode in {"docker", "docker_swarm"} else "",
-            "picker_workspace": "/tmp" if use_zip_workspace else (prepared.get("picker_workspace") or prepared["workspace_dir"]),
+            "workspace_dir": "/tmp" if use_zip_workspace else (prepared["workspace_dir"]),
             "command": self._container_command(task["resolved_command"]),
         }
         self._append_cluster_launch_debug(
@@ -1238,7 +1238,7 @@ class LaunchRuntimeMixin:
                 environment=context["env"],
                 network=network,
                 volumes=volumes,
-                working_dir=context["picker_workspace"],
+                working_dir=context["workspace_dir"],
                 ports=ports,
                 remove="--rm" in self._docker_extra_args(cfg),
             )
@@ -1254,7 +1254,7 @@ class LaunchRuntimeMixin:
             cmd.extend(["--network", network])
         for source, target in context["mounts"]:
             cmd.extend(["-v", f"{source}:{target}"])
-        cmd.extend(["--workdir", context["picker_workspace"]])
+        cmd.extend(["--workdir", context["workspace_dir"]])
         for port in self._published_ports(cmd_api, terminal_api, web_console, "docker", master_host_for_task):
             cmd.extend(["-p", f"{port['host_port']}:{port['container_port']}"])
         cmd.extend(self._docker_extra_args(cfg))
@@ -1298,7 +1298,7 @@ class LaunchRuntimeMixin:
                         if _valid_env_name(str(key))
                     ],
                     "Mounts": mounts,
-                    "Dir": context["picker_workspace"],
+                    "Dir": context["workspace_dir"],
                 },
                 "RestartPolicy": {"Condition": "none"},
             }
@@ -1337,7 +1337,7 @@ class LaunchRuntimeMixin:
             cmd.extend(["--network", network])
         for source, target in context["mounts"]:
             cmd.extend(["--mount", f"type=bind,source={source},target={target}"])
-        cmd.extend(["--workdir", context["picker_workspace"]])
+        cmd.extend(["--workdir", context["workspace_dir"]])
         for key, value in sorted(context["env"].items()):
             key = str(key)
             if _valid_env_name(key):

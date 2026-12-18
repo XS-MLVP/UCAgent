@@ -4,7 +4,8 @@ import shlex
 from uuid import uuid4
 
 from ucagent.interfaces.server.api_client import ApiClient
-from ucagent.runtime.project_runs import actor_transcript, archived_actor, project_id, registration, run_directory, saved_snapshot
+from ucagent.runtime.project_runs import (actor_transcript, archived_actor, project_id, project_task_id,
+                                          registration, run_directory, saved_snapshot)
 from ucagent.runtime.transcript import saved_events
 from ucagent.runtime.views.saved_global import SavedGlobalViews
 
@@ -20,7 +21,7 @@ class ProjectClient:
             raise ValueError("No registered controller or execution history for this project")
         self.client_id = client_id or owner["client_id"]
         self.session_id = uuid4().hex
-        self.task_id = project_id(self.workspace)
+        self.task_id = project_task_id(self.workspace) if owner["role"] == "single" else project_id(self.workspace)
         self.transport = None
         if self.client_id == owner["client_id"] and "port" in owner:
             self.transport = ApiClient(f"http://127.0.0.1:{owner['port']}", owner["password"])

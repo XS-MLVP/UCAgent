@@ -14,7 +14,7 @@ from ucagent.interfaces.cli.options import parse_launch_options
 from ucagent.launcher.plan import LaunchRequest
 from ucagent.launcher.preparation import prepare_launch
 from ucagent.util.persistence import DirectoryLease
-from ucagent.util.project import declare_project, project_path, read_project
+from ucagent.util.project import allocate_task_id, declare_project, project_path, read_project, task_directory
 from ucagent.util.config import Config, get_config
 from ucagent.interfaces.server.api_master.server import MasterApiServer
 from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
@@ -23,19 +23,28 @@ from test_multi_launch import process_fixture
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def single_workspace(parent, dut="DUT", workflow="toffee-ut:ut", task_name=None):
+    """Build a canonical Single task directory under a management root."""
+    task_id = allocate_task_id(parent)
+    root = task_directory(parent, task_id, dut, workflow, task_name)
+    declare_project(root, "single", dut, task_id=task_id, workflow=workflow, task_name=task_name)
+    return root
+
+
 def test_project_default_and_identity(tmp_path, monkeypatch):
     """Defaults use the caller's directory and identities cannot change mode or DUT."""
     monkeypatch.chdir(tmp_path)
     assert project_path() == tmp_path / 'workspace'
-    a = tmp_path / 'A'
-    declare_project(a, 'single', 'DUT')
-    assert declare_project(a, 'single', 'DUT') == read_project(a)
+    a = single_workspace(tmp_path)
+    identity = read_project(a)
+    assert declare_project(a, 'single', 'DUT', task_id=identity['task_id'],
+                           workflow=identity['workflow']) == identity
     for mode, dut in [('multi', None), ('single', 'Other')]:
-        with pytest.raises(ValueError, match='declared'):
+        with pytest.raises(ValueError):
             declare_project(a, mode, dut)
     (a / '.ucagent/project.json').write_text('{bad')
     with pytest.raises(ValueError):
-        declare_project(a, 'single', 'DUT')
+            declare_project(a, 'single', 'DUT', task_id='task-1', workflow='toffee-ut:ut')
     assert (a / '.ucagent/project.json').read_text() == '{bad'
 
 
@@ -46,7 +55,8 @@ def test_project_paths_and_exclusive_execution(tmp_path, monkeypatch, mode):
     config = tmp_path / 'config.yaml'
     config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: blank\n')
     for name in ('A', 'B'):
-        project = tmp_path / name
+        project = (single_workspace(tmp_path, "DUT", "toffee-ut:ut", name) if mode == 'single'
+                   else tmp_path / name)
         args = [str(project), 'DUT', '--agent-mode', mode, '--config', str(config), '--log']
         request = LaunchRequest(**parse_launch_options(get_args(args)))
         with ExitStack() as cleanup:
@@ -93,19 +103,22 @@ def web_projects(tmp_path):
 def test_web_opens_cli_project_in_place(web_projects, tmp_path, mode):
     """Web and CLI share project identity and never add a wrapper task directory."""
     server, client = web_projects
-    root = tmp_path / mode
-    declare_project(root, mode, 'DUT' if mode == 'single' else None)
-    response = client.post('/api/projects', json={'workspace': str(root)})
+    root = (single_workspace(tmp_path) if mode == 'single' else tmp_path / mode)
+    if mode == 'multi':
+        declare_project(root, mode)
+    response = client.post('/api/projects', json={'workspace': str(root), 'mode': mode,
+        'dut': 'DUT' if mode == 'single' else None,
+        'application': 'toffee-ut:ut' if mode == 'single' else None})
     assert response.status_code == 200, response.text
     key = response.json()['project']['project_id']
     ws = server._get_workspace(key)
-    assert ws['workspace_dir'] == ws['picker_workspace'] == str(root)
+    assert ws['workspace_dir'] == ws['workspace_dir'] == str(root)
     req = server._normalized_launch_request({'workspace_id': key, 'dut_name': 'DUT'})
-    _, prepared, _, state = server._validated_launch_context(req)
+    _, prepared = server._validated_launch_context(req)
     command, _ = server._build_ucagent_command(req, prepared, {"host": "127.0.0.1", "port": 0, "password": "fixture"})
     assert str(root) in command and '--agent-mode' in command
     assert command[command.index('--agent-mode') + 1] == mode
-    assert state == 'ready' and not (root / key).exists()
+    assert not (root / key).exists()
     assert client.get('/api/projects').json()['projects'][0]['mode'] == mode
     assert client.get('/projects/').status_code == 200
     execution = root / 'global' if mode == 'multi' else root
@@ -123,9 +136,13 @@ def test_web_project_boundary_and_identity_errors(web_projects, tmp_path):
     for body in ({'workspace': '/outside-projects', 'mode': 'single'},
                  {'workspace': 'bad', 'mode': 'unknown'}, {'workspace': ''}):
         assert client.post('/api/projects', json=body).status_code == 400
-    path = str(tmp_path / 'single')
-    assert client.post('/api/projects', json={'workspace': path, 'mode': 'single', 'dut': 'DUT'}).status_code == 200
-    assert client.post('/api/projects', json={'workspace': path, 'mode': 'multi'}).status_code == 400
+    path = single_workspace(Path(web_projects[0].workspace), 'DUT')
+    response = client.post('/api/projects', json={'workspace': str(path), 'mode': 'single', 'dut': 'DUT',
+                                                   'application': 'toffee-ut:ut'})
+    assert response.status_code == 200
+    task_path = response.json()['project']['workspace']
+    assert Path(task_path).name == 'task-1@DUT@toffee-ut@ut'
+    assert client.post('/api/projects', json={'workspace': task_path, 'mode': 'multi'}).status_code == 400
     client.auth = ('', 'incorrect')
     assert client.post('/api/projects', json={'workspace': 'blocked', 'mode': 'single'}).status_code == 401
 
@@ -155,8 +172,16 @@ def test_web_starts_real_multi_project_and_preserves_cli_layout(process_fixture)
         assert task['process_status'] == 'stopped', server._task_public(task)
         assert task['exit_code'] == 0, Path(task['stderr_log_path']).read_text()[-5000:]
         assert (workspace / 'global/.ucagent/session.json').is_file()
-        assert (workspace / 'task-Adder/out/result.txt').read_text() == 'evidence'
-        assert (workspace / 'task-Adder/prepared.txt').read_text() == 'from Web'
+        super_dir = workspace / 'task-1@DUT@multi-evidence@verify@Adder'
+        assert (super_dir / 'out/result.txt').read_text() == 'evidence'
+        assert (super_dir / 'prepared.txt').read_text() == 'from Web'
+        with TestClient(server._app) as client:
+            detail = client.get('/api/task/task-1', params={'include_logs': False})
+            assert detail.status_code == 200
+            assert detail.json()['task']['display_name'] == super_dir.name
+            files = client.get('/api/workspace/task-1/files')
+            assert files.status_code == 200
+            assert 'out/result.txt' in {entry['path'] for entry in files.json()['files']}
         assert (workspace / '.ucagent/master_db/management.sqlite3').is_file()
         assert (workspace / 'log/global/ucagent-log.log').is_file()
         assert not (workspace / project['project_id']).exists()
@@ -174,7 +199,7 @@ def test_web_starts_real_multi_project_and_preserves_cli_layout(process_fixture)
             'multi.global.policy.workspace_roots=' + json.dumps([str(outside)])],
             cwd=ROOT, capture_output=True, text=True, timeout=20)
         assert rejection.returncode != 0
-        assert "outside the running Master's policy" in rejection.stdout + rejection.stderr
+        assert "source_workspace must be an existing directory inside the configured workspace roots" in rejection.stdout + rejection.stderr
     finally:
         for task in list(server._tasks.values()):
             if not server._task_is_finished(task):
@@ -195,7 +220,11 @@ def test_real_web_projects_run_and_stop_independently(tmp_path, modes):
     tasks = []
     try:
         for name, mode in zip(('A', 'B'), modes):
-            project = server._open_project(str(tmp_path / name), mode, 'DUT')
+            source = tmp_path / name
+            source.mkdir()
+            if mode == 'single':
+                source = single_workspace(Path(server.workspace), 'DUT')
+            project = server._open_project(str(source), mode, 'DUT')
             tasks.append(server._start_project(project['project_id'], {'config': str(config),
                 'backend': 'blank', 'loop': False, 'no_embed_tools': True}))
         deadline = time.monotonic() + 25
@@ -206,8 +235,8 @@ def test_real_web_projects_run_and_stop_independently(tmp_path, modes):
             time.sleep(.1)
         assert all(task['cmd_api']['status'] == 'running' for task in tasks), [server._task_public(t) for t in tasks]
         assert tasks[0]['cmd_api']['port'] != tasks[1]['cmd_api']['port']
-        for name, mode in zip(('A', 'B'), modes):
-            root = tmp_path / name
+        for index, mode in enumerate(modes):
+            root = Path(server._get_workspace(tasks[index]['workspace_id'])['workspace_dir'])
             execution = root if mode == 'single' else root / 'global'
             logs = root / 'log' if mode == 'single' else root / 'log/global'
             assert (execution / '.ucagent/ucagent_info.json').is_file()
@@ -216,7 +245,11 @@ def test_real_web_projects_run_and_stop_independently(tmp_path, modes):
                 assert MasterTaskClient.discover(root) is not None
             assert not list(root.glob('task-*'))
             assert not (root / 'workspace').exists()
-        server._terminate_task(tasks[0])
+        with TestClient(server._app) as client:
+            client.auth = ("", server.password)
+            stopped = client.post(f"/api/task/{tasks[0]['task_id']}/stop",
+                                  json={"expected_client_id": tasks[0]["client_id"]})
+            assert stopped.status_code == 200, stopped.text
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
             server._refresh_task_states()
@@ -225,13 +258,13 @@ def test_real_web_projects_run_and_stop_independently(tmp_path, modes):
             time.sleep(.1)
         assert server._task_is_finished(tasks[0])
         assert not server._task_is_finished(tasks[1])
-        assert server._start_project(tasks[1]['task_id'], {})['client_id'] == tasks[1]['client_id']
-        result = subprocess.run([sys.executable, str(ROOT / 'ucagent.py'), str(tmp_path / 'A'), 'DUT',
+        assert server._start_project(tasks[1]['workspace_id'], {})['client_id'] == tasks[1]['client_id']
+        result = subprocess.run([sys.executable, str(ROOT / 'ucagent.py'), tasks[0]['workspace_dir'], 'DUT',
             '--agent-mode', modes[0], '--config', str(config), '--backend', 'blank', '--no-embed-tools', '--human'],
             cwd=ROOT, input='quit\n', capture_output=True, text=True, timeout=25)
         assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
         # Web resumes the same project after CLI exits and retains its saved launch choices.
-        resumed = server._start_project(tasks[0]['task_id'], {})
+        resumed = server._start_project(tasks[0]['workspace_id'], {'loop': False})
         tasks.append(resumed)
         deadline = time.monotonic() + 25
         while time.monotonic() < deadline:
@@ -255,19 +288,26 @@ def test_real_web_projects_run_and_stop_independently(tmp_path, modes):
 def test_web_reports_missing_project_without_hiding_other_projects(web_projects, tmp_path):
     """A damaged registered project has an explicit error, not an empty successful view."""
     _, client = web_projects
+    roots = []
     for name in ('A', 'B'):
-        assert client.post('/api/projects', json={'workspace': str(tmp_path / name), 'mode': 'single'}).status_code == 200
-    (tmp_path / 'A/.ucagent/project.json').unlink()
+        source = tmp_path / name
+        source.mkdir()
+        source = single_workspace(Path(web_projects[0].workspace), 'DUT')
+        response = client.post('/api/projects', json={'workspace': str(source), 'mode': 'single',
+            'dut': 'DUT', 'application': 'toffee-ut:ut'})
+        assert response.status_code == 200
+        roots.append(response.json()['project']['workspace'])
+    (Path(roots[0]) / '.ucagent/project.json').unlink()
     rows = client.get('/api/projects').json()['projects']
     assert len(rows) == 2
-    assert next(row for row in rows if row['workspace'].endswith('/A'))['error']
-    assert 'error' not in next(row for row in rows if row['workspace'].endswith('/B'))
+    assert next(row for row in rows if row['workspace'] == roots[0])['error']
+    assert 'error' not in next(row for row in rows if row['workspace'] == roots[1])
 
 
 def test_web_inherits_safe_cli_launch_selection(web_projects, tmp_path, monkeypatch):
     """Opening a CLI project retains its chosen config and workflow without copying secrets."""
     server, _ = web_projects
-    root = tmp_path / 'cli-project'
+    root = single_workspace(tmp_path, workflow='toffee-ut:ut')
     config = tmp_path / 'cli.yaml'
     config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: blank\n')
     request = LaunchRequest(**parse_launch_options(get_args([str(root), 'DUT', '--config', str(config)])))
@@ -318,7 +358,7 @@ def test_global_sources_are_separate_from_project_storage(tmp_path, monkeypatch,
         assert read_project(root)['launch']['override']['multi.global.policy.workspace_roots'] == [str(tmp_path)]
     # Web execution starts with a different cwd, retaining the original source root.
     server, _ = web_projects
-    project = server._open_project(str(tmp_path / 'workspace'))
+    project = server._open_project(str(tmp_path / 'workspace'), 'multi')
     monkeypatch.setattr(server, '_run_task_launch', lambda req: req)
     received = server._start_project(project['project_id'], {})
     assert received['override']['multi.global.policy.workspace_roots'] == [str(tmp_path)]
@@ -342,7 +382,7 @@ def test_real_global_prepares_external_source_in_project(process_fixture):
     assert result.returncode == 0, result.stdout[-6000:] + result.stderr[-6000:]
     assert not (workspace / 'DUT.v').exists() and not (workspace / 'DUT').exists()
     assert (source / 'DUT.v').read_text() == 'module DUT; endmodule'
-    assert (workspace / 'task-000001/out/result.txt').read_text() == 'evidence'
+    assert (workspace / 'task-1@DUT@multi-evidence@verify/out/result.txt').read_text() == 'evidence'
 
 
 def test_configured_source_roots_replace_launch_directory(tmp_path, monkeypatch):
@@ -367,11 +407,10 @@ def test_configured_source_roots_replace_launch_directory(tmp_path, monkeypatch)
 
 def test_master_observes_stops_and_reopens_cli_single_in_place(tmp_path, monkeypatch):
     """A CLI Single keeps its path and identity alongside the same-root Global."""
-    from ucagent.runtime.project_runs import project_id, registration
+    from ucagent.runtime.project_runs import project_id, project_task_id, registration
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     root = tmp_path / "workspace"
-    single = root / "Adder"
-    single.mkdir(parents=True)
+    single = single_workspace(root, dut="DUT", workflow="toffee-ut:ut", task_name="Adder")
     config = tmp_path / "offline.yaml"
     config.write_text("applications: []\ntemplate: null\nstage: []\ncommon:\n  agent:\n    backend:\n"
                       "      key_name: blank\n    langfuse:\n      enable: false\n")
@@ -380,7 +419,8 @@ def test_master_observes_stops_and_reopens_cli_single_in_place(tmp_path, monkeyp
     log = tmp_path / "cli.log"
     server = MasterApiServer(workspace=str(root), host="127.0.0.1", port=0, sock="",
         cfg=Config({"launch": {"file_browser_roots": [], "default_args": {"launch_mode": ["process"]}}}))
-    key = project_id(single)
+    key = project_task_id(single)
+    project_key = project_id(single)
     relaunched = None
     with log.open("w") as output:
         process = subprocess.Popen(args, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output, stderr=output)
@@ -406,7 +446,7 @@ def test_master_observes_stops_and_reopens_cli_single_in_place(tmp_path, monkeyp
             assert process.wait(timeout=15) == 0, log.read_text()
             server._discover_singles()
             assert client.task(key)["process_status"] == "stopped"
-            relaunched = server._start_project(key, {"loop": False, "no_embed_tools": True})
+            relaunched = server._start_project(project_key, {"loop": False, "no_embed_tools": True})
             assert relaunched["client_id"] != first["client_id"]
             assert relaunched["agent_role"] == "single" and relaunched["workspace_dir"] == str(single)
             deadline = time.monotonic() + 25
@@ -415,7 +455,7 @@ def test_master_observes_stops_and_reopens_cli_single_in_place(tmp_path, monkeyp
                 assert time.monotonic() < deadline and not server._task_is_finished(relaunched), server._task_public(relaunched)
                 time.sleep(.1)
             assert registration(single)["client_id"] == relaunched["client_id"]
-            assert read_project(single)["mode"] == "single" and not list(root.glob("task-*"))
+            assert read_project(single)["mode"] == "single"
         finally:
             if process.poll() is None:
                 process.terminate()

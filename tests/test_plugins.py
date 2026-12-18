@@ -1303,13 +1303,14 @@ def test_launch_hook_receives_resolved_config_and_controls_startup(
     def inspect(context):
         """Check the resolved launch context supplied to the plugin."""
         observed.append("plugin")
-        assert context.workspace == workspace.resolve()
+        expected_workspace = workspace / "task-1@Adder@sample-app@analyze"
+        assert context.workspace == expected_workspace.resolve()
         assert context.dut_name == "Adder"
         assert context.plugin_root.name == "sample_plugin"
         assert context.workflow == "sample-app:analyze"
         assert context.cfg.get_value("probe.mode") == "override"
         assert context.cfg.get_value("probe.label") == "from-env"
-        assert context.cfg.get_value("probe.location") == str(workspace.resolve() / "reports")
+        assert context.cfg.get_value("probe.location") == str(expected_workspace.resolve() / "reports")
 
     def start(context):
         """Determine whether the application takes over this launch."""
@@ -1351,7 +1352,7 @@ def test_launch_hook_releases_temporary_workspace(launch_extensions, tmp_path, o
 
     def hook(context):
         """Confirm the temporary workspace exists before stopping startup."""
-        assert (context.workspace / "Adder").is_dir()
+        assert (context.workspace / ".ucagent/project.json").is_file()
         workspaces.append(context.workspace)
         if isinstance(outcome, Exception):
             raise outcome
@@ -1371,7 +1372,7 @@ def test_launch_hook_releases_temporary_workspace(launch_extensions, tmp_path, o
         temporary_prefix="ucagent-hook-test-", create_dut=True,
     )
     if managed:
-        with pytest.raises(PluginError, match="must return None for a managed Super run"):
+        with pytest.raises(ValueError, match="Internal Super requires its allocated task directory"):
             run_application(request)
         assert not (tmp_path / "result.json").exists()
     elif outcome is True:
@@ -1383,8 +1384,9 @@ def test_launch_hook_releases_temporary_workspace(launch_extensions, tmp_path, o
         assert exc.value.__cause__ is outcome
     else:
         assert run_application(request) == outcome
-    assert len(workspaces) == 1
-    assert not workspaces[0].exists()
+    assert len(workspaces) == (0 if managed else 1)
+    if workspaces:
+        assert not workspaces[0].exists()
     application_hook.assert_not_called()
 
 
@@ -1519,6 +1521,7 @@ def test_workflow_ref_keeps_declared_skills_optional_when_disabled(
     provider.write_text(content, encoding="utf-8")
     workspace = tmp_path / "workspace"
     workspace.mkdir()
+    (workspace / "dut").mkdir()
 
     with mock.patch(
         "sys.argv",
@@ -1595,6 +1598,8 @@ def test_cli_activates_plugin_level_docs_and_skills_without_a_workflow(
             "dut",
             "--plugin",
             str(project),
+            "--override",
+            "applications=[]",
             "--no-use-skill",
         ],
     ), mock.patch("ucagent.core.agent.execution.VerifyAgent") as verify_agent:
@@ -1605,7 +1610,7 @@ def test_cli_activates_plugin_level_docs_and_skills_without_a_workflow(
     # explicit plugin's contributions are asserted by membership.
     assert str(docs) in kwargs["plugin_guide_doc_paths"]
     assert ("sample-plugin", str(skills)) in kwargs["plugin_skill_paths"]
-    assert kwargs["cfg_override"] == [{"skill.use_skill": False}]
+    assert kwargs["cfg_override"] == [{"applications": []}, {"skill.use_skill": False}]
 
 
 def test_verify_agent_direct_plugin_activation_copies_docs_and_optional_skills(

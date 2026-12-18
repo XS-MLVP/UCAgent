@@ -1,16 +1,26 @@
 
 # Web Master 使用指南
 
-Web Master 提供一个集中管理项目、任务和 Agent 的浏览器界面。第一次启动可跟着[图文教程](../01_start/04_master_mode.md)操作。已打开面板时，按下面的任务选择页面。
+项目目录和 single/multi/Web 的统一规则见[项目工作区](15_workspaces.md)。
+
+本文给出 UCAgent Web Master 的完整操作流：
+
+1. 进入 Master 仪表盘查看 Agent 状态
+2. 在 Launch 选择 DUT 和 Single/Multi 模式，配置并启动任务
+3. 在 Task 页面管理任务生命周期
+4. 在 Agent 页面执行阶段批量操作与结果复盘
+
+---
 
 ## 1. 功能概览
 
-- **Projects**：创建、打开或恢复 single 和 multi 项目，沿用[项目工作区](15_workspaces.md)。
-- **Launch**：上传电路与规格、解析模块、编译，预览启动参数。
-- **Dashboard**：查看在线和离线的 Agent，按状态筛选和排序。
-- **Task**：查询托管任务状态和日志，停止或删除任务。
-- **Agent**：检查某个阶段的文件、比较改动、设置审核或跳过阶段。
-- **Web Terminal**：打开在线终端，与本地终端并行使用。
+Web Master 不只是状态展示，而是完整的任务管理入口，核心能力包括：
+
+1. Dashboard：Agent 列表、筛选、排序、分页、离线策略
+2. Launch 支持 DUT 目录上传、外部目录选择、工作流和运行参数配置
+3. Task：托管任务列表、状态筛选、日志查看、停止/删除
+4. Agent：阶段快捷操作（HM/Skip/LFail/LPass）、阶段文件查看、Diff 对比
+5. Web Terminal：在线终端访问（可与本地终端并行）
 
 ---
 
@@ -55,33 +65,33 @@ Master 模式下的 `--backend` 仅用于设置 Launch 页启动子 Agent 时的
 
 ### Projects 与 Launch
 
-**Projects** 按照与 CLI 相同的目录规则创建、打开和恢复 single/multi 项目；表单和 API 的完整说明见[项目工作区](15_workspaces.md)。项目入口使用本地进程，**Launch** 上传/编译入口继续使用所配置的进程或容器执行器。打开已有 CLI 项目时选择 Projects，无需复制工作区。
+在 **Launch** 选择 DUT 来源和应用工作流，填写模块名，选择 **Single** 或 **Multi**。Single 创建独立验证任务，Multi 创建 Super 并按工作流委派 Sub。每次提交都会在 Master 管理根下分配新的任务目录。
 
-共用一个工作区时，在 **Projects** 中为 Multi 填 `.`，为 Single 填 `Adder` 等子目录。指定 DUT 和工作流启动 Multi 时可填 **Super task name**。已有运行实例可用 **Attach** 连接。独立的 **Launch** 页面在 `.ucagent/staging/` 暂存上传及编译包，保留压缩包和容器执行选项。
-
-一个管理根可以登记多个项目根。每个 multi 项目使用自己的 Master 数据库，任务编号属于该数据库，因此不同项目都可能出现 `task-000001`。Web 项目进程的 stdout/stderr 保存在项目 `log/web/<client_id>/`。
+**Projects** 用于打开和恢复已有任务目录，或登记管理根的 Global 控制器。已有运行实例可以通过 **Attach** 连接。任务目录、身份和恢复命令见[项目工作区](15_workspaces.md)。
 
 ### 与 Multi 共用管理空间
 
-同一个管理根目录下只有一个 Master 写入数据库。Multi 连接该 Master 后，会复用 `/api/tasks`、`/api/relaunch`、停止、CMD 控制和事件接口，Web 页面上也能直接看到相同任务：
+同一管理根只有一个 Master 写入数据库。Multi 连接该 Master，复用 `/api/tasks`、`/api/relaunch`、停止、CMD 控制和事件接口；Web 页面能看到相同任务。新任务默认使用 `task-1` 等持久递增编号，已结束记录保留。原工作区 relaunch 保持 `task_id/workspace_id`，新进程使用新的 `client_id`，准备日志和已验收产物保存在 `.ucagent/master_db/task_history/`；Global/Super/Sub 文本日志位置见[日志说明](13_global_agent.md#消息与日志的本地保存)。
 
-- 新任务默认分配 `task-000001` 等持久递增编号，已结束记录会保留。
+- 新任务默认分配 `task-1` 等持久递增编号，已结束记录会保留。
 - 原工作区 relaunch 会沿用原 `task_id/workspace_id` 并生成新的 `client_id`，准备日志与已验收产物保存在 `.ucagent/master_db/task_history/`（Global/Super/Sub 文本日志位置见[日志说明](13_global_agent.md#消息与日志的本地保存)）。
 
 共享队列仍受 `master_api.max_task_count` 的物理任务上限约束；Multi 还会额外管理会话执行容量与命名资源，任务暂停后需要等正在执行的任务进程完全退出才会释放名额。Global 的默认会话、复用判定与功能差异见 [Global Agent](13_global_agent.md)。
+
+Master Console/TUI 提供 `stop_tasks` 停止全部运行中的 Single 和 Super 验证任务，或用 `stop_tasks task-2` 指定任务。命令会请求任务正常关闭，并汇报每个任务的停止请求结果。退出 Master 本身不会停止这些托管任务。
 
 ### 2.2 连接 Agent 到 Master
 
 在任务的启动命令中用 `--master` 指定 Master 的地址。以下用[准备好的 ToffeeUT 工作区](../01_start/02_normal_mode.md)演示。Master 要求注册密钥时：
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --master 127.0.0.1:8800 your_key
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --master 127.0.0.1:8800 your_key
 ```
 
 未配置注册密钥时：
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --master 127.0.0.1:8800
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --master 127.0.0.1:8800
 ```
 
 ### 2.3 单机容器启动
@@ -147,57 +157,27 @@ docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8
 
 ### 4.1 标准流程
 
-Launch 文件浏览默认从 Master 管理工作区开始。建议在 `launch.file_browser_roots` 中列出所需目录的绝对路径；相对路径按 Master 的启动目录解析。有效目录替换默认浏览根，若没有有效目录则仍使用管理工作区。
+1. 在顶部 **Select DUT** 浏览默认的 `UCAgent/examples/`，在同一浏览框中逐级进入 DUT 目录并勾选所需文件。首次勾选会将当前目录设为 DUT 来源。需要从多个子目录选择文件时，可先在共同父目录点击 **Select DUT Directory**。所选文件会列在下方表格中，可调整标签或移除。需要其他路径时，在 **Add source path** 填写路径并点击 **Add Path**。
+2. 在 **Launch Settings** 确认 DUT 名称，选择 **Single** 或 **Multi**，应用工作流默认选中 `toffee-ut:ut`（该工作流可用时），也可手动切换。
+3. 按需填写任务名、Backend、配置文件、输出目录和执行方式，调整 CLI 参数。
+4. 在底部 **Environment Variables** 表格编辑环境变量。默认显示三行，可增加显示数量、展开全部、添加或删除行。继承的密钥保持遮蔽显示，只有显式编辑的值才会提交为覆盖。仅配置为必填的环境变量会阻止启动；固定值和变量引用继续使用继承值。
+5. 黄色提示会列出当前缺少的 DUT 目录、RTL、Verification Needs、工作流或环境变量。补齐后核对 **Resolved Command Preview** 并点击 **Launch Task**。成功回执提供任务编号和任务页链接，失败回执显示原因。**Latest Response** 默认折叠，可展开查看回执。
 
-1. 打开 **Launch**，等待自动预留工作区并核对 **Workspace ID** 和 **Reserved Path**
-2. 上传或导入 RTL/Spec/Requirement/Config 文件。普通文件按类别和文件名保存，不保留父目录。含相对引用或同名文件的工程可用 **Select On Server** 选择服务器上的 `.f` 文件列表，保留其原位置，并检查列表中的路径和 include 目录
-3. 标记 **Main RTL**（或添加 `.f` 文件列表）和 **Verification Needs**，解析或手动填写顶层模块
-4. 选择 DUT 名称、模块与 Picker 仿真器后执行编译
-5. 在 **Launch Settings → Config Path** 选择预设，检查命令预览并启动托管任务
+文件浏览默认使用安装源码旁的 `examples/`，`launch.file_browser_roots` 中的目录作为附加来源。通过 **Add Path** 添加的目录在当前 Master 进程内有效，需重启后保留的路径可写入该配置。启动时仅复制勾选的文件，保留它们在 DUT 来源目录下的相对路径，准备结果写入新任务目录。
 
-内置预设使用 `applications`：**UT**（单元测试）选择 `toffee-ut:ut`，**Formal** 选择 `formal:formal`。
-命令预览用 `--application` 表示选定的工作流基线，另选 YAML 作为用户配置。产物目录留空时采用工作流默认值。使用 **Formal** 时，先安装对应应用和 FormalMC，在 **Output Directory** 填写 `formal_test`，并确认命令预览包含 `--output formal_test`。
+**Upload Files** 将本地选中的文件暂存到 Master，并自动选入 DUT 文件表。上传文件在任务准备完成或删除未启动的任务时清理。浏览器中选择一个 YAML 文件后点击 **Apply YAML Config**，页面会应用 YAML 中的启动字段和文件分类；文件路径相对于 YAML 所在的浏览根解析，必须留在该浏览根内。
 
-编译区的 **Picker Simulator** 使用横向单选勾选项，按 `launch.default_args.simulator` 列表顺序显示，默认勾选第一个可用仿真器。默认优先级为 `[verilator, vcs, gsim, uvs]`；例如优先使用 VCS，可配置：
+启用 **Batch** 后，可从服务器文件浏览器选择多个 YAML 并点击 **Add YAML Tasks**。**Launch Batch** 按队列顺序为每个 YAML 提交一个任务，复用当前 Single/Multi 选择和共同环境设置。遇到首个提交失败会暂停，已成功项保留状态，再次启动会跳过成功项并从失败项继续。Batch 表示多个 YAML 启动请求，与 Multi 模式下的 Super/Sub 工作流无关。
 
-```yaml
-launch:
-  default_args:
-    simulator: [vcs, verilator, gsim, uvs]
-```
+页面顶部是 DUT 浏览区，中间启动配置占据整行，Single/Multi 以紧凑选项显示在配置区标题旁。底部环境变量和命令预览在桌面端并排，窄屏自动纵向排列。主题复用 Master 的 Dark、Light、Graphite 设置，并保持已保存的选择。
 
-`simulator` 列表必须非空且名称不能重复，页面只会显示并自动选中列表中配置的仿真器。界面会根据 Master 进程的 `PATH` 检测 `picker` 和各仿真器可执行程序：
+### 4.2 参数与执行
 
-- 不可用项会置灰禁用（鼠标悬停可查看原因），点击 **Refresh** 可重新检测。
-- 刷新时会尽量保留仍可用的手动选择；若当前选择不可用，则改选优先级最高的可用项。若全部不可用，则不勾选任何项并禁用编译按钮。
-- 编译在 Master 环境执行，许可证和工具链是否就绪以编译日志为准。
+CLI 参数由 `launch.default_args` 生成。命令预览复用执行器的命令构建逻辑，任务路径、客户端标识和服务端口在启动前显示占位值。预览不分配任务编号或创建任务目录，凭据会被遮蔽。
 
-| 仿真器 | 编译时自动配置的波形后缀 | 访问模式 |
-| --- | --- | --- |
-| Verilator | `.fst` | `--rw mem_direct` |
-| GSim | 无；当前 Picker wrapper 未接通录制 | `--rw mem_direct` |
-| VCS | `.fsdb` | `--rw dpi` |
-| UVS | `.usdb` | `--rw dpi` |
+**Advanced task options** 默认折叠，用于设置工作流参数、准备参数和 Multi 配置档。需要前序产物的工作流会列出输入路径，每个输入引用填写 `task_id`、`client_id` 和 `path`。
 
-仿真器选择规则同时适用于单任务和批量编译，具体如下：
-
-- **批量与切换**：批量运行期间，每个编译与启动请求都沿用开始时勾选的仿真器；切换仿真器后必须重新编译才能启动任务。任务启动与 Relaunch 会直接复用编译产物中记录的仿真器，不再重复检测编译工具是否可用。
-- **YAML 与 API 参数**：单任务 YAML 导入使用顶层 `simulator: vcs`，编译 API 使用字符串请求字段 `simulator`（省略时按配置顺序选用第一个可用项）；批量任务统一使用表单选择。
-- **附加参数限制**：附加的 `picker_args` 不会覆盖仿真器、访问模式、波形文件名或目标名称。各后端输入与配置见[单元测试仿真器指南](15_simulators.md)。
-
-Launch 默认设置 `mcp_server: true`、`mcp_server_no_file_tools: false`，会为新任务启动包含文件工具的 MCP（实际工具仍受工作流注册、`tools.ignore_tools` / `tools.selected_tools` 和文件权限约束）。切换 backend、生成命令预览以及提交单个或批量任务都会保留文件工具开关的当前选择。
-
-任务工作流可以通过 `runtime_options.required_mcp_tools` 声明必需的 MCP 工具名列表（默认空列表，即无额外要求）。MCP 启动前会检查最终工具集合，若缺少必需工具则返回缺失项和恢复建议。多 Agent 监督器的 MCP 端点按委派权限提供工具，不套用业务工作流的这份清单。
-
-以上默认配置只影响新启动的任务。如果已有任务需要补开文件工具：先暂停任务，在任务 Console 用 `mcp_server_status` 记下当前监听主机和实际端口，用 `stop_mcp_server` 停止服务，再运行 `start_mcp_server <host> <port>`（不加 `--no-file-ops`）重启；等状态变为 `ready` 后，按实际地址重连 `/mcp` 并刷新客户端工具列表。
-
-Docker、Docker Swarm 和 Kubernetes 启动时，会保留 Master 已解析的应用来源。本地应用项目和清单中声明的额外 Python 导入目录都会挂载到容器内的相同绝对路径（已有覆盖这些路径的挂载会直接复用）；配置了 `UCAGENT_MASTER_SOURCE` 时，仓库内应用的挂载路径会按该主机目录换算。执行节点必须能访问这些主机目录，镜像中仍需包含应用依赖；已安装的应用则继续按 ID 从镜像内加载。
-
-### 4.2 建议实践
-
-1. 每次调整主模块后重新编译
-2. 保留 Requirement 与 Config 的版本标签，便于回溯
-3. 启动前先看 Command Preview，确认 backend/master/export-cmd-api 参数
+Single 可使用配置启用的进程或容器执行器。容器执行使用相同绝对路径的工作区挂载，集群节点需要能够访问该路径。Multi 使用本地进程执行 Super，并使用所选 `multi.global.launch_profiles` 的委派设置。工作流准备在任务队列内执行，任务目录在准备失败后保留。修复原因后，在任务详情点击 **Retry preparation**。已结束且准备完成的任务可点击 **Resume task** 恢复，目录与任务编号保持不变。
 
 ### 4.3 并行任务上限与等待队列
 
@@ -209,7 +189,7 @@ Docker、Docker Swarm 和 Kubernetes 启动时，会保留 Master 已解析的�
 4. Launch Queue 面板支持拖拽或 ▲▼ 按钮调整等待任务的启动顺序，重新提交的任务排在队尾
 5. Master 页的 Waiting 统计与 TOTAL/ONLINE/OFFLINE 同级展示当前等待任务数
 6. Task 页摘要栏常驻显示当前最大并发数（`master_api.max_task_count`）
-7. 要撤销等待任务，先在 Task 页勾选 **Show delete**，再在 Launch Queue 选择 **Cancel**。确认后会删除等待任务记录和对应的工作区目录。
+7. 等待任务可在 Launch Queue 面板撤销（Cancel），撤销会删除队列记录和未开始准备的上传来源，已准备或已有项目的工作区保留
 
 ---
 
@@ -338,7 +318,7 @@ Master 支持统一代理转发到 task/agent 的 cmd、terminal、web-console �
 
 ## 10. FAQ
 
-### Q1：为什么 Launch 编译成功但任务启动失败？
+### Q1：为什么任务提交成功但执行失败？
 
 优先检查：
 

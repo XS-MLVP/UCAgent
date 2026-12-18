@@ -499,6 +499,8 @@ DEFERRED_COMMANDS = (
     CommandSpec("sleep", "Wait with cooperative cancellation.", "operations", (Argument("seconds", "float"),)),
     CommandSpec("quit", "Close the instance (shutdown); TUI bare q/quit/exit only detach. Optional force terminates the process.", "host",
                 (Argument("force", "force", False, choices=("force",)),), aliases=("exit", "q", "shutdown")),
+    CommandSpec("stop_tasks", "Stop all running verification tasks, or one task by task-N ID.", "services",
+                (Argument("task_id", default=None),)),
     CommandSpec("skip_stage", "Skip a future stage under mutation coordination.", "stages", (Argument("index", "int"),)),
     CommandSpec("unskip_stage", "Restore a skipped future stage.", "stages", (Argument("index", "int"),)),
     CommandSpec("hmcheck_cstat", "Read current human approval status.", "stages"),

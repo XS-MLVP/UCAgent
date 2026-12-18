@@ -30,7 +30,7 @@ class PreparationJob:
     """Own one workflow preparation attempt and all of its subprocesses."""
 
     def __init__(self, workflow, source, workspace, dut_name, options, *, timeout=900,
-                 progress=None, inputs=(), cache=None, managed=False, excluded_paths=(), source_manifest=None, log_path=None, on_created=None):
+                 progress=None, inputs=(), cache=None, managed=False, excluded_paths=(), source_manifest=None, selected_paths=None, log_path=None, on_created=None):
         """Build an unstarted job; callbacks must honor the supplied cancellation check."""
         if not isinstance(dut_name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$-]*", dut_name):
             raise ValueError("dut_name must be a module name, not a path")
@@ -51,6 +51,7 @@ class PreparationJob:
         self.context = WorkspacePreparation(Path(source).resolve(), Path(workspace).absolute(), dut_name,
             schema.model_validate(options), self.progress, self.check, self.run_command, Path(cache).resolve() if cache else None)
         self.context.source_manifest = source_manifest
+        self.context.selected_paths = tuple(selected_paths) if selected_paths is not None else None
         self.context.excluded_paths = tuple(Path(path).resolve() for path in excluded_paths)
         self.thread = threading.Thread(target=self.execute, name="ucagent-prepare", daemon=True)
 
@@ -110,7 +111,7 @@ class PreparationJob:
         ctx = self.context
         if ctx.source_manifest is None:
             return
-        actual = preparation_manifest(ctx.source, ctx.excluded_paths, self.check)
+        actual = preparation_manifest(ctx.source, ctx.excluded_paths, self.check, ctx.selected_paths)
         changed = sorted(name for name in actual.keys() | ctx.source_manifest.keys()
                          if actual.get(name) != ctx.source_manifest.get(name))
         if changed:
@@ -121,11 +122,12 @@ class PreparationJob:
         """Prepare task assets and accepted inputs; publish completion only after all checks."""
         self.deadline = time.monotonic() + self.timeout
         ctx = self.context
+        ownership = None
         try:
             self.check()
             ctx.workspace.mkdir(parents=True, exist_ok=False)
             if self.on_created:
-                self.on_created(ctx.workspace)
+                ownership = self.on_created(ctx.workspace)
             if ctx.workspace.is_relative_to(ctx.source):
                 relative = ctx.workspace.relative_to(ctx.source)
                 if ".ucagent" not in relative.parts and not self.managed:
@@ -154,4 +156,6 @@ class PreparationJob:
             self.error = error
             self._write_log("\n" + traceback.format_exc())
         finally:
+            if ownership is not None:
+                ownership.close()
             self.done.set()

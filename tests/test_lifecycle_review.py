@@ -197,7 +197,7 @@ def test_guidance_returns_real_operation_and_continuation_succeeds(view, runtime
 
 
 @pytest.fixture
-def capture_host():
+def capture_host(tmp_path):
     """Keep the real capture owner while controlling a retry at the file-snapshot boundary."""
     service = MultiAgentService.__new__(MultiAgentService)
     service._cv = threading.RLock()
@@ -210,7 +210,7 @@ def capture_host():
     service.recovery_status = lambda: {}
     service.stage_issues = lambda: []
     service.operator_instructions = []
-    host = SimpleNamespace(agent=SimpleNamespace(multi_agent=service, cfg=Config({
+    host = SimpleNamespace(agent=SimpleNamespace(multi_agent=service, workspace=str(tmp_path), cfg=Config({
         'agent_run': {'task_id': 'task', 'client_id': 'run'}, 'agent': {'backend': {'key_name': 'blank'}}})),
         events=SimpleNamespace(identity={'task_id': 'task', 'client_id': 'run', 'agent_role': 'super'}),
         snapshot=lambda: {'instance': 'ready', 'execution': 'running'},

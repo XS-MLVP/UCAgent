@@ -76,14 +76,16 @@ def test_default_workflow_helper_renders_workspace_search_path(sample, tmp_path,
 @pytest.mark.parametrize("saved, explicit, expected", [
     (["formal", "toffee-ut:adopt"], None, ["formal", "toffee-ut:adopt"]),
     ([], None, []),
-    (["toffee-ut:adopt"], ["toffee-ut:ut"], ["toffee-ut:ut"]),
+    (["toffee-ut:adopt"], ["formal", "toffee-ut:adopt"], ["formal", "toffee-ut:adopt"]),
     (["toffee-ut:adopt"], [], []),
 ])
 def test_relaunch_recovers_saved_application_composition(tmp_path, monkeypatch, saved, explicit, expected):
     """Workspace-only relaunch preserves selection, including empty lists and explicit replacements."""
     server = MasterApiServer(workspace=str(tmp_path), cfg=Config({}).freeze())
-    original = tmp_path / "standalone/workspace"
-    (original / ".ucagent").mkdir(parents=True)
+    from ucagent.util.project import allocate_task_workspace, declare_project
+    task_id, original = allocate_task_workspace(tmp_path, "Adder", "toffee-ut:adopt")
+    declare_project(original, "single", "Adder", task_id=task_id, workflow="toffee-ut:adopt",
+                    launch={"applications": saved})
     (original / ".ucagent/ucagent_info.json").write_text(json.dumps({
         "dut_name": "Adder", "workflow_ref": "toffee-ut:adopt" if saved else None,
         "applications": saved, "stage_index": 1, "all_completed": False,

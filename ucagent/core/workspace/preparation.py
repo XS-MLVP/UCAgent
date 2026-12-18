@@ -14,7 +14,13 @@ from pydantic import BaseModel, ConfigDict
 IGNORED_SOURCE_NAMES = frozenset({".ucagent", ".git", "__pycache__", ".venv"})
 
 
-def preparation_source_paths(source, excluded_paths=(), check=None):
+def _includes_source_path(relative, selected_paths):
+    """Include a selected file and the directories needed to reach it."""
+    return selected_paths is None or relative == "." or any(
+        selected == relative or selected.startswith(relative + "/") for selected in selected_paths)
+
+
+def preparation_source_paths(source, excluded_paths=(), check=None, selected_paths=None):
     """Enumerate exactly the ordinary input files accepted by workspace copying, including dotfiles."""
     root = Path(source).resolve()
     excluded = tuple(Path(path).resolve() for path in excluded_paths)
@@ -23,6 +29,8 @@ def preparation_source_paths(source, excluded_paths=(), check=None):
         if check is not None:
             check()
         path = pending.pop()
+        if not _includes_source_path(path.relative_to(root).as_posix(), selected_paths):
+            continue
         if any(path.resolve().is_relative_to(item) for item in excluded):
             continue
         if not path.resolve().is_relative_to(root):
@@ -38,11 +46,16 @@ def preparation_source_paths(source, excluded_paths=(), check=None):
             raise ValueError(f"Source input must be a regular file or directory: {path}")
 
 
-def preparation_manifest(source, excluded_paths=(), check=None):
-    """Fingerprint prepared inputs using their relative names, sizes and streamed contents."""
+def preparation_manifest(source, excluded_paths=(), check=None, selected_paths=None):
+    """Fingerprint the exact files selected for preparation, or the entire source tree."""
     root = Path(source).resolve()
+    selected = {Path(path).as_posix() for path in selected_paths} if selected_paths is not None else None
     manifest = {}
-    for path in preparation_source_paths(root, excluded_paths, check):
+    paths = preparation_source_paths(root, excluded_paths, check, selected)
+    for path in paths:
+        relative = path.relative_to(root).as_posix()
+        if selected is not None and relative not in selected:
+            continue
         digest, size = hashlib.sha256(), 0
         with path.open("rb") as stream:
             for block in iter(lambda: stream.read(1024 * 1024), b""):
@@ -50,7 +63,10 @@ def preparation_manifest(source, excluded_paths=(), check=None):
                     check()
                 digest.update(block)
                 size += len(block)
-        manifest[path.relative_to(root).as_posix()] = {"size": size, "sha256": digest.hexdigest()}
+        manifest[relative] = {"size": size, "sha256": digest.hexdigest()}
+    if selected is not None and manifest.keys() != selected:
+        missing = sorted(selected - manifest.keys())
+        raise ValueError(f"Selected source files are missing or not regular files: {missing}")
     return manifest
 
 
@@ -81,10 +97,14 @@ class WorkspacePreparation:
     cache: Path | None = None
     excluded_paths: tuple[Path, ...] = ()
     source_manifest: dict | None = None
+    selected_paths: tuple[str, ...] | None = None
 
     def copy(self, source, destination):
         """Copy inputs without following directory links or importing runtime state."""
         source, destination = Path(source), Path(destination)
+        relative = source.relative_to(self.source).as_posix()
+        if not _includes_source_path(relative, self.selected_paths):
+            return
         if not source.resolve().is_relative_to(self.source.resolve()):
             raise ValueError(f"Source symlink escapes workspace: {source.name}")
         if not destination.resolve().is_relative_to(self.workspace.resolve()):
@@ -99,7 +119,6 @@ class WorkspacePreparation:
             # Copy in bounded chunks so large model libraries remain cancellable.
             expected = None
             if self.source_manifest is not None:
-                relative = source.relative_to(self.source).as_posix()
                 expected = self.source_manifest.get(relative)
                 if expected is None:
                     raise ValueError(f"Source input was added after submission: {relative}")

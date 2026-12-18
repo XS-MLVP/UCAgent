@@ -65,7 +65,7 @@
   function entry(row,summary){
     const line=ui('div',undefined,'agent-row');
     const id=row.task_id;
-    const title=[row.agent_role,row.task_name||row.dut_name,id,row.status,row.stage_count?Math.min(row.stage_index+1,row.stage_count)+'/'+row.stage_count:''].filter(Boolean).join(' · ');
+    const title=[row.agent_role,row.display_name||row.task_name||row.dut_name,row.display_name?null:id,row.status,row.stage_count?Math.min(row.stage_index+1,row.stage_count)+'/'+row.stage_count:''].filter(Boolean).join(' · ');
     if(!summary&&row.agent_role!=='single')line.append(button(state.expanded[id]?'−':'+',()=>{state.expanded[id]=!state.expanded[id];render();}));
     const active=row.process_status==='running'&&row.cmd_api.status==='running';
     if(active)line.append(link(title,actor(id,row.client_id)));
@@ -126,7 +126,7 @@
       list.replaceChildren();summary?.replaceChildren();
       for(const row of page.agents){
         summary?.append(entry(row,true));
-        const title=[row.agent_role,row.task_id,row.task_name,row.dut_name,row.workflow,row.status].join(' ').toLowerCase();
+        const title=[row.agent_role,row.task_id,row.display_name,row.task_name,row.dut_name,row.workflow,row.status].join(' ').toLowerCase();
         if(!title.includes(search.value.toLowerCase()))continue;
         list.append(entry(row,false));
         if(drawer.open&&row.agent_role!=='single'&&state.expanded[row.task_id]){

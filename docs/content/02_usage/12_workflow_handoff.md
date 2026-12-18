@@ -3,7 +3,7 @@
 
 当第二个工作流需要第一个工作流生成的文件时，可以在 Global 里交代两个目标和它们的先后关系。先请 Global 查一下接收方声明了哪些输入，再指定要交给它的文件。例如：
 
-> 请核对任务 task-000001 已验收的文件，看看哪些能作为目标工作流的输入。列出来源文件和接收路径，等我确认后再启动下一项任务。
+> 请核对任务 task-1 已验收的文件，看看哪些能作为目标工作流的输入。列出来源文件和接收路径，等我确认后再启动下一项任务。
 
 把示例中的任务编号换成自己的，并写明目标工作流。只想继续原任务时，见[暂停与恢复](00_lifecycle.md)。
 
@@ -33,7 +33,7 @@ Global 调用 `StartSuper` 时，通过 `inputs` 指定目标工作流声明的�
   "instruction": "Increment the validated value and check the result.",
   "inputs": {
     "inputs/payload.json": {
-      "task_id": "task-000001",
+      "task_id": "task-1",
       "client_id": "client-source",
       "path": "result_a/payload.json"
     }

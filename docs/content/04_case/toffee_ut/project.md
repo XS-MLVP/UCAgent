@@ -7,14 +7,14 @@
 
 | 启动方式 | 去哪里找 |
 | --- | --- |
-| [直接启动 single](../../01_start/02_normal_mode.md) | 启动命令里传入的工作区，例如 `workspace/Adder/` |
-| [Global 提交](../../01_start/first_verification.md) | 按任务编号进入项目下对应的 Super 工作区（默认示例为 `workspace/output/task-000001/workspace/`） |
+| [直接启动 single](../../01_start/02_normal_mode.md) | 启动命令里传入的工作区，例如 `workspace/task-1@Adder@toffee-ut@ut/` |
+| [Global 提交](../../01_start/first_verification.md) | 按任务编号进入项目下对应的 Super 工作区（默认示例为 `workspace/task-1@Adder@toffee-ut@ut/`） |
 | Web Master 的 Projects | 从所选项目根目录原地启动：single 直接用该目录；multi 再按任务编号找对应的工作区 |
 
 下面以 single 模式的 Adder 为例。刚准备好输入时，目录下通常只能看到 `Adder/`；随着初始化、构建、测试和交付逐步推进，其他目录才会陆续生成：
 
 ```text
-workspace/Adder/             # 任务工作区
+workspace/task-1@Adder@toffee-ut@ut/             # 任务工作区
 ├── Adder/                   # RTL 和独立需求
 ├── guide_doc/               # 给 Agent 的运行指南
 ├── .ucagent/                # 任务进度、历史和运行配置
@@ -32,11 +32,11 @@ workspace/Adder/             # 任务工作区
 
 ## 路径相对哪里？ {#paths}
 
-以 `ucagent toffee-ut workspace/Adder Adder --output ut_project` 为例：
+以 `ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --output ut_project` 为例：
 
 | 在哪里看到路径 | 相对哪个目录 | 示例 |
 | --- | --- | --- |
-| 终端里的工作区参数、`--config` | 启动命令所在目录 | `workspace/Adder` 是工作区，第二个 `Adder` 是 DUT 名 |
+| 终端里的工作区参数、`--config` | 启动命令所在目录 | `workspace/task-1@Adder@toffee-ut@ut` 是工作区，第二个 `Adder` 是 DUT 名 |
 | `--output`、`ut_documents`、`ut_rtl_dirs`、构建配方的输入 | 任务工作区 | `Adder/README.md` 指向准备好的需求文件 |
 | `workspace.json` 中的文件、报告中的 `run`、波形路径 | Toffee 工程 | `results/<run-id>` 位于 `ut_project/` 下 |
 
@@ -60,7 +60,7 @@ workspace/Adder/             # 任务工作区
 
 先到 Global 查询任务编号、执行 ID 和已验收的报告。**查证原始证据看验收快照，重新跑测试则去任务工作区**——即便后来有人改过工作区里的文件，原任务的验收快照依然保持原样。查看快照的方法见[核对一次交付](../../01_start/first_verification.md#read-delivery)。
 
-以 `task-000001` 为例，找到 `~/ucagent-adder/workspace/output/task-000001/workspace/`，确认它的 `ut_project/docs/bugs/open/` 下有对应 CASE，且原始运行记录与验收报告一致。注意不要用 single 模式直接打开外层的 `~/ucagent-adder/workspace/`，那是整个 multi 项目的根目录。
+以 `task-1` 为例，找到 `~/ucagent-adder/workspace/task-1@Adder@toffee-ut@ut/`，确认它的 `ut_project/docs/bugs/open/` 下有对应 CASE，且原始运行记录与验收报告一致。注意不要用 single 模式直接打开外层的 `~/ucagent-adder/workspace/`，那是整个 multi 项目的根目录。
 
 - **保留 Global 对原任务的管理**：把这个任务工作区作为输入来源交给[独立调试](bug_review.md)，所有复核结论都会保存在新工作区里。
 - **把记录追加到原工程**：确认原任务已经彻底结束，并关掉管理它的 Global 或 Web 实例；然后用上面的任务工作区替换[原工程复现](review.md)或[试修](fix.md)命令中的 `/abs/workspace`，把 `MyDUT` 换成实际 DUT。这样会在任务子目录下登记一个独立的 single 项目，原任务的验收快照不会受影响。

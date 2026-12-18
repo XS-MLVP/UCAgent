@@ -43,7 +43,6 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
         target = prepare_workflow_workspace(**options)
         info(f"Prepared workspace: {target}")
         return
-
     if run_management_commands(args):
         return True
 

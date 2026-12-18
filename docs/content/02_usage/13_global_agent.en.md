@@ -34,8 +34,8 @@ Workflow matching and launch entry points follow these rules:
 
 ## How do I follow up on a task?
 
-1. **Find it.** Select the task in the Agents tree, or enter `/agents` and then `/open task-000001` with the actual ID to inspect the Super's current stage. Press `Esc` to return.
-2. **Add instructions.** Give Global the task ID and new requirements. For a paused task, explicitly ask it to continue or enter `/continue task-000001`. Handle review and budget requests [on the Super page](11_multi_agent.md#issue-categories-pausing-and-recovery).
+1. **Find it.** Select the task in the Agents tree, or enter `/agents` and then `/open task-1` with the actual ID to inspect the Super's current stage. Press `Esc` to return.
+2. **Add instructions.** Give Global the task ID and new requirements. For a paused task, explicitly ask it to continue or enter `/continue task-1`. Handle review and budget requests [on the Super page](11_multi_agent.md#issue-categories-pausing-and-recovery).
 3. **Check results.** Ask whether the task passed acceptance, where its delivered files are, and what remains unresolved. Use [acceptance and history](#acceptance-and-history) to identify the execution that produced each file.
 
 To start another task, explicitly ask for a “new independent task”; specify an ID when several compatible tasks exist. To pass delivered files to another workflow, see [workflow handoff](12_workflow_handoff.md).
@@ -68,7 +68,7 @@ multi:
 
 - Startup discovers installed plugins, repository plugins, and plugins in `plugin.search_paths`. `multi.global.policy.application_selectors` can explicitly select sources and resolve name conflicts. Catalog discovery imports plugin declarations without activating business tools or stages; configure only trusted plugin paths. One plugin's loading failure does not prevent using others.
 - An empty `allowed_workflows` allows all discovered workflows; a nonempty list explicitly restricts them to the listed `application-ID:workflow-name` values. The catalog lists purposes, inputs, outputs, preparation parameters, and reasons for unavailability. The UCAgent wheel bundles ToffeeUT; plugins such as Formal must be installed or available in configured search paths. Restart Global after adding plugins to discover them.
-- A profile uses `super.agent` for execution overrides, `super.delegation` for scheduling and `super.launch` for launch behavior. Omitted fields inherit. See [configuration scopes](11_multi_agent.en.md#configuration-scopes-and-precedence).
+- A profile uses `super.agent` for execution overrides, `super.delegation` for scheduling and `super.launch` for launch behavior. Omitted fields inherit. See [configuration scopes](11_multi_agent.md#configuration-scopes-and-precedence).
 - Operators define `launch_profiles`. Global selects a profile name rather than supplying arbitrary shell commands, argv, or configuration overrides. Catalog queries do not return secret profile values.
 - Child configuration precedence is `target_configs[workflow]`, the profile's `config`, then Global's launch configuration. CLI task overrides, output directory, and explicit Skill switches pass to children. The framework fixes launch mode and process identity.
 - `super.launch.no_embed_tools: null` selects tool paths according to backend capabilities; `true` forces external tools. When MCP is needed, it listens on a dynamically allocated local port.
@@ -82,12 +82,10 @@ multi:
 
 Reopening Global restores task references, request states, and recent user/assistant messages. Any interrupted model call is marked `interrupted` without replaying its tool calls (full backend-private model memory is not guaranteed to survive). One Master owns each management database, and one Global controller owns each project.
 
-Use `--task-name Adder`, `MULTI_TASK_NAME=Adder` or `StartSuper(task_name="Adder", …)` to choose `task-Adder/`. The directory and display name can differ from the stable, sequential `task_id` and `workspace_id`. Use the ID from `ListAgents` for controls. A new name starts independent work. Repeating a name selects only compatible work. An occupied or incompatible directory is rejected. With no name, Global uses the standard reuse rules and assigns a number to each new directory.
+Use `--task-name Adder`, `MULTI_TASK_NAME=Adder` or `StartSuper(task_name="Adder", …)` to set a custom name. A new name starts independent work, and a repeated name resumes compatible work. An occupied name with a conflicting task identity is rejected. Without a name, Global uses its standard reuse rules. Use the ID from `ListAgents` to control the task. See [Project Workspaces](15_workspaces.md) for directory naming.
 
 Same-root Single tasks appear alongside Supers. Use `AgentStatus(task_id, view="message")` or `view="console"` for up to 8,192 characters of recent output. Only explicit user requests authorize pause, resume, guidance or termination. Single tasks do not consume Global budgets, trigger automatic follow-ups or delay Global exit. See [Project Workspaces](15_workspaces.md) for paths and examples.
 
-- **Project ownership**: The output root must stay inside the project management root, with all tasks owned by the project's Master (Web Projects runs in the selected project root, whereas the Launch upload/compile flow allocates managed task workspaces). The shared allocator advances IDs across output directories without resetting, and existing tasks resume in their recorded paths rather than moving.
-- **Discovery and `--output`**: Output trees are excluded from automatic DUT discovery, source fingerprints, and new-workspace copies (explicitly picking an existing business workspace still triggers continuation checks). `--output` continues to select the child workflow's artifact directory separately from `multi.global.policy.root`.
 - **Service ports**: Local Supers bind OS-assigned automatic ports and report them to Master (relaunching allocates new automatic ports; explicit ports bind as configured and fail on conflicts).
 
 Task control tools divide responsibilities clearly:
@@ -97,13 +95,7 @@ Task control tools divide responsibilities clearly:
 - **Request budgets and deduplication**: One user request can track multiple Supers under `request_id` for attribution and launch budgets, deduplicating continue/pause/cancel actions by message, task, and action (replays return the recorded result; after cancellation, a fresh explicit instruction can continue the task even within the same request without resetting budgets or failure counts). Continuation during shutdown waits for the old process to exit (another cancel withdraws that wait), and completed continuation records keep their original results even if the task is ended later.
 - **Automatic notifications**: Notifications may kick off downstream new tasks already requested by the user, but never continue, pause, or cancel existing tasks (even via `StartSuper`); new interruptions require fresh user instructions. After a Global restart, unfinished control actions become `blocked` instead of replaying, while each `/continue TASK_ID`, `/pause TASK_ID`, or `/cancel TASK_ID` command starts a new action.
 
-Control records live in the session's `session.sqlite3`. If startup asks for a control import, stop Global and run `python -m ucagent.runtime.task_store import-controls <session_directory>` against `<project>/output/default/` (or `default/` under your configured output root): it backs up `session.before-controls.sqlite3` and converts records atomically while leaving tasks, workspaces, and budgets untouched and starting no tasks. Restart Global, check task status, and resume explicitly. If control records are missing, restore from a verified session backup rather than deleting records to bypass deduplication.
-
-Existing Web or standalone workspaces can resume via an exact `source_workspace` or `workspace_id`. Master reuses relaunch registration to verify DUT, workflow, and saved config (rejecting unprovable matches rather than relying on matching DUT names alone). Changes to source content (including ordinary hidden inputs like `.include/defs.vh`), preparation options, or business config prevent reusing stale success evidence, and post-queue source edits fail preparation explicitly so you can resubmit the updated source (tasks created under older fingerprint algorithms also require fresh validation).
-
-Opening Global alone never resumes a paused task. Explicit continuation restarts a stopped Super by restoring saved state and registering its service first, then applying the continuation message, checking recovery conditions, and starting planning (so the old startup prompt never runs ahead of new guidance). The original goal remains intact with new guidance appended, while reviews and budget grants stay behind operator controls.
-
-Global persists operation receipts in `global/.ucagent/session.sqlite3`.
+Control records live in the session's `session.sqlite3`. If startup asks for a control import, stop Global and run `python -m ucagent.runtime.task_store import-controls <session_directory>` against `<project>/global/.ucagent/`: it backs up `session.before-controls.sqlite3` and converts records atomically while leaving tasks, workspaces, and budgets untouched and starting no tasks. Restart Global, check task status, and resume explicitly. If control records are missing, restore from a verified session backup rather than deleting records to bypass deduplication.
 
 An existing Single keeps its identity. Only a Super with matching DUT, workflow, source fingerprint, preparation settings and business configuration can reuse its evidence. Hidden inputs such as `.include/defs.vh` participate in the fingerprint. If inputs change after admission, submit the updated source again.
 
@@ -170,10 +162,10 @@ The Super page accepts registered Console commands such as `status` and `task_st
 Use the project root. The following examples select single, Global, Super and Sub respectively. Copy task and Sub IDs from the tree.
 
 ```bash
-ucagent attach workspace/Adder
+ucagent attach workspace/task-1@Adder@toffee-ut@ut
 ucagent attach workspace
-ucagent attach workspace --agent task-000001
-ucagent attach workspace --agent task-000001 --sub stage-001-prepare-sub-001
+ucagent attach workspace --agent task-1
+ucagent attach workspace --agent task-1 --sub stage-001-prepare-sub-001
 ```
 
 Attach shares the existing controller and does not start a workflow. After normal shutdown, both Web History and the attached TUI can navigate the saved Global tree. A forced exit can leave only the initial snapshot and previously written output. Closing the viewer leaves execution running. After shutdown the saved execution opens read-only. Use `--execution <execution_id>` to select a previous project run. The project execution ID appears in the History link as `client`. Managed tasks retain their own client and attempt IDs. Global limits task visibility by its workflow catalog and source roots.
@@ -217,8 +209,8 @@ Each session preserves all pending messages plus the latest 20 terminal turns (s
 | `.ucagent/master_db/task_history/<task_id>/<client_id>/preparation.log` | New-workspace preparation log |
 | `.ucagent/master_db/task_history/<task_id>/<client_id>/` | Accepted artifacts and execution log files; indexed execution state lives in management.sqlite3 |
 | Execution history `accepted/` | Accepted receipt and artifact snapshot |
-| `task-<name-or-number>/.ucagent/ucagent_info.json` | Unified task progress: stages, batches, Super budgets, pending decisions and guidance (default filename) |
-| `task-<name-or-number>/` | Business workspace retained across relaunches |
+| `task-<N>@<DUT>@<app>@<workflow>[@<name>]/.ucagent/ucagent_info.json` | Unified task progress: stages, batches, Super budgets, pending decisions and guidance (default filename) |
+| `task-<N>@<DUT>@<app>@<workflow>[@<name>]/` | Business workspace retained across relaunches |
 
 Global task identities have no `attempt`; internally, `sub_attempt` identifies one Sub execution while cumulative execution budgets are tracked separately, and the framework assigns Sub IDs formatted as `stage-NNN-<stage-name>-sub-NNN` (see the [Multi-Agent delegation contract](11_multi_agent.md) for numbering and plan-local references). Events carry `id/time/generation/cursor/gap`, so reconnecting a view never alters business identity.
 
@@ -231,7 +223,7 @@ Any of `--log`, `--log-file PATH` or `--msg-file PATH` enables both system and m
 Global writes text logs under `log/global/`. Custom paths select its top-level files. Each Super inherits the file names and stores its logs under its own task directory. Sub logs are separated by attempt.
 
 ```text
-task-Adder/log/<run_id>/<client_id>/
+task-1@Adder@toffee-ut@ut@Adder/log/<run_id>/<client_id>/
   ucagent-log.log
   ucagent-msg.log
   sub/sub-<encoded_sub_id>/attempt-<N>/

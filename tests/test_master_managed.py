@@ -1,3 +1,4 @@
+from master_workspace_fixture import reserve_workspace
 """Shared Master persistence, workflow admission and immutable evidence regressions."""
 import copy
 import json
@@ -11,6 +12,7 @@ from ucagent.interfaces.server.api_master.server import MasterApiServer
 from ucagent.core.multi_agent.global_agent.contracts import WorkflowRunResult, StageReceipt, ArtifactReceipt
 from ucagent.core.multi_agent.global_agent.result import sha256_file
 from ucagent.util.config import Config
+from ucagent.util.persistence import atomic_json
 from test_multi_launch import process_fixture
 
 
@@ -39,7 +41,7 @@ def prepare(server, request):
 
 def complete(server, task):
     """Report runtime evidence, then expose actual process exit and its final heartbeat."""
-    target = Path(server._get_workspace(task["workspace_id"])["picker_workspace"]) / "out/result.txt"
+    target = Path(server._get_workspace(task["workspace_id"])["workspace_dir"]) / "out/result.txt"
     target.parent.mkdir(exist_ok=True)
     target.write_text("evidence")
     result = WorkflowRunResult(task_id=task["task_id"], workspace_id=task["workspace_id"],
@@ -58,18 +60,39 @@ def complete(server, task):
 def test_single_writer_sequence_and_restart(managed):
     """Every frontend shares the durable allocator and exclusive management writer."""
     server, _ = managed
-    first = server._create_workspace()
+    first = reserve_workspace(server)
     with pytest.raises(RuntimeError, match="active controller"):
         MasterApiServer(workspace=server.workspace, cfg=server.cfg)
     server.stop()
     restored = MasterApiServer(workspace=server.workspace, cfg=server.cfg)
     try:
-        second = restored._create_workspace()
-        assert first["workspace_id"] == "task-000001"
-        assert second["workspace_id"] == "task-000002"
+        second = reserve_workspace(restored)
+        assert first["workspace_id"] == "task-1"
+        assert second["workspace_id"] == "task-2"
         assert first["workspace_id"] in restored._workspaces
     finally:
         restored.stop()
+
+
+def test_numbered_super_allocation_and_pagination_across_999(managed):
+    """The allocator and both pagination directions agree when the width grows."""
+    server, request = managed
+    atomic_json(Path(server.workspace) / ".ucagent/task_sequence.json", {"last": 997})
+    tasks = [server._run_task_launch({**request, "submission_key": f"submit-{i}"}) for i in range(4)]
+    expected = ["task-998", "task-999", "task-1000", "task-1001"]
+    assert [task["task_id"] for task in tasks] == expected
+    assert all(task["task_name"] is None for task in tasks)
+    with TestClient(server._app) as client:
+        client.auth = ("", "operator-test")
+        first = client.get("/api/tasks", params={"limit": 2}).json()
+        second = client.get("/api/tasks", params={"limit": 2, "after": first["cursor"]}).json()
+        previous = client.get("/api/tasks", params={"limit": 2, "before": second["first"]}).json()
+        assert [row["task_id"] for row in first["tasks"]] == expected[:2]
+        assert [row["task_id"] for row in second["tasks"]] == expected[2:]
+        assert previous["tasks"] == first["tasks"]
+        assert first["has_more"] and second["has_previous"] and not second["has_more"]
+        assert [row["display_name"] for row in second["tasks"]] == [
+            f"{task_id}@DUT@multi-evidence@verify" for task_id in expected[2:]]
 
 
 def test_corrupt_database_releases_writer_without_overwrite(managed):
@@ -98,7 +121,7 @@ def test_prepare_once_and_keep_queue_record_visible(managed, monkeypatch):
     task = prepare(server, request)
     assert server._run_task_launch(request)["task_id"] == task["task_id"]
     assert len(server._workspaces) == 1
-    def launch(req, ws, prepared, compile_info, picker_status):
+    def launch(req, ws, prepared):
         """Observe the task from a concurrent-reader boundary before replacement."""
         assert server._get_task(task["task_id"])["process_status"] == "waiting"
         new = server._create_task_record({"task_id": task["task_id"], "client_id": req["client_id"],
@@ -122,7 +145,7 @@ def test_accepted_history_survives_workspace_changes_and_relaunch(managed, monke
     accepted, _ = server._accepted_artifact(task["task_id"], task["client_id"], "out/result.txt")
     assert accepted.read_text() == "evidence"
     old_client, old_workspace = task["client_id"], task["workspace_id"]
-    def launch(req, ws, prepared, compile_info, picker_status):
+    def launch(req, ws, prepared):
         """Replace only execution identity using the existing Master record path."""
         new = server._create_task_record({"task_id": ws["task_id"], "client_id": req["client_id"],
             "workspace_id": ws["workspace_id"], "cli_args_structured": req})
@@ -151,7 +174,7 @@ def test_relaunch_stage_selection_is_explicit(managed, monkeypatch, rewind):
     complete(server, task)
     assert task["cli_args_structured"]["force_stage_index"] == 0
 
-    def launch(req, ws, prepared, compile_info, picker_status):
+    def launch(req, ws, prepared):
         """Check the request after both relaunch and queue normalization."""
         assert req["force_stage_index"] == rewind
         return server._create_task_record({"task_id": ws["task_id"], "workspace_id": ws["workspace_id"],
@@ -188,9 +211,10 @@ def test_interrupted_preparation_preserves_partial_assets(managed):
     ws = server._get_workspace(task["workspace_id"])
     task["process_status"] = "preparing"
     ws["workflow_preparation"]["status"] = "preparing"
-    partial = Path(ws["picker_workspace"])
+    partial = Path(ws["workspace_dir"])
     from ucagent.util.project import declare_project
-    declare_project(partial, "super", task["dut_name"], task_id=task["task_id"], task_name=task["task_name"])
+    declare_project(partial, "super", task["dut_name"], task_id=task["task_id"],
+                    task_name=task["task_name"], workflow=task["workflow"])
     (partial / "partial.txt").write_text("preserve me")
     server._save_db()
     server.stop()
@@ -235,8 +259,9 @@ def test_scoped_credentials_and_late_heartbeat_cannot_release_new_capacity(manag
 def test_single_cannot_be_relaunched_as_super(managed):
     """A Single retains its own workflow and progress when a Super launch targets it."""
     server, request = managed
-    original = Path(server.workspace) / "web-task/workspace"
-    (original / ".ucagent").mkdir(parents=True)
+    from ucagent.util.project import allocate_task_workspace, declare_project
+    task_id, original = allocate_task_workspace(server.workspace, "DUT", request["workflow"])
+    declare_project(original, "single", "DUT", task_id=task_id, workflow=request["workflow"])
     progress = {"dut_name": "DUT", "workflow_ref": request["workflow"], "config_file": request["config"],
                 "stage_index": 1, "all_completed": False}
     (original / ".ucagent/ucagent_info.json").write_text(json.dumps(progress))
@@ -254,7 +279,7 @@ def test_request_budget_and_old_submission_keys_survive_relaunch(managed, monkey
     task = prepare(server, request)
     complete(server, task)
     old_client = task["client_id"]
-    def launch(req, ws, prepared, compile_info, picker_status):
+    def launch(req, ws, prepared):
         """Keep the real allocator/history/budget path without starting another process."""
         return server._create_task_record({"task_id": ws["task_id"], "workspace_id": ws["workspace_id"],
             "client_id": req["client_id"], "cli_args_structured": req})
@@ -306,7 +331,7 @@ def test_submission_key_rejects_changed_instruction(managed, monkeypatch, histor
     task = prepare(server, request)
     if historical:
         complete(server, task)
-        def launch(req, ws, prepared, compile_info, picker_status):
+        def launch(req, ws, prepared):
             """Exercise persisted history without executing the replacement model."""
             return server._create_task_record({"task_id": ws["task_id"], "workspace_id": ws["workspace_id"],
                 "client_id": req["client_id"], "cli_args_structured": req})
@@ -364,16 +389,16 @@ def test_workspace_output_base_and_preparation_exclusions(managed, name):
     controller = root / "global"
     controller.mkdir()
     (controller / "controller.txt").write_text("generated controller state")
-    occupied = root / "task-000001"
+    occupied = root / "task-1@OTHER@multi-evidence@verify"
     occupied.mkdir()
     (occupied / "old-result.txt").write_text("existing unmanaged output")
     if name:
         request["task_name"] = name
     task = prepare(server, request)
     ws = server._get_workspace(task["workspace_id"])
-    assert task["task_id"] == "task-000002"
-    assert Path(ws["workspace_dir"]) == root / ("task-" + name if name else task["task_id"])
-    assert ws["picker_workspace"] == ws["workspace_dir"]
+    assert task["task_id"] == "task-2"
+    assert Path(ws["workspace_dir"]) == root / ("task-2@DUT@multi-evidence@verify" + (f"@{name}" if name else ""))
+    assert ws["workspace_dir"] == ws["workspace_dir"]
     assert Path(ws["base_root"]) == root
     assert not (Path(ws["workspace_dir"]) / "global").exists()
     assert (occupied / "old-result.txt").read_text() == "existing unmanaged output"
@@ -401,19 +426,19 @@ def test_pending_child_services_reserve_ports_before_binding(managed, monkeypatc
     monkeypatch.setattr(server, "_build_ucagent_command", lambda *args: (["ucagent"], {}))
     tasks = []
     for _ in range(2):
-        ws = server._create_workspace()
+        ws = reserve_workspace(server)
         req = {"workspace_id": ws["workspace_id"], "launch_mode": "process", "web_console": True, "web_terminal": ""}
         prepared = {"workspace_dir": ws["workspace_dir"], "dut_name": "DUT", "main_verilog_path": ""}
-        tasks.append(server._launch_validated_task(req, ws, prepared, {}, "ready"))
+        tasks.append(server._launch_validated_task(req, ws, prepared))
     assert [task["cmd_api"]["port"] for task in tasks] == [8765, 8766]
     assert [task["web_console"]["port"] for task in tasks] == [8000, 8001]
     assert [task["terminal_api"]["port"] for task in tasks] == [8818, 8819]
     assert all(task["process_status"] == "starting" for task in tasks)
     assert tasks[0]["cli_args_structured"]["service_requests"]["export_cmd_api"] is None
-    ws = server._create_workspace()
+    ws = reserve_workspace(server)
     with pytest.raises(ValueError, match="CMD API port 8765 is reserved"):
         server._launch_validated_task({"workspace_id": ws["workspace_id"], "launch_mode": "process",
-            "export_cmd_api": "127.0.0.1:8765"}, ws, prepared, {}, "ready")
+            "export_cmd_api": "127.0.0.1:8765"}, ws, prepared)
 
 
 @pytest.mark.parametrize("saved_intent", [False, True])
@@ -426,7 +451,7 @@ def test_relaunch_reallocates_automatic_service_ports(managed, monkeypatch, save
     if saved_intent:
         task["cli_args_structured"]["service_requests"] = {
             "export_cmd_api": None, "web_console": True, "web_terminal": None}
-    def launch(req, ws, prepared, compile_info, picker_status):
+    def launch(req, ws, prepared):
         """Observe normalized intent before allocating this execution's services."""
         assert not req.get("export_cmd_api")
         assert req.get("web_console") in (True, None)
@@ -571,7 +596,7 @@ def test_relaunch_retains_sub_views_and_original_text_log(managed, monkeypatch):
     archive.write_text("Original sub message\n")
     original_archive = archive.read_bytes()
 
-    def launch(req, ws, prepared, compile_info, picker_status):
+    def launch(req, ws, prepared):
         """Exercise real task creation without launching a model process."""
         return server._create_task_record({"task_id": ws["task_id"], "workspace_id": ws["workspace_id"],
             "client_id": req["client_id"], "cli_args_structured": req})
@@ -650,7 +675,7 @@ def test_super_process_capture_keeps_only_bounded_failure_diagnostics(managed, t
     import os
     import sys
     server, _ = managed
-    workspace = server._create_workspace()
+    workspace = reserve_workspace(server)
     task = server._create_task_record({
         "task_id": workspace["task_id"], "workspace_id": workspace["workspace_id"],
         "workspace_dir": str(tmp_path), "cli_args_structured": {"agent_role": "super", "launch_config": {"layers": [], "overrides": []}},
@@ -716,7 +741,7 @@ def test_preparation_log_survives_waiting_to_starting_record_replacement(managed
     server, request = managed
     task = prepare(server, request)
     path = task["preparation_log_path"]
-    def launch(req, ws, prepared, compile_info, picker_status):
+    def launch(req, ws, prepared):
         return server._create_task_record({"task_id": task["task_id"], "client_id": req["client_id"],
             "workspace_id": ws["workspace_id"], "cli_args_structured": req})
     monkeypatch.setattr(server, "_launch_validated_task", launch)
@@ -729,11 +754,11 @@ def test_managed_automatic_services_bind_in_child(managed, monkeypatch):
     server, request = managed
     monkeypatch.setattr(server, "_start_task_process", lambda task, env: SimpleNamespace(pid=99999999, poll=lambda: None))
     monkeypatch.setattr(server, "_build_ucagent_command", lambda *args: (["ucagent"], {}))
-    ws = server._create_workspace()
+    ws = reserve_workspace(server)
     req = {**request, "task_id": ws["task_id"], "workspace_id": ws["workspace_id"],
            "client_id": "auto-ports", "launch_mode": "process", "web_console": True, "web_terminal": ""}
     prepared = {"workspace_dir": ws["workspace_dir"], "dut_name": "DUT", "main_verilog_path": ""}
-    task = server._launch_validated_task(req, ws, prepared, {}, "ready")
+    task = server._launch_validated_task(req, ws, prepared)
     for name in ("cmd_api", "terminal_api", "web_console"):
         assert task[name]["port"] == 0 and not task[name]["base_url_internal"]
     args = task["cli_args_structured"]
@@ -851,7 +876,7 @@ def get_plugin():
         return
 
     successor = prepare(server, followup)
-    copied = Path(server._get_workspace(successor["workspace_id"])["picker_workspace"]) / "inputs/evidence.txt"
+    copied = Path(server._get_workspace(successor["workspace_id"])["workspace_dir"]) / "inputs/evidence.txt"
     assert successor["task_id"] != source["task_id"]
     assert successor["workspace_id"] != source["workspace_id"]
     assert copied.read_text() == "evidence" and copied.stat().st_mode & 0o222 == 0
@@ -864,7 +889,8 @@ def test_named_super_reserves_directory_before_preparation(managed):
     server, request = managed
     request["task_name"] = "Adder"
     task = server._run_task_launch(request)
-    target = Path(server.workspace) / "task-Adder"
+    target = Path(server.workspace) / "task-1@DUT@multi-evidence@verify@Adder"
+    assert Path(task["workspace_dir"]) == target
     assert not target.exists()
     with pytest.raises(ValueError, match="already in use"):
         server._run_task_launch({**request, "submission_key": "other"})
@@ -890,7 +916,75 @@ def test_delete_unprepared_super_releases_name(managed, stop_first):
         if stop_first:
             assert client.post(f"/api/task/{task['task_id']}/stop", json={}).status_code == 200
         assert client.delete(f"/api/task/{task['task_id']}").status_code == 200
-    assert not (Path(server.workspace) / "task-Adder").exists()
+    assert not Path(task["workspace_dir"]).exists()
     replacement = server._run_task_launch({**request, "submission_key": "replacement"})
     assert replacement["task_id"] != task["task_id"]
-    assert replacement["workspace_dir"] == task["workspace_dir"]
+    assert Path(replacement["workspace_dir"]).name == "task-2@DUT@multi-evidence@verify@Adder"
+
+
+def test_stop_verification_tasks_defaults_to_all_active_managed_tasks(managed, monkeypatch):
+    """The Master stop command requests shutdown for every active task, not history."""
+    server, _ = managed
+    for task_id, status, role in (("task-2", "running", "super"), ("task-3", "starting", "single"),
+                                  ("task-4", "stopped", "super"), ("task-5", "running", "global"),
+                                  ("task-6", "preparing", "single")):
+        server._tasks[task_id] = {"task_id": task_id, "client_id": task_id, "process_status": status,
+                                  "task_name": task_id, "agent_role": role}
+    stopped = []
+    monkeypatch.setattr(server, "_stop_managed_task", lambda task_id: stopped.append(task_id) or {})
+
+    result = server.stop_verification_tasks()
+
+    assert set(stopped) == {"task-2", "task-3"}
+    assert {row["task_id"] for row in result["tasks"]} == {"task-2", "task-3"}
+    assert all(row["state"] == "stop_requested" for row in result["tasks"])
+    for task_id in ("task-2", "task-3", "task-4", "task-5", "task-6"):
+        server._tasks.pop(task_id)
+
+
+def test_stop_verification_tasks_targets_numbered_task(managed, monkeypatch):
+    """A task-N argument is validated and limits a stop request to that task."""
+    server, _ = managed
+    for task_id in ("task-2", "task-20"):
+        server._tasks[task_id] = {"task_id": task_id, "client_id": task_id, "process_status": "running",
+                                  "task_name": task_id, "agent_role": "super"}
+    stopped = []
+    monkeypatch.setattr(server, "_stop_managed_task", lambda task_id: stopped.append(task_id) or {})
+
+    result = server.stop_verification_tasks("task-20")
+
+    assert stopped == ["task-20"]
+    assert [row["task_id"] for row in result["tasks"]] == ["task-20"]
+    with pytest.raises(ValueError, match="task-2"):
+        server.stop_verification_tasks("task-02")
+    for task_id in ("task-2", "task-20"):
+        server._tasks.pop(task_id)
+
+
+def test_stop_verification_tasks_reaches_live_agents_without_task_records(managed, monkeypatch):
+    """A wiped task database does not prevent stopping a live task Agent by workspace ID."""
+    server, _ = managed
+    import requests
+    from ucagent.interfaces.server.api_master.common import _now
+
+    server._agents["orphan-agent"] = {
+        "id": "orphan-agent", "last_seen": _now(), "client_exit": False,
+        "extra": {"workspace": str(Path(server.workspace) / "task-9@Adder@toffee-ut@ut")},
+        "cmd_api_tcp": "http://127.0.0.1:12345", "cmd_api_password": "test-password",
+    }
+    class Response:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"status": "accepted", "data": {"state": "queued"}}
+
+    calls = []
+    monkeypatch.setattr(requests, "post", lambda *args, **kwargs: calls.append((args, kwargs)) or Response())
+
+    result = server.stop_verification_tasks("task-9")
+
+    assert len(calls) == 1
+    assert calls[0][0][0].endswith("/api/cmd")
+    assert calls[0][1]["json"] == {"cmd": "shutdown"}
+    assert result["tasks"] == [{"task_id": "task-9", "state": "stop_requested", "message": "Shutdown requested"}]
