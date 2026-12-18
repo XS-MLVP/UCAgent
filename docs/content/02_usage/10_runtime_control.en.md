@@ -137,6 +137,8 @@ Keep these details in mind when calling the HTTP API:
 
 ### Workspace files and stage history
 
+Open `/view/ut_project/docs/README.md` in a browser to use the file manager’s **View** renderer on a standalone page. URLs under `/workspace/` serve the original file, with Markdown shown as plain text. Files without a preview redirect to the original URL for the browser to handle. A Markdown path such as `../notes.md` resolves from the document’s directory, and `/notes.md` resolves from the selected workspace root. File links open in new tabs, while links to anchors within the document stay in the current preview.
+
 Web file management runs under operator permissions: it enforces HTTP authentication, the selected workspace boundary, and OS file permissions, without applying LLM `write_dirs/un_write_dirs` limits or altering file permissions automatically. Operator reads, edits, and uploads do not generate LLM tool-use or reference-file-read records.
 
 When a child is selected via `sub_workspace`, file operations stay confined to that child workspace, and uploads, renames, reads, and downloads validate resolved paths and symlink targets. Ordinary deletion supports recursive directory removal while protecting the workspace root. To remove an entire sub-workspace, use the dedicated sub-workspace deletion endpoint; its `cleanup_parents=true` option cleans up only non-workspace parent directories left empty after deletion, keeping other files and workspaces intact.
