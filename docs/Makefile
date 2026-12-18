@@ -10,6 +10,9 @@ docs-help: ## Show documentation command help
 	@echo "  make docs-serve     # 本地预览文档, 默认 127.0.0.1:8030"
 	@echo "  make docs-build     # 生成静态站点到 ../site"
 	@echo "  make docs-clean     # 清理构建产物 ../site"
+	@echo "  make pdf            # 同时生成用户手册和开发者手册"
+	@echo "  make pdf-user       # 只生成用户手册"
+	@echo "  make pdf-developer  # 只生成开发者手册"
 
 docs-install: ## Install documentation dependencies
 	pip3 install -r docs/requirements-docs.txt
@@ -30,16 +33,18 @@ docs-clean: ## Remove the generated documentation website
 
 include docs/pandoc.mk
 
-pdf: $(DOC).pdf ## Build the PDF manual
+pdf pdf-one: pdf-user pdf-developer ## Build both PDF guides
 
-pdf-one: ## Build the PDF manual
-	@$(MAKE) pdf
+pdf-user: $(USER_PDF) ## Build the user guide
+pdf-developer: $(DEVELOPER_PDF) ## Build the developer guide
 
-pdf-clean: ## Remove PDF and LaTeX build artifacts
-	rm -f $(DOC)*.pdf $(DOC)*.tex *.aux *.log *.out *.toc *.lof *.lot 2>/dev/null || true
+pdf-clean: ## Remove both print variants of the guides
+	rm -f $(foreach guide,user developer,$(DOC)-$(guide)-guide.pdf $(DOC)-$(guide)-guide-twoside.pdf)
 
-$(DOC).pdf: $(SRCS)
-	pandoc $(SRCS) $(PANDOC_FLAGS) $(PANDOC_LATEX_FLAGS) -o $@
+$(USER_PDF): $(USER_SRCS)
+$(DEVELOPER_PDF): $(DEVELOPER_SRCS)
+$(USER_PDF) $(DEVELOPER_PDF): $(IMAGES) mkdocs.yml docs/Makefile docs/pandoc.mk $(wildcard docs/pandoc/*.lua) docs/pandoc/header.tex
+	pandoc $(filter %.md,$^) $(PANDOC_FLAGS) $(PANDOC_LATEX_FLAGS) -o $@
 	@echo "[INFO] Generated $@"
 
-.PHONY: pdf pdf-one pdf-clean
+.PHONY: pdf pdf-one pdf-user pdf-developer pdf-clean

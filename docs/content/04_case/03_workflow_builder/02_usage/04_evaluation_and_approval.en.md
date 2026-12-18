@@ -5,7 +5,7 @@ The goal of evaluation is to uncover real gaps between the generated workflow, u
 
 ## Component Responsibilities
 
-Tools, Checkers, process, and environment static evaluations each handle only their own domain of responsibility. Cross-domain issues should be submitted in the most direct root cause domain, noting other affected components in the impact; do not copy the same paragraph across four separate reports. The runtime evaluation specifically checks whether real execution hangs, exit codes, and artifact behavior.
+Static evaluations for tools, Checkers, flow, and environment each cover their own domain. Submit cross-domain issues under the primary root-cause domain and note other affected components in the impact field—never copy-paste the same block across all four reports. Runtime evaluation separately checks whether real execution hangs, exits cleanly, and produces the expected artifacts.
 
 ## Severity
 
@@ -17,11 +17,11 @@ Tools, Checkers, process, and environment static evaluations each handle only th
 | low | Readability, hints, or localized experience issues that do not affect correctness |
 | info | An observation that does not constitute a current defect |
 
-Severity must be based on impact and reachability; it cannot be marked as critical simply because the rule text contains the word "must".
+Base severity on actual impact and reachability rather than marking anything with "must" in the rule text as critical.
 
 ## Evidence Standards
 
-Valid evidence must include specific files, symbols, or fields, as well as source code analysis, deterministic command exit codes, or reproducible fixtures. Writing "looks wrong" or "might have a problem" is insufficient for approval. Before submitting a finding, the evaluator should attempt to refute the claim, confirming it is not caused by optional inputs, future-stage artifacts, normalization-equivalent paths, or old reports.
+Valid evidence cites specific files, symbols, or fields alongside source analysis, deterministic command exit codes, or a reproducible fixture. Vague notes like "looks wrong" or "might have issues" are not enough to approve a change. Before submitting a finding, try to rule out false positives caused by optional inputs, later-stage outputs, normalized path equivalents, or stale reports.
 
 ## Approval Actions
 
@@ -35,7 +35,7 @@ Use `make eval-review` for interactive review and `make eval-list` to see availa
 
 ## Closure
 
-After incremental modifications, re-run the affected evaluation components. The aggregator retains old runs; therefore, current quality must be judged based on the finding status of the new run. The existence of old finding text does not indicate a failed fix, nor can verification be automatically marked without a new evaluation.
+After incremental edits, re-run the affected evaluation components. Because the aggregator keeps historical runs, judge current quality by the latest run's finding states. Old finding text sticking around does not mean a fix failed, nor can an item be marked verified without a fresh evaluation.
 
 ## Finding Structure Example
 
@@ -70,9 +70,9 @@ The example describes the first stage referring to `output/report.json`, which a
 
 ## Pre-Approval Checks
 
-Confirm the issue exists, severity and impact match, suggestions do not exceed user requirements, modification objects and acceptance are clear, and whether it shares a root cause with other findings. If professional judgment is lacking, choose to postpone and specify the required user information.
+Before approving, verify that the issue is real, the severity matches the impact, the recommendation stays within user requirements, the edit target and acceptance criteria are clear, and whether it shares a root cause with other findings. If a domain decision is missing, defer the item and note what information you need from the user.
 
-When batch approving the same type of registration missing or document synchronization issues, each item retains an independent `source id` and `fingerprint`. Involving different business decisions or conflicting suggestions requires separate approval.
+When batch-approving similar registration gaps or doc-sync issues, each entry still keeps its own `source id` and `fingerprint`. Approve items separately whenever they involve different business decisions or conflicting recommendations.
 
 ## Re-evaluation Strategy
 

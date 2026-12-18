@@ -1,19 +1,18 @@
-
 # Second-Development Testing and Regression for Parent Workflows
 
-This guide directs second-developers to write, select, and run tests for the current Workflow Builder parent workflow. Since the model processes in Workflow Builder are time-consuming, parent code modifications should first be identified by deterministic regression tests for protocol errors, followed by a small number of real business runs to verify parent Agent behavior and generated artifacts. Complete generation should not be treated as the most basic unit test.
+This guide covers writing, selecting, and running tests for the Workflow Builder parent workflow. Because full LLM-driven runs take a long time, catch protocol and logic regressions with fast deterministic tests first, then use a small number of real business runs to verify parent Agent behavior and generated artifacts—never treat a full workflow build as a basic unit test.
 
 ## Second-Development Goals
 
-Choose focused regressions for the component, add fixtures that fail before the fix, integrate new scripts into the regression Makefile, and record pre-existing failures. Verify inputs, outputs, boundaries, and the current contract with tests that do not require manual workspace repairs.
+Pick the narrowest regressions matching your change, add fixtures that fail before the fix and pass afterward, wire new scripts into the regression Makefile, and document any pre-existing failures outside your scope. Tests should verify module inputs, outputs, boundaries, and contracts directly without manual workspace patching.
 
 ## Parent Workflow Modification Entry Points
 
-The test entry points are the root `make regression` and `regression/Makefile`. Scripts directly invoke the parent generator or evaluation control core, checking artifacts within a temporary workspace. Tests involving UCAgent import must use the project venv; real process validation requires creating an independent business root to observe via supervision strategy whether the parent workflow can generate correct results autonomously.
+The test entry points are the root `make regression` target and `regression/Makefile`. Scripts invoke parent generators or evaluation control cores directly and inspect artifacts inside temporary workspaces. Tests that import UCAgent must run under the project virtualenv; for end-to-end process checks, create a separate business root and observe whether the parent workflow produces valid outputs on its own.
 
 ## Regression Entry
 
-From the UCAgent source checkout, enter the example directory and use a Python environment with the project dependencies installed. See [Installation and Environment](../04_q_and_experience/01_installation_and_environment.md) for path configuration.
+From the UCAgent source checkout, enter the example directory and use a Python environment with project dependencies installed. See [Installation and Environment](../04_q_and_experience/01_installation_and_environment.md) for path setup.
 
 ```bash
 cd examples/workflow_builder
@@ -21,23 +20,23 @@ make configure-check
 make regression
 ```
 
-Scripts in `regression/` cover design construction, delivery contracts, boundary writing, evaluation splitting, incremental control, console, and generator behavior. Developers should run the most relevant scripts first based on the modification scope, then run the total entry point.
+Scripts in `regression/` cover build design, delivery contracts, write boundaries, evaluation split, incremental control, the console, and generator behavior. Run the scripts closest to your change first, then run the full suite.
 
 ## Layered Testing
 
-1. **Syntax Tests**: Python compilation, YAML/JSON parsing, Makefile dry run.
-2. **Unit Tests**: Pure functions, schema validation, path handling, state transitions, and serialization.
-3. **Component Regression**: Run a specific generator with fixed test_data and check artifacts.
-4. **Protocol Regression**: Consistency between tools, Checker, GuideDoc, config, and environment facilities.
-5. **Real Workspace Validation**: Select a small business to run key stages, observing retries, latency, and final artifacts.
+1. **Syntax Tests**: Python compilation, YAML/JSON parsing, and Makefile dry-runs.
+2. **Unit Tests**: pure functions, schema validation, path handling, state transitions, and serialization.
+3. **Component Regression**: run a single generator against fixed `test_data` and inspect outputs.
+4. **Protocol Regression**: consistency across tools, Checkers, GuideDocs, config, and environment setup.
+5. **Real Workspace Validation**: run key stages on a small business case and monitor retries, latency, and final artifacts.
 
 ## Test Data Principles
 
-Fixtures should be small, stable, and contain a single error. Do not rely on network, model random output, current username, or absolute paths. Negative samples should break the target rule only once. When external commands are required, use a whitelist and detectable skip conditions, distinguishing "not installed" from "test failure" in reports.
+Keep fixtures small, deterministic, and single-fault, with no dependence on network access, random model output, current username, or local absolute paths. Each negative fixture should break one rule only. When external commands are required, use allowlists and explicit skip checks, distinguishing "not installed" from "test failed" in reports.
 
 ## Documentation Regression
 
-Documentation checks should verify the existence of required files, Markdown relative links and images, necessary titles and commands. It cannot merely count words, nor count repeated code block content as proof of detail. Make targets in QuickStart must exist in the current Makefile.
+`run_documentation_regression.py` checks required files, relative links, images, and selected content. It compares a fixed `DOCUMENTED_MAKE_TARGETS` list against the Makefile rather than scraping every command from the quick-start guides. When adding examples, check working directories and arguments in both languages, verify target expansion with `make -n`, and update the list if needed.
 
 ## Minimum Test Set After Modifications
 
@@ -53,13 +52,13 @@ Documentation checks should verify the existence of required files, Markdown rel
 
 ## Real-Run Acceptance
 
-During real-time execution, record the start/end of each stage, failure count, Checker messages, and artifact changes. If a stage is slow, first confirm if it is still generating valid tool calls; only modify rules if a parent workflow issue is confirmed. The supervision Agent should not directly write sub-workflow artifacts, otherwise the run result loses its verification value.
+During real runs, log stage start and end times, retry counts, Checker messages, and artifact changes. If a stage slows down, check whether it is still emitting valid tool calls before blaming or changing parent rules. Supervisors should observe and diagnose without hand-writing child artifacts, or the run proves nothing about generation.
 
-After completion, check `git diff` to ensure workspace artifacts, `.ucagent` history, `tmp/`, local configurations, or browser profiles are not committed to the parent repository.
+Before committing, inspect `git diff` to ensure workspace outputs, `.ucagent` history, `tmp/`, local configs, or browser profiles are not tracked in the parent repo.
 
 ## Regression Makefile Code Analysis and Structure
 
-`regression/Makefile` defines independent targets and aggregates them in `all`. The root `regression` target passes its effective `PYTHON`, which defaults to `$(UCAGENT_VENV)/bin/python` and can be set in local configuration or on the Make command line.
+`regression/Makefile` defines each protocol suite as an independent target and collects them under `all`. The root `regression` target passes its effective `PYTHON`, which defaults to `$(UCAGENT_VENV)/bin/python` and can be overridden via local config or Make arguments.
 
 ```make
 all: contract stability checker_descriptions requirement_templates \
@@ -70,35 +69,35 @@ contract:
 	cd $(ROOT) && PYTHONPATH="..." $(PYTHON) regression/run_delivery_contract_regression.py
 ```
 
-Each target runs from the Workflow Builder root, ensuring relative test_data and module paths are consistent. New regression scripts must be added to `.PHONY` and `all`; otherwise, developers running only `make regression` will not execute them. Scripts depending on UCAgent modules must use the passed venv Python; pure documentation scripts can use the same interpreter for consistency.
+Every target runs from the Workflow Builder root so relative `test_data` and module paths stay consistent. Add new regression scripts to `.PHONY` and `all` so `make regression` runs them automatically. Scripts that import UCAgent modules must use the configured venv Python; pure doc checks can use the same interpreter for consistency.
 
 ## Delivery Contract Regression
 
-`run_delivery_contract_regression.py` is the largest deterministic test. It constructs workflow build data, generates a complete workflow, and checks fixed deliverables, Make targets, config, environment, documentation, tools, Checker, and run contracts. It is suitable for discovering new templates that break the overall structure, but with many assertions; when failing, locate the specific contract rather than blindly updating expected strings.
+`run_delivery_contract_regression.py` is the broadest deterministic test: it builds workflow design data, generates a full workflow, and checks fixed deliverables, Make targets, config, environment, docs, tools, Checkers, and runtime contracts. It excels at catching new templates that break overall structure; because it has many assertions, trace failures back to the specific contract rather than blindly updating expected strings.
 
-The script also checks that the initial task uses real tools such as `PathList` and retains the warning about the nonexistent `ListFiles`. The current `config.yaml` includes that warning. When changing task wording, review the intent of such assertions; literal wording is not evidence of a tool call.
+The script also checks that the initial task uses real tools such as `PathList` and retains the warning against the nonexistent `ListFiles` (preserved in `config.yaml`). When editing task wording, check the intent behind these assertions rather than treating literal strings as proof of tool calls.
 
 ## Stability and Living Plan Regression
 
-`run_builder_stability_regression.py` verifies repeated builds, existing-file policies, and stable results. For the hash-based tool state, check initial creation, `create_only` skipping, and `refresh_scaffold` replacing unchanged scaffolds while rejecting modified files.
+`run_builder_stability_regression.py` tests repeated builds, existing-file policies, and output stability. For hash-tracked tool generation state, it checks initial creation, `create_only` skipping, and `refresh_scaffold` replacing untouched scaffolds while rejecting edited files.
 
-`run_living_plan_regression.py` verifies implementation plan stage markers, append behavior, and protection of preceding content. New stage names or marker syntax must include corresponding fixtures to ensure subsequent stages cannot overwrite preceding stage "issues and handling".
+`run_living_plan_regression.py` checks implementation plan stage markers, idempotent appending, and protection of earlier entries. Add matching fixtures whenever changing stage names or marker syntax so later stages cannot overwrite earlier "Issues and Handling" blocks.
 
 ## Checker and Requirements Regression
 
-`run_checker_description_regression.py` generates Checkers, imports the classes, and checks descriptions to catch UCAgent errors such as `No description provided`. Use Python 3.11+ with the project dependencies installed. Resolve interpreter or import errors before diagnosing Checker behavior.
+`run_checker_description_regression.py` generates Checkers, imports the classes, and validates descriptions to catch UCAgent errors like `No description provided`. Run it with Python 3.11+ and project dependencies installed, and resolve interpreter or import errors before debugging Checker rules.
 
-`run_requirement_template_contract_regression.py` verifies that user requirement templates can express reusable templates, tools, Checkers, environments, and documentation requirements. When modifying guide templates or manifest schemas, add positive examples for new fields and negative examples for missing fields.
+`run_requirement_template_contract_regression.py` checks that requirement templates express reusable templates, tools, Checkers, environments, and documentation needs. When editing guide templates or the manifest schema, add positive cases for new fields and negative cases for missing fields.
 
 ## Write Boundary and Evaluation Split Regression
 
-`run_write_boundary_regression.py` checks workspace initialization, history permission recovery, tmp cleanup, and prohibition of out-of-bounds writes. When adding cleanup logic, prove it will not delete `eval/`, `res/`, `input/`, the current incremental run, or change history.
+`run_write_boundary_regression.py` checks workspace setup, history permission restoration, `tmp/` cleanup, and out-of-bounds write guards. Any new cleanup rule must leave `eval/`, `res/`, `input/`, active incremental runs, and change history untouched.
 
-`run_evaluation_split_regression.py` verifies responsibilities of tools/checkers/flow/env, JSON store, approvals, incremental runs, candidate deployment, and report aggregation. It should not start expensive real model processes but use fixed workspaces and tools to directly invoke control logic.
+`run_evaluation_split_regression.py` covers the five evaluation domains, JSON store, approval freshness, incremental run isolation, staging, deployment, backup/restore, and report aggregation. It verifies control logic directly against fixed workspaces and tool calls without invoking expensive LLM runs.
 
 ## Console Regression Code Patterns
 
-`run_review_ui_regression.py` starts a local service on a temporary port, checking meta, state, design files, structure editing, approvals, suggestions, history recovery, and deletion via HTTP requests. Tests also actively request symbolic links and `../` out-of-bounds paths, expecting a 400 response.
+`run_review_ui_regression.py` spins up the local server on an ephemeral port and tests meta, state, design files, structured edits, approvals, suggestions, history restore, and deletion over HTTP. It also sends symlinks and `../` traversal paths and expects HTTP 400.
 
 ```python
 for unsafe_path in ("workflow%2Fconfig-link.yaml", "workflow%2F..%2Feval%2Fsummary.json"):
@@ -110,15 +109,15 @@ for unsafe_path in ("workflow%2Fconfig-link.yaml", "workflow%2F..%2Feval%2Fsumma
         raise AssertionError(f"unsafe preview unexpectedly passed: {unsafe_path}")
 ```
 
-This script uses a Python HTTP client against a local server without launching a browser. Shut down the server and its thread after the test. For separate browser validation, close the browser before cleaning its profile.
+The script tests the local API with a Python HTTP client without launching a browser, shutting down the server and worker thread afterward. If you run manual browser checks separately, close the browser before wiping its profile.
 
 ## How to Write Single-Variable Fixtures
 
-First construct a minimal legal baseline, then copy and only change the target field. For example, when testing that reference cannot be a directory, the valid spec uses `reports/result.json`, and the invalid spec changes only it to `reports/`. Do not simultaneously delete stage names, change templates incorrectly, and add absolute paths, as failures may stem from any rule.
+Build a minimal valid baseline first, then copy it and mutate only the field under test. When testing that `reference` cannot be a directory, for example, use `reports/result.json` in the valid spec and change only that field to `reports/` in the invalid spec—never delete stage names, break templates, and inject absolute paths all at once.
 
-Each negative test must assert a stable error code or key field, not just assert "an exception was raised". Positive tests must also check actual file content, registration, or hashes, not just that the function did not raise an error.
+Assert stable error codes or offending field names in negative tests instead of just checking that an exception occurred, and verify actual file contents, registrations, or hashes in positive tests rather than stopping at "no exception raised."
 
-Source code pattern: Scripts like `regression/run_write_boundary_regression.py` use temporary workspaces, explicit calls, and assertions.
+Source pattern: scripts like `regression/run_write_boundary_regression.py` use temporary workspaces, explicit calls, and on-disk assertions:
 
 ```python
 with tempfile.TemporaryDirectory() as temporary:
@@ -130,79 +129,79 @@ with tempfile.TemporaryDirectory() as temporary:
     assert not (Path(temporary) / "escaped.json").exists()
 ```
 
-Temporary directories isolate machine state and clean up upon completion; tests assert both files that should be created and files that should not be created to prove write boundaries. If failure artifacts need to be retained for debugging, a directory can be retained via an explicit environment variable, but regression should not pollute the repository by default.
+Temporary directories isolate state and clean up automatically; asserting both expected outputs and forbidden escapes proves write boundaries. Keep an opt-in env var if you need to retain artifacts for debugging, but keep default runs clean.
 
 ## Tool Test Design
 
-Tools require at least spec validation, source compile/import, parameter models, normal calls, boundary calls, failure structures, path escape, and repeated runs. When involving external programs, use controllable small commands, timeouts, and temporary cwd. Network-acquired tools should separate the downloader from business parsing, testing with local response fixtures without relying on the public internet in regression.
+Cover at least spec validation, compile/import, argument models, normal calls, boundary calls, failure payloads, path escapes, and repeated runs for every tool. Use small controlled commands, timeouts, and temporary cwds for external binaries. For networked tools, decouple fetching from parsing and test with local response fixtures instead of hitting live URLs in regressions.
 
-For generator tests, also verify config registration and generation state. Modify an existing file and regenerate: `create_only` preserves it, `refresh_scaffold` rejects a modified file, and explicit `force_replace` replaces it. In a batch, check for missing and duplicate registrations.
+For generator tests, verify config registration and generation state too: edit an existing file and regenerate to confirm `create_only` keeps edits, `refresh_scaffold` rejects modified files, and `force_replace` overwrites as requested. Check batch generation for missing or duplicate registrations.
 
 ## Checker Test Design
 
-Give each Checker rule a positive case and a negative case that changes only that condition. Verify imports, `Checker` inheritance, the description and `do_check()` docstring, and constructor arguments before exercising the direct runner. Expected invalid inputs should return `(False, evidence)`.
+Give every Checker rule a positive fixture and a single-fault negative fixture. Verify imports, `Checker` inheritance, `description` and `do_check()` docstrings, and constructor arguments before calling the direct runner; invalid inputs should return `(False, evidence)`.
 
-Command Checker tests whitelist rejection, expected return codes, unexpected return codes, and timeouts. File Checker tests relative paths, absolute paths, `..`, symbolic links, and missing files. Structure Checker tests top-level types, field types, missing fields, and boundary values.
+Cover rule-specific edges as well: command Checkers test allowlist rejections, expected exit codes, unexpected exit codes, and timeouts; file Checkers test relative paths, absolute paths, `..`, symlinks, and missing files; structure Checkers test top-level types, field types, missing fields, and boundary values.
 
 ## GuideDoc and config Test Design
 
-GuideDoc tests explicit section IDs, old title mappings, missing sections, duplicate sections, markers, valid content, and registration. Code blocks in user documentation should not be counted towards content length. After generation, read the Markdown to confirm commands and paths match the actual Makefile/config.
+GuideDoc tests cover explicit section IDs, legacy heading mappings, missing sections, duplicate sections, operation markers, effective prose length (excluding code blocks in user docs), and registration. Read back the generated Markdown to verify commands and paths match the actual Makefile and config.
 
-Config tests unknown placeholders, double braces, loop coverage, parent process path leakage, directory file contract, future references, unknown Checkers, parameter mismatches, and stage handoffs. YAML parsing is just the first layer; the final step must also execute static config checker.
+Config tests cover unknown placeholders, leftover double braces, loop settings, parent-path leaks, directory file contracts, future references, unknown Checkers, argument mismatches, and stage handoffs. YAML parseability is only the baseline—always run the static config checker afterward.
 
 ## Incremental and Version Management Test Design
 
-Initialize eval files and two deployed files in a temporary workspace. Create approval, start a run, stage candidates, and deploy. Assert deployed and backup hashes, applied changes, run ID, and approval mapping. Simulate failure while replacing the second file to check that the first is restored. Separately test that restore archives the current version, hiding a list entry keeps backups, and archive deletion preserves metadata.
+Seed a temporary workspace with eval files and two deployed files, approve a change, start a run, stage candidates, and deploy. Assert deployed and backup hashes, `applied_changes`, run IDs, and approval mappings. Simulate a failure replacing the second file to confirm the first rolls back, and separately test that restores back up the current file, list hiding preserves backups, and archive deletion preserves metadata.
 
-Test post-deployment regression failure separately from rollback during deployment. Use fixed failure and success commands to simulate a new repair attempt. For out-of-scope or external failures, verify that the report and actual receipt permit failed or blocked termination.
+Test post-deployment regression failures separately from mid-deployment rollback. Simulate fixing in a new attempt with deterministic failing/passing commands, and test out-of-scope or external blockers to verify the report and command receipt record a failed or blocked termination.
 
 ## Complete Example from Defect to Regression
 
-Problem: config generator allows `reference_files: [docs/]`. First write a minimal invalid spec and confirm old code passes the error; add specific file judgment in `_file_contract_errors()`; assert error includes field location; then add valid file paths to ensure no false positives. Subsequently run config component, delivery contract, evaluation split, and real generation workflow `make check`.
+Suppose the config generator accepts `reference_files: [docs/]`. Write a minimal invalid spec to reproduce the pass on old code, add concrete-file validation in `_file_contract_errors()` asserting the field path appears in the error, add a valid file path case to guard against false positives, and run config component tests, delivery contract, evaluation split, and `make check` on a generated workflow.
 
-Documentation synchronization explains why directories cannot be references, how to list deterministically existing files, and why unknown future files cannot be referenced in advance. This protects the regression mechanism, guides the Agent, and evaluation rules can still discover historical artifacts.
+Update the docs alongside the fix to explain why directories cannot be references, how to list existing concrete files, and why future outputs cannot be referenced early. That way regressions lock in the fix, docs guide Agents, and evaluation rules catch historical drift.
 
 ## Performance and Authenticity
 
-Deterministic regression should complete within seconds without invoking models. Real business tests are used to observe whether the Agent understands the task, whether it fails continuously, and product quality; the two cannot replace each other. To speed up real processes, batch generation followed by checks, limit reads, and parallel independent tools can be used, but results cannot be manually generated by the supervisor.
+Keep deterministic regressions model-free so they finish in seconds; use real business runs to check whether Agents understand tasks, avoid retry loops, and produce sound outputs—neither replaces the other. You can speed up real runs with batched post-generation checks, tighter read budgets, and parallel independent tools, but never let a supervisor hand-author deliverables.
 
-Test reports must record commands, interpreters, return codes, and known failures. If full regression stops early due to existing issues, run remaining targets separately and explicitly state which pass; do not vaguely write "regression failed" or "all passed".
+Include the command, Python interpreter, exit code, and any known failures in test reports. If a pre-existing failure halts `all` early, run the remaining targets individually and report exact per-target results instead of saying "regressions failed" or "all passed."
 
 ## Regression Extension Rules
 
-When adding new components, prioritize adding tests to existing responsibility targets; only create new targets when forming independent protocols, runtime costs, or dependency boundaries. New targets must enter `all`, use the passed interpreter, isolate workspaces, and be documented in README explaining the protected behavior. When deleting features, simultaneously delete assertions for lost objects; do not let outdated tests force implementations to retain meaningless text.
+When adding components, put tests in the closest matching target first; add a new target only for an independent protocol, runtime cost, or dependency boundary. Wire new targets into `all`, use the passed Python interpreter, isolate workspaces, and document what they protect in the README. When removing a feature, delete obsolete assertions at the same time so stale tests don't force dead text into code.
 
 ## Complete Directory of Existing Regression Scripts
 
-The following table is based on actual files `regression/run_*regression.py`. Secondary developers should first place defects into the script with the closest responsibility; only create new scripts when attribution is impossible.
+The table below reflects the actual `regression/run_*regression.py` files. Put fixes in the closest existing script first, creating a new script only when none fits.
 
 | Script | Protected Parent Workflow Contract | Extended Methods |
 | --- | --- | --- |
 | `run_builder_runtime_directory_regression.py` | `config.common.agent.loop_settings`, rejection of an unscoped setting, and Builder creation of `.workflow/tool_tests/logs` | Verify generated YAML and actual paths in an isolated workspace for directory or loop changes. |
 | `run_builder_stability_regression.py` | Command limits, plan appending, GuideDoc contract, Tool generation safety, and repeated build stability | Compare initial runs, reruns, and user-edited source when changing existing-file policies, hashes, paths, or detail checks. |
 | `run_checker_description_regression.py` | Generated Checker class descriptions, method docstrings, imports, and basic runtime protocols | When adding new renderers/rule types, generate and import that type to prevent runtime failures like `No description provided`. |
-| `run_delivery_contract_regression.py` | Broad delivery contracts from central design to complete sub-workflows: skeleton, config, Tool, Checker, GuideDoc, docs, Make, and migration | Only add true cross-component invariants; single-module details go into component scripts to avoid stale prompt strings becoming pseudo-contracts. |
-| `run_documentation_regression.py` | This `docs/` information architecture, links/images, development documentation detail, source analysis, and dynamic component lists | New documents add REQUIRED; new stages/UCTool/Checker/GuideDoc/regression should pass dynamic inventory requirements corresponding to development document class or file names. |
+| `run_delivery_contract_regression.py` | Broad delivery contracts from central design to complete sub-workflows: skeleton, config, Tool, Checker, GuideDoc, docs, Make, and migration | Add only true cross-component invariants; keep single-module details in component scripts so stale prompt strings never become pseudo-contracts. |
+| `run_documentation_regression.py` | This `docs/` information architecture, links/images, development documentation detail, source analysis, and dynamic component lists | Add new docs to REQUIRED; ensure new stages, UCTools, Checkers, GuideDocs, and regressions appear by class or filename in developer docs. |
 | `run_environment_setup_regression.py` | Workflow Builder root `setup.py`, `.workflow_builder/local.mk`, noninteractive config, command-line overrides, and secret boundaries | Test defaults, persistence, show/check, and invalid values for new environment fields. |
-| `run_evaluation_split_regression.py` | Five evaluation splits, JSON store, approval freshness, inc run isolation, candidate, deploy, backup recovery, and report aggregation | New JSON types, approval actions, state transitions, or deploy mappings go here first; must assert persisted results and file hashes. |
-| `run_living_plan_regression.py` | `workflow_implementation_plan.md` stage markers, required sections, appending idempotency, and non-overlapping predecessors | New stages or plan sections must have normal appending, same-stage retries, missing markers, duplicate markers, and predecessor coverage negative examples. |
-| `run_requirement_template_contract_regression.py` | Requirements manifest/input guide templates' expressiveness for Tool, Checker, environment, documentation, templates, and requirement tracking | New requirement categories add positive minimal mappings and single-field missing negative examples; do not treat a business name as a generic required item. |
-| `run_review_ui_regression.py` | Console HTTP API, report filtering/approval/suggestions/deletion, design reading/editing, workflow tree, progress, history recovery/deletion, and path safety | Frontend changes cannot only test DOM; read JSON/YAML/target files after API requests, covering revision conflicts and out-of-bounds paths 400. |
-| `run_write_boundary_regression.py` | Parent Agent, evaluation, incremental, history permission guardianship, and `tmp/` cleanup writable scope | New tools' writable roots or cleanup rules must add positive examples and negative examples for `..`, absolute paths, symbolic links, and unrelated directories. |
+| `run_evaluation_split_regression.py` | Five evaluation splits, JSON store, approval freshness, inc run isolation, candidate, deploy, backup recovery, and report aggregation | Add new JSON types, approval actions, state transitions, or deploy mappings here first, asserting persisted state and file hashes. |
+| `run_living_plan_regression.py` | `workflow_implementation_plan.md` stage markers, required sections, appending idempotency, and non-overlapping predecessors | Cover normal appends, same-stage retries, missing markers, duplicate markers, and predecessor-overwrite negative cases for new stages or sections. |
+| `run_requirement_template_contract_regression.py` | Requirements manifest/input guide templates' expressiveness for Tool, Checker, environment, documentation, templates, and requirement tracking | Add minimal positive mappings and single-field missing negative cases for new requirement categories without hardcoding business-specific names. |
+| `run_review_ui_regression.py` | Console HTTP API, report filtering/approval/suggestions/deletion, design reading/editing, workflow tree, progress, history recovery/deletion, and path safety | Don't stop at DOM tests for frontend changes; re-read JSON/YAML/target files after API calls and test revision conflicts plus HTTP 400 path escapes. |
+| `run_write_boundary_regression.py` | Parent Agent, evaluation, incremental, history permission guardianship, and `tmp/` cleanup writable scope | Add positive cases and negative cases covering `..`, absolute paths, symlinks, and unrelated directories for any new writable root or cleanup rule. |
 
 ## Current Regression Makefile and Explicit Execution
 
-`all` in `regression/Makefile` runs the ten targets in the Make excerpt above. `run_builder_runtime_directory_regression.py` is not part of `all`. Run it separately from the Workflow Builder root with the configured Python environment:
+`all` in `regression/Makefile` runs the ten targets listed in the Make snippet above. `run_builder_runtime_directory_regression.py` is not part of `all`; run it directly from the Workflow Builder root using the configured Python environment:
 
 ```bash
 python regression/run_builder_runtime_directory_regression.py
 ```
 
-If a script is a mandatory delivery gate, correct modification is adding the target to `regression/Makefile` and including it in `all`, while updating this list; it should not rely solely on documentation telling users to manually run an extra command. For expensive, network/model-dependent, or hardware-specific tests, retain explicit targets and clearly annotate why they do not enter deterministic `all`.
+If a script is a required delivery gate, add its target to `all` in `regression/Makefile` and update this table rather than asking users to run an extra manual command forever. Keep expensive, networked/model-backed, or hardware-specific tests as explicit targets and document why they stay out of deterministic `all`.
 
 ## New Regression Code Pattern
 
-Each script uses `tempfile.TemporaryDirectory()` or equivalent isolation, creates real artifacts via public core/UCTool, then reads back files to assert. The structure below is the minimal pattern; actual scripts should make specific assertions on error codes and persisted states:
+Each script isolates runs with `tempfile.TemporaryDirectory()`, generates real artifacts through public core/UCTool entry points, and reads files back to assert results. Use the minimal pattern below as a starting point, asserting specific error codes and persisted states in real tests:
 
 ```python
 with tempfile.TemporaryDirectory() as temporary:
@@ -221,16 +220,16 @@ with tempfile.TemporaryDirectory() as temporary:
         raise AssertionError("invalid input unexpectedly passed")
 ```
 
-`regression/Makefile` runs Python scripts directly; follow the existing `assert`/`main()` style for those tests. Give subprocesses argument arrays, a working directory, and timeouts. Check exit codes and keep bounded output in failure messages. Shut down threads, HTTP servers, and browsers before exiting.
+`regression/Makefile` executes Python scripts directly, so follow the `assert`/`main()` style. Pass argument arrays, an explicit working directory, and timeouts to subprocesses, check exit codes, bound captured output on failure, and shut down threads, HTTP servers, and browsers before exit.
 
 ## Secondary Development Acceptance Order
 
-1. First run `py_compile` and YAML/JSON parsing for the modified module to exclude low-cost syntax failures.
-2. Run one to three closest responsibility regression scripts from the table above, confirming new negative examples fail old implementations and pass new ones.
-3. Run `make regression`; if known failures cause `all` to terminate early, record precise assertions and run subsequent targets separately.
-4. Generate a new, controlled-scale business workflow, using supervision strategy to observe failure counts, product timestamps, and context compression, without generating sub-products for the Agent.
-5. Run `make check` on the generated sub-workflow, then select corresponding evaluation and incremental loops to confirm parent modifications do not merely pass static regressions.
+1. Run `py_compile` and YAML/JSON parsing on changed modules first to catch cheap syntax mistakes.
+2. Run one to three closest regression scripts from the table above, confirming new negative cases fail on the old code and pass on the fix.
+3. Run `make regression`; if a known issue stops `all` early, record the exact assertion and run remaining targets individually.
+4. Generate a fresh, small-scale business workflow and observe retry counts, artifact timestamps, and context compactions under supervision without writing child artifacts by hand.
+5. Run `make check` inside the generated sub-workflow, then run matching evaluation and incremental loops to verify the parent change holds end to end.
 
 ## Continue Reading
 
-After completing the parent workflow modification, developers also need to know "which components in the generated child workflows should be continued in development and how." Please continue reading the [Workflow Product Secondary Development Guide](07_generated_workflow_development.md).
+After changing the parent workflow, you also need to know which components inside generated child workflows can be extended and how. Continue to [Secondary Development Guide for Workflow Artifacts](07_generated_workflow_development.md).

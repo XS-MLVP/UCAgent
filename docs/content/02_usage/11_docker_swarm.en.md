@@ -1,18 +1,13 @@
 
 # Docker Swarm Deployment
 
-This guide prepares a 2- or 3-node Docker Swarm cluster and starts the UCAgent
-Master Web service with `make/master.mk`. Master runs as a Swarm service, and
-verification tasks launched from the Master Web Launch page run as single-instance
-`replicated-job` services. This mode requires [Docker Engine API 1.41 or later](https://docs.docker.com/reference/api/engine/version-history/#v141-api-changes).
+This guide sets up a 2- or 3-node Docker Swarm cluster and runs the UCAgent Master Web service using `make/master.mk`. Master runs as a Swarm service, and verification jobs launched from the Master Web Launch page run as single-instance `replicated-job` services (requiring [Docker Engine API 1.41 or later](https://docs.docker.com/reference/api/engine/version-history/#v141-api-changes)).
 
-The examples use Linux hosts and Docker Engine. Docker Desktop, Colima, and a
-remote Docker context can use the same Make targets, but Docker socket mounts,
-persistent paths, and the browser address must match the selected context.
+These examples run Make and Docker Engine directly on the Linux manager host. With Colima, Make checks the socket and creates the persistence directory through `colima ssh`; with other remote Docker contexts, those steps run on the local Make client while the remote daemon resolves bind mounts. Run these commands directly on the manager host, because switching context alone does not prepare the remote directories or socket.
 
 ## 1. Node plan
 
-The example uses three hosts. With two hosts, omit the `swarm-worker-2` steps.
+The example uses three hosts; if you have only two, skip the `swarm-worker-2` steps.
 
 | Node | Example address | Role | Purpose |
 | --- | --- | --- | --- |
@@ -20,19 +15,14 @@ The example uses three hosts. With two hosts, omit the `swarm-worker-2` steps.
 | `swarm-worker-1` | `192.168.10.12` | worker | Run verification jobs launched by Master Web |
 | `swarm-worker-2` | `192.168.10.13` | worker | Optional second job node |
 
-The addresses in the table and commands below are examples. Replace them with the actual addresses reachable between your nodes.
+The addresses in the table and commands below are examples—replace them with addresses reachable between your nodes.
 
-All nodes must reach one another by hostname or IP and use compatible Docker
-Engine versions. The task image must be pullable by every node where a task may
-run. The default image is `ghcr.nju.edu.cn/xs-mlvp/ucagent:latest`. The Make
-targets do not automatically forward private registry credentials. For a private
-image, log in and pull it on every eligible node first, or set `SWARM_IMAGE` to an
-image address available to all nodes. The initial image is large; consider running
-`docker pull <SWARM_IMAGE>` on the manager and workers first. For mutable tags,
-`swarm_init` also pulls on the manager to avoid a stale local tag differing from
-the digest resolved by Swarm. A fixed digest keeps the version consistent.
+All nodes need to reach each other by hostname or IP and run compatible Docker Engine versions. Every node that may run a task must also be able to pull the task image:
 
-Allow these ports between the nodes and, where noted, from the browser network:
+- The default image is `ghcr.nju.edu.cn/xs-mlvp/ucagent:latest`. Because the Make targets do not forward private registry credentials, log in and pull private images on every eligible node beforehand, or set `SWARM_IMAGE` to an image address accessible to all nodes.
+- The image is large, so consider running `docker pull <SWARM_IMAGE>` on the manager and workers ahead of time. For mutable tags, `swarm_init` also pulls on the manager so a stale local tag does not drift from the digest Swarm resolves; pinning a fixed digest keeps all nodes on the same version.
+
+Allow these ports between nodes (and from the browser network where noted):
 
 | Port | Protocol | Purpose |
 | --- | --- | --- |
@@ -41,10 +31,7 @@ Allow these ports between the nodes and, where noted, from the browser network:
 | `4789` | UDP | Overlay VXLAN traffic |
 | `8800` | TCP | Master Web, published by `make swarm_master` |
 
-Only `8800` needs to be reachable from the browser network. The first three
-ports must be reachable between all Swarm nodes. Restrict the sources in a
-production network; do not expose the Docker socket or Swarm management port to
-the public Internet.
+Only `8800` needs to be reachable from the browser network; the first three ports must be open between all Swarm nodes. In production, restrict source networks and keep the Docker socket and Swarm management port off the public Internet.
 
 ## 2. Install Docker and initialize the manager
 
@@ -108,8 +95,10 @@ ID                            HOSTNAME         STATUS  AVAILABILITY  MANAGER STA
 ...                           swarm-worker-2   Ready   Active
 ```
 
-Fix Docker service or node-to-node networking before continuing if a node is
-`Down` or `Drain`. Tasks have no node constraint by default, so a verification
+- `Down` means the node is offline. Check the Docker service and node-to-node networking.
+- `Drain` means the node is unavailable for scheduling. When maintenance is complete, run `docker node update --availability active swarm-worker-1` on the manager using the actual node name. Confirm `Ready` and `Active` with `docker node ls`.
+
+Tasks have no node constraint by default, so a verification
 job may run on any available worker or manager. To constrain jobs, add arguments
 such as `--constraint` to `launch.cluster.swarm_extra_args` in Master's configuration.
 This option requires the Docker CLI in the Master container; the Python Docker SDK path does not apply it.
@@ -191,8 +180,7 @@ Common Make targets and variables:
 | `UCAGENT_MASTER_SOURCE` | Empty | Optional host source tree mounted at `/UCAgent` in Master and child tasks |
 | `ARGS` | Empty | Additional UCAgent arguments appended to the Master CLI |
 
-This deployment target explicitly sets `SWARM_MASTER_PERSIST`; its default is `/tmp/ucagent_master` on the manager. It overrides the bare CLI default `./workspace`. Web Projects launches local processes; use Launch for Swarm tasks. For a
-long-running deployment, use a dedicated directory:
+This target passes `SWARM_MASTER_PERSIST` explicitly (defaulting to `/tmp/ucagent_master` on the manager), overriding the bare CLI's `./workspace` default. Note that Web Projects runs local processes, while Swarm jobs are started from Launch. For a long-running deployment, configure a dedicated persistence directory:
 
 ```bash
 sudo mkdir -p /srv/ucagent/master
@@ -203,13 +191,7 @@ make swarm_master \
   SWARM_MASTER_HOST=192.168.10.11
 ```
 
-`SWARM_MASTER_HOST` is used for the HTTP readiness check and the browser address
-printed at the end. Set it to a manager IP or DNS name reachable from both the
-host running Make and the browser. When Colima uses host publishing, it defaults
-to `127.0.0.1`; set it explicitly for a remote Docker context or another network
-topology. Master and child Agents
-use the overlay service name `ucagent_master:8800` internally, so do not use
-`SWARM_MASTER_HOST` as the internal child-Agent address.
+`SWARM_MASTER_HOST` is used for the HTTP readiness probe and the browser URL printed at the end, so set it to a manager IP or DNS name reachable from both the host running Make and your browser (it defaults to `127.0.0.1` under Colima host publishing, and should be set explicitly for remote Docker contexts or other network layouts). Internally, Master and child Agents communicate over the overlay network as `ucagent_master:8800`—never set `SWARM_MASTER_HOST` as the child Agent's internal callback address.
 
 Append `ARGS` when the default backend or another CLI option must be changed:
 
@@ -235,7 +217,7 @@ network must be available on the node that receives the job.
 Compilation runs in the Master container and tests run in the child task container.
 By default the task downloads a workspace archive from Master. With shared workspaces,
 all eligible nodes must access the same data at the same absolute path. For UVS, which
-needs the original compile path, see the [simulator guide](15_simulators.en.md#uvs).
+needs the original compile path, see the [simulator guide](15_simulators.md#uvs).
 
 ## 6. Inspect services and tasks
 
@@ -256,14 +238,9 @@ docker service ps "$task_service" --no-trunc
 docker service logs -f "$task_service"
 ```
 
-If a task does not reach running, inspect the full `docker service ps` error,
-then check that the target node can pull `SWARM_IMAGE`, reach the overlay
-network, and use the workspace sync and mount settings. The Task page also keeps
-stdout/stderr and the Swarm service state.
+If a task never reaches running, inspect the full `docker service ps` error, then verify that the target node can pull `SWARM_IMAGE`, reach the overlay network, and access the configured workspace sync/mount paths. The Task page also retains stdout/stderr and the Swarm service state.
 
-A 1/1 service and a registered child Agent establish the deployment path only.
-For end-to-end acceptance, confirm stage progression, final completion status,
-and the actual tests and reports in the workspace.
+Seeing a `1/1` service and a registered child Agent confirms that the deployment path works. To verify that verification itself succeeded, check stage progression, final task status, and the test reports and artifacts in the workspace.
 
 ## 7. Update, stop, and clean up
 
@@ -336,10 +313,7 @@ and exist on every eligible task node.
 
 ### The child Agent registers but verification stages do not advance
 
-Inspect the Task page output and the selected backend's authentication inside
-the child Agent container. Confirm that the model variables or credentials are
-actually available to the job. A running Master Web or 1/1 Swarm service does
-not establish that a model call or stage validation has completed.
+Check the Task page output and the selected backend's authentication state inside the child Agent container to verify that model variables or credentials actually reached the job (a running Master Web or `1/1` Swarm service only shows that the container started; stage progression still depends on model calls and validation).
 
 ### The browser cannot reach the printed address
 

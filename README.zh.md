@@ -9,15 +9,14 @@
 
 ## 项目简介
 
-UCAgent 是一个基于大语言模型的自动化硬件验证 AI 代理，专注于芯片设计的单元测试（Unit Test）。它根据 RTL 和设计规格生成测试用例、执行验证任务并生成报告，通过阶段检查保持文档、代码与运行结果一致。
+UCAgent 专注于芯片设计的单元测试（Unit Test）。它会读取 RTL 和设计规格，自动编写测试用例、运行仿真并整理交付报告，同时用阶段检查保证文档、代码和仿真结果一致。
 
-**核心特点：**
+主要能力：
 
-- 自动化芯片验证工作流
-- 支持功能覆盖率与代码覆盖率分析
-- 文档、代码与报告的一致性检查
-- 通过 MCP 与 OpenCode、Claude Code 等 Code Agent 协作
-- 提供终端交互界面（TUI）、多 Agent 协作和 Web 任务管理
+- 自动推进芯片单元测试流程，支持功能覆盖率与代码覆盖率分析
+- 在各阶段检查文档、代码与报告的一致性
+- 通过 MCP 接入 OpenCode、Claude Code 等外部 Code Agent
+- 提供终端界面（TUI）、多 Agent 协作和 Web 任务管理
 
 > [!TIP]
 > RISC-V Summit Europe 2026 UCAgent workshop 的幻灯片、代码和环境见 [tutorial-records](https://github.com/XS-MLVP/tutorial-records)。
@@ -40,7 +39,7 @@ export UC_ENV_CMD_BACKEND_EX_ARGS="-m opencode/deepseek-v4.1-flash-free"  # 使�
 
 设置后再启动 UCAgent；新终端需重新设置。
 
-下面的 **pip 和源码安装二选一**。使用发布版验证自己的 DUT，选 pip；运行仓库示例或修改源码，选源码安装。
+下面 **pip 和源码安装二选一**：直接用发布版验证自己的 DUT 选 pip；想跑仓库里的示例或修改源码，选源码安装。
 
 ## 从 pip 安装与使用
 
@@ -101,7 +100,7 @@ python -m pip install --upgrade pip  # 更新当前虚拟环境的 pip
 python -m pip install .  # 从当前源码安装 UCAgent 及依赖，并注册 ucagent 命令
 ```
 
-以下 Make 命令均在仓库根目录执行。新终端中先进入仓库并激活 `.venv`。Make 入口运行本地源码；修改源码后，需重新执行 `python -m pip install .` 更新已安装的 `ucagent` 命令。
+以上 Make 命令都在仓库根目录执行；每次新开终端后，先进入仓库并激活 `.venv`。Make 会直接运行本地源码，如果修改了源码并想让系统里的 `ucagent` 命令同步更新，再运行一次 `python -m pip install .` 即可。
 
 ### 2. 启动验证
 
@@ -115,15 +114,15 @@ make multi  # 打开 Global 对话界面，等待输入验证任务
 
 > 对 examples/Adder 进行 ToffeeUT 验证。
 
-`make multi` 默认在仓库根目录下创建 `workspace/`，首个任务的结果位于 `workspace/output/task-000001/workspace/ut_project/`（任务编号以实际为准）。运行时，在 Global 终端界面右侧的 Agent 树中点击对应任务（Super），即可打开该任务的阶段进度、消息和日志。
+`make multi` 默认在仓库根目录下创建 `workspace/`，首个任务的结果保存在 `workspace/output/task-000001/workspace/ut_project/`（以实际任务编号为准）。运行过程中，在 Global 终端右侧的 Agent 树里点开对应的任务（Super），就能看到它的阶段进度、对话消息和运行日志。
 
-也可以直接启动仓库 Adder 的单任务验证：
+也可以直接以单任务模式运行仓库自带的 Adder：
 
 ```bash
 make test_Adder  # 准备 workspace/Adder 并自动开始 Adder 单任务验证
 ```
 
-两个入口默认使用 OpenCode。`make test_Adder` 重新复制输入但不重置阶段进度；全新验证请使用空工作区。保留现有输入续跑用 `make continue_Adder ARGS='--tui --loop'`。Adder 有意保留位宽缺陷；若用例失败，请核对逐例结果和 CASE 报告，区分 DUT 缺陷与安装、构建或仿真器配置问题。更多 Make 参数见 `make help`。
+这两个入口默认都走 OpenCode。注意 `make test_Adder` 会重新复制输入文件，但不会清空已有阶段进度；想从头重跑请换一个空工作区，想保留现有输入直接续跑则执行 `make continue_Adder ARGS='--tui --loop'`。此外，示例 Adder 的位宽是故意写错的，如果看到用例失败，记得核对逐例结果和 CASE 报告，区分这是 DUT 本身的缺陷，还是环境、构建或仿真器配置问题。更多 Make 目标请运行 `make help`。
 
 ## 工作流选择
 
@@ -135,21 +134,21 @@ make test_Adder  # 准备 workspace/Adder 并自动开始 Adder 单任务验证
 | --- | --- |
 | `toffee-ut:ut` | 新 DUT 的完整 UT 验证 |
 
-当前源码的新单任务默认加载 `toffee-ut:ut`，用户配置可覆盖；pip 发布版以安装后的帮助为准。Global 根据对话选择工作流，以上请求明确使用 ToffeeUT。
+当前源码默认将新单任务指向 `toffee-ut:ut`（可通过用户配置覆盖）；pip 发布版以安装后的帮助输出为准。使用 Global 时，模型会根据对话意图挑选工作流，上面的提示词已经显式指定了 ToffeeUT。
 
-pip 用户可用 `ucagent --list-apps` 查看应用，单任务通过 `--application 应用ID:工作流名` 选择。源码单任务 Make 入口使用 `APPLICATION`，例如：
+pip 用户可以通过 `ucagent --list-apps` 查看可用应用，单任务通过 `--application 应用ID:工作流名` 指定；源码仓库的 Make 入口则通过 `APPLICATION` 变量传入：
 
 ```bash
 make test_Adder APPLICATION=toffee-ut:ut  # 显式选择 ToffeeUT 工作流运行 Adder
 ```
 
-Formal、RTL2Spec、DesignWithPPA、ACT4 等扩展在源码仓库中提供，不随框架 wheel 分发。其他工作流及其输入要求见[工作流指南](https://ucagent.open-verify.cc/content/01_start/05_architecture/)。
+Formal、RTL2Spec、DesignWithPPA、ACT4 等扩展在源码仓库中提供，不随框架 wheel 分发。其他工作流及其输入要求见[按任务选择应用](https://ucagent.open-verify.cc/content/04_case/applications/)。
 
-在源码仓库中无需模型即可运行[单元测试回归示例](examples/ToffeeUT/README.md)。仿真器配置和报告位置见[仿真器指南](https://ucagent.open-verify.cc/content/02_usage/15_simulators/)。
+排查编译和仿真环境时，可用仓库的[回归脚本](examples/ToffeeUT/README.md)执行预先写好的测试。仿真器配置和报告位置见[仿真器指南](https://ucagent.open-verify.cc/content/02_usage/15_simulators/)。
 
 ## 查看结果与继续任务
 
-以下以默认目录下的 ToffeeUT 示例为准，路径均相对于启动命令时所在的目录；选择其他工作流或自定义工作区、输出目录时，以实际配置为准：
+默认情况下，ToffeeUT 的结果存放在启动命令所在目录的以下位置（如果选择了其他工作流或自定义了工作区和输出目录，以实际路径为准）：
 
 - **Global 任务：** 结果位于 `workspace/output/task-*/workspace/ut_project/`。
 - **`make test_Adder`：** 结果位于 `workspace/Adder/ut_project/`。
@@ -158,7 +157,7 @@ Formal、RTL2Spec、DesignWithPPA、ACT4 等扩展在源码仓库中提供，不
 
 Global 中输入“继续任务 task-000001”（替换为实际任务 ID）可恢复暂停任务。单任务控制台使用 `task_status` 查看进度，`loop` 继续。
 
-相同 workspace 用于恢复原项目。另建项目可指定新目录：pip 使用 `ucagent workspace_B --agent-mode multi --backend opencode --tui --log`；源码使用 `make multi MULTI_WORKSPACE=workspace_B`。
+需要换个新项目时，指定另一个目录即可：pip 用户运行 `ucagent workspace_B --agent-mode multi --backend opencode --tui --log`，源码用户运行 `make multi MULTI_WORKSPACE=workspace_B`。如果仍传入原 workspace，则会继续上次的任务。
 
 ## TUI 界面与基本操作
 
@@ -245,10 +244,12 @@ pip 用户先激活安装时的虚拟环境。源码用户激活安装依赖的�
 
 ## 获取更多帮助
 
+- [认识 UCAgent](https://ucagent.open-verify.cc/content/01_start/05_architecture/)
+- [用户手册](https://ucagent.open-verify.cc/content/user/)
+- [开发者手册](https://ucagent.open-verify.cc/content/03_develop/00_index/)
 - [Global Agent 上手](https://ucagent.open-verify.cc/content/02_usage/13_global_agent/)
 - [TUI 使用说明](https://ucagent.open-verify.cc/content/02_usage/04_tui/)
 - [参数说明](https://ucagent.open-verify.cc/content/02_usage/03_option/)
-- [定制开发](https://ucagent.open-verify.cc/content/03_develop/01_quick_start/)
 - [GitHub Issues](https://github.com/XS-MLVP/UCAgent/issues)
 
 ## 参与贡献

@@ -25,7 +25,7 @@ The `workspace/` directory under the business root saves design, final workflow,
 - `input_example_manifest.yaml`: File mapping and sources for example targets.
 - `workflow_build.yaml`: Central workflow spec, files, tools, Checker, GuideDoc, and environment design.
 
-Subsequent stages must read and update the marked areas of the plan for the current phase without overwriting preceding content. Central design changes must be synchronized across the manifest and final artifacts; modifying only one file is insufficient.
+Each stage reads the plan and updates only its own marked section without overwriting earlier content. When the central design changes, sync the manifests and final artifacts instead of editing only one file.
 
 ## workflow Deliverables
 
@@ -49,7 +49,7 @@ The Builder's `run` restores user write permissions on `.ucagent/history/` durin
 
 Public files of the generated workflow include the README, docs, configs, Makefile, setup, requirements, tools, and business Checkers. `.workflow/` contains specs, internal Checkers, unit tests, and the list of required deliverables in `.workflow/acceptance_rules.yaml`.
 
-`reference_files` and `output_files` represent stage contracts and must be listed with specific filenames. References must exist before the stage begins, while outputs are produced or updated by the current stage. Directory structure displays should be placed in documentation or manifests; directories cannot be used to impersonate file references.
+`reference_files` and `output_files` define each stage's file-level handoff and must list concrete filenames. References must exist before the stage begins, while outputs are created or updated by that stage. Put directory trees in docs or manifests—don't list a directory path as a file reference.
 
 ## Key JSON Ownership
 

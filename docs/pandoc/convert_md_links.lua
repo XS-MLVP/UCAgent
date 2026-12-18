@@ -5,13 +5,6 @@ local file_to_id = {}
 local processed_headers = {}
 local html_anchors = {}  -- Store HTML anchor IDs
 
--- Extract filename without extension and path
-local function extract_basename(path)
-  local without_ext = path:gsub("%.md$", "")
-  local basename = without_ext:match("([^/]+)$") or without_ext
-  return basename
-end
-
 -- Normalize text to create an ID (handles Chinese and English)
 -- Matches Pandoc's auto ID generation behavior
 local function normalize_text_to_id(text)
@@ -46,9 +39,9 @@ function Pandoc(doc)
   -- Also extract HTML anchors
   local current_section_id = nil  -- Track current section for list items
   
-  -- Visit nested layout containers in document order so each input file still
-  -- maps to its own H1 when web-only styling wraps headings in a Div.
-  doc = doc:walk({traverse = "topdown", Block = function(block)
+  -- Traverse nested layout containers, but never count the list-of-figures,
+  -- tables and listings headings that pandoc-crossref inserts in metadata.
+  doc.blocks = doc.blocks:walk({traverse = "topdown", Block = function(block)
     if block.t == "Header" then
       local header_text = pandoc.utils.stringify(block.content)
       local id = normalize_text_to_id(header_text)
@@ -68,15 +61,7 @@ function Pandoc(doc)
         
         -- Map current input file to this H1 ID
         if file_index <= #input_files then
-          local filepath = input_files[file_index]
-          local basename = extract_basename(filepath)
-          local content_path = filepath:gsub("^docs/content/", "")
-          
-          -- Register all path variants
-          file_to_id[basename] = id
-          file_to_id[filepath] = id
-          file_to_id[content_path] = id
-          
+          file_to_id[input_files[file_index]] = id
           file_index = file_index + 1
         end
       else
@@ -144,67 +129,58 @@ function Pandoc(doc)
     return block
   end})
   
-  -- Second pass: convert .md links to section references
-  return doc:walk({
+  -- Resolve links and images relative to their source chapter. Several sections have
+  -- their own 00_index.md or 00_overview.md and share the same basename.
+  file_index = 0
+  local source_dir = "."
+  local site_url = doc.meta.site_url and pandoc.utils.stringify(doc.meta.site_url)
+  doc.blocks = doc.blocks:walk({
+    traverse = "topdown",
+    Header = function(el)
+      if el.level == 1 then
+        file_index = file_index + 1
+        source_dir = pandoc.path.directory(input_files[file_index] or ".")
+      end
+    end,
+    Image = function(el)
+      if not el.src:match("^%a[%w+.-]*:") and not pandoc.path.is_absolute(el.src) then
+        el.src = pandoc.path.join({source_dir, el.src})
+        return el
+      end
+    end,
     Link = function(el)
       local target = el.target
       
-      -- Skip external links
-      if target:match("^https?://") or target:match("^ftp://") or target:match("^mailto:") then
+      -- External URLs and local anchors are already complete.
+      if target:match("^%a[%w+.-]*:") or target:match("^[#/]") then
         return el
       end
-      
-      -- Process markdown file links
-      if target:match("%.md") then
-        -- Clean up target
-        target = target:gsub("^%./", "")
-        
-        -- Extract file and anchor parts
-        local file_part, anchor_part = target:match("^(.-)/?#(.+)$")
-        if not file_part then
-          file_part = target
-          anchor_part = nil
-        end
-        
-        -- Remove ../ but keep folder structure
-        file_part = file_part:gsub("%.%./", "")
-        
-        -- Get basename
-        local basename = extract_basename(file_part)
-        
-        -- Try multiple lookup strategies
-        local section_id = file_to_id[basename] or file_to_id[file_part]
-        
-        -- Try matching by basename in all registered files
-        if not section_id then
-          for registered_path, id in pairs(file_to_id) do
-            if extract_basename(registered_path) == basename then
-              section_id = id
-              break
-            end
-          end
-        end
-        
+
+      target = target:gsub("^%./", "")
+      local directory = source_dir
+      while target:match("^%.%./") do
+        directory = pandoc.path.directory(directory)
+        target = target:sub(4)
+      end
+      local file_part, anchor_part = target:match("^(.-)/?#(.+)$")
+      file_part = file_part or target
+      local relative = pandoc.path.join({directory, file_part})
+      local section_id = file_to_id[relative]
+      if section_id then
         if anchor_part then
-          -- Check if this is an HTML anchor first
-          if html_anchors[anchor_part] then
-            el.target = "#" .. html_anchors[anchor_part]
-          else
-            -- Use normalized anchor
-            local anchor_id = normalize_text_to_id(anchor_part)
-            el.target = "#" .. anchor_id
-          end
-        elseif section_id then
-          -- Link to the file's H1 section
-          el.target = "#" .. section_id
-        else
-          -- Fallback: use filename-based ID
-          local fallback_id = basename:gsub("_", "-"):lower()
-          el.target = "#" .. fallback_id
+          section_id = html_anchors[anchor_part] or normalize_text_to_id(anchor_part)
         end
+        el.target = "#" .. section_id
+      elseif site_url and relative:match("^docs/") then
+        -- Other guides, the introduction and downloads live on the website.
+        -- Never fall back to a same-named page in this PDF.
+        local url_path = relative:sub(6):gsub("%.md$", "/")
+        el.target = site_url:gsub("/$", "") .. "/" .. url_path
+        if anchor_part then el.target = el.target .. "#" .. anchor_part end
       end
       
       return el
     end
   })
+  return doc
 end

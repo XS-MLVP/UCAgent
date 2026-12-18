@@ -1,0 +1,14 @@
+{# The locale redirect and landing page precede the three public sections. #}
+<nav class="md-tabs uc-sections" aria-label="{{ lang.t('tabs') }}" data-md-component="tabs">
+  <ul class="md-tabs__list md-grid">
+    {% for section in nav.items[2:] %}
+      {% set entry = section.children[0] if section.children else section %}
+      <li class="md-tabs__item">
+        <a class="md-tabs__link" href="{{ entry.url | url }}"
+           {% if section.active %}aria-current="{{ 'page' if entry == page else 'true' }}"{% endif %}>
+          {{ section.title }}
+        </a>
+      </li>
+    {% endfor %}
+  </ul>
+</nav>

@@ -1,26 +1,16 @@
 
 # Web Master User Guide
 
-See [Project Workspaces](15_workspaces.md) for shared CLI, single/multi and Web project rules.
-
-This document provides the complete operational workflow for UCAgent Web Master:
-
-1. Access the Master dashboard to view Agent status
-2. Create/open single or multi projects in Projects, or upload and compile DUT tasks in Launch
-3. Manage task lifecycle on the Task page
-4. Perform batch stage operations and review results on the Agent page
-
----
+Web Master manages projects, tasks and agents in a browser. For your first launch, see the [illustrated tutorial](../01_start/04_master_mode.md). If you already have the dashboard open, choose the page that matches your task.
 
 ## 1. Feature Overview
 
-Web Master is not just a status display; it is a complete task management entry point. Core capabilities include:
-
-1. Dashboard: Agent list, filtering, sorting, pagination, and offline policies
-2. Launch: Workspace creation, file import/upload, module parsing, compilation, and launch parameter preview
-3. Task: Hosted task list, status filtering, log viewing, stop/delete
-4. Agent: Stage quick actions (HM/Skip/LFail/LPass), stage file viewing, and Diff comparison
-5. Web Terminal: Online terminal access (can run in parallel with local terminals)
+- **Projects:** Create, open or resume single and multi projects in their [project workspaces](15_workspaces.md).
+- **Launch:** Upload circuit code and specifications, parse modules, compile and preview launch options.
+- **Dashboard:** View online and offline agents, filter by status and sort the list.
+- **Task:** Inspect managed tasks and logs, stop a task or delete it.
+- **Agent:** Inspect stage files, compare changes, configure reviews or skip a stage.
+- **Web Terminal:** Open a browser terminal alongside your local terminal.
 
 ---
 
@@ -28,7 +18,7 @@ Web Master is not just a status display; it is a complete task management entry 
 
 ### 2.1 Starting Master
 
-Master retains a local Console for executing Master API, task, terminal, status, and file management commands, but it does not initialize, probe, or invoke API/command-line model backends. When executing model work commands such as `loop`, `chat`, or `next_round`, `BlankBackend` directly returns "not supported" and does not invoke the model.
+Master keeps a local Console for Master API, task, terminal, status, and file management commands, without initializing, probing, or calling any model backend. If you run model commands such as `loop`, `chat`, or `next_round`, `BlankBackend` immediately returns an unsupported error.
 
 ```bash
 
@@ -57,19 +47,13 @@ If password protection is required:
 ucagent --as-master-persist --as-master --as-master-password "your_password"
 ```
 
-This password protects HTTP pages and all four task/agent terminal and Web Console
-WebSocket proxies. The proxy authenticates Master credentials before connecting upstream
-with child credentials. Without a password, pages and proxies do not require login; do not
-expose a passwordless Master to untrusted networks.
-For heartbeat registration, set `--as-master-key <key>` on the Master and pass `--master <host:port> <key>` to each Agent.
+This password protects the HTTP pages as well as all four task/agent terminal and Web Console WebSocket proxies—each proxy authenticates Master credentials first before connecting upstream with child credentials. Without a password, pages and proxies allow unauthenticated access, so never expose a passwordless Master on an untrusted network. For heartbeat registration, pass `--as-master-key <key>` on Master and `--master <host:port> <key>` to each Agent.
 
-Starting Master itself does not require a model address, API Key, or model name. If you need to launch child Agents from the Launch page, you can configure model variables in the Master process environment; these are only used to construct the launch environment for child Agents.
+Starting Master itself requires no model URL, API key, or model name. To spawn child Agents from the Launch page, set the model environment variables on the Master process so child environments can inherit them.
 
-The `--backend` flag in Master mode is used to set the default backend when launching child Agents from the Launch page; the current Master process always uses a model-less backend.
+In Master mode, `--backend` sets the default backend for child Agents started from the Launch page; the Master process itself always runs without a model backend.
 
-When Master and child Agents should run in Docker Swarm, follow the [Docker Swarm deployment guide](11_docker_swarm.md)
-to prepare a 2- or 3-node cluster, then run `make swarm_master` on a manager. The
-target starts Master Web and sets `docker_swarm` as the Launch page's default mode.
+To run Master and child Agents in Docker Swarm, set up a 2- or 3-node cluster following the [Docker Swarm deployment guide](11_docker_swarm.md), then run `make swarm_master` on a manager node. This starts Master Web and sets `docker_swarm` as the Launch page's default mode.
 
 ### Projects and Launch
 
@@ -79,13 +63,16 @@ A management root can register several project roots. Each multi project uses it
 
 ### Sharing Management with Multi
 
-One Master writes each management root. Multi connects to it and reuses `/api/tasks`, `/api/relaunch`, stop, CMD control and events; Web displays the same tasks. New tasks receive persistent sequential IDs such as `task-000001`, and completed records remain available. In-place relaunch retains `task_id/workspace_id`, uses a new `client_id`, and preserves preparation logs and accepted artifacts under `.ucagent/master_db/task_history/`; see [Global Agent](13_global_agent.md) for Global/Super/Sub text log locations.
+One Master owns database writes for each management root. Multi connects to it and reuses `/api/tasks`, `/api/relaunch`, stop, CMD control, and events, so the Web UI displays the same tasks:
 
-The shared queue still enforces the physical `master_api.max_task_count` limit. Multi additionally declares session execution capacity and named resources; paused work releases execution capacity only after its writers drain. See [Global Agent](13_global_agent.md) for default sessions, reuse decisions and capability differences.
+- New tasks receive persistent sequential IDs such as `task-000001`, and completed records remain accessible.
+- In-place relaunches keep `task_id/workspace_id` while assigning a new `client_id`, and store preparation logs and accepted artifacts under `.ucagent/master_db/task_history/` (see [Global Agent](13_global_agent.md) for Global/Super/Sub text log locations).
+
+The shared queue still enforces `master_api.max_task_count`. Multi also tracks session execution capacity and named resources; paused tasks release their execution slots only after active worker processes finish draining. See [Global Agent](13_global_agent.md) for default sessions, reuse rules, and capability differences.
 
 ### 2.2 Connecting Agent to Master
 
-Prepare a unit testing workspace as shown in [Normal Mode](../01_start/02_normal_mode.md). When Master requires a registration key:
+Add `--master` and the Master address to the task's launch command. These examples use a [prepared ToffeeUT workspace](../01_start/02_normal_mode.md). When Master requires a registration key:
 
 ```bash
 ucagent toffee-ut workspace/Adder Adder --master 127.0.0.1:8800 your_key
@@ -108,7 +95,7 @@ docker run --init -it --rm -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/works
 
 Visit `http://localhost:8800`. Container paths are rooted at `/workspaces`; place DUT inputs in the host mount directory or upload them through Launch. Configure model clients inside the container; host login state is not available unless mounted.
 
-If child Agents use an API model, export model variables on the host as described in [Direct Usage](01_direct.md#1-configure-the-model), then use this command instead of the `docker run` above. Bare variable names after `-e` let Docker read the current environment:
+If child agents use LangChain, [configure the model API](01_direct.md#1-configure-the-model) on the host, then use this command instead of the `docker run` above. Bare variable names after `-e` let Docker read the current environment:
 
 ```bash
 docker run --init -it --rm -e OPENAI_API_BASE -e OPENAI_API_KEY -e OPENAI_MODEL -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --backend langchain  # Pass API settings to child Agents
@@ -140,6 +127,8 @@ Choose either `-e` or `--env-file`. Keep credential files private and out of ver
 3. Sort by fields (last_seen/stage position, etc.)
 4. Paginate through large-scale Agent lists
 5. Batch delete offline Agents
+
+Status filters apply to the current page. Search results can also be limited to the loaded page. If an Agent is missing, clear filters and page through the list, or look up its task ID on the Task page. An empty filtered view does not mean all tasks have stopped.
 
 The list and Detail progress bars count completed and skipped stages, with separate completed and skipped totals. Starting the last stage does not fill the bar. Legacy records without stage state show completion as unavailable rather than inferring completion from the current stage index.
 
@@ -177,7 +166,11 @@ launch:
     simulator: [vcs, verilator, gsim, uvs]
 ```
 
-The list must be nonempty and contain unique names. Only configured simulators are displayed and considered for automatic selection. The page checks the Master process's `PATH` for `picker` and each simulator executable. Unavailable choices are gray and disabled; hover to see the reason, or click **Refresh** to detect again. Refresh preserves a manual selection while it remains available; otherwise, it selects the first available candidate by priority. When none are available, nothing is selected and compilation is disabled. Compilation runs in the Master environment; compile logs determine license and toolchain readiness.
+The `simulator` list must be nonempty with unique entries; only configured simulators are shown and eligible for auto-selection. The page inspects the Master process's `PATH` for `picker` and each simulator binary:
+
+- Unavailable options appear grayed out and disabled (hover to view the reason); click **Refresh** to re-detect.
+- Refreshing keeps your manual selection if it is still available, or falls back to the highest-priority available simulator. If none are available, nothing is selected and compilation is disabled.
+- Compilation runs in the Master environment, so check the compile logs for license and toolchain readiness.
 
 | Simulator | Waveform suffix configured at compile time | Access mode |
 | --- | --- | --- |
@@ -186,15 +179,19 @@ The list must be nonempty and contain unique names. Only configured simulators a
 | VCS | `.fsdb` | `--rw dpi` |
 | UVS | `.usdb` | `--rw dpi` |
 
-The selection applies to single and batch compilation. A running batch keeps its selected simulator for every compile and launch request. Changing the simulator requires recompilation before launch. Launch and Relaunch reuse an existing compiled package's recorded simulator without repeating compiler availability detection. Single-task YAML imports use a top-level `simulator: vcs`, and compile API requests use a string `simulator` field. Omitting it selects the first available candidate by configured priority. Batch tasks use the shared form selection. Extra `picker_args` cannot override the simulator, access mode, waveform filename or target name. See the [unit testing simulator guide](15_simulators.md) for backend inputs and setup.
+Simulator selection works uniformly across single and batch runs:
 
-Launch defaults to `mcp_server: true` and `mcp_server_no_file_tools: false`, starting MCP with file tools for new tasks. The actual tools remain subject to workflow registration, `tools.ignore_tools` / `tools.selected_tools`, and file permissions. Switching backends, generating command previews, and submitting single or batch tasks preserve the current file-tool setting.
+- **Batches and switching**: A batch keeps its selected simulator for all compile and launch requests. Changing the simulator requires recompilation before launching; Launch and Relaunch reuse the simulator recorded in an existing compiled package without rechecking compiler availability.
+- **YAML and API fields**: Single-task YAML imports use a top-level `simulator: vcs`, and compile API requests accept a string `simulator` field (omitting it picks the first available candidate by priority). Batch tasks share the form selection.
+- **Extra arguments**: Additional `picker_args` cannot override the simulator, access mode, waveform filename, or target name. See the [unit testing simulator guide](15_simulators.md) for backend inputs and configuration.
 
-Task workflows can declare required MCP tool names in `runtime_options.required_mcp_tools`; the default empty list adds no requirements. Before MCP starts, the final tool set is checked, and missing tools produce a diagnostic with recovery instructions. Multi-agent supervisor MCP endpoints expose tools according to delegation permissions and do not apply this task-workflow list.
+Launch defaults to `mcp_server: true` and `mcp_server_no_file_tools: false`, starting MCP with file tools for new tasks (subject to workflow registration, `tools.ignore_tools` / `tools.selected_tools`, and file permissions). Switching backends, generating command previews, and submitting single or batch tasks all preserve your file-tool choice.
 
-These defaults affect newly launched tasks only. For an existing task, pause execution and run `mcp_server_status` in its Console to record the listening host and actual port before calling `stop_mcp_server`. Run `start_mcp_server <host> <port>` on the original address without `--no-file-ops`. Check the status again. Once `state` is `ready`, reconnect to `/mcp` at the reported address, refresh the client's tool list, and check that the required file tools are available.
+Task workflows can declare required MCP tool names in `runtime_options.required_mcp_tools` (empty by default). Before MCP starts, the resolved tool set is checked and any missing required tools fail with a diagnostic and recovery steps. Multi-agent supervisor MCP endpoints expose tools based on delegation permissions rather than this workflow list.
 
-Docker, Docker Swarm, and Kubernetes launches retain the application providers resolved by Master. Local application projects and additional Python import directories declared in their manifests are mounted at the same absolute paths inside the container; existing mounts covering those paths are reused. With `UCAGENT_MASTER_SOURCE`, mount sources for repository applications are translated to that host checkout. Execution nodes must have access to those host directories, and images must still contain application dependencies. Installed applications continue to resolve by ID inside the image.
+These defaults apply only to newly launched tasks. To enable file tools on an existing task, pause it, run `mcp_server_status` in its Console to note the listening host and port, run `stop_mcp_server`, and restart it with `start_mcp_server <host> <port>` (omitting `--no-file-ops`). Once `state` returns `ready`, reconnect to `/mcp` at that address and refresh the client's tool list.
+
+Docker, Docker Swarm, and Kubernetes launches preserve the application providers resolved by Master. Local application projects and extra Python import directories listed in their manifests are mounted at the exact same absolute paths inside the container (existing mounts covering those paths are reused); with `UCAGENT_MASTER_SOURCE`, repository application mounts map to that host checkout. Execution nodes must have access to those host directories, and container images still need the application's dependencies. Installed applications continue to resolve by ID inside the image.
 
 ### 4.2 Best Practices
 
@@ -212,7 +209,7 @@ Docker, Docker Swarm, and Kubernetes launches retain the application providers r
 4. The Launch Queue panel supports drag-and-drop or ▲▼ buttons to adjust the launch order of waiting tasks; resubmitted tasks are placed at the end of the queue
 5. The Waiting statistic on the Master page is displayed at the same level as TOTAL/ONLINE/OFFLINE to show the current number of waiting tasks
 6. The Task page summary bar persistently displays the current maximum concurrency (`master_api.max_task_count`)
-7. Waiting tasks can be cancelled in the Launch Queue panel; cancellation deletes the task record and its workspace directory
+7. To cancel a waiting task, enable **Show delete** on the Task page, then select **Cancel** in Launch Queue. Confirming deletes the waiting task record and its workspace directory.
 
 ---
 
@@ -224,7 +221,7 @@ Docker, Docker Swarm, and Kubernetes launches retain the application providers r
 2. Paginate through tasks
 3. View task details (command, registration status, PID)
 4. View stdout/stderr logs
-5. Stop tasks and delete records
+5. Enable **Show delete** to use **Stop** and **Delete**. Three seconds after a successful **Stop** request here, the page automatically tries to delete the record. The server rejects deletion if the task is still stopping. To keep the record, enable **Show stop** on Dashboard and click **Stop** next to the starting or running managed instance.
 6. Adjust the launch order of waiting tasks and cancel waiting tasks in the Launch Queue panel (see 4.3)
 
 ### 5.2 Typical Troubleshooting Path
@@ -235,6 +232,12 @@ Docker, Docker Swarm, and Kubernetes launches retain the application providers r
 4. Task always waiting: Parallel tasks have reached the `master_api.max_task_count` limit; the queue position is visible in the details page, wait for automatic launch or cancel the task
 
 For `HTTP listeners failed to start`, the error identifies the service and conflicting TCP address or Unix socket path. Automatically generated socket paths fall back to a unique name when occupied; service status and heartbeats report the actual path. An explicitly configured `--sock` path still fails on a conflict, and existing paths are never automatically deleted.
+
+### 5.3 Paged History and Long Runs
+
+Tasks and the waiting queue paginate via server cursors with up to 100 entries per page (queue reordering applies only within the current contiguous window). On the task detail page, Executions / Subs let you page through archived runs and Subs and open execution-scoped details; Dashboard search and pagination also run server-side so background refreshes no longer pull full history.
+
+Management records are stored in `.ucagent/master_db/management.sqlite3`. Legacy JSON management directories require an explicit offline import; see [architecture](../03_develop/12_multi_agent_architecture.md#history-storage-and-resource-bounds).
 
 ---
 
@@ -274,11 +277,15 @@ The file viewer defaults to approximately 92% of the viewport width and 88% of i
 
 ### 6.4 Activity and System Logs
 
-The lower-right Output panel opens on **Activity**: model/backend messages, tool calls and results, and operation-result notices. Tool and stage logs, ordinary stdout/stderr, streamed command output, HTTP access records, and service diagnostics appear under **System logs**, whose tab indicates warnings and errors. **Raw output** retains captured process console text for troubleshooting. Long tool results and recent command results can be expanded.
+The lower-right Output panel provides three live views (long tool outputs and recent command results can be expanded):
 
-Web and TUI display model messages independently; attaching or detaching TUI does not remove messages from Web. Scrolling upward pauses following; use the new-output prompt to return to the bottom. Clear affects only this browser's current view, leaving shared logs and other terminals intact. Each view has independent record and text-size limits, with explicit notices for eviction, oversized records, and process restarts.
+- **Activity** (default): Shows model/backend messages, tool calls and results, and operation status notices.
+- **System logs**: Collects tool and stage logs, stdout/stderr, streamed command output, HTTP access records, and service diagnostics; the tab flags warnings and errors.
+- **Raw output**: Captures raw process console output for low-level troubleshooting.
 
-These views show framework-captured interactions and logs, not an external CLI's complete private context. Multi saves per-Agent text files only when logging is enabled; events remain live-only. Historical tasks can read saved text logs. See [Global Agent](13_global_agent.en.md#local-message-and-log-archives) for paths and retention. Web retains Activity / System logs / Raw output live views; Super/Sub TUI Console shows system output without HTTP.
+Web and TUI display model messages independently, so attaching or detaching the TUI never clears messages from Web. Scrolling up pauses auto-follow (click the new-output prompt to jump back to the bottom), and Clear resets only the active browser tab without touching shared logs or other terminals. Each view enforces its own record and size limits, surfacing explicit notices for trimmed entries, oversized payloads, and process restarts.
+
+These views reflect framework-captured interactions and logs rather than an external CLI's full private context. Multi saves per-Agent text files only when logging is enabled—live events are not persisted to disk, though historical tasks can still open saved text logs (see [Global Agent](13_global_agent.md#local-message-and-log-archives) for paths and retention). Super/Sub TUI Consoles show system output without HTTP records.
 
 Restart the corresponding UCAgent process and refresh the page after upgrading. Refreshing alone cannot add the classified API to an already-running older process.
 
@@ -288,7 +295,11 @@ Restart the corresponding UCAgent process and refresh the page after upgrading. 
 
 When tasks use archived workspaces, the child Agent's `master_api.sync_workspace.on_stage_complete` and `on_exit` synchronize the workspace back to Master at stage completion and exit by default. The default filters retain the unit test results directory (normally `ut_project/results/`) and Picker native databases and omit caches and other temporary files. For cases that need the original run path, see the [VCS viewer guide](10_vcs.md) and [UVS setup](15_simulators.md#uvs).
 
-`master_api.sync_workspace.ignore_patterns` applies when Master packages a download and when a child Agent packages a sync-back upload. Each uses its own resolved configuration. A custom list replaces the entire default list. Excluding DUT databases affects coverage collection in child tasks; excluding result directories removes reports and referenced waveforms from Master. Reload affected services/tasks after changing configuration; previously filtered files are not restored automatically.
+`master_api.sync_workspace.ignore_patterns` applies both when Master packages downloads and when a child Agent uploads sync-back archives, with each side reading its own resolved configuration:
+
+- A custom list replaces the entire default list.
+- Excluding DUT databases disrupts coverage collection in child tasks; excluding result directories strips reports and referenced waveforms from Master.
+- Reload affected services or tasks after updating the config—previously filtered files are not restored automatically.
 
 ---
 
@@ -347,8 +358,3 @@ This is usually due to registration delay or proxy chain issues; first check the
 
 1. TUI: Local quick debugging, fine-grained command operations
 2. Web: Centralized management, multi-task operations, remote collaboration
-
-
-### Paged History and Long Runs
-
-Tasks and the waiting queue use server cursors, with at most 100 entries per page. Queue reordering changes only the current contiguous window. The task detail Executions / Subs actions page through archived runs and Subs, opening exact execution-scoped details. Dashboard search and pagination run server-side; background refreshes no longer download all history. Management records live in `.ucagent/master_db/management.sqlite3`. Existing JSON data requires explicit offline import; see [architecture](../03_develop/12_multi_agent_architecture.en.md#history-storage-and-resource-bounds).

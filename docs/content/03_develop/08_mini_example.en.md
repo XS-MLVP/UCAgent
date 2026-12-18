@@ -1,5 +1,5 @@
 
-# Mini Example
+# Two stages for project documentation
 
 `examples/MiniWorkflow/` demonstrates a custom workflow in two stages. The first reads Calculator's README and produces an analysis. The second uses that analysis to write a user guide. The example works with Markdown and requires no RTL compilation or simulation.
 
@@ -21,16 +21,16 @@ In `mini.yaml`, `applications: []` uses the framework on its own, and `output: d
 
 ## 2. Running
 
-First, complete the [source installation](../01_start/00_installation.md#path-b-source-installation), activate the virtual environment, and then follow the [direct usage](../02_usage/01_direct.md#1-configure-the-model) to configure the model. Execute from the repository root:
+Complete the [source installation](../01_start/00_installation.md#path-b-source-installation), activate the virtual environment and reuse the OpenCode setup from the [developer quick start](01_quick_start.md). Run the commands below from the repository root. `make test` uses pytest to check stage assembly and Markdown formatting. `make run` deletes and recreates the example's `output/` on each run, so save any results you want to keep first.
 
 ```bash
-python -m pip install -e .
+python -m pip install pytest
 cd examples/MiniWorkflow
 make test
-make run ARGS="--backend langchain --loop"
+make run ARGS="--backend opencode --loop"
 ```
 
-`pip install -e .` installs the `ucagent` command for this example to use from its subdirectory. `make test` assembles the real stages from the repository root and checks the Markdown format gate. `make run` will clean and create `output/`, copy Calculator, and then start UCAgent:
+For [direct API access with LangChain](../02_usage/01_direct.md#1-configure-the-model), replace `--backend opencode` with `--backend langchain`. The Makefile copies the Calculator materials, sets the Python import path and starts UCAgent. To do the same manually instead of `make run`, start with an empty workspace in `examples/MiniWorkflow/`:
 
 ```bash
 mkdir -p output/Calculator
@@ -38,12 +38,12 @@ cp Calculator/README.md output/Calculator/
 PYTHONPATH=. python3 ../../ucagent.py ./output/ Calculator \
   --config ./mini.yaml \
   --guide-doc-path ./guide_doc/ \
-  -s -hm --tui --backend langchain --loop
+  -s -hm --tui --backend opencode --loop
 ```
 
-Keep `--backend langchain` and omit `--loop` if you want to enter `loop` manually in the TUI. `PYTHONPATH=.` makes `my_tools` and `my_checkers` importable from the current directory; the Makefile adds this path automatically.
+Omit `--loop` if you want to enter `loop` manually in the TUI. `PYTHONPATH=.` makes `my_tools` and `my_checkers` importable from the current directory; the Makefile adds this path automatically.
 
-To run with an external Code Agent, use:
+To connect Codex manually from a separate terminal, use:
 
 ```bash
 make run ARGS="--mcp-server --backend=codex"
@@ -51,7 +51,7 @@ make run ARGS="--mcp-server --backend=codex"
 
 This starts UCAgent and waits for a client. In another terminal, change into `examples/MiniWorkflow/output/` and follow the [manual MCP instructions](../01_start/03_mcp_mode.md#33-manual-dual-terminal-integration-using-codex-as-an-example) to configure and start Codex. The example uses `EditTextFile`, so it enables the full MCP file tool group.
 
-You can also copy the whole `MiniWorkflow/` directory elsewhere and run it with the Makefile. If the repository's `ucagent.py` is absent, the Makefile calls the installed `ucagent` command.
+You can also copy the whole `MiniWorkflow/` directory. If the Makefile cannot find the repository's `ucagent.py`, `make run` uses the installed `ucagent` and `make test` only checks a subset of tool and Checker imports. Even if the copy can still find the repository, pytest exercises the original directory. To verify your changes, run `make run` in the copy and check both stages and their outputs below.
 
 ## 3. What the Workflow Does
 
@@ -60,7 +60,7 @@ Stage `analyze_project`:
 1. Read `Calculator/README.md` and `guide_doc/project_analysis_guide.md`.
 2. Write `documents/Calculator_analysis.md` relative to the workspace.
 3. Use `CountWords` to see the document's length.
-4. `WordCountChecker` enforces a length of 500–2,000 counted units. `MarkdownFormatChecker` flags literal `\n` sequences in place of line breaks.
+4. `WordCountChecker` enforces 500–2,000 counted units. `MarkdownFormatChecker` flags literal `\n` sequences even in code blocks. For `MARKDOWN_ESCAPED_NEWLINE`, inspect the file and line reported. If examples must show escape sequences, adjust the Checker and add a test for that case.
 
 Stage `generate_documentation`:
 

@@ -1,26 +1,24 @@
 
 # Template Files and Generated Artifacts
 
-Templates and `guide_doc` are inputs to stage tasks. They instruct the Agent on what to generate, the format to use, and which conditions the `Checker` will verify; they themselves are not test results and cannot replace the `Checker` or test evidence.
+Use `guide_doc` to **explain the work** to an agent, a workspace template (`template`) to **create initial files**, and a [checker](07_checkers.md) to **enforce requirements** on the output. You can configure them separately.
 
 ## Relevant Directories in the Workspace
 
-With `output/` as the workspace, `ut_project/` is the default project for `toffee-ut:ut`. This tree shows typical directories after setup and execution:
+The [two-stage documentation workflow](08_mini_example.md) takes project materials and writing instructions as inputs. The second stage reads the analysis from the first. Here are the main files in the workspace after a run:
 
 ```text
 output/
-├── <DUT>/                  # DUT source code, README, and input materials
-├── guide_doc/              # Runtime-copied guidance documents
-├── ut_project/             # Toffee verification project
-│   ├── docs/               # Design and verification specs, Bug cases, and delivery summary
-│   ├── dut/                # Native Picker DUT
-│   ├── env/                # DUT environment
-│   ├── tests/              # pytest/Toffee cases
-│   └── results/            # Reports and evidence from managed RunToffee runs
-└── .ucagent/               # Runtime configuration snapshots, history, and state
+├── Calculator/README.md                # Project materials
+├── guide_doc/
+│   ├── project_analysis_guide.md       # Analysis instructions
+│   └── documentation_template.md       # Document format for the agent to read
+└── documents/
+    ├── Calculator_analysis.md          # Written in stage one
+    └── Calculator_documentation.md     # Written in stage two
 ```
 
-Use `--output` to choose the workflow artifact directory under the workspace. The selected workflow and task determine which files are created. Existing projects retain their registered layout.
+The agent reads `documentation_template.md` as a reference. It does not cause the framework to pre-create any output. The workflow sets `output: documents`; override it at launch with `--output`.
 
 ## Differences Between guide_doc and Templates
 
@@ -35,19 +33,17 @@ Files in `guide_doc/` are runtime references contributed by active applications 
 - A complete reference example from title to end;
 - How to check inputs, fix artifacts, and re-call `Check` upon failure.
 
-Runtime paths are always relative to the workspace. When referencing a file in a prompt, use a workspace path such as `guide_doc/ut_environment.md`.
+Runtime paths are relative to the workspace. When referencing a file in a prompt, use a workspace path such as `guide_doc/project_analysis_guide.md`.
 
 ### Generation Templates
 
-A workflow that declares a workspace template renders filenames and text content at startup. A custom workflow can set `template: report` and use `--template-dir ./templates`; the renderer looks for `./templates/report/`. If an application workflow declares its own template directory, `--template-dir` cannot redirect it to a different one.
+When a workflow declares a workspace template, UCAgent uses Jinja2 to render filenames and text at startup. To try it, add `template: report` at the top level of the next section's `config.yaml`. Create `templates/report/{{ DUT }}.md` containing `Project: {{ DUT }}`. Add `--template-dir ./templates` to the launch command. For the target `Calculator`, this creates `report/Calculator.md` containing `Project: Calculator` in the workspace.
+
+Use double braces `{{ DUT }}` in template files and single braces `{DUT}` in stage YAML. Here the template directory `report/` is separate from `output/`, where the agent writes the analysis. If an application workflow declares its own template directory, `--template-dir` cannot redirect it to a different one.
 
 Rendering is skipped by default when the destination directory already exists. `--template-overwrite` renders it again. With `template_target`, only files supplied by the template are overwritten. Without a target, the renderer uses the template directory's name and replaces the entire destination directory. Pass a YAML mapping to `--template-cfg-override <yaml-file>` to override values for file rendering. Stage configuration and Checker rules are unaffected.
 
-The `toffee-ut:ut` workflow declares `template: null`. For a new project, `UTProject(action="scaffold")` uses Toffee to initialize the layout and adds the application's specification templates and runner settings. It preserves existing project files.
-
-## Common Artifacts
-
-Unit testing projects keep specifications in `docs/spec/design/` and `docs/spec/verification/`, per-case bug, reproduction, and candidate-fix records in `docs/bugs/`, and artifacts such as coverage reviews in `docs/reviews/`. An existing Toffee project can organize environments and tests under `testbenches/<testbench>/` as registered in `workspace.json`; the testbench name need not match the DUT name. `RunToffee` writes new reports, coverage data, and available waveforms to `results/<run-id>/`. See [Unit Testing: Simulators and Run Results](../02_usage/15_simulators.md).
+Applications can also create files with dedicated tools. For instance, `toffee-ut:ut` declares `template: null` and uses `UTProject(action="scaffold")` to initialize a [unit testing project](../04_case/toffee_ut/project.md#workspace).
 
 ## How to Add a Custom guide_doc
 
@@ -68,28 +64,32 @@ stage:
   - name: analyze_project
     desc: "Analyze project"
     reference_files:
+      - "{DUT}/README.md"
       - "guide_doc/project_analysis_guide.md"
     output_files:
       - "{OUT}/{DUT}_analysis.md"
     task:
-      - "Use ReadTextFile to read guide_doc/project_analysis_guide.md"
-      - "Write analysis results to {OUT}/{DUT}_analysis.md"
+      - "Use ReadTextFile to read {DUT}/README.md and guide_doc/project_analysis_guide.md"
+      - "Use EditTextFile to write the analysis to {OUT}/{DUT}_analysis.md following the guide"
+      - "Run Check, fix any issues, record progress with SetCurrentStageJournal and call Complete"
 ```
 
-With project inputs in `MyWorkflow/workspace/Calculator/`, run this from `MyWorkflow/`:
+Prepare `MyWorkflow/workspace/Calculator/README.md` and the guide above. You can use the files of the same name from the [Mini example](08_mini_example.md). Connect a model and run this from `MyWorkflow/`:
 
 ```bash
-ucagent ./workspace Calculator --config ./config.yaml --guide-doc-path ./guide_doc
+ucagent ./workspace Calculator --config ./config.yaml --guide-doc-path ./guide_doc --tui --loop
 ```
 
-Stage paths are relative to the workspace, and variables such as `{DUT}` and `{OUT}` are rendered during configuration resolution. The stage check reports matched references without a recorded read and output patterns that match no files. Confirm that the guide was copied into the workspace: an unmatched `reference_files` pattern does not fail the check.
+Open `workspace/guide_doc/project_analysis_guide.md` to confirm the model will read the intended version. In this example, `--guide-doc-path` does not overwrite a file already at that path. After editing the source guide, prepare the inputs in a fresh workspace and test again.
+
+When the task finishes, compare `workspace/output/Calculator_analysis.md` with the guide. This example only checks recorded reads of matched files and the output path. An unmatched `reference_files` pattern does not fail the check. Add a [checker](07_checkers.md) to require inputs to exist or validate document content.
 
 ## Tips for Writing Templates
 
 1. Define the structure the machine needs to check first, then add explanatory text. Field names, heading levels, and tags must be unique and stable.
 2. Show the true end state in a complete example; do not provide only fragments and let the Agent infer missing sections.
-3. Clearly specify when optional branches are used, avoiding normal results like "no bugs" or "no coverage data" being mistakenly written as failures.
-4. Templates describe only the current contract. When formats change, update `guide_doc`, task prompts, `Checker`, skill assets, and tests in sync.
+3. Specify when optional sections appear. For example, if there are no action items, say whether to omit that section or write “None”.
+4. Keep templates aligned with the active format. When formats change, update `guide_doc`, task prompts, `Checker`, skill assets, and tests together.
 5. Do not place API keys, access tokens, or other secrets in templates; runtime snapshots should only store non-sensitive configurations.
 
 ## MiniWorkflow Example

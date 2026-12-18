@@ -25,7 +25,7 @@
 - `input_example_manifest.yaml`：示例目标的文件映射和来源。
 - `workflow_build.yaml`：中心 workflow spec、文件、工具、Checker、GuideDoc 和环境设计。
 
-后续阶段必须读取并更新计划的本阶段标记区，不能覆盖前面内容。中心设计变化应同步 manifest 和最终产物，不能只改某一个文件。
+后续阶段会读取并在计划里只更新本阶段对应的标记区，保留前面写好的内容。核心设计一旦调整，要同步更新 manifest 和最终产物，别只改其中一个文件。
 
 ## workflow 交付物
 
@@ -43,17 +43,17 @@
 
 ## 文件权限
 
-Builder 的 `run` 在运行与退出时恢复 `.ucagent/history/` 的用户写权限；增量入口在启动与退出时恢复 `workflow/` 的用户写权限。增量部署器会备份旧内容并原子替换正式文件。避免在流程运行时用其他编辑器修改相同文件。
+Builder 的 `run` 会在运行和退出时恢复 `.ucagent/history/` 的用户写权限；增量入口则会在启动和退出时恢复 `workflow/` 的用户写权限。增量部署器会先备份旧内容，再原子替换正式文件。流程运行期间不要用其他编辑器去改这些文件。
 
 ## 公开与内部文件
 
 生成工作流的公开文件面向最终用户，包括 README、docs、config、Makefile、setup、requirements、工具和业务 Checker。`.workflow/` 保存 spec、内部 Checker、单元测试及交付文件清单 `.workflow/acceptance_rules.yaml`。
 
-`reference_files` 与 `output_files` 是阶段契约，必须列到具体文件。reference 在阶段开始前存在，output 由本阶段产生或更新。目录结构展示应放在文档或 manifest 中，不能用目录冒充文件引用。
+`reference_files` 与 `output_files` 是每个阶段的输入输出约定，要列到具体文件名。reference 在阶段开始前就得存在，output 则由当前阶段创建或更新。展示目录结构请写在文档或 manifest 里，别把目录路径写进文件引用列表。
 
 ## 关键 JSON 所有权
 
-| 文件 | 写入者 | 用户动作 |
+| 文件 | 更新方 | 用户操作 |
 | --- | --- | --- |
 | `eval/{tools,checkers,flow,env,run}_report.json` | 评估结构化工具 | 阅读、审批 finding |
 | `eval/user_suggestions.json` | CLI/控制台 | 新建；可在控制台撤回或删除 |
@@ -61,4 +61,4 @@ Builder 的 `run` 在运行与退出时恢复 `.ucagent/history/` 的用户写�
 | `eval/incremental_report.json` | 增量工作流 | 阅读修复状态 |
 | `eval/applied_changes.json` | 部署器 | 阅读和版本操作 |
 
-手工编辑可能破坏 revision、fingerprint 和审计。Builder 目录中的 `make clean` 会删除构建工作区的 `.ucagent/`、生成的 `workflow/` 和其他临时内容，保留 `input/`、`wfgen/`、`eval/`、`res/`、`tmp/inc_runs/`、`tmp/change_history/`。它与生成工作流自己的 `make clean` 不同。
+手动编辑这些文件很容易破坏 revision、文件指纹和审计记录。Builder 目录下的 `make clean` 会删掉构建工作区的 `.ucagent/`、生成的 `workflow/` 及其他临时目录，保留 `input/`、`wfgen/`、`eval/`、`res/`、`tmp/inc_runs/` 和 `tmp/change_history/`——它和生成工作流自带的 `make clean` 不是一回事。

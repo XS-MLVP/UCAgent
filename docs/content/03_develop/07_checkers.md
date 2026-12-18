@@ -18,9 +18,9 @@ Checker 应检查可观察的文件、配置或命令结果。不要只相信 Ag
 
 ### 从阶段目标写到验收规则
 
-设计验证阶段时，先说清楚要验证什么、在哪里观察、凭什么判定，再搭环境、跑用例。例如，“指定用例在本次构建上复现了原首错”需要原节点、本次构建和两次首错；两份日志都写 `FAIL` 仍可能是不同的问题。读者应能顺着规则看出：它适用哪些对象，缺哪份证据会失败，通过又证明了什么。文件解析、节点归属和构建匹配可由证据模块提供；是否接受这些事实，由规则决定。
+设计验证阶段时，先明确三个问题再写代码或搭环境：要验证什么结论、从哪里观测证据、凭什么判定通过。例如“指定用例在本次构建上复现了原首错”，必须同时核对原测试节点、本次构建标识以及两次首错详情——两份日志都报 `FAIL` 未必是同一个故障。要把提取事实和判定规则分开：文件解析、节点归属和构建匹配可交给辅助证据模块，而 Checker 负责明确哪些事实满足验收，以及在什么条件下允许复用、豁免或空集合通过。
 
-诊断紧邻失败条件，说明发现了什么、为什么影响本阶段、接下来修哪份材料。若允许复用、豁免或空集合通过，在对应分支写明成立的条件。测试至少包含一个相似但不合格的反例；对已有规则做可读性重构时，还要核对诊断字段、先报哪个错误，以及 `Check` 和 `Complete` 的行为。
+在每个失败分支直接给出对应的诊断，写清实际观察到了什么、为什么不符合当前阶段要求，以及下一步应修复哪份文件。编写测试时至少包含一个容易混淆的不合格反例；重构已有规则时，还要核对诊断字段、先报哪个错误，以及 `Check` 和 `Complete` 的行为是否一致。
 
 ## 生命周期
 
@@ -31,7 +31,7 @@ Checker 应检查可观察的文件、配置或命令结果。不要只相信 Ag
 2. 在 `on_init()` 中准备依赖工作区或阶段的状态，完成后调用 `super().on_init()`；
 3. `do_check(is_complete=False, **kwargs)` 执行实时验证，返回 `(bool, result)`，结果可用字符串、字典或列表表示；
 4. `get_template_data()` 只能返回缓存状态，不能扫描文件、推进批次或写 checkpoint；
-5. 每个重写的 `do_check` 都必须有有意义的 docstring，因为它会显示在阶段信息中。
+5. 每个重写的 `do_check` 都应有清晰的 docstring，因为它会直接展示在阶段信息中。
 
 最小结构：
 
@@ -123,19 +123,23 @@ return False, {
 }
 ~~~
 
-如果结果还需要保留命令的原始输出，把有界诊断放在 `diagnostic` 字段中，并把原始输出限制
-在合理大小。不要从普通的 `error`、`details`、`STDOUT` 或 `STDERR` 字段猜测失败摘要；
-阶段管理会保留没有完整诊断的原始结果。调用方可以在 `stage_args` 中传
-`{"full_output": true}`，请求完整检查结果。
+如果需要保留命令的原始输出，可以把有界的结构化诊断放入 `diagnostic` 字段，并控制原始输出的大小。阶段管理器不会从普通的 `error`、`details`、`STDOUT` 或 `STDERR` 字段推断失败摘要，缺少完整诊断时会直接保留原始结果。调用方可在 `stage_args` 中传 `{"full_output": true}` 请求完整检查结果。
 
-`do_check` 的 `is_complete` 参数默认是 `False`，`Complete` 由框架传入 `True`；调用方不能在 `stage_args` 中设置它。Checker 用 `accepted_stage_args` 声明自己读取的业务参数名；没有任何门禁声明的键会在工具结果中提示为未使用。`full_output` 和 `timeout` 是框架控制字段，无需在 Checker 中声明。
+`do_check` 的 `is_complete` 参数默认为 `False`，仅在执行 `Complete` 时由框架传入 `True`（调用方不能在 `stage_args` 中设置它）。如果 Checker 需要读取自定义的 `stage_args` 键，应在 `accepted_stage_args` 中声明；未在任何 Checker 中声明的键会在工具结果中提示未使用。`full_output` 和 `timeout` 是框架控制字段，无需在 Checker 中声明。
 
-Checker 可在显式诊断中附加 `progress: {"scope": "稳定的任务或批次标识", "remaining": 12}`。
-`scope` 为非空且不超过 200 字符的字符串，`remaining` 为非负整数，必须由当前输入和已验证产物计算。
-在同一失败诊断下，某个已记录范围的剩余量低于此前最小值时，阶段管理器重置重复失败计数。仅切换范围、回退后恢复到旧值或模型自报完成不算进展。这个字段不改变 Check/Complete 验收或模型执行预算。
-重复失败提示按诊断中的 `error_code`、`location`、`failure_key` 及已有的 `checker_name`、`checker_class` 区分问题；`artifact` 仅定位证据。不要假设摘要一定带有 Checker 身份。不同检查可能报告相同位置和错误码时，用稳定的 `failure_key` 区分，避免放入不断变化的运行编号。这个计数用于 `vmanager.checker_repeat_failures`，与[模型轮次停滞保护](03_workflow.md#9-循环停滞保护)的计数不同。
+需要跟踪长阶段进度时，Checker 可以在显式诊断中附带 `progress: {"scope": "稳定的任务或批次标识", "remaining": 12}`：
 
-必要输入或能力缺失时，显式诊断可附加 `prerequisites: [{"kind": "file_exists", "value": "inputs/spec.md"}]`。它声明当前失败确实依赖该条件，不能照抄模型的 `stage_args`；multi 的恢复流程会独立探测条件是否缺失、是否有授权工具或其他角色能恢复。可使用已注册的条件类型，列表最多 20 项。`tool_available` 或 `capability_available` 必须对应任务真正必需的工具或能力。仅当前实际失败检查的声明有效；通过检查或切换阶段后不能沿用旧声明。普通输出缺失或实现困难不构成外部依赖。
+- `scope` 为不超过 200 字符的非空字符串，`remaining` 为非负整数，必须由当前输入和已验证产物实际计算得出（仅切换 `scope`、回退后回到旧值或模型自报进度都不会触发重置）。
+- 当同一失败诊断中某个已记录 `scope` 的 `remaining` 降到此前最小值以下时，阶段管理器会重置重复失败计数；该字段不改变 `Check` / `Complete` 的验收逻辑或模型执行预算。
+- 重复失败计数（`vmanager.checker_repeat_failures`）依据诊断中的 `error_code`、`location`、`failure_key` 以及已有的 `checker_name`、`checker_class` 识别同一问题（`artifact` 仅用于定位证据），与[模型轮次停滞保护](03_workflow.md#9-循环停滞保护)互相独立。不同检查若可能报告相同位置和错误码，请设置稳定的 `failure_key` 加以区分，避免放入每次运行变化的 ID。
+
+当确实缺少必要输入或外部能力时，显式诊断可附带 `prerequisites: [{"kind": "file_exists", "value": "inputs/spec.md"}]`（最多 20 项，须使用已注册的条件类型）：
+
+- 声明的条件必须对应当前失败实际依赖的前置条件，不能照抄模型传入的 `stage_args`；multi 模式的恢复流程会独立探测该条件是否缺失，以及是否有授权工具或其他角色可以恢复。
+- 使用 `tool_available` 或 `capability_available` 时，应对应任务真正必需的工具或能力；普通产物尚未完成或实现困难不属于前置条件。
+- 声明仅在当前失败检查期间有效，一旦检查通过或切换阶段即告失效。
+
+使用 `BashScriptChecker` 时，若本次检查传入了正数 `timeout`（通常来自 `Check` 或 `Complete` 的工具预算），脚本会优先采用该值，否则回退到构造函数参数。排查失败时需同时检查调用预算和脚本输出——脚本失败有时只返回 `message`、`STDOUT` 和 `STDERR`，未必包含 `error_code`。
 
 ## 批量 Checker
 
@@ -162,21 +166,19 @@ return self.batch_task.do_complete(
 - 在构造 `BatchTask` 前设置 `batch_size`；
 - 保留并同步 `source_task_list`、`gen_task_list`、`tbd_task_list` 和 `cmp_task_list`；
 - 把源文件当作事实来源，checkpoint 只用于恢复；
-- 源数据改变时移除或标记过期任务；未知、重复或伪造的进度必须失败；
+- 调用 `sync_source_task` 和 `sync_gen_task` 前，自行检查空源、重复 ID 和来源不明的产物。差集比较只能判断某个 ID 是否出现，不能区分 `['a']` 与 `['a', 'a']`。源数据改变时移除或标记过期任务；
 - 用 `do_complete()` 完成批次转换。当前批通过且还有下一批时，它保存进度、重置阶段连续失败计数，并返回未完成状态与下一批提示；
 - 空源列表、无效路径和不完整产物都要返回明确诊断。
 
-批次恢复使用工作流进度文件中所属阶段的 `meta_data.batches`。框架先恢复阶段元数据，再绑定 StageManager，最后初始化 Checker；独立调用 Checker 时也须遵循该顺序。重同步后确需显式保存时调用 `BatchTask.save_state()`，正常批次转换由 `do_complete()` 保存。两者均使用 StageManager 的统一写入入口，遵循自定义进度文件名，不另建批次文件。
+批次恢复使用工作流进度文件中对应阶段的 `meta_data.batches`。框架按“恢复阶段元数据 → 绑定 `StageManager` → 初始化 Checker”的顺序装配，单独调用 Checker 时也需遵循这一顺序。正常推进批次由 `do_complete()` 自动保存进度；若在重同步后需要立即保存，可显式调用 `BatchTask.save_state()`。两者均使用 `StageManager` 的统一写入入口，遵循配置的进度文件名，不会另建批次文件。
 
-行映射格式取决于工作流。DesignWithPPA 的 `unit-design-tdd` 用 `file_list` 选取源文件，不纳入运行指南；每个非空物理行对应 `FG-*/FC-*/CK-*` 或带理由的 `IGNORE/FC-*/CK-*`（见运行时 `guide_doc/design_spec_line_map.md`）。ToffeeUT 按实际输入盘点映射至 checkpoint ID 或带理由的 `IGNORE`（见运行时 `guide_doc/ut_stages.md`）。两者都要求单个映射区间不超过 100 个物理行。
+行映射格式取决于工作流。DesignWithPPA 的 `unit-design-tdd` 用 `file_list` 选取源文件，不纳入运行指南；每个非空物理行对应 `FG-*/FC-*/CK-*` 或带理由的 `IGNORE/FC-*/CK-*`（见运行时 `guide_doc/design_spec_line_map.md`）。ToffeeUT 则按实际输入清单将代码行映射至 checkpoint ID 或带理由的 `IGNORE`（见运行时 `guide_doc/ut_stages.md`）。两者都要求单个映射区间不超过 100 个物理行。
 
 ## 人工检查和阶段门禁
 
 Checker 可以在构造函数中用 `set_human_check_needed(True)` 请求人工检查；`VerifyStage` 创建时会据此启用阶段人工审核。阶段的参考文件读取、输出匹配和技能门禁由阶段引擎处理。对于必须存在的输入，Checker 仍应检查其存在性，因为未匹配的 `reference_files` 模式不会产生阅读门禁。
 
-`Complete` 的技能门禁只在技能支持启用且当前阶段的 `skill_list` 非空时生效。`force_use_skill: false`
-会让该阶段技能可选；`general_skill_list` 不会进入阶段强制门禁。技能关闭时，Checker 必须
-仍能用普通工具和现有产物完成相同验证。
+`Complete` 的技能门禁只在技能支持启用且当前阶段的 `skill_list` 非空时生效。`force_use_skill: false` 会让该阶段技能可选；`general_skill_list` 不会进入阶段强制门禁。技能关闭时，Checker 必须仍能用普通工具和现有产物完成相同验证。
 
 ## 测试自定义 Checker
 

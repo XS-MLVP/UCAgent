@@ -1,40 +1,39 @@
-
 # Mother Workflow Tool Generation Subsystem Secondary Development
 
-This document explains how to perform secondary development on the Tool generation subsystem of the Mother Workflow, specifically modifying `tools/workflow_tool_generator/`, its UCTool wrapper, mother configuration registration, and related regression tests, to enable future generated business workflows to obtain new tool templates, spec fields, write policies, or registration capabilities. It does not teach business Agents how to invoke a specific tool.
+This guide covers modifying the mother workflow's Tool generation subsystem—`tools/workflow_tool_generator/`, its UCTool wrapper, mother config registration, and related regressions—so future generated business workflows gain new tool templates, spec fields, write policies, or registration capabilities.
 
-A Tool is a deterministic capability exposed by the Mother Workflow to the UCAgent, and it is also the type of artifact delivered by the Mother Workflow generation to the sub-workflow. Developers must understand both "the UCTool of the generator itself" and "the business Tool produced by the generator," but actual modifications should focus on the source code, spec contract, and templates of the former.
+Tools serve both as deterministic capabilities exposed by the mother workflow to UCAgent and as deliverable artifacts generated for sub-workflows. You need to understand both the generator's own UCTool and the business Tools it outputs, though most code changes belong in the generator's source, spec rules, and templates.
 
 ## Secondary Development Goals
 
-This subsystem owns shared tool templates, the tool spec schema, existing-file policies, path checks, config registration, test baselines, and generation state. Describe business-specific algorithms in the tool spec and implement them in the generated Python scaffold. `from_spec` does not consume inline business source.
+This subsystem owns shared tool templates, the tool spec schema, existing-file policies, path checks, config registration, test baselines, and generation state. Describe business-specific algorithms in the tool spec and implement them in the generated Python scaffold; `from_spec` does not consume inline business source.
 
 ## Mother Workflow Modification Entry Points
 
-- `tools/workflow_tool_generator/core.py`: spec validation, generation state, write, and registration.
+- `tools/workflow_tool_generator/core.py`: spec validation, generation state, file writes, and registration.
 - `tools/workflow_tool_generator/templates.py`: built-in tools and generic source code renderer.
-- `tools/workflow_tool_generator/uc_tools.py`: parameter model and UCTool for calls to the Mother Agent.
-- Root `config.yaml`: which mother stage calls the generator and which specs are passed.
-- `guide_doc/stages/`: instructs the Mother Agent on how to prepare specs and perform batch generation.
-- `regression/`: tool descriptions, delivery contracts, and stability verification.
+- `tools/workflow_tool_generator/uc_tools.py`: Pydantic argument model and UCTool exposed to the mother Agent.
+- Root `config.yaml`: which mother stage invokes the generator and which specs it passes.
+- `guide_doc/stages/`: instructions telling the mother Agent how to prepare specs and run batch generation.
+- `regression/`: tool descriptions, delivery contracts, and stability regressions.
 
-DOCX tool cases mentioned later should be understood as "how to verify that a Mother Generator extension can support a business," not a requirement for developers to write DOCX logic into the WorkflowToolGenerator.
+The DOCX tool examples below show how to verify that an extension to the parent generator supports a real use case—not that DOCX-specific logic belongs inside `WorkflowToolGenerator`.
 
 ## Real Generation Pipeline
 
-Tool generation starts in `tools/workflow_tool_generator/`. The central design and requirements manifest define tool responsibilities. Each `.workflow/tool_specs/<name>.yaml` defines the tool name, parameters, outputs, errors, and tests. The generator creates a Python scaffold under `tools/` and updates registration. The parent Builder's `tools/workflow_builder/core.py` handles the shared environment, README, and project layout.
+Tool generation starts in `tools/workflow_tool_generator/`. The central design and requirements manifest outline tool responsibilities, and each `.workflow/tool_specs/<name>.yaml` defines the tool name, inputs, outputs, errors, and tests. The generator writes Python scaffolds under `tools/` and updates registrations, while `tools/workflow_builder/core.py` handles the shared environment, README, and project skeleton.
 
-From `examples/workflow_builder/`, search for the tool contract:
+Search the tool contract from `examples/workflow_builder/`:
 
 ```bash
 grep -RnE 'tool_spec|GeneratedTools|tools\.' tools/workflow_builder tools/workflow_tool_generator regression
 ```
 
-Do not modify the generation result of a single `workspace_x/workspace/workflow/tools/` instance, as that will not improve subsequent builds.
+Do not patch generated files in a single `workspace_x/workspace/workflow/tools/` directory—that only fixes one workspace and leaves future builds unchanged.
 
 ## Interface Structure
 
-A tool should have a stable name, a clear docstring, serializable parameters, and a structured return value. The recommended return format is:
+Every tool should have a stable name, clear docstring, serializable parameters, and a structured return payload:
 
 ```python
 {
@@ -46,44 +45,44 @@ A tool should have a stable name, a clear docstring, serializable parameters, an
 }
 ```
 
-When failing, `ok` must be `False`, and `errors` should contain stable error codes, actionable messages, and related fields or paths. Do not catch exceptions and still return success, nor print terminal text and let the Agent guess the result.
+On failure, set `ok` to `False` and populate `errors` with stable error codes, actionable messages, and the offending field or path. Never swallow an exception and return success, and never print plain terminal text that forces the Agent to guess the outcome.
 
 ## Key Business Code Analysis Requirements
 
-The generated `docs/04开发者文档-tools.md` must reference real source code snippets for each tool, not pseudo-code. Each tool must analyze at least:
+The generated `docs/04开发者文档-tools.md` must cite real source snippets for every tool rather than pseudocode. For each tool, explain at least:
 
-1. How the tool entry function or class receives parameters and performs type, path, and business pre-condition validation.
-2. How the core algorithm or third-party library call converts input into a business product.
-3. How file writing restricts to allowed directories, uses temporary files, and handles partial failures.
-4. How exceptions are mapped to structured errors, and which errors allow retries.
-5. How registration code allows the UCAgent to find the tool, ensuring parameter configuration and Python signatures are consistent.
-6. Which branches are covered by normal, boundary, and failure tests.
+1. How the entry function or class accepts inputs and runs type, path, and business precondition checks.
+2. How the core algorithm or third-party library turns inputs into business artifacts.
+3. How file writes stay inside allowed directories, use temp files, and handle partial failures.
+4. How exceptions map to structured errors and which errors are retryable.
+5. How registration exposes the tool to UCAgent and aligns config arguments with the Python signature.
+6. Which branches are covered by positive, boundary, and failure tests.
 
-Source code references must note relative paths and symbol names. After the snippet, key variables and control flow must be explained; do not simply paste the entire file. If a tool is generated by a template, also indicate the template source and the actual file differences after generation.
+Include relative paths and symbol names with each snippet, and walk through key variables and control flow afterward instead of pasting entire files. If a tool starts from a template, note the template source and what changed after generation.
 
 ## Write and Command Boundaries
 
-Tools can only write to directories allowed by the business workflow. Temporary data from the build process enters the workspace `tmp/` and should not be scattered in `wfgen/` as debug scripts. When executing batch operations or external programs, use whitelists, parameter arrays, timeouts, and return codes; do not concatenate user input into arbitrary shells.
+Tools may write only inside directories permitted by the business workflow. Put build-time scratch data in the workspace `tmp/` directory rather than scattering debug scripts in `wfgen/`. When running batch jobs or external binaries, use command allowlists, argument arrays, timeouts, and exit-code checks—never interpolate user input into a shell string.
 
-Path validation should occur after parsing and normalization to prevent `..`, symbolic links, and absolute path escapes. The existence of an output directory does not equal a valid product; tools must also verify size, format, or re-parsability.
+Resolve and normalize paths before checking ownership to block `..`, symlinks, and absolute path escapes. Having an output directory present is not enough; tools should also check file size, format, or re-parseability.
 
 ## Parallelism and Performance
 
-Independent tools can be generated or tested in parallel by the Agent, but writes to shared registration files and central specs must be coordinated serially. The generation stage should not stipulate "only one tool can be called per response"; the real constraint is avoiding concurrent modifications to the same file and running a comprehensive check once after batch generation.
+Agents can prepare or test independent tools in parallel, while writes to shared registration files and central specs must be serialized. Avoid blanket rules like "call only one tool per reply"; the real rule is avoiding concurrent edits to the same file and running one combined check suite after batch generation.
 
 ## Modification Checklist
 
 - Update the central tool spec and requirements manifest.
-- Update generator templates or generic implementations, not just individual products.
-- Update registration, GuideDoc, and developer document generation rules.
-- Add positive, negative, boundary, and path escape tests.
-- Run tool generator regression and the total `make regression`.
+- Update generator templates or shared logic rather than patching single outputs.
+- Update registration, GuideDoc, and developer documentation rules together.
+- Add positive, negative, boundary, and path-escape tests.
+- Run tool generator regressions and the full `make regression` suite.
 
 ## Complete Data Flow from Tool Spec to Source Code
 
-The first stage defines tool responsibilities in the requirements manifest and implementation plan; design stages then write the individual specs. The generator validates the specs, creates scaffolds, saves generation state, and updates `config.yaml` when requested. The build stages complete the business algorithms in the generated files. At launch, `tools/mcp_adapters.py` builds UCTool adapters from the specs, and `--ex-tools` exposes them to UCAgent.
+Stage 00 establishes tool responsibilities in the requirements manifest and implementation plan, and design stages write the individual specs. The generator validates each spec, creates the scaffold, saves generation state, and updates `config.yaml` when requested. Build stages fill in the real business logic in the generated files. At startup, `tools/mcp_adapters.py` reads the specs to build UCTool adapters and exposes them to UCAgent via `--ex-tools`.
 
-A maintainable spec describes the tool's name, purpose, `entry.file`, `entry.class_name`, `entry.method`, `inputs`, `outputs`, errors, and tests. Trace the calling stages and business algorithm to the design. `existing_policy` is a generator argument. Specify each input's type, required status, and meaning, and use stable output fields for downstream Agents and Checkers.
+A maintainable spec defines the tool's name, description, `entry.file`, `entry.class_name`, `entry.method`, `inputs`, `outputs`, errors, and tests. Calling stages and business algorithms trace back to the design, while `existing_policy` is passed as a generator argument. Document each input's type, required status, and meaning, and keep output fields stable for downstream Agents and Checkers.
 
 ## Path Safety Code Analysis
 
@@ -101,17 +100,22 @@ def _safe_resolve(root: Path, rel_path: str) -> Path:
     return target
 ```
 
-This function rejects empty paths, absolute paths, and explicit `..`. After resolving symlinks, it checks the root prefix with a path separator so `/root/workflow-old` does not count as a child of `/root/workflow`. `_resolve_existing_under_root()` also allows an absolute `spec_paths` entry if it resolves inside the workflow root. Generated paths and runtime arguments still need their own checks.
+This helper rejects empty paths, absolute paths, and explicit `..` segments. After resolving symlinks, it checks the root prefix with a trailing `/` so `/root/workflow-old` is never mistaken for a child of `/root/workflow`. `_resolve_existing_under_root()` also permits absolute `spec_paths` entries if they resolve inside the workflow root.
 
-Path safety verification only proves that the generator's write location is safe; it does not guarantee runtime safety of the generated business tools. Runtime tools still need to re-normalize user-provided paths relative to the business workspace and restrict allowed read/write roots.
+Keep in mind that this check only protects where the generator writes files—it does not make the generated business tool safe at runtime. Each runtime tool must still re-normalize user-supplied paths against its business workspace and enforce allowed read/write roots.
 
 ## Generation State and Overwrite Strategy
 
 Source location: `tools/workflow_tool_generator/core.py`, symbols `_load_generation_state()`, `_write_generated_file()`, and `_normalize_existing_policy()`.
 
-The generator records `generated_sha256` for files and freezes test cases by name in `.workflow/tool_generation_state.yaml`. `create_only` (the default) keeps existing files. `refresh_scaffold` replaces only tracked files with matching hashes, and `force_replace` explicitly replaces existing files. Build stages use `create_only` to preserve finished implementations. Append test cases without removing or editing frozen ones.
+The generator stores each file's `generated_sha256` and frozen test baselines by test name in `.workflow/tool_generation_state.yaml`. Existing-file policies work as follows:
+- `create_only` (default): keeps existing files and skips writing.
+- `refresh_scaffold`: replaces only tracked files whose hash still matches, refusing to overwrite modified or untracked files.
+- `force_replace`: explicitly overwrites existing files.
 
-The following is pseudo-code omitting implementation details; the full implementation is in the source code above.
+Use `create_only` during build stages to protect implemented business code, and append new test cases without deleting or rewriting frozen ones.
+
+The following is pseudocode omitting implementation details; see the source above for the full implementation.
 
 ```text
 policy = _normalize_existing_policy(existing_policy, overwrite)
@@ -121,15 +125,15 @@ write generated source
 record files[rel_path]["generated_sha256"]
 ```
 
-For a new policy, specify behavior and reporting for absent, unchanged, modified, and explicitly replaced files. The in-memory hash changes after the source write succeeds; the batch saves state before updating config. These writes are separate, so inspect files and state before retrying a failed batch.
+When adding a new policy, define behavior and reporting for absent, unchanged, modified, and explicitly replaced targets. The in-memory hash updates only after the source write succeeds; a batch writes state before updating config. Because these steps are not atomic as a single transaction, inspect files and state on disk before retrying a failed batch.
 
 ## Spec Validation Code Analysis
 
 Source location: `tools/workflow_tool_generator/core.py`, symbol `_validate_tool_spec()`.
 
-`_load_tool_spec()` checks the top-level mapping; `_validate_tool_spec()` checks the name, `entry`, the entry path under `tools/`, an `inputs` list, `outputs.required_keys`, and a nonempty `tests` list. Use the generated workflow's spec checks and tests to validate descriptions, field documentation, and business cases beyond the generator's structural checks.
+`_load_tool_spec()` checks the top-level mapping, and `_validate_tool_spec()` checks the name, `entry`, entry path under `tools/`, `inputs` list, `outputs.required_keys`, and nonempty `tests`. Passing core validation only shows the spec can drive generation; description quality, field docs, and business test coverage still depend on the generated workflow's spec checks and tests.
 
-After generation, use `make check_tools` to check the classes and source and `make test_tools` to execute the spec cases directly. These checks catch syntax, interface, and behavior problems at different layers.
+After generation, run `make check_tools` to check classes and source, and `make test_tools` to run spec cases directly, catching syntax, interface, and behavioral issues at each layer.
 
 ## Generic Template Rendering Code Analysis
 
@@ -140,31 +144,31 @@ def render_tool_from_spec(spec):
     return _render_generic_tool(spec)
 ```
 
-`_render_generic_tool()` writes `input_schema` and `output_schema` to a plain Python class. The MCP adapter creates the Pydantic argument model. Business calls return `ok/data/errors/warnings/meta`. Built-ins are selected separately by `generate_tools()` from `BUILTIN_TOOLS`.
+`_render_generic_tool()` writes `input_schema` and `output_schema` onto a plain Python class, while the MCP adapter builds the Pydantic argument model at runtime. Business calls return `ok/data/errors/warnings/meta`. Built-in tools come from `BUILTIN_TOOLS` via `generate_tools()` and bypass this path.
 
-The scaffold provides basic path checks, text reading, and default values. If required business data still comes from `_default_value()`, the build stage must finish the implementation and run positive and negative cases with the direct runner. When adding a built-in template, update `BUILTIN_TOOLS`, fixtures, requirement mapping, and developer documentation.
+The generated scaffold handles basic path checks, text reads, and default values. If core business outputs still fall back to `_default_value()`, the build stage must finish the real logic and pass positive and negative tests via the direct runner. When extending built-ins, update `BUILTIN_TOOLS`, fixtures, requirement mappings, and developer docs together.
 
 ## Registration Process Code Analysis
 
 Source location: `tools/workflow_tool_generator/core.py`, symbols `_tool_record_from_spec()` and `_register_tool_records()`.
 
-Registrations contain `name`, `spec`, `file`, and `enabled`, typically under `tools.GeneratedTools` in the main `config.yaml`. The generator collects the batch's records before updating config. `mcp_adapters.py` uses the spec's entry file, class, and method to create the runtime adapter.
+Each registration entry contains `name`, `spec`, `file`, and `enabled`, typically under `tools.GeneratedTools` in the main `config.yaml`, without duplicating descriptions or argument schemas. The generator collects all records in the batch before updating config, and `mcp_adapters.py` reads the spec's entry file, class, and method to build the runtime adapter.
 
-Verify the spec, implementation, and registration together: the entry file and class must exist and import, and adapter parameters must match `inputs`. The generated Makefile supplies the adapter classes to UCAgent through `--ex-tools`. A `tools.GeneratedTools` entry alone does not prove the tool is callable through MCP.
+Check spec, implementation, and registration together: the entry file and class must import cleanly, and adapter parameters must match `inputs`. The generated Makefile passes adapter classes to UCAgent via `--ex-tools`; an entry in `tools.GeneratedTools` alone does not prove the tool is callable over MCP.
 
-Batch registration must also handle tools with duplicate names. Duplicate names should typically update the same record or fail explicitly; they cannot silently generate two sequentially dependent records. When modifying the registration structure, simultaneously check `tools/mcp_adapters.py`, the tool spec checker, the static runner, and the evaluation tool registration review.
+Batch registration also has to handle duplicate tool names: update the existing record or fail explicitly rather than silently emitting two colliding records. Whenever registration changes, inspect `tools/mcp_adapters.py`, the tool spec checker, the static runner, and the evaluation tool registration audit.
 
 ## UCTool Wrapping Layer Code Analysis
 
 Source location: `tools/workflow_tool_generator/uc_tools.py`, symbols `WorkflowToolGeneratorArgs` and `WorkflowToolGenerator`.
 
-The parameter model validates the Agent's JSON. `WorkflowToolGenerator._run()` normalizes arguments and calls the core in `mode='base'` or `mode='from_spec'`. It returns text counters or a coded error message. The structured result below applies to generated business tools. The CLI, regressions, and UCTool share the core.
+The argument model validates JSON inputs from the Agent. `WorkflowToolGenerator._run()` normalizes arguments and dispatches to the core in `mode='base'` or `mode='from_spec'`, returning text counters or a coded error (whereas the structured `ok/data/errors/warnings/meta` payload above is for generated business tools). The CLI, regressions, and UCTool all share the same core.
 
-The wrapping layer docstring becomes the tool description visible to UCAgent and must specify the generation location, spec requirements, overwrite strategy, and return content. Parameter default values should be handled carefully: setting `overwrite=True` as the default may cause the Agent to overwrite user-maintained code without awareness.
+Because the wrapper docstring becomes the tool description UCAgent sees, spell out output paths, spec requirements, overwrite policies, and return values clearly. Be conservative with defaults: defaulting `overwrite=True` makes it far too easy for an Agent to wipe out hand-edited code unintentionally.
 
 ## Structured Error Design
 
-Example of a generated business tool's failure result (illustrative error code):
+Example failure payload from a generated business tool (illustrative error code):
 
 ```python
 {
@@ -180,21 +184,27 @@ Example of a generated business tool's failure result (illustrative error code):
 }
 ```
 
-Error codes are used for stable association in FAQs, Checkers, and Agent fix prompts; the message explains the fact and fix direction; the location points to the spec field. Do not include full sensitive inputs or large stderr in errors. External command output should be truncated and saved in `tmp/` logs; the returned structure should only provide summaries and paths.
+Error codes give FAQs, Checkers, and Agent recovery prompts a stable key; `message` states what happened and how to fix it; `location` points to the offending field or path. Never dump full sensitive inputs or massive stderr blobs into errors—truncate external command output into `tmp/` logs and return only a summary and log path.
 
 ## Secondary Development Case: Enabling the Parent Generator to Support New Business Tools
 
-For a DOCX workflow's `DocumentStructurePlanner`, define `content_path`, `requirements_path`, and `assets_index_path` in the spec, with `plan_path`, a chapter count, and warnings as outputs. Generate and register the scaffold, then write the chapter-planning algorithm in that file. Consider extending the shared generator if several workflows need the same stable algorithm. The current `from_spec` mode does not select a renderer using a `template` field.
+Take `DocumentStructurePlanner` in a DOCX workflow: its tool spec defines `content_path`, `requirements_path`, and `assets_index_path`, and outputs `plan_path`, chapter counts, and warnings. Generate and register the scaffold with the generic generator, then implement the chapter-planning algorithm in that file. Only move an algorithm into the shared generator once multiple workflows need the exact same stable logic; right now `from_spec` does not dispatch renderers by a `template` field.
 
-After generation, verify: missing body content returns a stable error; unknown heading levels form warnings; resource references do not escape paths; identical inputs yield stable plans; registered classes are importable; positive fixtures include headings, lists, and images; negative fixtures lack only one required file. `GuideDoc` explains call order and failure recovery, and `docs/04开发者文档-tools.md` references the actual planning algorithm source code.
+After generation, check that:
+- missing body content returns a stable error code;
+- unknown heading levels emit warnings;
+- asset references cannot escape paths;
+- identical inputs produce deterministic plans;
+- the registered class imports cleanly;
+- positive fixtures cover headings, lists, and images, while negative fixtures drop one required file at a time.
 
-If later support for tables is added, do not just modify the Python implementation. Also update capability requirements, spec output schema, test samples, `GuideDoc`, user input descriptions, and developer code analysis. If output fields change, the Checker using them and subsequent DOCX renderers must also be synchronized.
+Document call order and error recovery in `GuideDoc`, and cite the real planning code in `docs/04开发者文档-tools.md`. If you later add table support, update capability requirements, the spec output schema, test fixtures, `GuideDoc`, user input docs, and developer code analysis together—and sync any Checkers or DOCX renderers that read changed output fields.
 
 ## Correct Boundaries for Parallel Generation
 
-Different tool sources and independent fixtures can be prepared in parallel as they write to different files. Central tool specs, generation state, config registration, and comprehensive reports are shared resources that must be submitted by a single coordination step. The recommended process is parallel generation of candidate content, followed by serial calls to the generator to write and register, with the final run performing tool static/direct/MCP comprehensive checks.
+Independent tool implementations and fixtures write to separate files, so Agents can prepare them in parallel. Central tool specs, generation state, config registrations, and combined reports are shared files and need a single serialized commit step. Prepare candidates in parallel, invoke the generator serially to write and register, and run tool static/direct/MCP checks once at the end.
 
-Do not enforce a global rule of "only one tool call at a time," as it would force serial execution of dependency-free workflows. Also, do not allow unconstrained parallel calls to multiple generators that would overwrite the same config. Parallel strategy should be based on whether write sets intersect, not on the number of tools.
+Avoid global "one tool call per turn" rules that artificially serialize independent work, as well as unconstrained parallel calls that overwrite the same config. Base concurrency on whether write sets overlap, not on tool count.
 
 ## Extension Points, Modification Impact, and Regression Matrix
 
@@ -207,74 +217,80 @@ Do not enforce a global rule of "only one tool call at a time," as it would forc
 | New template | renderer, requirements, positive/negative fixtures, registration and developer documentation |
 | Registration modification | import test, MCP adapter, config generator, and eval_tools |
 
-After focused tests pass, run the full regression suite. To validate the parent workflow, confirm it calls the generator and then completes the business source. To validate a child workflow, let it call the generated tools and produce its own results. Manually placing finished files does not verify the generation path.
+Once targeted tests pass, run the full regression suite. To validate the parent workflow, confirm it invokes the generator and completes the business source afterward; to validate a child workflow, let it run its generated tools and produce outputs itself—dropping finished files into the workspace proves nothing about the pipeline.
 
 ## Parent Workflow UCTool Complete List
 
-The following table lists classes that truly inherit `UCTool` in the current source code. "Registration Context" indicates which configuration exposes it to the Agent; it does not mean every configuration uses all tools. After modifying class names, parameter models, or return structures, search `config.yaml`, `inc.yaml`, and `eval_*.yaml` for `ex_tools` and synchronize `GuideDoc` and regression.
+The table below lists classes that inherit from `UCTool` in the current source. "Registration Context" shows which YAML exposes each tool to the Agent, not that every stage uses all of them. When changing class names, argument models, or return shapes, grep `ex_tools` across `config.yaml`, `inc.yaml`, and `eval_*.yaml` and sync `GuideDoc` and regressions.
 
 | Tool | Source | Registration Context | Core Responsibilities and Side Effects |
 | --- | --- | --- | --- |
-| `WorkflowBuilder` | `tools/workflow_builder/uc_tools.py` | Main `config.yaml` | Reads central construction design, materializes sub-workflow skeletons, fixed supporting files, and reports; is the controlled entry point for the build core. |
-| `WorkflowCommandRunner` | `tools/workflow_builder/uc_tools.py` | Main `config.yaml` | Runs whitelist commands within the build workspace, restricting cwd, timeout, parameters, and output; should not evolve into arbitrary shell execution. |
-| `WorkflowArtifactInspector` | `tools/workflow_builder/uc_tools.py` | Main `config.yaml` | Read-only `yaml_summary`, `release_tree`, and `migration_manifest` actions provide structured evidence about configs, release trees, and migration packages. |
-| `WorkflowEnvironmentPreflight` | `tools/workflow_builder/uc_tools.py` | Main `config.yaml` | Reports the active Python, UCAgent source/venv paths, missing setup files, and proxy issues; it can inspect the global tmux proxy environment. |
-| `WorkflowPlanAppender` | `tools/workflow_builder/uc_tools.py` | Main `config.yaml` | Appends implementation plans with phase markers, preserving prior phase content; responsible for the living plan's non-overwrite constraint. |
-| `WorkflowToolGenerator` | `tools/workflow_tool_generator/uc_tools.py` | Main workflow and `inc.yaml` | Generates named built-ins or scaffolds from specs, optionally registers tools, and maintains existing-file policies and test baselines. Build stages write the business fixtures and tests. |
-| `WorkflowCheckerGenerator` | `tools/workflow_checker_generator/uc_tools.py` | `inc.yaml` | Generates Checker source and fixtures from specs and can register them. The main Builder calls the checker generator core directly. |
-| `WorkflowConfigGenerator` | `tools/workflow_config_generator/uc_tools.py` | Main workflow and `inc.yaml` | Generates files such as `config.yaml` and `config/inc.yaml` from config specs; the central workflow spec supplies stage file and Checker contracts. |
-| `WorkflowGuideDocGenerator` | `tools/workflow_guidedoc_generator/uc_tools.py` | Main process and `inc.yaml` | Validates document spec, generates `GuideDoc` and user/developer documentation, registering only against guidance needed by the Agent. |
-| `ChildWorkflowSupervisor` | `tools/workflow_child_supervisor/uc_tools.py` | Main process limited validation and `eval_run.yaml` | Starts, queries, captures, or stops sub-workflows via independent tmux sessions, returning run id and observable state; should not be registered in static eval_tools/checkers/flow/env. |
-| `IncrementalContextInventory` | `tools/workflow_evaluation_control/uc_tools.py` | `inc.yaml` | Builds an index of the generated workflow, reports, approvals, and resources for the current run, with a bounded reading budget. |
-| `StructuredJsonStore` | `tools/workflow_evaluation_control/uc_tools.py` | All evaluation and `inc.yaml` | Reads allowlisted `eval/` and `res/` JSON. Supports schema, revision, and audit-aware CRUD for designated `eval/` collections. |
-| `EvaluationCommandRunner` | `tools/workflow_evaluation_control/uc_tools.py` | All static evaluation and `inc.yaml` | Runs evaluation/regression whitelist commands, saving return codes and truncated evidence; does not allow static evaluation to start sub-workflows via it. |
-| `StaticEvaluationAudit` | `tools/workflow_evaluation_control/uc_tools.py` | All evaluation and `inc.yaml` | Statically checks config, references, and Python source contracts and returns rule IDs and evidence. It does not import generated code or start child workflows. |
-| `EvaluationControl` | `tools/workflow_evaluation_control/uc_tools.py` | Unregistered in the seven current YAMLs | Manages run/skip/block/terminate state in a separate control YAML. Approvals, suggestions, and aggregation use other structured interfaces. |
-| `IncrementalCandidateStager` | `tools/workflow_evaluation_control/uc_tools.py` | `inc.yaml` | Copies selected `workflow/` files into the current run/batch/attempt candidate tree and records source hashes. Per-file authorization is validated at deployment. |
-| `IncrementalChangeDeployer` | `tools/workflow_evaluation_control/uc_tools.py` | `inc.yaml` | Validates candidate mappings against current approvals, archives prior versions, atomically replaces deployed files, and records changes in `eval/applied_changes.json`. If deployment fails partway through, it attempts to roll back. |
+| `WorkflowBuilder` | `tools/workflow_builder/uc_tools.py` | Main `config.yaml` | Reads the central build design and generates sub-workflow skeletons, fixed support files, and reports; controlled entry point to the build core. |
+| `WorkflowCommandRunner` | `tools/workflow_builder/uc_tools.py` | Main `config.yaml` | Runs allowlisted commands in the build workspace with bounded cwd, timeout, args, and output; never used as an arbitrary shell. |
+| `WorkflowArtifactInspector` | `tools/workflow_builder/uc_tools.py` | Main `config.yaml` | Read-only `yaml_summary`, `release_tree`, and `migration_manifest` actions providing structured evidence on configs, release trees, and migration packages. |
+| `WorkflowEnvironmentPreflight` | `tools/workflow_builder/uc_tools.py` | Main `config.yaml` | Reports the active Python, UCAgent source/venv paths, missing setup files, and proxy issues; can inspect the global tmux proxy environment. |
+| `WorkflowPlanAppender` | `tools/workflow_builder/uc_tools.py` | Main `config.yaml` | Appends implementation plan entries with stage markers while preserving prior blocks, enforcing the living plan's append-only rule. |
+| `WorkflowToolGenerator` | `tools/workflow_tool_generator/uc_tools.py` | Main workflow and `inc.yaml` | Generates named built-ins or scaffolds from specs, optionally registers tools, and maintains existing-file policies and test baselines. Build stages write business fixtures and tests. |
+| `WorkflowCheckerGenerator` | `tools/workflow_checker_generator/uc_tools.py` | `inc.yaml` | Generates Checker source and fixtures from specs and optionally registers them. The main Builder calls the checker generator core directly. |
+| `WorkflowConfigGenerator` | `tools/workflow_config_generator/uc_tools.py` | Main workflow and `inc.yaml` | Generates `config.yaml`, `config/inc.yaml`, etc. from config specs, injecting stage file and Checker rules from the central workflow spec. |
+| `WorkflowGuideDocGenerator` | `tools/workflow_guidedoc_generator/uc_tools.py` | Main process and `inc.yaml` | Validates document specs, generates `GuideDoc` and user/developer docs, and registers only Agent-facing guidance. |
+| `ChildWorkflowSupervisor` | `tools/workflow_child_supervisor/uc_tools.py` | Main process limited validation and `eval_run.yaml` | Starts, queries, captures, or stops sub-workflows in separate tmux sessions, returning run IDs and observable state; never registered in static eval_tools/checkers/flow/env. |
+| `IncrementalContextInventory` | `tools/workflow_evaluation_control/uc_tools.py` | `inc.yaml` | Builds a compact index of the generated workflow, reports, approvals, and resources for the current run under a strict reading budget. |
+| `StructuredJsonStore` | `tools/workflow_evaluation_control/uc_tools.py` | All evaluation and `inc.yaml` | Reads allowlisted `eval/` and `res/` JSON and performs schema-, revision-, and audit-aware CRUD on designated `eval/` collections. |
+| `EvaluationCommandRunner` | `tools/workflow_evaluation_control/uc_tools.py` | All static evaluation and `inc.yaml` | Runs allowlisted evaluation/regression commands and stores exit codes and truncated evidence; static evaluation cannot use it to launch child workflows. |
+| `StaticEvaluationAudit` | `tools/workflow_evaluation_control/uc_tools.py` | All static evaluation and `inc.yaml` | Statically checks configs, references, and Python source rules, returning rule IDs and evidence without importing generated code or launching child workflows. |
+| `EvaluationControl` | `tools/workflow_evaluation_control/uc_tools.py` | Unregistered in the seven current YAMLs | Manages run/skip/block/terminate state in a separate control YAML; approvals, suggestions, and aggregation use other structured interfaces. |
+| `IncrementalCandidateStager` | `tools/workflow_evaluation_control/uc_tools.py` | `inc.yaml` | Copies selected `workflow/` files into the current run/batch/attempt candidate tree and records source hashes; per-file authorization is checked at deployment. |
+| `IncrementalChangeDeployer` | `tools/workflow_evaluation_control/uc_tools.py` | `inc.yaml` | Validates candidate mappings against current approvals, archives prior versions, atomically replaces deployed files, and records changes in `eval/applied_changes.json`; rolls back on mid-run failure. |
 
 ## Secondary Development of Control Tools
 
-`WorkflowBuilder` takes `build_config_path` and optional `base_dir` and `input_example_manifest_path`. The build design's `root.overwrite` sets the overwrite policy. Materialization lives in `tools/workflow_builder/core.py`. For new deliverables, update the skeleton, BuildReport, requirement coverage, delivery regression, and artifact documentation together.
+`WorkflowBuilder` accepts `build_config_path` plus optional `base_dir` and `input_example_manifest_path`; `root.overwrite` in the build design controls overwriting, and `tools/workflow_builder/core.py` handles file generation. When adding fixed deliverables, update the skeleton, BuildReport, requirement coverage, delivery regressions, and artifact docs together.
 
-`WorkflowCommandRunner` and `EvaluationCommandRunner` share similar names but distinct permissions. The former serves the generation and verification of the build workspace, while the latter serves the evaluation of evidence and incremental regression. Adding allowed commands requires adding precise parameter rules to the whitelist of the corresponding executor; allowing arbitrary `make <target>` simply because `make check` is needed in one place is incorrect. Regression tests must cover non-whitelisted targets, timeouts, out-of-bounds current working directories, non-zero return codes, and excessively long outputs.
+`WorkflowCommandRunner` and `EvaluationCommandRunner` look alike by name but have distinct permissions: the former runs generation and check commands in the build workspace, while the latter gathers evaluation evidence and runs incremental regressions. When expanding an allowlist, add exact argument rules instead of opening arbitrary `make <target>` commands just because one spot needs `make check`. Regressions must cover disallowed commands, timeouts, out-of-bounds cwds, nonzero exit codes, and truncated outputs.
 
-`WorkflowArtifactInspector` returns structured results in place of full-text scans; bound the output of new queries. `WorkflowEnvironmentPreflight` is read-only and neither probes business command versions nor installs dependencies. Distinguish required and optional items when extending preflight checks.
+`WorkflowArtifactInspector` returns structured summaries instead of full-text dumps; bound the output of any new query. `WorkflowEnvironmentPreflight` is read-only and never probes business binary versions or installs dependencies—separate required from optional items when extending it.
 
-`WorkflowPlanAppender` protects prior records with stage begin/end markers and a prefix SHA-256 chain. When changing the plan format, test same-stage retries, attempted changes to older records, and the matching `WorkflowLivingPlanChecker` rules.
+`WorkflowPlanAppender` protects earlier entries with stage begin/end markers and a prefix SHA-256 chain. When updating plan formatting, test same-stage retries, tamper attempts on prior blocks, and matching `WorkflowLivingPlanChecker` rules.
 
 ## Secondary Development of Four Generator Tools
 
-`WorkflowToolGenerator`, `WorkflowCheckerGenerator`, `WorkflowConfigGenerator`, and `WorkflowGuideDocGenerator` follow the same pattern: Pydantic Args validate input types, the core normalizes paths and validates the spec, and the UCTool returns a completion summary or a text message with an error code. When adding a parameter, update both the Args model and the core call.
+`WorkflowToolGenerator`, `WorkflowCheckerGenerator`, `WorkflowConfigGenerator`, and `WorkflowGuideDocGenerator` share one wrapper pattern: Pydantic Args validate inputs, the core normalizes paths and validates specs, and the UCTool returns a completion summary or coded error text. Update both Args and the core call when adding parameters.
 
-The deliverables differ among the four generators: the Tool generator maintains tool source code and generates hashes; the Checker generator also materializes positive and negative fixtures; the Config generator performs cross-file reference closure, placeholders, and phase connection audits; the GuideDoc generator distinguishes between Agent GuideDoc and human documents. A generic generator that merely "reads spec then writes file" should not be abstracted, as this would lose their respective semantic validations.
+Each generator enforces different guarantees:
+- the Tool generator tracks tool source files and generation hashes;
+- the Checker generator also writes positive and negative fixtures;
+- the Config generator audits cross-file reference closure, placeholders, and stage wiring;
+- the GuideDoc generator separates Agent GuideDocs from human-facing documentation.
+
+Do not collapse them into one generic "read spec, write file" generator—that would strip away each subsystem's semantic checks.
 
 ## Secondary Development of Evaluation and Incremental Tools
 
-The output of `IncrementalContextInventory` should be a "navigable cognitive list": configuration phases, tool/checker indices, target findings, direct dependencies, and a read-order based on demand. It should not embed `docs/`, all source code, and historical reports into a single large report. When extending inventory items, set per-file and total byte budgets, and retain `truncated` evidence to prevent evaluation/incremental Agents from repeatedly reading after continuous compression.
+`IncrementalContextInventory` should produce a navigable index—configuration stages, tool/checker lists, target findings, direct dependencies, and an on-demand reading order—instead of dumping `docs/`, full source trees, and old reports into one giant file. Set per-file and total byte caps when adding inventory items, and preserve `truncated` flags so evaluation and incremental Agents do not re-read everything after context compaction.
 
-`StructuredJsonStore.get_document` reads allowlisted documents. `list`, `get`, `create`, `update`, `upsert`, and `delete` require a defined record collection. When adding a document, update the `json_store.py` allowlist, initial documents, collection and ID rules, and the relevant CLI, console, and tests.
+Use `StructuredJsonStore(action="get_document", document="eval/summary.json")` to read an entire allowlisted document. `list`, `get`, `create`, `update`, `upsert`, and `delete` apply only to documents with defined record collections. When adding a structured document, update the `json_store.py` allowlist, initial documents, collection/ID rules, CLI, console, and tests together.
 
-`StaticEvaluationAudit` returns `checks` and `findings`. Add findings with a stable `rule_id`, severity, file location, and actionable recommendation, and cover rules with minimal positive and negative fixtures. `EvaluationControl` manages stage run decisions. If registering it, define which stages read and update that control state.
+`StaticEvaluationAudit` outputs `checks` and `findings`; give new rules a stable `rule_id`, severity, file location, and actionable fix hint, backed by minimal positive and negative fixtures. `EvaluationControl` handles stage run decisions rather than approvals; if you register it later, specify which stages read and update that state.
 
-`IncrementalCandidateStager` and `IncrementalChangeDeployer` must be separated. The Stager only copies formal files to the current candidate and records hashes; the Deployer can then verify approval, backup, and atomic replacement. Merging them would pollute formal files before candidates are checked. When modifying the mapping format, synchronize incremental reports, applied changes, historical indices, consoles, and rollback tests.
+Keep `IncrementalCandidateStager` and `IncrementalChangeDeployer` separate: the Stager copies formal files to the candidate tree and records hashes, while the Deployer validates approvals, creates backups, and performs atomic replacement. Merging them risks letting unverified edits touch deployed files. When changing the mapping schema, update incremental reports, applied changes, history indexes, the console, and rollback tests together.
 
-Operations `start/status/capture/list/stop` of `ChildWorkflowSupervisor` are implemented in `tools/workflow_child_supervisor/core.py`, allowing only explicit Make targets like `run_tui`, `run`, `run_inc`, and `run_inc_tui`. Adding a target requires first determining it will not bypass the evaluation cost gate, and adding regression tests for session naming, run metadata, startup failures, timeouts, stopping, and residual tmux cleanup. When modifying capture, continue limiting line count, avoiding returning the entire long TUI log to the Agent context.
+`ChildWorkflowSupervisor` implements `start/status/capture/list/stop` in `tools/workflow_child_supervisor/core.py`, restricting targets to explicit Make targets such as `run_tui`, `run`, `run_inc`, and `run_inc_tui`. Before adding a target, confirm it cannot bypass evaluation cost gates, and add tests for session naming, run metadata, launch failures, timeouts, stops, and leftover tmux cleanup. Keep line limits on `capture` so long TUI logs never flood the Agent context.
 
 ## MCP Adapters in Generated Workflows
 
-`MCP_TOOL_ADAPTERS` in `tools/workflow_builder/mcp_templates.py` is the active template for `tools/mcp_adapters.py`. It creates a `<ToolToken>MCPTool` class per spec, loading the business class and method from `entry.file`, `class_name`, and `method`. `ADAPTER_CLASS_NAMES` lists the classes for `--ex-tools`. The fixed `ReadTextFileMCPTool`, `WriteTextFileMCPTool`, and `RunCommandMCPTool` definitions embedded in `core.py` are superseded by this template.
+`MCP_TOOL_ADAPTERS` in `tools/workflow_builder/mcp_templates.py` is the active template for `tools/mcp_adapters.py`. It generates one `<ToolToken>MCPTool` class per spec, loading the business class and method from `entry.file`, `class_name`, and `method`, while `ADAPTER_CLASS_NAMES` exports class names for `--ex-tools`. The embedded `ReadTextFileMCPTool`, `WriteTextFileMCPTool`, and `RunCommandMCPTool` definitions in `core.py` are legacy stubs superseded by this template.
 
-After changing the adapter, run `make test_tools` for direct cases in a generated workflow, and `make test_mcp` to verify calls through a real UCAgent MCP server. The latter selects one `expected.ok: true` case per spec. Keep negative and path-boundary tests in the direct suite.
+After editing the adapter template, run `make test_tools` in a generated workflow for direct cases and `make test_mcp` to exercise real UCAgent MCP calls. `make test_mcp` picks one `expected.ok: true` case per spec; keep negative and path-boundary tests in the direct suite.
 
 ## Standard Steps for Adding or Modifying UCTool
 
-1. First, determine in the table above whether the tool belongs to parent build, generator, evaluation/incremental, or sub-artifact, clarifying its readable root, writable root, and caller.
-2. Add or modify the Args model and specific Tool in the corresponding `uc_tools.py`, maintaining consistent docstrings, defaults, core parameters, and structured returns.
-3. Implement path validation, business logic, and safe writes in the core. Keep the UCTool `_run()` wrapper small.
-4. Register only in the YAML `ex_tools` where truly needed, then update the parameter source, output, failure recovery, and Checker evidence in the GuideDoc for that phase.
-5. Add Args validation, direct invocation, out-of-bounds paths, repeated execution, partial failures, and configuration registration regression, then run component regression and total regression for related components.
+1. Locate the tool in the table above (parent build, generator, evaluation/incremental, or sub-artifact) and define its readable root, writable root, and callers.
+2. Add or update the Args model and Tool class in the matching `uc_tools.py`, keeping docstring, defaults, core parameters, and structured returns aligned.
+3. Put path validation, business logic, and safe writes in the core, keeping the UCTool `_run()` wrapper thin.
+4. Register the tool only in YAML `ex_tools` entries that need it, then update parameter sources, outputs, failure recovery, and Checker evidence in that stage's GuideDoc.
+5. Add regressions for Args validation, direct calls, out-of-bounds paths, repeated runs, partial failures, and config registration, then run component and full regression suites.
 
 ## Continue Reading
 
-To understand how tool outputs are judged by phases, please continue reading [Checker Introduction](03_checkers.md). To modify tools in the generated sub-workflow, also combine with [Generated Workflow Development Guide](07_generated_workflow_development.md) to judge whether modifications should flow back to the parent generator or be retained as a single business extension.
+To see how stage Checkers judge tool outputs, continue to [Checker Introduction](03_checkers.md). When modifying tools inside a generated sub-workflow, also read [Secondary Development Guide for Workflow Artifacts](07_generated_workflow_development.md) to decide whether changes belong in the parent generator or only in that workflow.

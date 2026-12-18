@@ -49,19 +49,32 @@ stage:
     task:
       - "Use ReadTextFile to read {PROJECT}/README.md and guide_doc/project_analysis_guide.md"
       - "Use EditTextFile to write the analysis in {DOC_GEN_LANG} to {OUT}/{PROJECT}_analysis.md"
-      - "Use CountWords to verify the length, then record a journal with SetCurrentStageJournal and call Complete"
-    reference_files:
+      - "Use CountWords, call Check and resolve any errors. Once it passes, record a journal with SetCurrentStageJournal and call Complete"
+    reference_files: &analysis_inputs
       - "{PROJECT}/README.md"
       - "guide_doc/project_analysis_guide.md"
     output_files:
       - "{OUT}/{PROJECT}_analysis.md"
     checker:
+      - name: analysis_inputs_check
+        clss: "my_checkers.RequiredInputsChecker"
+        args:
+          files: *analysis_inputs
       - name: word_count_check
         clss: "my_checkers.WordCountChecker"
         args:
           file_path: "{OUT}/{PROJECT}_analysis.md"
           word_min: 500
           word_max: 2000
+      - name: required_sections_check
+        clss: "my_checkers.RequiredSectionsChecker"
+        args:
+          file_path: "{OUT}/{PROJECT}_analysis.md"
+          required_sections: [项目基本信息, 功能概述, 技术特性, 使用场景, 分析总结]
+      - name: markdown_format_check
+        clss: "my_checkers.MarkdownFormatChecker"
+        args:
+          file_path: "{OUT}/{PROJECT}_analysis.md"
 ```
 
 Field descriptions:
@@ -84,7 +97,16 @@ Use [Custom Tools](05_customize.md) to verify local calls and MCP schema convers
 
 ## 4. Define Validation Rules
 
-The example writes the analysis in Chinese, as requested by the configuration and the accompanying guide. `WordCountChecker` accepts 500–2,000 counted units, adding Chinese characters and English words. Add other Checkers for required headings or domain rules, such as Mini's `RequiredSectionsChecker`.
+The example writes in Chinese to match `guide_doc/project_analysis_guide.md`. The guide tells the model what to write. Four Checkers enforce these rules:
+
+| Checker | Acceptance condition |
+| --- | --- |
+| `RequiredInputsChecker` | Both required files exist, are readable, and are non-empty. `*analysis_inputs` reuses the `reference_files` list. |
+| `WordCountChecker` | Chinese characters and English words total 500–2,000 units. |
+| `RequiredSectionsChecker` | Each of the five specified level-two headings appears once, in order. Omitting `技术特性` (technical features) gives `REQUIRED_SECTIONS_INVALID` even at the correct length. |
+| `MarkdownFormatChecker` | Rejects literal `\n` sequences on any line, including examples in code blocks. |
+
+These checks do not verify the main title or factual accuracy. Compare the technical descriptions with the original README.
 
 Custom Checkers must validate real artifacts and report where the problem is, what was expected, and how to fix it. See [Custom Checkers](07_checkers.md) for a working file existence check. A placeholder that always returns `True` cannot validate a stage.
 
@@ -95,24 +117,28 @@ Document the stage's required artifact format and include a complete example. Re
 - The first line of `SKILL.md` must be `---`, and the frontmatter must contain at least `name` and `description`;
 - Scripts are placed in `scripts/` and executed via `RunSkillScript`;
 - `RunSkillScript` configures Python imports to use the same UCAgent package as the running task. Scripts can read the resolved runtime configuration with `load_runtime_config(workspace)`;
-- If skills are enabled and the stage has a nonempty `skill_list`, `Complete` requires Skill usage evidence by default. Set `force_use_skill: false` to make the skills optional. The stage must still be completable with ordinary tools and Checkers when skills are disabled or their directory is missing.
+- With skills enabled, the stage checks for each directory and `SKILL.md` in `skill_list` at startup. By default, any missing skill blocks startup, and `Complete` checks for skill usage evidence;
+- For optional guidance, set `force_use_skill: false` so missing skills are skipped. When skills are disabled, the stage falls back to standard tools and Checkers. See [Skill configuration and validation](../02_usage/08_skill.md).
 
 ## 6. Run the Workflow
 
-[Install from source](../01_start/00_installation.md#path-b-source-installation) and [configure a model](../02_usage/01_direct.md#1-configure-the-model) for LangChain. After saving `quickstart.yaml`, run this from the repository root:
+[Install from source](../01_start/00_installation.md#path-b-source-installation) and [connect a model](../01_start/00_installation.md#3-configure-the-model-backend). After saving `quickstart.yaml`, run these commands from the repository root. Start with an empty workspace; choose a new name if the directory already exists.
 
 ```bash
 cd examples/MiniWorkflow
-make test
-mkdir -p quickstart_workspace
+mkdir quickstart_workspace
 cp -r Calculator quickstart_workspace/
 cd quickstart_workspace
 PYTHONPATH=.. python3 ../../../ucagent.py . Calculator \
   --config ../quickstart.yaml \
   --guide-doc-path ../guide_doc/ \
-  --backend langchain --tui --loop
+  --backend opencode --tui
 ```
 
-In the repository, `make test` assembles the bundled `mini.yaml` to check the example tools, Checkers, and Markdown format gate. The subsequent `ucagent` command loads your new `quickstart.yaml`. `PYTHONPATH=..` makes `my_tools` and `my_checkers` importable from outside the workspace, and `--guide-doc-path` brings the guide files into the workspace. The analysis is written to `quickstart_workspace/documents/Calculator_analysis.md`.
+`PYTHONPATH=..` lets Python import `my_tools` and `my_checkers` from the parent directory. `--guide-doc-path` brings the guides into the workspace. The command omits `--loop` so you can check the new configuration first. Enter these commands at the bottom of the TUI:
 
-After launch, use `task_status`, `current_tips`, and `tool_list` to inspect progress and tools. Use `Check` to validate work in progress. After recording the stage journal, call `Complete` for final validation. For the two-stage configuration and external Code Agent setup, see the [Mini Example](08_mini_example.md).
+1. `task_status`: check for one stage, `analyze_project`. If there are two stages, check `--config`. The repository's `make test` checks the bundled `mini.yaml`.
+2. `list_checkers`: verify that the four Checkers from section 4 belong to this stage. Use `tool_list CountWords` to check the custom tool.
+3. `loop`: let the model read the inputs, write the analysis and call `Check`. After it passes, the agent records the stage journal and calls `Complete`.
+
+When `task_status` shows the stage is complete, open `documents/Calculator_analysis.md` relative to your current directory. Compare the five sections with the README. To reuse the analysis in a second stage, see the [Mini Example](08_mini_example.md).
