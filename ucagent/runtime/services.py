@@ -722,6 +722,8 @@ class ServiceManager:
         if name in {"cmd", "master"}:
             parser.add_argument("--sock", "-s")
             parser.add_argument("--no-tcp", action="store_true")
+        if name == "cmd":
+            parser.add_argument("--no-browser", action="store_true")
         if name == "master":
             parser.add_argument("--key", default="")
             parser.add_argument("--timeout", type=float, default=30)
@@ -739,7 +741,7 @@ class ServiceManager:
             if self.command_factory is None:
                 raise ControlError("unavailable", "No command HTTP factory is attached.")
             result = self.start(name, lambda: self.command_factory(**options))
-            if result.get("ok"):
+            if result.get("ok") and not values.no_browser:
                 self._open_cmd_api_dashboard(result)
             return result
         if name == "master":
