@@ -341,9 +341,10 @@ class ManagedWorkflowMixin:
             req["force_stage_index"] = body.get("force_stage_index")
             req.update(task_id=status["task_id"], workspace_id=status["workspace_id"], client_id=uuid.uuid4().hex)
             identity = read_project(status["workspace"]["workspace_dir"])
+            # A recorded request without CLI selectors inherits applications from its config.
             if current is None:
                 req = {**identity.get("launch", {}), **req}
-            req.setdefault("applications", [identity["workflow"]] if identity.get("workflow") else [])
+                req.setdefault("applications", [identity["workflow"]] if identity.get("workflow") else [])
             req.setdefault("dut_name", identity.get("dut", "mission"))
             req.setdefault("selected_module", req["dut_name"])
             req = self._normalized_launch_request(req)

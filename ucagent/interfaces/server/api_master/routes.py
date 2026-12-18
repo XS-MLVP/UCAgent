@@ -17,7 +17,7 @@ import pathlib
 import shutil
 import shlex
 import tempfile
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 from urllib.parse import urlencode
 from fastapi import WebSocketException
 from ucagent.util.log import warning
@@ -709,15 +709,28 @@ class RoutesMixin:
                 },
             }
 
-        def registered_agent(agent, status, strip_ansi):
+        def registered_agent(agent, status, task, strip_ansi=False):
             """Attach endpoint links and terminal formatting to a registration projection."""
-            task = self._launched_task_for_agent_id(agent["id"])
             task_id = task["task_id"] if task else self._agent_cached_launch_task_id(agent)
             data = self.views.agent(agent, status, task, task_id, self._agent_completed_sub_workspace(agent, task))
             raw = agent.get("mission_info_ansi", "")
             data["mission_info_ansi"] = _strip_ansi(raw) if strip_ansi else raw
             data["cmd_api_proxy"] = f"/task/{task_id}/cmd/" if task else f"/agent/{agent['id']}/cmd/"
             return data
+
+        @app.get("/api/dashboard", summary="List tasks and independent clients", dependencies=[Depends(_check_password)])
+        def dashboard(
+            page: int = Query(default=1, ge=1), page_size: int = Query(default=20, ge=1, le=100),
+            sort_by: Literal["id", "host", "status", "last_seen", "first_seen", "current_stage_index"] = "last_seen",
+            sort_desc: bool = True, include_self: bool = False, include_offline: bool = True,
+            client_status: Literal["all", "online", "offline", "unregistered"] = "all", q: str = "",
+        ):
+            """Publish a single page without registering discovered tasks or modifying client records."""
+            with self._launch_lock, self._agents_lock:
+                self._save_db()
+                return self.views.dashboard(page=page, page_size=page_size, sort_by=sort_by, sort_desc=sort_desc,
+                    include_self=include_self, include_offline=include_offline, client_status=client_status,
+                    cutoff=_now() - self.offline_timeout, q=q.strip(), registered_agent=registered_agent)
 
         @app.get("/api/agents", summary="List all agents", dependencies=[Depends(_check_password)])
         def list_agents(
@@ -744,7 +757,7 @@ class RoutesMixin:
                     st = self._agent_status(agent)
                     if not include_offline and st != "online":
                         continue
-                    data.append(registered_agent(agent, st, strip_ansi))
+                    data.append(registered_agent(agent, st, self._launched_task_for_agent_id(key), strip_ansi))
             return {"status": "ok", **selection, "agents": data}
 
         @app.get("/api/agent/{agent_id}", summary="Agent detail", dependencies=[Depends(_check_password)])
@@ -754,7 +767,7 @@ class RoutesMixin:
             if agent is None:
                 raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
             st = self._agent_status(agent)
-            data = registered_agent(agent, st, strip_ansi)
+            data = registered_agent(agent, st, self._launched_task_for_agent_id(agent_id), strip_ansi)
             return {"status": "ok", "agent_status": st, "data": data}
 
         @app.delete("/api/agent/{agent_id}", summary="Remove an agent", dependencies=[Depends(_check_password)])

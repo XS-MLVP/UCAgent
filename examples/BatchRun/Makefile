@@ -1,4 +1,5 @@
 # Run serial verification while retaining each task's original workspace.
+SHELL := /bin/bash
 PYTHON ?= python3
 REPO_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 BATCH_OUTPUT ?= $(REPO_ROOT)/examples/BatchRun/output

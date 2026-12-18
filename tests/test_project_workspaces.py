@@ -285,6 +285,178 @@ def test_real_web_projects_run_and_stop_independently(tmp_path, modes):
         server.stop()
 
 
+def stopped_cli_single(root):
+    """Publish a finished CLI run and its final snapshot without a Master registration."""
+    from ucagent.runtime.project_runs import run_directory
+
+    single = single_workspace(root)
+    task_id = read_project(single)["task_id"]
+    declare_project(single, "single", "DUT", task_id=task_id, workflow="toffee-ut:ut",
+                    launch={"applications": ["toffee-ut:ut"]})
+    client_id = "a" * 32
+    run = run_directory(single, client_id)
+    run.mkdir(parents=True)
+    (run.parent / "owner.json").write_text(json.dumps({
+        "workspace": str(single), "client_id": client_id, "role": "single"}))
+    (run / "display.json").write_text(json.dumps({
+        "task_id": task_id, "client_id": client_id, "final": True, "captured_at": time.time(),
+        "stages": [{"is_completed": True, "is_skipped": False}], "instructions": "private instructions"}))
+    return single, client_id
+
+
+def test_web_rechecks_cli_exit_before_the_next_monitor_poll(web_projects, tmp_path, monkeypatch):
+    """Starting immediately after CLI exit must apply the new launch options."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    server, _ = web_projects
+    single, client_id = stopped_cli_single(Path(server.workspace))
+    project = server._open_project(str(single))
+    task = server._create_task_record({"task_id": project["task_id"], "client_id": client_id,
+                                       "workspace_id": project["project_id"], "workspace_dir": str(single)})
+    task.update(observed=True, process_status="running", runtime_snapshot={}, cli_args_structured={"loop": True})
+    monkeypatch.setattr(server, "_run_task_launch", lambda req: req)
+    request = server._start_project(project["project_id"], {"loop": False})
+    assert request["client_id"] != client_id
+    assert request["loop"] is False
+    assert server.store.execution(project["task_id"], client_id)["process_status"] == "stopped"
+
+
+def test_dashboard_discovers_stopped_single_before_another_launch(tmp_path, monkeypatch):
+    """A CLI Single is visible on the first page load alongside an earlier Super."""
+    from master_workspace_fixture import reserve_workspace
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    root = tmp_path / "manager"
+    previous = MasterApiServer(workspace=str(root), cfg=Config({}))
+    try:
+        with TestClient(previous._app) as client:
+            ws = reserve_workspace(previous)
+            task = previous._create_task_record({"task_id": ws["task_id"], "client_id": "super",
+                                                 "workspace_id": ws["workspace_id"]})
+            task.update(agent_role="super", process_status="stopped")
+            assert client.post("/api/register", json={"id": "super", "client_exit": True}).is_success
+    finally:
+        previous.stop()
+
+    _, client_id = stopped_cli_single(root)
+
+    server = MasterApiServer(workspace=str(root), cfg=Config({}))
+    try:
+        with TestClient(server._app) as client:
+            page = client.get("/api/dashboard").json()
+            assert page["count"] == 2 and page["unregistered_count"] == 1 and page["offline_count"] == 1
+            rows = {row["task"]["task_id"]: row for row in page["rows"]}
+            assert rows["task-1"]["agent"]["status"] == "exit"
+            visible = client.get("/api/dashboard?include_offline=false").json()
+            assert [row["task"]["task_id"] for row in visible["rows"]] == ["task-2"]
+            assert rows["task-2"]["agent"] is None
+            assert rows["task-2"]["task"]["process_status"] == "stopped"
+            assert rows["task-2"]["task"]["stages"] == [{"is_completed": True, "is_skipped": False}]
+            assert "private instructions" not in json.dumps(page)
+            assert client.get("/api/agents").json()["count"] == 1
+            assert client.get(f"/api/agent/{client_id}").status_code == 404
+
+            web = server._create_task_record({"task_id": allocate_task_id(root), "client_id": "web"})
+            web["process_status"] = "running"
+            assert client.post("/api/register", json={"id": "web"}).is_success
+            page = client.get("/api/dashboard").json()
+            assert sorted(row["task"]["task_id"] for row in page["rows"]) == ["task-1", "task-2", "task-3"]
+            assert page["online_count"] == 1
+    finally:
+        server.stop()
+
+
+def test_dashboard_pages_filter_tasks_and_independent_clients_together(web_projects):
+    """Filter before pagination, keep external clients and never attach an archived heartbeat."""
+    server, client = web_projects
+    server.store.archive({"task_id": "task-1", "client_id": "old", "process_status": "stopped"})
+    for number in range(1, 4):
+        task = server._create_task_record({"task_id": f"task-{number}", "client_id": f"run-{number}",
+                                           "dut_name": "Adder", "cmd_api": {"password": "private cmd value"}})
+        task["process_status"] = "running" if number < 3 else "waiting"
+    for name in ("old", "run-1", "independent", "self"):
+        assert client.post("/api/register", json={"id": name, "host": "host-" + name}).is_success
+    response = client.get("/api/dashboard")
+    assert "private cmd value" not in response.text
+    page = response.json()
+    assert page["count"] == 4 and page["waiting_task_count"] == 1
+    assert {row["agent"]["id"] for row in page["rows"] if row["agent"]} == {"run-1", "independent"}
+    assert client.get("/api/dashboard?include_self=true").json()["count"] == 5
+    assert client.get("/api/dashboard?client_status=online").json()["count"] == 2
+    assert client.get("/api/dashboard?q=HOST-independent").json()["rows"][0]["task"] is None
+    assert client.get("/api/dashboard?q=task-2").json()["rows"][0]["agent"] is None
+    for number in (1, 2):
+        page = client.get("/api/dashboard", params={"q": "ADD", "client_status": "unregistered",
+            "page": number, "page_size": 1, "sort_by": "id", "sort_desc": False}).json()
+        assert page["total_pages"] == 2 and page["count"] == 2
+        assert [row["task"]["task_id"] for row in page["rows"]] == [f"task-{number + 1}"]
+    assert client.get("/api/dashboard?sort_by=invalid").status_code == 422
+    assert client.get("/api/dashboard?page_size=101").status_code == 422
+    assert client.get("/api/agents").json()["count"] == 4
+    assert client.delete("/api/agent/run-1?block_rejoin=false").is_success
+    assert client.get("/api/dashboard?q=task-1").json()["rows"][0]["agent"] is None
+    client.auth = None
+    assert client.get("/api/dashboard").status_code == 401
+
+
+def test_dashboard_matches_the_registered_client_without_reusing_history(web_projects):
+    """A workspace match can supplement a missing heartbeat, never replace an exact one."""
+    server, client = web_projects
+    server.store.archive({"task_id": "task-1", "client_id": "previous", "registered_agent_id": "old"})
+    task = server._create_task_record({"task_id": "task-1", "client_id": "current"})
+    task.update(process_status="running", registered_agent_id="old")
+    assert client.post("/api/register", json={"id": "old"}).is_success
+    page = client.get("/api/dashboard").json()
+    assert page["count"] == 1 and page["rows"][0]["agent"] is None
+
+    task["registered_agent_id"] = "matched"
+    assert client.post("/api/register", json={"id": "matched"}).is_success
+    page = client.get("/api/dashboard").json()
+    assert page["count"] == 1 and page["rows"][0]["agent"]["id"] == "matched"
+    assert page["rows"][0]["task"]["client_id"] == "current"
+    assert client.post("/api/register", json={"id": "current"}).is_success
+    page = client.get("/api/dashboard").json()
+    assert page["count"] == 1 and page["rows"][0]["agent"]["id"] == "current"
+
+
+def test_relaunch_checks_the_process_behind_an_archived_heartbeat(web_projects, tmp_path, monkeypatch):
+    """A newer CLI run cannot hide a live Web process or revive an exited one."""
+    server, _ = web_projects
+    root = single_workspace(tmp_path)
+    project = server._open_project(str(root))
+    ws = server._get_workspace(project["project_id"])
+    task_id = ws["task_id"]
+    server.store.archive({"task_id": task_id, "client_id": "web", "launch_mode": "process",
+                          "process_status": "stopped", "workspace_dir": str(root)})
+    server._tasks[task_id] = {"task_id": task_id, "client_id": "cli", "process_status": "stopped"}
+    server._agents["web"] = {"id": "web", "last_seen": time.time(),
+                             "extra": {"workspace": str(root), "pid": 1234}}
+    live = {1234}
+    monkeypatch.setattr("ucagent.interfaces.server.api_master.relaunch._is_pid_alive", live.__contains__)
+    assert "agent 'web'" in server._relaunch_blockers(task_id, ws)[0]
+    live.clear()
+    assert server._relaunch_blockers(task_id, ws) == []
+    server._agents["other"] = {"id": "other", "extra": {"workspace": str(root), "pid": 5678}}
+    assert "agent 'other'" in server._relaunch_blockers(task_id, ws)[0]
+
+
+def test_relaunch_preserves_config_driven_application_selection(web_projects, tmp_path, monkeypatch):
+    """A Web request that left selection to its config must do so on restart too."""
+    server, _ = web_projects
+    root = single_workspace(tmp_path)
+    config = tmp_path / "offline.yaml"
+    config.write_text("applications: []\n")
+    project = server._open_project(str(root))
+    task = server._create_task_record({
+        "task_id": project["task_id"], "workspace_id": project["project_id"],
+        "workspace_dir": str(root), "cli_args_structured": {"config": str(config)},
+    })
+    task["process_status"] = "stopped"
+    monkeypatch.setattr(server, "_run_task_launch", lambda req: req)
+    request = server._start_project(project["project_id"], {})
+    assert request["config"] == str(config)
+    assert "applications" not in request
+
+
 def test_web_reports_missing_project_without_hiding_other_projects(web_projects, tmp_path):
     """A damaged registered project has an explicit error, not an empty successful view."""
     _, client = web_projects
@@ -439,6 +611,10 @@ def test_master_observes_stops_and_reopens_cli_single_in_place(tmp_path, monkeyp
             assert MasterTaskClient.discover(root).url == client.url
             first = client.status(key)
             assert first["agent_role"] == "single" and first["process_status"] == "running"
+            dashboard = client.request("GET", "/api/dashboard", params={"q": key})
+            assert dashboard["count"] == 1 and dashboard["rows"][0]["agent"] is None
+            current = dashboard["rows"][0]["task"]
+            assert current["client_id"] == first["client_id"] and current["cmd_api"]["status"] == "running"
             assert server._active_task_count() == 0
             assert client.counts([str(root)], [])["active"] == 1
             client.single_command(key, first["client_id"], "workflow_message", "Review the next stage")

@@ -217,7 +217,6 @@ def test_master_default_root_does_not_load_launch_entrypoints():
     source = r'''import importlib.abc
 import os
 import sys
-import ucagent
 
 class EntryBlocked(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
@@ -225,12 +224,13 @@ class EntryBlocked(importlib.abc.MetaPathFinder):
             raise AssertionError("Path discovery loaded startup: " + fullname)
 
 sys.meta_path.insert(0, EntryBlocked())
-from ucagent.interfaces.server.api_master.server import MasterApiServer
+from ucagent.interfaces.server.api_master import server as master
 from ucagent.util.config import Config
-server = object.__new__(MasterApiServer)
+server = object.__new__(master.MasterApiServer)
 server.workspace = os.getcwd()
 server.cfg = Config({})
-ucagent.__file__ = "/installed/site-packages/ucagent/__init__.py"
+assert server._resolve_launch_roots()[0]["path"] == os.path.join(server.workspace, "examples")
+master.__file__ = "/installed/site-packages/ucagent/interfaces/server/api_master/server.py"
 assert server._resolve_launch_roots()[0]["path"] == server.workspace
 assert "ucagent.__main__" not in sys.modules
 assert not any(name.startswith("ucagent.launcher") for name in sys.modules)

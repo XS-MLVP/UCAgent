@@ -52,6 +52,28 @@ class ManagementViews:
         return {**selection, "waiting_task_count": waiting_task_count, "page_size": page_size,
                 "sort_by": sort_by, "sort_desc": sort_desc}
 
+    def dashboard(self, *, page, page_size, sort_by, sort_desc, include_offline, include_self,
+                  client_status, cutoff, q, registered_agent):
+        """Keep task state independent of an optional registration on every dashboard row."""
+        selection = self.store.dashboard_page(page=page, page_size=page_size, sort_by=sort_by,
+            descending=sort_desc, include_offline=include_offline, include_self=include_self,
+            client_status=client_status, cutoff=cutoff, query=q)
+        rows = []
+        for task_id, agent_id, connection in selection.pop("keys"):
+            task = self.store.tasks[task_id] if task_id else None
+            summary = task_summary(task) if task else None
+            agent = self.store.agents[agent_id] if agent_id else None
+            if agent:
+                status = "exit" if agent.get("client_exit") else connection
+                agent = registered_agent(agent, status, task)
+            elif task:
+                # Discovered Singles publish stage flags even without a Master heartbeat.
+                stages = task.get("runtime_snapshot", {}).get("stages", [])
+                summary["stages"] = [{key: stage[key] for key in ("is_completed", "is_skipped") if key in stage}
+                                     for stage in stages]
+            rows.append({"task": summary, "agent": agent})
+        return {**selection, "rows": rows, "waiting_task_count": self.store.count("tasks", status="waiting")}
+
     @staticmethod
     def agent(agent, status, launch_task, launch_task_id, completed_sub_workspace):
         """Detach common instance and managed-task fields for detail and list views."""
