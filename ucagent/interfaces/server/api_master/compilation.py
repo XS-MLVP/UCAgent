@@ -114,7 +114,7 @@ class CompilationMixin:
         simulator, picker_extra_args = self._validate_compile_options(simulator, picker_extra_args)
         ws = self._ensure_workspace_materialized(workspace_id, status="active")
         root = ws["workspace_dir"]
-        picker_workspace = ws.get("picker_workspace") or os.path.join(root, "workspace")
+        picker_workspace = ws["picker_workspace"]
         dut = _safe_name(effective_dut, "DUT")
         main_item = self._select_main_item(ws, main_verilog_path)
         f_items = [

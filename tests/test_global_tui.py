@@ -162,8 +162,9 @@ def saved_output(runtime, agent_id):
     def cmd(task_id, endpoint, *, params):
         """Serve bounded live events only from the requested running execution."""
         if task_id == agent_id and endpoint == "events":
-            views = {"activity", "system"} if params.get("view", "combined") == "combined" else {params["view"]}
-            selected = [row for row in rows if row["view"] in views and row["id"] > params["after"]
+            from ucagent.runtime.transcript import event_channel
+            views = {"message", "console"} if params["view"] == "combined" else {params["view"]}
+            selected = [row for row in rows if event_channel(row) in views and row["id"] > params["after"]
                         and row.get("sub_id", "") == params["sub_id"]
                         and row.get("sub_attempt") == params.get("sub_attempt")]
             return {"client_id": run["client_id"], "data": selected, "cursor": selected[-1]["id"] if selected else params["after"], "gap": False}
@@ -440,14 +441,23 @@ async def test_execution_history_completion_and_console_are_page_local(global_se
     from ucagent.interfaces.terminal.tui.widgets import ConsoleWidget
     frontend, runtime, _ = global_session
     agent_id = start(runtime)["task_id"]; runtime.tick(); child = saved_output(runtime, agent_id)
+    import shlex
     calls = []
+    events = runtime.client.cmd
+
+    def cmd(task, endpoint, *, params, method="GET", body=None):
+        """Observe real command routing, including the execution and Sub attempt guards."""
+        if endpoint == "events":
+            return events(task, endpoint, params=params)
+        assert task == agent_id and endpoint == "cmd" and method == "POST"
+        calls.append((shlex.split(body["cmd"]), params, body["session_id"]))
+        return {"state": "queued"}
+
+    runtime.client.cmd = cmd
     class View(SuperAgentView):
         def snapshot(self):
             return {**super().snapshot(), "readonly": False,
                     "commands": [{"name": "status", "aliases": ["st"]}]}
-        def submit_input(self, text, *, command=False):
-            calls.append((text, command))
-            return {"state": "queued"}
     app = GlobalApp(frontend)
     async with app.run_test(size=(160, 48)) as pilot:
         await pilot.pause(.3)
@@ -471,7 +481,9 @@ async def test_execution_history_completion_and_console_are_page_local(global_se
         assert field.value == "status"
         await pilot.press("down", "down")
         assert field.value == ""
-        assert calls == [("status", True), ("consider the timing constraint", False)]
+        assert [row[0] for row in calls] == [["status"], ["workflow_message", "consider the timing constraint"]]
+        assert calls[0][2] == calls[1][2] == parent.view.session_id
+        assert calls[0][1] == {"expected_client_id": parent.snapshot_data["client_id"]}
         app.open_view(SubAgentView(parent.view, child))
         await wait_for_agent_messages(pilot, child, "FILE BODY")
         sub = app.screen
@@ -481,7 +493,10 @@ async def test_execution_history_completion_and_console_are_page_local(global_se
         sub_field.value = "add boundary cases"
         await pilot.press("enter", "up")
         assert sub_field.value == "add boundary cases"
-        assert calls[-1] == (f"Regarding Sub {child}: add boundary cases", False)
+        assert calls[-1] == (["workflow_message", f"Regarding Sub {child}: add boundary cases"],
+                              {"expected_client_id": parent.snapshot_data["client_id"], "guide_sub": child, "attempt": 1},
+                              sub.view.session_id)
+        assert parent.view.session_id != sub.view.session_id
         assert sub.history == ["add boundary cases"]
         assert parent.history == ["status", "consider the timing constraint"]
         assert "SERVICE READY" in "".join(x.payload for x in parent.query_one(ConsoleWidget).export_state().entries)
@@ -856,29 +871,25 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
                status="verified", state="verified", summary="Original result")
     task.update(client_id="client-2")
     prior = runtime.client.request
-    event_reads, log_reads = [], []
+    event_reads = []
 
     def request(method, path, *, body=None, params=None):
-        """Use saved text logs after the requested historical live stream has ended."""
+        """Use the archived transcript for exactly the selected historical execution."""
         if path.endswith("/subs"):
             return {"subs": [{key: old[key] for key in ("sub_id", "client_id", "status", "sub_attempt")}], "cursor": "old", "has_more": False}
         if "/sub/client-1/" in path:
             return {"sub": old}
         if path.endswith("/events"):
-            event_reads.append(params["client_id"])
-            return {"available": False, "data": [], "cursor": params["after"], "has_more": False}
-        if path.endswith("/logs"):
-            log_reads.append(dict(params))
-            channel, client = params["channel"], params["client_id"]
-            text = f"Message from {client}\n" if channel == "messages" else "HTTP PRIVATE LINE\n"
-            return {"available": True, "text": text, "path": f"/saved/{client}/{channel}.log"}
+            event_reads.append(dict(params))
+            text = "Message from client-1" if params["view"] == "message" else "Saved command from client-1"
+            return {"available": True, "data": [{"id": 1, "text": text}], "cursor": 1, "has_more": False}
         return prior(method, path, body=body, params=params)
 
     def cmd(task_id, endpoint, *, params):
         """Only the current execution supplies live events."""
         row = {"id": 1, "sub_id": sub_id, "sub_attempt": 1, "client_id": "client-2",
                "view": "activity", "kind": "message", "source": "model", "text": "Message from client-2\n"}
-        selected = params["sub_id"] == sub_id and params["view"] == "activity" and params["after"] == 0
+        selected = params["sub_id"] == sub_id and params["view"] == "message" and params["after"] == 0
         return {"data": [row] if selected else [], "cursor": 1, "has_more": False, "client_id": "client-2"}
 
     runtime.client.request = request
@@ -900,14 +911,14 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
         assert old_page.snapshot_data["readonly"] and not old_page.snapshot_data["connected"]
         text = panel_text(old_page.messages_panel)
         assert text.count("Message from client-1") == 1 and "Message from client-2" not in text
-        assert event_reads.count("client-1") == 2
-        assert {row["channel"] for row in log_reads} == {"messages", "system"}
+        assert len(event_reads) == 2
+        assert {row["view"] for row in event_reads} == {"message", "console"}
         assert all(row["client_id"] == "client-1" and row["sub_id"] == sub_id
-                   and row["sub_attempt"] == 1 for row in log_reads)
+                   and row["sub_attempt"] == 1 for row in event_reads)
         console = panel_text(old_page.console_panel._output_log())
-        assert "HTTP PRIVATE LINE" not in console and "/saved/client-1/system.log" in console
+        assert "Saved command from client-1" in console and "Message from client-1" not in console
         await pilot.pause(1.1)
-        assert event_reads.count("client-1") == 2
+        assert sum(row["client_id"] == "client-1" for row in event_reads) == 2
         with pytest.raises(ValueError, match="read-only"):
             old_page.view.submit_input("do not send to replacement")
         await pilot.press("escape")
@@ -920,7 +931,7 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
         await pilot.pause(.2)
         assert app.screen is old_page
         assert panel_text(old_page.messages_panel).count("Original result") == 1
-        assert event_reads.count("client-1") == 2
+        assert sum(row["client_id"] == "client-1" for row in event_reads) == 2
 
 
 @pytest.mark.parametrize("empty", [False, True])
@@ -1021,8 +1032,8 @@ async def test_navigation_uses_tree_snapshot_and_hidden_page_stops_polling(globa
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("sub", [False, True])
-async def test_offline_agent_without_logging_keeps_result_and_explains_history(global_session, sub):
-    """Ended Super/Sub pages never imply an empty transcript when logging was disabled."""
+async def test_offline_agent_without_transcript_keeps_result_and_explains_history(global_session, sub):
+    """Ended Super/Sub pages never imply an empty transcript when a transcript is unavailable."""
     from textual.widgets import Tabs
     _, runtime, _ = global_session
     task_id = start(runtime)["task_id"]
@@ -1034,17 +1045,16 @@ async def test_offline_agent_without_logging_keeps_result_and_explains_history(g
     def request(method, path, *, body=None, params=None):
         """Return the actual offline availability contract for both output channels."""
         if path.endswith("/events"):
-            return {"available": False, "data": [], "cursor": 0, "has_more": False}
-        if path.endswith("/logs"):
-            return {"available": False, "reason": "disabled", "message": "Logging was not enabled for this execution."}
+            return {"available": False, "data": [], "cursor": 0, "has_more": False,
+                    "message": "No transcript was saved for this execution."}
         return prior(method, path, body=body, params=params)
     runtime.client.request = request
     parent = SuperAgentView(runtime.task_views, task_id)
     app = AttachApp(SubAgentView(parent, sub_id) if sub else parent)
     async with app.run_test(size=(120, 38)) as pilot:
-        await wait_for_agent_messages(pilot, sub_id if sub else task_id, "Logging was not enabled")
+        await wait_for_agent_messages(pilot, sub_id if sub else task_id, "No transcript was saved")
         assert not list(app.screen.console_panel.query(Tabs))
-        assert "Logging was not enabled" in panel_text(app.screen.console_panel._output_log())
+        assert "No transcript was saved" in panel_text(app.screen.console_panel._output_log())
         if sub:
             assert "Verified result" in panel_text(app.screen.messages_panel)
 
@@ -1061,16 +1071,13 @@ async def test_preparing_page_displays_diagnostics_then_follows_live_events(glob
     preparation = ["Exporting simulator interface"]
     def request(method, path, *, body=None, params=None):
         if path.endswith("/events"):
-            return {"available": False, "data": [], "cursor": 0, "has_more": False}
-        if path.endswith("/logs"):
-            if params["channel"] == "preparation":
-                return {"available": True, "text": preparation[0], "path": "/preparation.log"}
-            return {"available": False, "message": "Logging was not enabled"}
+            return {"available": False, "data": [], "cursor": 0, "has_more": False,
+                    "message": preparation[0] if params["view"] == "console" else "No transcript was saved"}
         return previous(method, path, body=body, params=params)
     runtime.client.request = request
     app = AttachApp(SuperAgentView(runtime.task_views, task_id))
     async with app.run_test(size=(120, 38)) as pilot:
-        await wait_for_agent_messages(pilot, task_id, "Logging was not enabled")
+        await wait_for_agent_messages(pilot, task_id, "No transcript was saved")
         assert "Exporting simulator interface" in panel_text(app.screen.console_panel._output_log())
         assert app.screen.history_loaded_stream is None
         preparation[0] = "Validating simulator interface"
@@ -1080,7 +1087,7 @@ async def test_preparing_page_displays_diagnostics_then_follows_live_events(glob
         await app.screen.refresh_view()
         await wait_for_agent_messages(pilot, task_id, "SUPER DETAILS")
         assert "SERVICE READY" in panel_text(app.screen.console_panel._output_log())
-        assert "Logging was not enabled" not in panel_text(app.screen.messages_panel)
+        assert "No transcript was saved" not in panel_text(app.screen.messages_panel)
         # An unavailable CMD stream must preserve output already delivered to this page.
         task.update(cmd_api={"status": "stopped"})
         await app.screen.refresh_view()
@@ -1500,10 +1507,8 @@ async def test_cancelled_sub_keeps_sections_on_first_open_and_refresh(global_ses
         """Serve the archived detail independently of any previously opened TUI page."""
         if '/sub/' in path:
             return {'sub': project_sub_status(sub, task)}
-        if path.endswith('/logs'):
-            return {'available': False, 'message': 'Logging was disabled'}
         if path.endswith('/events'):
-            return {'available': False, 'data': [], 'cursor': 0, 'has_more': False}
+            return {'available': False, 'message': 'No transcript was saved', 'data': [], 'cursor': 0, 'has_more': False}
         return previous_request(method, path, body=body, params=params)
 
     runtime.client.request = request

@@ -82,7 +82,7 @@ ucagent --agent-mode multi --backend opencode --tui --log  # 打开 Global 对�
 在上面的 `my-project/` 中启动后，会自动创建 `workspace/` 项目目录，首个任务的验证结果位于：
 
 ```text
-my-project/workspace/output/task-000001/workspace/ut_project/
+my-project/workspace/task-000001/ut_project/
 ```
 
 其中 `docs/` 保存规格和报告，`tests/` 保存测试，`results/` 保存运行记录和覆盖率；`task-000001` 请替换为实际任务编号。
@@ -114,7 +114,7 @@ make multi  # 打开 Global 对话界面，等待输入验证任务
 
 > 对 examples/Adder 进行 ToffeeUT 验证。
 
-`make multi` 默认在仓库根目录下创建 `workspace/`，首个任务的结果保存在 `workspace/output/task-000001/workspace/ut_project/`（以实际任务编号为准）。运行过程中，在 Global 终端右侧的 Agent 树里点开对应的任务（Super），就能看到它的阶段进度、对话消息和运行日志。
+`make multi` 默认在仓库根目录下创建 `workspace/`，首个任务的结果位于 `workspace/task-000001/ut_project/`（任务编号以实际为准）。运行时，在 Global 终端界面右侧的 Agent 树中点击对应任务（Super），即可打开该任务的阶段进度、消息和日志。
 
 也可以直接以单任务模式运行仓库自带的 Adder：
 
@@ -150,14 +150,14 @@ Formal、RTL2Spec、DesignWithPPA、ACT4 等扩展在源码仓库中提供，不
 
 默认情况下，ToffeeUT 的结果存放在启动命令所在目录的以下位置（如果选择了其他工作流或自定义了工作区和输出目录，以实际路径为准）：
 
-- **Global 任务：** 结果位于 `workspace/output/task-*/workspace/ut_project/`。
+- **Global 任务：** 结果位于 `workspace/task-*/ut_project/`。
 - **`make test_Adder`：** 结果位于 `workspace/Adder/ut_project/`。
 
 其中 `docs/` 保存规格与交付报告，`tests/` 保存测试，`results/` 保存运行记录和覆盖率。详细说明见[结果分析](https://ucagent.open-verify.cc/content/01_start/06_summary/)。
 
 Global 中输入“继续任务 task-000001”（替换为实际任务 ID）可恢复暂停任务。单任务控制台使用 `task_status` 查看进度，`loop` 继续。
 
-需要换个新项目时，指定另一个目录即可：pip 用户运行 `ucagent workspace_B --agent-mode multi --backend opencode --tui --log`，源码用户运行 `make multi MULTI_WORKSPACE=workspace_B`。如果仍传入原 workspace，则会继续上次的任务。
+相同 workspace 用于恢复原项目。另建项目可指定新目录：pip 使用 `ucagent workspace_B --agent-mode multi --backend opencode --tui --log`；源码使用 `make multi WORKSPACE=workspace_B`。
 
 ## TUI 界面与基本操作
 
@@ -202,7 +202,7 @@ ucagent --as-master-persist --as-master  # 启动 Web 管理服务，项目保�
 源码仓库中运行：
 
 ```bash
-make as_master_persist  # 从源码启动同一 Web 管理服务
+make as_master  # 从源码启动同一 Web 管理服务
 ```
 
 浏览器访问 `http://localhost:8800`，进入管理页面。

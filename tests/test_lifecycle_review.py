@@ -204,7 +204,7 @@ def capture_host():
     record = SimpleNamespace(key='stage-001-build-sub-001', sub_attempt=1, state='running', plan_id='plan',
                              display_state={'statistics': {'Tool Calls': 1}})
     service.records = {record.key: record}
-    record.sub = SimpleNamespace(display=SimpleNamespace(snapshot=lambda: {'statistics': {'Tool Calls': 1}}))
+    record.sub = SimpleNamespace(isolated=False, display=SimpleNamespace(snapshot=lambda: {'statistics': {'Tool Calls': 1}}))
     service.status = lambda plan_id=None: {'tasks': [{'sub_id': record.key, 'sub_attempt': record.sub_attempt,
         'state': record.state, 'stage_index': 0, 'display_name': '1-build-1'}]}
     service.recovery_status = lambda: {}
@@ -212,6 +212,7 @@ def capture_host():
     service.operator_instructions = []
     host = SimpleNamespace(agent=SimpleNamespace(multi_agent=service, cfg=Config({
         'agent_run': {'task_id': 'task', 'client_id': 'run'}, 'agent': {'backend': {'key_name': 'blank'}}})),
+        events=SimpleNamespace(identity={'task_id': 'task', 'client_id': 'run', 'agent_role': 'super'}),
         snapshot=lambda: {'instance': 'ready', 'execution': 'running'},
         operations=SimpleNamespace(stages=None), registry=SimpleNamespace(describe=lambda: []),
         controller=SimpleNamespace(mission_info=lambda **kw: {}, status=lambda: {},
@@ -229,7 +230,7 @@ def test_snapshot_retries_without_mixing_sub_attempts(capture_host, reader):
         """Start attempt two exactly while the first attempt's display is being read."""
         calls.append('old')
         record.sub_attempt = 2
-        record.sub = SimpleNamespace(display=SimpleNamespace(snapshot=lambda: {'statistics': {'Tool Calls': 2}}))
+        record.sub = SimpleNamespace(isolated=True, display=SimpleNamespace(snapshot=lambda: {'statistics': {'Tool Calls': 2}}))
         return {'statistics': {'Tool Calls': 1}}
     record.sub.display.snapshot = transition
     if reader == 'tree':
@@ -241,6 +242,7 @@ def test_snapshot_retries_without_mixing_sub_attempts(capture_host, reader):
                                             'task_list': {'stage_list': []}})['children'][0]
     assert calls == ['old']
     assert child['sub_attempt'] == 2 and child['statistics']['Tool Calls'] == 2
+    assert child['workspace_active'] and child['workspace_mode'] == 'isolated'
     assert child['status'] == 'running' and child['client_id'] == 'run'
     assert child['task_id'] == 'task' and child['agent_role'] == 'sub'
 

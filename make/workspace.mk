@@ -1,7 +1,7 @@
 # DUT workspace preparation, verification, and cleanup.
 
 ## DUT verification
-CWD ?= workspace/$*
+CWD ?= $(WORKSPACE)/$*
 GUIDE_DOC_CACHE ?= guide_doc
 CFG ?= config.yaml
 APPLICATION ?= toffee-ut:ut
@@ -23,8 +23,9 @@ init_%: ## Prepare source inputs for the selected workflow (default: ToffeeUT)
 
 # Verification
 # List specialized targets first for Make versions that try patterns in order.
-test_multi_%: init_% ## Run Global/Super/Sub with the selected initial workflow
-	$(WORKSPACE_CMD) --loop --agent-mode multi --max-subs $(MAX_PARALLEL_SUBS) --no-embed-tools --log $(ARGS)
+test_multi_%: override CWD = $(WORKSPACE)
+test_multi_%: ## Run Global/Super/Sub with the selected initial workflow
+	$(WORKSPACE_CMD) --loop --agent-mode multi --override 'multi.global.policy.workspace_roots=["$(abspath $(SRC)/$*)"]' $(if $(MULTI_TASK_NAME),--task-name "$(MULTI_TASK_NAME)") --prepare-options '$(subst ','"'"',$(PREPARE_OPTIONS))' --max-subs $(MAX_PARALLEL_SUBS) --no-embed-tools --log $(ARGS)
 
 test_with_master_%: init_% ## Run verification connected to MASTER_IP
 	$(WORKSPACE_CMD) $(LOOP) --master $(MASTER_IP) --export-cmd-api $(ARGS)

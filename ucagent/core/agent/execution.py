@@ -245,6 +245,10 @@ class VerifyAgent:
         warning(f"System prompt: {system}")
         return system
 
+    def queue_guidance(self, message: str):
+        """Keep operator guidance in the user message for the next planning round."""
+        self.set_continue_msg(f"{self._continue_msg}\n{message}" if self._continue_msg else message)
+
     def set_continue_msg(self, msg: str):
         """Set the continue message for the agent."""
         if not isinstance(msg, str):

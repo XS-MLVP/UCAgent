@@ -10,6 +10,7 @@ import uuid
 from ucagent.core.multi_agent.global_agent.contracts import WorkflowRunResult
 from ucagent.core.multi_agent.global_agent.session_contracts import SuperProfile
 from ucagent.core.plugins import load_plugin, pinned_application_sources
+from ucagent.util.project import declare_project, read_project, source_roots, workspace_exclusions
 from ucagent.runtime.workspace_preparation import PreparationJob, resolve_task_workflow
 from ucagent.core.workspace.preparation import preparation_manifest, preparation_digest
 
@@ -36,6 +37,8 @@ class ManagedWorkflowMixin:
         if previous is None:
             return None
         submitted = previous["cli_args_structured"]["submission_request"]
+        if "task_name" in request and request["task_name"] != submitted.get("task_name"):
+            raise ValueError("Submission key conflicts with the original task_name")
         # A key-only retry may reconcile a lost response; supplied fields must retain their original meaning.
         for name, value in request.items():
             if name in submitted and name != "client_id" and value != submitted[name]:
@@ -45,23 +48,23 @@ class ManagedWorkflowMixin:
             raise ValueError("This submission belongs to a removed task; inspect its execution history")
         return current
 
+    def workflow_source_roots(self):
+        """Report and enforce the same source boundary for every Global sharing this Master."""
+        return source_roots(self.workspace, self.cfg.get_value("multi.global.policy.workspace_roots", []))
+
     def _workflow_source_exclusions(self, req):
         """Exclude owned output trees while allowing explicit continuation from a business workspace."""
         source = Path(req["source_workspace"]).resolve()
-        candidates = [Path(self.workspace).resolve() / "log",
-                      *(Path(row["workspace_dir"]).resolve() for row in self._workspaces.values())]
-        output = (Path(self.workspace) / (req.get("base_root") or self.workspace)).resolve()
-        if output != Path(self.workspace).resolve():
-            candidates.append(output)
-        owner = Path(req["owner_session_id"])
-        if owner.is_absolute() and owner.is_relative_to(Path(self.workspace).resolve()):
-            candidates.append(owner)
+        root = Path(self.workspace).resolve()
+        candidates = workspace_exclusions(root, self._workspaces.values())
         from ucagent.util.log_files import log_source_exclusions
         return ([path for path in candidates if not source.is_relative_to(path)]
                 + log_source_exclusions(req.get("output_logs", {})))
 
     def _workflow_submit(self, req):
         """Reserve one durable task before asynchronous preparation of a new workspace."""
+        if "base_root" in req:
+            raise ValueError("Super directories are allocated by Master. Use task_name to choose a name.")
         key = req.get("submission_key")
         if not isinstance(key, str) or not key:
             raise ValueError("Workflow launch requires a submission_key")
@@ -80,8 +83,7 @@ class ManagedWorkflowMixin:
             raise ValueError(f"Workflow requires exactly these inputs: {sorted(workflow.inputs)}")
         source = (Path(self.workspace) / req["source_workspace"]).resolve(strict=True)
         req["source_workspace"] = str(source)
-        allowed = [Path(self.workspace).resolve(), *[(Path(self.workspace) / p).resolve() for p in self.cfg.get_value("multi.global.policy.workspace_roots", [])]]
-        if not source.is_dir() or not any(source.is_relative_to(root) for root in allowed):
+        if not source.is_dir() or not any(source.is_relative_to(root) for root in self.workflow_source_roots()):
             raise ValueError("Workflow source must be inside the management root or an allowed workspace root")
         for target, ref in req.get("inputs", {}).items():
             self._accepted_artifact(ref["task_id"], ref["client_id"], ref["path"])
@@ -92,9 +94,9 @@ class ManagedWorkflowMixin:
                 or (req.get("source_digest") is not None and req["source_digest"] != digest)):
             raise ValueError("Source inputs changed before admission; submit the updated inputs again")
         req.update(source_manifest=manifest, source_digest=digest)
-        ws = self._create_workspace(base_root=req.get("base_root"))
+        ws = self._create_workspace(workflow=True, task_name=spec.task_name)
         req.update(workspace_id=ws["workspace_id"], task_id=ws["task_id"], use_zip_workspace=False)
-        req.setdefault("task_name", f"{req['dut_name']} · {req['workflow'].split(':')[-1]}")
+        req["task_name"] = spec.task_name or f"{req['dut_name']} · {req['workflow'].split(':')[-1]}"
         req.setdefault("selected_module", req["dut_name"])
         ws["workflow_preparation"] = {"status": "pending", "workflow": req["workflow"],
             "source_workspace": str(source), "options": req.get("preparation", {}), "outputs": list(workflow.outputs)}
@@ -118,12 +120,14 @@ class ManagedWorkflowMixin:
             self._mark_dirty()
         excluded = self._workflow_source_exclusions(req)
         log_path = Path(self._db_dir) / "task_history" / task["task_id"] / task["client_id"] / "preparation.log"
+        def claim(directory):
+            declare_project(directory, "super", task["dut_name"], task_id=task["task_id"],
+                            task_name=task["task_name"])
+
         job = PreparationJob(resolve_task_workflow(req), req["source_workspace"], ws["picker_workspace"],
                              req["dut_name"], req.get("preparation", {}), inputs=inputs,
-                             timeout=req.get("preparation_timeout", 900), progress=progress, managed=True,
+                             timeout=req.get("preparation_timeout", 900), progress=progress, managed=True, on_created=claim,
                              excluded_paths=excluded, source_manifest=req.get("source_manifest"), log_path=log_path)
-        Path(ws["workspace_dir"]).mkdir(parents=True, exist_ok=True)
-        self._write_launch_tmp_marker(ws["workspace_dir"], workspace_id=ws["workspace_id"], task_id=task["task_id"])
         task["preparation_log_path"] = str(job.log_path)
         self._preparation_jobs[task["task_id"]] = job
         task["process_status"] = "preparing"
@@ -149,6 +153,7 @@ class ManagedWorkflowMixin:
                         "next_action": "Ask the operator to inspect Task preparation logs and correct the preparation failure, then explicitly retry with retry_preparation=true."}
                     ws["workflow_preparation"]["status"] = "failed"
                 else:
+                    ws["materialized"] = True
                     ws["workflow_preparation"]["status"] = "ready"
                     task["process_status"] = "waiting"
                 self._save_db()
@@ -171,8 +176,13 @@ class ManagedWorkflowMixin:
         if req.get("no_history") or req.get("template_overwrite"):
             raise ValueError("Original workspace continuation cannot disable history or overwrite templates")
         path = Path(ws["picker_workspace"])
-        if not path.is_dir():
-            raise ValueError("Prepared workflow workspace is missing")
+        if path.is_symlink() or path.parent != Path(self.workspace) or not path.is_dir():
+            raise ValueError("Prepared workflow workspace is missing or relocated")
+        identity = read_project(path)
+        if (not identity or identity["mode"] != "super" or req.get("agent_role") != "super"
+                or identity["task_id"] != ws["task_id"] or identity["task_name"] != req["task_name"]
+                or identity["dut"] != req["dut_name"]):
+            raise ValueError("Super identity does not match the prepared task")
         for other in self._live_tasks():
             if other.get("task_id") == ws["task_id"]:
                 continue
@@ -210,7 +220,10 @@ class ManagedWorkflowMixin:
         req["launch_config"] = context
         req.pop("override", None)
         from ucagent.util.log_files import super_log_files
-        files = super_log_files(req.get("output_logs", {}), req["task_id"], req["client_id"])
+        files = {}
+        if req.get("output_logs"):
+            workspace = self._get_workspace(req["workspace_id"])["workspace_dir"]
+            files = super_log_files(req["output_logs"], workspace, req["client_id"])
         # Raw launch flags must never redirect siblings into one shared file.
         req.update(log=bool(files), log_file=files.get("system"), msg_file=files.get("messages"))
         return req
@@ -245,35 +258,6 @@ class ManagedWorkflowMixin:
             template_context_factory=workflow.template_context_factory, config_applications=providers.values(),
             applications=req["applications"], plugin_selectors=req.get("plugin", []))
 
-    def _validate_workflow_continuation(self, req, status):
-        """Validate an existing Web or standalone workspace before adding Super orchestration."""
-        info = status["ucagent_info"]
-        ws = self._get_workspace(status["workspace_id"])
-        saved = (status.get("task") or {}).get("workflow") or info.get("workflow_ref")
-        if not saved:
-            from ucagent.core.plugins import resolve_default_task_workflow
-            selected = resolve_default_task_workflow(info.get("config_file") or None,
-                                                     workspace=ws["picker_workspace"])
-            if not selected or Path(selected).resolve() != Path(resolve_task_workflow(req).config_file).resolve():
-                raise ValueError("Saved workspace workflow cannot be matched; select its original workflow/configuration")
-        elif saved != req["workflow"]:
-            raise ValueError("Existing workspace belongs to a different workflow")
-        dut = info.get("dut_name") or status.get("compile", {}).get("dut_name")
-        if dut != req["dut_name"]:
-            raise ValueError("Existing workspace belongs to a different DUT")
-        config = info.get("config_file")
-        if config:
-            baseline = ((status.get("task") or {}).get("cli_args_structured") or {}).get("override", {})
-            saved_digest = self._workflow_configuration_digest(req, ws["picker_workspace"], config, baseline)
-            requested_digest = self._workflow_configuration_digest(
-                req, ws["picker_workspace"], req.get("config"), req.get("override", {}))
-            if saved_digest != requested_digest:
-                raise ValueError("Continuation must use the original business configuration")
-        if req.get("inputs") or req.get("preparation"):
-            raise ValueError("Existing workspace continuation cannot replace prepared inputs or preparation options")
-        if not info.get("exists") or info.get("load_error"):
-            raise ValueError("Existing workspace has no valid saved stage progress")
-
     def _run_relaunch(self, body):
         """Validate and archive before replacing one execution, with idempotent client fencing."""
         with self._launch_lock:
@@ -292,6 +276,10 @@ class ManagedWorkflowMixin:
                 raise ValueError("Stale client_id; inspect the current task before relaunch")
             workspace = self._workspaces.get((current or {}).get("workspace_id"), {})
             preparation = workspace.get("workflow_preparation", {})
+            if current and preparation:
+                for field in ("agent_role", "task_name", "dut_name", "workflow", "workspace_id"):
+                    if field in body and body[field] != current[field]:
+                        raise ValueError(f"Cannot change {field} when resuming a Super")
             if current and preparation and preparation.get("status") != "ready":
                 blockers = self._relaunch_blockers(task_id, workspace)
                 if blockers:
@@ -301,9 +289,11 @@ class ManagedWorkflowMixin:
                 req = copy.deepcopy(current["cli_args_structured"])
                 req.update(body, client_id=uuid.uuid4().hex, submission_request=submitted)
                 req["submission_key"] = key or uuid.uuid4().hex
+                partial = Path(workspace["picker_workspace"])
+                if partial.is_symlink() or (partial.exists() and (read_project(partial) or {}).get("task_id") != task_id):
+                    raise ValueError(f"Task directory already in use: {partial}")
                 self._charge_request(req, previous=current)
                 self._archive_task(current)
-                partial = Path(workspace["picker_workspace"])
                 if partial.exists():
                     backup = Path(self._db_dir) / "task_history" / task_id / current["client_id"] / "preparation"
                     partial.rename(backup)
@@ -350,7 +340,7 @@ class ManagedWorkflowMixin:
                 req["_relaunch_from_ucagent_info"] = True
             req = self._normalized_launch_request(req)
             if req.get("agent_role") == "super" and (current or {}).get("agent_role") != "super":
-                self._validate_workflow_continuation(req, status)
+                raise ValueError("A Single task cannot be relaunched as a Super")
             elif req.get("agent_role") == "super" and req.get("config_digest"):
                 digest = self._workflow_configuration_digest(
                     req, req["source_workspace"], req.get("config"), SuperProfile.model_validate(req["profile"]).config_overrides())

@@ -99,8 +99,8 @@ def test_super_paths_and_sub_path_cannot_escape(tmp_path):
     """Custom channel directories remain independent and execution IDs cannot become paths."""
     settings = {"run_id": "launch", "system": str(tmp_path / "sys/custom.log"),
                 "messages": str(tmp_path / "msg/chat.log")}
-    one = super_log_files(settings, "task-1", "client-1")
-    two = super_log_files(settings, "task-1", "client-2")
+    one = super_log_files(settings, tmp_path / "task-1", "client-1")
+    two = super_log_files(settings, tmp_path / "task-1", "client-2")
     assert one != two
     assert Path(one["system"]).name == "custom.log"
     assert Path(one["messages"]).name == "chat.log"
@@ -184,19 +184,19 @@ def test_source_manifest_ignores_only_owned_logs(tmp_path):
     from ucagent.util.log_files import log_source_exclusions
     settings = {"run_id": "current", "system": str(tmp_path / "system.log"),
                 "messages": str(tmp_path / "messages.log")}
-    files = super_log_files(settings, "task", "client")
+    files = super_log_files(settings, tmp_path, "client")
     paths = [Path(settings["system"]), Path(settings["messages"]), Path(settings["system"] + ".1"),
              sub_log_path(files["system"], "plan/task", 1)]
     for path in paths:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("initial output")
-    old = Path(super_log_files({**settings, "run_id": "previous"}, "task", "client")["system"])
+    old = Path(super_log_files({**settings, "run_id": "previous"}, tmp_path, "client")["system"])
     old.parent.mkdir(parents=True)
     old.write_text("previous execution output")
     neighbors = [tmp_path / "dut.v", tmp_path / "system.log.keep"]
     for path in neighbors:
         path.write_text("input")
-    exclusions = log_source_exclusions(settings)
+    exclusions = [tmp_path / "log", *log_source_exclusions(settings)]
     before = preparation_manifest(tmp_path, exclusions)
     assert set(before) == {"dut.v", "system.log.keep"}
     for path in paths:

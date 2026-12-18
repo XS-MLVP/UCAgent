@@ -32,14 +32,5 @@ class GlobalViews:
         return self.session.inbox.state()
 
     def conversation(self, after, generation) -> EventPage:
-        """Keep source cursor semantics when filtering non-conversation activity."""
-        page = self.session.events.read("activity", after=after, generation=generation, sub_id="")
-        messages = []
-        for event in page["data"]:
-            if event.get("task_id") or event.get("scope", "instance") != "instance":
-                continue
-            if ((event["source"] == "user" and event["kind"] == "user_input")
-                    or (event["source"] in {"model", "backend"} and event["kind"] in {"message", "reasoning"}
-                        and event.get("message_role") not in {"user", "system", "tool", "tool_call"})):
-                messages.append(event)
-        return {**page, "data": messages}
+        """Use the same restricted channel for local and remote Global conversations."""
+        return self.session.events.read("message", after=after, generation=generation, sub_id="")

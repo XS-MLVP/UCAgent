@@ -140,6 +140,10 @@ def test_startup_modes_preserve_initial_command_order(tmp_path, cli_runtime, opt
         cli_runtime.registry.execute.return_value.data = {"ok": True}
         run()
     assert cli_runtime.startup.start.call_args.args[0] == ["logo_and_version", "pwd", "status", "config-tail"]
+    if mode == "master":
+        cli_runtime.services.start.assert_not_called()
+    else:
+        cli_runtime.services.start.assert_called_once_with("attachment", mock.ANY)
     startup_session = cli_runtime.startup.start.call_args.args[1]
     assert startup_session.session.cwd == tmp_path
     if "--export-cmd-api" in options:
@@ -176,6 +180,7 @@ def test_emulation_traverses_agent_checks(tmp_path, cli_runtime):
          mock.patch("ucagent.core.agent.execution.VerifyAgent") as factory:
         run()
     factory.return_value.emulate_config.assert_called_once()
+    cli_runtime.services.start.assert_not_called()
     assert factory.call_args.kwargs["_run_backend_startup"] is False
     cli_runtime.startup.start.assert_not_called()
     cli_runtime.request_shutdown.assert_called_once_with("emulation_finished")
@@ -204,7 +209,7 @@ def test_grouped_help_covers_public_options_and_hides_internal_transport():
     expected = {
         "Task and workspace": {"workspace", "dut", "workspace_base", "output"},
         "Configuration and workflows": {"config", "override", "plugin", "applications", "explain_config"},
-            "Execution and models": {"agent_mode", "max_parallel_subs", "backend", "loop", "loop_msg", "interaction_mode", "icmd", "exit_on_completion", "seed", "sys_tips"},
+            "Execution and models": {"agent_mode", "task_name", "prepare_options", "max_parallel_subs", "backend", "loop", "loop_msg", "interaction_mode", "icmd", "exit_on_completion", "seed", "sys_tips"},
         "Interface and display": {"human", "tui", "stream_output", "web_console", "web_terminal"},
         "Stages and history": {"force_stage_index", "skip", "unskip", "ref", "no_history"},
         "Documents, templates and file protection": {"template_dir", "template_overwrite", "template_cfg_override", "guide_doc_path", "gen_instruct_file", "no_write"},
@@ -275,14 +280,22 @@ def test_reserved_application_name_can_be_used_as_workspace():
     assert get_args(["--config", "toffee-ut", "workspace", "DUT"]).config == "toffee-ut"
 
 
-def test_attach_subcommand_dispatches_parsed_values():
+@pytest.mark.parametrize(("options", "selection"), [
+    ([], (None, None, None)),
+    (["--agent", "task-000001"], ("task-000001", None, None)),
+    (["--agent", "task-000001", "--sub", "stage-001-check-sub-001", "--execution", "a" * 32],
+     ("task-000001", "stage-001-check-sub-001", "a" * 32)),
+])
+def test_attach_subcommand_dispatches_parsed_values(options, selection):
+    """Allow either the project itself or an actor from the selected execution."""
     with mock.patch("ucagent.interfaces.cli.attach.attach") as attach:
-        run(["attach", "session dir", "--agent", "super-1"])
-    attach.assert_called_once_with("session dir", "super-1")
+        run(["attach", "project dir", *options])
+    attach.assert_called_once_with("project dir", *selection)
 
 
 @pytest.mark.parametrize(("arguments", "required_option"), [
-    (["attach", "session"], "--agent"),
+    (["attach"], "workspace"),
+    (["attach", "project", "--sub", "stage-001-check-sub-001"], "--agent"),
     (["prepare-workspace", "--application", "toffee-ut"], "--source"),
 ])
 def test_subcommands_reject_missing_required_options(arguments, required_option, capsys):

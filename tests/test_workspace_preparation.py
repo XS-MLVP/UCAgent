@@ -395,12 +395,16 @@ def make_preview(*arguments):
 def test_prepare_and_launch_select_same_application(target, application):
     """Application overrides affect preparation and execution together, including multi mode."""
     preview = make_preview(target, "CMD=ucagent", f"APPLICATION={application}",
-                           "PREPARE_OPTIONS={}", "CWD=/tmp/a workspace")
+                           "PREPARE_OPTIONS={}", "CWD=/tmp/a workspace", "WORKSPACE=/tmp/a workspace")
     lines = [shlex.split(line) for line in preview.splitlines()]
-    prepare = next(line for line in lines if "prepare-workspace" in line)
     launch = next(line for line in lines if line[0] == "ucagent")
-    assert prepare[prepare.index("--application") + 1] == application
-    assert json.loads(prepare[prepare.index("--options") + 1]) == {}
+    if target == "test_multi_Adder":
+        assert "prepare-workspace" not in preview
+        assert "--agent-mode" in launch and "examples/Adder" in preview
+    else:
+        prepare = next(line for line in lines if "prepare-workspace" in line)
+        assert prepare[prepare.index("--application") + 1] == application
+        assert json.loads(prepare[prepare.index("--options") + 1]) == {}
     args = get_args(launch[1:])
     assert args.applications == [application] and args.dut == "Adder"
     assert args.workspace == "/tmp/a workspace/"
@@ -408,7 +412,7 @@ def test_prepare_and_launch_select_same_application(target, application):
 
 @pytest.mark.parametrize("target,variable,default", [
     ("test_Adder", "CWD", "workspace/Adder"),
-    ("test_multi_Adder", "CWD", "workspace/Adder"),
+    ("test_multi_Adder", "WORKSPACE", "workspace"),
     ("test_with_master_Adder", "CWD", "workspace/Adder"),
     ("formal_Adder", "FORMAL_CWD", "workspace/formal_Adder"),
     ("formal_mcp_Adder", "FORMAL_CWD", "workspace/formal_Adder"),
@@ -418,10 +422,14 @@ def test_make_preparation_and_launch_share_workspace(target, variable, default, 
     """Preparation and launch share the default workspace or the caller's explicit path."""
     overrides = [f"{variable}={custom}"] if custom else []
     lines = [shlex.split(line) for line in make_preview(target, "CMD=ucagent", *overrides).splitlines()]
-    prepare = next(line for line in lines if "prepare-workspace" in line)
     launch = next(line for line in lines if line[0] == "ucagent")
     expected = Path(custom or default)
-    assert Path(prepare[prepare.index("--workspace") + 1]) == expected
+    if target == "test_multi_Adder":
+        assert not any("prepare-workspace" in line for line in lines)
+        assert get_args(launch[1:]).agent_mode == "multi"
+    else:
+        prepare = next(line for line in lines if "prepare-workspace" in line)
+        assert Path(prepare[prepare.index("--workspace") + 1]) == expected
     assert Path(get_args(launch[1:]).workspace) == expected
 
 
@@ -506,5 +514,5 @@ def test_relative_sources_search_roots_and_reject_ambiguity(tmp_path):
     assert catalog.source(str(duplicate)) == duplicate
     other = tmp_path / 'workspace_B'
     declare_project(other, 'multi')
-    raw_dut(other / 'output/task-000001/workspace')
+    raw_dut(other / 'task-000001')
     assert all(not Path(row['source_workspace']).is_relative_to(other) for row in catalog.list()['duts'])

@@ -43,7 +43,6 @@ def configure_agent_sessions(agent, prepared):
     if service is None:
         return None
     project = Path(prepared.project_root or agent.workspace).resolve()
-    session = Path(agent.workspace).parent
     client = MasterTaskClient.discover(project)
     owned = client is None
     if owned:
@@ -57,9 +56,8 @@ def configure_agent_sessions(agent, prepared):
             raise RuntimeError(status["message"])
         server = host.services.get("master")
         client = MasterTaskClient(f"http://127.0.0.1:{server.port}", server.password)
-    host.events.identity = {"session_id": session.name, "agent_role": "global"}
     # Agent metadata uses an empty string for an omitted config; the loader expects None.
-    runtime = AgentSessions(service, project, client=client, host=host, session_dir=session,
+    runtime = AgentSessions(service, project, client=client, host=host,
                             config_file=getattr(agent, "config_file", None) or None)
     runtime.owns_master = owned
     service.attach_runtime(runtime)

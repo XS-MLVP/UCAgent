@@ -187,18 +187,8 @@ class RelaunchMixin:
         return status in {"stopped", "failed"}
 
     def _compiled_workspace_match_path(self, ws: Dict[str, Any]) -> str:
-        try:
-            return os.path.abspath(self._compiled_workspace_dir(dict(ws)))
-        except Exception:
-            compile_info = ws.get("compile") or {}
-            for value in (
-                compile_info.get("picker_workspace"),
-                ws.get("picker_workspace"),
-                os.path.join(str(ws.get("workspace_dir") or ""), "workspace"),
-            ):
-                if value:
-                    return os.path.abspath(str(value))
-        return ""
+        path = (ws.get("compile") or {}).get("picker_workspace") or ws.get("picker_workspace")
+        return os.path.abspath(path) if path else ""
 
     def _relaunch_ucagent_info_path(self, ws: Dict[str, Any]) -> str:
         workspace_root = self._compiled_workspace_match_path(ws)
@@ -484,8 +474,6 @@ class RelaunchMixin:
     def _workspace_id_for_relaunch_path(self, workspace_root: str, info: Optional[Dict[str, Any]] = None) -> str:
         root_abs = os.path.abspath(workspace_root)
         base_name = os.path.basename(root_abs)
-        if base_name == "workspace":
-            base_name = os.path.basename(os.path.dirname(root_abs))
         base = _safe_name(base_name, "")
         if base:
             return base
@@ -524,7 +512,7 @@ class RelaunchMixin:
         self._validate_relaunch_info_identity(workspace_root, info, workspace_id)
         task_id = workspace_id
         picker_workspace = workspace_root
-        launch_workspace_dir = os.path.dirname(workspace_root) if os.path.basename(workspace_root) == "workspace" else workspace_root
+        launch_workspace_dir = workspace_root
         now = _now()
         with self._workspaces_lock:
             existing = self._workspaces.get(workspace_id)
@@ -626,20 +614,15 @@ class RelaunchMixin:
                     self._compiled_workspace_match_path(ws),
                     str((ws.get("compile") or {}).get("picker_workspace") or ""),
                     str(ws.get("picker_workspace") or ""),
-                    os.path.join(str(ws.get("workspace_dir") or ""), "workspace"),
                 ]
                 for path in paths:
                     if path and os.path.realpath(os.path.abspath(path)) == os.path.realpath(candidate_abs):
-                        return True
-                    if path and _path_is_under(os.path.abspath(path), candidate_abs) and os.path.realpath(os.path.abspath(path)) == os.path.realpath(candidate_abs):
                         return True
             return False
 
         matched = next((ws for ws in workspaces if _matches(ws)), None)
         if matched is None and candidate_abs:
             registered = self._register_relaunch_workspace_from_path(candidate_abs)
-            if registered is None and os.path.basename(candidate_abs) != "workspace":
-                registered = self._register_relaunch_workspace_from_path(os.path.join(candidate_abs, "workspace"))
             if registered is not None:
                 matched = registered
             first_part = sub_workspace.split("/", 1)[0] if sub_workspace else ""

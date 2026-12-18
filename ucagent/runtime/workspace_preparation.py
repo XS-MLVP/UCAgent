@@ -30,11 +30,12 @@ class PreparationJob:
     """Own one workflow preparation attempt and all of its subprocesses."""
 
     def __init__(self, workflow, source, workspace, dut_name, options, *, timeout=900,
-                 progress=None, inputs=(), cache=None, managed=False, excluded_paths=(), source_manifest=None, log_path=None):
+                 progress=None, inputs=(), cache=None, managed=False, excluded_paths=(), source_manifest=None, log_path=None, on_created=None):
         """Build an unstarted job; callbacks must honor the supplied cancellation check."""
         if not isinstance(dut_name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$-]*", dut_name):
             raise ValueError("dut_name must be a module name, not a path")
         self.managed = managed
+        self.on_created = on_created
         self.workflow = workflow
         self.cancelled = threading.Event()
         self.done = threading.Event()
@@ -47,7 +48,7 @@ class PreparationJob:
         self.phase = "Preparing workflow workspace"
         self._progress = progress or (lambda message: None)
         schema = getattr(workflow, "preparation_schema", None) or PreparationOptions
-        self.context = WorkspacePreparation(Path(source).resolve(), Path(workspace).resolve(), dut_name,
+        self.context = WorkspacePreparation(Path(source).resolve(), Path(workspace).absolute(), dut_name,
             schema.model_validate(options), self.progress, self.check, self.run_command, Path(cache).resolve() if cache else None)
         self.context.source_manifest = source_manifest
         self.context.excluded_paths = tuple(Path(path).resolve() for path in excluded_paths)
@@ -123,12 +124,14 @@ class PreparationJob:
         try:
             self.check()
             ctx.workspace.mkdir(parents=True, exist_ok=False)
+            if self.on_created:
+                self.on_created(ctx.workspace)
             if ctx.workspace.is_relative_to(ctx.source):
                 relative = ctx.workspace.relative_to(ctx.source)
                 if ".ucagent" not in relative.parts and not self.managed:
                     raise ValueError("Preparation workspace must be outside its source tree")
             if self.managed:
-                ctx.excluded_paths = (*ctx.excluded_paths, ctx.workspace.parent)
+                ctx.excluded_paths = (*ctx.excluded_paths, ctx.workspace)
             self.verify_source("while queued")
             hook = getattr(self.workflow, "prepare_workspace", None)
             ctx.progress("Preparing workflow workspace")

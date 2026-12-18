@@ -5,7 +5,7 @@ import asyncio
 import pytest
 from textual.widgets import RichLog, Tabs
 from ucagent.runtime.events import EventBuffer
-from ucagent.interfaces.terminal.tui.event_display import event_channel
+from ucagent.runtime.transcript import event_channel
 from ucagent.interfaces.terminal.tui.global_app import AttachApp
 from ucagent.interfaces.terminal.tui.widgets.console import ConsoleWidget
 from ucagent.interfaces.terminal.tui.widgets.messages_panel import MessagesPanel
@@ -21,18 +21,18 @@ def displayed(panel):
 
 def test_classification_uses_provenance_not_text_or_severity():
     """A warning returned to a model is a tool reply; transport failures stay HTTP."""
-    assert event_channel(dict(view="activity", source="model", kind="message", text="[INFO] GET /mcp")) == "messages"
-    assert event_channel(dict(view="activity", source="tool", kind="result", level="ERROR")) == "messages"
+    assert event_channel(dict(view="activity", source="model", kind="message", text="[INFO] GET /mcp")) == "message"
+    assert event_channel(dict(view="activity", source="tool", kind="result", level="ERROR")) == "message"
     assert event_channel(dict(view="system", source="http", level="ERROR")) is None
-    assert event_channel(dict(view="activity", source="stage", kind="log", level="INFO")) == "system"
+    assert event_channel(dict(view="activity", source="stage", kind="log", level="INFO")) == "console"
     assert event_channel(dict(view="raw", source="console", level="ERROR")) is None
-    assert event_channel(dict(view="activity", source="command", kind="result", level="INFO")) is None
-    assert event_channel(dict(view="system", source="tool", kind="log", level="INFO")) == "system"
-    assert event_channel(dict(view="system", source="tool", kind="log", level="WARNING")) == "system"
-    assert event_channel(dict(view="system", source="console", kind="output")) == "system"
-    assert event_channel(dict(view="system", source="runtime", kind="log", level="DEBUG")) == "system"
-    assert event_channel(dict(view="activity", source="command", kind="output")) == "system"
-    assert event_channel(dict(view="system", source="backend", kind="output", message_role="assistant")) == "system"
+    assert event_channel(dict(view="activity", source="command", kind="result", level="INFO")) == "console"
+    assert event_channel(dict(view="system", source="tool", kind="log", level="INFO")) == "console"
+    assert event_channel(dict(view="system", source="tool", kind="log", level="WARNING")) == "console"
+    assert event_channel(dict(view="system", source="console", kind="output")) == "console"
+    assert event_channel(dict(view="system", source="runtime", kind="log", level="DEBUG")) == "console"
+    assert event_channel(dict(view="activity", source="command", kind="output")) == "console"
+    assert event_channel(dict(view="system", source="backend", kind="output", message_role="assistant")) == "console"
 
 
 class View:
@@ -274,13 +274,23 @@ async def test_explicit_command_keeps_inline_result_format():
     from ucagent.interfaces.terminal.tui.widgets.console_input import ConsoleInput
     result = {"status": "ready", "details": ["first line", "second line"]}
     view = View(EventBuffer())
-    view.submit_input = lambda *args, **kwargs: result
+    def submit_input(line, *, command):
+        """Publish the shared receipt separately from the HTTP acknowledgement."""
+        assert command and line == "status"
+        view.events.command("status", "/" + line, result)
+        return {"status": "accepted"}
+
+    view.submit_input = submit_input
     app = AttachApp(view)
     async with app.run_test(size=(140, 46)) as pilot:
         await pilot.pause(.2)
         page = app.screen
         await page.on_console_input_command_submitted(ConsoleInput.CommandSubmitted("/status"))
         console = page.query_one(ConsoleWidget)
+        deadline = asyncio.get_running_loop().time() + 2
+        while not console._output_log().lines:
+            assert asyncio.get_running_loop().time() < deadline, "Console did not receive the command receipt"
+            await pilot.pause(.01)
         lines = console._output_log().lines
         assert lines[0].text.startswith("┌") and lines[0].text.endswith("┐")
         assert lines[1].text.startswith("│ > /status") and lines[1].text.endswith("│")
@@ -439,7 +449,7 @@ async def test_sub_result_follows_backlog_once_and_survives_reopening():
             return original_events(cursor, **kwargs)
 
         view.events_since = blocked_events
-        page.cursors = {"combined": 0}
+        page.cursors = {"message": 0, "console": 0}
         page.result_displayed = None
         page.messages_panel.clear()
         await page.refresh_view()

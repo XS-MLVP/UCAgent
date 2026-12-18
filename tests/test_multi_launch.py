@@ -177,6 +177,13 @@ def process_fixture(tmp_path):
 from pathlib import Path
 from ucagent.core.plugins import Plugin, PluginWorkflow
 from ucagent.core.checkers.base import Checker
+from ucagent.core.workspace.preparation import PreparationOptions
+class FixturePreparation(PreparationOptions):
+    marker: str = ""
+def prepare(ctx):
+    ctx.copy(ctx.source, ctx.workspace)
+    if ctx.options.marker:
+        (ctx.workspace / "prepared.txt").write_text(ctx.options.marker)
 class EvidenceChecker(Checker):
     def __init__(self, cfg):
         super().__init__()
@@ -189,7 +196,7 @@ def get_plugin():
     root = Path(__file__).parent
     return Plugin(name="multi-evidence", version="1.0", description="Startup evidence", root=root,
         checkers=(EvidenceChecker,), workflows=(PluginWorkflow(name="verify", config_file=root / "workflow.yaml",
-        purpose="Verify launch evidence", outputs={"out/result.txt": "Checked evidence"}),))
+        purpose="Verify launch evidence", prepare_workspace=prepare, preparation_schema=FixturePreparation, outputs={"out/result.txt": "Checked evidence"}),))
 ''')
     (plugin / "ucagent-plugin.toml").write_text(f'schema_version = 1\nname = "multi-evidence"\nentry = "{module}:get_plugin"\npython_path = "src"\n')
     (package / "workflow.yaml").write_text(yaml.safe_dump({
@@ -213,18 +220,29 @@ def test_real_cli_global_super_sub_completion(process_fixture, direct, max_paral
         "--override", "multi.global.policy.application_selectors=" + json.dumps([str(plugin)]), "--config", str(config), "--override", 'multi.global.policy.allowed_workflows=["multi-evidence:verify"]', "--exit-on-completion", "--no-embed-tools", "--no-history"]
     command += ["--application", "multi-evidence:verify"] if direct else ["--loop-msg", "Verify DUT using the evidence workflow"]
     if logged:
-        command += ["--log-file", str(workspace / "logs/system.log"),
+        command += ["--task-name", "DUT-UT", "--log-file", str(workspace / "logs/system.log"),
                     "--msg-file", str(workspace / "messages/chat.log")]
     command.extend(["--max-subs", str(max_parallel_subs)])
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout[-12000:] + result.stderr[-6000:]
-    session = workspace / "output/default/session.json"
+    session = workspace / "global/.ucagent/session.json"
     state = json.loads(session.read_text())
     assert len(stored_records(session.with_name("session.sqlite3"), "references")) == 1
     rows = stored_records(workspace / ".ucagent/master_db/management.sqlite3", "tasks")
     run = next(iter(rows.values()))
     assert run["agent_role"] == "super" and run["task_outcome"] == "succeeded" and run["workflow"] == "multi-evidence:verify"
-    child = Path(run["workspace_dir"]) / "workspace"
+    from ucagent.interfaces.server.project_client import ProjectClient
+    from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView, SubAgentView
+    archive = ProjectClient(workspace)
+    parent = SuperAgentView(archive, run["task_id"])
+    saved = parent.snapshot()
+    assert saved["readonly"] and saved["client_id"] == run["client_id"]
+    selected = SubAgentView(parent, saved["children"][0]["sub_id"])
+    assert selected.snapshot()["readonly"] and selected.events_since(0, view="message")["available"]
+    child = Path(run["workspace_dir"])
+    assert child == workspace / ("task-DUT-UT" if logged else "task-000001")
+    assert run["task_id"] == "task-000001"
+    assert json.loads((child / ".ucagent/project.json").read_text())["task_id"] == run["task_id"]
     assert (child / "out/result.txt").read_text() == "evidence"
     assert len(list(child.glob(".ucagent/multi_agent/**/invocations.jsonl"))) == 2
     accepted = workspace / ".ucagent/master_db/task_history" / run["task_id"] / run["client_id"] / "accepted"
@@ -235,6 +253,7 @@ def test_real_cli_global_super_sub_completion(process_fixture, direct, max_paral
     assert not list(workspace.rglob("stdout.log")) and not list(workspace.rglob("stderr.log"))
     if logged:
         files = run["output_logs"]
+        assert Path(files["messages"]).is_relative_to(child / "log")
         assert Path(files["system"]).is_file() and Path(files["messages"]).is_file()
         assert "client" not in Path(files["messages"]).name
         assert len(list(Path(files["messages"]).parent.glob("sub/*/attempt-*/chat.log"))) >= 1
@@ -253,7 +272,7 @@ def test_global_without_positionals_separates_project_and_session(tmp_path, monk
     request = LaunchRequest(**parse_launch_options(get_args(["--agent-mode", "multi"])))
     prepared, plan, options = prepare_launch(request)
     assert prepared.project_root == str(tmp_path / "workspace")
-    assert Path(prepared.workspace).parent.parent == tmp_path / "workspace/output"
+    assert Path(prepared.workspace) == tmp_path / "workspace/global"
     assert Path(prepared.workspace).name == "global" and prepared.workspace != prepared.project_root
     assert options["workspace"] == prepared.workspace
     assert prepared.cfg.get_value("multi.global.policy.max_parallel_supers") == 3
@@ -294,8 +313,8 @@ def test_real_process_session_switches_workflow_and_dut(process_fixture):
     workspace, plugin, config = process_fixture
     module = next((plugin / "src").iterdir()) / "__init__.py"
     text = module.read_text()
-    text = text.replace('purpose="Verify launch evidence", outputs={"out/result.txt": "Checked evidence"}),))',
-        'purpose="Verify launch evidence", outputs={"out/result.txt": "Checked evidence"}), '
+    text = text.replace('purpose="Verify launch evidence", prepare_workspace=prepare, preparation_schema=FixturePreparation, outputs={"out/result.txt": "Checked evidence"}),))',
+        'purpose="Verify launch evidence", prepare_workspace=prepare, preparation_schema=FixturePreparation, outputs={"out/result.txt": "Checked evidence"}), '
         'PluginWorkflow(name="review", config_file=root / "workflow.yaml", purpose="Review evidence", '
         'outputs={"out/result.txt": "Reviewed evidence"})))')
     module.write_text(text)
@@ -311,7 +330,7 @@ def test_real_process_session_switches_workflow_and_dut(process_fixture):
         "--loop-msg", "Verify DUT, review the same DUT, then verify ALU", "--exit-on-completion", "--no-history"]
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=100)
     assert result.returncode == 0, result.stdout[-12000:] + result.stderr[-6000:]
-    session = workspace / "output/default/session.json"
+    session = workspace / "global/.ucagent/session.json"
     state = json.loads(session.read_text())
     agents = list(stored_records(workspace / ".ucagent/master_db/management.sqlite3", "tasks").values())
     assert [(row["dut_name"], row["workflow"].split(":")[1]) for row in agents] == [
@@ -320,13 +339,13 @@ def test_real_process_session_switches_workflow_and_dut(process_fixture):
     assert agents[0]["source_workspace"] == agents[1]["source_workspace"]
     assert agents[2]["source_workspace"] == str(other)
     assert len({row["workspace_dir"] for row in agents}) == 3
-    assert state["session_id"] == "default"
+    assert state["session_id"] == "global"
 
 
 def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
     """Real MCP/Sub failure, live Super transport, preflight and final accepted receipt."""
     import time
-    from ucagent.interfaces.cli.attach import discover_task_views
+    from ucagent.interfaces.server.project_client import ProjectClient
     from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView
     workspace, plugin, config = process_fixture
     cfg = yaml.safe_load(config.read_text())
@@ -346,7 +365,7 @@ def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
             deadline = time.monotonic() + 50
             run = None
             while time.monotonic() < deadline:
-                sessions = list(workspace.glob("output/default/session.json"))
+                sessions = list(workspace.glob("global/.ucagent/session.json"))
                 if sessions:
                     client = MasterTaskClient.discover(workspace)
                     rows = list(client.tasks()) if client else []
@@ -359,16 +378,21 @@ def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
                 assert process.poll() is None, log.read_text()[-10000:]
                 time.sleep(.05)
             assert run and run.get("status") == "waiting_human", log.read_text()[-10000:]
-            view = SuperAgentView(discover_task_views(sessions[0].parent), run["task_id"])
+            project = ProjectClient(workspace)
+            view = SuperAgentView(project, run["task_id"])
+            mount = f"session/actors/{run['task_id']}/{run['client_id']}/-/0/"
+            assert project.request(mount + "api/runtime/status")["data"]["client_id"] == run["client_id"]
+            with pytest.raises(ValueError, match="409"):
+                project.request(mount.replace(run["client_id"], "stale") + "api/files")
             snapshot = view.snapshot()
             issue = snapshot["recovery"]["issue"]
             assert issue["kind"] == "environment"
             pid = run["pid"]
             with pytest.raises(ValueError, match="Prerequisites"):
-                view.recover({"issue_id": issue["id"]})
+                view.recover(snapshot, {"issue_id": issue["id"], "action": "resume"})
             assert process.poll() is None
-            (Path(run["workspace_dir"]) / "workspace" / "operator-ready.txt").write_text("Input supplied")
-            view.recover({"issue_id": issue["id"]})
+            (Path(run["workspace_dir"]) / "operator-ready.txt").write_text("Input supplied")
+            view.recover(snapshot, {"issue_id": issue["id"], "action": "resume"})
             assert process.wait(timeout=50) == 0, log.read_text()[-10000:]
             state = json.loads(sessions[0].read_text())
             finished = next(iter(stored_records(workspace / ".ucagent/master_db/management.sqlite3", "tasks").values()))
@@ -380,16 +404,18 @@ def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
                 process.wait(timeout=15)
 
 
-def test_real_reopen_default_reuses_accepted_task(process_fixture):
-    """A second Global process reopens default and delivers existing evidence without rerunning it."""
+def test_real_reopen_named_super_reuses_accepted_task(process_fixture):
+    """A second Global process reopens the same session and delivers existing evidence without rerunning it."""
     workspace, plugin, config = process_fixture
     command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
                "--application", "multi-evidence:verify", "--override", "multi.global.policy.application_selectors=" + json.dumps([str(plugin)]), "--config", str(config),
-               "--exit-on-completion"]
+               "--task-name", "Adder", "--exit-on-completion"]
     first = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
     assert first.returncode == 0, first.stdout[-4000:] + first.stderr[-2000:]
     task_path = workspace / ".ucagent/master_db/management.sqlite3"
     original = stored_records(task_path, "tasks")
+    assert (workspace / "task-Adder/out/result.txt").is_file()
+    assert original["task-000001"]["task_name"] == "Adder"
     original_client = next(iter(original.values()))["client_id"]
     second = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=40)
     assert second.returncode == 0, second.stdout[-4000:] + second.stderr[-2000:]
@@ -464,7 +490,7 @@ def test_real_process_relaunch_preserves_completed_stage_and_pending_decision(pr
                 if invocation == 0:
                     previous = row
                     previous["issue_id"] = issue["id"]
-                    accepted_file = Path(row["workspace_dir"]) / "workspace/out/result.txt"
+                    accepted_file = Path(row["workspace_dir"]) / "out/result.txt"
                     timestamp = accepted_file.stat().st_mtime_ns
                     process.terminate()
                     process.wait(timeout=20)
@@ -544,7 +570,7 @@ def test_real_concurrent_supers_use_distinct_ports_and_output_workspaces(process
     assert server.start()[0]
     try:
         client = MasterTaskClient.discover(workspace)
-        request = {'workflow': 'multi-evidence:verify', 'applications': ['multi-evidence:verify'], 'application_sources': [str(plugin)], 'config': str(config), 'source_workspace': str(workspace), 'dut_name': 'DUT', 'instruction': 'Verify evidence', "agent_role": 'super', 'profile': {'super': {'agent': {'backend': {'key_name': 'fixture_multi', 'fixture_multi': {'args': {}}}}, 'delegation': {'max_parallel_subs': 1}}}, 'owner_session_id': str(workspace / 'output/default'), 'base_root': str(workspace / 'output'), 'execution_policy': {'max_parallel_supers': 2, 'max_runs_per_request': 3}, 'use_zip_workspace': False}
+        request = {'workflow': 'multi-evidence:verify', 'applications': ['multi-evidence:verify'], 'application_sources': [str(plugin)], 'config': str(config), 'source_workspace': str(workspace), 'dut_name': 'DUT', 'instruction': 'Verify evidence', "agent_role": 'super', 'profile': {'super': {'agent': {'backend': {'key_name': 'fixture_multi', 'fixture_multi': {'args': {}}}}, 'delegation': {'max_parallel_subs': 1}}}, 'owner_session_id': str(workspace / 'global/.ucagent'), 'execution_policy': {'max_parallel_supers': 2, 'max_runs_per_request': 3}, 'use_zip_workspace': False}
         for i in range(2):
             client.request("POST", "/api/tasks", body={**request, "submission_key": f"parallel-{i}", "request_id": f"request-{i}"})
         deadline = time.monotonic() + 60
@@ -561,8 +587,8 @@ def test_real_concurrent_supers_use_distinct_ports_and_output_workspaces(process
             assert len({task[service]["port"] for task in tasks}) == 2
             assert all(task[service]["port"] > 0 for task in tasks)
         for task in tasks:
-            assert Path(task["workspace_dir"]) == workspace / "output" / task["task_id"]
-            assert (Path(task["workspace_dir"]) / "workspace/out/result.txt").read_text() == "evidence"
+            assert Path(task["workspace_dir"]) == workspace / task["task_id"]
+            assert (Path(task["workspace_dir"]) / "out/result.txt").read_text() == "evidence"
     finally:
         for task in list(server._tasks.values()):
             if task.get("process_status") not in {"stopped", "failed"}:
@@ -627,7 +653,7 @@ def test_real_stop_running_sub_preserves_final_presentation(process_fixture, pau
             'application_sources': [str(plugin)], 'config': str(config), 'source_workspace': str(workspace),
             'dut_name': 'DUT', 'instruction': 'Verify evidence', "agent_role": 'super',
             'profile': {'super': {'agent': {'backend': {'key_name': 'fixture_multi'}}}},
-            'owner_session_id': str(workspace / 'output/default'), 'base_root': str(workspace / 'output'),
+            'owner_session_id': str(workspace / 'global/.ucagent'),
             'execution_policy': {'max_parallel_supers': 1, 'max_runs_per_request': 3},
             'use_zip_workspace': False, 'request_id': 'stop-request', 'submission_key': 'stop-submission'}
         task = client.submit(request)
@@ -652,6 +678,19 @@ def test_real_stop_running_sub_preserves_final_presentation(process_fixture, pau
         assert matching[0]['status'] == 'running' and not matching[0].get('historical')
         selected = SubAgentView(parent, child['sub_id'], client_id=task['client_id']).initial_snapshot()
         assert selected['connected'] and not selected['historical'] and not selected['readonly']
+        params = {"actor": child["sub_id"], "attempt": child["sub_attempt"], "expected_client_id": task["client_id"]}
+        def sub_request(path, **options):
+            """Exercise the actual CMD workspace binding without a browser-supplied path."""
+            return client.cmd(task["task_id"], path, params=params, **options)
+        assert sub_request("runtime/status")["data"]["workspace_mode"] in {"shared", "isolated"}
+        assert sub_request("mission")["data"]["readonly"]
+        assert sub_request("tools")["data"] == selected["tools"]
+        assert sub_request("file/new", method="POST", body={"path": "operator.txt", "content": "sample"})["status"] == "ok"
+        assert client.cmd(task["task_id"], "file", params={**params, "path": "operator.txt"})["content"] == "sample"
+        with pytest.raises(ValueError, match="403"):
+            sub_request("cmd", method="POST", body={"cmd": "quit"})
+        with pytest.raises(ValueError, match="409"):
+            client.cmd(task["task_id"], "files", params={**params, "attempt": child["sub_attempt"] + 1})
         guidance = client.guide(task['task_id'], 'Preserve the current verification artifacts.')
         operation = client.operation(task['task_id'], guidance['operation_id'])
         assert operation['state'] == 'succeeded'
@@ -733,6 +772,11 @@ def test_real_stop_running_sub_preserves_final_presentation(process_fixture, pau
         final = SubAgentView(parent, child['sub_id'], client_id=task['client_id']).initial_snapshot()
         assert final['readonly'] and final['final'] and not final.get('partial')
         assert final['status'] == 'cancelled'
+        archive = client.events_page(task["task_id"], client_id=task["client_id"], live=False,
+            view="message", after=0, generation=None, sub_id=child["sub_id"], sub_attempt=child["sub_attempt"])
+        assert archive["available"] and archive["data"]
+        assert all(event["sub_id"] == child["sub_id"] and event["sub_attempt"] == child["sub_attempt"]
+                   for event in archive["data"])
         assert final['mission']['stages'] and not any(s['time_running'] for s in final['mission']['stages'])
         assert final['backend'] == child['backend']
         assert final['statistics']['Tool Calls'] >= child['statistics']['Tool Calls']

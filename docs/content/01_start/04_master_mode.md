@@ -17,7 +17,7 @@ ucagent --as-master --export-cmd-api
 ucagent --as-master-persist ./web_management --as-master --export-cmd-api
 ```
 
-源码仓库根目录下，等价的 Make 入口分别是 `make as_master` 和 `make as_master_persist PATH_PERSISTENT=./web_management`。选择一种启动方式即可。
+源码仓库根目录下，等价的 Make 入口分别是 `make as_master` 和 `make as_master WORKSPACE=./web_management`。选择一种启动方式即可。
 
 在本机浏览器打开启动信息或 `master_api_status` 返回的 `endpoint.url`（通常为 `http://127.0.0.1:8800`）。Master 默认监听 `0.0.0.0:8800`，默认端口被占用时会另选可用端口。可在 `--as-master` 后指定监听地址。需要保护面板时加 `--as-master-password <password>`，需要限制客户端注册时加 `--as-master-key <key>`。
 

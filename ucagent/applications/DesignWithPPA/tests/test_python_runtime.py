@@ -16,6 +16,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from types import ModuleType, SimpleNamespace
 from typing import Any
 import pytest
@@ -942,7 +943,9 @@ def test_workspace_python_dut_supports_direct_pytest_after_move(
     assert "runtime differs from its build receipt" in rejected.stdout
 
 
-def test_prepare_native_artifact_path_creates_and_validates(tmp_path: Path) -> None:
+def test_prepare_native_artifact_path_creates_and_validates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Artifact paths resolve to absolute paths with created parent directories."""
 
     from design_with_ppa import prepare_native_artifact_path
@@ -953,9 +956,12 @@ def test_prepare_native_artifact_path_creates_and_validates(tmp_path: Path) -> N
     assert resolved == (tmp_path / "nested" / "run" / "cover.dat").resolve()
     assert resolved.parent.is_dir()
 
-    relative = prepare_native_artifact_path("waves/probe.vcd", "waveform")
-    assert relative.is_absolute()
-    assert relative.name == "probe.vcd"
+    with TemporaryDirectory(dir=tmp_path) as directory, monkeypatch.context() as patch:
+        cwd = Path(directory).resolve()
+        patch.chdir(cwd)
+        relative = prepare_native_artifact_path("waves/probe.vcd", "waveform")
+        assert relative == cwd / "waves" / "probe.vcd"
+        assert relative.parent.is_dir()
 
     with pytest.raises(PythonDUTError):
         prepare_native_artifact_path(123, "coverage")

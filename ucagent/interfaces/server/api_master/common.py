@@ -278,7 +278,7 @@ def _task_logs_for_display(task: Dict[str, Any]) -> Dict[str, str]:
         files = task.get("output_logs", {})
         if not files:
             return {"stdout": "", "stderr": task.get("launch_error", ""), "preparation": preparation,
-                    "notice": "Logging was not enabled for this execution; no Agent system/message history is saved."}
+                    "notice": "Logging was not enabled for this execution. No optional text logs are available."}
         messages, system = read_text_log(files["messages"]), read_text_log(files["system"])
         return {"stdout": messages.get("text", ""), "preparation": preparation,
                 "stderr": system.get("text", "") + task.get("launch_error", ""),

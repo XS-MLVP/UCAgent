@@ -6,7 +6,7 @@ from ucagent.launcher.workspace import prepare_workspace
 from ucagent.util.log import init_log_logger, init_msg_logger
 from ucagent.util.config import resolve_user_config_file, get_config, discovery_overrides
 from ucagent.core.multi_agent.mode import agent_role
-from ucagent.util.project import project_path, declare_project, read_project
+from ucagent.util.project import project_path, declare_project, read_project, controller_lock, global_workspace, source_roots
 from pathlib import Path
 import os
 
@@ -25,39 +25,48 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
                            configuration_workspace, discovery=True)
     project = Path(configuration_workspace)
     role = agent_role(discovery)
-    if not request.master and discovery.get_value("agent_run.agent_role") is None and not request.emulate_config:
+    internal_super = discovery.get_value("agent_run.agent_role") == "super"
+    mode = "multi" if role == "global" else "super" if internal_super else "single"
+    if not request.master and not request.emulate_config:
         if cleanup is not None:
             from ucagent.util.persistence import DirectoryLease
-            lease = DirectoryLease(project / ".ucagent/controller.lock")
+            lease = DirectoryLease(controller_lock(project, mode))
             cleanup.callback(lease.close)
-        declare_project(project, "multi" if role == "global" else "single", options["dut_name"])
+        declare_project(project, mode, options["dut_name"], task_id=discovery.get_value("agent_run.task_id"))
     if role == "global" or request.master:
         roots = discovery.get_value("multi.global.policy.workspace_roots", [])
+        manager = None
+        if role == "global" and not request.emulate_config:
+            from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
+            manager = MasterTaskClient.discover(project)
         if roots == []:
-            saved = read_project(project) or {}
-            roots = saved.get("launch", {}).get("override", {}).get("multi.global.policy.workspace_roots")
-            roots = roots or [str(Path.cwd().resolve())]
-            overrides = options.get("cfg_override")
-            overrides = list(overrides) if isinstance(overrides, list) else [overrides or {}]
-            overrides.append({"multi.global.policy.workspace_roots": roots})
-            options["cfg_override"] = overrides
+            if manager:
+                roots = manager.source_roots[1:]
+            else:
+                saved = read_project(project) or {}
+                roots = saved.get("launch", {}).get("override", {}).get("multi.global.policy.workspace_roots")
+                roots = roots or [Path.cwd()]
+        resolved = source_roots(project, roots)[1:]
+        if manager:
+            outside = [str(path) for path in resolved
+                       if not any(path.is_relative_to(allowed) for allowed in manager.source_roots)]
+            if outside:
+                raise ValueError(f"Global source roots are outside the running Master's policy: {outside}. "
+                                 "Configure multi.global.policy.workspace_roots for Master and restart it.")
+        overrides = options.get("cfg_override")
+        overrides = list(overrides) if isinstance(overrides, list) else [overrides or {}]
+        overrides.append({"multi.global.policy.workspace_roots": [str(path) for path in resolved]})
+        options["cfg_override"] = overrides
     if request.master:
         options["workspace"] = str(project / ".ucagent/master")
         Path(options["workspace"]).mkdir(parents=True, exist_ok=True)
     if role == "global":
-        base = Path(discovery.get_value("multi.global.policy.root") or project / "output")
-        if not base.is_absolute():
-            base = project / base
-        base = base.resolve()
-        if base == project or not base.is_relative_to(project):
-            raise ValueError("Global output root must be a subdirectory of the project workspace")
-        session = base / "default"
-        global_workspace = session / "global"
-        global_workspace.mkdir(parents=True, exist_ok=True)
+        execution_root = global_workspace(project)
+        execution_root.mkdir(parents=True, exist_ok=True)
         overrides = options.get("cfg_override")
         overrides = list(overrides) if isinstance(overrides, list) else [overrides or {}]
-        overrides.append({"multi.global.policy.project_root": str(project), "multi.global.policy.root": str(base.resolve())})
-        options.update(workspace=str(global_workspace), cfg_override=overrides)
+        overrides.append({"multi.global.policy.project_root": str(project)})
+        options.update(workspace=str(execution_root), cfg_override=overrides)
     # Resolve the workspace before opening log files inside it.
     if request.log_file or request.msg_file or request.log:
         log_dir = project / "log"
@@ -97,21 +106,21 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
     if not request.master and discovery.get_value("agent_run.agent_role") is None and not request.emulate_config:
         config_path = resolve_user_config_file(
             options.get("config_file"), os.path.expanduser("~"), prepared.cfg.get_value("lang", "zh"))
-        selected = prepared.initial_applications if role == "global" else prepared.applications
+        # A startup Super belongs to its own task. Reopening Global must not resubmit it.
+        selected = () if role == "global" else prepared.applications
         project_launch = {"backend": prepared.cfg.get_value("agent.backend.key_name"),
                           "applications": list(selected)}
         if config_path:
             project_launch["config"] = str(Path(config_path).resolve())
         if role == "global":
             project_launch["override"] = {
-                "multi.global.policy.root": str(base),
                 "multi.global.policy.workspace_roots": [str((project / path).resolve())
                     for path in prepared.cfg.get_value("multi.global.policy.workspace_roots", [])],
             }
             options["config_file"] = config_path
         elif options.get("output") is not None:
             project_launch["output"] = options["output"]
-        declare_project(project, "multi" if role == "global" else "single", options["dut_name"],
+        declare_project(project, mode, options["dut_name"],
                         launch=project_launch)
     from ucagent.core.agent.settings import launch_settings
     from ucagent.core.backends import get_backend_class

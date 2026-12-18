@@ -145,6 +145,12 @@ def test_scoped_active_counts_exclude_other_pages_and_history(tmp_path):
         store.tasks['other'] = {'task_id': 'other', 'workflow': 'app:flow', 'source_workspace': '/project-other', 'process_status': 'running'}
         store.flush()
         assert store.active_counts(['/project'], ['app:flow']) == {'active': 120, 'waiting_human': 1}
+        for key, root in [('single', '/project/Adder'), ('nested', '/project/other/DUT'), ('external', '/src/DUT')]:
+            store.tasks[key] = dict(task_id=key, agent_role='single', workspace_dir=root,
+                process_status='running', execution='waiting_human')
+        store.flush()
+        assert store.active_counts(['/project', '/src'], ['app:flow']) == {'active': 121, 'waiting_human': 2}
+        assert store.active_counts(['/project'], []) == {'active': 1, 'waiting_human': 1}
     finally:
         store.db.close()
 
@@ -566,6 +572,7 @@ def test_live_snapshot_and_archive_share_sub_identity(tmp_path, paged):
         status=lambda: {"tasks": [{"sub_id": sub_id, "sub_attempt": 2, "state": "running"}]},
         recovery_status=lambda: {}, stage_issues=lambda: [], operator_instructions=[])
     host = SimpleNamespace(
+        events=SimpleNamespace(identity={"agent_role": "super", "task_id": "task", "client_id": "run"}),
         agent=SimpleNamespace(cfg=Config({"agent_run": {"task_id": "task", "client_id": "run"}}),
                               multi_agent=multi),
         snapshot=lambda: {"instance": "ready", "execution": "running"},

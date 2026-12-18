@@ -22,9 +22,9 @@ const settle=()=>new Promise(resolve=>setImmediate(resolve));
 
 function fixture(request){
   let scope='';
-  const output=new Element(),notice=new Element(),newButton=new Element(),tabs={activity:new Element(),system:new Element(),raw:new Element()};
+  const output=new Element(),notice=new Element(),newButton=new Element(),tabs={message:new Element(),console:new Element()};
   const calls=[];
-  const view=new ConsoleView({output,notice,newButton,tabs,request:async path=>{calls.push(path);return request(path);},scope:()=>scope,renderAnsi:text=>text});
+  const view=new ConsoleView({output,notice,newButton,tabs,request:async path=>{calls.push(path);return request(path);},scope:()=>scope,input:new Element()});
   return {view,output,notice,newButton,tabs,calls,setScope:value=>{scope=value;}};
 }
 
@@ -35,7 +35,7 @@ test('Partial model text appends once; reading above the bottom does not jump',a
   await f.view.poll();
   assert(f.output.textContent.includes('partial remainder'));
   assert(f.calls[1].includes('after=1'));
-  f.view.states.activity.follow=false;f.output.scrollTop=2;
+  f.view.states.message.follow=false;f.output.scrollTop=2;
   await f.view.poll();
   assert.equal(f.output.scrollTop,2);assert.equal(f.newButton.hidden,false);
   assert.equal(f.output.children.length,1);
@@ -54,14 +54,17 @@ test('Clear advances only this view cursor and never sends a destructive request
   assert(f.calls.every(path=>path.startsWith('/api/events?')));
 });
 
-test('Tabs keep independent cursors and warn about unread system errors',async()=>{
-  const f=fixture(path=>path.includes('view=system')?page([event(4,'service failure',{source:'service',level:'ERROR'})],{system_notice:{id:4,level:'ERROR'}}):page([event(1,'model output')],{system_notice:{id:4,level:'ERROR'}}));
-  await settle();assert(f.tabs.system.textContent.includes('ERROR'));
-  f.view.select('system');await settle();
-  assert(f.output.textContent.includes('service failure'));assert(!f.tabs.system.textContent.includes('ERROR'));
-  f.view.select('activity');await settle();
+test('Tabs poll independently, retain drafts and mark hidden output unread',async()=>{
+  const f=fixture(path=>path.includes('view=console')?page([event(4,'service failure',{source:'service',level:'ERROR'})]):page([event(1,'model output')]));
+  await settle();f.view.input.value='draft';await f.view.refresh();
+  assert.equal(f.tabs.console.textContent,'Console · 1');
+  f.view.select('console');await settle();
+  assert(f.output.textContent.includes('service failure'));assert.equal(f.tabs.console.textContent,'Console');
+  assert.equal(f.view.input.value,'');
+  f.view.select('message');await settle();
+  assert.equal(f.view.input.value,'draft');
   assert(f.output.textContent.includes('model output'));assert(!f.output.textContent.includes('service failure'));
-  assert.equal(f.view.states.system.cursor,4);
+  assert.equal(f.view.states.console.cursor,4);
 });
 
 test('Restart replaces old content and eviction is visible',async()=>{
@@ -98,7 +101,7 @@ for(const prefix of ['', '/task/task-one/cmd', '/agent/agent-one/cmd']){
     // Execute the external file unchanged, as the real Master proxy serves it.
     vm.runInContext(source,context);
     const output=new Element(),notice=new Element(),newButton=new Element();
-    const tabs={activity:new Element(),system:new Element(),raw:new Element()};
+    const tabs={message:new Element(),console:new Element()};
     const calls=[];
     const component=new context.UCAgentConsoleView({output,notice,newButton,tabs,request:async path=>{
       calls.push(path);
@@ -106,11 +109,10 @@ for(const prefix of ['', '/task/task-one/cmd', '/agent/agent-one/cmd']){
       const view=new URL(path,'http://master.test').searchParams.get('view');
       return page([event(1,view+' output')]);
     }});
-    await settle();assert(output.textContent.includes('activity output'));assert.equal(notice.textContent,'');
-    component.select('system');await settle();assert(output.textContent.includes('system output'));
-    component.select('raw');await settle();assert(output.textContent.includes('raw output'));
-    await component.clear();assert(calls.at(-1).endsWith('view=raw&tail=true'));
-    await component.poll();assert(output.textContent.includes('raw output'));
+    await settle();assert(output.textContent.includes('message output'));assert.equal(notice.textContent,'');
+    component.select('console');await settle();assert(output.textContent.includes('console output'));
+    await component.clear();assert(calls.at(-1).endsWith('view=console&tail=true'));
+    await component.poll();assert(output.textContent.includes('console output'));
     assert(calls.every(path=>path.startsWith(prefix+'/api/events?')));
   });
 }

@@ -7,13 +7,15 @@ from ucagent.runtime.workspace.git import workspace_git_status, workspace_git_fi
 from ucagent.util.log import L_GREEN, L_RED, L_YELLOW, RESET
 
 
-def register_stage_routes(app, control, views, _request_workspace, _strip_ansi):
+def register_stage_routes(app, control, views, _request_workspace, _strip_ansi, actor_snapshot):
     """Bind explicit live and saved query owners to the existing HTTP contract."""
 
     @app.get("/api/status", summary="Agent status")
     def get_status(request: Request):
         """Query status from the selected workspace."""
         target = _request_workspace(request)
+        if "actor" in request.query_params:
+            return {"status": "ok", "data": actor_snapshot(request)["statistics"]}
         data = views.statistics(target)
         if target.is_sub:
             data = "\n".join(f"{key}: {value}" for key, value in data.items())
@@ -37,6 +39,8 @@ def register_stage_routes(app, control, views, _request_workspace, _strip_ansi):
     ):
         """Query mission from the selected workspace."""
         target = _request_workspace(request)
+        if "actor" in request.query_params:
+            return {"status": "ok", "data": {**actor_snapshot(request)["mission"], "readonly": True}}
         mission_data = views.mission(target)
         if target.is_sub:
             for row in mission_data["stages"]:
