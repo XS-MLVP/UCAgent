@@ -18,7 +18,7 @@ import shutil
 import shlex
 import tempfile
 from typing import Any, Dict, Optional
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from fastapi import WebSocketException
 from ucagent.util.log import warning
 from ucagent.util.workspace_archive import WorkspaceArchiveError
@@ -94,6 +94,7 @@ class RoutesMixin:
             headers: Dict[str, str],
             html_rewrites: Dict[str, str],
             failure_label: str,
+            prefix: str,
         ) -> Response:
             body = await request.body()
             # Advertise aiohttp's own decoders rather than inheriting browser
@@ -126,6 +127,9 @@ class RoutesMixin:
                         for key, value in resp.headers.items():
                             if key.lower() in {"content-length", "transfer-encoding", "content-encoding", "connection", "www-authenticate"}:
                                 continue
+                            if (key.lower() == "location" and 300 <= resp.status < 400
+                                    and value.startswith("/") and not value.startswith("//")):
+                                value = prefix + value
                             response_headers[key] = value
                         if request.method == "HEAD" and "Content-Length" in resp.headers:
                             response_headers["Content-Length"] = resp.headers["Content-Length"]
@@ -1829,7 +1833,7 @@ class RoutesMixin:
             if task["cmd_api"].get("status") not in {"running", "starting", "unavailable"}:
                 raise HTTPException(status_code=503, detail="CMD API service is not available")
 
-            target_url = self._cmd_proxy_url(task, subpath)
+            target_url = self._cmd_proxy_url(task, quote(subpath, safe="/"))
             if request.url.query:
                 target_url += "?" + request.url.query
             headers = self._build_proxy_headers(task["cmd_api"].get("password", ""), dict(request.headers))
@@ -1852,6 +1856,7 @@ class RoutesMixin:
                     "'/surfer": f"'/task/{task_id}/cmd/surfer",
                 },
                 "CMD API",
+                f"/task/{task_id}/cmd",
             )
 
         @app.api_route("/agent/{agent_id}/cmd", methods=_PROXY_METHODS, dependencies=[Depends(_check_password)], include_in_schema=False)
@@ -1872,7 +1877,7 @@ class RoutesMixin:
             if not agent.get("cmd_api_tcp"):
                 raise HTTPException(status_code=503, detail="CMD API service is not available for this agent")
 
-            target_url = self._agent_cmd_proxy_url(agent, subpath)
+            target_url = self._agent_cmd_proxy_url(agent, quote(subpath, safe="/"))
             if request.url.query:
                 target_url += "?" + request.url.query
 
@@ -1898,6 +1903,7 @@ class RoutesMixin:
                     "'/surfer": f"'/agent/{agent_id}/cmd/surfer",
                 },
                 "Agent CMD API",
+                f"/agent/{agent_id}/cmd",
             )
 
         @app.api_route("/task/{task_id}/terminal", methods=_PROXY_METHODS, dependencies=[Depends(_check_password)], include_in_schema=False)

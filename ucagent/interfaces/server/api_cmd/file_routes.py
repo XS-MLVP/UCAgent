@@ -6,13 +6,20 @@ import os
 from pathlib import Path
 import tarfile
 import tempfile
+from urllib.parse import quote
 
 from fastapi import File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from jinja2 import Template
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
-from ucagent.core.workspace.files import WorkspaceFiles
+from ucagent.core.workspace.files import WorkspaceFiles, is_text_file
+
+
+_MARKDOWN_EXTS = {".md", ".markdown"}
+_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico", ".bmp"}
+_HTML_EXTS = {".html", ".htm"}
 
 
 class FileNewBody(BaseModel):
@@ -158,4 +165,39 @@ def register_file_routes(app, access, queries, request_workspace, *, dut_name):
         if not os.path.isfile(target):
             raise HTTPException(404, f"'{path}' not found or is a directory")
         media_type, _ = mimetypes.guess_type(target)
+        if Path(target).suffix.lower() in _MARKDOWN_EXTS:
+            media_type = "text/plain"
         return FileResponse(target, media_type=media_type or "application/octet-stream")
+
+    template_path = Path(__file__).resolve().parents[1] / "templates" / "file_preview.html"
+    template = Template(template_path.read_text(encoding="utf-8"), autoescape=True)
+
+    @app.api_route("/view/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+    def preview_file(path: str, request: Request):
+        """Render a regular workspace file or redirect to its raw representation."""
+        workspace = request_workspace(request)
+        target = WorkspaceFiles(workspace.root).path(path)
+        if path.endswith("/") or not os.path.isfile(target):
+            raise HTTPException(404, f"'{path}' not found or is a directory")
+
+        raw_url = "/workspace/" + quote(path, safe="/")
+        if request.url.query:
+            raw_url += "?" + request.url.query
+        extension = Path(target).suffix.lower()
+        if extension in _MARKDOWN_EXTS:
+            kind = "markdown"
+        elif extension in _HTML_EXTS:
+            kind = "html"
+        elif extension in _IMAGE_EXTS:
+            kind = "image"
+        elif is_text_file(target):
+            kind = "code"
+        else:
+            return RedirectResponse(raw_url)
+
+        content = template.render(path=path, name=Path(path).name, kind=kind,
+                                  extension=extension.lstrip("."), sub_root=workspace.relative, raw_url=raw_url)
+        response = HTMLResponse(content)
+        if request.method == "HEAD":
+            response.body = b""
+        return response
