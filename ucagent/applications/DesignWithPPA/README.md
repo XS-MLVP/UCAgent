@@ -10,7 +10,7 @@
 
 两个工作流的逐轮优化方向、改动和实测结果可通过自动生成的 [PPA 优化日志](docs/ppa-optimization-log.md)查看。
 
-Python 发行包名为 `ucagent-design-with-ppa`，插件 ID 为 `design-with-ppa`。独立安装需要 Python 3.11 及以上和 `UCAgent>=2.4.0,<3.0.0`，以使用配套的 ToffeeUT 测试运行和波形查询接口。
+Python 发行包名为 `ucagent-design-with-ppa`，插件 ID 为 `design-with-ppa`。独立安装需要 Python 3.11 及以上和 `UCAgent>=2.4.5,<4.0.0`，以使用配套的 ToffeeUT 测试运行和波形查询接口。
 
 ## 构建与安装
 
@@ -25,7 +25,7 @@ make -C ucagent/applications/DesignWithPPA validate
 在同一 Python 环境安装和启动 `ucagent`。安装包通过 `ucagent.plugins` 注册应用；
 启动时使用 `--application design-with-ppa:unit-design-tdd` 或 `--application design-with-ppa:repo-module-tdd`。
 
-若环境中已安装符合 `UCAgent>=2.4.0,<3.0.0` 的核心，也可从仓库根目录构建并安装独立 wheel：
+若环境中已安装符合 `UCAgent>=2.4.5,<4.0.0` 的核心，也可从仓库根目录构建并安装独立 wheel：
 
 ```bash
 cd ucagent/applications/DesignWithPPA

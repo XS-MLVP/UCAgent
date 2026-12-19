@@ -4,6 +4,8 @@
 clean: private SHELL := /bin/bash
 clean_%: private SHELL := /bin/bash
 override export CLEAN_WORKSPACE := $(value WORKSPACE)
+clean: private override export CLEAN_FORCE := $(if $(filter command,$(origin FORCE)),$(value FORCE))
+override export CLEAN_LEGACY := $(strip $(foreach v,MULTI_WORKSPACE CWD FORMAL_CWD,$(if $(filter command environment,$(origin $(v))),$(v))))
 clean_%: private override export CLEAN_NAME = $*
 
 # Validate the normalized directory and every ancestor before allowing removal.
@@ -23,6 +25,7 @@ check_workspace() { \
 	done; \
 	[[ ! -e $$path || -d $$path ]] || refuse "Workspace is not a directory: $$path"; \
 }; \
+[[ -z $$CLEAN_LEGACY ]] || refuse "Unsupported cleanup variable(s): $$CLEAN_LEGACY. Use WORKSPACE instead."; \
 [[ $$CLEAN_WORKSPACE =~ [^[:space:]] && $$CLEAN_WORKSPACE != *$$'\n'* ]] || refuse "Invalid workspace path"; \
 case $$CLEAN_WORKSPACE in \
 	'~'|'~/'*) CLEAN_WORKSPACE=$$HOME$${CLEAN_WORKSPACE:1} ;; \
@@ -38,7 +41,7 @@ check_workspace "$$root"
 endef
 
 # Match directory_scope: lock ancestors first, then the target exclusively.
-# Keep file descriptors open through rm and check that each inode is still current.
+# lastpipe keeps the file locks in the deleting shell. Verify each inode after locking.
 define cleanup_locks
 hold_lock() { \
 	local fd; \
@@ -50,13 +53,33 @@ lock_tree() { \
 	local parent=$${1%/*}; \
 	if [[ $$1 != / ]]; then lock_tree "$${parent:-/}" -s; fi; \
 	hold_lock "$$1" "$$2"; \
+}; \
+check_removal() { \
+	local blocked parent; \
+	parent=$$(dirname -- "$$1"); \
+	[[ -w $$parent && -x $$parent ]] || refuse "Cannot remove workspace from its parent: $$1"; \
+	blocked=$$(find "$$1" -type d \( ! -readable -o ! -executable -o \( ! -writable ! -empty \) \) -print -quit); \
+	[[ -z $$blocked ]] || refuse "Cannot clean protected directory: $$blocked. Restore its original permissions first."; \
+}; \
+lock_workspace() { \
+	local lock; \
+	shopt -s lastpipe; \
+	lock_tree "$$1" -x; \
+	find "$$1" ! -type d \( -name controller.lock -o -name writer.lock -o -name project.lock -o -name '*.import.lock' \) \
+		-print0 | while IFS= read -r -d '' lock; do \
+			[[ -f $$lock && ! -L $$lock ]] || refuse "Invalid runtime lease: $$lock"; \
+			hold_lock "$$lock" -x; \
+		done; \
 }
 endef
 
 ## Workspace cleanup
-clean: ## Force-delete the entire WORKSPACE (default workspace), then clean development caches
+clean: ## Delete an idle WORKSPACE and development caches. FORCE=1 bypasses workspace locks
 	@$(workspace_checks); \
+	$(cleanup_locks); \
 	if [[ -d $$root ]]; then \
+		if [[ $$CLEAN_FORCE != 1 ]]; then lock_workspace "$$root"; fi; \
+		check_removal "$$root"; \
 		rm -rf -- "$$root"; echo "Removed workspace: $$root"; \
 	else echo "Workspace already absent: $$root"; fi
 	@$(MAKE) clean_cache
@@ -116,11 +139,10 @@ endef
 
 force_workspace_cleanup:
 
-# lastpipe keeps all runtime file locks in the shell that performs the deletion.
 clean_%: force_workspace_cleanup ## Delete a stopped WORKSPACE child by name or numbered task ID
 	@$(workspace_checks); \
 	$(cleanup_locks); \
-	shopt -s lastpipe nullglob; \
+	shopt -s nullglob; \
 	name=$$CLEAN_NAME; \
 	[[ -n $$name && $$name != . && $$name != .. && $$name != */* ]] || refuse "Expected a single directory name: $$name"; \
 	task=$${name%%@*}; \
@@ -132,14 +154,11 @@ clean_%: force_workspace_cleanup ## Delete a stopped WORKSPACE child by name or 
 			target=$$path; \
 		done; \
 		[[ -n $$target ]] || { echo "Workspace already absent: $$root/$$task"; exit 0; }; \
+		[[ $$name == "$$task" || $$name == "$${target##*/}" ]] || refuse "Task directory does not match: $$name"; \
 	else target="$$root/$$name"; fi; \
 	check_workspace "$$target"; \
 	[[ -d $$target ]] || { echo "Workspace already absent: $$target"; exit 0; }; \
-	lock_tree "$$target" -x; \
-	find "$$target" ! -type d \( -name controller.lock -o -name writer.lock -o -name project.lock -o -name '*.import.lock' \) \
-		-print0 | while IFS= read -r -d '' lock; do \
-			[[ -f $$lock && ! -L $$lock ]] || refuse "Invalid runtime lease: $$lock"; \
-			hold_lock "$$lock" -x; \
-		done; \
+	lock_workspace "$$target"; \
 	$(check_task_identity); \
+	check_removal "$$target"; \
 	rm -rf -- "$$target"; echo "Removed workspace: $$target"

@@ -37,8 +37,11 @@ class WorkspaceMixin:
 
     def _create_workspace(self, *, spec, mode="super") -> Dict[str, Any]:
         """Reserve a task identity in the shared management-root sequence."""
-        task_id, task_path = allocate_task_workspace(
-            self.workspace, spec.dut_name, spec.workflow, spec.task_name)
+        while True:
+            task_id, task_path = allocate_task_workspace(
+                self.workspace, spec.dut_name, spec.workflow, spec.task_name)
+            if task_id not in self._tasks and not next(self._workspaces.keys_where(business=task_id, limit=1), None):
+                break
         from ucagent.runtime.project_runs import project_id
         workspace_id = project_id(task_path) if mode == "single" else task_id
         workspace_dir = str(task_path)
@@ -61,7 +64,7 @@ class WorkspaceMixin:
             workspace["project_mode"] = "single"
         with self._workspaces_lock:
             self._workspaces[workspace_id] = workspace
-        self._save_db()
+        # The caller commits the reservation together with the waiting task.
         return self._workspaces[workspace_id]
 
     def _mark_workspace_launched(self, workspace_id: str, task_id: str) -> None:

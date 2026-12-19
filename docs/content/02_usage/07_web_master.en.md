@@ -80,7 +80,7 @@ One Master writes each management root. Multi connects to it and reuses `/api/ta
 
 The shared queue still enforces `master_api.max_task_count`. Multi also tracks session execution capacity and named resources; paused tasks release their execution slots only after active worker processes finish draining. See [Global Agent](13_global_agent.md) for default sessions, reuse rules, and capability differences.
 
-The Master Console/TUI provides `stop_tasks` to stop all running Single and Super verification tasks, or `stop_tasks task-2` to select one. It requests normal task shutdown and reports the result for each task. Shutting down the Master itself does not stop its managed tasks.
+Use `stop_tasks` in the Master Console or TUI to cancel queued or preparing Single and Super tasks and request shutdown for running tasks. `stop_tasks task-2` selects one task. Each request reports its own result. Exiting Master leaves managed processes running.
 
 ### 2.2 Connecting Agent to Master
 
@@ -170,9 +170,11 @@ Recommendations:
 
 The browser starts in the `examples/` directory beside the source installation. Directories in `launch.file_browser_roots` appear as additional roots. If none of these directories exist, the browser opens the Master workspace. Paths added with **Add Path** last for the current Master process. Put paths in the configuration to retain them across restarts. Launch copies only the selected files, preserves their paths relative to the DUT source directory, and writes prepared files into a new task directory.
 
-**Upload Files** stages selected local files on Master and adds them to the DUT file table. Uploaded files are removed after preparation finishes or when an unstarted task is deleted. Select one YAML file in the browser and click **Apply YAML Config** to apply its launch fields and file categories. Referenced files resolve relative to the YAML file and must remain within the selected browser root.
+**Upload Files** stages local files on Master. Each upload can supply one accepted task. Preparation failures retain the upload for **Retry preparation**. Successful preparation or explicit task deletion releases it. To launch another task, upload again. A normal Master shutdown removes unclaimed uploads.
 
-Enable **Batch** to select multiple YAML files from the server browser and click **Add YAML Tasks**. **Launch Batch** submits one task per YAML in queue order, using the current Single/Multi choice and shared environment settings. Submission pauses at the first failure. Successful items retain their status, and another launch attempt skips them and retries from the failed item. Batch means multiple YAML launch requests and is separate from the Super/Sub workflow in Multi mode.
+Select **Apply YAML Config** to load launch settings and file categories. File references, including `config`, resolve from the YAML file’s directory and must stay inside the browser root. For a manually selected configuration inside the source directory, select it as **Config**. The task uses the copy prepared by the workflow. Applying another manifest restores omitted fields to their pre-import values and preserves subsequent manual edits. A backend declared in the selected configuration can be named in the YAML. Wait for the updated preview before submitting.
+
+Enable **Batch** and use **Add YAML Tasks** for server-side YAML files. **Launch Batch** submits them in order with shared mode, workflow and environment settings. YAML launch fields such as `backend` take precedence over form defaults. A file that fails to parse or submit stays in the queue with its error. Other files continue. Correct the file and click **Launch Batch** again to reread failed entries and skip accepted tasks. **Clear Batch** empties the page queue for another batch, including previously used paths. Submitted tasks remain in Master.
 
 The DUT browser occupies the top of the page. Full-width launch settings follow, with compact Single/Multi choices beside the section heading. Environment variables and the command preview sit side by side on desktop and stack on narrow screens. Launch shares the Master Dark, Light and Graphite themes and retains the saved theme choice.
 
@@ -182,7 +184,7 @@ CLI controls are generated from `launch.default_args`. The command preview reuse
 
 **Advanced task options** starts collapsed and contains workflow settings, preparation options and the Multi launch profile. Workflows with required artifacts list their input paths. Each input reference supplies `task_id`, `client_id` and `path` from an accepted execution.
 
-Single supports configured process and container executors. Containers mount the canonical workspace at the same absolute path, which must be accessible on execution nodes. Multi runs Super as a local process using the selected `multi.global.launch_profiles` delegation settings. Workflow preparation runs inside the task queue. Failed preparation preserves the task directory for diagnosis. After correcting the cause, click **Retry preparation** in the task details. Finished tasks with prepared workspaces offer **Resume task**, retaining the directory and task ID.
+Single supports configured processes and containers. Container nodes need the task directory mounted at the same absolute path. Multi runs local Super processes using `multi.global.launch_profiles`, `multi.global.policy.max_parallel_supers` and named resource capacities in `multi.global.policy.resources`. Preview and submission validate preparation options. For later preparation failures, inspect the preparation log and use **Retry preparation** after correcting the cause. Use **Resume task** for finished tasks with a prepared directory. Both actions keep the task ID. Web Multi checks the business configuration against the first dispatch. Restore the original settings or create a new task if they changed.
 
 ### 4.3 Parallel Task Limit and Waiting Queue
 
@@ -206,7 +208,9 @@ Single supports configured process and container executors. Containers mount the
 2. Paginate through tasks
 3. View task details (command, registration status, PID)
 4. View stdout/stderr logs
-5. Enable **Show delete** to use **Stop** and **Delete**. Three seconds after a successful **Stop** request here, the page automatically tries to delete the record. The server rejects deletion if the task is still stopping. To keep the record, enable **Show stop** on Dashboard and click **Stop** next to the starting or running managed instance.
+5. Enable **Show delete** for **Stop** and **Delete**. Stopping retains the record. Delete a finished execution separately to archive it and remove it from the current list. Clients must include `expected_client_id` in the JSON body of `POST /api/task/{task_id}/stop` or the query string of `DELETE /api/task/{task_id}`. When relaunching an existing execution, include `expected_client_id` in the JSON body of `POST /api/relaunch` as well. Refresh after a conflict. Open projects with the same task number from different roots in separate Masters.
+
+For running managed tasks, **Stop** requests a clean shutdown through the child command service. If the service is unavailable or rejects shutdown, Master can terminate the executor. After acceptance it allows 30 seconds for cleanup. An identity conflict requires a refresh. Deleting a failed preparation releases the task name and preserves the partial directory and history. To retry under the same task ID, keep the record and use **Retry preparation**.
 6. Adjust the launch order of waiting tasks and cancel waiting tasks in the Launch Queue panel (see 4.3)
 
 ### 5.2 Typical Troubleshooting Path
@@ -278,13 +282,7 @@ When intervention is needed, the strip above the buttons shows **Details** and t
 
 ### 6.5 Report and Waveform Synchronization
 
-When tasks use archived workspaces, the child Agent's `master_api.sync_workspace.on_stage_complete` and `on_exit` synchronize the workspace back to Master at stage completion and exit by default. The default filters retain the unit test results directory (normally `ut_project/results/`) and Picker native databases and omit caches and other temporary files. For cases that need the original run path, see the [VCS viewer guide](10_vcs.md) and [UVS setup](15_simulators.md#uvs).
-
-`master_api.sync_workspace.ignore_patterns` applies both when Master packages downloads and when a child Agent uploads sync-back archives, with each side reading its own resolved configuration:
-
-- A custom list replaces the entire default list.
-- Excluding DUT databases disrupts coverage collection in child tasks; excluding result directories strips reports and referenced waveforms from Master.
-- Reload affected services or tasks after updating the config—previously filtered files are not restored automatically.
+Launch uses the prepared task directory directly (`use_zip_workspace: false`). Reports and waveforms remain in that directory. For viewers that require the original run path, see the [VCS viewer guide](10_vcs.md) and [UVS setup](15_simulators.md#uvs).
 
 ---
 

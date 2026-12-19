@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const script = fs.readFileSync(path.join(__dirname, '../ucagent/interfaces/server/templates/projects.html'), 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
 
 /** Execute the page with a small DOM and deterministic authenticated API responses. */
-async function page() {
+async function page(project = {}) {
   const elements = new Map(), requests = [], fields = new Map();
   function element() {
     return {children: [], textContent: '', disabled: false,
@@ -25,7 +25,7 @@ async function page() {
     fetch: async (url, options) => {
       requests.push({url, body: options?.body ? JSON.parse(options.body) : null});
       return {ok: true, json: async () => ({projects: [{workspace: '<project A>', mode: 'single',
-        project_id: 'project-a', dut: 'DUT', task: {task_id: 'project-a', process_status: 'running', web_console: {enabled: true}}}]})};
+        project_id: 'project-a', dut: 'DUT', task: {task_id: 'project-a', client_id: 'run-a', process_status: 'running', web_console: {enabled: true}}, ...project}]})};
     }
   });
   vm.runInContext(script, context);
@@ -47,11 +47,27 @@ test('launch and stop use the project execution without allocating a task worksp
   const article = p.elements.get('projects').children[0];
   assert.equal(article.children[0].textContent, '<project A>');
   const nav = article.children[2];
-  await nav.children[0].onclick();
-  const launch = p.requests.find(r => r.url === '/api/projects/project-a/start');
-  assert.deepEqual(launch.body, {backend: 'opencode'});
+  assert.equal(nav.children[0].disabled,true);
+  const stopped = await page({task:{task_id:'project-a', client_id:'run-a', process_status:'stopped'}});
+  stopped.fields.set('backend','opencode');
+  const start=stopped.elements.get('projects').children[0].children[2].children[0];
+  assert.equal(start.disabled,false);
+  await start.onclick();
+  const launch = stopped.requests.find(r => r.url === '/api/projects/project-a/start');
+  assert.deepEqual(launch.body, {backend: 'opencode', expected_client_id: 'run-a'});
   await nav.children[1].onclick();
-  assert(p.requests.some(r => r.url === '/api/task/project-a/stop'));
+  assert.deepEqual(p.requests.find(r => r.url === '/api/task/project-a/stop').body, {expected_client_id: 'run-a'});
   assert(!p.requests.some(r => r.url === '/api/workspace'));
   assert.equal(nav.children[3].href, '/task/project-a/web-console/');
+});
+
+
+test('unprepared projects never offer Start or report Ready', async () => {
+  for(const status of ['pending','failed','interrupted']){
+    const p=await page({prepared:false,preparation_status:status,task:{process_status:status==='pending'?'waiting':'failed'}});
+    const article=p.elements.get('projects').children[0];
+    assert.equal(article.children[2].children[0].disabled,true);
+    assert.match(article.children[1].textContent,status==='pending'?/waiting/:new RegExp(status));
+    assert.doesNotMatch(article.children[1].textContent,/Ready/);
+  }
 });

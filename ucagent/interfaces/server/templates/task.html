@@ -205,7 +205,6 @@ let waitingQueue = [];
 let draggingTaskId = '';
 let showDeleteControls = false;
 let logAutoScroll = true;
-const pendingAutoDeleteTimers = new Map();
 const STORAGE_KEY = 'ucagent-task-page-state';
 const DELETE_CONTROLS_KEY = 'ucagent-task-show-delete-controls';
 const LOG_AUTO_SCROLL_KEY = 'ucagent-task-log-auto-scroll';
@@ -407,7 +406,7 @@ function serviceBadge(status) {
 }
 
 function isTaskActive(task) {
-  return ['starting', 'running'].includes(String(task?.process_status || '').toLowerCase());
+  return ['preparing', 'starting', 'running', 'stopping'].includes(String(task?.process_status || '').toLowerCase());
 }
 
 function isWaitingTask(task) {
@@ -419,9 +418,9 @@ function taskCleanupActions(task) {
   const taskId = String(task?.task_id || '');
   if (!taskId) return '';
   if (isTaskActive(task)) {
-    return `<button class="btn btn-danger" onclick="stopTask('${esc(taskId)}')">Stop</button>`;
+    return `<button class="btn btn-danger" onclick="stopTask('${esc(taskId)}','${esc(task.client_id)}')">Stop</button>`;
   }
-  return `<button class="btn btn-danger" onclick="deleteTask('${esc(taskId)}')">Delete</button>`;
+  return `<button class="btn btn-danger" onclick="deleteTask('${esc(taskId)}','${esc(task.client_id)}')">Delete</button>`;
 }
 
 function normalizeDutPart(value) {
@@ -802,7 +801,7 @@ function queueItemHtml(task, index) {
       <span class="queue-actions">
         <button class="btn" onclick="moveWaitingTask('${esc(taskId)}', -1)" ${first ? 'disabled' : ''} title="Start earlier">▲</button>
         <button class="btn" onclick="moveWaitingTask('${esc(taskId)}', 1)" ${last ? 'disabled' : ''} title="Start later">▼</button>
-        <button class="btn btn-danger" onclick="cancelWaitingTask('${esc(taskId)}')" title="Cancel this waiting task and delete its workspace directory">Cancel</button>
+        <button class="btn btn-danger" onclick="cancelWaitingTask('${esc(taskId)}','${esc(task.client_id)}')" title="Cancel this waiting task">Cancel</button>
       </span>
     </li>`;
 }
@@ -888,11 +887,11 @@ function queueDragEnd() {
     .forEach((item) => item.classList.remove('dragging', 'drag-over'));
 }
 
-async function cancelWaitingTask(taskId) {
+async function cancelWaitingTask(taskId, clientId) {
   if (!requireDeleteControls()) return;
-  if (!confirm(`Cancel waiting task ${taskId}? The task record and its workspace directory will be deleted.`)) return;
+  if (!confirm(`Cancel waiting task ${taskId}? The task record will be removed.`)) return;
   try {
-    await api(`/api/task/${encodeURIComponent(taskId)}`, { method: 'DELETE' });
+    await api(`/api/task/${encodeURIComponent(taskId)}?expected_client_id=${encodeURIComponent(clientId)}`, { method: 'DELETE' });
     if (currentTaskId === taskId) {
       clearCurrentTaskSelection('Waiting task cancelled.');
     }
@@ -920,51 +919,32 @@ async function resumeTask(taskId, clientId, retryPreparation, button) {
   }
 }
 
-async function stopTask(taskId) {
+async function stopTask(taskId, clientId) {
   if (!requireDeleteControls()) return;
-  if (!confirm(`Stop task ${taskId}? The task record will be deleted automatically after 3 seconds if the stop request succeeds.`)) return;
+  if (!confirm(`Stop task ${taskId}?`)) return;
   try {
     await api(`/api/task/${encodeURIComponent(taskId)}/stop`, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({force: false})
+      body: JSON.stringify({force: false, expected_client_id: clientId})
     });
     await loadTasks();
     if (currentTaskId === taskId) await showTask(taskId);
-    scheduleAutoDeleteTask(taskId);
   } catch (err) {
     alert(err.message);
   }
 }
 
-function scheduleAutoDeleteTask(taskId) {
-  if (pendingAutoDeleteTimers.has(taskId)) {
-    clearTimeout(pendingAutoDeleteTimers.get(taskId));
-  }
-  const timer = setTimeout(() => {
-    pendingAutoDeleteTimers.delete(taskId);
-    deleteTask(taskId, { auto: true, skipControls: true, skipConfirm: true });
-  }, 3000);
-  pendingAutoDeleteTimers.set(taskId, timer);
-}
-
-async function deleteTask(taskId, options={}) {
-  if (!options.skipControls && !requireDeleteControls()) return;
-  if (!options.skipConfirm && !confirm(`Delete task record ${taskId}?`)) return;
+async function deleteTask(taskId, clientId) {
+  if (!requireDeleteControls()) return;
+  if (!confirm(`Delete task record ${taskId}?`)) return;
   try {
-    await api(`/api/task/${encodeURIComponent(taskId)}`, { method: 'DELETE' });
+    await api(`/api/task/${encodeURIComponent(taskId)}?expected_client_id=${encodeURIComponent(clientId)}`, { method: 'DELETE' });
     if (currentTaskId === taskId) {
       clearCurrentTaskSelection();
     }
     await loadTasks();
   } catch (err) {
-    if (options.auto && err.status === 404) {
-      if (currentTaskId === taskId) {
-        clearCurrentTaskSelection();
-      }
-      await loadTasks();
-      return;
-    }
     alert(err.message);
   }
 }

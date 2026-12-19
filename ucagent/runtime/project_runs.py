@@ -182,7 +182,9 @@ def archive_agents(session):
             row.update(connected=False, readonly=True, historical=True, live_events=False)
             freeze_display(row)
             atomic_json(directory / (hashlib.sha256(task.encode()).hexdigest() + ".json"), row, private=True)
-            agents.append({key: row[key] for key in ("task_id", "client_id", "workflow", "status", "process_status", "dut_name", "stage_index", "stage_count") if key in row})
+            agents.append({key: row[key] for key in (
+                "task_id", "client_id", "agent_role", "task_name", "display_name", "workflow",
+                "status", "process_status", "dut_name", "stage_index", "stage_count") if key in row})
         if not page["has_more"]:
             return agents
         after = page["cursor"]
@@ -213,7 +215,8 @@ def actor_transcript(workspace, row, view, **params):
     root = project_path(workspace) / ".ucagent/master_db/task_history"
     if row.get("agent_role") == "single":
         task_root = project_path(row["workspace_dir"])
-        if task_root.parent != project_path(workspace) or project_task_id(task_root) != row["task_id"]:
+        if (task_root.parent != project_path(workspace)
+                or saved_snapshot(task_root, row["client_id"])["task_id"] != row["task_id"]):
             raise ValueError("Single history is outside the workspace")
         return saved_events(run_directory(task_root, row["client_id"]), view, sub_id="", **params)
     directory = (root / row["task_id"] / row["client_id"]).resolve()

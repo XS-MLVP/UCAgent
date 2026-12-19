@@ -22,8 +22,9 @@ To use the bundled example instead, run the command from the source repository r
 ```text
 workspace/task-1@Adder@toffee-ut@ut/
 ├── .ucagent/
-├── Adder.v
-└── README.md
+└── Adder/
+    ├── Adder.v
+    └── README.md
 ```
 
 Preparation preserves the RTL, specifications, and relative include paths, and defaults the RTL top module to the DUT name for a new project. Once launched, the workflow inspects the inputs, sets up the project, and invokes Picker and Verilator through `BuildToffeeDUT` in the build stage.

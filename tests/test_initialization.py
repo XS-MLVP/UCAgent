@@ -162,7 +162,9 @@ def test_startup_modes_preserve_initial_command_order(tmp_path, cli_runtime, opt
 
 def test_failed_service_start_stops_startup_and_shuts_down(tmp_path, cli_runtime):
     """A failed listener never reaches model/user commands and is cleaned up."""
-    (tmp_path / "DUT").mkdir()
+    dut_source = tmp_path / "DUT"
+    dut_source.mkdir()
+    (dut_source / "DUT.v").write_text("module DUT; endmodule\n", encoding="utf-8")
     with mock.patch("sys.argv", ["ucagent", str(tmp_path), "DUT", "--mcp-server"]), \
          mock.patch("ucagent.core.agent.execution.VerifyAgent"):
         cli_runtime.services.start_mcp.return_value = {"ok": False, "message": "listener failed"}

@@ -1,14 +1,17 @@
 """Web project registration and launch using the ordinary CLI workspace contract."""
 import logging
+import uuid
 from pathlib import Path
 
 from ucagent.runtime.project_runs import project_id, project_task_id, registration, saved_snapshot
 from ucagent.interfaces.server.api_client import ApiClient
 from ucagent.runtime.task_contracts import TaskUnavailable
 
-from ucagent.util.project import declare_project, project_path, read_project, controller_lock, validate_task_name
+from ucagent.util.project import (
+    controller_lock, declare_project, project_path, read_project, task_directories, validate_task_name,
+)
 from ucagent.util.persistence import DirectoryLease
-from ucagent.interfaces.server.api_master.common import _now
+from ucagent.interfaces.server.api_master.common import StaleExecution, _now
 
 
 class ProjectMixin:
@@ -40,6 +43,8 @@ class ProjectMixin:
         live = "port" in owner
         status = "running" if live else "stopped"
         client = owner["client_id"]
+        if self._workspaces.get(project_key, {}).get("removed_client_id") == client:
+            return
         current = self._tasks.get(task_id)
         if current and not current.get("observed") and (
                 not self._task_is_finished(current) or current["client_id"] == client):
@@ -60,6 +65,9 @@ class ProjectMixin:
         else:
             snapshot = saved
         with self._launch_lock:
+            self._check_project_task(task_id, project_key)
+            if self._workspaces.get(project_key, {}).get("removed_client_id") == client:
+                return
             current = self._tasks.get(task_id)
             if current and not current.get("observed") and not self._task_is_finished(current):
                 return
@@ -71,11 +79,13 @@ class ProjectMixin:
             if current and current["client_id"] != client:
                 self.store.archive(current)
             settings = identity["launch"]
+            if self._workspaces[project_key].get("workflow_preparation"):
+                settings = {**settings, "agent_role": "single", "task_name": identity.get("task_name"),
+                            "workflow": identity["workflow"]}
             self._tasks[task_id] = {
                 "task_id": task_id, "workspace_id": project_key, "workspace_dir": str(root), "observed": True,
-                "client_id": client, "agent_role": "single", "task_name": root.name,
-                "dut_name": identity["dut"], "workflow": snapshot.get("workflow") or next(
-                    (app for app in settings["applications"] if ":" in app), ""),
+                "client_id": client, "agent_role": "single", "task_name": identity.get("task_name"),
+                "dut_name": identity["dut"], "workflow": snapshot.get("workflow") or identity["workflow"],
                 "launch_mode": "process", "process_status": status, "created_at": saved["captured_at"],
                 "runtime_snapshot": snapshot, "cli_args_structured": {**settings, "agent_mode": "single",
                     "dut_name": identity["dut"], "use_zip_workspace": False, "loop": True},
@@ -93,6 +103,13 @@ class ProjectMixin:
             raise ValueError("Single execution changed or ended. Refresh task status.")
         return ApiClient(f"http://127.0.0.1:{owner['port']}", owner["password"])
 
+    def _check_project_task(self, task_id, key):
+        """A Master indexes current executions by local number. Reject ambiguous imports."""
+        current = self._tasks.get(task_id)
+        if ((current and current["workspace_id"] != key)
+                or any(other != key for other in self._workspaces.keys_where(business=task_id))):
+            raise ValueError(f"{task_id} belongs to another project. Open it in a separate Master.")
+
     def _open_project(self, workspace, mode=None, dut=None, workflow=None, task_name=None):
         """Register an existing task or a Global controller without allocating a task."""
         if not isinstance(workspace, str) or not workspace.strip():
@@ -101,7 +118,7 @@ class ProjectMixin:
         allowed = self.project_roots()
         if not any(root.is_relative_to(path) for path in allowed):
             raise ValueError("Project workspace must be inside the management root or a configured launch.file_browser_roots directory")
-        data = read_project(root) if (root / ".ucagent/project.json").is_file() else None
+        data = read_project(root)
         mode = mode or (data or {}).get("mode")
         if not isinstance(mode, str) or mode not in {"single", "multi"}:
             raise ValueError("Select single or multi when creating a project")
@@ -115,13 +132,19 @@ class ProjectMixin:
         elif mode == "single":
             if data["mode"] != "single":
                 raise ValueError("Selected directory is not a Single task")
-            data = declare_project(root, mode, dut or data["dut"], task_id=data["task_id"],
-                                   workflow=data["workflow"], task_name=data.get("task_name"))
+            if data.get("prepared") is not True:
+                raise ValueError("Task preparation is incomplete. Retry preparation before opening.")
+            if dut and dut != data["dut"]:
+                raise ValueError("DUT must match the existing Single task directory")
+            if any(path != root for path in task_directories(management, data["task_id"])):
+                raise ValueError(f"{data['task_id']} belongs to another project. Open it in a separate Master.")
         else:
             data = declare_project(root, mode, dut)
         # A stable path identity lets Web reopen CLI projects without inventing task directories.
         key = project_id(root)
         with self._launch_lock, self._workspaces_lock:
+            if mode == "single":
+                self._check_project_task(data["task_id"], key)
             if key not in self._workspaces:
                 self._workspaces[key] = {
                     "workspace_id": key, "task_id": data.get("task_id", key), "workspace_dir": str(root),
@@ -139,6 +162,8 @@ class ProjectMixin:
         data = read_project(root)
         if data is None or data['mode'] != ws['project_mode']:
             raise ValueError("Project identity changed; reopen the project before launching")
+        if data["mode"] == "single" and data.get("prepared") is not True:
+            raise ValueError("Task preparation is incomplete. Retry preparation before starting.")
         if req.get('agent_mode', data['mode']) != data['mode'] or req.get('agent_role'):
             raise ValueError("Launch mode must match the project identity")
         # The child holds this same lock for its lifetime; no Web-only lock can bypass CLI ownership.
@@ -180,7 +205,10 @@ class ProjectMixin:
             if not ws.get('project_mode'):
                 raise ValueError("Select a registered project")
             task_id = ws["task_id"]
+            self._check_project_task(task_id, project_id)
             current = self._tasks.get(task_id)
+            if "expected_client_id" in options and options["expected_client_id"] != (current or {}).get("client_id"):
+                raise StaleExecution("Project execution changed. Refresh Projects before starting.")
             if current and not current.get("observed") and not self._task_is_finished(current):
                 return current
             root = Path(ws["workspace_dir"])
@@ -193,9 +221,20 @@ class ProjectMixin:
                 if owner and ("port" not in owner or owner["client_id"] != current["client_id"]):
                     self._observe_single(root, owner, data)
                     current = self._tasks[task_id]
+                    if "expected_client_id" in options and options["expected_client_id"] != current["client_id"]:
+                        raise StaleExecution("Project execution changed. Refresh Projects before starting.")
                 if not self._task_is_finished(current):
                     return current
             req = dict(options) if current else {**data.get('launch', {}), **options}
+            if ws.get("workflow_preparation") and not current:
+                saved = self.store.history.get(task_id + "/" + ws.get("removed_client_id", ""))
+                if not saved or saved["workspace_id"] != project_id:
+                    raise ValueError("Missing launch history for the prepared task")
+                original = saved["cli_args_structured"]
+                req = {**original, **original.get("service_requests", {}), **options, "client_id": uuid.uuid4().hex,
+                       "submission_key": uuid.uuid4().hex}
+            if not current:
+                req.pop("expected_client_id", None)
             req.update(workspace_id=project_id, task_id=task_id)
             if current:
                 return self._run_relaunch(req)

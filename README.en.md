@@ -217,7 +217,7 @@ Visit `http://localhost:8800` to open the dashboard.
 
 ### Upload files and review results
 
-- **Launch:** Create a workspace, upload RTL and specifications, parse modules, compile, and preview the launch command in the browser.
+- **Launch** lets you select or upload RTL and requirements, choose a workflow, preview the command and submit a task.
 - **Agent:** Inspect stage artifacts and file diffs. Configure human review (HM), skipping (Skip), and LLM checks (LFail/LPass), individually or in bulk.
 
 See the [Web Master guide](https://ucagent.open-verify.cc/en/content/02_usage/07_web_master/) for container deployment, connecting existing Agents, and complete instructions.

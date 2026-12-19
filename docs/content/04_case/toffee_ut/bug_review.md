@@ -29,14 +29,17 @@ toffee-ut prepare-review /abs/workspace MyDUT --project ut_project \
 
 ## 3. 在新目录执行和交付
 
-确认新工作区里已经生成 `review-plan.json`、`baseline/` 和 `handoff/`，然后以这个新目录作为工作区启动（该工作流的输出目录名固定为 `review`）：
+确认交接目录 `/abs/reviews/bug-001` 中有 `review-plan.json`、`baseline/`、`candidate/` 和 `handoff/`。将交接目录作为来源，在管理根 `/abs/review-tasks` 下创建编号任务并执行。该工作流要求输出目录名为 `review`。
+
+使用 Web Master 时，在 **Launch** 选择 `toffee-ut:bug_review`，进入交接目录并点击 **Select DUT Directory**。勾选 `review-plan.json` 以及 `baseline/`、`candidate/`、`handoff/` 下的全部文件，均可标记为 **Other Source**。填写计划中记录的 DUT 名，将 **Output Directory** 设为 `review`。
 
 ```bash
-python -m ucagent /abs/reviews/bug-001 MyDUT --application toffee-ut:bug_review \
+python -m ucagent /abs/review-tasks MyDUT --source /abs/reviews/bug-001 \
+  --application toffee-ut:bug_review \
   --output review --agent-mode single --backend opencode --tui --loop
 ```
 
-Agent 会通过 `ReviewCase` 复跑原测试节点。进入 `handoff/<原 run-id>/BUG-001-CASE-001-mismatch/`，对比 `report.md` 与 `reproduce.md` 中的首错和归因，留意每项观察分别出自哪一轮（末级目录沿用原报告的完整目录名，包括描述后缀）。
+Agent 会通过 `ReviewCase` 复跑原测试节点。进入新编号任务目录下的 `handoff/<原 run-id>/BUG-001-CASE-001-mismatch/`，对比 `report.md` 与 `reproduce.md` 中的首错和归因，留意每项观察分别出自哪一轮（末级目录沿用原报告的完整目录名，包括描述后缀）。
 
 **核对采样时刻**：如果复跑产生了波形，可以让 Agent 用 `ReviewCase(action="replay_wave")` 查看首错附近的信号变化，再用 `record_reproduction` 保存观察。之后打开 `reproduce.md` 里的[复跑波形链接](../../03_develop/10_waveform_analysis.md)，就能定位到当时选中的信号和时刻。独立工作区会把波形与查看配置存在 `review/waveforms/<复跑 ID>/<完整 CASE 目录名>/` 下。
 

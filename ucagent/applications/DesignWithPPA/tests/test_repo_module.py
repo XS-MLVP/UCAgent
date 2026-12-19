@@ -711,8 +711,8 @@ def test_repo_workflow_configuration_and_stage_lifecycle(repo_case, monkeypatch,
     cfg.update_template({"OUT": "design", "DUT": "task", "WORKSPACE": str(repo_case.workspace)})
     cfg.freeze()
     assert cfg.skill.use_skill is skills_enabled
-    role = cfg.multi.super.delegation.default_role
-    allowed = cfg.get_value(f"multi.sub.roles.{role}.allowed_tools")
+    profile = cfg.multi.super.delegation.default_profile
+    allowed = cfg.get_value(f"multi.sub.profiles.{profile}.allowed_tools")
     assert {"RunDesignTests", "RunRepoValidation"} <= set(allowed)
     assert not {"RunToffee", "RunDesignConsistency", "AnalyzePPA"}.intersection(allowed)
     exported = build_runtime_config(cfg, runtime_config_keys=list(workflow.runtime_config_keys))

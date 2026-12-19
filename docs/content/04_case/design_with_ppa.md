@@ -10,7 +10,7 @@
 
 ## 安装与环境
 
-运行环境需要 Python 3.11+、`UCAgent>=2.4.0,<3.0.0`、Picker、Verilator（含 `verilator_coverage`）、Yosys 和 OpenSTA；仓库模块示例还需要 Git。请在 UCAgent 仓库根目录的全新虚拟环境中运行以下命令：
+运行环境需要 Python 3.11+、`UCAgent>=2.4.5,<4.0.0`、Picker、Verilator（含 `verilator_coverage`）、Yosys 和 OpenSTA；仓库模块示例还需要 Git。请在 UCAgent 仓库根目录的全新虚拟环境中运行以下命令：
 
 ```bash
 python3 -m pip install -e . 'vcdvcd>=2.3.5,<3'

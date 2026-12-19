@@ -6,6 +6,7 @@ import asyncio
 import copy
 import base64
 import json
+import logging
 import os
 import pathlib
 import re
@@ -74,8 +75,6 @@ class MasterApiServer(
     ManualLaunchMixin, ProjectMixin, ManagedWorkflowMixin, WorkspaceMixin, LaunchRuntimeMixin, RelaunchMixin, RoutesMixin,
 ):
     """FastAPI-based master that aggregates agents and manages launched tasks."""
-
-    PERIODIC_SAVE_INTERVAL: float = 20.0
 
     MONITOR_INTERVAL: float = 1.0
 
@@ -163,12 +162,13 @@ class MasterApiServer(
         self._sock_thread: Optional[threading.Thread] = None
         self._monitor_thread: Optional[threading.Thread] = None
         self._monitor_stop = threading.Event()
+        self._monitor_progress = time.monotonic()
         self._online_cache: Dict[str, bool] = {}
         self._proxy_sessions = {}
         self._dirty = False
-        self._last_saved = 0.0
 
         self._launch_roots = self._resolve_launch_roots()
+        self._launch_uploads = {}
 
         try:
             self._load_db()
@@ -195,10 +195,10 @@ class MasterApiServer(
             if not path or path in seen or not os.path.isdir(path):
                 continue
             seen.add(path)
-            resolved.append({"id": f"root-{len(resolved) + 1}", "name": name, "path": path})
+            resolved.append({"id": f"root-{uuid.uuid4().hex}", "name": name, "path": path})
         if not resolved:
             # Installed distributions may have no adjacent examples directory.
-            resolved.append({"id": "root-1", "name": os.path.basename(self.workspace) or "workspace",
+            resolved.append({"id": f"root-{uuid.uuid4().hex}", "name": os.path.basename(self.workspace) or "workspace",
                              "path": self.workspace})
         return resolved
 
@@ -209,12 +209,15 @@ class MasterApiServer(
         root_path = pathlib.Path(path).expanduser().resolve(strict=True)
         if not root_path.is_dir():
             raise ValueError(f"DUT source path is not a directory: {root_path}")
-        existing = next((root for root in self._launch_roots if root["path"] == str(root_path)), None)
-        if existing:
-            return existing
-        root = {"id": f"root-{len(self._launch_roots) + 1}", "name": root_path.name, "path": str(root_path)}
-        self._launch_roots.append(root)
-        return root
+        if root_path.is_relative_to(pathlib.Path(self.workspace) / ".ucagent/manual_launch_uploads"):
+            raise ValueError("Use the upload returned by Launch instead of adding an upload path")
+        with self._launch_lock:
+            existing = next((root for root in self._launch_roots if root["path"] == str(root_path)), None)
+            if existing:
+                return existing
+            root = {"id": f"root-{uuid.uuid4().hex}", "name": root_path.name, "path": str(root_path)}
+            self._launch_roots.append(root)
+            return root
 
     def _load_db(self) -> None:
         """Attach lazy indexed collections and reconcile only interrupted preparations."""
@@ -223,6 +226,7 @@ class MasterApiServer(
         for task in self._tasks.select(status="preparing"):
             task.update(process_status="failed", finished_at=_now(), task_outcome="failed",
                         error="Master stopped during preparation; partial files were preserved. Retry preparation explicitly.")
+            task["preparation_failure"] = {"phase": "interrupted", "next_action": "Retry preparation explicitly."}
             ws = self._workspaces.get(task.get("workspace_id"), {})
             if ws.get("workflow_preparation"):
                 ws["workflow_preparation"]["status"] = "interrupted"
@@ -236,7 +240,6 @@ class MasterApiServer(
         with self._launch_lock, self._persistence_lock:
             self.store.flush()
             self._dirty = False
-            self._last_saved = _now()
 
     def _live_tasks(self):
         """Select executors still needing process supervision or final evidence."""
@@ -264,6 +267,8 @@ class MasterApiServer(
         return "online" if self._agent_is_online(agent) else "offline"
 
     def _get_launch_root(self, root_id: str) -> Dict[str, str]:
+        if root_id in self._launch_uploads:
+            return self._launch_uploads[root_id]
         for root in self._launch_roots:
             if root["id"] == root_id:
                 return root
@@ -1013,7 +1018,7 @@ class MasterApiServer(
             agent_id = str(agent.get("id") or "").strip()
             if task_client_id and agent_id == task_client_id:
                 return agent
-            if task.get("agent_role") == "super":
+            if task.get("agent_role") in {"super", "single"} and task_client_id:
                 continue
             extra = agent.get("extra") or {}
             agent_pid = extra.get("pid")
@@ -1052,6 +1057,11 @@ class MasterApiServer(
 
     def _merge_task_agent_runtime_info(self, task: Dict[str, Any], agent: Dict[str, Any]) -> bool:
         changed = False
+        if task.get("agent_role") == "single" and task.get("client_id") == agent.get("id"):
+            execution = (agent.get("extra") or {}).get("runtime", {}).get("execution")
+            if execution and task.get("execution") != execution:
+                task["execution"] = execution
+                changed = True
         if task.get("agent_role") == "super":
             runtime = (agent.get("extra") or {}).get("runtime", {})
             if task.get("execution_reserved") and runtime.get("reservation") != task.get("execution_reservation"):
@@ -1208,6 +1218,12 @@ class MasterApiServer(
                         self._mark_dirty()
                     else:
                         new_cmd_status = "running" if cmd_ok else "unavailable"
+                        if (task["process_status"] == "stopping" and task.get("shutdown_deadline")
+                                and now >= task["shutdown_deadline"]):
+                            task.pop("shutdown_deadline")
+                            self._append_task_log(task["stderr_log_path"], "Shutdown timed out. Terminating executor.")
+                            self._terminate_task(task)
+                            self._mark_dirty()
                         if term_enabled:
                             new_term_status = "running" if term_ok else "unavailable"
                         else:
@@ -1254,6 +1270,12 @@ class MasterApiServer(
         if hasattr(default_args, "as_dict"):
             default_args = default_args.as_dict()
         project = self._workspaces.get(req.get("workspace_id"), {})
+        if req.get("source_config") and project.get("workflow_preparation", {}).get("status") == "ready":
+            staged = pathlib.Path(req.get("config") or "")
+            if (str(staged) != project["workflow_preparation"].get("staged_config")
+                    or not staged.is_file() or staged.resolve() != staged
+                    or not staged.is_relative_to(pathlib.Path(project["workspace_dir"]))):
+                raise ValueError("Prepared configuration is missing or outside the task directory")
         if isinstance(default_args, dict):
             if project.get("project_mode"):
                 # Projects inherit workflow choices just like a direct CLI launch.
@@ -1271,12 +1293,14 @@ class MasterApiServer(
                 config_path = root / (req.get("config") or "config.yaml")
                 if config_path.is_file():
                     req["config"] = str(config_path.resolve())
-                application_cfg = get_config(req.get("config"), req.get("override"), str(root), discovery=True)
+                application_cfg = get_config(req.get("config"), req.get("override"), str(root), discovery=True, config_cwd=root)
                 application_cfg.update_template({"WORKSPACE": str(root), "DUT": req.get("dut_name") or "",
                                                  "OUT": req.get("output") or ""})
                 # The child resolves relative plugin roots from its project cwd.
                 plugin_paths = application_cfg.get_value("plugin.search_paths", [])
-                if isinstance(plugin_paths, list) and all(isinstance(path, str) and path.strip() for path in plugin_paths):
+                origin = pathlib.Path(application_cfg.__dict__.get("_config_sources", {}).get("plugin.search_paths", ""))
+                if (origin.parts[-2:] != (".ucagent", "setting.yaml") and isinstance(plugin_paths, list)
+                        and all(isinstance(path, str) and path.strip() for path in plugin_paths)):
                     application_cfg = Config({"plugin": {"search_paths": [
                         str(root / pathlib.Path(path).expanduser()) for path in plugin_paths]}})
             paths = configured_plugin_search_paths(application_cfg)
@@ -1323,6 +1347,9 @@ class MasterApiServer(
         if not workspace_id:
             raise ValueError("'workspace_id' is required for launch")
         ws = self._get_workspace(workspace_id)
+        self._check_project_task(ws["task_id"], workspace_id)
+        if req.get("task_id", ws["task_id"]) != ws["task_id"]:
+            raise ValueError("Task number and workspace do not match")
         if ws.get("workflow_preparation"):
             return self._workflow_launch_context(req, ws)
         if ws.get("project_mode"):
@@ -1407,7 +1434,7 @@ class MasterApiServer(
                 if not waiting:
                     self._queue_scan_after = None
                     return
-                if not waiting or self._active_task_count() >= self._max_task_count():
+                if self._active_task_count() >= self._max_task_count():
                     return
                 first = next((row for row in waiting if self._workflow_capacity(row.get("waiting_request", {}))), None)
                 if first is None:
@@ -1420,8 +1447,10 @@ class MasterApiServer(
                 if ws.get("workflow_preparation", {}).get("status") == "pending":
                     try:
                         self._prepare_workflow_task(first, req)
-                    except (ValueError, OSError) as error:
-                        first.update(process_status="failed", error=str(error), finished_at=_now())
+                    except Exception as error:
+                        logging.getLogger(__name__).exception("Cannot start preparation for %s", task_id)
+                        first.update(process_status="failed", task_outcome="failed", error=str(error), finished_at=_now(),
+                                     preparation_failure={"phase": "startup", "next_action": "Correct the input and retry preparation."})
                         ws["workflow_preparation"]["status"] = "failed"
                         self._save_db()
                     continue
@@ -1468,17 +1497,17 @@ class MasterApiServer(
             })
         task["process_status"] = "failed"
         task["finished_at"] = _now()
-        self._append_task_log(task["stderr_log_path"], f"Waiting task launch failed: {exc}")
+        detail = redact_config(str(exc))[-16384:]
+        task["error"] = detail
+        if task.get("agent_role") == "super":
+            task["launch_error"] = detail
+        else:
+            self._append_task_log(task["stderr_log_path"], f"Waiting task launch failed: {detail}")
         self._mark_dirty()
-        _master_log(f"Waiting task '{task_id}' failed to start: {exc}")
+        _master_log(f"Waiting task '{task_id}' failed to start: {detail}")
 
     def _purge_waiting_task_workspace(self, task: Dict[str, Any]) -> str:
-        """Remove a cancelled waiting task's workspace record and directory.
-
-        Returns the removed directory path, or an empty string when the
-        directory was kept because it failed the launch-workspace safety
-        checks (for example a manually registered relaunch workspace).
-        """
+        """Release an unused reservation while preserving files and resumable projects."""
         workspace_id = str(task.get("workspace_id") or "").strip()
         ws_snapshot: Dict[str, Any] = {}
         if workspace_id:
@@ -1486,7 +1515,7 @@ class MasterApiServer(
                 ws_snapshot = dict(self._workspaces.get(workspace_id) or {})
                 workflow = ws_snapshot.get("workflow_preparation")
                 if workflow:
-                    if workflow["status"] == "pending":
+                    if workflow["status"] in {"pending", "failed", "interrupted"}:
                         self._workspaces.pop(workspace_id)
                     return ""
                 if ws_snapshot.get("project_mode"):
@@ -1985,45 +2014,48 @@ class MasterApiServer(
         base = base.rstrip("/")
         return f"{base}/{subpath.lstrip('/')}" if subpath else f"{base}/"
 
+    def _refresh_agent_presence(self):
+        """Record offline transitions independently of task dispatch and persistence."""
+        now = _now()
+        with self._agents_lock:
+            current_ids = set()
+            for agent in self._agents.select(status="online"):
+                aid = agent["id"]
+                current_ids.add(aid)
+                is_online = self._agent_is_online(agent)
+                was_online = self._online_cache.get(aid, True)
+                if was_online and not is_online:
+                    if agent.get("client_exit"):
+                        _master_log(
+                            f"Agent '{aid}' is offline after exit "
+                            f"(reason={agent.get('exit_reason') or 'exit'}, host={agent.get('host', '?')})"
+                        )
+                    else:
+                        elapsed = int(now - agent["last_seen"])
+                        _master_log(
+                            f"Agent '{aid}' went offline (no heartbeat for {elapsed}s, host={agent.get('host', '?')})"
+                        )
+                self._online_cache[aid] = is_online
+                if not is_online:
+                    agent["monitor_offline"] = True
+                    self._mark_dirty()
+        for aid in list(self._online_cache):
+            if aid not in current_ids:
+                del self._online_cache[aid]
+
     def _monitor_loop(self) -> None:
-        while not self._monitor_stop.is_set():
-            self._monitor_stop.wait(self.MONITOR_INTERVAL)
-            if self._monitor_stop.is_set():
-                break
-            now = _now()
-            with self._agents_lock:
-                current_ids = set()
-                for agent in self._agents.select(status="online"):
-                    aid = agent["id"]
-                    current_ids.add(aid)
-                    is_online = self._agent_is_online(agent)
-                    was_online = self._online_cache.get(aid, True)
-                    if was_online and not is_online:
-                        if agent.get("client_exit"):
-                            _master_log(
-                                f"Agent '{aid}' is offline after exit "
-                                f"(reason={agent.get('exit_reason') or 'exit'}, host={agent.get('host', '?')})"
-                            )
-                        else:
-                            elapsed = int(now - agent["last_seen"])
-                            _master_log(
-                                f"Agent '{aid}' went offline (no heartbeat for {elapsed}s, host={agent.get('host', '?')})"
-                            )
-                    self._online_cache[aid] = is_online
-                    if not is_online:
-                        agent["monitor_offline"] = True
-                        self._mark_dirty()
-            for aid in list(self._online_cache):
-                if aid not in current_ids:
-                    del self._online_cache[aid]
-
-            self._discover_singles()
-            self._refresh_task_states()
-            self._refresh_workflow_tasks()
-            self._dispatch_waiting_tasks()
-
-            if self._dirty and (now - self._last_saved) >= self.PERIODIC_SAVE_INTERVAL:
-                self._save_db()
+        """Supervise independent operations and report progress only after a healthy cycle."""
+        while not self._monitor_stop.wait(self.MONITOR_INTERVAL):
+            healthy = True
+            for operation in (self._refresh_agent_presence, self._discover_singles, self._refresh_task_states,
+                              self._refresh_workflow_tasks, self._dispatch_waiting_tasks):
+                try:
+                    operation()
+                except Exception:
+                    healthy = False
+                    logging.getLogger(__name__).exception("Master monitor failed during %s", operation.__name__)
+            if healthy:
+                self._monitor_progress = time.monotonic()
 
     def start(self, timeout=10) -> Tuple[bool, str]:
         """Start every requested listener and the monitor only after HTTP readiness."""
@@ -2044,6 +2076,7 @@ class MasterApiServer(
                 self._db_lease.close()
                 return ok, message
             self._monitor_stop.clear()
+            self._monitor_progress = time.monotonic()
             self._monitor_thread = threading.Thread(target=self._monitor_loop, daemon=True, name="master-monitor")
             try:
                 self._monitor_thread.start()
@@ -2082,6 +2115,10 @@ class MasterApiServer(
             if any(not job.done.is_set() for job in self._preparation_jobs.values()):
                 return False, "Workflow preparation is still draining"
             self._refresh_workflow_tasks()
+            # Only unclaimed handles expire with this server. Failed tasks retain their source for retry.
+            for upload in self._launch_uploads.values():
+                self._release_upload(upload["name"], upload["path"], upload["id"])
+            self._launch_uploads.clear()
             self._online_cache.clear()
             if self._dirty:
                 self._save_db()
@@ -2102,6 +2139,9 @@ class MasterApiServer(
     @property
     def is_ready(self) -> bool:
         """Publish endpoints only while every enabled listener is accepting requests."""
+        if (not self._monitor_thread or not self._monitor_thread.is_alive()
+                or time.monotonic() - self._monitor_progress > max(60, 5 * self.MONITOR_INTERVAL)):
+            return False
         return self._running and not self._stop_requested and all(
             server is not None and server.started and thread is not None and thread.is_alive()
             for enabled, server, thread in ((self.tcp, self._tcp_server, self._tcp_thread),

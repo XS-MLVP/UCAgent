@@ -64,7 +64,8 @@ def test_command_rejects_shell_like_arguments(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "version,compatible",
-    [("1.9.9", False), ("2.0.0.dev14", False), ("2.0.0", True), ("26.9.2.dev14", False), ("3.0.0", False)],
+    [("1.9.9", False), ("2.0.0.dev14", False), ("2.0.0", False), ("2.4.4", False),
+     ("2.4.5", True), ("26.9.2.dev14", False), ("3.0.0", True), ("4.0.0", False)],
 )
 def test_ucagent_compatibility_matches_verified_baseline(monkeypatch, version, compatible):
     """Reject unverified old cores while allowing the declared tested baseline."""
@@ -262,28 +263,28 @@ def test_registered_tool_obeys_agent_and_mcp_filters(tmp_path, policy, expected)
 
 @pytest.mark.parametrize("workflow", get_plugin().workflows, ids=lambda workflow: workflow.name)
 def test_stage_worker_receives_rtl_command_only_for_stage_work(tmp_path, monkeypatch, workflow):
-    """Exercise actual role filtering, plugin creation and split-task restrictions."""
-    from ucagent.core.multi_agent.super_agent.contracts import Role, role_backend_config
-    from ucagent.core.multi_agent.super_agent.worker import WorkerSession
+    """Exercise actual profile filtering, plugin creation and split-task restrictions."""
+    from ucagent.core.multi_agent.super_agent.contracts import SubProfile, profile_backend_config
+    from ucagent.core.multi_agent.super_agent.sub import SubSession
     from ucagent.util.config import get_config
 
     monkeypatch.setenv("HOME", str(tmp_path))
     cfg = get_config(workflow_config_file=str(workflow.config_file))
-    role = Role.model_validate(cfg.multi.sub.roles.worker.as_dict())
+    profile = SubProfile.model_validate(cfg.multi.sub.profiles.default.as_dict())
     plugin = get_plugin()
     parent = SimpleNamespace(test_tools=[], multi_agent_business_names=set(cfg.tools.selected_tools),
                              plugins=[LoadedPlugin(plugin, plugin.name, "test")], managed_artifacts={},
                              output_dir=str(tmp_path / "outputs"), dut_name="Block")
-    record = SimpleNamespace(role=role, split=False, lease=SimpleNamespace(steps=[]))
-    worker = SimpleNamespace(parent=parent, record=record, cfg=role_backend_config(cfg, role),
+    record = SimpleNamespace(profile=profile, split=False, lease=SimpleNamespace(steps=[]))
+    worker = SimpleNamespace(parent=parent, record=record, cfg=profile_backend_config(cfg, profile),
                              workspace=str(tmp_path), isolated=False,
                              stage_manager=SimpleNamespace(stages=[], new_tools=lambda: []),
                              file_access_policy=lambda: {"write_dirs": ["outputs"], "un_write_dirs": ["inputs"]})
-    tools = {tool.name: tool for tool in WorkerSession.build_tools(worker)}
+    tools = {tool.name: tool for tool in SubSession.build_tools(worker)}
     assert isinstance(tools["RTL2SpecCommand"].delegate, RTL2SpecCommand)
     assert {"Check", "ReadTextFile", "EditTextFile"} <= tools.keys()
     record.split = True
-    assert "RTL2SpecCommand" not in {tool.name for tool in WorkerSession.build_tools(worker)}
+    assert "RTL2SpecCommand" not in {tool.name for tool in SubSession.build_tools(worker)}
 
 
 def test_checker_registration_rejects_conflicts_without_global_mutation(monkeypatch):

@@ -27,6 +27,10 @@ except ImportError:  # pragma: no cover - optional dependency checked at runtime
     _Header = HTMLResponse = JSONResponse = HTTPBasic = HTTPBasicCredentials = BaseModel = Field = None
 
 
+class StaleExecution(ValueError):
+    """The requested operation conflicts with the task's current execution or controller."""
+
+
 _ANSI_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"}
 _TEXT_EXTS = {
@@ -241,10 +245,10 @@ def _task_stderr_tail(task: Dict[str, Any], max_lines: int = 200) -> str:
 
 def _task_logs_for_display(task: Dict[str, Any]) -> Dict[str, str]:
     """Show managed text files or bounded startup failure facts, without raw transcript copies."""
+    from ucagent.util.log_files import read_text_log
+    preparation = (read_text_log(task["preparation_log_path"]).get("text", "")
+                   if task.get("preparation_log_path") else "")
     if task.get("agent_role") == "super":
-        from ucagent.util.log_files import read_text_log
-        preparation = (read_text_log(task["preparation_log_path"]).get("text", "")
-                       if task.get("preparation_log_path") else "")
         files = task.get("output_logs", {})
         if not files:
             return {"stdout": "", "stderr": task.get("launch_error", ""), "preparation": preparation,
@@ -257,6 +261,7 @@ def _task_logs_for_display(task: Dict[str, Any]) -> Dict[str, str]:
     return {
         "stdout": _tail_file(task.get("stdout_log_path", "")),
         "stderr": _task_stderr_tail(task),
+        "preparation": preparation,
     }
 
 

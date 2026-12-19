@@ -36,7 +36,7 @@ runtime_options:
 
 由于工具不会自动覆盖已有的编译包，切换仿真器或修改 RTL、构建输入后，请换用新工作区或先归档旧包再重新编译。
 
-从 [Web Master](07_web_master.md) 启动时，导入 RTL 和规格后，在 **Picker Simulator** 选择后端并编译，再用 **UT** 启动。如果后端置灰，请先检查 Master 进程的 `PATH`，修复后点击 **Refresh**。由于编译、运行和查看可能在不同环境中执行，各阶段使用的工具、动态库和许可证需在对应环境中配置好。
+在 [Web Master](07_web_master.md) 的 **Launch** 页选择 `toffee-ut:ut`，勾选 RTL、需求和依赖文件。在 **Config Path** 指定含 `runtime_options.ut_simulator` 或 `runtime_options.ut_native_build_recipe` 的业务配置。来源目录内的配置文件需勾选并标记为 **Config**。点击 **Launch Task** 后，由工作流调用 `BuildToffeeDUT` 构建。请在编译、运行和查看各自的执行环境中配置好所需工具、动态库和许可证。
 
 ## GSim
 

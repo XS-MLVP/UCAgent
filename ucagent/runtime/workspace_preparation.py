@@ -22,6 +22,12 @@ def resolve_task_workflow(request):
     return selected[1]
 
 
+def preparation_options(workflow, options):
+    """Validate the same preparation contract at admission and when executing a job."""
+    schema = getattr(workflow, "preparation_schema", None) or PreparationOptions
+    return schema.model_validate(options)
+
+
 class PreparationCancelled(RuntimeError):
     """Signal cancellation without treating it as a workflow failure."""
 
@@ -30,12 +36,14 @@ class PreparationJob:
     """Own one workflow preparation attempt and all of its subprocesses."""
 
     def __init__(self, workflow, source, workspace, dut_name, options, *, timeout=900,
-                 progress=None, inputs=(), cache=None, managed=False, excluded_paths=(), source_manifest=None, selected_paths=None, log_path=None, on_created=None):
+                 progress=None, inputs=(), cache=None, managed=False, excluded_paths=(), source_manifest=None, selected_paths=None,
+                 source_categories=None, log_path=None, on_created=None, on_ready=None):
         """Build an unstarted job; callbacks must honor the supplied cancellation check."""
         if not isinstance(dut_name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$-]*", dut_name):
             raise ValueError("dut_name must be a module name, not a path")
         self.managed = managed
         self.on_created = on_created
+        self.on_ready = on_ready
         self.workflow = workflow
         self.cancelled = threading.Event()
         self.done = threading.Event()
@@ -47,10 +55,10 @@ class PreparationJob:
         self.exit_code = None
         self.phase = "Preparing workflow workspace"
         self._progress = progress or (lambda message: None)
-        schema = getattr(workflow, "preparation_schema", None) or PreparationOptions
         self.context = WorkspacePreparation(Path(source).resolve(), Path(workspace).absolute(), dut_name,
-            schema.model_validate(options), self.progress, self.check, self.run_command, Path(cache).resolve() if cache else None)
+            preparation_options(workflow, options), self.progress, self.check, self.run_command, Path(cache).resolve() if cache else None)
         self.context.source_manifest = source_manifest
+        self.context.source_categories = source_categories or {}
         self.context.selected_paths = tuple(selected_paths) if selected_paths is not None else None
         self.context.excluded_paths = tuple(Path(path).resolve() for path in excluded_paths)
         self.thread = threading.Thread(target=self.execute, name="ucagent-prepare", daemon=True)
@@ -150,8 +158,19 @@ class PreparationJob:
                 if sha256_file(destination) != receipt["sha256"]:
                     raise ValueError("Accepted input changed during preparation")
                 destination.chmod(0o444)
+            # An unchanged source does not prove that the hook staged the selected inputs.
+            for name, category in ctx.source_categories.items():
+                if category == "misc":
+                    continue
+                destination = ctx.copied.get(name)
+                if (not destination or not destination.is_file() or destination.is_symlink()
+                        or not destination.resolve().is_relative_to(ctx.workspace.resolve())
+                        or sha256_file(destination) != ctx.source_manifest[name]["sha256"]):
+                    raise ValueError(f"Selected {category} input was not staged intact: {name}. Check the DUT layout.")
             self.check()
             ctx.progress("Workspace ready")
+            if self.on_ready:
+                self.on_ready(ctx.workspace)
         except Exception as error:
             self.error = error
             self._write_log("\n" + traceback.format_exc())

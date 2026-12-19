@@ -29,14 +29,17 @@ Pass `--report` multiple times for multiple cases. If attribution is still uncle
 
 ## 3. Run and deliver in the new workspace
 
-Verify that the new workspace contains `review-plan.json`, `baseline/`, and `handoff/`, then launch from that directory (the workflow requires the output name `review`):
+Check that `/abs/reviews/bug-001` contains `review-plan.json`, `baseline/`, `candidate/`, and `handoff/`. Use this handoff directory as the source. UCAgent prepares a numbered task under `/abs/review-tasks` and runs it with the required output name `review`.
+
+In Web Master, choose `toffee-ut:bug_review` in **Launch**. Use **Select DUT Directory** at the handoff root. Select `review-plan.json` and all files under `baseline/`, `candidate/` and `handoff/`. You can tag all of them **Other Source**. Enter the DUT recorded in the plan and set **Output Directory** to `review`.
 
 ```bash
-python -m ucagent /abs/reviews/bug-001 MyDUT --application toffee-ut:bug_review \
+python -m ucagent /abs/review-tasks MyDUT --source /abs/reviews/bug-001 \
+  --application toffee-ut:bug_review \
   --output review --agent-mode single --backend opencode --tui --loop
 ```
 
-The agent reruns the original nodes via `ReviewCase`. Under `handoff/<original-run-id>/BUG-001-CASE-001-mismatch/`, compare the first mismatch and attribution between `report.md` and `reproduce.md`, tracking which run produced each observation (the leaf directory keeps the full original report folder name, including its description suffix).
+The agent reruns the original nodes via `ReviewCase`. In the numbered task directory, under `handoff/<original-run-id>/BUG-001-CASE-001-mismatch/`, compare the first mismatch and attribution between `report.md` and `reproduce.md`, tracking which run produced each observation (the leaf directory keeps the full original report folder name, including its description suffix).
 
 **Check the sampling time.** If the replay generated a waveform, have the agent inspect signals around the first mismatch with `ReviewCase(action="replay_wave")` and save the observation using `record_reproduction`. Opening the [replay waveform link](../../03_develop/10_waveform_analysis.md) in `reproduce.md` jumps directly to those signals and timestamps. The separate workspace stores waveforms and viewer configs under `review/waveforms/<replay-id>/<full CASE directory name>/`.
 
