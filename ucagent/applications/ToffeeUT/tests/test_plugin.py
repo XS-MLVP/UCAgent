@@ -56,6 +56,18 @@ assert ToffeeUTChecker is defined_checker
     subprocess.run([sys.executable, '-B', '-c', script, str(ROOT / 'src')], cwd=tmp_path, check=True)
 
 
+def test_bundled_plugin_accepts_the_installed_v3_host(monkeypatch):
+    """The wheel must load its own default workflow after the breaking API release."""
+    from ucagent.core.plugins import PluginError
+
+    monkeypatch.setattr("ucagent.core.plugins.SOURCE_TREE_RUNTIME", False)
+    monkeypatch.setattr("ucagent.core.plugins.__version__", "3.0.0")
+    validate_plugin(get_plugin(), check_dependencies=False)
+    monkeypatch.setattr("ucagent.core.plugins.__version__", "4.0.0")
+    with pytest.raises(PluginError, match="requires UCAgent"):
+        validate_plugin(get_plugin(), check_dependencies=False)
+
+
 def test_workflow_selectors_resolve_to_their_own_entry_and_stage_file():
     """Keep every selectable workflow paired with its own preparation, stages and resources."""
     plugin = validate_plugin(get_plugin())

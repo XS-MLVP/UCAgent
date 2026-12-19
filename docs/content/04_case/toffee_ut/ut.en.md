@@ -34,7 +34,7 @@ ucagent toffee-ut /abs/workspace MyDUT --output ut_project \
   --agent-mode single --backend opencode --no-embed-tools --tui --loop
 ```
 
-For the repository example, resume with `make continue_Adder ARGS='--tui --loop'` along with the [original Make overrides](../../02_usage/15_workspaces.md). Check the phases that executed:
+For the repository example, resume with `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'` along with the [original Make overrides](../../02_usage/15_workspaces.md). Check the phases that executed:
 
 | Phase | What to check |
 | --- | --- |

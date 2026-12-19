@@ -185,7 +185,7 @@ def test_delete_waiting_registered_task_preserves_project_directory():
         ws2_dir = ws2["workspace_dir"]
         assert os.path.isdir(ws2_dir)
 
-        response = client.delete(f"/api/task/{ws2['task_id']}")
+        response = client.delete(f"/api/task/{ws2['task_id']}", params={"expected_client_id": server._tasks[ws2["task_id"]]["client_id"]})
 
         assert response.status_code == 200
         assert response.json()["removed_workspace_dir"] == ""
@@ -205,7 +205,7 @@ def test_stop_waiting_task_leaves_record_and_workspace_for_relaunch():
             _launch(client, ws1, "one")
             assert _launch(client, ws2, "two")["task"]["process_status"] == "waiting"
 
-        response = client.post(f"/api/task/{ws2['task_id']}/stop", json={})
+        response = client.post(f"/api/task/{ws2['task_id']}/stop", json={"expected_client_id": server._tasks[ws2["task_id"]]["client_id"]})
 
         assert response.status_code == 200
         assert response.json()["message"] == "Task removed from waiting queue"

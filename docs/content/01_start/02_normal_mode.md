@@ -22,8 +22,9 @@ ucagent workspace Adder --source Adder --application toffee-ut:ut --prepare-only
 ```text
 workspace/task-1@Adder@toffee-ut@ut/
 ├── .ucagent/
-├── Adder.v
-└── README.md
+└── Adder/
+    ├── Adder.v
+    └── README.md
 ```
 
 准备命令会保留 RTL、规格和相对 include 路径，新工程默认把 DUT 名当作 RTL 顶层模块名。工作流启动后，先检查输入并初始化工程，再到构建阶段通过 `BuildToffeeDUT` 调用 Picker 和 Verilator。

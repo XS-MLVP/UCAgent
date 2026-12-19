@@ -434,7 +434,7 @@ def prepare_review(workspace, project, dut, reports, output, mode='reproduce', *
             'original_run': run, 'seed': seed, 'nodes': list(registered)}
 
 
-def load_review(workspace):
+def load_review(workspace, *, selected=None):
     """Check plan inputs and handoff, and reject redirected review roots."""
     root = _direct(workspace)
     path = _direct(root / _PLAN)
@@ -486,9 +486,13 @@ def load_review(workspace):
             dest = _direct(_relative(target, name))
             if side == 'candidate' and dest.is_relative_to(project / 'dut') and dest != project / 'dut/__init__.py':
                 continue
+            if selected is not None and dest.relative_to(root).as_posix() not in selected:
+                raise ValueError(f"Select {side}/{name} from the complete prepare-review workspace.")
             if not dest.is_file() or dest.stat().st_nlink != 1:
                 raise ValueError(f'复核输入缺失或为链接文件：{side}/{name}；请从原件重新准备。')
     for name, expected in plan['handoff_files'].items():
+        if selected is not None and name not in selected:
+            raise ValueError(f"Select {name} from the complete prepare-review handoff.")
         path = _direct(_relative(root, name))
         if not path.is_relative_to(root / 'handoff') or not path.is_file() or cached_digest(path) != expected:
             raise ValueError(f'已核实的阅读材料发生变化或缺失：{name}。')

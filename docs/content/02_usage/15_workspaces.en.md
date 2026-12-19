@@ -28,7 +28,7 @@ make test_Adder WORKSPACE=workspace
 make test_multi_Adder WORKSPACE=workspace TASK_NAME=Adder
 ```
 
-The example selects `examples/Adder` via `SRC` because this repository has multiple modules named Adder. For an unambiguous source, use `make multi MULTI_DUT=Adder MULTI_TASK_WORKFLOW=toffee-ut:ut TASK_NAME=Adder` or `ucagent workspace Adder --agent-mode multi --application toffee-ut:ut --task-name Adder --tui`. Task names allow 1–80 ASCII letters, digits, underscores or hyphens. All-digit names and a leading `task-` are reserved. `--output` selects the workflow artifact directory.
+The example selects `examples/Adder` via `SRC` because this repository has multiple modules named Adder. For an unambiguous source, use `make multi MULTI_DUT=Adder MULTI_TASK_WORKFLOW=toffee-ut:ut MULTI_TASK_NAME=Adder` or `ucagent workspace Adder --agent-mode multi --application toffee-ut:ut --task-name Adder --tui`. Task names allow 1–80 ASCII letters, digits, underscores or hyphens. All-digit names and a leading `task-` are reserved. `--output` selects the workflow artifact directory.
 
 Master discovers independently launched Single controllers directly under this root. Global can inspect them and control them on explicit request. They remain independent of Super scheduling and acceptance.
 
@@ -49,7 +49,7 @@ A shared allocator owns task numbers and directory names. Single and Super use t
 
 ## Configuration, Inputs and Logs
 
-Project configuration loads from `<workspace>/.ucagent/setting.yaml`, with the existing explicit `--config` and CLI override precedence. The default project path is resolved before configuration discovery. Workflow `{WORKSPACE}` remains the actual execution directory and `{OUT}` remains the workflow's artifact directory.
+Single and Super load `<management-root>/.ucagent/setting.yaml` first, followed by the task directory’s `.ucagent/setting.yaml`, explicit `--config`, then CLI overrides. Relative `plugin.search_paths` in workspace settings resolve from the management root or task directory that declares them. The default project path is resolved before configuration discovery. Workflow `{WORKSPACE}` remains the actual execution directory and `{OUT}` remains the workflow's artifact directory.
 
 Single uses prepared inputs. Multi keeps original sources separate from project storage: after `make multi MULTI_BACKEND=opencode`, enter “Perform ToffeeUT verification on examples/Adder”; the project is created automatically and StartSuper prepares each task from its source. Source discovery defaults to the project and the initial launch directory. A nonempty `multi.global.policy.workspace_roots` replaces the additional roots. Relative source paths are checked under these roots; ambiguous matches require an absolute path. The resolved source roots are saved for CLI/Web reopening. When the same-root Master is already running, Global inherits its source roots by default and can explicitly narrow the scope. To add roots, configure `multi.global.policy.workspace_roots` in the management root's `.ucagent/setting.yaml` and restart Master. For `make test_multi_Adder`, ensure the policy covers `SRC/Adder`.
 
@@ -63,7 +63,7 @@ Discovery skips other declared projects. Preparation normally excludes project l
 
 In Master Launch, upload a local DUT directory or select an external directory, configure Single/Multi and the application workflow, then submit. Each submission creates a task. Single and Super share the management root's number sequence. See the [Web Master guide](07_web_master.md) for settings.
 
-Projects registers existing task directories and resumes execution. Global uses the management root. Relaunch keeps the directory and `task_id`, assigning a new execution `client_id`. Closing the browser leaves the task running. Task views expose stage progress, Message/Console, files and Xpra tool results.
+Projects can reopen a prepared task. Ordinary CLI resume inherits its declared workflow. On a Single UT task, explicitly selecting `toffee-ut:adopt`, `toffee-ut:review` or `toffee-ut:fix` preserves the original workflow. A task without a successful preparation marker must be prepared again from its source. Global uses the management root. Relaunch keeps the directory and `task_id`, assigning a new execution `client_id`. Closing the browser leaves the task running. Task views expose stage progress, Message/Console, files and Xpra tool results.
 
 ## Cleaning projects and development caches
 
@@ -71,21 +71,22 @@ Run these commands from the repository root. They default to `workspace/`. Set `
 
 | Command | What it deletes |
 | --- | --- |
-| `make clean` | Force-deletes all of `workspace/`, then removes repository development caches and build artifacts. |
-| `make clean WORKSPACE=workspace_B` | Force-deletes `workspace_B/`, then removes repository development caches and build artifacts. |
+| `make clean` | Deletes all of `workspace/`, then removes repository development caches and build artifacts. |
+| `make clean WORKSPACE=workspace_B` | Deletes `workspace_B/`, then removes repository development caches and build artifacts. |
 | `make clean_task-2` | Deletes the Single or Super task directory with ID `task-2`. |
-| `make clean_task-2@AAA@toffee-ut@ut@CCC` | Deletes the same directory. |
-| `make clean_task-2@AA` | Deletes the same directory. |
+| `make clean_task-2@AAA@toffee-ut@ut@CCC` | Deletes only an exact match for the complete name. |
 | `make clean_cache` | Removes only repository development caches and build artifacts. |
 
 These Make targets run Bash commands directly on Linux or WSL without Python. They require GNU Make, GNU Coreutils, GNU find and `flock`. Removing an individual task with a `.ucagent/project.json` file also requires `jq` to validate its identity. Preview the commands with `make -n clean` or `make -n clean_task-2`.
 
-`make clean` runs without confirmation and skips project registration, runtime locks and file protection. It removes the Master data, Global directory, all tasks, logs, inputs and manually created files in the management root. It leaves processes running, so active services may report errors or recreate directories. Operating-system permissions still apply. If workspace deletion fails, Make reports the error and skips cache cleanup.
+`make clean` deletes the entire management root without prompting, including Master data, Global, tasks, inputs and logs. Stop all controllers first. Active workspace locks block cleanup. Passing `FORCE=1` on the Make command line bypasses the root lock check and can cause data loss while processes are still running. A failed workspace deletion skips cache cleanup.
 
-For a task, `make clean_task-<number>` matches the full numbered prefix up to the first `@`. Any supplied suffix is ignored. For example, `task-2` never matches `task-20`, and multiple directories with the same ID are an error. Other `make clean_<directory>` targets select a direct child of `WORKSPACE` by its literal name. `CWD` and `FORMAL_CWD` do not change the target. Stop tasks in the selected directory first. Cleanup checks the runtime locks in that tree. Sibling directories, root-level Master data, and Web history and artifact copies saved outside the target remain available. Files that history records reference inside the target become unavailable. `make clean_cache` is reserved for cache cleanup.
+`make clean_task-2` matches the complete ID and fails on duplicates. Once you include `@`, the full directory name must match. Other `make clean_<directory>` targets select a direct child by name. Use `WORKSPACE` to choose the root. Cleanup rejects explicit `MULTI_WORKSPACE`, `CWD` and `FORMAL_CWD`. Child cleanup checks locks even with `FORCE=1`. It preserves siblings and external history copies, but files referenced inside the deleted directory become unavailable.
 
 Both workspace cleanup commands remove the directory itself. A missing target succeeds. Cleanup refuses filesystem roots, the user home, repository roots and target paths containing symlinks. Symlinks inside a deleted tree are removed without following them. DUT sources outside the workspace, such as `examples/Adder`, remain intact.
 
 Cache cleanup removes `.pytest_cache`, `__pycache__`, `UCAgent.egg-info`, `build`, `dist` and `site` at the repository root, plus Python caches in the `ucagent/` and `tests/` source trees. It skips projects and virtual environments in these locations. Root-level `output/` and `log/` directories remain intact.
 
 For a task placed outside the management root through `CWD` or `FORMAL_CWD`, use `ucagent clean-project --workspace <directory>`. This CLI path resolves against the current directory. The CLI continues to check runtime locks, project identities and nested independent projects.
+
+Make and `clean-project` check directory permissions before removing files. If cleanup reports a protected directory, confirm the task has exited, restore the original permissions on the reported path and retry. `FORCE=1` does not bypass this check.

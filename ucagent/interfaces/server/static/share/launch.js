@@ -2,7 +2,7 @@
 
 'use strict';
 const byId = id => document.getElementById(id);
-const state = {path:'', search:'', selectedPath:null, selectedRoot:null, roots:[], workflows:[], environments:[], envMax:3, envExpanded:false, previewTimer:null, previewVersion:0, submitting:false, workspaceBaseDefault:'', manualWorkspaceBase:false, selectedFiles:new Map(),batchItems:[],uploadId:''};
+const state = {path:'', search:'', selectedPath:null, selectedRoot:null, roots:[], workflows:[], environments:[], envMax:3, envExpanded:false, previewTimer:null, previewVersion:0, previewFields:null, yamlDefaults:new Map(), addingBatch:false, browseVersion:0, submitting:false, workspaceBaseDefault:'', manualWorkspaceBase:false, selectedFiles:new Map(),batchItems:[],uploadId:''};
 
 /** Call the authenticated Master API and surface request errors. */
 async function api(path, options={}) {
@@ -60,8 +60,10 @@ async function loadDefinitions(){
 async function browse(path=state.path,search=state.search){
   const rootId=byId('source-root').value;
   if(!rootId)return;
+  const version=++state.browseVersion;
   state.search=search;
   const data=await api(`/api/launch/files?root_id=${encodeURIComponent(rootId)}&path=${encodeURIComponent(path)}&q=${encodeURIComponent(search)}`);
+  if(version!==state.browseVersion||rootId!==byId('source-root').value)return;
   state.path=data.path;
   state.currentRoot=data.root;
   state.filesByPath=new Map(data.files.map(file=>[file.path,file]));
@@ -139,11 +141,17 @@ function updateSelectedDut(){
 }
 function missingRequirements(){
   const missing=[];
-  if(state.selectedPath===null)missing.push('select a DUT directory');
-  if(!state.selectedFiles.size)missing.push('select DUT files');
-  if(![...state.selectedFiles.values()].some(file=>file.category==='main_verilog'))missing.push('tag one selected file as Main RTL');
-  if(![...state.selectedFiles.values()].some(file=>file.category==='requirement'))missing.push('tag one selected file as Verification Needs');
-  if(!byId('dut-name').value.trim())missing.push('enter the DUT module name');
+  if(byId('batch-mode').checked){
+    if(!state.batchItems.some(item=>item.status!=='success'))missing.push('add YAML files to the Batch queue');
+  }else{
+    if(state.selectedPath===null)missing.push('select a DUT directory');
+    if(!state.selectedFiles.size)missing.push('select DUT files');
+    if(!state.workflows.find(item=>item.workflow===byId('workflow').value)?.launch_source_help){
+      if(![...state.selectedFiles.values()].some(file=>file.category==='main_verilog'))missing.push('tag one selected file as Main RTL');
+      if(![...state.selectedFiles.values()].some(file=>file.category==='requirement'))missing.push('tag one selected file as Verification Needs');
+    }
+    if(!byId('dut-name').value.trim())missing.push('enter the DUT module name');
+  }
   if(!byId('workflow').value)missing.push('select an application / workflow');
   if(selectedAgentMode()==='multi'&&!byId('launch-profile').value)missing.push('select a Multi launch profile');
   const env=state.environments.filter(item=>
@@ -169,13 +177,12 @@ async function addSourcePath(){
   const path=byId('new-source-path').value.trim();
   if(!path)throw new Error('Enter a DUT source path');
   const data=await api('/api/launch/file-roots',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path})});
-  const roots=data.roots;state.uploadId='';state.roots=roots;
+  const roots=[...data.roots,...state.roots.filter(root=>root.id.startsWith('upload-'))];
+  state.uploadId='';state.roots=roots;
   fillSelect(byId('source-root'),roots.map(item=>({value:item.id})),data.root.id,
     item=>roots.find(root=>root.id===item.value)?.name||item.value);
   byId('new-source-path').value='';
-  state.path='';state.search='';state.selectedPath=null;state.selectedRoot=null;state.selectedFiles.clear();byId('browse-search').value='';
-  await browse('');
-  updateSelectedDut();
+  await byId('source-root').onchange();
 }
 
 /** Restrict Multi to the supported process executor. */
@@ -228,7 +235,9 @@ function collectLaunchSettings(){
 
 /** Describe artifact references required by the selected workflow. */
 function updateInputs(){
-  const inputs=state.workflows.find(item=>item.workflow===byId('workflow').value)?.inputs||{};
+  const workflow=state.workflows.find(item=>item.workflow===byId('workflow').value);
+  const inputs=workflow?.inputs||{};
+  byId('source-help').textContent=workflow?.launch_source_help||'';
   byId('input-help').textContent=Object.keys(inputs).length
     ?'Required input paths '+Object.keys(inputs).join(', ')+'. Each value must provide task_id, client_id and path from an accepted execution.'
     :'This workflow requires no prior execution artifacts.';
@@ -325,85 +334,196 @@ function launchFields(){
 /** Refresh the server-built command and ignore responses to superseded form edits. */
 function updatePreview(){
   clearTimeout(state.previewTimer);
-  if(byId('batch-mode').checked){
-    const missing=[];if(!state.batchItems.length)missing.push('add YAML files to the Batch queue');if(!byId('workflow').value)missing.push('select an application / workflow');const env=state.environments.filter(item=>!item.key.trim()||(item.mode==='required'&&item.present!=='yes'&&!(item.edited&&item.value.trim()))||(!item.mode&&item.source==='custom'&&!item.value.trim()));if(env.length)missing.push(`configure environment variables: ${env.map(item=>item.key||'unnamed variable').join(', ')}`);
-    if(missing.length)updateReadiness(missing);else updateReadiness([]);
-    byId('launch-preview').textContent=missing.length?'Waiting for required inputs…':'Batch submits each queued YAML as a separate task.';
-    byId('launch').disabled=Boolean(missing.length)||state.submitting;return;
-  }
   const version=++state.previewVersion;
+  state.previewFields=null;
+  if(byId('batch-mode').checked){
+    const missing=updateReadiness();
+    byId('launch-preview').textContent=missing.length?'Waiting for required inputs…':'Batch submits each queued YAML as a separate task.';
+    byId('launch').disabled=Boolean(missing.length)||state.submitting||state.addingBatch;return;
+  }
   let fields;
   try{fields=launchFields();}
   catch(error){updateReadiness([error.message]);byId('launch-preview').textContent=error.message;byId('launch').disabled=true;return;}
   const missing=updateReadiness();
   const ready=missing.length===0;
-  byId('launch').disabled=!ready||state.submitting;
+  byId('launch').disabled=true;
   if(!ready){byId('launch-preview').textContent='Waiting for required inputs…';return;}
+  byId('launch-readiness').classList.toggle('ready',false);
+  byId('launch-readiness').textContent='Checking launch settings…';
   byId('launch-preview').textContent='Updating command preview…';
   state.previewTimer=setTimeout(async()=>{
     try{
       const data=await api('/api/launch/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(fields)});
-      if(version===state.previewVersion)byId('launch-preview').textContent=data.command;
+      if(version!==state.previewVersion)return;
+      byId('launch-preview').textContent=data.command;
+      state.previewFields=JSON.stringify(fields);
+      updateReadiness();
+      byId('launch').disabled=state.submitting;
     }catch(error){if(version===state.previewVersion){updateReadiness([error.message]);byId('launch-preview').textContent=error.message;byId('launch').disabled=true;}}
   },180);
 }
 
-/** Submit source files and explicit settings without creating a browser workspace. */
+/* Restore the pre-import values unless the operator changed them afterwards. */
+function resetYamlFields(){
+  for(const [id,previous] of state.yamlDefaults){
+    if(byId(id).value!==previous.imported)continue;
+    byId(id).value=previous.value;
+    if(id==='workspace-base')state.manualWorkspaceBase=previous.manual;
+  }
+  state.yamlDefaults.clear();
+  const backend=byId('backend');
+  for(const option of [...backend.options]){
+    if(option.dataset?.imported&&option.value!==backend.value)option.remove();
+  }
+  byId('yaml-status').textContent='';
+  updateMode();
+}
+
+/** Apply one manifest over the current operator settings. */
 function applyYamlFields(fields){
-  for(const key of ['task_name','dut_name','config','backend','output','launch_mode','workspace_base','master'])if(fields[key]!==undefined&&byId(key))byId(key).value=fields[key];
-  if(fields.selected_module||fields.dut_name)byId('dut-name').value=fields.selected_module||fields.dut_name;
-  updateMode();updatePreview();
+  for(const key of ['task_name','config','backend','output','launch_mode','workspace_base','master']){
+    if(fields[key]===undefined)continue;
+    const id=key.replaceAll('_','-'),field=byId(id);
+    if(id==='backend'&&fields[key]&&![...field.options].some(option=>option.value===fields[key])){
+      const option=document.createElement('option');
+      option.value=option.textContent=fields[key];
+      option.dataset.imported='true';
+      field.append(option);
+    }
+    state.yamlDefaults.set(id,{value:field.value,imported:String(fields[key]),manual:state.manualWorkspaceBase});
+    field.value=fields[key];
+    if(id==='workspace-base')state.manualWorkspaceBase=true;
+  }
+  if(fields.dut_name||fields.selected_module)byId('dut-name').value=fields.dut_name||fields.selected_module;
+  updateMode();
+}
+
+/** Resolve the current manifest and its file list on the server. */
+async function readYaml(rootId,path){
+  return api('/api/launch/apply-yaml',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({root_id:rootId,path})});
 }
 async function applyYaml(rootId,path){
-  const data=await api('/api/launch/apply-yaml',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({root_id:rootId,path})});
+  const version=++state.browseVersion;
+  clearTimeout(state.previewTimer);
+  state.previewVersion++;
+  state.previewFields=null;
+  byId('launch').disabled=true;
+  const data=await readYaml(rootId,path);
+  if(version!==state.browseVersion)return;
   const root=state.roots.find(item=>item.id===rootId);
+  if(!root||byId('source-root').value!==rootId)throw new Error('Source changed while loading YAML. Select it again.');
+  if(selectedAgentMode()==='multi'&&data.fields.launch_mode&&data.fields.launch_mode!=='process'){
+    throw new Error('Multi tasks require launch_mode: process. Change the YAML or select Single.');
+  }
+  resetYamlFields();
   byId('source-root').value=rootId;state.selectedRoot=root;state.selectedPath=data.source_path;state.path=data.source_path;
-  state.selectedFiles=new Map(data.source_files.map(file=>[file,{path:file,name:file.split('/').at(-1),size:0,category:data.source_categories[file]}]));
-  applyYamlFields(data.fields);updateSelectedDut();await browse(data.source_path);
+  state.selectedFiles=new Map(data.source_files.map(file=>[file,{path:file,name:file.split('/').at(-1),size:0,imported:true,category:data.source_categories[file]}]));
+  updateSelectedDut();applyYamlFields(data.fields);await browse(data.source_path);
   byId('yaml-status').textContent=`Applied ${path} · ${state.selectedFiles.size} source file(s)`;
 }
-function selectedYamlPaths(){return [...byId('browse-files').querySelectorAll('input[data-file-path]:checked')].filter(input=>input.dataset.yaml==='true').map(input=>input.dataset.filePath);}
-function renderBatchQueue(){byId('batch-queue').innerHTML=state.batchItems.length?`Batch queue (${state.batchItems.length})<div class=\"batch-items\">${state.batchItems.map((item,index)=>`<span>${esc(item.path)} [${esc(item.status||'queued')}${item.task_id?`: ${esc(item.task_id)}`:''}] <button type=\"button\" data-remove-batch=\"${index}\" ${item.status==='success'||item.status==='running'?'disabled':''}>×</button></span>`).join('')}</div>`:'Batch queue is empty.';byId('clear-batch').disabled=state.submitting||!state.batchItems.some(item=>item.status!=='success'&&item.status!=='running');}
+function selectedYamlPaths(){
+  const config=byId('config').value.trim();
+  return [...byId('browse-files').querySelectorAll('input[data-file-path]:checked')]
+    .filter(input=>{
+      const path=input.dataset.filePath,relative=dutRelativePath(path);
+      return input.dataset.yaml==='true'&&!state.selectedFiles.get(relative)?.imported
+        &&(!config||(config!==relative&&config!==`${state.currentRoot.path}/${path}`));
+    })
+    .map(input=>input.dataset.filePath);
+}
+function renderBatchQueue(){
+  const busy=state.submitting||state.addingBatch;
+  byId('batch-queue').innerHTML=state.batchItems.length?`Batch queue (${state.batchItems.length})<div class="batch-items">${state.batchItems.map((item,index)=>
+    `<span>${esc(item.path)} [${esc(item.status||'queued')}${item.task_id?`: ${esc(item.task_id)}`:''}] ${esc(item.error||'')}
+    <button type="button" data-remove-batch="${index}" ${busy||item.status==='success'?'disabled':''}>×</button></span>`).join('')}</div>`:'Batch queue is empty.';
+  byId('clear-batch').disabled=busy||!state.batchItems.length;
+}
 async function launchTask(){
+  if(state.submitting||state.addingBatch)return;
   const button=byId('launch');button.disabled=true;
   try{
     if(byId('batch-mode').checked){
       if(!state.batchItems.length)throw new Error('Add YAML files to the Batch queue first');
-      state.submitting=true;const results=[];
+      state.submitting=true;
+      // Use one snapshot for the entire batch, even if the form changes during a request.
+      const shared={agent_mode:selectedAgentMode(),workflow:byId('workflow').value,launch_profile:byId('launch-profile').value,
+        backend:byId('backend').value,launch_mode:byId('launch-mode').value,env:JSON.stringify(collectEnvironmentOverrides()),
+        workflow_settings:JSON.stringify(objectField('workflow-settings')),preparation:JSON.stringify(objectField('preparation')),
+        inputs:JSON.stringify(objectField('inputs')),launch_options:JSON.stringify(collectLaunchSettings())};
+      const failures=[];
       for(let index=0;index<state.batchItems.length;index++){
-        const item=state.batchItems[index];if(item.status==='success')continue;item.status='running';renderBatchQueue();
-        const request={...item.fields,agent_mode:selectedAgentMode(),workflow:byId('workflow').value,launch_profile:byId('launch-profile').value,
-          backend:byId('backend').value,launch_mode:byId('launch-mode').value,env:JSON.stringify(collectEnvironmentOverrides()),
-          workflow_settings:JSON.stringify(objectField('workflow-settings')),preparation:JSON.stringify(objectField('preparation')),inputs:JSON.stringify(objectField('inputs')),
-          launch_options:JSON.stringify(collectLaunchSettings()),source_root:item.root_id,source_path:item.source_path,
-          source_files:JSON.stringify(item.source_files),source_categories:JSON.stringify(item.source_categories),upload_id:''};
-        const form=new FormData();for(const [key,value] of Object.entries(request))form.append(key,value??'');
-        setResult(`Submitting Batch ${index+1}/${state.batchItems.length} · ${item.path}`);
-        const data=await api('/api/launch/start',{method:'POST',body:form});
-        if(data.status==='failed'){item.status='failed';renderBatchQueue();throw new Error(`${item.path}: ${data.task.error||data.task.process_status}`);}
-        item.status='success';item.task_id=data.task.task_id;results.push(data.task.task_id);byId('launch-response').textContent=JSON.stringify({task_ids:state.batchItems.filter(entry=>entry.task_id).map(entry=>entry.task_id)},null,2);renderBatchQueue();
+        const item=state.batchItems[index];if(item.status==='success')continue;
+        const retry=item.status==='failed';
+        item.status='running';item.error='';renderBatchQueue();
+        try{
+          if(retry)Object.assign(item,await readYaml(item.root_id,item.path),{status:'running'});
+          const request={...shared,...item.fields,dut_name:item.fields.dut_name||item.fields.selected_module||'',
+            source_root:item.root_id,source_path:item.source_path,
+            source_files:JSON.stringify(item.source_files),source_categories:JSON.stringify(item.source_categories),upload_id:''};
+          const form=new FormData();
+          for(const [key,value] of Object.entries(request))form.append(key,value??'');
+          setResult(`Submitting Batch ${index+1}/${state.batchItems.length} · ${item.path}`);
+          const data=await api('/api/launch/start',{method:'POST',body:form});
+          if(data.status==='failed')throw new Error(data.task.error||data.task.process_status);
+          item.status='success';
+          item.task_id=data.task.task_id;
+        }catch(error){
+          item.status='failed';item.error=error.message;
+          failures.push(`${item.path}: ${error.message}`);
+        }
+        renderBatchQueue();
       }
-      byId('launch-response').textContent=JSON.stringify({task_ids:results},null,2);
-      setResult(`Batch accepted · ${state.batchItems.filter(item=>item.status==='success').map(item=>item.task_id).join(', ')}`,'success');renderBatchQueue();return;
+      const task_ids=state.batchItems.filter(item=>item.status==='success').map(item=>item.task_id);
+      byId('launch-response').textContent=JSON.stringify({task_ids,failures},null,2);
+      if(failures.length)setResult(failures.join('\n'),'failure');
+      else setResult(`Batch accepted · ${task_ids.join(', ')}`,'success');
+      return;
     }
     if(state.selectedPath===null)throw new Error('Select a DUT directory from the source path');
     if(missingRequirements().length)throw new Error(`Complete required settings: ${missingRequirements().join('; ')}`);
-    state.submitting=true;const form=new FormData();for(const [key,value] of Object.entries(launchFields()))form.append(key,value??'');
+    state.submitting=true;
+    const fields=launchFields(),form=new FormData();
+    if(JSON.stringify(fields)!==state.previewFields)throw new Error('Wait for the current command preview and review it before launching.');
+    for(const [key,value] of Object.entries(fields))form.append(key,value??'');
     setResult('Submitting task…');const data=await api('/api/launch/start',{method:'POST',body:form});
     byId('launch-response').textContent=JSON.stringify(data,null,2);const task=data.task,taskId=task.task_id;
     if(data.status==='failed')throw new Error(task.error||task.process_status||'Task launch failed');
+    if(fields.upload_id){
+      state.roots=state.roots.filter(root=>root.id!==fields.source_root);
+      const select=byId('source-root');
+      const selected=select.value;
+      fillSelect(select,state.roots.map(root=>({value:root.id})),selected,
+        item=>state.roots.find(root=>root.id===item.value)?.name||item.value);
+      if(selected===fields.source_root)select.onchange();
+    }
     setResult(`Task ${taskId} accepted · ${task.process_status}`,'success');
     const link=document.createElement('a');link.href=`/task/?task_id=${encodeURIComponent(taskId)}`;link.textContent='Open task';byId('result').append(document.createTextNode(' · '),link);
   }catch(error){byId('launch-response').textContent=error.message;setResult(error.message,'failure');}
-  finally{state.submitting=false;updatePreview();}
+  finally{
+    state.submitting=false;
+    renderBatchQueue();
+    updatePreview();
+  }
 }
 
-byId('source-root').onchange=()=>{state.uploadId='';state.selectedPath=null;state.selectedRoot=null;state.selectedFiles.clear();state.path='';state.search='';updateSelectedDut();byId('browse-search').value='';browse('','').then(updateSelectedDut).catch(error=>setResult(error.message,'failure'));};
+byId('source-root').onchange=()=>{
+  resetYamlFields();
+  const root=state.roots.find(item=>item.id===byId('source-root').value);
+  state.uploadId=root?.id.startsWith('upload-')?root.name:'';
+  state.selectedPath=null;state.selectedRoot=null;state.selectedFiles.clear();state.path='';state.search='';
+  state.currentRoot=null;state.filesByPath=new Map();
+  byId('browse-dirs').replaceChildren();byId('browse-files').replaceChildren();
+  byId('select-directory').disabled=true;byId('select-all-files').disabled=true;
+  updateSelectedDut();renderSelectedFiles();byId('browse-search').value='';
+  return browse('','').catch(error=>setResult(error.message,'failure'));
+};
 byId('browse-up').onclick=()=>browse(state.path.split('/').slice(0,-1).join('/')).catch(error=>setResult(error.message,'failure'));
 byId('browse-refresh').onclick=()=>browse().catch(error=>setResult(error.message,'failure'));
 byId('browse-search-button').onclick=()=>browse(state.path,byId('browse-search').value.trim()).catch(error=>setResult(error.message,'failure'));
 byId('browse-search').onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();byId('browse-search-button').click();}};
 function selectCurrentDirectory(){
+  if(state.currentRoot?.id!==byId('source-root').value)return;
+  resetYamlFields();
   state.selectedPath=state.path;state.selectedRoot=state.currentRoot;state.selectedFiles.clear();
   updateSelectedDut();
 }
@@ -414,7 +534,7 @@ byId('select-directory').onclick=()=>{
 
 byId('select-all-files').onclick=()=>{
   if(state.selectedPath===null)selectCurrentDirectory();
-  if(state.currentRoot.id!==state.selectedRoot.id)return;
+  if(!state.currentRoot||state.currentRoot.id!==state.selectedRoot?.id)return;
   for(const checkbox of byId('browse-files').querySelectorAll('input[data-file-path]')){
     const file=state.filesByPath.get(checkbox.dataset.filePath);if(!file)continue;
     const relative=dutRelativePath(file.path);if(relative)state.selectedFiles.set(relative,{...file,path:relative,category:state.selectedFiles.get(relative)?.category||automaticFileCategory(file.name)});
@@ -427,6 +547,7 @@ byId('browse-files').addEventListener('change',event=>{
   const checkbox=event.target;if(!checkbox.matches('input[data-file-path]'))return;
   const file=state.filesByPath.get(checkbox.dataset.filePath);if(!file)return;
   if(state.selectedPath===null)selectCurrentDirectory();
+  if(state.selectedRoot?.id!==byId('source-root').value)return;
   const relative=dutRelativePath(file.path);if(!relative)return;
   if(checkbox.checked)state.selectedFiles.set(relative,{...file,path:relative,category:automaticFileCategory(file.name)});
   else state.selectedFiles.delete(relative);
@@ -456,13 +577,41 @@ byId('workflow').onchange=updateInputs;
 byId('upload-files').onclick=()=>byId('upload-files-input').click();
 byId('upload-files-input').onchange=async event=>{
   const form=new FormData();for(const file of event.target.files)form.append('files',file);
-  try{const data=await api('/api/launch/upload',{method:'POST',body:form});state.roots.push(data.root);fillSelect(byId('source-root'),state.roots.map(item=>({value:item.id})),data.root.id,item=>state.roots.find(root=>root.id===item.value)?.name||item.value);state.uploadId=data.upload_id;state.path='';state.selectedRoot=data.root;state.selectedPath='';state.selectedFiles.clear();for(const file of data.files){const category=automaticFileCategory(file.name);state.selectedFiles.set(file.name,{...file,category});}const main=[...state.selectedFiles.values()].find(file=>file.category==='main_verilog');if(main)byId('dut-name').value=main.name.replace(/\.[^.]+$/,'');await browse('');updateSelectedDut();byId('yaml-status').textContent=`Uploaded ${data.files.length} file(s)`;}
+  try{const data=await api('/api/launch/upload',{method:'POST',body:form});resetYamlFields();state.roots.push(data.root);fillSelect(byId('source-root'),state.roots.map(item=>({value:item.id})),data.root.id,item=>state.roots.find(root=>root.id===item.value)?.name||item.value);state.uploadId=data.upload_id;state.path='';state.selectedRoot=data.root;state.selectedPath='';state.selectedFiles.clear();for(const file of data.files){const category=automaticFileCategory(file.name);state.selectedFiles.set(file.name,{...file,category});}const main=[...state.selectedFiles.values()].find(file=>file.category==='main_verilog');if(main)byId('dut-name').value=main.name.replace(/\.[^.]+$/,'');await browse('');updateSelectedDut();byId('yaml-status').textContent=`Uploaded ${data.files.length} file(s)`;}
   catch(error){setResult(error.message,'failure');}finally{event.target.value='';}
 };
 byId('apply-yaml').onclick=async()=>{try{const paths=selectedYamlPaths();if(paths.length!==1)throw new Error('Select exactly one YAML file to apply');await applyYaml(state.currentRoot.id,paths[0]);}catch(error){byId('yaml-status').textContent=error.message;}};
-byId('batch-queue').addEventListener('click',event=>{const index=event.target.dataset.removeBatch;if(index===undefined)return;state.batchItems.splice(Number(index),1);renderBatchQueue();updatePreview();});
-byId('clear-batch').onclick=()=>{if(state.submitting)return;state.batchItems=state.batchItems.filter(item=>item.status==='success');renderBatchQueue();updatePreview();};
-byId('add-batch-yaml').onclick=async()=>{try{if(state.currentRoot.path.includes('/manual_launch_uploads/'))throw new Error('Batch YAML must come from a server source directory');const paths=selectedYamlPaths();if(!paths.length)throw new Error('Select one or more YAML files to add');for(const path of paths){if(state.batchItems.some(item=>item.root_id===state.currentRoot.id&&item.path===path))continue;const data=await api('/api/launch/apply-yaml',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({root_id:state.currentRoot.id,path})});state.batchItems.push({...data,root_id:state.currentRoot.id,path});}renderBatchQueue();byId('yaml-status').textContent=`Added ${paths.length} YAML task(s)`;}catch(error){byId('yaml-status').textContent=error.message;}};
+byId('batch-queue').addEventListener('click',event=>{const index=event.target.dataset.removeBatch;if(index===undefined||state.submitting||state.addingBatch)return;state.batchItems.splice(Number(index),1);renderBatchQueue();updatePreview();});
+byId('clear-batch').onclick=()=>{if(state.submitting||state.addingBatch)return;state.batchItems=[];byId('yaml-status').textContent='';renderBatchQueue();updatePreview();};
+byId('add-batch-yaml').onclick=async()=>{
+  const root=state.currentRoot,button=byId('add-batch-yaml');
+  if(state.submitting||button.disabled)return;
+  state.addingBatch=true;button.disabled=true;renderBatchQueue();updatePreview();
+  try{
+    if(!root||root.id!==byId('source-root').value||root.id.startsWith('upload-'))throw new Error('Batch YAML must come from a server source directory');
+    const paths=selectedYamlPaths();
+    if(!paths.length)throw new Error('Select one or more YAML files to add');
+    let added=0,failed=0;
+    for(const path of paths){
+      if(state.batchItems.some(item=>item.root_id===root.id&&item.path===path))continue;
+      try{
+        const data=await readYaml(root.id,path);
+        state.batchItems.push({...data,root_id:root.id,path,status:'queued'});
+        added++;
+      }catch(error){
+        state.batchItems.push({root_id:root.id,path,status:'failed',error:error.message});
+        failed++;
+      }
+    }
+    byId('yaml-status').textContent=`Added ${added} YAML task(s) · ${failed} failed. Launch Batch rereads failed files and skips accepted tasks.`;
+  }catch(error){
+    byId('yaml-status').textContent=error.message;
+  }finally{
+    state.addingBatch=false;button.disabled=false;
+    renderBatchQueue();
+    updatePreview();
+  }
+};
 byId('batch-mode').onchange=()=>{const batch=byId('batch-mode').checked;byId('launch').textContent=batch?'Launch Batch':'Launch Task';byId('upload-files').disabled=batch;byId('upload-files-input').disabled=batch;renderBatchQueue();updatePreview();};
 byId('launch').onclick=launchTask;
 byId('add-env-override').onclick=()=>addEnvironmentOverride();
@@ -481,7 +630,7 @@ byId('environment-table').addEventListener('click',event=>{
 byId('launch-mode').onchange=updateMode;
 byId('workspace-base').addEventListener('input',()=>{state.manualWorkspaceBase=true;});
 byId('new-source-path').onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();byId('add-source-path').click();}};
-for(const field of document.querySelectorAll('#task-name,#dut-name,#backend,#launch-mode,#config,#output,#workspace-base,#master,#workflow-settings,#preparation,#inputs')){
+for(const field of document.querySelectorAll('#task-name,#dut-name,#backend,#launch-mode,#launch-profile,#config,#output,#workspace-base,#master,#workflow-settings,#preparation,#inputs')){
   field.addEventListener('input',updatePreview);field.addEventListener('change',updatePreview);
 }
 

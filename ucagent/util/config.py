@@ -1049,11 +1049,11 @@ def resolve_workflow_pointer_path(workflow_selector, lang):
     )
 
 
-def resolve_user_config_file(config_file, user_home, lang):
-    """Resolve user YAML from cwd, the user directory, or packaged launch presets."""
+def resolve_user_config_file(config_file, user_home, lang, *, cwd=None):
+    """Resolve user YAML from the execution directory, user directory, or packaged presets."""
     target_file = 'config.yaml' if config_file is None else os.fspath(config_file)
     return find_file_in_paths(target_file, [
-        os.getcwd(),
+        cwd or os.getcwd(),
         os.path.join(user_home, '.ucagent'),
         os.path.join(os.path.dirname(__file__), f"../launcher/presets/{lang}"),
     ])
@@ -1064,13 +1064,14 @@ def get_config(
     cfg_override=None,
     workspace=None,
     workflow_config_file=None,
-    *, renderer=None, discovery=False,
+    *, renderer=None, discovery=False, config_cwd=None,
 ):
     """
     Get the configuration for the agent.
     :param config_file: Path to the explicit user configuration file.
     :param cfg_override: Final key/value overrides.
     :param workspace: Workspace whose local settings are loaded.
+    :param config_cwd: Child working directory when resolving a launch in another process.
     :param workflow_config_file: Optional plugin workflow baseline config.
     :return: Configuration dictionary.
 
@@ -1144,8 +1145,15 @@ def get_config(
             append_keys=WORKFLOW_APPEND_KEYS,
         )
 
-    # 5. load workspace config
+    # 5. A declared task inherits its management settings before its own overrides.
     if workspace is not None:
+        root = Path(workspace).resolve()
+        if (root / ".ucagent/project.json").is_file():
+            from .project import read_project
+            if read_project(root)["mode"] in {"single", "super"}:
+                inherited = root.parent / ".ucagent/setting.yaml"
+                if inherited.is_file():
+                    _merge_config_file(cfg, str(inherited), loaded_configs, renderer)
         cwd_setting_file = os.path.abspath(os.path.join(workspace, ".ucagent", "setting.yaml"))
         if os.path.isfile(cwd_setting_file):
             _merge_config_file(cfg, cwd_setting_file, loaded_configs, renderer)
@@ -1153,7 +1161,7 @@ def get_config(
             info(f"Workspace config file '{cwd_setting_file}' not found, ignore.")
 
     # 6. find user specified config file
-    user_config_file_path = resolve_user_config_file(config_file, user_home, lang)
+    user_config_file_path = resolve_user_config_file(config_file, user_home, lang, cwd=config_cwd)
     if config_file is not None:
         assert user_config_file_path is not None, f"Config file '{config_file}' not found in current directory or default config path."
     if user_config_file_path is None:

@@ -63,6 +63,6 @@ Ask Global for the task ID, execution ID, and accepted report. **Check original 
 For `task-1`, go to `~/ucagent-adder/workspace/task-1@Adder@toffee-ut@ut/` and verify that `ut_project/docs/bugs/open/` holds the CASE and its original run matches the accepted report. Do not open the outer `~/ucagent-adder/workspace/` with single mode, since that is the root of the entire multi project.
 
 - **Keep the original task under Global management:** Feed that task workspace into [isolated debugging](bug_review.md) so all new findings stay in a separate workspace.
-- **Append findings to the original project:** Make sure the task has finished and close its managing Global or Web instance, then replace `/abs/workspace` in the [reproduction](review.md) or [patch](fix.md) command with that task workspace and `MyDUT` with the real DUT name. This registers a standalone single project in the subdirectory without modifying the original accepted snapshot.
+- **Continue in a separate Single task.** Use a different management root and pass the entire completed Super directory as `--source` for `toffee-ut:ut`. Run [reproduction](review.md) or [patching](fix.md) in the newly prepared Single directory. Only an existing Single UT task supports these commands in place.
 
 For project roots, pre-move path checks, and cleanup rules, see [Project Workspaces](../../02_usage/15_workspaces.md).

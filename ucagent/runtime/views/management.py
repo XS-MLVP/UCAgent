@@ -26,15 +26,24 @@ class ManagementViews:
             if not ws.get("project_mode"):
                 continue
             row = {"project_id": ws["workspace_id"], "workspace": ws["workspace_dir"], "mode": ws["project_mode"]}
-            try:
-                identity = read_project(ws["workspace_dir"])
-                if identity is None:
-                    raise ValueError("Project identity is missing; restore the project directory before opening it")
-                row.update(identity)
-            except (ValueError, OSError) as error:
-                row["error"] = str(error)
-            row["task"] = (public_task(self.store.tasks[ws["task_id"]], include_logs=False)
-                           if ws["task_id"] in self.store.tasks else None)
+            task = self.store.tasks.get(ws["task_id"])
+            status = ws.get("workflow_preparation", {}).get("status")
+            if status in {"pending", "preparing", "failed", "interrupted"}:
+                if not task:
+                    continue
+                row.update(prepared=False, preparation_status=status, dut=task.get("dut_name"))
+            else:
+                try:
+                    identity = read_project(ws["workspace_dir"])
+                    if identity is None:
+                        raise ValueError("Project identity is missing; restore the project directory before opening it")
+                    row.update(identity)
+                except (ValueError, OSError) as error:
+                    row["error"] = str(error)
+            if task and task["workspace_id"] != ws["workspace_id"]:
+                row["error"] = "Task number already used by another project. Open a separate Master."
+                task = None
+            row["task"] = public_task(task, include_logs=False) if task else None
             projects.append(row)
         return projects
 

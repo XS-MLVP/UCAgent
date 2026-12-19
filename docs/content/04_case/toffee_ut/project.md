@@ -63,6 +63,6 @@ workspace/task-1@Adder@toffee-ut@ut/             # 任务工作区
 以 `task-1` 为例，找到 `~/ucagent-adder/workspace/task-1@Adder@toffee-ut@ut/`，确认它的 `ut_project/docs/bugs/open/` 下有对应 CASE，且原始运行记录与验收报告一致。注意不要用 single 模式直接打开外层的 `~/ucagent-adder/workspace/`，那是整个 multi 项目的根目录。
 
 - **保留 Global 对原任务的管理**：把这个任务工作区作为输入来源交给[独立调试](bug_review.md)，所有复核结论都会保存在新工作区里。
-- **把记录追加到原工程**：确认原任务已经彻底结束，并关掉管理它的 Global 或 Web 实例；然后用上面的任务工作区替换[原工程复现](review.md)或[试修](fix.md)命令中的 `/abs/workspace`，把 `MyDUT` 换成实际 DUT。这样会在任务子目录下登记一个独立的 single 项目，原任务的验收快照不会受影响。
+- **在独立 Single 任务中继续**。另选管理根，将已结束的 Super 任务目录整体作为 `--source`，用 `toffee-ut:ut` 准备新任务。在新生成的 Single 目录内执行[原工程复现](review.md)或[试修](fix.md)。只有已准备好的 Single UT 任务可以原地执行这些命令。
 
 管理项目根、迁移前的路径检查与清理规则见[项目工作区](../../02_usage/15_workspaces.md)。

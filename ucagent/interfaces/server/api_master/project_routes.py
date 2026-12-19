@@ -94,6 +94,8 @@ def register_project_routes(app, server, auth, proxy, browser):
                 logging.getLogger(__name__).warning("Cannot discover project %s: %s", path.parent.name, error)
         rows = server.views.projects(server._task_public)
         for row in rows:
+            if row.get("prepared") is False:
+                continue
             if row.get("error"):
                 root = project_path(row["workspace"])
                 if allowed(root) and project_id(root) == row["project_id"]:

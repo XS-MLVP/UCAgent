@@ -27,7 +27,7 @@ def single_workspace(parent, dut="DUT", workflow="toffee-ut:ut", task_name=None)
     """Build a canonical Single task directory under a management root."""
     task_id = allocate_task_id(parent)
     root = task_directory(parent, task_id, dut, workflow, task_name)
-    declare_project(root, "single", dut, task_id=task_id, workflow=workflow, task_name=task_name)
+    declare_project(root, "single", dut, task_id=task_id, workflow=workflow, task_name=task_name, prepared=True)
     return root
 
 
@@ -639,3 +639,117 @@ def test_master_observes_stops_and_reopens_cli_single_in_place(tmp_path, monkeyp
             if relaunched and not server._task_is_finished(relaunched):
                 server._terminate_task(relaunched, force=True)
             server.stop()
+
+
+def test_reject_number_collisions_and_inconsistent_selectors(web_projects, tmp_path):
+    """Registering a second root must never bind its project to another execution."""
+    server, _ = web_projects
+    a = server._open_project(str(single_workspace(tmp_path / "a")))
+    with pytest.raises(ValueError, match="another project"):
+        server._open_project(str(single_workspace(tmp_path / "b")))
+    b = server._open_project(str(single_workspace(tmp_path / "a")))
+    for left, right in ((a, b), (b, a)):
+        with pytest.raises(ValueError, match="same task"):
+            server._resolve_relaunch_target(task_id=left["task_id"], workspace_id=right["project_id"])
+
+
+def test_concurrent_short_sequence_lock(tmp_path):
+    """Concurrent allocation waits for other writers without relaxing controller leases."""
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        ids = list(pool.map(allocate_task_id, [tmp_path] * 12))
+    assert set(ids) == {f"task-{i}" for i in range(1, 13)}
+
+
+def test_reopen_inherits_workflow_and_root_settings(tmp_path):
+    """Reopening Formal keeps its declared workflow and loads overrides in task order."""
+    root = tmp_path / "manager"
+    (root / ".ucagent").mkdir(parents=True)
+    (root / ".ucagent/setting.yaml").write_text("runtime_options:\n  ut_workers: 7\n  ut_timeout: 741\n")
+    def launch(path, *args):
+        """Resolve a real CLI launch without running an Agent."""
+        request = LaunchRequest(**parse_launch_options(get_args([str(path), "Adder", "--backend", "blank", *args])))
+        with ExitStack() as cleanup:
+            return prepare_launch(request, cleanup=cleanup)[0]
+    prepared = launch(root, "--application", "formal:formal", "--source", str(ROOT / "examples/Adder"), "--prepare-only")
+    target = Path(prepared.workspace)
+    assert prepared.cfg.get_value("runtime_options.ut_workers") == 7
+    (target / ".ucagent/setting.yaml").write_text("runtime_options:\n  ut_timeout: 816\n")
+    resumed = launch(target)
+    assert resumed.workflow_ref == "formal:formal" and resumed.cfg.get_value("runtime_options.ut_timeout") == 816
+    with pytest.raises(ValueError, match="does not match"):
+        launch(target, "--application", "toffee-ut:ut")
+    assert read_project(target)["launch"]["applications"] == ["formal:formal"]
+    source = tmp_path / "empty"
+    source.mkdir()
+    with pytest.raises(RuntimeError, match="preparation failed"):
+        launch(root, "--application", "formal:formal", "--source", str(source), "--prepare-only")
+    partial = next(root.glob("task-2@*"))
+    with pytest.raises(ValueError, match="incomplete"):
+        launch(partial)
+    cfg = tmp_path / "empty.yaml"
+    cfg.write_text("applications: []\ntemplate: null\nstage: []\n")
+    with pytest.raises(ValueError, match="requires an application"):
+        launch(root, "--source", str(source), "--prepare-only", "--config", str(cfg))
+
+
+def test_deleted_single_stays_removed_until_new_execution(web_projects, monkeypatch, tmp_path):
+    """Discovery must not resurrect the execution the operator just removed."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    server, client = web_projects
+    single, old = stopped_cli_single(Path(server.workspace))
+    key = read_project(single)["task_id"]
+    server._discover_singles()
+    assert client.delete(f"/api/task/{key}", params={"expected_client_id": old}).is_success
+    server._discover_singles()
+    assert client.get(f"/api/task/{key}").status_code == 404
+    declare_project(server.workspace, "multi")
+    assert client.post("/api/projects", json={"workspace": "."}).json()["project"]["mode"] == "multi"
+
+
+def test_single_preserves_relative_management_plugin_roots(process_fixture, monkeypatch):
+    """Load a local application from the management root before and after allocation."""
+    root, plugin, _ = process_fixture
+    (root / ".ucagent").mkdir()
+    (root / ".ucagent/setting.yaml").write_text(
+        f"plugin:\n  search_paths: [../{plugin.name}]\napplications: [multi-evidence:verify]\n")
+    monkeypatch.chdir(root.parent)
+    request = LaunchRequest(**parse_launch_options(get_args([
+        str(root), "DUT", "--source", str(root), "--prepare-only", "--backend", "blank"])))
+    with ExitStack() as cleanup:
+        task = prepare_launch(request, cleanup=cleanup)[0]
+    assert task.workflow_ref == "multi-evidence:verify"
+    monkeypatch.chdir(task.workspace)
+    request = LaunchRequest(**parse_launch_options(get_args([task.workspace, "DUT", "--backend", "blank"])))
+    with ExitStack() as cleanup:
+        resumed = prepare_launch(request, cleanup=cleanup)[0]
+    assert resumed.workflow_ref == task.workflow_ref
+    assert Path(resumed.plugins[0].source) == plugin / "ucagent-plugin.toml"
+
+
+def test_prepared_local_task_blocks_external_import_before_discovery(web_projects, tmp_path):
+    """An unregistered local directory still owns its task number."""
+    server, client = web_projects
+    local = single_workspace(Path(server.workspace))
+    external = single_workspace(tmp_path / "foreign")
+    response = client.post("/api/projects", json={"workspace": str(external)})
+    assert response.status_code == 400 and "another project" in response.text
+    assert server._open_project(str(local))["task_id"] == "task-1"
+
+
+def test_in_place_adoption_keeps_primary_workflow(tmp_path, monkeypatch):
+    """An explicit in-project workflow must not redirect subsequent resumes."""
+    monkeypatch.chdir(tmp_path)
+    target = single_workspace(tmp_path / "root", "Adder")
+    (target / "ut_project/testbenches/adder/tests").mkdir(parents=True)
+    (target / "ut_project/testbenches/adder/env.py").touch()
+    (target / "ut_project/__init__.py").touch()
+    (target / "Adder").mkdir()
+    (target / "Adder/Adder.v").write_text("module Adder; endmodule")
+    (target / "Adder/README.md").write_text("Adder")
+    for extra, workflow in (([], "ut"), (["--application", "toffee-ut:adopt"], "adopt"), ([], "ut")):
+        args = get_args([str(target), "Adder", "--backend", "blank", "--no-embed-tools", *extra])
+        with ExitStack() as cleanup:
+            task = prepare_launch(LaunchRequest(**parse_launch_options(args)), cleanup=cleanup)[0]
+            assert task.workflow_ref == f"toffee-ut:{workflow}"
+        assert read_project(target)["launch"]["applications"] == ["toffee-ut:ut"]

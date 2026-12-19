@@ -92,6 +92,14 @@ class ProjectClient:
             return actor_transcript(self.workspace, snapshot, **params)
         return self.request("session/events", **vars(stream), **params)
 
+    def _direct_single(self, row):
+        """Only address a Single locally when attached to that exact execution."""
+        if self.role != "single":
+            return False
+        if (row["task_id"], row["client_id"]) != (self.task_id, self.client_id):
+            raise ValueError("Single execution changed. Reattach before sending commands.")
+        return True
+
     def send(self, row, text, *, command, session_id):
         """Keep page commands separate from guidance delivered through the Super."""
         if row.get("sub_id"):
@@ -99,7 +107,7 @@ class ProjectClient:
                                 attempt=row["sub_attempt"], message=text, session_id=session_id)
         single = row["agent_role"] == "single"
         line = text if command else ("chat " if single else "workflow_message ") + shlex.quote(text)
-        if single:
+        if self._direct_single(row):
             return self.request("cmd", body={"cmd": line, "session_id": session_id})
         return self.control("command", row["task_id"], row["client_id"], command=line, session_id=session_id)
 
@@ -107,13 +115,13 @@ class ProjectClient:
         """Preserve the issue and revision observed by the attached user."""
         payload = {**request, "session_id": self.session_id, "client_id": row["client_id"],
                    "expected_revision": row["control_revision"]}
-        if row["agent_role"] == "single":
+        if self._direct_single(row):
             return self.request("runtime/recover", body=payload)
         return self.control("recover", row["task_id"], row["client_id"], recovery=payload)
 
     def pause(self, row):
         """Target the observed single or managed execution."""
-        if row["agent_role"] == "single":
+        if self._direct_single(row):
             return self.request("runtime/pause", body={"expected_client_id": row["client_id"]})
         return self.control("pause", row["task_id"], row["client_id"])
 

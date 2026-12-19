@@ -87,6 +87,8 @@ def parse_launch_options(args) -> dict:
         validate_task_name(args.task_name)
     if args.prepare_options is not None and (not has_startup_workflow or args.dut is None or internal_super or args.as_master is not None):
         raise ValueError("--prepare-options requires a DUT and a task workflow")
+    if args.prepare_only and args.emulate_config:
+        raise ValueError("--prepare-only cannot be combined with --emulate-config")
     if args.prepare_only and (role == "global" or internal_super or args.as_master is not None):
         raise ValueError("--prepare-only requires Single mode")
     if args.source is not None and (internal_super or args.as_master is not None):

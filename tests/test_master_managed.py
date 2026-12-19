@@ -261,7 +261,7 @@ def test_single_cannot_be_relaunched_as_super(managed):
     server, request = managed
     from ucagent.util.project import allocate_task_workspace, declare_project
     task_id, original = allocate_task_workspace(server.workspace, "DUT", request["workflow"])
-    declare_project(original, "single", "DUT", task_id=task_id, workflow=request["workflow"])
+    declare_project(original, "single", "DUT", task_id=task_id, workflow=request["workflow"], prepared=True)
     progress = {"dut_name": "DUT", "workflow_ref": request["workflow"], "config_file": request["config"],
                 "stage_index": 1, "all_completed": False}
     (original / ".ucagent/ucagent_info.json").write_text(json.dumps(progress))
@@ -542,7 +542,7 @@ def test_deleted_task_keeps_history_and_publishes_removal(managed):
     task_id = task["task_id"]
     with TestClient(server._app) as client:
         client.auth = ("", server.password)
-        assert client.delete(f"/api/task/{task_id}").status_code == 200
+        assert client.delete(f"/api/task/{task_id}", params={"expected_client_id": task["client_id"]}).status_code == 200
         assert client.get(f"/api/task/{task_id}").status_code == 404
         history = client.get(f"/api/task/{task_id}/history")
         assert history.status_code == 200
@@ -782,7 +782,8 @@ def test_stop_rejects_stale_execution_before_mutating_task(managed):
     assert task['process_status'] == 'stopped'
 
 
-def test_stop_accepts_real_cmd_response_without_signalling_process(managed, tmp_path, monkeypatch):
+@pytest.mark.parametrize("role", ["single", "super"])
+def test_stop_accepts_real_cmd_response_without_signalling_process(managed, tmp_path, monkeypatch, role):
     """An accepted shutdown from the actual CMD route must drain rather than fall back to SIGTERM."""
     from test_runtime_host import make_host
     from ucagent.interfaces.server.api_cmd.server import ControlApiServer
@@ -795,15 +796,18 @@ def test_stop_accepts_real_cmd_response_without_signalling_process(managed, tmp_
     host.start()
     child = ControlApiServer(host.controller, host_control=host, operations=host.operations,
                              registry=host.registry, services=host.services, password='test-password')
+    task['agent_role'] = role
+    child._console_capture.events.identity['client_id'] = task['client_id']
     terminated = []
     monkeypatch.setattr(server, '_terminate_task', lambda *args, **kwargs: terminated.append(True))
     try:
         with TestClient(child._app) as cmd, TestClient(server._app) as master:
-            def post(url, *, json, headers, timeout):
+            def post(url, *, json, params, headers, timeout):
                 """Bridge the Master stop call to the real child command protocol."""
-                return cmd.post('/api/cmd', json=json, auth=('', 'test-password'))
+                assert params == {"expected_client_id": task["client_id"]}
+                return cmd.post('/api/cmd', json=json, params=params, auth=('', 'test-password'))
             monkeypatch.setattr('requests.post', post)
-            response = master.post(f"/api/task/{task['task_id']}/stop", auth=('', 'operator-test'))
+            response = master.post(f"/api/task/{task['task_id']}/stop", auth=('', 'operator-test'), json={"expected_client_id": task["client_id"]})
             assert response.status_code == 200, response.text
             assert response.json()['task']['process_status'] == 'stopping'
             assert not terminated
@@ -821,10 +825,10 @@ def test_stop_still_terminates_when_rejected_or_explicitly_forced(managed, monke
     task.update(process_status='running', cmd_api={'status': 'running', 'host': '127.0.0.1', 'port': 12345})
     terminated = []
     monkeypatch.setattr(server, '_terminate_task', lambda task, force=False: terminated.append(force))
-    monkeypatch.setattr('requests.post', lambda *args, **kwargs: SimpleNamespace(raise_for_status=lambda: None,
+    monkeypatch.setattr('requests.post', lambda *args, **kwargs: SimpleNamespace(status_code=200, raise_for_status=lambda: None,
         json=lambda: {'status': 'accepted', 'data': {'state': command_state}}))
     with TestClient(server._app) as client:
-        response = client.post(f"/api/task/{task['task_id']}/stop", auth=('', 'operator-test'), json={'force': force})
+        response = client.post(f"/api/task/{task['task_id']}/stop", auth=('', 'operator-test'), json={'force': force, 'expected_client_id': task['client_id']})
         assert response.status_code == 200, response.text
     assert terminated == [force]
 
@@ -914,8 +918,8 @@ def test_delete_unprepared_super_releases_name(managed, stop_first):
     with TestClient(server._app) as client:
         client.auth = ("", "operator-test")
         if stop_first:
-            assert client.post(f"/api/task/{task['task_id']}/stop", json={}).status_code == 200
-        assert client.delete(f"/api/task/{task['task_id']}").status_code == 200
+            assert client.post(f"/api/task/{task['task_id']}/stop", json={"expected_client_id": task["client_id"]}).status_code == 200
+        assert client.delete(f"/api/task/{task['task_id']}", params={"expected_client_id": task["client_id"]}).status_code == 200
     assert not Path(task["workspace_dir"]).exists()
     replacement = server._run_task_launch({**request, "submission_key": "replacement"})
     assert replacement["task_id"] != task["task_id"]
@@ -927,7 +931,7 @@ def test_stop_verification_tasks_defaults_to_all_active_managed_tasks(managed, m
     server, _ = managed
     for task_id, status, role in (("task-2", "running", "super"), ("task-3", "starting", "single"),
                                   ("task-4", "stopped", "super"), ("task-5", "running", "global"),
-                                  ("task-6", "preparing", "single")):
+                                  ("task-6", "preparing", "single"), ("task-7", "waiting", "super")):
         server._tasks[task_id] = {"task_id": task_id, "client_id": task_id, "process_status": status,
                                   "task_name": task_id, "agent_role": role}
     stopped = []
@@ -935,10 +939,10 @@ def test_stop_verification_tasks_defaults_to_all_active_managed_tasks(managed, m
 
     result = server.stop_verification_tasks()
 
-    assert set(stopped) == {"task-2", "task-3"}
-    assert {row["task_id"] for row in result["tasks"]} == {"task-2", "task-3"}
+    assert set(stopped) == {"task-2", "task-3", "task-6", "task-7"}
+    assert {row["task_id"] for row in result["tasks"]} == {"task-2", "task-3", "task-6", "task-7"}
     assert all(row["state"] == "stop_requested" for row in result["tasks"])
-    for task_id in ("task-2", "task-3", "task-4", "task-5", "task-6"):
+    for task_id in ("task-2", "task-3", "task-4", "task-5", "task-6", "task-7"):
         server._tasks.pop(task_id)
 
 
@@ -987,4 +991,55 @@ def test_stop_verification_tasks_reaches_live_agents_without_task_records(manage
     assert len(calls) == 1
     assert calls[0][0][0].endswith("/api/cmd")
     assert calls[0][1]["json"] == {"cmd": "shutdown"}
+    assert calls[0][1]["params"] == {"expected_client_id": "orphan-agent"}
     assert result["tasks"] == [{"task_id": "task-9", "state": "stop_requested", "message": "Shutdown requested"}]
+
+
+def test_resume_charges_each_new_execution_once(managed, monkeypatch):
+    """Manual Resume is a new execution even without a caller-supplied submission key."""
+    server, request = managed
+    task = prepare(server, request)
+    def launch(req, ws, prepared):
+        """Reserve the real task row while avoiding an external model process."""
+        return server._enqueue_waiting_task(req, ws, prepared)
+    monkeypatch.setattr(server, "_launch_validated_task", launch)
+    keys = {task["submission_key"]}
+    for attempt in (1, 2):
+        task.update(process_status="failed", task_outcome="failed", evidence_status="missing")
+        task = server._run_relaunch({"task_id": task["task_id"], "expected_client_id": task["client_id"]})
+        keys.add(task["submission_key"])
+        assert task["failure_count"] == attempt
+    assert len(keys) == 3
+    task.update(process_status="failed", task_outcome="failed", evidence_status="missing")
+    with pytest.raises(ValueError, match="budget"):
+        server._run_relaunch({"task_id": task["task_id"], "expected_client_id": task["client_id"]})
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_single_stop_respects_child_identity_and_bounds_shutdown(managed, monkeypatch, conflict):
+    """Reject a different child or terminate a non-draining executor once after its grace period."""
+    server, request = managed
+    task = prepare(server, request)
+    task.update(agent_role="single", process_status="running",
+                cmd_api={"status": "running", "host": "127.0.0.1", "port": 12345})
+    calls = []
+    monkeypatch.setattr(server, "_terminate_task", lambda task, force=False: calls.append(task["client_id"]))
+    monkeypatch.setattr(server, "_probe_child_service", lambda *args: True)
+    monkeypatch.setattr("requests.post", lambda *args, **kwargs: SimpleNamespace(
+        status_code=409 if conflict else 200, raise_for_status=lambda: None,
+        json=lambda: {"status": "accepted", "data": {"state": "running"}}))
+    with TestClient(server._app) as client:
+        response = client.post(f"/api/task/{task['task_id']}/stop", auth=("", "operator-test"),
+                               json={"expected_client_id": task["client_id"]})
+    assert not calls
+    if conflict:
+        assert response.status_code == 409 and task["process_status"] == "running"
+        assert not task.get("stop_requested")
+        return
+    assert response.status_code == 200 and task["shutdown_deadline"] > 0
+    server._refresh_task_states()
+    assert not calls
+    task["shutdown_deadline"] = 1
+    server._refresh_task_states()
+    server._refresh_task_states()
+    assert calls == [task["client_id"]]

@@ -217,7 +217,7 @@ make as_master  # 从源码启动同一 Web 管理服务
 
 ### 文件上传与结果查看
 
-- **Launch：** 在浏览器中创建工作区、上传 RTL 和规格、解析模块、编译，并预览启动命令。
+- **Launch** 支持选择或上传 RTL 和需求文件、选择工作流、预览命令和提交任务。
 - **Agent：** 查看阶段产物及文件 Diff；按需设置人工检查（HM）、跳过（Skip）及 LLM 检查（LFail/LPass），支持批量操作。
 
 容器部署、已有 Agent 接入及完整操作见 [Web Master 指南](https://ucagent.open-verify.cc/content/02_usage/07_web_master/)。

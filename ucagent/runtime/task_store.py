@@ -69,11 +69,16 @@ class TaskStore:
             "owner": row["task_id"], "client": row["client_id"], "status": row.get("status", "unknown")})
 
     def workspace_name_in_use(self, name):
-        """Look up a custom Super name in current workspace reservations."""
+        """Check active reservations and resumable workspaces for a custom task name."""
         self.flush()
         with self.db.lock:
             return self.db.connection.execute(
-                "SELECT 1 FROM records WHERE collection='workspaces' AND json_extract(data,'$.task_name')=? LIMIT 1",
+                # A deleted failed attempt can retain files and history without reserving its name.
+                """SELECT 1 FROM records w WHERE w.collection='workspaces' AND json_extract(w.data,'$.task_name')=?
+                   AND (coalesce(json_extract(w.data,'$.workflow_preparation.status'),'ready')
+                        NOT IN ('pending','failed','interrupted') OR EXISTS (
+                            SELECT 1 FROM records t WHERE t.collection='tasks' AND t.key=w.business AND t.workspace=w.key))
+                   LIMIT 1""",
                 (name,)).fetchone() is not None
 
     @staticmethod
@@ -525,9 +530,10 @@ class TaskStore:
             parameters.extend((root, prefix, prefix[:-1] + "0"))
         role = "coalesce(json_extract(data,'$.agent_role'),'')"
         prefix = str(Path(roots[0]).resolve()).rstrip("/") + "/"
+        single_path = "json_extract(data,'$.workspace_dir')"
         clauses.append(f"(({role} NOT IN ('single','global') AND workflow IN ("
                        + ",".join("?" for _ in workflows) + ") AND (" + " OR ".join(sources) + "))"
-                       + f" OR ({role}='single' AND substr(source,1,?)=? AND instr(substr(source,?),'/')=0))")
+                       + f" OR ({role}='single' AND substr({single_path},1,?)=? AND instr(substr({single_path},?),'/')=0))")
         parameters.extend((len(prefix), prefix, len(prefix) + 1))
         with self.db.lock:
             row = self.db.connection.execute("SELECT count(*), coalesce(sum(CASE WHEN "

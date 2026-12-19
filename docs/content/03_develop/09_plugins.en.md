@@ -256,7 +256,7 @@ name = "ucagent-design-with-ppa"
 version = "0.4.7"
 requires-python = ">=3.11"
 dependencies = [
-  "UCAgent>=2.4.0,<3.0.0",
+  "UCAgent>=2.4.5,<4.0.0",
   "uc-toffee[runner]>=2.4,<3",
   "vcdvcd>=2.3.5,<3.0.0",
   "pylibfst>=0.2.1,<0.3.0",
@@ -268,7 +268,7 @@ design-with-ppa = "design_with_ppa.plugin:get_plugin"
 
 Both the core and plugin must be installed in the same Python environment. Install the core first according to UCAgent instructions, then install the plugin's local directory, wheel, or published distribution package; do not assume the example package is published on PyPI. `requires_ucagent` and the distribution package's UCAgent dependency ranges should be consistent, using the lower bound of a version verified in practice.
 
-Python's distribution metadata makes the installed application discoverable. Run the following from the repository root with `UCAgent>=2.4.0,<3.0.0` installed. If the core in your checkout has an earlier version number, follow the paired source installation steps in `ucagent/applications/DesignWithPPA/README.md` instead.
+Python's distribution metadata makes the installed application discoverable. Run the following from the repository root with `UCAgent>=2.4.5,<4.0.0` installed. If the core in your checkout has an earlier version number, follow the paired source installation steps in `ucagent/applications/DesignWithPPA/README.md` instead.
 
 ```bash
 python3 -m pip install ./ucagent/applications/DesignWithPPA
@@ -657,7 +657,9 @@ Declare top-level business configuration sections with `Plugin(config_sections=(
 | `purpose` | Describe when to use the workflow in the Global catalog. Defaults to an empty string. |
 | `inputs` | Map handoff file paths to descriptions, e.g. `{"inputs/spec.md": "Accepted specification"}`. Paths must be under `inputs/`. The keys supplied to Global must match this declaration exactly. |
 | `outputs` | Map workspace-relative handoff files to descriptions, e.g. `{"output/review.md": "Review report"}`. |
+| `in_place_for` | Tuple of workflow names in this application whose prepared Single tasks can run this workflow explicitly without replacing their declared workflow. |
 | `prepare_workspace` / `preparation_schema` | Callback for preparing a new workspace and the type of its options. A schema requires the callback and must subclass `PreparationOptions`. |
+| `validate_launch_source` / `launch_source_help` | Web preview and submission call the optional read-only validator with keyword arguments `source`, `dut_name`, `categories` (relative path to file category) and `output`. Raise `ValueError` for invalid selections. A nonempty help string requires a validator and replaces the default Main RTL and Verification Needs requirements with the workflow’s own instructions and checks. |
 | `guide_doc_paths` | Appends this workflow's exclusive runtime guide_doc |
 | `template_dir` | The specific template directory, e.g., `root / "templates" / "unit_design"`. Rendering looks under its parent for the workflow YAML's `template: unit_design` |
 | `template_target` | Workspace-relative target template, e.g., `{OUT}`; must stay inside the workspace and must not be its root or overlap a read-only directory |
@@ -719,7 +721,7 @@ python3 -m build ./ucagent/applications/DesignWithPPA
 
 The `vcdvcd` and `--no-deps` steps are specific to this example with the framework and its dependencies installed from the same checkout. For other plugins, install their own `pyproject.toml` dependencies and substitute the correct project paths. By default, `python3 -m build` builds an sdist and then a wheel from that sdist to avoid stale files from the checkout's `build/` cache. The default `uv build` process is equivalent. Avoid running only `python3 -m build --wheel` on a tree with old caches.
 
-Also verify the wheel outside the checkout. DesignWithPPA requires `UCAgent>=2.4.0,<3.0.0`. Set `UCAGENT_WHEEL` to the absolute path of the framework wheel under test that meets this constraint. If none is available, report source validation only.
+Also verify the wheel outside the checkout. DesignWithPPA requires `UCAgent>=2.4.5,<4.0.0`. Set `UCAGENT_WHEEL` to the absolute path of the framework wheel under test that meets this constraint. If none is available, report source validation only.
 
 ```bash
 python3 -m venv /tmp/design-with-ppa-verify
@@ -789,6 +791,8 @@ External tool dependencies should declare the actual console command, version ar
 Plugin cleanup entry points are development conveniences and must not rely on Git status to decide what to delete. Restrict cleanup targets to explicit output, build, and cache directories inside the plugin root, reject attempts to widen the scope via overridable workspace or output parameters, and leave tracked source files and local source edits untouched. Before release, verify in a temporary directory that target caches are removed, unrelated files remain intact, and paths outside the plugin root are never touched.
 
 ## Workflow workspace preparation
+
+For selected inputs, use `ctx.includes(path)` during layout discovery. `ctx.source_categories` maps relative source paths to file categories. Use `ctx.copy(source, destination)` so preparation can locate staged configuration files and verify the contents of selected non-`misc` inputs.
 
 `PluginWorkflow.prepare_workspace` optionally declares a callback that takes one `WorkspacePreparation` context. If supplied, `preparation_schema` must subclass `PreparationOptions` (strict Pydantic validation) and requires a callback. Global exposes the schema through `ListWorkflows`. When Global prepares a task with no hook, the runtime copies the supplied source workspace safely.
 

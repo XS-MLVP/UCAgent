@@ -23,12 +23,15 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
     options["workspace"] = configuration_workspace
     discovery = get_config(options.get("config_file"), discovery_overrides(options.get("cfg_override")),
                            configuration_workspace, discovery=True)
+    discovery.update_template({"WORKSPACE": configuration_workspace, "DUT": options["dut_name"],
+                               "OUT": options.get("output") or ""})
     project = Path(configuration_workspace)
     role = agent_role(discovery)
     internal_super = discovery.get_value("agent_run.agent_role") == "super"
     mode = "multi" if role == "global" else "super" if internal_super else "single"
     identity = read_project(project)
     application_selectors = None
+    auxiliary = False
     if not request.master and not request.emulate_config:
         workflow_task = False
         if mode in {"single", "super"}:
@@ -37,13 +40,37 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
                 configured_plugin_search_paths,
                 resolve_application_selection,
             )
-            selectors = (application_selectors if application_selectors is not None else
-                         request.applications if request.applications is not None else
-                         configured_application_selectors(
-                             discovery, skip_default=discovery.get_value("workflow_config_file") is not None))
+            if mode == "single" and identity and identity["mode"] == "super":
+                raise ValueError("A Super directory cannot be a Single management root. Use a separate root and --source.")
+            existing = identity and identity["mode"] == mode
+            if existing and identity.get("prepared") is not True:
+                raise ValueError("Task preparation is incomplete. Retry preparation or create a new task.")
+            selectors = request.applications
+            if selectors is None:
+                configured = configured_application_selectors(
+                    discovery, skip_default=discovery.get_value("workflow_config_file") is not None)
+                origin = discovery.__dict__.get("_config_sources", {}).get("applications")
+                explicit_empty = mode == "single" and configured == [] and origin == "startup override"
+                if existing and mode == "single" and options.get("config_file") and configured == []:
+                    config = resolve_user_config_file(options["config_file"], os.path.expanduser("~"),
+                                                      discovery.get_value("lang", "zh"))
+                    explicit_empty = explicit_empty or origin == os.path.abspath(config)
+                if existing and not explicit_empty:
+                    selectors = identity.get("launch", {}).get("applications") or [identity["workflow"]]
+                else:
+                    selectors = configured
             application_selectors = selectors
             _, selected = resolve_application_selection(selectors, search_paths=configured_plugin_search_paths(discovery))
             workflow_task = selected is not None
+            if request.prepare_only and not workflow_task:
+                raise ValueError("--prepare-only requires an application workflow")
+            if existing and selected:
+                owner, workflow = selected
+                selected_ref = f"{owner.plugin.name}:{workflow.name}"
+                auxiliary = (mode == "single" and request.applications is not None and
+                             identity["workflow"] in {f"{owner.plugin.name}:{name}" for name in workflow.in_place_for})
+                if selected_ref != identity["workflow"] and not auxiliary:
+                    raise ValueError("Selected application workflow does not match the task directory")
         if mode == "single" and not (identity and identity["mode"] == "single") and workflow_task:
             source = request.source
             if source is None and (request.create_dut or (project / options["dut_name"]).is_dir()):
@@ -71,9 +98,6 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
         if mode in {"single", "super"} and workflow_task:
             declare_project(project, mode, options["dut_name"], task_id=identity["task_id"],
                             workflow=identity["workflow"], task_name=identity.get("task_name"))
-            configured_workflow = discovery.get_value("workflow_ref")
-            if configured_workflow and configured_workflow != identity["workflow"]:
-                raise ValueError("Selected application workflow does not match the task directory")
         elif mode == "multi":
             declare_project(project, mode, options["dut_name"])
     if role == "global" or request.master:
@@ -149,7 +173,12 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
             "plugin_runtime_config_keys", "seed",
         ) if key in options},
     )
-    if not request.master and discovery.get_value("agent_run.agent_role") is None and not request.emulate_config and (mode == "multi" or identity is not None):
+    if (not request.master and not request.emulate_config and mode in {"single", "super"}
+            and identity and workflow_task and not auxiliary):
+        if prepared.workflow_ref != identity["workflow"]:
+            raise ValueError("Resolved application workflow does not match the task directory")
+    if (not request.master and not auxiliary and discovery.get_value("agent_run.agent_role") is None
+            and not request.emulate_config and (mode == "multi" or identity is not None)):
         config_path = resolve_user_config_file(
             options.get("config_file"), os.path.expanduser("~"), prepared.cfg.get_value("lang", "zh"))
         # A startup Super belongs to its own task. Reopening Global must not resubmit it.

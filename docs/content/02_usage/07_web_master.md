@@ -78,7 +78,7 @@ Master 模式下的 `--backend` 仅用于设置 Launch 页启动子 Agent 时的
 
 共享队列仍受 `master_api.max_task_count` 的物理任务上限约束；Multi 还会额外管理会话执行容量与命名资源，任务暂停后需要等正在执行的任务进程完全退出才会释放名额。Global 的默认会话、复用判定与功能差异见 [Global Agent](13_global_agent.md)。
 
-Master Console/TUI 提供 `stop_tasks` 停止全部运行中的 Single 和 Super 验证任务，或用 `stop_tasks task-2` 指定任务。命令会请求任务正常关闭，并汇报每个任务的停止请求结果。退出 Master 本身不会停止这些托管任务。
+在 Master Console/TUI 中运行 `stop_tasks` 可取消排队或准备中的 Single 和 Super，并请求运行中的任务正常关闭。`stop_tasks task-2` 只选择一个任务。命令会逐项报告结果。退出 Master 本身不会停止已启动的托管进程。
 
 ### 2.2 连接 Agent 到 Master
 
@@ -166,9 +166,11 @@ docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8
 
 文件浏览默认使用安装源码旁的 `examples/`，`launch.file_browser_roots` 中的目录作为附加来源。如果这些目录都不存在，浏览器会显示 Master 工作区。通过 **Add Path** 添加的目录在当前 Master 进程内有效，需重启后保留的路径可写入该配置。启动时仅复制勾选的文件，保留它们在 DUT 来源目录下的相对路径，准备结果写入新任务目录。
 
-**Upload Files** 将本地选中的文件暂存到 Master，并自动选入 DUT 文件表。上传文件在任务准备完成或删除未启动的任务时清理。浏览器中选择一个 YAML 文件后点击 **Apply YAML Config**，页面会应用 YAML 中的启动字段和文件分类；文件路径相对于 YAML 所在的浏览根解析，必须留在该浏览根内。
+**Upload Files** 将本地文件暂存到 Master。每次上传只允许一个任务成功领取。准备失败时保留来源供 **Retry preparation** 使用，准备成功或显式删除记录后清理。另一个任务需要重新上传。正常关闭 Master 时会清理尚未领取的上传。
 
-启用 **Batch** 后，可从服务器文件浏览器选择多个 YAML 并点击 **Add YAML Tasks**。**Launch Batch** 按队列顺序为每个 YAML 提交一个任务，复用当前 Single/Multi 选择和共同环境设置。遇到首个提交失败会暂停，已成功项保留状态，再次启动会跳过成功项并从失败项继续。Batch 表示多个 YAML 启动请求，与 Multi 模式下的 Super/Sub 工作流无关。
+选择 YAML 后点击 **Apply YAML Config** 应用启动字段和文件分类。文件引用（含 `config`）相对 YAML 所在目录解析，必须留在浏览根内。手工指定来源目录内的配置时，需勾选该文件并标记为 **Config**。启动时使用工作流准备好的副本。切换清单时，上份清单独有的字段恢复到导入前的值，导入后手动修改的值会保留。YAML 可指定业务配置中声明的后端。请等当前预览更新后再提交。
+
+启用 **Batch** 后，从服务器文件浏览器选择 YAML 并点击 **Add YAML Tasks**。**Launch Batch** 按队列顺序提交，复用当前模式、工作流和环境设置。YAML 中的 `backend` 等启动字段优先于表单默认值。解析或提交失败的条目显示错误，其他条目继续。修正原文件后再次点击 **Launch Batch**，会重读失败项并跳过已受理任务。**Clear Batch** 仅清空页面队列，可在下一批复用相同路径，已提交的任务仍保留在 Master 中。
 
 页面顶部是 DUT 浏览区，中间启动配置占据整行，Single/Multi 以紧凑选项显示在配置区标题旁。底部环境变量和命令预览在桌面端并排，窄屏自动纵向排列。主题复用 Master 的 Dark、Light、Graphite 设置，并保持已保存的选择。
 
@@ -178,7 +180,7 @@ CLI 参数由 `launch.default_args` 生成。命令预览复用执行器的命�
 
 **Advanced task options** 默认折叠，用于设置工作流参数、准备参数和 Multi 配置档。需要前序产物的工作流会列出输入路径，每个输入引用填写 `task_id`、`client_id` 和 `path`。
 
-Single 可使用配置启用的进程或容器执行器。容器执行使用相同绝对路径的工作区挂载，集群节点需要能够访问该路径。Multi 使用本地进程执行 Super，并使用所选 `multi.global.launch_profiles` 的委派设置。工作流准备在任务队列内执行，任务目录在准备失败后保留。修复原因后，在任务详情点击 **Retry preparation**。已结束且准备完成的任务可点击 **Resume task** 恢复，目录与任务编号保持不变。
+Single 使用已配置的进程或容器执行器，容器节点必须以相同绝对路径挂载任务目录。Multi 在本机运行 Super，使用 `multi.global.launch_profiles`、`multi.global.policy.max_parallel_supers` 和 `multi.global.policy.resources` 中的命名资源容量。预览和提交都会检查准备参数。若排队后准备失败，请查看准备日志，排除原因后点击 **Retry preparation**。已完成准备且执行结束的任务可点击 **Resume task**。两种操作均保留任务编号。Web Multi 恢复执行时会核对首次调度时的业务配置。若已修改，请恢复原配置或新建任务。
 
 ### 4.3 并行任务上限与等待队列
 
@@ -202,7 +204,9 @@ Single 可使用配置启用的进程或容器执行器。容器执行使用相�
 2. 分页查看任务
 3. 查看任务详情（命令、注册状态、PID）
 4. 查看 stdout/stderr 日志
-5. 勾选 **Show delete** 后才能操作 **Stop** 和 **Delete**。这里的 **Stop** 请求成功后，页面会在 3 秒后自动尝试删除任务记录。任务仍在停止中时，服务端会拒绝删除。若只想停止并保留记录，在 Dashboard 勾选 **Show stop**，再点正在启动或运行的托管实例旁的 **Stop**。
+5. 勾选 **Show delete** 后可操作 **Stop** 和 **Delete**。停止会保留记录，执行结束后可另行删除，删除会归档该次执行并从当前列表移除。HTTP 客户端须在 `POST /api/task/{task_id}/stop` 的 JSON 请求体或 `DELETE /api/task/{task_id}` 的查询参数中传入 `expected_client_id`。`POST /api/relaunch` 恢复已有执行时也须在 JSON 中提供 `expected_client_id`。发生冲突时请刷新。不同管理根下的同号任务需用不同 Master 打开。
+
+托管任务运行中，**Stop** 先通过子任务命令服务请求正常退出。服务不可用或请求被拒绝时，Master 可直接终止执行进程。请求被受理后，最多等待 30 秒完成清理。执行身份冲突时需刷新页面。删除准备失败的记录会释放任务名，保留未完成的目录和历史。需要沿用任务编号时，请保留记录并使用 **Retry preparation**。
 6. 在 Launch Queue 面板调整等待任务的启动顺序并撤销等待任务（见 4.3）
 
 ### 5.2 典型排障路径
@@ -270,13 +274,7 @@ Single、Super、Sub 共用阶段、工具、统计、文件与输出区布局�
 
 ### 6.5 报告与波形同步
 
-使用压缩工作区启动任务时，子 Agent 的 `master_api.sync_workspace.on_stage_complete` 和 `on_exit` 默认在阶段完成及退出时将工作区同步回 Master。默认规则保留单元测试结果目录（默认为 `ut_project/results/`）与 Picker 原生数据库，排除缓存等临时文件。依赖原运行路径的情形见 [VCS 查看指南](10_vcs.md)和 [UVS 配置](15_simulators.md#uvs)。
-
-`master_api.sync_workspace.ignore_patterns` 同时控制 Master 端的打包下载与子 Agent 端的打包回传，两端各自读取自己生效的配置：
-
-- 自定义列表会完整替换默认列表，配置时注意不要漏掉关键产物。
-- 排除 DUT 数据库会影响子任务的覆盖率收集；排除结果目录会导致 Master 端缺少报告及关联波形。
-- 修改配置后需重新加载相关服务或任务，已被过滤掉的文件不会自动补回。
+Launch 直接使用准备好的任务目录（`use_zip_workspace: false`），报告和波形保留在该目录中。查看器需要原运行路径时，请参阅 [VCS 查看指南](10_vcs.md)和 [UVS 配置](15_simulators.md#uvs)。
 
 ---
 

@@ -21,7 +21,7 @@ def single_task(parent, name):
     """Create one declared Single using the current workspace task identity."""
     task_id = allocate_task_id(parent)
     root = task_directory(parent, task_id, "DUT", "toffee-ut:ut", name)
-    declare_project(root, "single", "DUT", task_id=task_id, workflow="toffee-ut:ut", task_name=name)
+    declare_project(root, "single", "DUT", task_id=task_id, workflow="toffee-ut:ut", task_name=name, prepared=True)
     return root
 
 
@@ -238,3 +238,30 @@ def test_web_history_survives_workspace_removal(web_projects, tmp_path, monkeypa
     assert browser.post("/api/history/viewer", params={"project": key, "client": client}).status_code == 200
     assert browser.get(f"/project/{key}/{client}/cmd/").status_code in {403, 404}
     assert not root.exists()
+
+
+def test_global_attach_routes_single_actions_to_the_selected_client():
+    """A Global transport must relay actor commands even when the actor is a Single."""
+    client = ProjectClient.__new__(ProjectClient)
+    client.task_id, client.client_id, client.session_id, client.role = "global", "owner", "session", "global"
+    calls = []
+    client.request = lambda path, **kwargs: calls.append((path, kwargs["body"]))
+    row = {"agent_role": "single", "task_id": "task-1", "client_id": "execution", "control_revision": 2}
+    client.send(row, "pwd", command=True, session_id="page")
+    client.pause(row)
+    client.recover(row, {"action": "review"})
+    assert [body["action"] for _, body in calls] == ["command", "pause", "recover"]
+    assert all(path == "session/action" and (body["task_id"], body["client_id"]) == ("task-1", "execution")
+               for path, body in calls)
+
+
+def test_archived_single_retains_display_identity(tmp_path):
+    """Keep role and human-readable names in the saved Global list."""
+    from types import SimpleNamespace
+    from ucagent.runtime.project_runs import archive_agents
+    row = {"task_id": "task-1", "client_id": "run", "agent_role": "single",
+           "task_name": "demo", "display_name": "task-1@DUT@formal@formal@demo"}
+    session = SimpleNamespace(events=SimpleNamespace(transcript=SimpleNamespace(root=tmp_path)),
+        views=SimpleNamespace(tasks=lambda after: {"agents": [row], "has_more": False}),
+        task_views=SimpleNamespace(initial_snapshot=lambda task_id: dict(row)))
+    assert archive_agents(session) == [row]

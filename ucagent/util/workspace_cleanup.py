@@ -41,9 +41,13 @@ def clean_project(workspace):
         read_project(root)  # Validate an existing identity; preparation/Master roots have none.
         # Honor runtime file leases as well as the directory gate. Hold every
         # lease until deletion finishes; never unlink a live lock inode.
+        if not os.access(root.parent, os.W_OK | os.X_OK):
+            raise PermissionError(f"Cannot remove workspace from its parent: {root}")
         errors = []
         for current, directories, files in os.walk(root, followlinks=False, onerror=errors.append):
             current = Path(current)
+            if (directories or files) and not os.access(current, os.W_OK | os.X_OK):
+                raise PermissionError(f"Cannot clean protected directory: {current}. Restore its original permissions first.")
             if current != root and '.ucagent' in directories:
                 identity = current / '.ucagent/project.json'
                 if (current / "global/.ucagent/global.json").exists():
