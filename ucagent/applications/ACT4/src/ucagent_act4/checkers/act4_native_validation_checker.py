@@ -2,6 +2,7 @@
 
 import json
 import hashlib
+import os
 from pathlib import Path
 import stat
 import subprocess
@@ -19,6 +20,7 @@ from ..generation_assets import contribution_path_allowed, validate_native_asset
 from ..generation_inputs import native_plan_path, read_generation_inputs
 from ..native_ctp import validate_ctp_scope
 from ..native_coverage import measure_config
+from ..pr_plan import build_prs
 from ..resources import clone_local, git_text
 from ..generation_run import clone_source_snapshot, import_receipt, permission_diagnostic, render_report_section, replace_snapshot_file, reviewed_generation, validation_implementations
 from ..run_config import run_settings
@@ -144,23 +146,33 @@ class ACT4NativeValidationChecker(ACT4EnvironmentChecker):
             basis = {"sources": sources, "contract_sha256": sha256(contract_file),
                      **({'audit_snapshot': review['audit_snapshot']} if review is not None else {}),
                      "validators": validation_implementations(ACT4NativeValidationChecker, udb_parameter_names, validate_native_assets,
-                         clone_source_snapshot, read_generation_inputs, measure_config, validate_ctp_scope, execute, prepared_environment),
+                         clone_source_snapshot, read_generation_inputs, measure_config, validate_ctp_scope, execute, prepared_environment, build_prs),
                      "input_receipt": sha256(inputs / "receipt.json"), "head": prepared["act4"]["head"],
                      "baseline_sources": baseline_sources, "configs": config_sources,
                      "environment_receipt": sha256(environment_dir / "receipt.json"),
                      "source_modes": {name: stat.S_IMODE(safe_path(root, name).stat().st_mode) if value is not None else None for name, value in sources.items()}}
+            drafts = []
+            if review and set(review['changed_paths']) != changed:
+                raise ValueError('Reviewed paths do not match the imported source changes; return to review_repair')
+            if review and review['changed_paths']:
+                base = safe_path(workspace, f"{settings['output']}/intermediate/{self.suite}")
+                drafts, _ = build_prs(base, review, input_baseline, safe_path(base, 'review-results/changes.patch'),
+                                      sources=sources, modes=basis['source_modes'])
+            basis['pr_patches'] = {draft['label']: draft['sha256'] for draft in drafts}
             if action == "validate":
                 self.smanager_set_value(key, None)
                 self._cancelled = False
-                results = []
-                data = {"schema_version": 3, "basis": basis, "results": results, "validation_complete": False,
+                data = {"schema_version": 4, "basis": basis, "results": [], "prs": {}, "validation_complete": False,
                         "asset_completeness": "complete", "source_limitations": list(prepared["limitations"]),
                         "submission_requirements": ["Real maintainer review", "SPDX/licensing review", "Contributor DCO sign-off and cryptographic commit signature"],
                         "non_claims": ["No DUT certification or 100% coverage claim", "Selected native configs only; not all upstream CI jobs"]}
                 write_json(receipt, {**data, "results": [{"name": "validation_attempt", "status": "incomplete",
                                                          "reason": "No completed receipt for this validation attempt"}]})
                 deadline = time.monotonic() + timeout
-                with tempfile.TemporaryDirectory(prefix="act4-native-") as temporary:
+
+                def validate_one(temporary, directory, record, draft, assets):
+                    """Exercise the same native consumers in a fresh snapshot for each independent patch and the union."""
+                    results = record['results']
                     checkout = Path(temporary) / "act4"
 
                     if input_baseline:
@@ -169,9 +181,28 @@ class ACT4NativeValidationChecker(ACT4EnvironmentChecker):
                     else:
                         clone_local(root, checkout, directory, deadline, self._track)
                         git_text(checkout, "checkout", "--detach", basis["head"])
-                    for name in sources:
-                        target = safe_path(checkout, name)
-                        replace_snapshot_file(safe_path(root, name) if sources[name] is not None else None, target)
+                    if draft:
+                        applied = subprocess.run(['git', 'apply', '--whitespace=nowarn', '-'], cwd=checkout, input=draft['patch'],
+                                                 capture_output=True, timeout=60,
+                                                 env={key: value for key, value in os.environ.items() if not key.startswith('GIT_')})
+                        if applied.returncode:
+                            raise ValueError(f"{draft['label']} failed on the imported baseline: {applied.stderr.decode(errors='replace')[:500]}")
+                        try:
+                            assets = validate_native_assets(checkout, inputs, self.suite, self.kind, contract_file, 'assets')
+                        except PermissionError:
+                            raise
+                        except (OSError, ValueError, yaml.YAMLError, ValidationError) as error:
+                            log = safe_path(directory, 'asset_preflight.log')
+                            reason = str(error).replace(f'{checkout}/', '')[:2000]
+                            log.write_text(reason, encoding='utf-8')
+                            record['preflight_passed'] = False
+                            results.append({'name': 'asset_preflight', 'status': 'failed', 'reason': reason,
+                                            'log': log.name, 'sha256': sha256(log)})
+                            return
+                    else:
+                        for name in sources:
+                            target = safe_path(checkout, name)
+                            replace_snapshot_file(safe_path(root, name) if sources[name] is not None else None, target)
                     git_text(checkout, "add", "--all")
                     submitted_tree = git_text(checkout, 'write-tree')
                     clean_env = {name: value for name, value in environment.items()
@@ -180,7 +211,8 @@ class ACT4NativeValidationChecker(ACT4EnvironmentChecker):
                                                 if not Path(part).is_relative_to(root))
                     clean_env["MISE_TRUSTED_CONFIG_PATHS"] = str(checkout)
                     clean_env["MISE_CEILING_PATHS"] = str(checkout.parent)
-                    hook_sources = [name for name, value in sources.items() if value is not None] or assets["required_sources"]
+                    selected = draft['paths'] if draft else sources
+                    hook_sources = [name for name in selected if sources[name] is not None] or assets["required_sources"]
                     commands = [
                         ("source_hooks", ["mise", "exec", "--", "prek", "run", "--files", *hook_sources], checkout),
                         ("regeneration", ["make", "tests", f"EXTENSIONS={','.join(assets['native_suites'])}", "EXCLUDE_EXTENSIONS=", "WORKDIR=work_native"], checkout),
@@ -248,14 +280,15 @@ class ACT4NativeValidationChecker(ACT4EnvironmentChecker):
                                             'log': log.name, 'sha256': sha256(log)})
 
                     def check_integrity():
+                        """Reject native consumers that change the submitted source tree."""
                         modified = git_text(checkout, 'diff', '--name-only', submitted_tree).splitlines()
                         if modified:
                             results.append({'name': 'source_integrity', 'status': 'failed', 'reason': 'Native validation changed tracked sources', 'files': modified[:40]})
 
                     if all(item['status'] == 'passed' for item in results):
                         check_integrity()
-                    data['preflight_passed'] = all(item['status'] == 'passed' for item in results)
-                    if data['preflight_passed']:
+                    record['preflight_passed'] = all(item['status'] == 'passed' for item in results)
+                    if record['preflight_passed']:
                         tools = json.loads((environment_dir / 'receipt.json').read_bytes())['tools']
                         for index, config in enumerate(configs):
                             run_command = safe_path(checkout, str(Path(config).parent / 'run_cmd.txt')).read_text().strip()
@@ -274,26 +307,48 @@ class ACT4NativeValidationChecker(ACT4EnvironmentChecker):
                                 continue
                             results.append(measure_config(checkout, directory, index, config, assets['native_suites'], run))
                         check_integrity()
-                data["validation_complete"] = all(item["status"] in {"passed", "coverage_unavailable"} for item in results)
-                data["source_limitations"].extend(item["reason"] for item in results if item["status"] == "coverage_unavailable")
+                for draft in [None, *(drafts if len(drafts) > 1 else [])]:
+                    label = draft['label'] if draft else ''
+                    logs = safe_path(directory, label) if label else directory
+                    logs.mkdir(exist_ok=True)
+                    record = data['prs'].setdefault(label, {'results': []}) if label else data
+                    try:
+                        with tempfile.TemporaryDirectory(prefix='act4-native-') as temporary:
+                            validate_one(temporary, logs, record, drafts[0] if len(drafts) == 1 else draft, assets)
+                    except PermissionError:
+                        raise
+                    except (OSError, ValueError, subprocess.SubprocessError, yaml.YAMLError, ValidationError) as error:
+                        if not label:
+                            raise
+                        raise ValueError(f'{label}: {error}; keep dependent changes together in pr-series/plan.yaml') from error
+                    data['source_limitations'].extend(f"{label}: {item['reason']}" if label else item['reason']
+                                                      for item in record['results'] if item['status'] == 'coverage_unavailable')
+                    if any(item['status'] not in {'passed', 'coverage_unavailable'} for item in record['results']):
+                        break
+                else:
+                    data['validation_complete'] = True
                 write_json(receipt, data)
                 self.smanager_set_value(key, sha256(receipt))
             if not receipt.is_file() or self.smanager_get_value(key, None) != sha256(receipt):
                 raise ValueError('Run Check(stage_args={"action":"validate"}); hand-written success markers are not evidence')
             data = json.loads(receipt.read_text(encoding="utf-8"))
-            if data.get("schema_version") != 3:
+            if data.get("schema_version") != 4:
                 raise ValueError('Run Check(stage_args={"action":"validate"}) to record current native command and output evidence')
             if data["basis"] != basis:
-                raise ValueError("Contribution/configuration changed; validate the current contribution set again")
-            for result in data["results"]:
-                if "log" in result and sha256(safe_path(directory, result["log"])) != result["sha256"]:
-                    raise ValueError(f"Native execution log changed: {result['name']}")
-                if "stderr_log" in result and sha256(safe_path(directory, result["stderr_log"])) != result["stderr_sha256"]:
-                    raise ValueError(f"Native stderr log changed: {result['stderr_log']}")
-                for filename, digest in result.get("outputs", {}).items():
-                    if sha256(safe_path(directory, filename)) != digest:
-                        raise ValueError(f"Native evidence changed: {filename}")
-            failures = [result for result in data["results"] if result["status"] not in {"passed", "coverage_unavailable"}]
+                raise ValueError("Contribution/configuration changed; validate the current contribution set and PR split again")
+            for label, record in [('', data), *data['prs'].items()]:
+                logs = safe_path(directory, label) if label else directory
+                for result in record['results']:
+                    if 'log' in result and sha256(safe_path(logs, result['log'])) != result['sha256']:
+                        raise ValueError(f"Native execution log changed: {label}/{result['name']}")
+                    if 'stderr_log' in result and sha256(safe_path(logs, result['stderr_log'])) != result['stderr_sha256']:
+                        raise ValueError(f"Native stderr log changed: {label}/{result['stderr_log']}")
+                    for filename, digest in result.get('outputs', {}).items():
+                        if sha256(safe_path(logs, filename)) != digest:
+                            raise ValueError(f"Native evidence changed: {label}/{filename}")
+                failures = [result for result in record['results'] if result['status'] not in {'passed', 'coverage_unavailable'}]
+                if failures:
+                    break
             if failures:
                 details = [{key: str(item[key])[:500] for key in ("name", "status", "reason", "log", "stderr_log", "files", "changed", "untracked") if key in item}
                            for item in failures[:8]]
@@ -303,12 +358,18 @@ class ACT4NativeValidationChecker(ACT4EnvironmentChecker):
                     log = next((name for name in repair.get('outputs', {}) if name.endswith('.log')), log)
                 advice = ("Repair the selected suite's plan, rule mapping, parameter table, chapter include, or CTP tool."
                           if repair["name"].startswith("ctp_") else "Repair the named native input or tool.")
-                if not data['preflight_passed']:
+                if not record['preflight_passed']:
                     advice += ' No ELF build, model run or coverage measurement was started.'
-                return False, {"error_code": "act4_native_validation", "error": f"Native validation failed: {', '.join(item['name'] for item in failures)}",
-                               "artifact": f"{self.output_dir}/{log}", "observed": details, "failure_key": f"{repair['name']}:{repair['status']}",
+                if label:
+                    log = f'{label}/{log}'
+                    advice = 'Check this standalone PR for missing prerequisites; regroup coupled edits in pr-series/plan.yaml. ' + advice
+                scope = f'{label} ' if label else ''
+                return False, {"error_code": "act4_native_validation", "error": f"Native validation failed: {scope}{', '.join(item['name'] for item in failures)}",
+                               "artifact": f"{self.output_dir}/{log}", "observed": details, "failure_key": f"{scope}{repair['name']}:{repair['status']}",
                                "location": log, "progress_requires_check": repair['status'] == 'unavailable' or repair['name'] == 'udb_parameters',
                                "next_action": f'Read {log}. {advice} Then Check(stage_args={{"action":"validate"}}).'}
+            if not data['validation_complete'] or set(data['prs']) != (set(basis['pr_patches']) if len(drafts) > 1 else set()):
+                raise ValueError('Missing standalone PR evidence; validate the current split')
             if self.final_report:
                 expected = {"asset_completeness": data["asset_completeness"], "validation_complete": data["validation_complete"],
                             "limitations": [result["name"] for result in data["results"] if result["status"] != "passed"],

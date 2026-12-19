@@ -3,59 +3,51 @@
 
 最终报告、补丁及证据检查通过后，Check 或 Complete 自动在 `{OUT}/{DUT}-expert-review.zip` 发布审核包，无需另行收集文件。只发送最终阶段完成时的包。包是可离线阅读的快照，不是可直接运行的仓库，也不改变验证范围。
 
-先调用 `ACT4DeliveryPreflight()`，一次列出已知的上游收据、报告和分 PR 输入缺项。先取得已验收证据，再补报告、计划及拆分差异；普通 Check 生成 PR 草案后，再按要求登记稳定摘要并正式验收。不要手写生成的草案或收据。收件人从包内 `LINKS.md` 区分可离线打开的入口与仅在原工作区保留的原始证据，后者按路径和文件摘要核对。
+在 `validate_native_contribution` 阶段先准备拆分计划并执行验证。到最终报告阶段再调用 `ACT4DeliveryPreflight()` 检查缺项，普通 Check 生成草案后登记稳定摘要，最后 Complete。不要手写生成的草案或收据。`LINKS.md` 区分可离线打开的入口与仅在原工作区保留的原始证据。
 
 ## 准备按问题拆分的 PR
 
-以 `{OUT}` 为下列路径的起点。在 `final.md` 的一级标题后、摘要前留出两个独占行：
+以 `{OUT}/intermediate/{DUT}/` 为起点。读 `review/final-accepted.json` 和 `review-results/changes.patch`，编写 `pr-series/plan.yaml`。每份 PR 只解决一个可独立验证的问题，把实现、调用、相关覆盖和回归放在一起。无关问题分别提交；同一修复涉及多个 finding 或 ISA requirement 时在 `issues` 列出。不要为了控制行数拆散必要的改动。总补丁为空时无需计划，也不产生空 PR。
 
-```markdown
-<!-- ACT4 pr_series -->
-<!-- /ACT4 pr_series -->
-```
-
-阅读 `review/final-accepted.json`（位于 `intermediate/{DUT}/`）、总补丁和原生验证收据，再编写 `intermediate/{DUT}/pr-series/plan.yaml`。每个 PR 对应一个能独立评审的行为主张；把证明该行为的测试与实现放在一起。即使在同一文件，无关问题也要拆开。每片尽量少于 100 行增删；这是审阅提示，不是硬门槛，不要为凑行数把回归与修复拆散。每个有源码改动的已修复 finding 都要有对应草案；新增功能选用已验收的 ISA requirement，不编造缺陷。单一问题允许只有一个 PR；总补丁为空时不需要计划，也不产生空 PR。
-
-完整计划示例（假定 F1、I2、路径、检查名在本轮真实存在）：
+完整计划示例（假定 F1、I2、I3 和对应路径已通过评审；F1 与 I2 修改同一行为，I3 是独立的覆盖改动）：
 
 ```yaml
 prs:
-  - issue: F1
-    title: "H: Emit the missing guest trap witness"
+  - issues: [F1, I2]
+    title: "H: Add the guest trap witness and its regression case"
     body:
-      problem: "H.py emits the guest trap without an observable cause in the signature."
-      cause: "H.py:42 skips the cause store on the guest trap path."
+      problem: "H.py omits the guest trap cause, and the regression plan has no disabled-path case."
+      cause: "H.py:42 skips the cause store; H.yaml does not list the disabled guest path."
       changes:
         - "Read the guest trap cause before returning."
         - "Store it in the existing signature slot."
-        - "List the expected cause in H.yaml."
-      impact: "Guest traps only; the host signature layout is unchanged."
+        - "Add the disabled guest case and its expected signature."
+      impact: "Guest trap cases only; the host signature layout is unchanged."
       reproduce: "make spike EXTENSIONS=H"
-      conflicts: "Open PRs not checked; compare the guest trap path before submitting."
+      conflicts: "Open PRs not checked; compare the guest trap and signature paths before submitting."
     paths: [generators/H.py, testplans/H.yaml]
-    checks: [regeneration, run_0]
-    partial: true
-  - issue: I2
-    title: "H: Cover the disabled guest path"
+  - issues: [I3]
+    title: "H: Record the guest privilege transition coverage"
     body:
-      problem: "H.py exercises guest entry only with translation enabled."
-      cause: "H.py:76 always enables translation before guest entry."
+      problem: "The H coverage model does not record the guest privilege transition."
+      cause: "H_coverage.svh:76 has no bin for the accepted guest transition requirement."
       changes:
-        - "Add one disabled-translation case."
-        - "Attempt guest entry with translation off."
-        - "Record the resulting signature separately from the enabled case."
-      impact: "Adds one H case; host-mode tests are unchanged."
-      reproduce: "make spike EXTENSIONS=H"
-      conflicts: "Stacks on the guest trap change in this series; external PR overlap not checked."
-    paths: [generators/H.py]
-    checks: [run_0, coverage_0]
+        - "Add the guest transition bin."
+        - "Sample the existing privilege transition signal."
+        - "Keep host-mode bins unchanged."
+      impact: "Coverage model only; generated test sources are unchanged."
+      reproduce: "make coverage EXTENSIONS=H"
+      conflicts: "Open PRs not checked; compare H_coverage.svh before submitting."
+    paths: [coverpoints/H_coverage.svh]
 ```
 
-`issue` 和 `paths` 从 `intermediate/{DUT}/review/final-accepted.json` 的 `source_changes` 选择，覆盖每项实际变更。保留部分交付时要说明未解决项，不得称为已修复。`checks` 选择 `native-validation/receipt.json` 的 `results[].name`；整组实测状态留在报告，不粘贴到投稿正文。顺序就是应用顺序：首项相对导入基线，后续项相对前序结果。默认自动提取所列文件**尚未纳入前序 PR** 的全部差异。
+每项必填 `issues`、`title`、`body`、`paths`。从 `review/final-accepted.json` 的 `source_changes` 选问题与对应路径，覆盖每组改动及所有涉及源码的已修复 finding。新增功能引用已验收的 ISA requirement，不编造缺陷。保留未解决项时如实说明。默认从总补丁提取所列文件的完整差异，编号只是索引。
+
+若同一文件的不同改动确实独立，在每个涉及该文件的条目加 `partial: true`。分别在临时副本重建同一导入基线（含选定本地输入），用 `git add -A`、`git write-tree` 记下基线树。只暂存当前问题的完整改动，用 `git diff --cached --binary <基线树>` 导出到 `pr-series/PR-01.patch` 等相应编号文件。不要应用其他 PR。各份必须能单独应用，合起来正反两种顺序都要与总补丁一致。上下文冲突、缺少调用所需的定义或对应测试时，重新划分或合并关联问题，不改验收补丁和收据。
 
 用英文写 `组件: 一句话结论` 标题（例如 `testgen:`、`H:`、`Coverage:`），让专家仅凭标题就能区分各 PR，不重复同一主张。`body` 渲染为五段，连同自动署名不超过 1,000 字符：
 
-1. `problem`：点名文件和可观察的错误或缺失行为，不以内部 finding ID 代替解释。
+1. `problem`：点名文件和可观察的错误或缺失行为，不以 finding ID 代替解释。
 2. `cause`：用实际 `norm:<id>` 或 `file:line` 定位，并解释原因。
 3. `changes`：列出 3–5 条能对照片段核对的变化；百分比在同一项给出分子/分母，不把预期写成实测。
 4. `impact`：说明影响与非目标；`reproduce` 提供一行与本主张对应的复现命令，不声称该 PR 已独立通过。
@@ -63,13 +55,16 @@ prs:
 
 每份 `message.md` 的最后一行自动生成 `Co-authored-by: UnityChip verfication AI-Agent<unitychip@bosc.ac.cn>`。不要在计划里重复写 trailer，也不要代签 `Signed-off-by`。
 
-若一次修复同时解决多个 finding，且已验收记录具有相同的 `root_cause_key` 并关联同一修改路径，可在主问题下填写 `related: [F2]`，不为完全相同的修复再造补丁。仅仅改到同一个文件不是合并理由。
+按 `guide_doc/act4_checker_guide/act4_native_validation_checker.md` 运行验证。若拆分变化，返回 `validate_native_contribution` 重新验证。最终阶段在 `{OUT}/final.md` 的一级标题后、摘要前留出两个独占行：
 
-若同一文件含多个问题，像示例的第一项一样使用 `partial: true`。在独立临时副本重建导入基线，将前序分片应用到暂存区，用 `git write-tree` 记下本项起点。只暂存本问题的修改（包括新文件），用 `git diff --cached --binary <起点树>` 导出整个 PR，写到计划同目录的 `PR-01.patch`（编号随顺序变化）。不要在正式 ACT 副本提交或改写已验收源码。最后一个涉及该文件的 PR 通常直接取剩余差异。若检查报路径、应用顺序或最终内容不一致，修正计划或该中间补丁，不改总补丁或验证收据。
+```markdown
+<!-- ACT4 pr_series -->
+<!-- /ACT4 pr_series -->
+```
 
 ## 专家收到什么
 
-普通 `Check` 先填入 `final.md` 的 **Reading guide** 和 **PR index**。每项列出问题或规范要求、证据摘要、实际原生检查状态，以及 `prs/PR-01/changes.patch` 和 `prs/PR-01/message.md` 等可点击链接。先审每项，再核对整组的 Coverage scope 和限制。逐片应用一致不代表每个 PR 都独立通过 Sail、覆盖率或 CI；需要单独合并的 PR 应在其实际目标基线上复验。确认报告内容稳定后再登记报告哈希。
+普通 `Check` 在 `final.md` 的 **PR index** 列出问题、依据、单份验证结果以及 `prs/PR-01/changes.patch` 和 `prs/PR-01/message.md` 等链接。对照 **Combined contribution** 查看整组结果。只验证选定配置；未采集的覆盖不能算通过。若投稿基线或补丁变化，必须复验。
 
 `final.md` 的 **Source attribution review** 按验收补丁的最终内容列出带 `Generated/Assisted by UCAgent` 注释的 ACT4 贡献文件；没有则明确写无。专家在实际投稿分支逐文件判断：主要由 UCAgent 生成的保留 `Generated by UCAgent`，主要由人工编写、UCAgent 辅助的保留 `Assisted by UCAgent`，均保留应用链接。改后重新验证，不直接改已验收的 ZIP、补丁或收据。
 

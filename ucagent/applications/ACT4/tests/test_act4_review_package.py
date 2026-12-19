@@ -1,5 +1,6 @@
 """Exercise the offline expert delivery contract for completed generation runs."""
 
+import difflib
 import hashlib
 import json
 from pathlib import Path
@@ -14,13 +15,12 @@ from ucagent_act4.attribution import PR_COAUTHOR, SOURCE_COMMENT
 from ucagent_act4.delivery_preflight import ACT4DeliveryPreflight
 from ucagent_act4.checkers.act4_review_package_checker import ACT4ReviewPackageChecker
 from ucagent_act4.pr_message import render_pr_message
+from ucagent_act4.pr_plan import build_prs
 
 
 AGGREGATE = (b'diff --git a/generator.py b/generator.py\n--- a/generator.py\n+++ b/generator.py\n'
              b'@@ -1,2 +1,2 @@\n-old\n-unchecked\n+current\n+checked\n'
              b'diff --git a/gone.S b/gone.S\ndeleted file mode 100644\n--- a/gone.S\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n')
-FIRST = (b'diff --git a/generator.py b/generator.py\n--- a/generator.py\n+++ b/generator.py\n'
-         b'@@ -1,2 +1,2 @@\n-old\n+current\n unchecked\n' + AGGREGATE[AGGREGATE.index(b'diff --git a/gone.S'):])
 REPORT = '\n# H report\n\n<!-- ACT4 pr_series -->\n<!-- /ACT4 pr_series -->\n\n## Executive conclusion\n\nScope and limitations.\n'
 VALUE_BODY = {'problem': 'generator.py emits values without checking them.', 'cause': 'generator.py:2 skips the comparison.',
               'changes': ['Read the emitted value.', 'Compare it with the expected value.', 'Report mismatches.'],
@@ -28,9 +28,21 @@ VALUE_BODY = {'problem': 'generator.py emits values without checking them.', 'ca
               'conflicts': 'Open PRs not checked; compare value-check changes before submitting.'}
 
 
+def bind_drafts(root, base):
+    """Attach synthetic validation records to the exact draft bytes in this packaging fixture."""
+    accepted = json.loads((base / 'review/final-accepted.json').read_bytes())
+    drafts, _ = build_prs(base, accepted, root.parent.parent / 'act4-inputs', root / 'changes.patch')
+    receipt = base / 'native-validation/receipt.json'
+    native = json.loads(receipt.read_bytes())
+    native['basis']['pr_patches'] = {draft['label']: draft['sha256'] for draft in drafts}
+    native['prs'] = {draft['label']: {'results': native['results']} for draft in drafts} if len(drafts) > 1 else {}
+    native['validation_complete'] = True
+    receipt.write_text(json.dumps(native))
+
+
 @pytest.fixture
 def inputs(tmp_path):
-    """Create a custom output path with reviewed changes, a deletion and a dependency."""
+    """Create a custom output path with reviewed changes, a deletion and a dependency patch."""
     output = Path('runs/assets')
     root = tmp_path / output
     base = root / 'intermediate/H'
@@ -59,7 +71,7 @@ def inputs(tmp_path):
         'report_sha256': hashlib.sha256(b'review-results/final.md').hexdigest(),
         'findings': [{'id': 'F1', 'status': 'fixed', 'problem': 'Stale generator input',
                       'reason': 'Obsolete input removed', 'location': 'generator.py'}],
-        'source_changes': [{'issues': ['F1'], 'paths': ['generator.py', 'gone.S'], 'action': 'Drop old input'},
+        'source_changes': [{'issues': ['F1'], 'paths': ['gone.S'], 'action': 'Drop old input'},
                            {'issues': ['I2'], 'paths': ['generator.py'], 'action': 'Check generated values'}],
         'changed_paths': ['generator.py', 'gone.S']}))
     (base / 'review/isa-plan-accepted.json').write_text(json.dumps({'plan': {'requirements': [
@@ -68,19 +80,19 @@ def inputs(tmp_path):
         'baseline': 'act4-inputs', 'upstream_head': 'a' * 40}}}))
     (base / 'pr-series').mkdir()
     (base / 'pr-series/plan.yaml').write_text(yaml.safe_dump({'prs': [
-        {'issue': 'F1', 'title': 'testgen: Drop obsolete generator input',
-         'body': {'problem': 'generator.py still reads the retired input.', 'cause': 'generator.py:1 names the old source.',
-                  'changes': ['Select the current input.', 'Stop reading the retired source.', 'Delete gone.S.'],
+        {'issues': ['F1'], 'title': 'testgen: Drop obsolete generator input',
+         'body': {'problem': 'ACT4 still includes the retired gone.S test source.', 'cause': 'gone.S:1 contains the removed test case.',
+                  'changes': ['Remove the retired test source.', 'Keep the generator input unchanged.', 'Recheck the changed source set.'],
                   'impact': 'Input selection only; emitted values are unchanged.', 'reproduce': 'make spike EXTENSIONS=H',
                   'conflicts': 'Open PRs not checked; compare generator input changes before submitting.'},
-         'checks': ['regeneration'], 'paths': ['generator.py', 'gone.S'], 'partial': True},
-        {'issue': 'I2', 'title': 'testgen: Check generated values', 'body': VALUE_BODY,
-         'checks': ['run_0'], 'paths': ['generator.py']},
+         'paths': ['gone.S']},
+        {'issues': ['I2'], 'title': 'testgen: Check generated values', 'body': VALUE_BODY,
+         'paths': ['generator.py']},
     ]}))
-    (base / 'pr-series/PR-01.patch').write_bytes(FIRST)
     (base / 'native-validation/receipt.json').write_text(json.dumps({'basis': {
         'sources': {'generator.py': digest, 'gone.S': None}}, 'results': [
-            {'name': 'regeneration', 'status': 'passed'}, {'name': 'run_0', 'status': 'unverified'}]}))
+            {'name': 'regeneration', 'status': 'passed'}, {'name': 'coverage_0', 'status': 'coverage_unavailable'}]}))
+    bind_drafts(root, base)
     (base / 'asset-validation/receipt.json').write_text(json.dumps({'evidence': {
         (output / 'dependency-patches/model.patch').as_posix(): {'sha256': hashlib.sha256(b'dependency').hexdigest()}}}))
     checker = ACT4ReviewPackageChecker('H', output.as_posix()).set_workspace(str(tmp_path))
@@ -108,7 +120,8 @@ def test_review_package_is_scoped_reproducible_and_readable(inputs):
         assert archive.read('intermediate/H/review-results/changes.patch') == archive.read('changes.patch') == AGGREGATE
         report = archive.read('final.md').decode()
         assert report.index('## Reading guide') < report.index('## PR index') < report.index('## Executive conclusion')
-        assert 'Stale generator input' in report and 'Check generated values' in report and 'run_0: unverified' in report
+        assert 'Stale generator input' in report and 'Check generated values' in report and 'coverage_0: coverage_unavailable' in report
+        assert report.count('[Standalone native validation]') == 2 and report.count('[Combined native validation]') == 1
         assert 'intermediate/H/review/isa-plan-accepted.json' in members
         destination = checkout.parent / 'apply-series'
         shutil.copytree(checkout.parent / 'act4-inputs', destination)
@@ -124,7 +137,12 @@ def test_review_package_is_scoped_reproducible_and_readable(inputs):
                 assert f']({name})' in report and archive.read(name) == (root / name).read_bytes()
             subprocess.run(['git', '-C', str(destination), 'apply', '-'], input=archive.read(f'prs/{label}/changes.patch'), check=True)
             if label == 'PR-01':
-                assert (destination / 'generator.py').read_bytes() == b'current\nunchecked\n'
+                assert not (destination / 'gone.S').exists()
+                assert (destination / 'generator.py').read_bytes() == b'old\nunchecked\n'
+            standalone = checkout.parent / f'apply-{label.lower()}'
+            shutil.copytree(checkout.parent / 'act4-inputs', standalone)
+            subprocess.run(['git', 'init', '-q', str(standalone)], check=True)
+            subprocess.run(['git', '-C', str(standalone), 'apply', '-'], input=archive.read(f'prs/{label}/changes.patch'), check=True)
         assert (destination / 'generator.py').read_bytes() == (checkout / 'generator.py').read_bytes()
         assert not (destination / 'gone.S').exists()
         assert archive.read('prs/PR-02/message.md').decode().split('\n\n') == [
@@ -178,7 +196,6 @@ def test_report_lists_marked_postimages_not_deleted_or_unreviewed_files(inputs):
     added = f'diff --git a/{name} b/{name}\nnew file mode 100644\n--- /dev/null\n+++ b/{name}\n@@ -0,0 +1,100 @@\n'.encode()
     change = AGGREGATE.replace(b'@@ -1 +0,0 @@\n-old\n', deletion) + added + b''.join(b'+' + line for line in content.splitlines(keepends=True))
     (root / 'changes.patch').write_bytes(change)
-    (base / 'pr-series/PR-01.patch').write_bytes(FIRST.replace(b'@@ -1 +0,0 @@\n-old\n', deletion))
     accepted = base / 'review/final-accepted.json'
     data = json.loads(accepted.read_bytes())
     data['changed_paths'].append(name)
@@ -192,6 +209,7 @@ def test_report_lists_marked_postimages_not_deleted_or_unreviewed_files(inputs):
     data = json.loads(receipt.read_bytes())
     data['basis']['sources'][name] = hashlib.sha256(content).hexdigest()
     receipt.write_text(json.dumps(data))
+    bind_drafts(root, base)
     prepare = ACT4ReviewPackageChecker('H', 'runs/assets', phase='prepare').set_workspace(checker.workspace)
     assert prepare.do_check()[0]
     ok, result = checker.do_check()
@@ -239,11 +257,10 @@ def test_delivery_preflight_collects_independent_actionable_missing_inputs(input
     root, base, _, checker = inputs
     accepted = base / 'review/final-accepted.json'
     accepted.write_text(json.dumps({**json.loads(accepted.read_bytes()), 'summary': 'Retained review summary.'}))
-    partial = base / 'pr-series/PR-01.patch'
-    partial.unlink()
     plan_path = base / 'pr-series/plan.yaml'
     plan = yaml.safe_load(plan_path.read_bytes())
     del plan['prs'][0]['body']['conflicts']
+    plan['prs'][0]['partial'] = True
     plan_path.write_text(yaml.safe_dump(plan))
     tool = ACT4DeliveryPreflight(workspace=checker.workspace, output='runs/assets', suite='H', privileged=privileged)
     before = (root / 'final.md').read_bytes()
@@ -254,7 +271,7 @@ def test_delivery_preflight_collects_independent_actionable_missing_inputs(input
                for item in result['issues'])
     assert ('intermediate/H/reports/H_ai_review.yaml' in paths) is privileged
     assert 'final.md' in result['hash_after_render'] and any(item['path'] == 'prs/PR-02/changes.patch' for item in result['generated_by_check'])
-    assert (root / 'final.md').read_bytes() == before and not partial.exists()
+    assert (root / 'final.md').read_bytes() == before
 
 
 @pytest.mark.parametrize('dependency_only', [False, True])
@@ -266,6 +283,7 @@ def test_review_package_empty_contribution(inputs, dependency_only):
     accepted.write_text(json.dumps({**data, 'changed_paths': [], 'patch_sha256': hashlib.sha256(b'').hexdigest()}))
     (root / 'changes.patch').write_bytes(b'')
     (base / 'pr-series/plan.yaml').unlink()
+    bind_drafts(root, base)
     prepared = ACT4ReviewPackageChecker('H', 'runs/assets', phase='prepare').set_workspace(checker.workspace)
     assert prepared.do_check()[0]
     if not dependency_only:
@@ -301,7 +319,7 @@ def test_invalid_inputs_do_not_publish_or_replace_archive(inputs, problem):
         if problem == 'report':
             path.unlink()
         elif problem == 'index':
-            path.write_text(path.read_text().replace('run_0: unverified', 'run_0: passed'))
+            path.write_text(path.read_text().replace('coverage_0: coverage_unavailable', 'coverage_0: passed'))
         elif problem == 'symlink':
             path.unlink()
             path.symlink_to(root / 'final.md')
@@ -314,30 +332,29 @@ def test_invalid_inputs_do_not_publish_or_replace_archive(inputs, problem):
 
 
 @pytest.mark.parametrize(('problem', 'expected'), [
-    ('missing_plan', 'plan.yaml'), ('unknown_job', 'checks'), ('unrelated_path', 'source_changes'),
-    ('bad_base', 'PR-01'), ('empty_pr', 'empty patch'), ('temporary_edit', 'temporary edit'),
-    ('incomplete', 'remaining differences'), ('missing_finding', 'remaining fixed source findings'),
-    ('wrong_members', 'expected'), ('no_message', 'body must map'), ('markers', 'marker'),
+    ('missing_plan', 'plan.yaml'), ('unknown_job', 'require issues'), ('unrelated_path', 'source_changes'),
+    ('overlapping_paths', 'already assigned'), ('empty_pr', 'paths'), ('bad_partial', 'must be a boolean'),
+    ('incomplete', 'I2'), ('missing_finding', 'remaining fixed source findings'),
+    ('wrong_members', 'paths'), ('no_message', 'body must map'), ('markers', 'marker'),
     ('repeated_credit', 'remove trailers'), ('duplicate_claim', 'title repeats PR-01'),
 ])
 def test_bad_pr_plans_cannot_replace_a_verified_handoff(inputs, problem, expected):
-    """Reject unsupported scopes, fabricated evidence and non-equivalent splits before replacing reviewed output."""
+    """Reject unsupported scopes, fabricated evidence and non-independent splits before replacing reviewed output."""
     root, base, _, checker = inputs
     assert checker.do_check()[0]
     plan_path = base / 'pr-series/plan.yaml'
     plan = yaml.safe_load(plan_path.read_bytes())
     first, last = plan['prs']
-    part = plan_path.parent / 'PR-01.patch'
     if problem == 'unknown_job':
         first['checks'] = ['invented_ci']
-    elif problem == 'unrelated_path':
-        first['issue'] = 'I2'
-    elif problem == 'bad_base':
-        part.write_bytes(FIRST.replace(b'-old\n', b'-no such line\n'))
+    elif problem == 'overlapping_paths':
+        plan['prs'].append({**last, 'issues': ['I2'], 'title': 'testgen: Duplicate the generated-value check'})
     elif problem == 'empty_pr':
-        first.pop('partial')
-    elif problem == 'temporary_edit':
-        part.write_bytes(FIRST.replace(b'+current\n', b'+not reviewed\n'))
+        first['paths'] = []
+    elif problem == 'bad_partial':
+        first['partial'] = 'yes'
+    elif problem == 'unrelated_path':
+        first['issues'] = ['I2']
     elif problem == 'incomplete':
         plan['prs'].pop()
     elif problem == 'missing_finding':
@@ -347,7 +364,7 @@ def test_bad_pr_plans_cannot_replace_a_verified_handoff(inputs, problem, expecte
         data['source_changes'].append({'issues': ['F2'], 'paths': ['generator.py'], 'action': 'Fix one more issue'})
         accepted.write_text(json.dumps(data))
     elif problem == 'wrong_members':
-        first['paths'] = ['generator.py']
+        first['paths'] = ['extra.py']
     elif problem == 'no_message':
         last['body'] = ''
     elif problem == 'repeated_credit':
@@ -367,6 +384,30 @@ def test_bad_pr_plans_cannot_replace_a_verified_handoff(inputs, problem, expecte
     assert [path.read_bytes() for path in files] == original
 
 
+@pytest.mark.parametrize('problem', ['missing_pr', 'stale_patch', 'failed_pr', 'failed_combined', 'empty_combined'])
+def test_pr_handoff_requires_current_individual_and_combined_evidence(inputs, problem):
+    """Never publish a split using only one scope's results or a different patch's receipt."""
+    root, base, _, checker = inputs
+    receipt = base / 'native-validation/receipt.json'
+    native = json.loads(receipt.read_bytes())
+    if problem == 'missing_pr':
+        del native['prs']['PR-01']
+    elif problem == 'stale_patch':
+        native['basis']['pr_patches']['PR-02'] = '0' * 64
+    elif problem == 'failed_pr':
+        native['prs']['PR-02']['results'][0]['status'] = 'failed'
+    elif problem == 'failed_combined':
+        native['results'][0]['status'] = 'failed'
+    else:
+        native['results'] = []
+    receipt.write_text(json.dumps(native))
+    prepared = ACT4ReviewPackageChecker('H', 'runs/assets', phase='prepare').set_workspace(checker.workspace)
+    before = (root / 'final.md').read_bytes()
+    ok, detail = prepared.do_check()
+    assert not ok and 'validate' in detail['error']
+    assert (root / 'final.md').read_bytes() == before
+
+
 def test_single_issue_creates_one_draft_including_new_and_executable_files(inputs):
     """Keep one indivisible issue intact and reproduce added source and Git executable modes."""
     root, base, checkout, checker = inputs
@@ -379,7 +420,8 @@ def test_single_issue_creates_one_draft_including_new_and_executable_files(input
     (root / 'changes.patch').write_bytes(change)
     plan = base / 'pr-series/plan.yaml'
     entry = yaml.safe_load(plan.read_bytes())['prs'][0]
-    plan.write_text(yaml.safe_dump({'prs': [{**entry, 'paths': paths, 'partial': False}]}))
+    plan.write_text(yaml.safe_dump({'prs': [{**entry, 'paths': paths}]}))
+    bind_drafts(root, base)
     prepared = ACT4ReviewPackageChecker('H', 'runs/assets', phase='prepare').set_workspace(checker.workspace)
     assert prepared.do_check()[0]
     assert not (root / 'prs/PR-02').exists()
@@ -391,27 +433,60 @@ def test_single_issue_creates_one_draft_including_new_and_executable_files(input
     assert (destination / 'generator.py').stat().st_mode & 0o100
 
 
-@pytest.mark.parametrize('same_cause', [True, False])
-def test_corroborated_single_root_can_cover_related_findings(inputs, same_cause):
-    """Allow one fix for duplicate manifestations, not unrelated defects in a shared file."""
+def test_findings_for_a_shared_path_are_grouped_in_one_independent_pr(inputs):
+    """Group distinct findings for one changed file so drafts remain independently applicable."""
     root, base, _, checker = inputs
     accepted = base / 'review/final-accepted.json'
     data = json.loads(accepted.read_bytes())
-    data['findings'][0]['root_cause_key'] = 'old-input'
-    data['findings'].append({**data['findings'][0], 'id': 'F2', 'root_cause_key': 'old-input' if same_cause else 'other'})
+    data['findings'].append({**data['findings'][0], 'id': 'F2', 'root_cause_key': 'other'})
     data['source_changes'].append({'issues': ['F2'], 'paths': ['generator.py'], 'action': 'Remove stale input'})
     accepted.write_text(json.dumps(data))
     plan_path = base / 'pr-series/plan.yaml'
     plan = yaml.safe_load(plan_path.read_bytes())
-    plan['prs'][0]['related'] = ['F2']
+    plan['prs'][1]['issues'].append('F2')
     plan_path.write_text(yaml.safe_dump(plan))
     prepare = ACT4ReviewPackageChecker('H', 'runs/assets', phase='prepare').set_workspace(checker.workspace)
     ok, detail = prepare.do_check()
-    assert ok == same_cause, detail
-    if same_cause:
-        assert 'review-results/final.md#finding-F2' in (root / 'final.md').read_text()
-    else:
-        assert 'root_cause_key' in detail['error']
+    assert ok, detail
+    assert 'review-results/final.md#finding-F2' in (root / 'final.md').read_text()
+    plan['prs'].append({**plan['prs'][1], 'issues': ['F2'], 'title': 'testgen: Split the same file into another PR'})
+    plan_path.write_text(yaml.safe_dump(plan))
+    ok, detail = prepare.do_check()
+    assert not ok and 'already assigned' in detail['error']
+
+
+def test_independent_hunks_can_share_a_source_but_not_a_predecessor(inputs):
+    """Keep distant independent fixes split; reject stacked diffs or unreviewed edits."""
+    root, base, checkout, _ = inputs
+    original = ['old\n', *(f'line_{index}\n' for index in range(12)), 'unchecked\n']
+    updated = ['current\n', *original[1:-1], 'checked\n']
+
+    def diff(before, after):
+        """Produce a single-file diff against the supplied starting snapshot."""
+        return ''.join(difflib.unified_diff(before, after, 'a/generator.py', 'b/generator.py')).encode()
+
+    (checkout.parent / 'act4-inputs/generator.py').write_text(''.join(original))
+    aggregate = root / 'changes.patch'
+    aggregate.write_bytes(diff(original, updated))
+    accepted = json.loads((base / 'review/final-accepted.json').read_bytes())
+    accepted.update(changed_paths=['generator.py'], patch_sha256=hashlib.sha256(aggregate.read_bytes()).hexdigest())
+    accepted['source_changes'][0]['paths'] = ['generator.py']
+    plan_path = base / 'pr-series/plan.yaml'
+    plan = yaml.safe_load(plan_path.read_bytes())
+    for entry in plan['prs']:
+        entry.update(partial=True, paths=['generator.py'])
+    plan_path.write_text(yaml.safe_dump(plan))
+    first, second = base / 'pr-series/PR-01.patch', base / 'pr-series/PR-02.patch'
+    first.write_bytes(diff(original, ['current\n', *original[1:]]))
+    second.write_bytes(diff(original, [*original[:-1], 'checked\n']))
+    drafts, _ = build_prs(base, accepted, checkout.parent / 'act4-inputs', aggregate)
+    assert len(drafts) == 2 and b'+current' not in drafts[1]['patch']
+    second.write_bytes(diff(original, [*original[:-1], 'unreviewed\n']))
+    with pytest.raises(ValueError, match='temporary edit'):
+        build_prs(base, accepted, checkout.parent / 'act4-inputs', aggregate)
+    second.write_bytes(diff(['current\n', *original[1:]], updated).replace(b'-unchecked', b'-missing'))
+    with pytest.raises(ValueError, match='PR-02 on the imported baseline'):
+        build_prs(base, accepted, checkout.parent / 'act4-inputs', aggregate)
 
 
 def test_feature_only_generation_cannot_hide_an_independent_requirement(inputs):
@@ -428,11 +503,11 @@ def test_feature_only_generation_cannot_hide_an_independent_requirement(inputs):
     design.write_text(json.dumps(data))
     plan_path = base / 'pr-series/plan.yaml'
     plan = yaml.safe_load(plan_path.read_bytes())
-    plan['prs'][0]['issue'] = 'I1'
+    plan['prs'][0]['issues'] = ['I1']
     plan_path.write_text(yaml.safe_dump(plan))
     prepare = ACT4ReviewPackageChecker('H', 'runs/assets', phase='prepare').set_workspace(checker.workspace)
     assert prepare.do_check()[0]
     first = plan['prs'][0]
-    plan_path.write_text(yaml.safe_dump({'prs': [{**first, 'partial': False}]}))
+    plan_path.write_text(yaml.safe_dump({'prs': [{**first, 'issues': ['I1']}]}))
     ok, detail = prepare.do_check()
     assert not ok and 'I2' in detail['error']

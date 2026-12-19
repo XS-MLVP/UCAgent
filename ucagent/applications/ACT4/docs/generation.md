@@ -47,7 +47,7 @@ act4-run ucagent/applications/ACT4/examples/generation.yaml
 | 场景型第 8–12 阶段 | 优化原生 YAML 计划和 coverpoints → 映射规范规则 → 按子场景判定 VM 资源 → 实现 generator 并预检所选源码 → 生成汇编、编译 ELF 并检查签名。每个场景型 suite 都经过 VM 资源判定，仅需要地址翻译的子场景才规划页表。 |
 | 表驱动第 8–9 阶段 | `instruction_plan` 确定原生 CSV 中的指令、位宽和覆盖目标。`instruction_assets` 生成对应汇编与 coverage，完成规则、适用参数映射和 CTP 集成。 |
 | `review_repair` → `verify_completed_capabilities` | 逐项修复并复验问题，确定最终源码。随后按补全计划和九类资产清单核验文件与实际执行证据。 |
-| `prepare_to_contribute` → `validate_native_contribution` | 整理贡献文件，在干净副本应用贡献集，验证原生生成、源码检查、参数/CTP 和所选配置的编译运行。 |
+| `prepare_to_contribute` → `validate_native_contribution` | 按问题拆分 PR。从同一导入基线分别验证整组和每份 PR，检查源码、原生生成、参数/CTP 和所选配置的编译运行。 |
 | `generate_final_human_report` | 核对报告、补丁和收据，在同一阶段发布专家审核包。 |
 
 以下路径均相对工作区，`<OUT>` 对应 `--output`，`<Suite>` 对应 suite 名：
@@ -63,7 +63,7 @@ act4-run ucagent/applications/ACT4/examples/generation.yaml
 | `<OUT>/changes.patch` | 相对本轮输入基线的 ACT 贡献差异，包含纳入贡献集的新增、修改和删除。复用原文件且无需改动时可为空。 |
 | `<OUT>/<Suite>-expert-review.zip` | 可离线阅读的审核包，含报告、补丁、改后源码和关键收据。原始日志和覆盖数据库保留在工作区。 |
 | `<OUT>/dependency-patches/` | 按需生成、独立验证的规范/UDB/RVVI/平台支持/Sail 等仓库补丁，不混入 ACT suite patch |
-| `<OUT>/prs/PR-NN/` | 按问题准备的有序 ACT4 PR 草案：`changes.patch` 为该步差异，`message.md` 第一行为英文标题，其余为提交正文。单一问题可以只交一个，空补丁不造 PR。 |
+| `<OUT>/prs/PR-NN/` | 每份 PR 解决一个完整问题。`changes.patch` 单独应用于本轮导入基线，`message.md` 第一行是英文标题，其余为提交正文。空补丁不造 PR。 |
 | `<OUT>/intermediate/<Suite>/asset_checklist.yaml` | 九类资产的复用、生成、修复、报告或不适用决策及类别检查 |
 | `<OUT>/intermediate/<Suite>/asset-validation/` | 隔离检查日志、结果收据及供 final.md 引用的 checklist |
 | `<OUT>/intermediate/<Suite>/reports/` | 累积 AI review、validation state、基线、switch audit、file manifest 和 checker 报告 |
@@ -78,7 +78,7 @@ act4-run ucagent/applications/ACT4/examples/generation.yaml
 整轮完成后，发送 `<OUT>/<Suite>-expert-review.zip` 即可。例如工作区为 `output/act4-Zicfiss` 且沿用默认输出目录时，发送 `output/act4-Zicfiss/act4_assets/Zicfiss-expert-review.zip`。
 
 1. 解压后从 `README.md` 进入 `final.md`，确认输入基线、贡献范围、九类资产的处理结果和验证限制。在解压目录运行 `sha256sum -c SHA256SUMS` 可核对文件完整性。
-2. 看 `final.md` 开头的 Reading guide 和 PR index：逐项核对问题、补丁、可直接使用的提交说明及其关联证据。按编号从导入基线依次应用；有共享文件也可拆分。根 `changes.patch` 与整组最终结果等价，不要再叠加应用。原生验证是整组结果，不代表每片独立跑过 CI。`sources/` 提供改后源码，其他仓库的补丁仍在 `dependency-patches/`。插件不代为提交、签名或创建远程 PR。
+2. 在 `final.md` 的 **PR index** 选择一份草案，核对问题、补丁和提交说明。看 **Standalone native validation** 确认该份在同一导入基线上单独做了哪些检查，再看 **Combined contribution** 的整组结果。只有一份时共用一次验证。编号不代表依赖顺序。根 `changes.patch` 是总差异，不要重复应用。`sources/` 提供改后源码，其他仓库的补丁在 `dependency-patches/`。投稿基线或补丁变化时重新验证；插件不代签或创建远程 PR。
 3. 在包内 `intermediate/<Suite>/review-results/final.md` 逐项核对发现和修复，在同级 `native-validation/receipt.json` 查看各配置实际执行的任务。模型运行通过数按 ELF 计，覆盖率按测量目标和 bin 计。
 4. 在 `intermediate/<Suite>/review/final-accepted.json` 查看留存的生成文件摘要和 `coverage_delta`。`compared` 分列共同 bin 的命中变化（`gained`、`lost`）和定义变化（`added`、`removed`）。`unverified` 给出无法比较的原因，即使候选版本已采集覆盖率也可能出现。需要追查单次实验时，到完整工作区的 `<OUT>/intermediate/<Suite>/review/evidence-experiment-<ID>.json` 查看。
 

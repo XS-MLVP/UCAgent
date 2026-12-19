@@ -5,7 +5,7 @@
 
 ## 操作
 
-先完成原生资产和 file manifest，再调用：
+先完成原生资产和 file manifest。有源码改动时，按 `guide_doc/act4_checker_guide/act4_review_package_checker.md` 编写 `{OUT}/intermediate/{DUT}/pr-series/plan.yaml`，再调用：
 
 ```text
 Check(stage_args={"action":"validate","timeout":3600})
@@ -13,8 +13,10 @@ Check()
 Complete()
 ```
 
-原生命令在临时独立副本执行，仅加入 contribution_set，日志和 receipt 留在
-`native-validation/`。先检查源码 hooks、`make tests` 生成一致性、必要的 UDB 查询和目标 CTP 渲染。
+先在独立副本验证整组贡献。若有多份 PR，再为每份重新建立同一导入基线，只应用该份补丁，执行相同的原生检查。单份 PR 与总改动相同时共用一次验证。超时预算覆盖本次全部检查。查看 `native-validation/receipt.json`：`results` 为整组，`prs.PR-01.results` 等为逐份结果，对应日志在 `native-validation/PR-01/` 等目录。若某份失败则停止，不得用整组通过或旧日志替代。缺少关联实现时调整拆分计划并重跑；修改源码必须先返回 `review_repair`。
+
+单份补丁先检查原生资产是否完整。若 `asset_preflight` 失败，读该份日志目录的 `asset_preflight.log`，核对缺失的计划条目、规则映射或配套文件。即使整组修复了导入基线的问题，也不能假定单份已包含这些修复。
+每个副本再检查源码 hooks、`make tests` 生成一致性、必要的 UDB 查询和目标 CTP 渲染。
 首次失败就停止预检；收据中 `preflight_passed: false` 表示本次没有启动 ELF 编译、模型运行或覆盖率采集，不要引用旧日志当作本轮结果。修复后重新 `validate`，全部预检通过才执行所选配置。完整输入与报告示例见
 `guide_doc/act4_generation_guide.md section 6` 和
 `guide_doc/act4_generation_guide.md section 7`。

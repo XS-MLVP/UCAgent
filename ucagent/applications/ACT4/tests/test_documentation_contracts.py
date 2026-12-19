@@ -14,21 +14,25 @@ from ucagent_act4.checkers.act4_final_report_checker import ACT4FinalReportCheck
 from ucagent_act4.checkers.act4_test_asset_checker import ACT4TestAssetChecker
 from ucagent_act4.checkers import act4_asset_consistency
 from ucagent_act4.plugin import get_plugin
-from ucagent_act4.pr_message import render_pr_message
+from ucagent_act4.pr_plan import plan_entries
 from ucagent_act4.test_headers import inspect_test_header
 
 
 GUIDES = Path(__file__).resolve().parents[1] / "src/ucagent_act4/guide_doc"
 
 
-def test_documented_pr_plan_renders_submission_messages() -> None:
-    """Ensure both steps in the shared split-plan example produce valid upstream-facing messages."""
+def test_documented_pr_plan_renders_submission_messages(tmp_path: Path) -> None:
+    """Validate the guide's grouped fix and independent coverage PR with the real plan parser."""
     guide = (GUIDES / 'act4_checker_guide/act4_review_package_checker.md').read_text(encoding='utf-8')
-    plan = yaml.safe_load(re.search(r'```yaml\n(.*?)```', guide, re.DOTALL).group(1))['prs']
-    assert len(plan) == 2 and plan[0]['partial'] and set(plan[0]['paths']).intersection(plan[1]['paths'])
-    for entry in plan:
-        message = render_pr_message(entry['title'], entry['body'], entry['issue'])
-        assert message.splitlines()[-1] in guide
+    plan = tmp_path / 'pr-series/plan.yaml'
+    plan.parent.mkdir()
+    plan.write_text(re.search(r'```yaml\n(.*?)```', guide, re.DOTALL).group(1), encoding='utf-8')
+    paths = ['generators/H.py', 'testplans/H.yaml', 'coverpoints/H_coverage.svh']
+    drafts = plan_entries(tmp_path, {'changed_paths': paths, 'findings': [{'id': 'F1', 'status': 'fixed'}],
+        'source_changes': [{'issues': [issue], 'paths': [name]} for issue, name in zip(['F1', 'I2', 'I3'], paths)]})
+    assert [entry['issues'] for entry in drafts] == [['F1', 'I2'], ['I3']]
+    for entry in drafts:
+        assert not entry['partial'] and entry['message'].decode().splitlines()[-1] in guide
 
 
 def test_shared_authoring_header_is_a_complete_native_example() -> None:

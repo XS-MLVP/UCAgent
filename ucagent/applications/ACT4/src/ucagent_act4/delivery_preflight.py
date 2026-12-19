@@ -9,6 +9,7 @@ import yaml
 from ucagent import UCTool
 
 from .pr_message import render_pr_message
+from .pr_plan import plan_entries
 from .run_config import RunConfigLoader
 from .xiangshan_bundle import safe_path
 
@@ -64,11 +65,11 @@ class ACT4DeliveryPreflight(UCTool):
                 issue('author', 'final.md', 'Include the accepted review summary, including unresolved findings.')
             start, end = '<!-- ACT4 pr_series -->', '<!-- /ACT4 pr_series -->'
             if any(report.splitlines().count(marker) != 1 for marker in (start, end)) or report.index(start) > report.index(end):
-                issue('author', 'final.md', 'Place one ordered pair of pr_series marker lines after the title.')
+                issue('author', 'final.md', 'Place one matching pair of pr_series marker lines after the title.')
         plan_name = prefix + 'pr-series/plan.yaml'
         generated = ['changes.patch']
         if (accepted and accepted.get('changed_paths')) or safe_path(root, plan_name).exists():
-            plan = document(plan_name, 'author', 'Write the ordered PR plan against the accepted changes.', structured=True)
+            plan = document(plan_name, 'author', 'Write independent PR drafts against the accepted changes.', structured=True)
             if plan is not None:
                 entries = plan.get('prs')
                 if not isinstance(entries, list) or bool(entries) != bool((accepted or {}).get('changed_paths')):
@@ -79,14 +80,19 @@ class ACT4DeliveryPreflight(UCTool):
                         if not isinstance(entry, dict):
                             issue('author', plan_name, f'Provide a mapping for PR-{index:02d}.')
                             continue
+                        if entry.get('partial') is True:
+                            filename = prefix + f'pr-series/PR-{index:02d}.patch'
+                            if not safe_path(root, filename).is_file():
+                                issue('author', filename, 'Provide this PR alone against the original imported baseline.')
                         try:
                             render_pr_message(entry.get('title'), entry.get('body'), f'PR-{index:02d}')
                         except ValueError as error:
                             issue('author', plan_name, str(error))
-                        if entry.get('partial') is True:
-                            partial = prefix + f'pr-series/PR-{index:02d}.patch'
-                            if not safe_path(root, partial).is_file():
-                                issue('author', partial, 'Supply the intermediate diff for this partial PR.')
+                    if accepted and not any(row['artifact'] == plan_name for row in issues):
+                        try:
+                            plan_entries(safe_path(root, prefix), accepted)
+                        except (ValueError, KeyError, TypeError) as error:
+                            issue('author', plan_name, str(error))
         if self.privileged:
             review = prefix + f'reports/{self.suite}_ai_review.yaml'
             data = document(review, 'author', 'Record the final AI review without rewriting earlier stages.', structured=True)
@@ -98,5 +104,5 @@ class ACT4DeliveryPreflight(UCTool):
         return {'ready_for_check': not issues, 'issues': issues, 'next_action': issues[0]['next_action'] if issues else 'Run Check.',
                 'generated_by_check': [{'path': name, 'present': safe_path(root, name).is_file()} for name in generated],
                 'hash_after_render': ['final.md', *generated],
-                'after_authoring': ['Run Check to render report sections, changes.patch and ordered PR drafts; do not author those generated drafts.',
+                'after_authoring': ['Run Check to render report sections, changes.patch and independently applicable PR drafts; do not author those generated drafts.',
                                     'Once report and patches are stable, record their final hashes in the manifest where required; rerun Check, then Complete.']}

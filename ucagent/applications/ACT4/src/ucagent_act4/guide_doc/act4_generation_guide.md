@@ -233,7 +233,7 @@ AI 自审、签名生成或模型运行通过解释为真实 DUT 已认证、覆
 
 ## 7. 最终报告
 
-`final.md` 是唯一总结入口，标题后展示阅读说明及各 PR 的问题、分片、提交说明与证据。`changes.patch` 是等价的总差异，不是额外的 PR。按 `guide_doc/act4_checker_guide/act4_review_package_checker.md` 准备问题拆分计划。
+`final.md` 是唯一总结入口，标题后展示各 PR 的问题、补丁、提交说明和独立验证结果。`changes.patch` 是等价的总差异，不是额外的 PR。拆分计划须在原生验证前按 `guide_doc/act4_checker_guide/act4_review_package_checker.md` 准备。
 摘要后原样加入 `intermediate/<Suite>/asset-validation/checklist.md` 的九类资产 checklist，
 包含范围、动作、实际验证状态及未修复问题的下一步。需要时链接独立 dependency-patches，
 不得将仅报告或依赖尚未集成的内容写为已验证。表格字段和完整清单见

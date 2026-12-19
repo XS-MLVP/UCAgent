@@ -1,8 +1,11 @@
 """Exercise both native plan styles, contribution boundaries and execution receipts offline."""
 
+import difflib
+import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -559,10 +562,86 @@ def test_ctp_validates_selected_child_mapping(assets):
     assert results[-1]['status'] == 'failed' and results[-1]['norm_mappings'] == ['Example', 'Example_H']
 
 
+@pytest.mark.parametrize('failure', [None, 'source_hooks', 'asset_preflight'])
+def test_each_pr_uses_a_fresh_import_and_separate_native_evidence(runner, monkeypatch, failure):
+    """A green union cannot conceal a failing standalone consumer, or authorize another split."""
+    root, workspace = runner.assets.root, runner.assets.workspace
+    baseline = workspace / 'selected-inputs'
+    shutil.copytree(root, baseline)
+    paths = ['docs/ctp/src/example.adoc', 'coverpoints/norm/Example.yaml']
+    if failure == 'asset_preflight':
+        write(baseline, paths[1], 'normative_rule_definitions: []\n')
+    imported = {'repositories': {'act4': {'baseline': 'selected-inputs', 'baseline_state': validation.source_state(baseline)}}}
+    monkeypatch.setattr(validation, 'run_settings', lambda cfg: {'suite': 'Example', 'output': 'out'})
+    monkeypatch.setattr(validation, 'import_receipt', lambda *args: imported)
+    base = workspace / 'out/intermediate/Example'
+    patch, changes, entries = [], [], []
+    for index, name in enumerate(paths, 1):
+        before = (baseline / name).read_text()
+        after = (root / name).read_text() + '\n'
+        write(root, name, after)
+        patch.extend([f'diff --git a/{name} b/{name}\n', *difflib.unified_diff(
+            before.splitlines(keepends=True), after.splitlines(keepends=True), f'a/{name}', f'b/{name}')])
+        change = {'paths': [name], 'issues': [f'I{index}']}
+        changes.append(change)
+        entries.append({**change, 'title': f'Example: Update {name}', 'body': {
+            'problem': f'Missing entry in {name}.', 'cause': f'{name}:1 lacks the record.',
+            'changes': ['Select the input.', 'Add a record.', 'Verify the output.'], 'impact': 'Example only.',
+            'reproduce': 'make tests', 'conflicts': 'Open PRs not checked.'}})
+    reviewed = {'audit_snapshot': 'audit', 'changed_paths': paths, 'findings': [], 'source_changes': changes,
+                'patch_sha256': hashlib.sha256(''.join(patch).encode()).hexdigest()}
+    monkeypatch.setattr(validation, 'reviewed_generation', lambda *args: reviewed)
+    write(base, 'review-results/changes.patch', ''.join(patch))
+    plan = write(base, 'pr-series/plan.yaml', yaml.safe_dump({'prs': entries}))
+    execute = validation.execute
+    observations = []
+
+    def check_snapshot(argv, cwd, log, timeout, track, env):
+        """Observe the files seen by each hook and simulate a missing cross-PR definition."""
+        outcome = execute(argv, cwd, log, timeout, track, env)
+        if log.stem == 'source_hooks':
+            modified = [name for name in paths if (cwd / name).read_bytes() != (baseline / name).read_bytes()]
+            observations.append(modified)
+            if failure == 'source_hooks' and modified == paths[:1]:
+                outcome.update(status='failed', reason='Missing definition in the other PR')
+        return outcome
+
+    monkeypatch.setattr(validation, 'execute', check_snapshot)
+    passed, report = runner.checker.do_check(action='validate')
+    assert passed == (failure is None), report
+    native = json.loads(runner.receipt.read_bytes())
+    assert native['validation_complete'] == passed
+    assert all(row['status'] == 'passed' for row in native['results'])
+    if failure:
+        expected = [paths] if failure == 'asset_preflight' else [paths, paths[:1]]
+        assert observations == expected
+        assert f'PR-01/{failure}.log' in report['artifact'] and 'regroup' in report['next_action']
+        assert native['prs']['PR-01']['results'][0]['status'] == 'failed'
+        if failure == 'asset_preflight':
+            assert 'normative mapping' in (workspace / report['artifact']).read_text()
+        assert not runner.checker.do_check(is_complete=True)[0]
+        entries[0].update(paths=paths, issues=['I1', 'I2'])
+        plan.write_text(yaml.safe_dump({'prs': entries[:1]}))
+        assert runner.checker.do_check(action='validate')[0]
+        assert observations == [*expected, paths]
+        return
+    assert observations == [paths, paths[:1], paths[1:]]
+    assert set(native['prs']) == set(native['basis']['pr_patches']) == {'PR-01', 'PR-02'}
+    for record in native['prs'].values():
+        assert {'source_hooks', 'regeneration', 'build_0', 'run_0'} <= {row['name'] for row in record['results']}
+    assert runner.checker.do_check(is_complete=True)[0]
+    plan.write_text(yaml.safe_dump({'prs': entries[::-1]}))
+    passed, report = runner.checker.do_check(is_complete=True)
+    assert not passed and 'PR split' in report['error']
+    plan.write_text(yaml.safe_dump({'prs': entries}))
+    write(runner.receipt.parent, 'PR-02/run_0.log', 'changed')
+    passed, report = runner.checker.do_check(is_complete=True)
+    assert not passed and 'PR-02/run_0' in report['error']
+    assert observations == [paths, paths[:1], paths[1:]]
+
+
 def test_incremental_native_validation_allows_unchanged_imported_sources(runner, monkeypatch):
     """Validate a zero-diff imported overlay without demanding fictitious contributions or Git commits."""
-    import shutil
-
     baseline = runner.assets.workspace / "selected-inputs"
     shutil.copytree(runner.assets.root, baseline)
     state = validation.source_state(baseline)
@@ -571,7 +650,7 @@ def test_incremental_native_validation_allows_unchanged_imported_sources(runner,
     monkeypatch.setattr(validation, "run_settings", lambda cfg: {"suite": "Example", "output": "out"})
     monkeypatch.setattr(validation, "import_receipt", lambda *args: imported)
     audit = write(runner.assets.workspace, 'out/intermediate/Example/review/review-accepted.json', '{}')
-    accepted = write(runner.assets.workspace, 'out/intermediate/Example/review/final-accepted.json', json.dumps({'audit_snapshot': validation.sha256(audit)}))
+    accepted = write(runner.assets.workspace, 'out/intermediate/Example/review/final-accepted.json', json.dumps({'audit_snapshot': validation.sha256(audit), 'changed_paths': []}))
     runner.state['act4_review:out/intermediate/Example/review:Example'] = {'audit_snapshot': validation.sha256(audit), 'final_snapshot': validation.sha256(accepted),
         'generation_snapshot': tree_state(runner.assets.root, git_source_files(runner.assets.root))}
     runner.manifest["contribution_set"] = []
@@ -585,7 +664,7 @@ def test_incremental_native_validation_allows_unchanged_imported_sources(runner,
     current = runner.state['act4_review:out/intermediate/Example/review:Example']
     current['audit_snapshot'] = validation.sha256(audit)
     assert 'current accepted audit' in runner.checker.do_check()[1]['error']
-    accepted.write_text(json.dumps({'audit_snapshot': current['audit_snapshot']}))
+    accepted.write_text(json.dumps({'audit_snapshot': current['audit_snapshot'], 'changed_paths': []}))
     current['final_snapshot'] = validation.sha256(accepted)
     assert not runner.checker.do_check(is_complete=True)[0]
     assert runner.checker.do_check(action='validate')[0]
@@ -627,7 +706,17 @@ def test_protected_import_through_query_and_report(runner, monkeypatch, tmp_path
         (assets.root / parameter_file).write_bytes(edited)
         audit = write(assets.workspace, review_dir + '/review-accepted.json', '{}')
         state['audit_snapshot'] = validation.sha256(audit)
-        accepted = write(assets.workspace, review_dir + '/final-accepted.json', json.dumps({'audit_snapshot': state['audit_snapshot']}))
+        patch = subprocess.check_output(['git', '-C', str(assets.root), 'diff', '--', parameter_file])
+        write(assets.workspace, 'out/intermediate/Example/review-results/changes.patch', patch.decode())
+        change = {'issues': ['F1'], 'paths': [parameter_file]}
+        accepted = write(assets.workspace, review_dir + '/final-accepted.json', json.dumps({
+            'audit_snapshot': state['audit_snapshot'], 'patch_sha256': hashlib.sha256(patch).hexdigest(),
+            'changed_paths': [parameter_file], 'source_changes': [change], 'findings': [{'id': 'F1', 'status': 'fixed'}]}))
+        write(assets.workspace, 'out/intermediate/Example/pr-series/plan.yaml', yaml.safe_dump({'prs': [{
+            **change, 'title': 'Example: Clarify the width parameter', 'body': {
+                'problem': 'The width effect is unclear.', 'cause': 'Example.yaml:1 omits the scope.',
+                'changes': ['Clarify the width.', 'Retain MXLEN.', 'Keep the same tests.'], 'impact': 'Parameter text only.',
+                'reproduce': 'make tests', 'conflicts': 'Open PRs not checked.'}}]}))
         state.update(final_snapshot=validation.sha256(accepted), generation_snapshot=tree_state(assets.root, git_source_files(assets.root)))
         validation.read_generation_inputs(None, None)['act4']['head'] = head
         runner.manifest.update(baseline={'git_head': head}, contribution_set=['riscv-arch-test/' + parameter_file])

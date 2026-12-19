@@ -317,10 +317,12 @@ stage:
   - name: validate_native_contribution
     desc: 在独立副本只应用贡献集并运行原生消费者
     task:
+      - "有源码改动时，先按 guide_doc/act4_checker_guide/act4_review_package_checker.md 编写 {OUT}/intermediate/{DUT}/pr-series/plan.yaml。每个 PR 从同一导入基线出发，包含完整实现、调用和回归，不依赖其他 PR。同文件独立改动给各自基线补丁。无改动不建 PR。"
+      - "validate 会检查整组和各 PR 的原生结果。某份失败时先看 native-validation/PR-NN/ 日志；若缺配套改动，将关联改动归入同一 PR，再重新 validate。"
       - "若发现已审源码需要修改，返回 review_repair 更新复验，再从 verify_completed_capabilities 继续。"
       - '调用 Check(stage_args={"action":"validate","timeout":3600})，根据具体日志修复后重跑。不要在隔离验证副本修改文件；回到源资产修改，并更新贡献集与 hash。普通 Check 通过后 Complete。'
       - "先检查源码 hooks、生成一致性、UDB 参数和目标 CTP；失败即修复并重试，通过后才构建 ELF、运行模型和采集覆盖。缺工具不能标成通过，零 ELF 不能当成功。"
-    reference_files: ["guide_doc/act4_checker_guide/act4_native_validation_checker.md"]
+    reference_files: ["guide_doc/act4_checker_guide/act4_review_package_checker.md", "guide_doc/act4_checker_guide/act4_native_validation_checker.md"]
     checker:
       - name: native_contribution_validation
         clss: ACT4NativeValidationChecker
@@ -336,7 +338,7 @@ stage:
     desc: 输出可读摘要和可贡献的 patch
     task:
       - '先调用 ACT4DeliveryPreflight()，按 evidence、author 的顺序处理列出的独立缺项，再普通 Check 生成草案。报告与补丁稳定后才登记摘要；预检不替代验收。'
-      - "报告标题后单独放 <!-- ACT4 pr_series --> 和 <!-- /ACT4 pr_series --> 两行。按 guide_doc/act4_checker_guide/act4_review_package_checker.md 编写 intermediate/{DUT}/pr-series/plan.yaml（相对输出目录）：每个 PR 一个可独立评审的主张，英文组件标题及五段正文，同文件的独立改动按需提供中间差异。Check 生成每片补丁和带共同作者的 message，并在报告列出 PR 证据和需专家逐文件确认的署名；确认后再记报告哈希。无改动不建 PR，不自动提交或推送。"
+      - "报告标题后单独放 <!-- ACT4 pr_series --> 和 <!-- /ACT4 pr_series --> 两行。按 guide_doc/act4_checker_guide/act4_review_package_checker.md 核对 PR index 中每份补丁、带共同作者的英文说明、单份及整组验证结果和署名。改动拆分须返回 validate_native_contribution 复验；确认后再记报告哈希。不自动提交或推送。"
       - "在 final.md 摘要后为 checklist、policies、scope_completion、generation_result 分别预留独立标记行，例如 <!-- ACT4 checklist --> 与 <!-- /ACT4 checklist -->。普通 Check 从当前验收收据填入四段内容。填好后记录 final.md 的最终 SHA-256。"
       - "分别报告运行结束、已修复、本地未完成、外部待验证、各配置实跑数和实测覆盖；写出当前验收的 Finding scope 汇总行。"
       - "根目录 final.md 先概述检查、生成、修复、未解决项及原因和所需协助；纳入 review/final-accepted.json 的摘要，链接 intermediate/{DUT}/review-results/final.md。Check 后将 asset-inputs/policies.md 的来源策略表完整可见地放入 final.md；保留九类资产结果 checklist。无需变更时允许空 changes.patch，不能制造修改。"
