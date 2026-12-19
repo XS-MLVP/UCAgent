@@ -1,5 +1,5 @@
 include ucagent-plugin.toml Makefile requirements.txt
-recursive-include docs *.md *.csv
+recursive-include docs *.md *.png
 recursive-include examples *.yaml
 recursive-include src/ucagent_act4 *.md *.yaml
 recursive-include src/ucagent_act4/data *.csv *.json

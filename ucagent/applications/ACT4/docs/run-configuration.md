@@ -7,15 +7,21 @@
 
 ## 启动和复用
 
-安装或更新本插件后运行：
+先按[安装与使用](../README.md#安装与使用)选择 pip 或源码安装。两种方式都可以直接使用自己的 `run.yaml`。
+以下命令演示如何在 UCAgent 仓库根目录使用仓库自带的 `Sstc` 完整示例：
 
 ```bash
 act4-run ucagent/applications/ACT4/examples/generation.yaml --print-command
 act4-run ucagent/applications/ACT4/examples/generation.yaml
-act4-status /absolute/path/to/workspace
+act4-status output/act4-Sstc
 ```
 
 每次 `act4-run` 首先打印本轮解析后的配置（含九类策略、来源、限制、工作区）和实际启动参数，不打印 UCAgent 全局配置或认证环境。`--print-command` 打印同一份 JSON，不创建工作区、不启动模型。
+
+下图是用[影子栈入门配置](../README.md#检查安装并运行)实际执行预览后的终端输出节选。在 `configuration` 中核对 `suite`、`workflow` 和展开后的 `workspace`；预览通过不代表本地资产已经导入。
+
+![配置预览：Zicfiss、privileged-suite-generation 和解析后的工作区路径](images/config-preview.png)
+
 也可用 `python -m ucagent_act4.run_config <run.yaml>` 调用同一入口。
 启动器固定使用 Codex 后端、MCP、自动循环和完成退出；模型认证沿用 UCAgent 的设置，配置文件不放密钥。
 两个生成工作流均需通过 MCP 暴露 `ReadTextFile` 和 `EditTextFile`，否则启动检查会报错。首份 ISA 计划写入任务输出目录，无需放宽 Codex 沙箱或更改操作系统权限。
@@ -33,6 +39,10 @@ act4-status /absolute/path/to/workspace
 
 在本次启动日志找到包含 `"name": "cmd"` 和 `"state": "ready"` 的记录，用浏览器打开其中的 `endpoint.url`。启动参数 `--export-cmd-api 127.0.0.1:0` 中的 `0` 让系统分配空闲端口；每次启动或恢复都以实际地址为准。关闭网页不会停止任务，任务进程退出后网页也随之关闭。
 
+下图截自一次 `I` 套件的启动日志。用它对照字段位置，实际打开的是**本轮**日志中的地址。
+
+![启动日志：cmd 服务状态为 ready，网页地址在 endpoint.url](images/dashboard-ready.png)
+
 例如服务器日志给出 `http://127.0.0.1:43125`，就在**自己的电脑**运行 `ssh -N -L 127.0.0.1:8765:127.0.0.1:43125 用户@服务器`，然后打开 `http://127.0.0.1:8765/`。把 `43125` 换成实际端口。
 
 面板也是控制接口，不是只读页面；默认没有密码，只绑定回环地址，不要将其公开。若运行主机有不受信任的本地用户，使用 `act4-run <run.yaml> --no-dashboard` 禁用面板，改用下方的只读状态命令。此选项仅影响本次启动，不改变工作区的恢复配置。
@@ -40,6 +50,10 @@ act4-status /absolute/path/to/workspace
 ## 读取运行进度
 
 将工作区传给只读命令，例如 `act4-status output/act4-Zicfiss`。同一入口也可用 `python -m ucagent_act4.run_status <workspace>` 调用。
+
+下图是对已完成的影子栈工作区执行 `act4-status` 后的终端输出节选。`process: stopped` 和 `all_completed: true` 表示任务正常结束；`17/17` 是阶段进度。测试实际跑了多少、是否通过，要查最终报告及验证记录。
+
+![影子栈状态查询：process 为 stopped，17 个阶段全部完成](images/completed-status.png)
 
 | 想确认什么 | 查看哪些字段 |
 | --- | --- |

@@ -1,21 +1,17 @@
 
 # 可选 Test Suite 目标
 
-两个生成工作流的运行配置 `suite`必须使用下表
-**Test Suite** 列中代码格式的命令行目标（CLI target），大小写精确匹配。
-原名与命令行目标不同时，在同一单元格换行补充原名。`xiangshan-v3-handoff` 仍按香山模块选择，不受此列表限制。
-这些目标来自 [ACT 进度表的 Test Suite 列](https://docs.google.com/spreadsheets/d/1EuG4LV1TQDx4wTzYDWEAvq0fwaWjNuxenwDARZmrN-E/edit?gid=0#gid=0)。
+两个[生成工作流](generation.md)共用下表，每份 `run.yaml` 的 `suite` 只填一个名称。
+[香山交付](xiangshan.md)按模块选择，不使用此表。
 
-- 普通名称保持原样，如 `I`、`Sstc`、`Vx32`、`IOMMU`；复杂名称的空格和标点转换为表中明确列出的安全标识，
-  例如 `Sspm (Smnpm*)` 对应 `Sspm_Smnpm`。标识不是原生文件名；实际规范和资产入口由工作流解析。
-- 同名记录合并为一个目标，但保留全部来源行。`Sstc` 与供应方条目 `sstc` 是不同目标，不能自动转换大小写。
-  组合条目仍是完整请求，不能只选择其中已经实现的部分；分组标题和没有具体范围的提醒不作为目标。
-- 启动时先校验目标，再准备资源和环境；不存在的目标立即报错，并尽可能提示相近名称。
-  终端显示原名、说明、来源行、分组、负责人和表中资产状态。Review 的独立 ISA 计划不使用这些进度状态设计测试。
-- 校验使用插件内置快照，不需要联网，也不把每次运行绑定到在线表格。表格新增目标后需更新插件目录快照，
-  方法见 [开发说明](development.md#test-suite-目录)。状态是快照信息，不代表本次已生成、验证通过或覆盖完整。
-- 列表只限定请求范围，不是“现有资产齐全”的白名单。缺计划、规则映射、生成器或免费工具仍是工作流的补全任务。
-  两个生成入口按测试机制选择，不能仅凭目标在列表内就断言它适合无 trap 的指令生成。
+1. 按 `Ctrl+F` 搜套件名或 **Description** 列的英文描述。若有多个匹配项，请核对完整描述。
+2. 复制同一行 **Test Suite** 列中代码格式的名称。以影子栈为例，填写 `suite: Zicfiss`。大小写必须一致，`Sstc` 和 `sstc` 是不同目标。
+3. 运行 `act4-run run.yaml --print-command`，按已安装版本的内置目录校验配置，不启动模型。名称无效时，先检查拼写和报错中的候选名称。
+
+若单元格有两行，第二行是进度表原名，不填入配置。例如 `Sspm (Smnpm*)` 应填 `Sspm_Smnpm`。
+表末的分组标题和未明确范围的备注不可选。名称可选不代表已经验证通过，详见[补全范围](support-boundaries.md)。
+
+本表由 [ACT 进度表](https://docs.google.com/spreadsheets/d/1EuG4LV1TQDx4wTzYDWEAvq0fwaWjNuxenwDARZmrN-E/edit?gid=0#gid=0)的[内置快照](../src/ucagent_act4/data/test_suites.csv)生成，同名记录合并显示。更新方法见[开发说明](development.md#test-suite-目录)。
 
 <!-- ACT4-SUITES:START -->
 

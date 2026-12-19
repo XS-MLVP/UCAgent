@@ -29,20 +29,20 @@ CLI 标识不是原生文件名；组合目标需保留完整范围。生成路�
 外层 agent 负责启动和观察，UCAgent 调用 Codex CLI 推进内部阶段。因此即使用 OpenCode 发起任务，
 也必须先确认 Codex CLI 在 UCAgent 的 PATH 中可用，并已配置可用的模型访问。
 
-需要 Python 3.11+、UCAgent `>=2.0.0,<3.0.0`、ACT4 插件及 Git。优先复用已有兼容 Python 环境，
+需要 Python 3.11+、UCAgent `>=2.0.0,<3.0.0`、UCAgent-ACT4 及 Git。优先复用已有兼容 Python 环境，
 缺失时在专用虚拟环境中安装；不要为了执行任务替换系统 Python 或直接升级全局环境。
-以下命令从 UCAgent 仓库根目录、在选定 Python 环境内执行；已有兼容安装可跳过对应安装步骤：
+按[安装与使用](../README.md#安装与使用)选择 pip 或源码安装；已有兼容安装时不重复安装。
+在选定 Python 环境内检查应用、启动命令和模型后端：
 
 ```bash
-python3 -m pip install .
-python3 -m pip install ./ucagent/applications/ACT4
 ucagent --list-apps
 ucagent --validate-plugin act4
+command -v act4-run act4-status
 command -v codex
 codex --version
 ```
 
-使用当前源码时，可通过 `--plugin /absolute/path/to/UCAgent/ucagent/applications/ACT4` 加载，避免意外运行旧安装版本。
+需要运行当前源码时，使用源码安装的虚拟环境，通过 `python -m pip show ucagent-act4` 确认可编辑安装指向目标目录。
 要验证安装版本的兼容性，应使用带构建版本元数据的核心，见
 [源码与安装态](development.md#源码与安装态)。插件注册本身不下载编译器或参考模型。
 

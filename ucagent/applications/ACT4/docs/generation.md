@@ -9,11 +9,9 @@
 `guide_doc/design/native_asset_design_example.md`。启用 `runtime.use_skill` 后，两条路线的计划阶段可选用 `ext/act4/rule-to-coverpoint`；关闭不改变产物或验收。
 先按 [AI agent 执行指南](agent-run.md) 检查 UCAgent、插件和 Codex 启动条件，再按本文执行。
 
-按进度表 Test Suite 列指定需求时，参考 [规范驱动补全说明](support-boundaries.md)
-和 [逐项工作清单](support-inventory.csv)。AI 根据规范和原生入口解析位宽变体、组合场景及
-供应方名称；CLI 的 DUT 必须选择 [Test Suite 目录](test-suites.md) 中的 CLI target，
-启动时先校验并在终端显示原名、来源和状态。原始需求及映射范围记录在补全计划中。
-缺现成资产、模板、免费工具、模型或适配器属于本轮实施工作，不是“不支持”。
+从 [Test Suite 目录](test-suites.md)选择 `suite`。启动时先校验名称，再显示原名、来源及进度表状态。
+工作流根据规范和原生入口解析位宽变体、组合场景及供应方名称，将完整需求和映射范围写入补全计划。
+缺少资产、工具或模型时，参见[补全范围与外部输入](support-boundaries.md)。
 
 ## 1. 准备运行配置
 
