@@ -47,7 +47,10 @@ stages:
         在 review.yaml 声明 experiments 后，调用 Check(stage_args={"experiment":{"action":"prepare","id":"E1"}})，
         只修改返回的实验副本和允许路径，再调用 action=run。它自动执行所选 jobs 及依赖，保留输入、日志和产物。
         查看 experiments.json 与 evidence-experiment-E1.json；对照 success_criterion 更新 investigation，不能用实验成功代替正式 candidate 的复验。
-      - '比较每次实验的 coverage_delta，按目标、特权组和 bin 核查 lost/gained 及 added/removed。保留正式验证时间，用 Check(stage_args={"run_commands": true}) 对选定源码做全量复验。只改报告使用普通 Check。'
+      - '第三步：比较实验的 coverage_delta，保留正式验证时间。用 Check(stage_args={"run_commands": true}) 复验选定源码，逐配置读取 evidence-after.json 的 coverage_closure.gaps，不以程序通过或整体覆盖率上升代替命中。'
+      - 按 guide_doc/act4_extension_review_guide.md 从 evidence-after.json 的 coverage_opportunities 优先排查命中回退和本轮目标，再看未试过的历史漏测。
+        在剩余预算内对可达且缺少激励的场景用 coverage_probe 在隔离副本试补。对照同一配置的目标 bin、自检和回退；有效且有依据的改动登记到正式计划，修改源码后重新生成并正式复验。
+        同根因一起修，不同问题按可独立验证的范围准备 PR。其余缺口汇总为限制，不要求固定覆盖率、逐 bin 豁免或反复补跑。禁止删减 bin 提分。只改报告用普通 Check。
       - 第四步：阅读 evidence-after.json，对修改的源码、受影响义务及剩余静态疑点重新进行语义审查，
         为 final.yaml 准备本轮证据。
       - 要求（修改与执行）：只编辑 review.changes 声明的 paths，不手工修改生成用例或弱化断言/coverage 掩盖缺陷；

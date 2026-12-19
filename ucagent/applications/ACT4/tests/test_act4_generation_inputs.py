@@ -84,6 +84,32 @@ def test_unrelated_tracked_symlink_does_not_block_plan_discovery(inputs, tmp_pat
     assert "testplans/priv/Sstc.yaml" in result["native_plans"]
 
 
+@pytest.mark.parametrize('host', ['release-assets.githubusercontent.com', 'untrusted.example'])
+def test_ctp_rules_follow_the_pinned_release_not_worktree_edits(inputs, tmp_path, monkeypatch, host):
+    """Prepare the released rule set used by ACT and validate its download origin."""
+    factory, payload, act, _ = inputs
+    makefile = act / 'docs/ctp/Makefile'
+    makefile.parent.mkdir(parents=True)
+    makefile.write_text('NORM_RULES_RELEASE := riscv-isa-release-test\n')
+    commit(act)
+    makefile.write_text('NORM_RULES_RELEASE := other\n')
+    release = 'https://github.com/riscv/riscv-isa-manual/releases/download/riscv-isa-release-test/norm-rules.json'
+
+    def published(url, timeout):
+        assert url == release
+        response = io.BytesIO(json.dumps(payload).encode())
+        response.geturl = lambda: f'https://{host}/release'
+        return response
+
+    monkeypatch.setattr(generation_inputs, 'urlopen', published)
+    ok, result = factory().do_check(action='prepare', manual_files=['src/priv/sstc.adoc'])
+    if host == 'untrusted.example':
+        assert not ok and 'redirected' in str(result)
+    else:
+        assert ok, result
+        assert json.loads((tmp_path / 'out/inputs/receipt.json').read_bytes())['rules_url'] == release
+
+
 @pytest.mark.parametrize("mode", ["local_overlay", "regenerate"])
 def test_source_plan_capture_uses_selected_working_tree(inputs, tmp_path, mode):
     """Capture imported plans as-is and never resurrect a removed plan from Git HEAD."""

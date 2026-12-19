@@ -40,7 +40,7 @@ Complete()
 原生计划不存在可创建；规范依据不能编造。所需规则未进入发布索引时，绑定已捕获的原文，
 以待上游接纳的规则记录继续生成，不将它宣称为已发布 ID。独立规范可用运行配置 upstream.manual_root
 选择固定 Git 仓库，manual_files 支持仓库内的 .adoc、.md、.rst；不限 src/ 目录。
-规则 JSON 的发布版本与 manual HEAD 分别记录，必须核对文本与原文语义，不能假定同版本。
+CTP 指定发布版本时使用该版规则索引，来源见 `receipt.json` 的 `rules_url`。规则 JSON 与 manual HEAD 分别记录，必须核对文本与原文语义，不能假定同版本。
 官方编码图等规则的 text 可以为空；这不代表规则不存在。输入收据列出 non_text_rules 和
 对应原文出现位置 rule_locations，须核对原图表及其依赖；不能把空文本当作已解释的语义，
 也不能为公开 JSON 编造文本。未能读取的图表/依赖作为来源限制带入最终报告。
@@ -84,8 +84,10 @@ Complete()
 已有纯说明计划可以没有命名点，但最终整个计划集合必须有真实测试请求，CTP 必须引用全部计划表。
 派生 CSV 按覆盖点汇总规则，source_requests 和 plan_requests 保留完整路径#请求名；
 source_items 是源请求到目标请求关联的稳定标识。它仅供交叉检查阅读，不替代各原生计划的独立验收。
-每个有效行需填写完整意图、预期、
-检查方式和 rules。下面是格式示例，规则名必须换成本轮捕获的真实名称：
+每个有效行需填写完整意图、预期和检查方式。先核对固定版本的 schema 和 CTP 入口。使用 `ctpgen docs` 时，
+计划行不写 `rules`；在计划检查前同步填写 `coverpoints/norm/<Suite>.yaml` 中的 `组名/点名` 映射，
+见 `guide_doc/act4_generation_guide.md section 5`。同名点要区分所属子计划。分脚本生成且 schema 声明行内
+`rules` 时，在对应行列出已捕获的规则名，如 `rules: [example_access_rule]`。以下为 `ctpgen` 的计划示例：
 
 ```yaml
 suite: Example
@@ -95,7 +97,6 @@ coverpoints:
     description: Exercise permitted and denied accesses under the specified control settings
     expectation: Permitted accesses return the specified value; denied accesses raise the specified exception
     check: Compare the observed value and exception cause with the reference result
-    rules: [example_access_rule]
 ```
 
 特权 Check 从 YAML 派生 `{DUT}.csv` 和 `{DUT}_testplan.md`。机器 CSV 使用
@@ -298,6 +299,7 @@ and selected configurations recorded in the validation receipt. Modify generator
 generation_result:
   asset_completeness: complete
   validation_complete: true
+  coverage_closure: {status: closed, historical_misses: 0, unverified: 0, gap_groups: 0, examples: []}
   limitations: []
   source_limitations:
     - Published rule text and pinned manual are separate snapshots; compare semantics before implementation.
@@ -305,9 +307,11 @@ generation_result:
     - Real maintainer review
     - SPDX/licensing review
     - Contributor DCO sign-off and cryptographic commit signature
+    - For test changes, confirm intended bin hits and passing tests on Sail and another model
 ```
 
 `validation_complete` 仅表示本次贡献范围已通过验证，不代表未选配置或可选 coverage 已验证。
+`coverage_closure` 单独报告本轮改动：`closed` 为可比范围内未发现本轮缺口，`limited` 有缺口或复验差异，`unverified` 缺可比证据。后两者可带限制交付，不要求固定比例。优先说明本次目标是否命中及已有命中是否回退。引用 `review/final-accepted.json` 的缺口和原生收据的 `bin_checks`，不能只看摘要中的示例。
 逐个选定 Sail 配置引用 `native-validation/receipt.json` 的 `coverage_<序号>`，并链接其读回日志。在 Coverage scope 中写出本次新增或修复覆盖点的命中数/总数、配置差异和剩余缺口；`passed` 表示数据库可读，不代表 100% 命中。工具对不可用时将对应 `coverage_<序号>` 列入 `limitations`，保留 `coverage_unavailable` 原因，不能宣称已测量。
 CTP 验证只生成并渲染本目标的 native plan、norm rule 和适用的参数表，并确认声明章节包含这些表格。它不构建整本 CTP 文档，也不以其他 suite 的映射状态判断本目标；报告不得据此声称整本 CTP 文档通过。
 source_limitations 保留输入收据的来源边界，包括发布版本与原文独立、非文本规则需核对图表等。

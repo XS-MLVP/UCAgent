@@ -366,7 +366,7 @@ Git status 记录的是起点背景，不要求仓库绝对干净。已有非关
 
 逐个创建或完善 `inputs/receipt.json` 的 native_plans 所列原生路径，保留组合目标的子计划结构，
 遵循捕获的原生 schema。每个
-coverpoint 行填写 name、goal、description、expectation、check、rules；保留来源请求。
+coverpoint 行填写 name、goal、description、expectation、check，按固定版本的格式关联规则并保留来源请求。
 规范支持的新行为可以补充。Check 自动派生 `{DUT}.csv` 与 `{DUT}_testplan.md`，无需
 手工维护两份相同计划。完整原生示例见 `guide_doc/act4_generation_guide.md section 3`。
 
@@ -378,7 +378,7 @@ coverpoint 行填写 name、goal、description、expectation、check、rules；�
 
 ### 5.5 规则与设计追溯
 
-原生行的 rules 必须来自公开规则或已核验的原文绑定。`reports/plan_manual_sv_mapping.md` 解释
+关联的规则必须来自公开规则或已核验的原文绑定。`reports/plan_manual_sv_mapping.md` 解释
 原文→原生计划→实际 coverage 观察模型，不能把字段名字相似当作行为一致的证明。
 完整输入和映射契约见 `guide_doc/act4_generation_guide.md section 2` 至
 `guide_doc/act4_generation_guide.md section 5`。

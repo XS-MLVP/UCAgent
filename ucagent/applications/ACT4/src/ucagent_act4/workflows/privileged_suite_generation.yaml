@@ -257,7 +257,7 @@ stage:
         test_cases、mappings，列出所有选定 XLEN/目标配置及适用原生 CI jobs；shared_assets 写共享路径、消费者和审查边界，无共享项写 []。
       - 第四步：在 reference_files 中登记实际读取的规范/CTP/元数据文件；reference_scope 为每份文件填写
         reviewed_lines 和 excluded_reason。必须保留独立 ISA 计划的规范和原选区，可新增其他参考文件。保留完整原文，排除部分仍须核验。
-      - "每个适用 Sail target 独立使用原生 Verilator coverage job，不依赖商业工具。保留套件数据库、逐点 hit/total 与编译诊断；本地采样、位宽或激励问题纳入修复，再测受影响目标。"
+      - "每个适用 Sail target 独立使用原生 Verilator coverage job，不依赖商业工具。保留套件数据库、含逐 bin 明细的 <suite>_report.txt 与编译诊断。用 obligations 关联有依据的缺陷，不因未命中本身创建 finding。"
       - 第五步：为公开工具配置 environment jobs 的 probe、install 和版本校验；依赖 Questa/VCS/Xcelium 的
         coverage job 用 optional_tool 声明具体工具，保留原生命令；由实际探测决定是否执行，不配置商业工具安装。
       - 第六步：为每个 target 声明 environment、generation、build、reference_model、coverage、lint 六类 lane，
@@ -295,6 +295,9 @@ stage:
       - 第十步：读取 evidence-before.json、命令日志和保留的 diagnostics，核对静态诊断与执行结果；
         对失败项分析根因，提出修复建议或说明暂缓所需证据。
       - '第十一步：调用 ACT4ReviewDocument(action="initialize") 创建未完成的 review.yaml 骨架，再普通 Check 获取当前批次。'
+      - 主动检查 evidence-before.json 的 coverage_opportunities，包括已有资产的历史漏测。核对目标配置、规范、已生成用例与采样条件，合并同因线索。
+        按 guide_doc/act4_extension_review_guide.md 的有界最小实验，对明确可达又缺少激励的场景优先试补 1–3 个不同根因的代表用例；在初审结束前用 coverage_probe 实测并检查自检结果。
+        有效改动纳入相应规范义务或已证实缺陷的修复计划；无合适线索或预算不足就说明限制，不为未命中编造 finding。
       - 第十二步：用 ACT4ReviewDocument 的 status 查看当前 review_tasks 批次、quote 提取原文、update 按 ID 合入自己的 semantic_review.judgments；
         更新携带当前 expected_sha256 和 evidence_digest；写入冲突时读取变更后的文件，来源变化先 Check 再复核受影响判断，不能只替换 digest。
         每批完成后普通 Check，所有缺项索引在 progress-audit.json。没有文档工具时使用普通文件工具编辑同一契约的 review.yaml；
@@ -372,7 +375,7 @@ stage:
       - "目标：以用户请求范围及规范原文为边界，已有资产用于复用和补全，依据所选 manual 原文和规则 JSON 重建测试计划并生成 coverage 资产。"
       - "第0步：记录 riscv-arch-test 的 Git HEAD 和 `git status --porcelain`，并把受保护文件/符号链接的 path、type、mode、SHA-256 写入 {OUT}/intermediate/{DUT}/reports/{DUT}_act4_baseline.yaml。然后创建 file manifest 和 switch capability audit。根据本 suite 实际需求审计涉及的开关和能力；后续仅在发现新依赖或更换配置时更新审计。首次向 ACT4 写入贡献资产前必须已经完成基线记录。"
       - "第1步：读取 {OUT}/intermediate/{DUT}/inputs/receipt.json、norm-rules.json、manual/ 原文及 source_plans 列出的全部 plans/ 快照。先从规范独立建立完整计划，再对照各原生计划补缺；规范语义以原文为准，规则名以经核验 JSON 的 name 为准，待发布来源保留状态和追踪。发布文本与固定原文不一致时停止对应规则实现并明确依赖。"
-      - "第2步：逐个创建或优化 native_plans 中的实际原生路径，遵循 testplan.schema.json；保留子计划结构与各自 suite 名，不要求同名聚合 YAML。每个有效点填写 name、goal、description、expectation、check、rules，可补 bins、notes。重命名用 source_request_map 的 原路径#原点名 -> [最终路径#最终点名] 保留全部请求，不能用子 suite 名代替点名。共享说明可没有命名点，但整个计划集合必须有真实测试点。"
+      - "第2步：逐个创建或优化 native_plans 所列文件，遵循 testplan.schema.json，保留子计划与 suite 名。每个有效点填写 name、goal、description、expectation、check，可补 bins、notes。按 guide_doc/act4_generation_guide.md section 3 关联规则；ctpgen 版本先在 coverpoints/norm/{DUT}.yaml 映射组名和点名，不在计划行写 rules。重命名用 source_request_map 的 原路径#原点名 -> [最终路径#最终点名] 保留全部请求，不用子 suite 名代替点名。共享说明可没有命名点，但整个计划集合必须有真实测试点。"
       - "第3步：Check 会从原生计划生成 {OUT}/intermediate/{DUT}/{DUT}.csv 和 {DUT}_testplan.md，前者是下游映射检查的机器视图，后者是阅读视图；不要手写或修改这两个派生文件。新增规范内行为必须在原生计划中记录规则和设计依据。"
       - "第4步：阅读 riscv-arch-test/docs/DeveloperGuide.md 中的 adding-new-privileged-coverpoints 章节，结合已查阅的相关设计，以当前工作区 riscv-arch-test/coverpoints/priv/ 中语义相近的 coverage/init 文件为实现范式，无需重复检索；生成该{DUT}的覆盖点文件(输出目录为{OUT}/intermediate/{DUT}/coverpoints/priv/)和辅助文件(输出目录为{OUT}/intermediate/{DUT}/reports/)。"
       - "第5步：逐个主 coverpoint/cross 在 plan_manual_sv_mapping.md 中记录 stimulus、target selector、operation qualifier、observed outcome 和 value domain，所有字段、位段、指令、CSR、异常与 XLEN 条件均从所选 manual 文件提取。需要观察异常结果的目标必须采样实际 trap/cause，walking-bit 目标必须按 bit position 分箱，禁止用 default bins 制造不可解释的命中；不适用于当前 suite 的检查不得因名称相似而启用。"
@@ -1029,7 +1032,8 @@ stage:
     desc: "在干净贡献副本中复核原生生成、文档和所选运行配置"
     task:
       - "有源码改动时，先按 guide_doc/act4_checker_guide/act4_review_package_checker.md 编写 {OUT}/intermediate/{DUT}/pr-series/plan.yaml。每个 PR 从同一导入基线出发，包含完整实现、调用和回归，不依赖其他 PR。同文件独立改动给各自基线补丁。无改动不建 PR。"
-      - "validate 会检查整组和各 PR 的原生结果。某份失败时先看 native-validation/PR-NN/ 日志；若缺配套改动，将关联改动归入同一 PR，再重新 validate。"
+      - "整组按完整契约验收。多份 PR 单查时，不为未改旧场景重复补写 check。把新场景及其规则映射、覆盖点、生成函数、注册调用和回归放在同一份。单份失败查 native-validation/PR-NN/ 日志，重组并重新 validate，不留给专家拼补丁。"
+      - "测试改动优先选适用的 Sail 和另一模型配置，核对每份目标 bin。bin_checks 不设整套覆盖率门槛；区分未测、未命中与真实失败，说明限制。"
       - "若发现已审源码需要修改，返回 review_repair 更新复验，再从 verify_completed_capabilities 继续。"
       - "先完成 contribution_set 和 asset_contract.yaml，调用 Check(stage_args={action: validate, timeout: 3600})。先在隔离副本检查源码 hooks、原生生成一致性、参数名和目标 CTP；失败即修复并重试，通过后才构建 ELF、运行模型和采集覆盖。"
       - "查看 native-validation 的真实日志。源码、生成文件不同步或运行失败必须修复；更新贡献集/配置后重新 validate。工具不可用保留 limitation，不能改写为通过。准备结束后不带参数 Complete。"

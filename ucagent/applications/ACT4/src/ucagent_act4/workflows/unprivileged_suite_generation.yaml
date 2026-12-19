@@ -107,7 +107,7 @@ stage:
         test_cases、mappings，列出所有选定 XLEN/目标配置及适用原生 CI jobs；shared_assets 写共享路径、消费者和审查边界，无共享项写 []。
       - 第四步：在 reference_files 中登记实际读取的规范/CTP/元数据文件；reference_scope 为每份文件填写
         reviewed_lines 和 excluded_reason。必须保留独立 ISA 计划的规范和原选区，可新增其他参考文件。保留完整原文，排除部分仍须核验。
-      - "每个适用 Sail target 独立使用原生 Verilator coverage job，不依赖商业工具。保留套件数据库、逐点 hit/total 与编译诊断；本地采样、位宽或激励问题纳入修复，再测受影响目标。"
+      - "每个适用 Sail target 独立使用原生 Verilator coverage job，不依赖商业工具。保留套件数据库、含逐 bin 明细的 <suite>_report.txt 与编译诊断。用 obligations 关联有依据的缺陷，不因未命中本身创建 finding。"
       - 第五步：为公开工具配置 environment jobs 的 probe、install 和版本校验；依赖 Questa/VCS/Xcelium 的
         coverage job 用 optional_tool 声明具体工具，保留原生命令；由实际探测决定是否执行，不配置商业工具安装。
       - 第六步：为每个 target 声明 environment、generation、build、reference_model、coverage、lint 六类 lane，
@@ -144,6 +144,9 @@ stage:
       - 第十步：读取 evidence-before.json、命令日志和保留的 diagnostics，核对静态诊断与执行结果；
         对失败项分析根因，提出修复建议或说明暂缓所需证据。
       - '第十一步：调用 ACT4ReviewDocument(action="initialize") 创建未完成的 review.yaml 骨架，再普通 Check 获取当前批次。'
+      - 主动检查 evidence-before.json 的 coverage_opportunities，包括已有资产的历史漏测。核对目标配置、规范、已生成用例与采样条件，合并同因线索。
+        按 guide_doc/act4_extension_review_guide.md 的有界最小实验，对明确可达又缺少激励的场景优先试补 1–3 个不同根因的代表用例；在初审结束前用 coverage_probe 实测并检查自检结果。
+        有效改动纳入相应规范义务或已证实缺陷的修复计划；无合适线索或预算不足就说明限制，不为未命中编造 finding。
       - 第十二步：用 ACT4ReviewDocument 的 status 查看当前 review_tasks 批次、quote 提取原文、update 按 ID 合入自己的 semantic_review.judgments；
         更新携带当前 expected_sha256 和 evidence_digest；写入冲突时读取变更后的文件，来源变化先 Check 再复核受影响判断，不能只替换 digest。
         每批完成后普通 Check，所有缺项索引在 progress-audit.json。没有文档工具时使用普通文件工具编辑同一契约的 review.yaml；
@@ -318,7 +321,8 @@ stage:
     desc: 在独立副本只应用贡献集并运行原生消费者
     task:
       - "有源码改动时，先按 guide_doc/act4_checker_guide/act4_review_package_checker.md 编写 {OUT}/intermediate/{DUT}/pr-series/plan.yaml。每个 PR 从同一导入基线出发，包含完整实现、调用和回归，不依赖其他 PR。同文件独立改动给各自基线补丁。无改动不建 PR。"
-      - "validate 会检查整组和各 PR 的原生结果。某份失败时先看 native-validation/PR-NN/ 日志；若缺配套改动，将关联改动归入同一 PR，再重新 validate。"
+      - "validate 会检查整组和各 PR 的原生结果。单份失败查 native-validation/PR-NN/ 日志，把相关表项、生成逻辑、覆盖点和受跟踪的生成结果归入同一份，重新 validate，不留给专家拼补丁。"
+      - "测试改动优先选适用的 Sail 和另一模型配置，核对每份目标 bin。bin_checks 不设整套覆盖率门槛；区分未测、未命中与真实失败，说明限制。"
       - "若发现已审源码需要修改，返回 review_repair 更新复验，再从 verify_completed_capabilities 继续。"
       - '调用 Check(stage_args={"action":"validate","timeout":3600})，根据具体日志修复后重跑。不要在隔离验证副本修改文件；回到源资产修改，并更新贡献集与 hash。普通 Check 通过后 Complete。'
       - "先检查源码 hooks、生成一致性、UDB 参数和目标 CTP；失败即修复并重试，通过后才构建 ELF、运行模型和采集覆盖。缺工具不能标成通过，零 ELF 不能当成功。"

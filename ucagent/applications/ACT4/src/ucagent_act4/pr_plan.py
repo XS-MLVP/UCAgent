@@ -101,6 +101,14 @@ def build_prs(base, accepted, baseline, aggregate, *, sources=None, modes=None):
             git('apply', '--cached', '--whitespace=nowarn', '-', data=patch)
             return git('write-tree').decode().strip()
 
+        def edits(tree, name):
+            """Keep additions and removals distinct even when identical lines move between behaviors."""
+            diff = git('diff', '--no-renames', '--no-color', '--unified=0', '--binary', original, tree, '--', name)
+            if b'\nGIT binary patch\n' in diff:
+                return Counter([diff])
+            body = diff.partition(b'\n@@ ')[2].partition(b'\n')[2]
+            return Counter(line for line in body.split(b'\n') if line.startswith((b'+', b'-')))
+
         context = 'changes.patch against imported baseline'
         git('init', '--quiet', '--template=')
         for name in sorted(accepted['changed_paths']):
@@ -119,6 +127,7 @@ def build_prs(base, accepted, baseline, aggregate, *, sources=None, modes=None):
                         or (record and record.startswith(b'100755 ') != bool(modes[name] & 0o100))):
                     raise ValueError(f'changes.patch: {name} does not match the native contribution; repeat review_repair')
         combined = original
+        remaining = {}
         for draft in drafts:
             label, paths = draft['label'], draft['paths']
             context = f'{label} on the imported baseline; include its prerequisites in this PR'
@@ -132,14 +141,14 @@ def build_prs(base, accepted, baseline, aggregate, *, sources=None, modes=None):
                 raise ValueError(f'{label}: patch changed {names[:30]}, expected {paths[:30]}')
             if draft['partial']:
                 for name in paths:
-                    permissions, counts = [], []
-                    for tree in (original, standalone, target):
-                        record = git('ls-tree', '-z', tree, '--', name)
-                        permissions.append(record.split(b' ', 1)[0])
-                        counts.append(Counter(git('show', f'{tree}:{name}').splitlines(keepends=True)) if record else Counter())
-                    before, middle, after = counts
-                    if (permissions[1] not in (permissions[0], permissions[2]) or middle - (before | after) or (before & after) - middle):
+                    permissions = [git('ls-tree', '-z', tree, '--', name).split(b' ', 1)[0]
+                                   for tree in (original, standalone, target)]
+                    if name not in remaining:
+                        remaining[name] = edits(target, name)
+                    selected = edits(standalone, name)
+                    if permissions[1] not in (permissions[0], permissions[2]) or selected - remaining[name]:
                         raise ValueError(f'{label}: {name} contains a temporary edit or mode; split only reviewed edits')
+                    remaining[name].subtract(selected)
                 patch = git('diff', '--binary', '--no-renames', original, standalone)
                 if apply(original, patch) != standalone:
                     raise ValueError(f'{label}: exported patch differs from the independent draft')

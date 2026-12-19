@@ -8,12 +8,25 @@ import re
 import subprocess
 from urllib.request import urlopen
 from urllib.error import URLError
+from urllib.parse import urlsplit
 
 from .resources import git_text
 from .xiangshan_bundle import safe_path, sha256, write_json
 
 
 RULES_URL = "https://riscv.github.io/riscv-isa-manual/snapshot/norm-rules/norm-rules.json"
+
+
+def _rules_url(act4: Path, head: str) -> str:
+    """Use the release selected by the pinned CTP build when it specifies one."""
+    path = 'docs/ctp/Makefile'
+    if not git_text(act4, 'ls-tree', '--name-only', head, '--', path):
+        return RULES_URL
+    makefile = git_text(act4, 'show', f'{head}:{path}')
+    release = re.search(r'(?m)^NORM_RULES_RELEASE\s*:=\s*([\w.-]+)\s*$', makefile)
+    if not release:
+        return RULES_URL
+    return f'https://github.com/riscv/riscv-isa-manual/releases/download/{release[1]}/norm-rules.json'
 
 
 def native_plan_path(suite: str, kind: str) -> str:
@@ -176,12 +189,15 @@ def prepare_generation_inputs(directory: Path, act4: Path, manual: Path, suite: 
                 tags.add(tag)
                 locations.setdefault(tag, []).append({"file": target.relative_to(directory).as_posix(), "line": number})
     index_status = previous[1]["index_status"] if previous else "downloaded"
+    rules_url = previous[1]['rules_url'] if previous else _rules_url(act4, heads['act4']['head'])
     if previous:
         content = (old_directory / "published-norm-rules.json").read_bytes()
     else:
         try:
-            with urlopen(RULES_URL, timeout=60) as response:
-                if not response.geturl().startswith("https://riscv.github.io/riscv-isa-manual/"):
+            with urlopen(rules_url, timeout=60) as response:
+                destination = urlsplit(response.geturl())
+                if response.geturl() != rules_url and not (rules_url != RULES_URL and destination.scheme == 'https'
+                        and destination.hostname == 'release-assets.githubusercontent.com'):
                     raise ValueError("Normative-rule download redirected outside the official ISA publication")
                 content = response.read(20_000_001)
         except (URLError, TimeoutError):
@@ -223,7 +239,7 @@ def prepare_generation_inputs(directory: Path, act4: Path, manual: Path, suite: 
     data = {"schema_version": 2, "suite": suite, "kind": kind, **heads, **scope,
             "manual_exclusions": exclusions, "companion_plans": companion_plans,
             "files": files, "manual_sources": manual_sources,
-            "rules_url": RULES_URL, "index_status": index_status, "unpublished_tags": sorted(tags - rules.keys()),
+            "rules_url": rules_url, "index_status": index_status, "unpublished_tags": sorted(tags - rules.keys()),
             "rule_locations": locations, "non_text_rules": non_text_rules, "pending_rules": {},
             "limitations": limitations}
     write_json(directory / "receipt.json", data)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import csv
-from collections import deque
+from collections import Counter, deque
 import fnmatch
 import hashlib
 import io
@@ -17,6 +17,7 @@ from jsonschema import Draft202012Validator
 
 from .checkers.act4_asset_consistency import missing_request_waivers, parse_mapping_targets, scan_systemverilog
 from .generation_inputs import load_rules, native_plan_path
+from .native_ctp import uses_ctpgen
 from .test_headers import inspect_test_header
 from .xiangshan_bundle import safe_path
 
@@ -53,8 +54,77 @@ def declared_generation_sources(root: Path, contract: dict) -> list[str]:
     return sources
 
 
+def _yaml_rows(root: Path | None, relative: str, field: str) -> list[dict]:
+    """Load structured native rows from one explicit source tree."""
+    if root is None:
+        return []
+    path = safe_path(root, relative)
+    if not path.is_file():
+        return []
+    document = yaml.safe_load(path.read_bytes())
+    rows = document.get(field) if isinstance(document, dict) else None
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+
+def _mapped_plan_rules(root: Path, suite: str, plans: list[str]) -> dict[tuple[str, str], list[str]]:
+    """Index the native norm table for plans whose pinned schema forbids inline rules."""
+    path = safe_path(root, f'coverpoints/norm/{suite}.yaml')
+    rows = _yaml_rows(root, f'coverpoints/norm/{suite}.yaml', 'normative_rule_definitions')
+    if not rows:
+        raise ValueError(f'{path}: map each planned point to captured rules in normative_rule_definitions')
+    rules = {}
+    shared = {Path(plan).stem: yaml.safe_load(safe_path(root, plan).read_bytes()).get('covergroups', []) for plan in plans}
+    for row in rows:
+        names = row.get('names', [row.get('name')])
+        if not isinstance(names, list) or not names or not all(isinstance(name, str) for name in names):
+            raise ValueError(f'{path}: require rule name or names and coverpoint targets')
+        targets, waivers = parse_mapping_targets(row.get('coverpoint'))
+        for target in targets:
+            group = target['covergroup'] or ''
+            owner = max((stem for stem in shared if group.startswith(f'{stem}_')), key=len, default=suite)
+            for stem, patterns in shared.items():
+                if stem == owner or any(fnmatch.fnmatchcase(group, pattern) for pattern in patterns):
+                    rules.setdefault((stem, target['coverpoint']), []).extend(names)
+        for waiver in waivers:
+            for point in re.findall(r'\b(?:cp|cr|cmp)_\w+', waiver):
+                for stem in shared:
+                    rules.setdefault((stem, point), []).extend(names)
+    return {point: list(dict.fromkeys(names)) for point, names in rules.items()}
+
+
+def _check_standalone_points(root, baseline, suite, projected, mapping, prior_mapping):
+    """Reject new dangling plan/mapping links and references broken by removing a definition."""
+    relative = f'coverpoints/priv/{suite}_coverage.svh'
+
+    def definitions(directory):
+        path = safe_path(directory, relative)
+        groups = scan_systemverilog([path], [])['groups'] if path.is_file() else {}
+        points = {(group, point) for group, data in groups.items() for point in data['coverpoints']}
+        return points | {(None, point) for _, point in points}
+
+    def links(rows):
+        return {(target['covergroup'], target['coverpoint']) for row in rows
+                for target in parse_mapping_targets(row.get('coverpoint'))[0]
+                if re.fullmatch(r'(?:cp|cr|cmp)_\w+', target['coverpoint'])}
+
+    before, after = definitions(baseline), definitions(root)
+    previous = links(prior_mapping)
+    local_groups = {group for group, _ in before | after}
+    for group, point in links(mapping):
+        if group and group not in local_groups and not group.startswith(f'{suite}_'):
+            continue
+        if (group, point) in previous and (group, point) not in before:
+            continue
+        if (group, point) not in after:
+            raise ValueError(f'{relative}: missing mapped coverage target {group or suite}/{point}; include its definition in this PR')
+    for name, disposition in projected:
+        if disposition == 'coverpoint' and (None, name) not in after:
+            raise ValueError(f'{relative}: missing coverage definition for {name}; keep the scenario and its implementation together')
+
+
 def plan_records(path: Path, kind: str, suite: str, schema: Path | None = None,
-                 *, source: bool = False, allow_empty: bool = False, occurrences: dict | None = None) -> dict[str, dict]:
+                 *, source: bool = False, allow_empty: bool = False, occurrences: dict | None = None,
+                 baseline_rows: list[dict] | None = None, changed: set[str] | None = None) -> dict[str, dict]:
     """Read native plan identities without confusing instruction columns and privileged rows."""
     native_plan_path(suite, kind)
     records = {}
@@ -66,6 +136,7 @@ def plan_records(path: Path, kind: str, suite: str, schema: Path | None = None,
             Draft202012Validator(definition).validate(data)
         if not isinstance(data, dict) or (not source and data.get("suite") != suite) or not isinstance(data.get("coverpoints"), list):
             raise ValueError(f"{path}: require the exact suite and a coverpoints array")
+        remaining = Counter(json.dumps(row, sort_keys=True) for row in baseline_rows or [])
         for entry in data["coverpoints"]:
             if not isinstance(entry, dict):
                 raise ValueError(f"{path}: coverpoint entries must be objects")
@@ -74,12 +145,18 @@ def plan_records(path: Path, kind: str, suite: str, schema: Path | None = None,
             if not isinstance(entry["name"], str):
                 raise ValueError(f"{path}: coverpoint names must be strings")
             names = [name.strip() for name in re.split(r"\n|\s+/\s+", entry["name"]) if name.strip()]
-            if not names or (not source and any(not re.fullmatch(r"[A-Za-z_]\w*", name) for name in names)):
+            key = json.dumps(entry, sort_keys=True) if remaining else None
+            inherited = remaining[key] > 0
+            if inherited:
+                remaining[key] -= 1
+            if not names or (not source and not inherited and any(not re.fullmatch(r"[A-Za-z_]\w*", name) for name in names)):
                 raise ValueError(f"{path}: coverpoint rows need real coverage identifiers")
-            if not source:
+            if not source and not inherited:
                 for field in ("goal", "description", "expectation", "check"):
                     if not isinstance(entry.get(field), str) or not entry[field].strip():
                         raise ValueError(f"{path}: {entry['name']} needs an explanatory {field} in each scenario row")
+                if changed is not None:
+                    changed.update(names)
             for name in names:
                 if occurrences is not None:
                     occurrences.setdefault(name, []).append(entry)
@@ -154,7 +231,7 @@ def contribution_path_allowed(root: Path, relative: str, *, allow_missing: bool 
 
 def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, contract_path: Path,
                            phase: str, normalized_csv: Path | None = None,
-                           human_plan: Path | None = None) -> dict:
+                           human_plan: Path | None = None, *, baseline: Path | None = None) -> dict:
     """Check native asset completeness and emit only derived local reading/checking views."""
     receipt_path = inputs / "receipt.json"
     prepared = json.loads(receipt_path.read_text(encoding="utf-8"))
@@ -166,6 +243,9 @@ def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, cont
         raise ValueError(f"{contract_path}: require an asset contract mapping")
     records, original, identities = {}, {}, {}
     source_rows, final_rows = {}, {}
+    inherited_requests = set()
+    if kind != 'privileged' or phase != 'assets':
+        baseline = None
     source_plans = prepared["source_plans"]
     if source_plans.keys() - set(plans):
         raise ValueError("Native plans must retain every captured source plan")
@@ -173,9 +253,13 @@ def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, cont
         plan = safe_path(root, native_path)
         captured = plan_records(safe_path(inputs, source_plans[native_path]), kind, plan.stem, source=True,
                                 occurrences=source_rows.setdefault(native_path, {})) if native_path in source_plans else {}
+        changed = set() if baseline is not None else None
         current = plan_records(plan, kind, plan.stem, inputs / "testplan.schema.json" if kind == "privileged" else None,
                                allow_empty=native_path in source_plans and not captured,
-                               occurrences=final_rows.setdefault(native_path, {}))
+                               occurrences=final_rows.setdefault(native_path, {}), changed=changed,
+                               baseline_rows=_yaml_rows(baseline, native_path, 'coverpoints'))
+        if changed is not None:
+            inherited_requests.update(f'{native_path}#{name}' for name in current.keys() - changed)
         for name, record in captured.items():
             original[f"{native_path}#{name}"] = record
         for name, record in current.items():
@@ -187,6 +271,7 @@ def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, cont
     request_map = contract.get("source_request_map", {})
     if not isinstance(request_map, dict) or request_map.keys() - original.keys():
         raise ValueError("source_request_map must map captured path#request identities to final path#request identities")
+    request_map = {name: targets for name, targets in request_map.items() if name not in inherited_requests}
     for name, targets in request_map.items():
         if not isinstance(targets, list) or not targets or any(not isinstance(target, str) or target not in records for target in targets):
             raise ValueError(f"{name}: source_request_map needs existing final plan identifiers; never discard a request")
@@ -201,9 +286,14 @@ def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, cont
                         raise ValueError(f"{target}: preserve {instruction}/{field}={value}; do not drop source coverage or XLENs")
     rules = load_rules(inputs / "norm-rules.json")
     if kind == "privileged":
+        table = _mapped_plan_rules(root, suite, plans) if uses_ctpgen(root) else None
         projected = {}
         for identity, record in records.items():
             native_path, name = identities[identity]
+            if table is not None:
+                record['rules'] = table.get((Path(native_path).stem, name), [])
+            if identity in inherited_requests:
+                continue
             selected = record.get("rules")
             if (not isinstance(selected, list) or not selected or any(not isinstance(rule, str) for rule in selected)
                     or len(selected) != len(set(selected)) or set(selected) - rules.keys()):
@@ -263,6 +353,10 @@ def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, cont
     if not isinstance(mapping, dict) or not isinstance(mapping.get("normative_rule_definitions"), list):
         raise ValueError(f"{mapping_path}: require native normative_rule_definitions")
     mapped_rules, target_points = set(), set()
+    prior_mapping = _yaml_rows(baseline, f'coverpoints/norm/{suite}.yaml', 'normative_rule_definitions')
+    prior_rules = {name for row in prior_mapping if isinstance(row.get('names', []), list)
+                   for name in row.get('names', [row.get('name')]) if isinstance(name, str)}
+    prior_targets = {target['coverpoint'] for row in prior_mapping for target in parse_mapping_targets(row.get('coverpoint'))[0]}
     rule_waivers = {}
     for entry in mapping["normative_rule_definitions"]:
         if not isinstance(entry, dict) or set(entry) not in ({"name", "coverpoint"}, {"names", "coverpoint"}):
@@ -273,7 +367,8 @@ def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, cont
                 or set(names) - rules.keys() or mapped_rules.intersection(names)):
             raise ValueError(f"{mapping_path}: unknown or repeated normative rules")
         targets = entry["coverpoint"]
-        if not isinstance(targets, list) or not targets or any(not isinstance(target, str) or not target.strip() for target in targets):
+        if (not isinstance(targets, list) or not targets
+                or any(not isinstance(target, str) or (not target.strip() and entry not in prior_mapping) for target in targets)):
             raise ValueError(f"{mapping_path}: each rule needs coverage targets or an explicit native explanation")
         mapped_rules.update(names)
         parsed_targets, waivers = parse_mapping_targets(targets)
@@ -290,7 +385,8 @@ def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, cont
         for (name, disposition), row in projected.items():
             if disposition == "deferred" and (missing := missing_request_waivers(name, row["normative_rules"], rule_waivers)):
                 raise ValueError(f"{mapping_path}: {name} needs an OUT-OF-SCOPE waiver naming the point and reason for each rule: {missing}")
-        plan_rules = {rule for record in records.values() for rule in record["rules"]}
+        plan_rules = {rule for identity, record in records.items() for rule in record.get('rules', [])
+                      if identity not in inherited_requests or rule in prior_rules}
         if plan_rules - mapped_rules:
             raise ValueError(f"{mapping_path}: native plan rules absent from mapping: {sorted(plan_rules - mapped_rules)}")
     result["required_sources"].append(mapping_path.relative_to(root).as_posix())
@@ -310,6 +406,7 @@ def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, cont
         entries = parameter_data["parameter_definitions"]
         if not isinstance(entries, list) or not entries:
             raise ValueError(f"{param_file}: parameter mappings must not be empty")
+        prior_parameters = _yaml_rows(baseline, f'coverpoints/param/{suite}.yaml', 'parameter_definitions')
         seen = set()
         for entry in entries:
             if (not isinstance(entry, dict) or set(entry) != {"name", "coverpoint", "effect"}
@@ -321,6 +418,8 @@ def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, cont
                     raise ValueError(f"{param_file}: {field} must explain the parameter's affected tests")
             for target in entry["coverpoint"]:
                 referenced = set(re.findall(r"\b(?:cp|cr|cmp)_\w+", target))
+                if entry in prior_parameters and not (referenced & (prior_targets - target_points)):
+                    continue
                 if target != "all tests" and (not referenced or not referenced <= target_points):
                     raise ValueError(f"{param_file}: parameter target absent from normative mapping: {target}")
         if seen != set(names):
@@ -358,7 +457,9 @@ def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, cont
         if not re.search(r"(?m)^include::[^\n]*[/}]" + re.escape(table) + r"\[", combined):
             raise ValueError(f"CTP sources do not include {table}; integrate the native generated tables")
     if parameters["status"] == "required":
-        consumer = safe_path(root, "generators/ctp/generate_norm_table.py").read_text(encoding="utf-8")
+        script = ('generators/ctp/src/ctpgen/norm.py' if uses_ctpgen(root)
+                  else 'generators/ctp/generate_norm_table.py')
+        consumer = safe_path(root, script).read_text(encoding="utf-8")
         if "_parameters.adoc" not in consumer and f"{suite}_parameters.adoc" not in combined:
             raise ValueError("Include the parameter table in CTP or use its native norm-table include")
     result["required_sources"].extend(ctp_sources)
@@ -394,6 +495,8 @@ def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, cont
             if not safe_path(root, name).is_file():
                 raise ValueError(f"Missing privileged contribution source: {name}")
             result["required_sources"].append(name)
+        if baseline is not None:
+            _check_standalone_points(root, baseline, suite, projected, mapping['normative_rule_definitions'], prior_mapping)
     else:
         coverage_paths = []
         for selected_suite in native_suites:

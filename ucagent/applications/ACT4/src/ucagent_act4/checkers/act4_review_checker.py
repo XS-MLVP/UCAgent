@@ -25,6 +25,8 @@ import yaml
 from ucagent import Checker, BatchTask
 from ucagent.util.log import warning
 from ..attribution import SourceAttributionError, validate_source_attribution
+from ..coverage_closure import (closure_summary, coverage_closure, coverage_opportunities,
+                                opportunity_summary, probe_result, repair_targets)
 from ..environment import prepared_environment
 from ..finding_acceptance import check_finding_closure, check_finding_plan, finding_parameter_pair
 from ..generation_run import reconcile_protected_modes, validation_implementations
@@ -112,7 +114,7 @@ def evidence_fingerprint(tree: Path, scope: dict[str, Any]) -> str:
     """Bind native evidence to executable inputs while allowing scope commentary edits."""
     return digest({"tree": tree_state(tree), "assets": scope["assets"],
                    "validators": validation_implementations(evidence_fingerprint, ACT4AssetChecker, scan_systemverilog,
-                       inspect_source, inspect_test_header, prepared_environment, coverage_readbacks),
+                       inspect_source, inspect_test_header, prepared_environment, coverage_readbacks, coverage_closure),
                    "targets": scope["targets"], "jobs": scope["jobs"],
                    "shared_assets": scope["shared_assets"],
                    "context_files": scope["context_files"],
@@ -1208,11 +1210,12 @@ class ACT4ReviewChecker(Checker):
         return [records[job["id"]] for job in scope["jobs"]]
 
     def _evidence(self, state: dict[str, Any], scope: dict[str, Any], tree: Path,
-                  label: str, run_commands: bool, deadline: float | None = None, baseline=None) -> dict[str, Any]:
+                  label: str, run_commands: bool, deadline: float | None = None, baseline=None, repairs=None,
+                  probe=None) -> dict[str, Any]:
         """Reuse asset checks and record real isolated command results bound to input bytes."""
         fingerprint = digest({"sources": evidence_fingerprint(tree, scope),
                               "references": state["baseline"]["references"], "environment": state["environment"],
-                              "isa_plan": state["isa_plan"]})
+                              "isa_plan": state["isa_plan"], "repairs": repairs or []})
         evidence_path = safe_path(self.output, f"evidence-{label}.json")
         cached = state.get(f"evidence-{label}")
         bind_audit = self.generation_root is not None and label == 'after'
@@ -1290,7 +1293,8 @@ class ACT4ReviewChecker(Checker):
                 evidence['coverage_points'][report['path']] = {'target': target, 'points': counts}
         if baseline is not None:
             evidence['baseline_digest'] = baseline['review_digest']
-            evidence['coverage_delta'] = compare_coverage(coverage_readbacks(self.output, baseline['jobs']), reports)
+            baseline_reports = coverage_readbacks(self.output, baseline['jobs'])
+            evidence['coverage_delta'] = compare_coverage(baseline_reports, reports)
         source_prefix = str(tree.relative_to(self.output))
         evidence["source_files"] = {
             f"{source_prefix}/{name}": identity["sha256"]
@@ -1396,7 +1400,7 @@ class ACT4ReviewChecker(Checker):
                     "path": f"{source_prefix}/{Path(detail['file']).relative_to(tree)}",
                     "line": detail["line"], "expression": detail["expression"],
                     "kind": detail["kind"], "cross_members": detail["cross_members"],
-                    "conditions": detail["condition"], "bins": data["bins"].get(point, [])}
+                    "conditions": list(detail["condition"]), "bins": data["bins"].get(point, [])}
         for report_number, result in enumerate(results):
             if "error" in result and not result.get("report", {}).get("findings"):
                 tasks[f"diagnostic:{report_number}:failure"] = {
@@ -1434,13 +1438,19 @@ class ACT4ReviewChecker(Checker):
                 "sources": [f"{source_prefix}/{name}" for name in names],
                 "question": SEMANTIC_QUESTIONS["redundancy"]}
         evidence["review_tasks"] = tasks
+        if baseline is not None:
+            evidence['coverage_closure'] = coverage_closure(baseline, evidence, baseline_reports, reports, repairs or [])
+        if label in {'before', 'after'}:
+            evidence['coverage_opportunities'] = coverage_opportunities(evidence, reports)
+        if probe is not None:
+            evidence['coverage_probe'] = probe_result(probe, baseline, evidence)
         if bind_audit:
             evidence['audit_snapshot'] = state['audit_snapshot']
         evidence["review_digest"] = digest(evidence)
         self._isa_plan(state, is_complete=False)
         if digest({"sources": evidence_fingerprint(tree, scope),
                    "references": state["baseline"]["references"], "environment": state["environment"],
-                   "isa_plan": state["isa_plan"]}) != fingerprint:
+                   "isa_plan": state["isa_plan"], "repairs": repairs or []}) != fingerprint:
             raise ValueError("Source changed during validation; discard results and retry")
         self._write(f"evidence-{label}.json", evidence)
         state[f"evidence-{label}"] = digest(evidence)
@@ -1500,7 +1510,11 @@ class ACT4ReviewChecker(Checker):
             if not isinstance(experiment, dict) or not isinstance(experiment.get("id"), str) or not re.fullmatch(r"E[0-9]+", experiment["id"]) or experiment["id"] in experiment_ids:
                 raise ValueError("Experiments require unique E<number> IDs")
             experiment_ids.add(experiment["id"])
-            if not is_text_list(experiment.get("findings")) or not set(experiment["findings"]) <= ids or not all(is_text(experiment.get(field)) for field in ("question", "success_criterion")):
+            probe = experiment.get('coverage_probe')
+            if 'coverage_probe' in experiment and (not isinstance(probe, dict) or set(probe) != {'job', 'report', 'point', 'bin'}
+                                                    or not all(is_text(value) for value in probe.values())):
+                raise ValueError('Copy coverage_probe with job, report, point and bin from coverage_opportunities')
+            if not is_text_list(experiment.get("findings"), allow_empty=probe is not None) or not set(experiment["findings"]) <= ids or not all(is_text(experiment.get(field)) for field in ("question", "success_criterion")):
                 raise ValueError("Experiments need finding IDs, a concrete question and success_criterion, not an assumed verdict")
             if not is_text_list(experiment.get("paths")) or not is_text_list(experiment.get("jobs")) or not set(experiment["jobs"]) <= {job["id"] for job in scope["jobs"]}:
                 raise ValueError("Experiments need exact editable paths and selected scope job IDs")
@@ -1514,12 +1528,17 @@ class ACT4ReviewChecker(Checker):
             assets = experiment.get("assets")
             if not isinstance(assets, dict) or set(assets) != ASSET_KINDS or any(not is_text_list(paths, allow_empty=True) for paths in assets.values()):
                 raise ValueError("Experiment assets must explicitly list all five asset categories")
+            if probe is not None:
+                excluded = {item['path'] for item in scope['shared_assets']} | set(assets['coverage'])
+                generators = {name for name in assets['generators'] if not name.startswith(('generators/coverage/', 'config/'))}
+                if probe['job'] not in experiment['jobs'] or not set(experiment['paths']) <= generators - excluded:
+                    raise ValueError('A coverage probe must run its coverage job and edit only suite-local generators')
             for paths in assets.values():
                 for name in paths:
                     safe_path(self.source, name)
             original_assets = {name for paths in scope["assets"].values() for name in paths}
             proposed_assets = {name for paths in assets.values() for name in paths}
-            if (original_assets ^ proposed_assets) - set(experiment["paths"]):
+            if probe is None and (original_assets ^ proposed_assets) - set(experiment["paths"]):
                 raise ValueError("Experimental asset additions/removals must be declared editable paths")
         post_assets = review.get("post_assets")
         if not isinstance(post_assets, dict) or set(post_assets) != ASSET_KINDS:
@@ -1539,7 +1558,7 @@ class ACT4ReviewChecker(Checker):
         if checks["act4_compliance"]["status"] == "passed" and not evidence["static_passed"]:
             raise ValueError("ACT4 compliance cannot pass while deterministic checks report errors")
         if checks["test_coverage"]["status"] == "passed" and not complete_point_coverage(review['traceability'], evidence):
-            raise ValueError("Test coverage cannot pass while coverpoints have gaps or only static/unverified evidence")
+            raise ValueError("Test coverage cannot pass with incomplete measurements. Use unverified for partial evidence or issues for a confirmed finding; do not rerun just to reach full coverage.")
         self._semantic_review(review, evidence, partial=partial)
         return review
 
@@ -1809,7 +1828,7 @@ class ACT4ReviewChecker(Checker):
                 )):
                     raise ValueError("AI CI review cannot pass with failed, unavailable or unexecuted jobs")
                 if "topic:test_coverage" in subjects and not complete_point_coverage(document['traceability'], evidence):
-                    raise ValueError("AI test coverage cannot pass without complete measured traceability")
+                    raise ValueError("AI test coverage cannot pass without complete measured traceability. Use unverified for partial evidence or issues for a confirmed finding.")
             linked = judgment.get("findings")
             if not is_text_list(linked, allow_empty=True) or not set(linked) <= finding_ids or (status == "issues" and not linked):
                 raise ValueError("AI judgment findings must name existing finding IDs; issues must be recorded as findings")
@@ -2194,9 +2213,33 @@ class ACT4ReviewChecker(Checker):
                 text += f"- `{row['target']}` / `{row['job']}` / `{row['report']}` — {detail}\n"
             if not latest['coverage_delta']:
                 text += 'No comparable coverage jobs.\n'
+            closure = latest['coverage_closure']
+            text += f"\nCoverage of this change: **{closure['status']}**. Unchanged historical misses: {closure['historical_misses']}. "
+            text += 'This is not a whole-suite or DUT coverage verdict.\n\n'
+            for row in closure['reports']:
+                text += f"- `{row['target']}` / `{row['report']}`: {row['hit']}/{row['total']} measured bins hit.\n"
+                for point, count in row['refined'].items():
+                    text += f"- `{row['target']}` / `{point}`: {count} removed cross bins matched by measured refinements.\n"
+            if closure['gaps']:
+                text += (f"\n{len(closure['gaps'])} advisory gap groups. Check intended bins before submission. "
+                         'See [all coverage details](final-accepted.json) under `coverage_closure.gaps`.\n\n')
+            for gap in closure['gaps'][:10]:
+                measurement = f"{gap['hit']}/{gap['total']} hit" if gap['total'] else 'no current bins'
+                text += f"- `{gap['target']}` / `{gap['point']}` — {measurement}, {gap['kind']} ({len(gap['bins'])} bins).\n"
+            for row in closure['unverified']:
+                text += f"- `{row['target']}` unverified: {row['reason']}.\n"
             text += '\n'
             if self._state().get("experiments"):
                 text += "[Experimental attempts and budgets](experiments.json) are separate from formal repair validation.\n\n"
+        opportunities = latest['coverage_opportunities']
+        if opportunities:
+            text += f"\n### Coverage follow-up\n\n{len(opportunities)} points with measured misses, not confirmed defects or separate PRs. "
+            text += 'Check reachability, existing tests and sampling before adding a generator case.\n\n'
+            for item in opportunity_summary(opportunities)['examples']:
+                probe = item['coverage_probe']
+                text += (f"- `{item['target']}` / `{probe['job']}`: `{probe['point']}` → `{probe['bin']}` "
+                         f"({item['kind']}, `{item['path']}:{item['line']}`).\n")
+            text += '\n'
         text += f"Every judgment's reasoning, confidence, source quotations and limitations are in [{structured}]({structured}).\n"
         trace = data.get("traceability", [])
         counts = {status: sum(item["coverage"] == status for item in trace)
@@ -2367,6 +2410,8 @@ class ACT4ReviewChecker(Checker):
                                                                   if key in {'problem', 'root_cause_key'}}} for item in results],
                                           "source_changes": source_changes,
                                           "coverage_delta": evidence['coverage_delta'],
+                                          "coverage_closure": evidence['coverage_closure'],
+                                          'coverage_opportunities': evidence['coverage_opportunities'],
                                           "generated_artifacts": [{"target": job['target'], "job": job['id'], "path": artifact['source_path'], "sha256": artifact['sha256']}
                                               for job in evidence['jobs'] if job['purpose'] == 'generation' and job['status'] == 'passed'
                                               for artifact in job.get('artifacts', []) if artifact['kind'] == 'generated'],
@@ -2376,6 +2421,93 @@ class ACT4ReviewChecker(Checker):
                                           "report_sha256": hashlib.sha256(safe_path(self.results, "final.md").read_bytes()).hexdigest()})
         self._state()["final_snapshot"] = hashlib.sha256(safe_path(self.output, "final-accepted.json").read_bytes()).hexdigest()
         return final
+
+    def _experiment(self, action, plan, state, scope, review, candidate, origin):
+        """Run one isolated trial against the selected, verified review snapshot."""
+        probe = plan.get('coverage_probe')
+        directory = safe_path(self.output, f"experiments/{plan['id']}/candidate")
+        experiments = state.setdefault("experiments", {})
+        prepared = experiments.get(plan["id"])
+        if action == "status":
+            status = {key: value for key, value in (prepared or {"status": "not_prepared"}).items() if key != "inputs"}
+            return self._checked_result(True, {"experiment": plan["id"], "state": status, "acceptance": "Experiment status does not complete the review"})
+        if action == "prepare":
+            if prepared is not None or directory.exists():
+                raise ValueError("Experiment already prepared; use status/run, or declare a new ID for a different attempt")
+            base = candidate if candidate.exists() else self.output / "baseline"
+            if probe is not None:
+                base = self.output / 'baseline' if self.phase == 'audit' else candidate
+                if plan['assets'] != scope['assets']:
+                    raise ValueError('Use the exact measured asset inventory for this coverage probe')
+                jobs = [job for job in origin['jobs'] if job['id'] == probe['job']]
+                reports = coverage_readbacks(self.output, jobs)
+                leaf = probe['point'].replace('/', '.') + '.' + probe['bin']
+                if 'point:' + probe['point'] not in origin['review_tasks'] or not any(
+                        report == probe['report'] and data.get('bins', {}).get(leaf) is False
+                        for (_, _, report), data in reports.items()):
+                    raise ValueError('Select a measured miss from the current coverage_opportunities for this job and report')
+            elif candidate.exists():
+                self._changes(state, review)
+            inputs = tree_state(base)
+            copy_sources(base, directory, inputs)
+            experiments[plan["id"]] = {"plan": digest(plan), "inputs": inputs, "status": "prepared"}
+            if probe is not None:
+                experiments[plan['id']]['origin_digest'] = origin['review_digest']
+            return self._checked_result(True, {"experiment": plan["id"], "candidate": str(directory.relative_to(self.output)), "editable_paths": plan["paths"],
+                "next_action": "Implement only the declared experimental paths, then Check with experiment action run; do not edit the formal candidate"})
+        if prepared is None or prepared["plan"] != digest(plan) or prepared["status"] != "prepared":
+            raise ValueError("Experiment must be prepared, unchanged in declaration and not previously run; use a new ID after a completed or interrupted attempt")
+        current = tree_state(directory)
+        changed = {name for name in current.keys() | prepared["inputs"].keys() if current.get(name) != prepared["inputs"].get(name)}
+        if changed - set(plan["paths"]):
+            raise ValueError(f"Experiment changed undeclared paths: {sorted(changed - set(plan['paths']))}")
+        if probe is not None:
+            if prepared['origin_digest'] != origin['review_digest']:
+                raise ValueError('Coverage probe origin changed; select a current miss and prepare a new experiment ID')
+            if not changed or any(current.get(name, {}).get('kind') != 'file' or
+                                  current[name]['sha256'] == prepared['inputs'].get(name, {}).get('sha256') for name in changed):
+                raise ValueError('Implement a minimal test in the declared generator before running a coverage probe')
+        used = sum(item["status"] != "prepared" for item in experiments.values())
+        elapsed = sum(item.get("seconds", self.max_experiment_seconds if item["status"] == "running" else 0) for item in experiments.values())
+        if used >= self.max_experiments or elapsed >= self.max_experiment_seconds:
+            raise ValueError("Experiment budget exhausted; preserve partial results and report budget_exhausted with the next continuation action")
+        selected = set(plan["jobs"])
+        while True:
+            expanded = selected | {name for job in scope["jobs"] if job["id"] in selected for name in job.get("needs", [])}
+            if expanded == selected:
+                break
+            selected = expanded
+        experiment_scope = {**scope, "assets": plan["assets"], "jobs": [copy.deepcopy(job) for job in scope["jobs"] if job["id"] in selected]}
+        prepared["status"] = "running"
+        prepared["changed_paths"] = sorted(changed)
+        started = time.monotonic()
+        label = f"experiment-{plan['id']}"
+        try:
+            receipt = self._evidence(state, experiment_scope, directory, label, True,
+                                     deadline=started + self.max_experiment_seconds - elapsed, baseline=origin, probe=probe)
+            prepared.update(status="completed", jobs={job["id"]: job["status"] for job in receipt["jobs"]})
+            if probe is not None:
+                prepared['coverage_probe'] = receipt['coverage_probe']
+            name = f"evidence-{label}.json"
+            state.setdefault("experiment_receipts", {})[name] = hashlib.sha256(safe_path(self.output, name).read_bytes()).hexdigest()
+        finally:
+            prepared["seconds"] = time.monotonic() - started
+            if prepared["status"] == "running":
+                prepared["status"] = "interrupted"
+            self._write("experiments.json", {"schema_version": 1, "receipts": state.get("experiment_receipts", {}),
+                "attempts": {identity: {key: value for key, value in item.items() if key != "inputs"} for identity, item in experiments.items()},
+                "budget": {"max_experiments": self.max_experiments, "max_seconds": self.max_experiment_seconds}})
+            state["experiment_index"] = hashlib.sha256(safe_path(self.output, "experiments.json").read_bytes()).hexdigest()
+        self._baseline(state, scope)
+        next_action = 'Inspect generated sources, signatures and logs against success_criterion; update investigation before promoting a repair.'
+        if probe is not None:
+            next_action = ('Check the target hit, model_tests, signatures and any lost or removed bins. Only promote a supported '
+                           'improvement through the formal change plan and revalidation. Otherwise record the limitation without blind retries.')
+        return self._checked_result(True, {"experiment": plan["id"], "evidence": name, "jobs": prepared["jobs"],
+            **({'coverage_probe': receipt['coverage_probe']} if probe is not None else {}),
+            "coverage_closure": closure_summary(receipt['coverage_closure']),
+            "coverage_delta": [{key: value for key, value in row.items() if key != 'bins'} for row in receipt['coverage_delta']],
+            "next_action": next_action + ' This is not formal validation or stage completion.'})
 
     def _accept_audit(self, state, review, evidence_digest):
         snapshot = {'schema_version': 1, 'review': review, 'evidence_digest': evidence_digest}
@@ -2509,62 +2641,8 @@ class ACT4ReviewChecker(Checker):
                 plan = next((item for item in review.get("experiments", []) if item["id"] == experiment["id"]), None)
                 if plan is None:
                     raise ValueError("Declare this experiment in review.yaml before preparing or running it")
-                directory = safe_path(self.output, f"experiments/{plan['id']}/candidate")
-                experiments = state.setdefault("experiments", {})
-                prepared = experiments.get(plan["id"])
-                if experiment["action"] == "status":
-                    status = {key: value for key, value in (prepared or {"status": "not_prepared"}).items() if key != "inputs"}
-                    return self._checked_result(True, {"experiment": plan["id"], "state": status, "acceptance": "Experiment status does not complete the review"})
-                if experiment["action"] == "prepare":
-                    if prepared is not None or directory.exists():
-                        raise ValueError("Experiment already prepared; use status/run, or declare a new ID for a different attempt")
-                    base = candidate if candidate.exists() else self.output / "baseline"
-                    if candidate.exists():
-                        self._changes(state, review)
-                    inputs = tree_state(base)
-                    copy_sources(base, directory, inputs)
-                    experiments[plan["id"]] = {"plan": digest(plan), "inputs": inputs, "status": "prepared"}
-                    return self._checked_result(True, {"experiment": plan["id"], "candidate": str(directory.relative_to(self.output)), "editable_paths": plan["paths"],
-                        "next_action": "Implement only the declared experimental paths, then Check with experiment action run; do not edit the formal candidate"})
-                if prepared is None or prepared["plan"] != digest(plan) or prepared["status"] != "prepared":
-                    raise ValueError("Experiment must be prepared, unchanged in declaration and not previously run; use a new ID after a completed or interrupted attempt")
-                current = tree_state(directory)
-                changed = {name for name in current.keys() | prepared["inputs"].keys() if current.get(name) != prepared["inputs"].get(name)}
-                if changed - set(plan["paths"]):
-                    raise ValueError(f"Experiment changed undeclared paths: {sorted(changed - set(plan['paths']))}")
-                used = sum(item["status"] != "prepared" for item in experiments.values())
-                elapsed = sum(item.get("seconds", self.max_experiment_seconds if item["status"] == "running" else 0) for item in experiments.values())
-                if used >= self.max_experiments or elapsed >= self.max_experiment_seconds:
-                    raise ValueError("Experiment budget exhausted; preserve partial results and report budget_exhausted with the next continuation action")
-                selected = set(plan["jobs"])
-                while True:
-                    expanded = selected | {name for job in scope["jobs"] if job["id"] in selected for name in job.get("needs", [])}
-                    if expanded == selected:
-                        break
-                    selected = expanded
-                experiment_scope = {**scope, "assets": plan["assets"], "jobs": [copy.deepcopy(job) for job in scope["jobs"] if job["id"] in selected]}
-                prepared["status"] = "running"
-                prepared["changed_paths"] = sorted(changed)
-                started = time.monotonic()
-                label = f"experiment-{plan['id']}"
-                try:
-                    receipt = self._evidence(state, experiment_scope, directory, label, True,
-                                             deadline=started + self.max_experiment_seconds - elapsed, baseline=before)
-                    prepared.update(status="completed", jobs={job["id"]: job["status"] for job in receipt["jobs"]})
-                    name = f"evidence-{label}.json"
-                    state.setdefault("experiment_receipts", {})[name] = hashlib.sha256(safe_path(self.output, name).read_bytes()).hexdigest()
-                finally:
-                    prepared["seconds"] = time.monotonic() - started
-                    if prepared["status"] == "running":
-                        prepared["status"] = "interrupted"
-                    self._write("experiments.json", {"schema_version": 1, "receipts": state.get("experiment_receipts", {}),
-                        "attempts": {identity: {key: value for key, value in item.items() if key != "inputs"} for identity, item in experiments.items()},
-                        "budget": {"max_experiments": self.max_experiments, "max_seconds": self.max_experiment_seconds}})
-                    state["experiment_index"] = hashlib.sha256(safe_path(self.output, "experiments.json").read_bytes()).hexdigest()
-                self._baseline(state, scope)
-                return self._checked_result(True, {"experiment": plan["id"], "evidence": name, "jobs": prepared["jobs"],
-                    "coverage_delta": [{key: value for key, value in row.items() if key != 'bins'} for row in receipt['coverage_delta']],
-                    "next_action": "Inspect generated sources, signatures and logs against success_criterion; update investigation before promoting a repair. This is not formal validation or stage completion."})
+                if self.phase == "audit" or experiment['action'] == 'status' or "coverage_probe" not in plan:
+                    return self._experiment(experiment["action"], plan, state, scope, review, candidate, before)
             if self.phase == "audit":
                 passed, result = self._review_batch(is_complete)
                 if not passed:
@@ -2573,7 +2651,8 @@ class ACT4ReviewChecker(Checker):
             self._markdown("review.md", "ACT4 Extension Review", review, [("before", before)])
             if self.phase == "audit":
                 self._accept_audit(state, review, before['review_digest'])
-                return self._checked_result(True, {"report": "review.md", "asset_health": before["static_passed"]})
+                return self._checked_result(True, {"report": "review.md", "asset_health": before["static_passed"],
+                    'coverage_opportunities': opportunity_summary(before['coverage_opportunities'])})
             if not candidate.exists():
                 if self.phase != "repair":
                     raise ValueError("Candidate missing; run Check in review_repair to prepare it")
@@ -2605,7 +2684,7 @@ class ACT4ReviewChecker(Checker):
                 if candidate_state != generated_state:
                     raise ValueError("Review candidate does not match the source tree used for validation and patch generation")
             changed = self._changes(state, review)
-            if self.phase == "repair" and not run_commands and not is_complete:
+            if self.phase == "repair" and not run_commands and not is_complete and experiment is None:
                 return self._checked_result(True, {"candidate": str(candidate), "changed_paths": changed,
                               "next_action": 'Repair evidence-supported review.changes paths; document unresolved findings, then Check(stage_args={"run_commands": true}) and create final.yaml'})
             for kind in ASSET_KINDS:
@@ -2636,7 +2715,19 @@ class ACT4ReviewChecker(Checker):
                 validate_references(workspace, self.output, scope["reference_files"], selections)
                 post_scope["reference_scope"] = selections
             self._validation_section, self._validation_location = "evidence", "evidence-after.json"
-            after = self._evidence(state, post_scope, candidate, "after", run_commands and self.phase == "repair", baseline=before)
+            audit = review
+            if self.generation_root:
+                accepted = safe_path(self.output, 'review-accepted.json').read_bytes()
+                if hashlib.sha256(accepted).hexdigest() != state.get('audit_snapshot'):
+                    raise ValueError('Restore the accepted audit before measuring coverage repairs')
+                audit = json.loads(accepted)['review']
+            if self.phase == 'repair' and run_commands:
+                state.pop('final_snapshot', None)
+            after = self._evidence(state, post_scope, candidate, "after", run_commands and self.phase == "repair", baseline=before,
+                                   repairs=repair_targets(review, changed, audit))
+            if experiment is not None:
+                self._validation_section, self._validation_location = 'experiment', plan['id']
+                return self._experiment(experiment['action'], plan, state, post_scope, review, candidate, after)
             if self.phase == "final":
                 self._validation_section, self._validation_location = "document", "final.yaml"
                 review_document = 'final'
@@ -2647,6 +2738,8 @@ class ACT4ReviewChecker(Checker):
                 self._final(review, after, changed)
             self._baseline(state, scope)
             return self._checked_result(True, {"report": str(self.results / "final.md") if self.phase == "final" else "evidence-after.json",
+                          "coverage_closure": closure_summary(after['coverage_closure']),
+                          'coverage_opportunities': opportunity_summary(after['coverage_opportunities']),
                           "coverage_delta": [{key: value for key, value in row.items() if key != 'bins'} for row in after['coverage_delta']],
                           "changed_paths": changed, "ci": [{key: value for key, value in job.items()
                               if key in {"id", "status", "purpose", "log", "reason", "elf_count", "executed_tests"}}

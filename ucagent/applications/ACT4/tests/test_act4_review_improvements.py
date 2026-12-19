@@ -146,6 +146,130 @@ def experiment_harness(tmp_path: Path) -> tuple[ReviewHarness, dict]:
     return harness, review
 
 
+@pytest.fixture
+def coverage_input(tmp_path):
+    """Measure two generator variants with different uncovered bins and a third covering both."""
+    harness = ReviewHarness(tmp_path)
+    (harness.source / 'H.svh').write_text('covergroup H_cg;\ncp: coverpoint flag;\nendgroup\n')
+    harness.scope['assets']['coverage'] = ['H.svh']
+    miss = 'H_cg : 50% (1/2)\nH_cg.cp : 50% (1/2)\nH_cg.cp.old : 0% (0/1)\nH_cg.cp.live : 100% (1/1)\n'
+    changed = miss.replace('old', 'new')
+    hit = miss.replace('50% (1/2)', '100% (2/2)').replace('0% (0/1)', '100% (1/1)')
+    script = ('from pathlib import Path\nindex = int(Path("generators/H.py").read_text().strip()[-1])\n'
+              f'Path("H_report.txt").write_text({[miss, changed, hit, hit.replace("old", "new"), miss]!r}[index - 1])')
+    harness.scope['jobs'][3].update(argv=[sys.executable, '-c', script], artifacts=[{'path': 'H_report.txt', 'kind': 'coverage'}])
+    harness.write('scope.yaml', harness.scope)
+    return harness
+
+
+def test_begin_coverage_probe_from_unfinished_audit(coverage_input):
+    """Use the initial tool shortlist and measured jobs without claiming a finding or finishing review."""
+    harness = coverage_input
+    checker = harness.checker('audit')
+    assert checker.do_check()[0]
+    checker.do_check(run_commands=True)
+    tool = ACT4ReviewDocument(workspace=str(harness.root), review_dir='reports/intermediate/H/review', suite='H', write_dirs=['reports'])
+    draft = tool.invoke({'action': 'initialize'})
+    example, = draft['coverage_opportunities']['examples']
+    assert example['hit_example'] == 'live' and example['coverage_probe']['bin'] == 'old'
+    plan = {'id': 'E1', 'findings': [], 'coverage_probe': example['coverage_probe'], 'question': 'Is old reachable?',
+            'success_criterion': 'Inspect exact bin and model log', 'paths': ['generators/H.py'],
+            'jobs': example['suggested_jobs'], 'assets': harness.scope['assets']}
+    result = tool.invoke({'action': 'update', 'expected_sha256': draft['sha256'], 'changes': {'experiments': [plan]}})
+    assert result['ok'], result
+    passed, result = checker.do_check(experiment={'action': 'prepare', 'id': 'E1'})
+    assert passed, result
+    assert not checker.do_check(is_complete=True)[0]
+
+
+@pytest.fixture
+def coverage_harness(coverage_input):
+    """Prepare a completed audit and a finding-free trial from the retained measurement."""
+    harness = coverage_input
+    review = harness.audit()
+    evidence = json.loads((harness.output / 'evidence-before.json').read_text())
+    probe = evidence['coverage_opportunities'][0]['observations'][0]['coverage_probe']
+    review['experiments'] = [{'id': 'E1', 'findings': [], 'coverage_probe': probe, 'question': 'Can we reach the missed case?',
+        'success_criterion': 'Inspect signature and same-bin measurement', 'paths': ['generators/H.py'],
+        'jobs': ['reference_model', 'coverage'], 'assets': copy.deepcopy(harness.scope['assets'])}]
+    return harness, review
+
+
+@pytest.mark.parametrize('phase,variant,status', [('audit', 3, 'hit'), ('audit', 5, 'missed'), ('repair', 4, 'hit')])
+def test_supplementary_coverage_probe_uses_measured_origin(coverage_harness, phase, variant, status):
+    """Trial a missing case without a new finding; never edit the measured inputs or require a hit."""
+    harness, review = coverage_harness
+    checker = harness.checker(phase)
+    origin = harness.output / 'baseline/generators/H.py'
+    if phase == 'repair':
+        assert checker.do_check()[0]
+        origin = harness.output / 'candidate/generators/H.py'
+        origin.write_text('VALUE = 2\n')
+        passed, result = checker.do_check(run_commands=True)
+        assert passed, result
+        example, = result['coverage_opportunities']['examples']
+        assert example['kind'] == 'added_miss' and example['coverage_probe']['bin'] == 'new'
+        review['experiments'][0]['coverage_probe'] = example['coverage_probe']
+    else:
+        review.update(findings=[], changes=[])
+        review['semantic_review'] = harness.assess(review)
+    harness.write('review.yaml', review)
+    original = origin.read_bytes()
+    passed, result = checker.do_check(experiment={'action': 'prepare', 'id': 'E1'})
+    assert passed, result
+    source = harness.output / result['candidate'] / 'generators/H.py'
+    assert source.read_bytes() == original
+    source.write_text(f'VALUE = {variant}\n')
+    passed, result = checker.do_check(experiment={'action': 'run', 'id': 'E1'})
+    assert passed and result['coverage_probe']['status'] == status, result
+    assert result['coverage_probe']['model_tests']['reference_model'] > 0
+    receipt = json.loads((harness.output / result['evidence']).read_text())
+    index = json.loads((harness.output / 'experiments.json').read_text())
+    assert result['coverage_probe'] == receipt['coverage_probe'] == index['attempts']['E1']['coverage_probe']
+    assert original == origin.read_bytes() and checker.do_check(is_complete=True)[0]
+
+
+def test_coverage_probe_rejects_replaced_repair_measurement(coverage_harness):
+    """Do not compare a prepared supplemental test with the result of a different repair."""
+    harness, review = coverage_harness
+    checker = harness.checker('repair')
+    assert checker.do_check(run_commands=True)[0]
+    harness.write('review.yaml', review)
+    passed, result = checker.do_check(experiment={'action': 'prepare', 'id': 'E1'})
+    assert passed, result
+    (harness.output / result['candidate'] / 'generators/H.py').write_text('VALUE = 3\n')
+    (harness.output / 'candidate/generators/H.py').write_text('VALUE = 2\n')
+    assert checker.do_check(run_commands=True)[0]
+    passed, result = checker.do_check(experiment={'action': 'run', 'id': 'E1'})
+    assert not passed and 'origin changed' in result['error'], result
+
+
+@pytest.mark.parametrize('defect', ['hit', 'job', 'report', 'path', 'assets', 'missing_probe', 'empty_change'])
+def test_supplementary_coverage_probe_rejects_unmeasured_or_unsafe_trials(coverage_harness, defect):
+    """Only an actual miss permits a finding-free trial and its coverage definition is immutable."""
+    harness, review = coverage_harness
+    plan = review['experiments'][0]
+    if defect == 'hit':
+        plan['coverage_probe']['bin'] = 'live'
+    elif defect == 'job':
+        plan['jobs'] = ['reference_model']
+    elif defect == 'report':
+        plan['coverage_probe']['report'] = 'other_report.txt'
+    elif defect == 'path':
+        plan['paths'] = ['H.svh']
+    elif defect == 'assets':
+        plan['assets']['coverage'] = []
+    elif defect == 'missing_probe':
+        del plan['coverage_probe']
+    harness.write('review.yaml', review)
+    checker = harness.checker('audit')
+    passed, result = checker.do_check(experiment={'action': 'prepare', 'id': 'E1'})
+    if defect == 'empty_change':
+        assert passed, result
+        passed, result = checker.do_check(experiment={'action': 'run', 'id': 'E1'})
+    assert not passed and not (harness.output / 'evidence-experiment-E1.json').exists(), result
+
+
 def test_experiment_isolation_dependencies_receipts_and_context(experiment_harness) -> None:
     """Run real fixture commands in isolation and expose exact, replayable experimental citations."""
     harness, review = experiment_harness

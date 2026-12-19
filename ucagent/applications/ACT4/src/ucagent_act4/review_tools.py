@@ -17,6 +17,7 @@ from ucagent import PluginContext
 from ucagent.util.file_policy import is_file_writeable
 from ucagent import UCTool
 
+from .coverage_closure import opportunity_summary
 from .checkers.act4_review_checker import (
     TOPICS, CitationValidationError, experiment_sources, read_review_quote,
     review_citation_sources, safe_path,
@@ -333,6 +334,8 @@ class ACT4ReviewDocument(UCTool):
                 if os.path.exists(temporary):
                     os.unlink(temporary)
             return {"ok": True, "path": relative, "sha256": hashlib.sha256(rendered).hexdigest(),
+                    **({'coverage_opportunities': opportunity_summary(evidence.get('coverage_opportunities', []))}
+                       if args.action == 'initialize' else {}),
                     "next_action": "Call Check to validate these records and get the next batch; this write is not acceptance."}
         except (ValueError, TypeError, KeyError, OSError, yaml.YAMLError) as error:
             return {"ok": False, "error_code": "act4_review_document", "error": str(error),

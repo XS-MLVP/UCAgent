@@ -64,11 +64,15 @@ class ParameterQueryError(ValueError):
 
 def udb_parameter_names(path: Path) -> set[str]:
     """Read unique parameter names from the native UDB query's JSON stdout."""
-    expected = f"{path.name} requires the JSON list from `bundle exec udb list parameters -f json` with a unique name per entry. Save raw stdout here and diagnostics separately."
+    expected = f"{path.name} requires the JSON list from `udb list parameters -f json` with a unique name per entry. Save raw stdout here and diagnostics separately."
     try:
         entries = json.loads(path.read_text(encoding="utf-8"))
     except (UnicodeError, json.JSONDecodeError) as error:
         raise ParameterQueryError(expected) from error
+    if isinstance(entries, list) and entries and all(isinstance(name, str) and name.strip() for name in entries):
+        if len(set(entries)) != len(entries):
+            raise ParameterQueryError(expected)
+        return set(entries)
     if (not isinstance(entries, list) or not entries
             or any(not isinstance(entry, dict) or not isinstance(entry.get("name"), str) or not entry["name"].strip() for entry in entries)
             or len({entry["name"] for entry in entries}) != len(entries)):

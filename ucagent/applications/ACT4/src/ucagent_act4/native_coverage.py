@@ -63,7 +63,8 @@ def coverage_readbacks(root: Path, jobs: list) -> dict:
             except (UnicodeError, ValueError) as error:
                 reports[key] = {'reason': str(error)}
             else:
-                reports[key] = {'path': artifact['path'], 'bins': bins, 'argv': job.get('argv'), 'cwd': job.get('cwd')}
+                reports[key] = {'path': artifact['path'], 'sha256': artifact['sha256'], 'bins': bins,
+                                'argv': job.get('argv'), 'cwd': job.get('cwd')}
     return reports
 
 
@@ -89,6 +90,7 @@ def compare_coverage(before: dict, current: dict) -> list[dict]:
         row.update(status='compared', before=baseline['path'], after=candidate['path'], common=len(common),
                    counts={kind: len(names) for kind, names in changes.items()}, bins=changes)
     return rows
+
 
 def select_verilator(directory, environment, deadline, process_started=None):
     """Probe compiler and reader together; never mix a user installation with a system tool."""
@@ -149,7 +151,7 @@ def measure_config(checkout, directory, index, config, suites, run):
         raise ValueError(f"Coverage WORKDIR must be fresh: {work}")
     record = run(name, ['make', 'coverage', f'CONFIG_FILES={config}', f'EXTENSIONS={",".join(suites)}',
                         'EXCLUDE_EXTENSIONS=', 'COVERAGE_SIMULATOR=verilator', f'WORKDIR={work}', 'DEBUG=True'], checkout)
-    record.update(config=config, outputs={})
+    record.update(config=config, outputs={}, readbacks={})
     root = safe_path(checkout, f'{work}/{Path(config).parent.name}/coverage')
     if record['status'] != 'passed':
         for number, path in enumerate(sorted(root.glob('**/dat_work/verilator.log'))):
@@ -182,6 +184,10 @@ def measure_config(checkout, directory, index, config, suites, run):
         if not measured:
             record.update(status='failed', reason=f'No readable covergroup bins in {report.name}')
             return record
+        if path.stem in record['readbacks']:
+            record.update(status='failed', reason=f'Ambiguous coverage databases for {path.stem}')
+            return record
+        record['readbacks'][path.stem] = report.name
         groups[saved.name] = measured
         found.add(path.stem)
     expected = {path.stem for path in root.glob('*/*/*.tracelist') if path.stem in suites}

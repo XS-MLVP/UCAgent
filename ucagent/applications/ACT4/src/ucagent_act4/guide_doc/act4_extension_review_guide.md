@@ -75,7 +75,7 @@ scope 必须保留 isa-plan.yaml 中的 ISA reference_files 及原 reference_sco
 不能沿用外部 editable 安装或继承的 `PYTHONPATH` 指向另一份 ACT4；Python 依赖按选定版本锁文件
 在隔离命令副本中同步。`{TOOLS}` 仅供额外项目专属工具和临时文件，其 `bin` 位于共享工具 PATH 之前。
 所有安装不得写入原始输入或修改其版本校验。
-生成流程优先用原生 Sail/Verilator。每个适用 Sail 配置单独声明 `make coverage`、`CONFIG_FILES=<单个配置>`、`COVERAGE_SIMULATOR=verilator`，保留本套件的 `.dat`、逐点 hit/total 报告及失败的 `dat_work/verilator.log`；不能用构建目录里其他 `.dat` 或 Sail 通过数充当命中证据。新增/修复目标未命中时先检查采样、配置适用性和生成的激励；本地源码诊断（如 XLEN 位宽）应修复再测，不归为缺商业许可。不为未变更的整个 suite 设置 100% 门槛。
+生成流程优先用原生 Sail/Verilator。每个适用 Sail 配置单独声明 `make coverage`、`CONFIG_FILES=<单个配置>`、`COVERAGE_SIMULATOR=verilator`，用 `kind: coverage` 保留本套件的 `.dat` 和含逐 bin 明细的 `work/<target>/reports/<suite>_report.txt`，失败时留存 `dat_work/verilator.log`。不能用构建目录里其他 `.dat` 或 Sail 通过数充当命中证据。
 商业仿真器的 coverage job 使用 `optional_tool: questa`、`vcs` 或 `xcelium`，保持
 `disposition: run` 和完整的原生命令、输入、产物；不要手写 unavailable 代替探测。也允许为
 额外 simulator environment job 标记 optional_tool，但不得带 install。可选工具不可用时
@@ -220,11 +220,19 @@ F1 的 classification 可以是 confirmed_defect；调查若已确认目标配�
 evidence 引用对应的保留源码路径；已证明不可达、条件未知或解析有疑点的标签不进入此集合。
 源码用例与本轮生成的 `.S` 都会检查，不能凭空填写 testcase；无法建立静态对应时记 unverified。
 `measured` 引用 `evidence.coverage_points` 中有该点实际命中的原生详细报告路径。套件测量的 `testcases` 填 `[]`。
-精确到用例的静态关联使用 `static` 和对应的保留源码。测试覆盖整体通过还要求每个选定目标上每个点的所有 bin 都有命中。
+精确到用例的静态关联使用 `static` 和对应的保留源码。只有每个选定目标上每个点的所有 bin 都有命中证据时才可声明 `test_coverage: passed`。这不是任务完成条件：部分命中时整体判断可用 `unverified`，写明限制和建议下一步；有明确缺陷时用 `issues` 并关联 finding。
 实验和正式修复的 `coverage_delta` 按目标、命令和报告比较基线。`lost` 和 `gained` 是共同 bin 的命中变化，
 `added` 和 `removed` 是定义变化。读取完整组名、点名和 bin，调查回退并在最终审查中说明取舍。缺少可比较的读回结果时记录 `unverified`。
 无法解析的宏生成点、动态 generator、外部计划或语义差异明确记为 unverified，人工补查，
 不得宣称静态 checker 已证明所有规范义务或实际命中。
+
+### 如何处理本轮覆盖缺口
+
+1. 初审读 `evidence-before.json` 的 `coverage_opportunities`；修复阶段用 `Check(stage_args={"run_commands": true})` 正式复验后读 `evidence-after.json` 的同名列表。每个点给出定义位置，各配置的 `observations` 分开保留。先查命中回退（`lost`），再查本轮目标（`added_miss`、`target_miss`）和其他实测漏测（`miss`）。`hit_example` 是同点已命中的对照，不是用例归因。摘要只展示前三个点。
+2. 对照 `obligations`、ISA、生成的汇编和采样条件。多个配置缺同一场景时先查共同根因。已有激励时追踪是否执行、Sail 到 RVVI 的轨迹及 SV 采样，不重复加例。定义减少（`removed`）或目标未出现（`unobserved`）先查配置与定义，不当作漏测。分配置统计、完整变更缺口见 `coverage_closure.reports` 和 `gaps`；`refined` 是追加交叉维度后仍有命中对应的旧组合。
+3. 对规范允许、配置支持、确实缺少激励的场景，优先挑 1–3 个独立问题按 `guide_doc/act4_extension_review_guide.md` 第 7 节试补最小自检用例。初审和修复共享预算，预留正式复验时间。不重复相同尝试；无可信线索、未命中或缺少证据时，将限制和下一步按原因汇总到 `remaining_risks`，无需逐 bin 豁免或反复试到全中。不得删除合法 bin、弱化采样条件或用其他配置的命中掩盖缺口。
+
+例如，某点实测 8/12，本轮补的是其中一个场景。核对该 bin 的名字和命中状态；若未命中，报告“该目标未验证”，不能用另外 8 个命中证明修复。若已命中，说明证据位置，不必为另外 4 个无关缺口反复生成。
 
 ### 静态事实与 AI 语义审查
 
@@ -794,7 +802,32 @@ experiments:
       mappings: []
 ```
 
-调用 `Check(stage_args={"experiment":{"action":"prepare","id":"E1"}})` 准备独立的
+**补测示例：先试验，再判断是否有缺陷。** 初审从 `evidence-before.json`、修复从已同步且完成正式复验的 `evidence-after.json` 选择一个 `observations[].coverage_probe`。下例假设 `H_cg/cp` 的 `edge` 已实测未命中，现有生成器缺少对应边界值。按实际记录替换任务名、报告路径和 bin；`assets` 原样复制初审的 `scope.assets` 或修复时的 `review.post_assets`。只有这种补测实验允许 `findings: []` 且不要求预先认定缺陷。
+
+```yaml
+experiments:
+  - id: E2
+    findings: []
+    coverage_probe: {job: coverage, report: H_report.txt, point: H_cg/cp, bin: edge}
+    question: Does the missing legal boundary value exercise the edge bin on this target?
+    success_criterion: Check the emitted operand, expected signature, model pass and edge hit without losing existing hits.
+    paths: [generators/H.py]
+    jobs: [reference_model, coverage]
+    assets:
+      test_plans: []
+      coverage: [H.svh]
+      generators: [generators/H.py]
+      test_cases: []
+      mappings: []
+```
+
+`jobs` 参考 `suggested_jobs`，包含同配置已通过的参考模型任务和目标覆盖任务。调用 `Check(stage_args={"experiment":{"action":"prepare","id":"E2"}})`，只在返回副本的本 suite 测试生成器增加最小用例，不改覆盖模型、共享输入或配置。涉及共享生成器时先排查受影响的消费者，有缺陷依据后走普通缺陷实验。再调用 `Check(stage_args={"experiment":{"action":"run","id":"E2"}})`。
+
+查看 `coverage_probe.status`：`hit` 是相同配置、任务和报告的目标 bin 从未命中变为命中；`missed` 仍未命中；`unverified` 不能确认。`model_tests` 列出同目标模型实际执行数，空表不能证明自检通过。检查 `lost`、`removed`、生成的指令、模型日志和签名，排除无关改动。试验结果只支持调查，不自动合入。
+
+命中且无未解释的回退时，将有依据的增补纳入 `changes`：已有缺陷关联 `confirmed_defect` 且 `repair_ready` 的 F 编号；计划内新增场景引用已验收的 ISA requirement。若需新增初审发现，先回到初审更新并重验受影响的计划。正式源码修改后重新生成、复验，在正式证据中确认相同目标命中；只对独立可复现的问题准备贡献草案。
+
+普通缺陷实验同理。调用 `Check(stage_args={"experiment":{"action":"prepare","id":"E1"}})` 准备独立的
 `experiments/E1/candidate/`，只修改声明 paths，再调用 action=run。jobs 引用 scope 中已有任务，
 自动包含其 needs 依赖；新增配置或诊断命令须先声明 scope，不能私下替换原生命令。
 action=status 查看当前状态。实验可在 audit 或 repair 的普通 Check 中进行，不允许借 Complete 执行。

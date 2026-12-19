@@ -101,7 +101,7 @@ semantic、regression、roundtrip、self_check、runtime 必须输出 JUnit，�
 通过的 testcase，不能全跳过、零测试或含失败。原生工具不直接输出 JUnit 时，编写测试驱动
 调用该工具并用真实断言检查结果，再由测试框架输出 JUnit；不手写“passed”替代测试。
 norm_rules/extract 必须输出 norm_rules，要求原生 normative_rules 数组及唯一 name/text；
-udb_params/query 必须输出 udb_parameters，要求真实消费者返回非空且名称唯一的参数记录。
+udb_params/query 必须输出 udb_parameters，保留目标版本 `udb list parameters -f json` 的原始非空数组（参数名或带 `name` 的记录），名称唯一，不混用格式；诊断信息另存。
 elf 输出须为非空 RISC-V ELF。native build/render 等可以输出实际 JSON、YAML、文本或二进制
 验证摘要；格式正确不证明语义正确，仍必须满足该类别的独立预期、反例和回归。
 

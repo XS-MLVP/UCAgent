@@ -1,9 +1,15 @@
 """Generate and render CTP tables for only the selected native suite."""
 
 from pathlib import Path
+import re
 import shutil
 
 from .xiangshan_bundle import safe_path, sha256
+
+
+def uses_ctpgen(checkout: Path) -> bool:
+    """Select the native CTP and UDB consumers shipped by the imported ACT revision."""
+    return safe_path(checkout, 'generators/ctp/src/ctpgen/cli.py').is_file()
 
 
 def validate_ctp_scope(checkout, suite, kind, assets, chapters, published, directory, run, results):
@@ -12,6 +18,7 @@ def validate_ctp_scope(checkout, suite, kind, assets, chapters, published, direc
     scope.mkdir()
     (scope / "coverpoints/norm").mkdir(parents=True)
     (scope / "coverpoints/param").mkdir(parents=True)
+    modern = uses_ctpgen(checkout)
 
     def stage(relative):
         target = safe_path(scope, relative)
@@ -34,6 +41,11 @@ def validate_ctp_scope(checkout, suite, kind, assets, chapters, published, direc
         coverage = f"coverpoints/priv/{name}_coverage.svh"
         if kind == "privileged" and safe_path(checkout, coverage).exists():
             stage(coverage)
+            if modern:
+                text = safe_path(scope, coverage).read_text(encoding='utf-8')
+                for include in set(re.findall(r'(?m)^\s*`include\s+"([^"]+)"', text)):
+                    if include.endswith('.svh'):
+                        stage(f'coverpoints/{include}' if '/' in include else f'coverpoints/priv/{include}')
 
     generated = checkout / "docs/ctp/build/generated"
     generator = checkout / "generators/ctp"
@@ -54,30 +66,35 @@ def validate_ctp_scope(checkout, suite, kind, assets, chapters, published, direc
                     break
         return result["status"] == "passed"
 
-    if kind == "privileged":
-        argv = [str(generator / "generate_priv_testplans.py"),
-                "--plans", str(scope / "testplans/priv"), "--norm", str(scope / "coverpoints/norm"),
-                "--json", str(published), "--coverage", str(scope / "coverpoints/priv"),
-                "--out", str(generated / "testplans/priv")]
-    else:
-        plan_files = [str(safe_path(scope, name)) for name in assets["native_plans"]]
-        argv = [str(generator / "transpose_csv.py"),
-                "--out", str(generated / "testplans"), *plan_files]
     plans = [Path(name).with_suffix(".adoc").as_posix() for name in assets["native_plans"]]
-    if not generate("ctp_testplans", argv, plans, plans=assets["native_plans"]):
-        return
-
     norm_tables = [f"norm/{name}_norm_rules.adoc" for name in mappings]
     param_tables = [f"param/{name}_parameters.adoc" for name in parameters]
     norm_dir, param_dir = scope / "coverpoints/norm", scope / "coverpoints/param"
-    if not generate("ctp_suite_tables", [str(generator / "generate_norm_table.py"), "--json", str(published),
-                                        "--yaml", str(norm_dir), "--param", str(param_dir), "--out", str(generated / "norm")],
-                    norm_tables, norm_mappings=mappings):
-        return
-    if parameters and not generate("ctp_suite_parameters", [str(generator / "generate_param_table.py"),
-                                    "--yaml", str(param_dir), "--out", str(generated / "param")],
-                                    param_tables, parameter_mappings=parameters):
-        return
+    if modern:
+        argv = ['ctpgen', 'docs', '--root', str(scope), '--norm-rules', str(published), '--output', str(generated)]
+        if not generate('ctp_suite_tables', argv, plans + norm_tables + param_tables, plans=assets['native_plans'],
+                        norm_mappings=mappings, parameter_mappings=parameters):
+            return
+    else:
+        if kind == "privileged":
+            argv = [str(generator / "generate_priv_testplans.py"),
+                    "--plans", str(scope / "testplans/priv"), "--norm", str(scope / "coverpoints/norm"),
+                    "--json", str(published), "--coverage", str(scope / "coverpoints/priv"),
+                    "--out", str(generated / "testplans/priv")]
+        else:
+            plan_files = [str(safe_path(scope, name)) for name in assets["native_plans"]]
+            argv = [str(generator / "transpose_csv.py"),
+                    "--out", str(generated / "testplans"), *plan_files]
+        if not generate("ctp_testplans", argv, plans, plans=assets["native_plans"]):
+            return
+        if not generate("ctp_suite_tables", [str(generator / "generate_norm_table.py"), "--json", str(published),
+                                            "--yaml", str(norm_dir), "--param", str(param_dir), "--out", str(generated / "norm")],
+                        norm_tables, norm_mappings=mappings):
+            return
+        if parameters and not generate("ctp_suite_parameters", [str(generator / "generate_param_table.py"),
+                                        "--yaml", str(param_dir), "--out", str(generated / "param")],
+                                        param_tables, parameter_mappings=parameters):
+            return
 
     norm = f"norm/{suite}_norm_rules.adoc"
     param = f"param/{suite}_parameters.adoc"
@@ -100,9 +117,8 @@ def validate_ctp_scope(checkout, suite, kind, assets, chapters, published, direc
     with document.open("x", encoding="utf-8") as stream:
         stream.write(f"= {suite} CTP tables\n:testplansdir: testplans\ninclude::../common/adoc_common.adoc[]\n\n"
                      + "\n\n".join(directives) + "\n")
-    render_result = run("ctp_suite_render", ["make", "-C", "docs/ctp", "--old-file=testplans",
-                                              "--old-file=normrules", f"DOCS={document.stem}", "build",
-                                              f"REPO_ROOT={scope}"], checkout)
+    inputs = ['--old-file=build/generated/.stamp'] if modern else ['--old-file=testplans', '--old-file=normrules', f'REPO_ROOT={scope}']
+    render_result = run("ctp_suite_render", ["make", "-C", "docs/ctp", *inputs, f"DOCS={document.stem}", "build"], checkout)
     results.append(render_result)
     if render_result["status"] != "passed":
         return

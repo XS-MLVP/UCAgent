@@ -22,7 +22,13 @@ from ucagent_act4.run_config import resolve_run_config
 from ucagent.util.functions import chmode_ro_by_pattern, chmode_rw
 from ucagent_act4.checkers.act4_native_assets_checker import ACT4NativeAssetsChecker
 from ucagent_act4.checkers.act4_asset_consistency import parse_canonical_sheet, run_asset_checks
+from ucagent_act4.coverage_closure import coverage_closure
 from ucagent_act4.xiangshan_bundle import execute as execute_command
+
+
+def unmeasured_closure():
+    """Build an explicit limited review for the Spike-only native fixtures."""
+    return coverage_closure({'coverpoints': []}, {'coverpoints': [], 'targets': ['rv64'], 'coverage_delta': []}, {}, {}, [])
 
 
 def write(root, name, content):
@@ -96,6 +102,107 @@ def assets(tmp_path, request):
 def check_assets(assets, phase="assets"):
     """Check the live native fixture using the public shared validator."""
     return validate_native_assets(assets.root, assets.inputs, "Example", assets.kind, assets.path, phase)
+
+
+def test_standalone_privileged_rows_are_compared_with_the_exact_import(assets):
+    """Only untouched legacy rows can omit authoring fields, never a new copy or a renamed scenario."""
+    if assets.kind != 'privileged':
+        return
+    path = 'testplans/priv/Example.yaml'
+    plan = yaml.safe_load((assets.root / path).read_bytes())
+    row = plan['coverpoints'][0]
+    old = {'name': 'Old scenario', 'goal': 'Read register'}
+    plan['coverpoints'] = [old, {'name': 'cp_old', 'description': 'No check yet'}]
+    write(assets.root, path, yaml.safe_dump(plan))
+    write(assets.inputs, 'original.yaml', yaml.safe_dump(plan))
+    receipt = json.loads((assets.inputs / 'receipt.json').read_bytes())
+    receipt['source_plans'] = {path: 'original.yaml'}
+    write(assets.inputs, 'receipt.json', json.dumps(receipt))
+    assets.contract['source_request_map'] = {f'{path}#Old scenario': [f'{path}#cp_rd']}
+    assets.path.write_text(yaml.safe_dump(assets.contract))
+    baseline = shutil.copytree(assets.root, assets.workspace / 'original')
+
+    def check(rows):
+        write(assets.root, path, yaml.safe_dump({'suite': 'Example', 'coverpoints': rows}))
+        return validate_native_assets(assets.root, assets.inputs, 'Example', assets.kind, assets.path, 'assets', baseline=baseline)
+
+    legacy = plan['coverpoints'][1]
+    assert check([old, legacy])['requests'] == 2
+    with pytest.raises(ValueError, match='real coverage identifiers'):
+        check_assets(assets)
+    assert check([row, legacy])['requests'] == 2
+    with pytest.raises(ValueError, match='never discard a request'):
+        check([legacy])
+    with pytest.raises(ValueError, match='explanatory goal'):
+        check([row, legacy, dict(legacy)])
+    with pytest.raises(ValueError, match='explanatory check'):
+        check([row, {**row, 'name': 'cp_old', 'check': ''}])
+    with pytest.raises(ValueError, match='captured normative rules'):
+        check([{**row, 'rules': []}, legacy])
+    with pytest.raises(ValueError, match='missing coverage definition for cp_new'):
+        check([row, legacy, {**row, 'name': 'cp_new'}])
+
+
+def test_standalone_preserves_mapping_and_parameter_dependencies(assets):
+    """Reject changed placeholders and broken links even when their consumers are untouched."""
+    if assets.kind != 'privileged':
+        return
+    mapping = 'coverpoints/norm/Example.yaml'
+    parameter = 'coverpoints/param/Example.yaml'
+    assets.contract['parameters'] = {'status': 'required', 'names': ['FLAG'], 'rationale': 'Controls register access'}
+    assets.path.write_text(yaml.safe_dump(assets.contract))
+    rules = [{'name': name, 'text': name} for name in ('test_rule', 'legacy')]
+    write(assets.inputs, 'norm-rules.json', json.dumps({'normative_rules': rules}))
+    primary = {'name': 'test_rule', 'coverpoint': ['cp_rd']}
+    placeholder = {'name': 'legacy', 'coverpoint': ['']}
+    write(assets.root, mapping, yaml.safe_dump({'normative_rule_definitions': [primary, placeholder]}))
+    entry = {'name': 'FLAG', 'coverpoint': ['Untested'], 'effect': ['Value selection']}
+    write(assets.root, parameter, yaml.safe_dump({'parameter_definitions': [entry]}))
+    baseline = shutil.copytree(assets.root, assets.workspace / 'original')
+
+    def check(definitions, flag=entry):
+        write(assets.root, mapping, yaml.safe_dump({'normative_rule_definitions': definitions}))
+        write(assets.root, parameter, yaml.safe_dump({'parameter_definitions': [flag]}))
+        return validate_native_assets(assets.root, assets.inputs, 'Example', assets.kind, assets.path, 'assets', baseline=baseline)
+
+    assert check([primary, placeholder])['requests'] == 1
+    with pytest.raises(ValueError, match='coverage targets'):
+        check_assets(assets)
+    with pytest.raises(ValueError, match='absent from mapping'):
+        check([placeholder])
+    with pytest.raises(ValueError, match='coverage targets'):
+        check([primary, {**placeholder, 'coverpoint': [' ']}])
+    with pytest.raises(ValueError, match='parameter target absent'):
+        check([primary, placeholder], {**entry, 'effect': ['Changed']})
+    with pytest.raises(ValueError, match='missing mapped coverage target'):
+        check([primary, {**placeholder, 'coverpoint': ['Example_cg/cp_other']}])
+    write(assets.root, 'coverpoints/priv/Example_coverage.svh', 'covergroup Example_cg;\nendgroup\n')
+    with pytest.raises(ValueError, match='missing mapped coverage target'):
+        check([primary, placeholder])
+
+
+def test_ctpgen_maps_rules_from_the_selected_group_not_the_plan_row(assets):
+    """A schema without rules must derive them from native paths, not similarly named sibling points."""
+    if assets.kind != 'privileged':
+        return
+    write(assets.root, 'generators/ctp/src/ctpgen/cli.py', '')
+    path = 'testplans/priv/Example.yaml'
+    plan = yaml.safe_load((assets.root / path).read_bytes())
+    del plan['coverpoints'][0]['rules']
+    write(assets.root, path, yaml.safe_dump(plan))
+    mapping = 'coverpoints/norm/Example.yaml'
+    write(assets.root, mapping, 'normative_rule_definitions: [{name: test_rule, coverpoint: [Example_cg/cp_rd]}]\n')
+    assert check_assets(assets, 'plan')['requests'] == 1
+    assert check_assets(assets)['requests'] == 1
+    child = 'testplans/priv/Example_S.yaml'
+    write(assets.root, child, yaml.safe_dump({**plan, 'suite': 'Example_S'}))
+    receipt = json.loads((assets.inputs / 'receipt.json').read_bytes())
+    receipt['native_plans'].append(child)
+    write(assets.inputs, 'receipt.json', json.dumps(receipt))
+    with pytest.raises(ValueError, match='Example_S.yaml: cp_rd must reference'):
+        check_assets(assets, 'plan')
+    write(assets.root, mapping, 'normative_rule_definitions: [{name: test_rule, coverpoint: [Example_cg/cp_rd, Example_S_cg/cp_rd]}]\n')
+    assert check_assets(assets, 'plan')['requests'] == 2
 
 
 def test_table_assets_require_valid_native_selection_header(assets):
@@ -283,6 +390,54 @@ def test_native_execution_receipt_and_final_report(runner):
     assert runner.checker.do_check()[0]
     final.write_text(final.read_text().replace("validation_complete: true", "validation_complete: false"))
     assert not runner.checker.do_check()[0]
+
+
+@pytest.mark.parametrize('invalid', ['', 'mixed', 'duplicate', 'missing_table'])
+def test_isolated_ctpgen_and_python_udb_consumers(runner, monkeypatch, invalid):
+    """Use the checked-out CTP CLI and parameter list, including all selected tables and coverage includes."""
+    assets = runner.assets
+    write(assets.root, 'generators/ctp/src/ctpgen/cli.py', '')
+    write(assets.root, 'generators/ctp/src/ctpgen/norm.py', 'table = "_parameters.adoc"\n')
+    if assets.kind == 'privileged':
+        write(assets.root, 'coverpoints/general/shared.svh', 'common: coverpoint ins.rd;\n')
+        write(assets.root, 'coverpoints/priv/Example_coverage.svh', 'covergroup Example_cg;\n`include "general/shared.svh"\ncp_rd: coverpoint ins.rd;\nendgroup\n')
+    commit(assets.root)
+    head = validation.git_text(assets.root, 'rev-parse', 'HEAD')
+    validation.read_generation_inputs(None, None)['act4']['head'] = head
+    runner.manifest['baseline']['git_head'] = head
+    assets.contract['parameters'] = {'status': 'required', 'names': ['MXLEN'], 'rationale': 'Select XLEN'}
+    assets.path.write_text(yaml.safe_dump(assets.contract))
+    mapping = 'coverpoints/param/Example.yaml'
+    write(assets.root, mapping, "parameter_definitions: [{name: MXLEN, coverpoint: ['all tests'], effect: ['Width']}]")
+    runner.manifest['contribution_set'].append('riscv-arch-test/' + mapping)
+    runner.manifest_path.write_text(yaml.safe_dump(runner.manifest))
+    simulated = validation.execute
+
+    def execute(argv, cwd, log, timeout, track, env, **kwargs):
+        if log.stem == 'udb_parameters':
+            assert argv == ['mise', 'exec', '--', 'uv', 'run', 'udb', 'list', 'parameters', '-f', 'json']
+            output = {'mixed': ['MXLEN', {'name': 'WIDTH'}], 'duplicate': ['MXLEN', 'MXLEN']}.get(invalid, ['MXLEN'])
+            log.write_text(json.dumps(output))
+            kwargs['stderr_log'].write_bytes(b'')
+            return {'status': 'passed'}
+        assert log.stem not in {'ctp_testplans', 'ctp_suite_parameters'}
+        if log.stem == 'ctp_suite_tables':
+            assert argv[5:7] == ['ctpgen', 'docs']
+            view = Path(argv[argv.index('--root') + 1])
+            if assets.kind == 'privileged':
+                assert (view / 'coverpoints/general/shared.svh').exists()
+            simulated(argv, cwd, log.with_name('ctp_testplans.log'), timeout, track, env)
+            if invalid != 'missing_table':
+                simulated(argv, cwd, log.with_name('ctp_suite_parameters.log'), timeout, track, env)
+        if log.stem == 'ctp_suite_render':
+            assert '--old-file=build/generated/.stamp' in argv
+        return simulated(argv, cwd, log, timeout, track, env)
+
+    monkeypatch.setattr(validation, 'execute', execute)
+    ok, result = runner.checker.do_check(action='validate')
+    assert ok == (not invalid), result
+    if invalid:
+        assert ('ctp_suite_tables' if invalid == 'missing_table' else 'udb_parameters') in result['error']
 
 
 @pytest.mark.parametrize("stdout,code,success", [('[{"name":"MXLEN"}]', 0, True), ('not JSON', 0, False),
@@ -562,13 +717,33 @@ def test_ctp_validates_selected_child_mapping(assets):
     assert results[-1]['status'] == 'failed' and results[-1]['norm_mappings'] == ['Example', 'Example_H']
 
 
-@pytest.mark.parametrize('failure', [None, 'source_hooks', 'asset_preflight'])
+@pytest.mark.parametrize('failure', [None, 'source_hooks', 'asset_preflight', 'coverage', 'unselected_config', 'inherited_plan'])
 def test_each_pr_uses_a_fresh_import_and_separate_native_evidence(runner, monkeypatch, failure):
-    """A green union cannot conceal a failing standalone consumer, or authorize another split."""
+    """Validate every PR, distinguishing a failing consumer from a coverage advisory."""
     root, workspace = runner.assets.root, runner.assets.workspace
     baseline = workspace / 'selected-inputs'
+    if failure == 'coverage':
+        config = 'config/sail/rv64/test_config.yaml'
+        write(root, config, 'name: rv64\n')
+        write(root, 'config/sail/rv64/run_cmd.txt', 'sail_riscv_sim\n')
+        contract = yaml.safe_load(runner.assets.path.read_bytes())
+        contract['validation_configs'] = [config]
+        runner.assets.path.write_text(yaml.safe_dump(contract))
+        tools = {name: {'status': 'ready'} for name in ('verilator', 'verilator_coverage')}
+        write(workspace, 'out/environment/receipt.json', json.dumps({'tools': tools}))
     shutil.copytree(root, baseline)
     paths = ['docs/ctp/src/example.adoc', 'coverpoints/norm/Example.yaml']
+    if failure == 'inherited_plan':
+        if runner.assets.kind == 'privileged':
+            paths[1] = 'testplans/priv/Example.yaml'
+            original = yaml.safe_load((baseline / paths[1]).read_bytes())
+            del original['coverpoints'][0]['check']
+            write(baseline, paths[1], yaml.safe_dump(original))
+        commit(baseline)
+        head = validation.git_text(baseline, 'rev-parse', 'HEAD')
+        runner.manifest['baseline']['git_head'] = head
+        runner.manifest_path.write_text(yaml.safe_dump(runner.manifest))
+        validation.read_generation_inputs(None, None)['act4']['head'] = head
     if failure == 'asset_preflight':
         write(baseline, paths[1], 'normative_rule_definitions: []\n')
     imported = {'repositories': {'act4': {'baseline': 'selected-inputs', 'baseline_state': validation.source_state(baseline)}}}
@@ -589,7 +764,15 @@ def test_each_pr_uses_a_fresh_import_and_separate_native_evidence(runner, monkey
             'changes': ['Select the input.', 'Add a record.', 'Verify the output.'], 'impact': 'Example only.',
             'reproduce': 'make tests', 'conflicts': 'Open PRs not checked.'}})
     reviewed = {'audit_snapshot': 'audit', 'changed_paths': paths, 'findings': [], 'source_changes': changes,
+                'coverage_closure': unmeasured_closure(),
                 'patch_sha256': hashlib.sha256(''.join(patch).encode()).hexdigest()}
+    if failure in {'coverage', 'unselected_config'}:
+        coverage = 'Example_cg : 100% (1/1)\nExample_cg.cp : 100% (1/1)\nExample_cg.cp.a : 100% (1/1)\n'
+        artifact = write(base, 'review/Example_report.txt', coverage)
+        reference = {'path': artifact.name, 'sha256': validation.sha256(artifact)}
+        reviewed['coverage_closure'].update(status='closed', unverified=[], reports=[{
+            'target': 'rv64', 'config': 'config/sail/rv64/test_config.yaml', 'report': artifact.name,
+            'after': reference, 'before': reference, 'refined': {}}])
     monkeypatch.setattr(validation, 'reviewed_generation', lambda *args: reviewed)
     write(base, 'review-results/changes.patch', ''.join(patch))
     plan = write(base, 'pr-series/plan.yaml', yaml.safe_dump({'prs': entries}))
@@ -604,15 +787,22 @@ def test_each_pr_uses_a_fresh_import_and_separate_native_evidence(runner, monkey
             observations.append(modified)
             if failure == 'source_hooks' and modified == paths[:1]:
                 outcome.update(status='failed', reason='Missing definition in the other PR')
+        if argv[:2] == ['make', 'coverage']:
+            write(cwd, 'work_native_cov_0/rv64/coverage/priv/Example/Example.dat', 'database')
+        if argv[0] == 'verilator_coverage':
+            text = coverage.replace('Example_cg', 'pkg::Example_cg')
+            log.write_text(text.replace('100% (1/1)', '0% (0/1)') if log.parent.name == 'PR-01' else text)
         return outcome
 
     monkeypatch.setattr(validation, 'execute', check_snapshot)
     passed, report = runner.checker.do_check(action='validate')
-    assert passed == (failure is None), report
+    assert passed == (failure not in {'source_hooks', 'asset_preflight'}), report
     native = json.loads(runner.receipt.read_bytes())
+    assert native['basis']['pr_base'] == ('upstream' if failure == 'inherited_plan' else 'imported')
+    assert native['basis']['pr_issues'] == {'PR-01': ['I1'], 'PR-02': ['I2']}
     assert native['validation_complete'] == passed
     assert all(row['status'] == 'passed' for row in native['results'])
-    if failure:
+    if not passed:
         expected = [paths] if failure == 'asset_preflight' else [paths, paths[:1]]
         assert observations == expected
         assert f'PR-01/{failure}.log' in report['artifact'] and 'regroup' in report['next_action']
@@ -630,6 +820,18 @@ def test_each_pr_uses_a_fresh_import_and_separate_native_evidence(runner, monkey
     for record in native['prs'].values():
         assert {'source_hooks', 'regeneration', 'build_0', 'run_0'} <= {row['name'] for row in record['results']}
     assert runner.checker.do_check(is_complete=True)[0]
+    if failure == 'coverage':
+        assert native['results'][-1]['bin_checks']['Example']['status'] == 'compared'
+        assert native['prs']['PR-01']['results'][-1]['bin_checks']['Example']['examples'] == ['Example_cg.cp.a']
+        assert native['prs']['PR-02']['results'][-1]['bin_checks']['Example']['status'] == 'compared'
+        assert report['coverage_closure']['status'] == 'limited'
+        assert any('PR-01' in note and 'limited' in note for note in report['source_limitations'])
+        artifact.write_text('altered')
+        assert 'report changed' in runner.checker.do_check(is_complete=True)[1]['error']
+        return
+    if failure == 'unselected_config':
+        assert report['coverage_closure']['status'] == 'unverified'
+        assert any('outside native validation' in note for note in report['source_limitations'])
     plan.write_text(yaml.safe_dump({'prs': entries[::-1]}))
     passed, report = runner.checker.do_check(is_complete=True)
     assert not passed and 'PR split' in report['error']
@@ -650,7 +852,8 @@ def test_incremental_native_validation_allows_unchanged_imported_sources(runner,
     monkeypatch.setattr(validation, "run_settings", lambda cfg: {"suite": "Example", "output": "out"})
     monkeypatch.setattr(validation, "import_receipt", lambda *args: imported)
     audit = write(runner.assets.workspace, 'out/intermediate/Example/review/review-accepted.json', '{}')
-    accepted = write(runner.assets.workspace, 'out/intermediate/Example/review/final-accepted.json', json.dumps({'audit_snapshot': validation.sha256(audit), 'changed_paths': []}))
+    accepted = write(runner.assets.workspace, 'out/intermediate/Example/review/final-accepted.json', json.dumps({
+        'audit_snapshot': validation.sha256(audit), 'changed_paths': [], 'coverage_closure': unmeasured_closure()}))
     runner.state['act4_review:out/intermediate/Example/review:Example'] = {'audit_snapshot': validation.sha256(audit), 'final_snapshot': validation.sha256(accepted),
         'generation_snapshot': tree_state(runner.assets.root, git_source_files(runner.assets.root))}
     runner.manifest["contribution_set"] = []
@@ -664,7 +867,8 @@ def test_incremental_native_validation_allows_unchanged_imported_sources(runner,
     current = runner.state['act4_review:out/intermediate/Example/review:Example']
     current['audit_snapshot'] = validation.sha256(audit)
     assert 'current accepted audit' in runner.checker.do_check()[1]['error']
-    accepted.write_text(json.dumps({'audit_snapshot': current['audit_snapshot'], 'changed_paths': []}))
+    accepted.write_text(json.dumps({'audit_snapshot': current['audit_snapshot'], 'changed_paths': [],
+                                    'coverage_closure': unmeasured_closure()}))
     current['final_snapshot'] = validation.sha256(accepted)
     assert not runner.checker.do_check(is_complete=True)[0]
     assert runner.checker.do_check(action='validate')[0]
@@ -710,6 +914,7 @@ def test_protected_import_through_query_and_report(runner, monkeypatch, tmp_path
         write(assets.workspace, 'out/intermediate/Example/review-results/changes.patch', patch.decode())
         change = {'issues': ['F1'], 'paths': [parameter_file]}
         accepted = write(assets.workspace, review_dir + '/final-accepted.json', json.dumps({
+            'coverage_closure': unmeasured_closure(),
             'audit_snapshot': state['audit_snapshot'], 'patch_sha256': hashlib.sha256(patch).hexdigest(),
             'changed_paths': [parameter_file], 'source_changes': [change], 'findings': [{'id': 'F1', 'status': 'fixed'}]}))
         write(assets.workspace, 'out/intermediate/Example/pr-series/plan.yaml', yaml.safe_dump({'prs': [{

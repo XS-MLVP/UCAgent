@@ -1080,6 +1080,49 @@ def test_coverpoint_traceability_rejects_missing_and_invented_evidence(tmp_path:
     assert not harness.checker("audit").do_check()[0]
 
 
+def test_review_reports_new_misses_without_requiring_retries(tmp_path: Path) -> None:
+    """Publish a partial run without waivers, but invalidate its evidence on a source change."""
+    harness = ReviewHarness(tmp_path)
+    (harness.source / 'H.svh').write_text('covergroup H_cg;\n`ifdef RV64\ncp: coverpoint flag;\n`endif\nendgroup\n')
+    harness.scope['assets']['coverage'] = ['H.svh']
+    baseline = 'H_cg : 0% (0/1)\nH_cg.cp : 0% (0/1)\nH_cg.cp.old : 0% (0/1)\n'
+    miss = 'H_cg : 0% (0/2)\nH_cg.cp : 0% (0/2)\nH_cg.cp.old : 0% (0/1)\nH_cg.cp.new : 0% (0/1)\n'
+    hit = miss.replace('0% (0/2)', '50% (1/2)').replace('new : 0% (0/1)', 'new : 100% (1/1)')
+    script = ('from pathlib import Path\nindex = int(Path("generators/H.py").read_text().strip()[-1])\n'
+              f'Path("H_report.txt").write_text({[baseline, miss, hit]!r}[index - 1])')
+    harness.scope['jobs'][3].update(argv=[sys.executable, '-c', script], artifacts=[{'path': 'H_report.txt', 'kind': 'coverage'}])
+    harness.write('scope.yaml', harness.scope)
+    review = harness.audit()
+    repair = harness.checker('repair')
+    assert repair.do_check()[0]
+    candidate = harness.output / 'candidate/generators/H.py'
+    final = {'schema_version': 1, 'suite': 'H', 'summary': 'Added a boundary', 'ci_passed': True,
+             'findings': [{'id': 'F1', 'status': 'fixed', 'reason': 'Added case', 'evidence': ['evidence-after.json']}],
+             'remaining_risks': ['No full ISA evidence'], 'coverage_changes': [], 'traceability': review['traceability']}
+    candidate.write_text('VALUE = 2\n')
+    passed, result = repair.do_check(run_commands=True)
+    assert passed and result['coverage_closure']['status'] == 'limited', result
+    assert result['coverage_closure']['historical_misses'] == 1
+    harness.write_final(deepcopy(final))
+    checker = harness.checker('final')
+    for complete in (False, True):
+        passed, result = checker.do_check(is_complete=complete)
+        assert passed and result['coverage_closure']['status'] == 'limited', result
+        assert result['coverage_closure']['examples'][0]['bins'] == ['new']
+    accepted = json.loads((harness.output / 'final-accepted.json').read_bytes())
+    assert accepted['coverage_closure']['gaps'][0]['kind'] == 'added_miss'
+    report = (harness.results / 'final.md').read_text()
+    assert '0/2 measured bins hit' in report and 'advisory gap groups' in report
+    candidate.write_text('VALUE = 3\n')
+    assert not checker.do_check()[0]
+    assert harness.checker('repair').do_check(run_commands=True)[0]
+    harness.write_final(final)
+    passed, result = harness.checker('final').do_check(is_complete=True)
+    assert passed, result
+    assert json.loads((harness.output / 'final-accepted.json').read_bytes())['coverage_closure']['status'] == 'closed'
+    assert '1/2 measured bins hit' in (harness.results / 'final.md').read_text()
+
+
 def test_new_declared_coverage_is_checked_and_reported(tmp_path: Path) -> None:
     """Revalidate new assets and require complete post-repair coverpoint accounting."""
     harness = ReviewHarness(tmp_path)

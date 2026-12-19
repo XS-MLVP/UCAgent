@@ -12,6 +12,22 @@ from .pr_plan import build_prs
 from .xiangshan_bundle import safe_path
 
 
+def validation_summary(results):
+    """Show reproduced same-bin gains and limitations separately from coverage collection."""
+    entries = []
+    for result in results:
+        entry = f'{result["name"]}: {result["status"]}'
+        cautions = [f'{suite}: {check["status"]}' for suite, check in result.get('bin_checks', {}).items()
+                    if check['status'] != 'compared']
+        if cautions:
+            entry += f" (bin comparison: {', '.join(cautions)})"
+        gains = [f'{suite}: +{check["gained"]}' for suite, check in result.get('bin_checks', {}).items() if check.get('gained')]
+        if gains:
+            entry += f" (same-bin gains: {', '.join(gains)})"
+        entries.append(entry)
+    return ', '.join(entries)
+
+
 def draft_series(workspace, output, suite, *, prepare):
     """Materialize drafts before report hashing, or verify the exact local artifacts for publication."""
     root = safe_path(workspace, output)
@@ -22,7 +38,10 @@ def draft_series(workspace, output, suite, *, prepare):
     native = json.loads(safe_path(base, 'native-validation/receipt.json').read_bytes())
     drafts, marked_paths = build_prs(base, accepted, safe_path(workspace, provenance['baseline']), safe_path(root, 'changes.patch'))
     fingerprints = {draft['label']: draft['sha256'] for draft in drafts}
-    if (native['basis'].get('pr_patches') != fingerprints or native.get('validation_complete') is not True
+    basis = native['basis']
+    if (basis.get('pr_patches') != fingerprints or native.get('validation_complete') is not True
+            or basis.get('pr_issues') != {draft['label']: sorted(draft['issues']) for draft in drafts}
+            or (drafts and (basis.get('head') != provenance['upstream_head'] or basis.get('pr_base') not in {'imported', 'upstream'}))
             or set(native['prs']) != (set(fingerprints) if len(drafts) > 1 else set())):
         raise ValueError('PR patches lack current validation; return to validate_native_contribution and validate the split')
     for label, record in [('Combined contribution', native), *native['prs'].items()]:
@@ -36,9 +55,21 @@ def draft_series(workspace, output, suite, *, prepare):
     products = {}
     evidence_files = set()
     if drafts:
-        section += [f'Each PR was checked separately on the same imported baseline (upstream `{provenance["upstream_head"]}` '
-                    'plus selected inputs). Numbers identify drafts, not prerequisites. The [aggregate diff](changes.patch) '
+        section += [f'Each PR was checked separately on the same imported baseline (upstream `{provenance["upstream_head"]}`). '
+                    'Numbers identify drafts, not prerequisites. The [aggregate diff](changes.patch) '
                     'reproduces all changes; do not apply it again. Revalidate on the submission branch if the base or patch changes.', '']
+        if basis['pr_base'] == 'imported':
+            section += ['**Local inputs included.** These patches are relative to the imported inputs, not verified against clean upstream. '
+                        'Recreate and validate the intended change on upstream before submitting.', '']
+        else:
+            section += ['**Clean upstream base.** Use a clean branch at the revision above. Set `PR` to the absolute path of the '
+                        'chosen `prs/PR-NN` directory. After review, apply only that patch:', '',
+                        '```sh', 'git apply --check --index "$PR/changes.patch" && git apply --index "$PR/changes.patch"',
+                        'git diff --cached', '```', '',
+                        'Confirm the agreed upstream issue, attribution and test evidence. Sign the reviewed change yourself with '
+                        '`git commit -s -S -F "$PR/message.md"`. Do not submit other drafts with it.', '']
+        section += ['Test changes: check the intended bin hits and runs on Sail and a second model. '
+                    'Validated configurations: ' + ', '.join(f'`{config}`' for config in basis['validation_configs']) + '.', '']
         findings = {item['id']: item for item in accepted['findings']}
         requirements = {}
         for draft in drafts:
@@ -65,12 +96,16 @@ def draft_series(workspace, output, suite, *, prepare):
                 evidence_files.add(source_link)
                 section += [f'[{issue} evidence]({source_link}): {" ".join(evidence.split())}', '']
             results = native['prs'][label]['results'] if len(drafts) > 1 else native['results']
-            status = ', '.join(f'{row["name"]}: {row["status"]}' for row in results)
-            section += [f'[Standalone native validation]({prefix}native-validation/receipt.json) · `{label}`: {status}.', '']
+            status = validation_summary(results)
+            section += [f'[Standalone native validation]({prefix}native-validation/receipt.json) · `{label}`: {status}.', '',
+                        f'Patch SHA-256: `{draft["sha256"]}`.', '']
             if sum(map(int, re.findall(r'(\d+) (?:insertion|deletion)', size))) >= 100:
                 section += ['Review size: aim for fewer than 100 changed lines. Keep implementation and regression tests together.', '']
-        combined = ', '.join(f'{row["name"]}: {row["status"]}' for row in native['results'])
+        combined = validation_summary(native['results'])
         section += ['### Combined contribution', '', f'[Combined native validation]({prefix}native-validation/receipt.json): {combined}.', '']
+        if native.get('coverage_closure', {}).get('status') in {'limited', 'unverified'}:
+            section += [f"Change coverage: **{native['coverage_closure']['status']}**. Check intended bins in "
+                        '[Coverage scope](#coverage-scope) before submission.', '']
     else:
         section.append('No ACT4 source changes: no upstream PR is proposed. See the asset checklist for reused inputs or independent dependency patches.')
 

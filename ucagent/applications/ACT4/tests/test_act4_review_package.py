@@ -35,6 +35,8 @@ def bind_drafts(root, base):
     receipt = base / 'native-validation/receipt.json'
     native = json.loads(receipt.read_bytes())
     native['basis']['pr_patches'] = {draft['label']: draft['sha256'] for draft in drafts}
+    native['basis']['pr_issues'] = {draft['label']: sorted(draft['issues']) for draft in drafts}
+    native['basis'].update(head='a' * 40, pr_base='upstream', validation_configs=['config/spike/rv64/test_config.yaml'])
     native['prs'] = {draft['label']: {'results': native['results']} for draft in drafts} if len(drafts) > 1 else {}
     native['validation_complete'] = True
     receipt.write_text(json.dumps(native))
@@ -90,8 +92,9 @@ def inputs(tmp_path):
          'paths': ['generator.py']},
     ]}))
     (base / 'native-validation/receipt.json').write_text(json.dumps({'basis': {
-        'sources': {'generator.py': digest, 'gone.S': None}}, 'results': [
-            {'name': 'regeneration', 'status': 'passed'}, {'name': 'coverage_0', 'status': 'coverage_unavailable'}]}))
+        'sources': {'generator.py': digest, 'gone.S': None}}, 'coverage_closure': {'status': 'limited'}, 'results': [
+            {'name': 'regeneration', 'status': 'passed'}, {'name': 'coverage_0', 'status': 'coverage_unavailable'},
+            {'name': 'coverage_1', 'status': 'passed', 'bin_checks': {'H': {'status': 'limited', 'gained': 2}}}]}))
     bind_drafts(root, base)
     (base / 'asset-validation/receipt.json').write_text(json.dumps({'evidence': {
         (output / 'dependency-patches/model.patch').as_posix(): {'sha256': hashlib.sha256(b'dependency').hexdigest()}}}))
@@ -121,12 +124,18 @@ def test_review_package_is_scoped_reproducible_and_readable(inputs):
         report = archive.read('final.md').decode()
         assert report.index('## Reading guide') < report.index('## PR index') < report.index('## Executive conclusion')
         assert 'Stale generator input' in report and 'Check generated values' in report and 'coverage_0: coverage_unavailable' in report
+        assert report.count('coverage_1: passed (bin comparison: H: limited)') == 3
+        assert report.count('(same-bin gains: H: +2)') == 3
+        assert 'Change coverage: **limited**' in report
         assert report.count('[Standalone native validation]') == 2 and report.count('[Combined native validation]') == 1
+        assert 'git apply --check --index' in report and 'git commit -s -S -F' in report
+        assert 'config/spike/rv64/test_config.yaml' in report
         assert 'intermediate/H/review/isa-plan-accepted.json' in members
         destination = checkout.parent / 'apply-series'
         shutil.copytree(checkout.parent / 'act4-inputs', destination)
         subprocess.run(['git', 'init', '-q', str(destination)], check=True)
         for label in ('PR-01', 'PR-02'):
+            assert hashlib.sha256(archive.read(f'prs/{label}/changes.patch')).hexdigest() in report
             message = archive.read(f'prs/{label}/message.md').decode()
             trailer = 'Co-authored-by: UnityChip verfication AI-Agent<unitychip@bosc.ac.cn>'
             assert message.endswith('\n\n' + trailer + '\n') and message.count(trailer) == 1
@@ -384,7 +393,21 @@ def test_bad_pr_plans_cannot_replace_a_verified_handoff(inputs, problem, expecte
     assert [path.read_bytes() for path in files] == original
 
 
-@pytest.mark.parametrize('problem', ['missing_pr', 'stale_patch', 'failed_pr', 'failed_combined', 'empty_combined'])
+def test_local_overlay_is_not_shown_as_upstream_ready(inputs):
+    """Imported inputs can be reviewed without advertising a clean upstream submission."""
+    root, base, _, checker = inputs
+    receipt = base / 'native-validation/receipt.json'
+    native = json.loads(receipt.read_bytes())
+    native['basis']['pr_base'] = 'imported'
+    receipt.write_text(json.dumps(native))
+    prepared = ACT4ReviewPackageChecker('H', 'runs/assets', phase='prepare').set_workspace(checker.workspace)
+    ok, detail = prepared.do_check()
+    assert ok, detail
+    report = (root / 'final.md').read_text()
+    assert 'not verified against clean upstream' in report and 'git commit -s' not in report
+
+
+@pytest.mark.parametrize('problem', ['missing_pr', 'stale_patch', 'stale_issues', 'wrong_base', 'failed_pr', 'failed_combined', 'empty_combined'])
 def test_pr_handoff_requires_current_individual_and_combined_evidence(inputs, problem):
     """Never publish a split using only one scope's results or a different patch's receipt."""
     root, base, _, checker = inputs
@@ -394,6 +417,10 @@ def test_pr_handoff_requires_current_individual_and_combined_evidence(inputs, pr
         del native['prs']['PR-01']
     elif problem == 'stale_patch':
         native['basis']['pr_patches']['PR-02'] = '0' * 64
+    elif problem == 'stale_issues':
+        native['basis']['pr_issues']['PR-02'] = ['F1']
+    elif problem == 'wrong_base':
+        native['basis']['head'] = 'b' * 40
     elif problem == 'failed_pr':
         native['prs']['PR-02']['results'][0]['status'] = 'failed'
     elif problem == 'failed_combined':
@@ -445,6 +472,7 @@ def test_findings_for_a_shared_path_are_grouped_in_one_independent_pr(inputs):
     plan = yaml.safe_load(plan_path.read_bytes())
     plan['prs'][1]['issues'].append('F2')
     plan_path.write_text(yaml.safe_dump(plan))
+    bind_drafts(root, base)
     prepare = ACT4ReviewPackageChecker('H', 'runs/assets', phase='prepare').set_workspace(checker.workspace)
     ok, detail = prepare.do_check()
     assert ok, detail
@@ -481,6 +509,12 @@ def test_independent_hunks_can_share_a_source_but_not_a_predecessor(inputs):
     second.write_bytes(diff(original, [*original[:-1], 'checked\n']))
     drafts, _ = build_prs(base, accepted, checkout.parent / 'act4-inputs', aggregate)
     assert len(drafts) == 2 and b'+current' not in drafts[1]['patch']
+    moved = [*updated[:-1], 'old\n']
+    aggregate.write_bytes(diff(original, moved))
+    accepted['patch_sha256'] = hashlib.sha256(aggregate.read_bytes()).hexdigest()
+    second.write_bytes(diff(original, [*original[:-1], 'old\n']))
+    drafts, _ = build_prs(base, accepted, checkout.parent / 'act4-inputs', aggregate)
+    assert b'-old\n' in drafts[0]['patch'] and b'+old\n' in drafts[1]['patch']
     second.write_bytes(diff(original, [*original[:-1], 'unreviewed\n']))
     with pytest.raises(ValueError, match='temporary edit'):
         build_prs(base, accepted, checkout.parent / 'act4-inputs', aggregate)
@@ -491,7 +525,7 @@ def test_independent_hunks_can_share_a_source_but_not_a_predecessor(inputs):
 
 def test_feature_only_generation_cannot_hide_an_independent_requirement(inputs):
     """Planned additions can share files, but one broad PR cannot absorb independent accepted changes."""
-    _, base, _, checker = inputs
+    root, base, _, checker = inputs
     accepted = base / 'review/final-accepted.json'
     data = json.loads(accepted.read_bytes())
     data['findings'] = []
@@ -505,6 +539,7 @@ def test_feature_only_generation_cannot_hide_an_independent_requirement(inputs):
     plan = yaml.safe_load(plan_path.read_bytes())
     plan['prs'][0]['issues'] = ['I1']
     plan_path.write_text(yaml.safe_dump(plan))
+    bind_drafts(root, base)
     prepare = ACT4ReviewPackageChecker('H', 'runs/assets', phase='prepare').set_workspace(checker.workspace)
     assert prepare.do_check()[0]
     first = plan['prs'][0]
