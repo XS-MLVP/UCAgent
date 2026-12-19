@@ -146,7 +146,7 @@ def test_file_preview_in_browser(preview_services, target):
             assert page.frame_locator(".file-frame").locator("img").evaluate("img => img.naturalWidth") == 16
 
             page.goto(service + "/" + selection)
-            page.evaluate("fetchFiles('docs')")
+            page.locator("#fm-body").get_by_text("docs", exact=True).click()
             row = page.locator("#fm-body tr").filter(has_text="guide's.md")
             row.wait_for()
             assert row.get_by_role("link", name="Open in browser").get_attribute("href").startswith(prefix + "/view/")
