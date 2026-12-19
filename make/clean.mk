@@ -6,6 +6,7 @@ clean_%: private SHELL := /bin/bash
 override export CLEAN_WORKSPACE := $(value WORKSPACE)
 clean: private override export CLEAN_FORCE := $(if $(filter command,$(origin FORCE)),$(value FORCE))
 override export CLEAN_LEGACY := $(strip $(foreach v,MULTI_WORKSPACE CWD FORMAL_CWD,$(if $(filter command environment,$(origin $(v))),$(v))))
+# GNU Make 4.4.1 omits private pattern-specific variables from the recipe environment.
 clean_%: override export CLEAN_NAME = $*
 
 # Validate the normalized directory and every ancestor before allowing removal.
