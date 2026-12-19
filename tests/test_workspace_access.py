@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import tarfile
+from urllib.parse import quote
 
 import pytest
 
@@ -194,3 +195,61 @@ def test_child_queries_keep_http_contract(api, tmp_path):
         assert response.json()["status"] == "ok"
     assert client.get("/api/task/0", params={"sub_workspace": "job/workspace"}).json()["data"]["journal"] == "saved journal"
     assert host.controller.stage_state() == before
+
+
+def test_file_preview_and_raw_fallback_keep_workspace_context(api, tmp_path):
+    """Expose standalone previews, retaining raw bytes and encoded fallback URLs."""
+    client, _, _ = api
+    child = saved_workspace(tmp_path / "child")
+    docs = child / "docs"
+    docs.mkdir()
+    name = 'read me #?"%.MARKDOWN'
+    (docs / name).write_text("# Child guide", encoding="utf-8")
+    (docs / "report #?.bin").write_bytes(b"\0report")
+    path = "/docs/" + quote(name, safe="")
+    query = "?sub_workspace=child&other=a%2Bb"
+
+    preview = client.get("/view" + path + query)
+    assert preview.status_code == 200, preview.text
+    assert preview.headers["content-type"].startswith("text/html")
+    assert 'data-kind="markdown"' in preview.text
+    assert 'data-sub-root="child"' in preview.text
+    assert "/workspace" + path + query.replace("&", "&amp;") in preview.text
+    assert "Child guide" not in preview.text
+    head = client.head("/view" + path + query)
+    assert head.status_code == 200 and head.content == b""
+    raw = client.get("/workspace" + path + query)
+    assert raw.headers["content-type"].startswith("text/plain")
+    assert raw.content == b"# Child guide"
+    assert client.get("/api/file", params={"path": "docs/" + name, "sub_workspace": "child"}).json()["content"] == "# Child guide"
+    assert client.get("/view" + path).status_code == 404
+    assert client.get("/view" + path + query, auth=("user", "wrong")).status_code == 401
+
+    unsupported = "/docs/report%20%23%3F.bin"
+    redirect = client.get("/view" + unsupported + query, follow_redirects=False)
+    assert redirect.status_code == 307
+    assert redirect.headers["location"] == "/workspace" + unsupported + query
+    assert client.get("/view" + unsupported + query).content == b"\0report"
+
+
+def test_file_preview_preserves_service_routes_and_path_confinement(api, tmp_path):
+    """Existing routes keep priority and previews validate final filesystem targets."""
+    client, _, _ = api
+    (tmp_path / "api").mkdir()
+    (tmp_path / "api/status").write_text("workspace file")
+    (tmp_path / "api/status.md").write_text("# workspace file")
+    directory = tmp_path / "docs"
+    directory.mkdir()
+    (directory / "internal.txt").write_text("workspace file")
+    child = saved_workspace(tmp_path / "child")
+    (child / "escape.txt").symlink_to(directory / "internal.txt")
+
+    assert client.get("/api/status").headers["content-type"].startswith("application/json")
+    assert client.get("/api/status.md").status_code == 404
+    assert 'data-kind="markdown"' in client.get("/view/api/status.md").text
+    assert client.get("/docs").status_code == 200
+    assert client.get("/view/docs/").status_code == 404
+    assert client.get("/view/docs/missing.md").status_code == 404
+    assert client.get("/view/escape.txt?sub_workspace=child").status_code == 403
+    assert client.post("/api/status").status_code == 405
+    assert client.post("/view/docs/internal.txt").status_code == 405

@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ name }}</title>
+<link rel="icon" type="image/svg+xml" href="/static/share/ucagent-favicon.svg">
+<link rel="stylesheet" href="/static/highlight-atom-one-dark.min.css">
+<link rel="stylesheet" href="/static/share/file-preview.css">
+<script src="/static/highlight.min.js" defer></script>
+<script src="/static/marked.min.js" defer></script>
+<script src="/static/share/file-preview.js" defer></script>
+</head>
+<body class="file-preview-page">
+<header>
+  <h1>{{ path }}</h1>
+  <a id="file-preview-raw" href="{{ raw_url }}">Open raw file</a>
+</header>
+<main id="file-preview" data-path="{{ path }}" data-kind="{{ kind }}" data-extension="{{ extension }}" data-sub-root="{{ sub_root }}">
+  <p>Loading preview…</p>
+</main>
+</body>
+</html>

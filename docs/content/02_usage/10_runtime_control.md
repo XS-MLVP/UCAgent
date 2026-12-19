@@ -96,6 +96,8 @@ shell ls -l
 
 `--export-cmd-api` 和 `cmd_api_start` 会开启同一个 Agent 的网页控制台和命令 API。API 不依赖 TUI 是否打开，关闭浏览器也不会停止实例。如果配置了服务密码，下面的 `curl` 请求需要加上 `-u ':<password>'`。
 
+执行 `cmd_api_start` 后，UCAgent 会在 TCP 监听就绪时尝试用运行主机的默认浏览器打开仪表盘。打开失败时，英文日志会给出手动访问地址。使用 `cmd_api_start --no-browser` 或启动参数 `--export-cmd-api` 可只启动服务。
+
 | 接口 | 用途 |
 | --- | --- |
 | `GET /api/cmds` | 查询命令列表，可通过 `prefix` 请求补全 |
@@ -136,6 +138,8 @@ curl -s -X POST "http://127.0.0.1:8765/api/operations/<operation_id>/cancel"
 - **入口权限边界**：HTTP 接口会拒绝本地显示类命令；子工作区视图也无法通过命令或取消接口控制父工作区。另外，MCP 工具调用不会生成这些 HTTP 操作 ID，入口边界见[架构与工作原理](../03_develop/02_architecture.md)。
 
 ### 工作区文件和阶段历史
+
+在浏览器打开 `/view/ut_project/docs/README.md` 可查看独立预览，使用与文件管理器 **View** 相同的渲染。带 `/workspace/` 的地址直接提供原文件，Markdown 以纯文本显示。没有预览的文件会跳转到原文件地址，由浏览器处理。Markdown 中的 `../notes.md` 从当前文件所在目录解析，`/notes.md` 从选定工作区根目录解析。文件链接在新标签页打开，文内锚点留在当前预览中。
 
 Web 端的文件管理遵循操作员权限：只受 HTTP 认证、选定工作区的路径边界和操作系统权限约束，不受 LLM 工具 `write_dirs/un_write_dirs` 规则限制，也不会自动修改文件权限。操作员读取、编辑和上传文件不会记作 LLM 的工具使用或参考文件读取记录。
 

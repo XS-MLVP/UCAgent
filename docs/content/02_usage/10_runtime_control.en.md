@@ -96,6 +96,8 @@ The `Exit` tool signals mission completion. Interactive and service launches kee
 
 `--export-cmd-api` and `cmd_api_start` expose the web dashboard and command API for the running Agent. The API does not depend on the TUI, and closing the browser leaves the instance running. If a service password is set, add `-u ':<password>'` to the `curl` examples below.
 
+After `cmd_api_start` starts a TCP listener, UCAgent attempts to open the dashboard in the host machine's default browser. If the browser launch fails, the log prints the URL to open manually. Use `cmd_api_start --no-browser` or the `--export-cmd-api` startup option for service-only startup.
+
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /api/cmds` | List command names; pass `prefix` for completion |
@@ -136,6 +138,8 @@ Keep these details in mind when calling the HTTP API:
 - **Interface boundaries**: HTTP rejects local display commands, and sub-workspace views cannot control the parent workspace through command or cancellation endpoints. MCP tool calls are also independent of these HTTP operation IDs; see [Architecture](../03_develop/02_architecture.md).
 
 ### Workspace files and stage history
+
+Open `/view/ut_project/docs/README.md` in a browser to use the file manager’s **View** renderer on a standalone page. URLs under `/workspace/` serve the original file, with Markdown shown as plain text. Files without a preview redirect to the original URL for the browser to handle. A Markdown path such as `../notes.md` resolves from the document’s directory, and `/notes.md` resolves from the selected workspace root. File links open in new tabs, while links to anchors within the document stay in the current preview.
 
 Web file management runs under operator permissions: it enforces HTTP authentication, the selected workspace boundary, and OS file permissions, without applying LLM `write_dirs/un_write_dirs` limits or altering file permissions automatically. Operator reads, edits, and uploads do not generate LLM tool-use or reference-file-read records.
 

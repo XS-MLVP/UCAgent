@@ -309,6 +309,38 @@ class ServiceManager:
             raise ControlError("unavailable", f"Service '{name}' is not ready.", state=status["state"])
         return status["endpoint"]
 
+    def _open_cmd_api_dashboard(self, result):
+        """Open the ready local CMD API dashboard and explain manual recovery in English."""
+        from ucagent.util.log import info, warning
+        import webbrowser
+
+        endpoint = result.get("endpoint") if isinstance(result, dict) else None
+        if not isinstance(endpoint, dict) or not endpoint.get("tcp"):
+            warning(
+                "The UCAgent web dashboard is unavailable because CMD API has no TCP listener. "
+                "Start cmd_api_start with TCP enabled to open it in a browser."
+            )
+            return
+        url = str(endpoint.get("url") or "").strip()
+        if not url.startswith(("http://", "https://")):
+            warning(
+                "Could not determine the UCAgent web dashboard URL. "
+                "Use cmd_api_status and open the reported HTTP endpoint manually."
+            )
+            return
+        try:
+            opened = bool(webbrowser.open(url, new=2, autoraise=True))
+        except Exception as error:
+            warning(
+                f"Could not open the UCAgent web dashboard automatically: {error}. "
+                f"Open it manually at: {url}"
+            )
+            return
+        if opened:
+            info(f"Opened the UCAgent web dashboard in the default browser: {url}")
+        else:
+            warning(f"Could not open the UCAgent web dashboard automatically. Open it manually at: {url}")
+
     def start_group(self, requests):
         """Start a service sequence and roll back only resources admitted by this call."""
         started, results = [], []
@@ -690,6 +722,8 @@ class ServiceManager:
         if name in {"cmd", "master"}:
             parser.add_argument("--sock", "-s")
             parser.add_argument("--no-tcp", action="store_true")
+        if name == "cmd":
+            parser.add_argument("--no-browser", action="store_true")
         if name == "master":
             parser.add_argument("--key", default="")
             parser.add_argument("--timeout", type=float, default=30)
@@ -706,7 +740,10 @@ class ServiceManager:
         if name == "cmd":
             if self.command_factory is None:
                 raise ControlError("unavailable", "No command HTTP factory is attached.")
-            return self.start(name, lambda: self.command_factory(**options))
+            result = self.start(name, lambda: self.command_factory(**options))
+            if result.get("ok") and not values.no_browser:
+                self._open_cmd_api_dashboard(result)
+            return result
         if name == "master":
             if self.master_factory is None:
                 raise ControlError("unavailable", "No Master service factory is attached.")
