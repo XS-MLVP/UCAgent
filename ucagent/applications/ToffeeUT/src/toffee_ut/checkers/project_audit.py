@@ -27,6 +27,7 @@ class StageCheckContext:
     build_options: dict | None = None
     enabled_stages: frozenset[str] | None = None
     wave_readers: dict | None = None
+    rtl_dirs: list[str] | None = None
 
     @classmethod
     def from_config(cls, workspace, project, dut, phase, cfg):
@@ -54,13 +55,13 @@ class StageCheckContext:
         thresholds = configured_thresholds(cfg)
         seed = configured_seed(cfg)
         build_options = None
-        if phase in {"wrapper", "final"}:
+        if phase in {"inputs", "requirements", "wrapper", "final"}:
             from ..tools.build_toffee_dut import registered_build_options
 
             build_options = registered_build_options(cfg)
         return cls(workspace, project, dut, phase, line_coverage_required=line_coverage, thresholds=thresholds,
                    seed=seed, random_required=needs_random, enabled_stages=enabled_stages, build_options=build_options,
-                   wave_readers=configured_readers(cfg))
+                   wave_readers=configured_readers(cfg), rtl_dirs=cfg.get_value("runtime_options.ut_rtl_dirs", None))
 
     @cached_property
     def layout(self):

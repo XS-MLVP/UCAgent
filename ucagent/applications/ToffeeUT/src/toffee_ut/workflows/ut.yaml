@@ -98,6 +98,7 @@ stage:
   task:
   - 先弄清这次验哪个 DUT、手上有哪些资料、工程入口在哪，再和用户把验收口径谈定。后面的规格、场景和用例都以这次盘点和约定为起点。
   - 读取 guide_doc/ut_project.md，调用 UTProject(action="inspect") 和 UTProject(action="scaffold")。核对 {OUT}/results/input_inventory.json 里的真实资料、RTL、DUT 映射和工程入口，已有文件保持原样，不覆盖。
+  - 盘点报缺少构建输入时，请操作者补齐所列源码或目录后重新盘点。outside_review_count 非零时写明审阅范围外的构建依赖。PDF 按 guide_doc/ut_stages.md 使用提取文本和页码索引，需求来源引用 PDF 原件。
   - 在 {DESIGN_SPEC} 正文写清本次 DUT、参数与版本、责任边界、主要风险和覆盖目标，并约定退出条件。要区分两种交付，一种是必须硬件通过，一种是可以如实披露未完成范围的报告交付。关键条件不明确时先问用户。
   - 这里只做输入准备和范围约定，不提前写全量用例，也不声称已经验证。设计依据、行为分组和场景留给后面的独立阶段逐步补齐。
   skill_list:
@@ -210,7 +211,7 @@ stage:
       desc: 标出原文每一段对应的检查点
       task:
       - 标明每段原文约束哪个检查点，或者说明略过的理由。复核人可以沿着行号查到原句，资料更新后也能找出需要重看的部分。
-      - 只对 {OUT}/results/input_inventory.json 盘点的 .md、.txt 和 .rst 原文建立 {OUT}/docs/spec/verification/{DUT}-line-map.md。按 guide_doc/ut_stages.md 的当前格式覆盖非空物理行，每个区间不超过 100 行，功能内容关联 checkpoint，IGNORE 要给出具体理由。
+      - 对 {OUT}/results/input_inventory.json 盘点的 .md、.txt、.rst 和 pdf_text 各条目的 text 文件去重后建立 {OUT}/docs/spec/verification/{DUT}-line-map.md。按 guide_doc/ut_stages.md 的当前格式覆盖非空物理行，每个区间不超过 100 行，功能内容关联 checkpoint，IGNORE 要给出具体理由。
       - 按 Check 返回的批次读取来源并核对映射。资料变化时先刷新盘点，重审受影响的映射，再按 Check 给出的路径确认。行号以实际原文为准。
       - 一行含多个独立承诺时，在正文说明这行代表哪几条。物理行有了处置，不代表其中的子承诺都已经实现或验证。
       reference_files:

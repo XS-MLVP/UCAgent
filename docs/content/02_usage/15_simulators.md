@@ -36,6 +36,8 @@ runtime_options:
 
 由于工具不会自动覆盖已有的编译包，切换仿真器或修改 RTL、构建输入后，请换用新工作区或先归档旧包再重新编译。
 
+登记配方后，输入盘点会核对主文件、依赖文件和包含目录。显式设置 `ut_rtl_dirs` 时，`outside_review_count` 和 `outside_review_files` 给出审阅范围外的构建源文件数和样例。真实编译仍在 DUT 构建阶段进行。若报告 `UT_BUILD_TIMING_REQUIRED`，请先确认延时语义，再按需为 Verilator 配方配置 `timing: true`，保留日志并归档残留包后重建。
+
 在 [Web Master](07_web_master.md) 的 **Launch** 页选择 `toffee-ut:ut`，勾选 RTL、需求和依赖文件。在 **Config Path** 指定含 `runtime_options.ut_simulator` 或 `runtime_options.ut_native_build_recipe` 的业务配置。来源目录内的配置文件需勾选并标记为 **Config**。点击 **Launch Task** 后，由工作流调用 `BuildToffeeDUT` 构建。请在编译、运行和查看各自的执行环境中配置好所需工具、动态库和许可证。
 
 ## GSim

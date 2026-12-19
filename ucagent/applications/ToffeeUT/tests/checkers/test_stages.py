@@ -369,7 +369,7 @@ def test_static_batch_tracks_each_source_without_trusting_old_progress(project, 
 
 
 @pytest.mark.parametrize("documents,needs_mapping", [
-    ([], False), (["inputs/interface.md"], True), (["inputs/interface.pdf"], False),
+    ([], False), (["inputs/interface.md"], True), (["inputs/interface.pdf"], True),
     (["inputs/interface.pdf", "inputs/interface.md"], True),
 ])
 def test_line_mapping_then_specification_review(project, monkeypatch, documents, needs_mapping):

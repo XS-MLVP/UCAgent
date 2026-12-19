@@ -753,3 +753,15 @@ async def test_message_title_stays_fixed_after_eviction_scroll_restore_and_clear
         assert panel.border_title == "Message"
         panel.clear()
         assert panel.border_title == "Message"
+
+
+def test_check_batch_progress_is_distinct_from_failure():
+    """Only an explicit successful batch transition can replace a negative status."""
+    result = {"check_pass": False, "progress_summary": {"status": "batch_advanced"}}
+    rendered = format_check_result(result, "Agent")
+    assert rendered.startswith("[Check] Agent | PROGRESS")
+    assert "bold cyan" in [span.style for span in MessagesPanel._message_text(rendered).spans]
+    assert result["check_pass"] is False
+    result["failure_summary"] = {"error": "missing file"}
+    assert format_check_result(result, "Agent").startswith("[Check] Agent | FAIL")
+    assert "| FAIL" in format_check_result({"check_pass": False, "error_code": "UT_BATCH_PENDING"}, "Agent")

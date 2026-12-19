@@ -31,6 +31,8 @@ ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single 
 
 托管命令行后端会在第一次调用模型时自动拉起一个带认证的私有 MCP 服务，并替你配好客户端。如果只是打开 TUI、还没跑 `loop` 或 `chat`，这个私有端口不会启动；需要用其他外部客户端手工连接时，按下一节加上 `--mcp-server`。内置客户端的配置模板保存在 `ucagent/core/backends/assets`。
 
+使用 Codex 后端时，UCAgent 按 32 KiB 的 UTF-8 字节预算生成 `AGENTS.md`。超限时先改为引用 DUT 的 README，仍过长则把完整验证指令写入 `.ucagent/verification-instructions.md`，并在入口文件中注明读取路径。启动日志会提示调整前后的大小。
+
 ## 手动双终端接入（以 Codex 为例） {#33-手动双终端接入以-codex-为例}
 
 在终端 A 启动单元测试任务和 MCP Server，等待终端 B 连接：

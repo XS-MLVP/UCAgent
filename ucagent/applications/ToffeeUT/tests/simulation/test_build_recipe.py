@@ -337,3 +337,31 @@ def test_workspace_local_include_alias_is_fingerprinted(recipe_workspace, contro
     assert result["ok"]
     assert result["input_targets"]["provided/alias/config.svh"] == "provided/shared headers/config.svh"
     assert result["inputs"]["provided/alias/legacy.vh"] == digest(alias / "legacy.vh")
+
+
+def test_wrapper_only_replays_a_current_failed_build(recipe_workspace, controlled_picker, monkeypatch):
+    """The first simulator error is tied to the package, effective recipe and input bytes."""
+    from toffee_ut.checkers.project_audit import audit_project
+
+    source = "provided/Top.sv"
+
+    def fail(command, cwd, stdout, stderr, *args):
+        """Produce compiler output while preserving build and receipt behavior."""
+        stderr.write_text(f"%Error-NEEDTIMINGOPT: {recipe_workspace / source}:128:6: delay\n%Error: Exiting\n")
+        return 1, ""
+
+    monkeypatch.setattr("toffee_ut.simulation.dut_build.execute", fail)
+    report = build_dut(recipe_workspace, "Top", "ut_project", source)
+    assert report["error_code"] == "DUT_BUILD_FAILED"
+    diagnostic = report["diagnostic"]
+    assert diagnostic["artifact"] == source and diagnostic["line"] == 128
+    assert diagnostic["error_code"] == "UT_BUILD_TIMING_REQUIRED"
+    assert diagnostic["observed"] == {"timing": False}
+    options = dict(source_file=source, timing=False, top=None)
+    result = audit_project(recipe_workspace, "Top", phase="wrapper", build_options=options)
+    assert result["error_code"] == diagnostic["error_code"] and report["logs"] in result["receipt"]
+    other = audit_project(recipe_workspace, "Top", phase="wrapper", build_options={**options, "timing": True})
+    assert other["error_code"] == "UT_WRAPPER_PACKAGE_MISSING"
+    (recipe_workspace / source).write_text("// Edited input\n")
+    stale = audit_project(recipe_workspace, "Top", phase="wrapper", build_options=options)
+    assert stale["error_code"] == "UT_WRAPPER_PACKAGE_MISSING"

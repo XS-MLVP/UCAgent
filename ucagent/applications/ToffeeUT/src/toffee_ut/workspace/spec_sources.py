@@ -46,7 +46,7 @@ def source_record_path(workspace, dut, project):
     return local_path(workspace, f".ucagent/toffee_ut_sources/{identity}.json"), relative
 
 
-def record_source_documents(workspace, dut, project, documents):
+def record_source_documents(workspace, dut, project, documents, *, pdf_text=None):
     """Persist only the captured inputs; inspect cannot promote newly written documents."""
     for relative, expected in documents.items():
         actual = cached_digest(local_path(workspace, relative))
@@ -54,6 +54,8 @@ def record_source_documents(workspace, dut, project, documents):
             raise InputChanged(relative, expected, actual, document=True)
     path, relative = source_record_path(workspace, dut, project)
     record = {"kind": "toffee-ut-input-sources", "dut": dut, "project": relative, "documents": documents}
+    if pdf_text:
+        record["pdf_text"] = pdf_text
     write_json(path, record)
 
 

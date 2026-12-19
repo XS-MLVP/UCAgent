@@ -43,6 +43,12 @@ Take `ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --output ut_pr
 
 When launched with `--output .`, the workspace and Toffee project share the same root, so drop the `ut_project/` prefix from project-relative paths. If you used a custom directory name, substitute it for `ut_project/`.
 
+## PDF specifications
+
+For selected PDFs, make Poppler’s `pdftotext` available on the UCAgent host. Inspection uses `-layout -enc UTF-8` and stores text and page indexes under the project’s `results/documents/`. In `results/input_inventory.json`, `pdf_text` associates each original with workspace-relative `text` and `pages` paths. Inspection reuses a selected same-stem TXT in the same directory only if its contents match. Cite the PDF for requirements and use the text path for line mapping.
+
+Check figures, formulas and layout manually. Image-only scans require OCR. If extraction is unavailable or the PDF is unreadable, select only the verified text version in `ut_documents`, restart and inspect again.
+
 ## Find files for a specific run {#run-files}
 
 The workspace-root `README.md` lists the project, specifications, tests, issue reports and run artifacts. If the root README was supplied as input, scaffolding preserves it and does not insert generated navigation into source material. The project's `docs/Report.md` is the delivery entry point, and `docs/delivery-summary.json` stores its machine-readable summary. Projects often contain many runs. Follow the current run link in `docs/Report.md` or the `run` field in `docs/delivery-summary.json`; for intermediate results, use the run ID returned by `RunToffee` rather than guessing from file timestamps.

@@ -11,6 +11,7 @@ from .checkers.project_audit import audit_project
 from .verification_report.summary import summarize
 from .failure_review.report_documents import export_case
 from .workspace.paths import local_path, write_json
+from .workspace.pdf_documents import extract_pdfs
 from .workspace.project_setup import check_layout, has_layout, inspect_inputs, scaffold
 from .simulation.dut_build import Simulator
 from .simulation.pytest_runner import run_tests
@@ -59,8 +60,9 @@ def main(argv=None):
             if has_layout(root):
                 check_layout(root)
             result = inspect_inputs(args.workspace, args.dut, args.project, args.document, args.rtl_dir, args.mode)
-            record_source_documents(args.workspace, args.dut, args.project,
-                                    capture_source_documents(args.workspace, args.dut, args.project, inventory=result))
+            sources = capture_source_documents(args.workspace, args.dut, args.project, inventory=result)
+            extract_pdfs(args.workspace, root, result, sources)
+            record_source_documents(args.workspace, args.dut, args.project, sources, pdf_text=result.get("pdf_text"))
             write_json(local_path(args.workspace, (Path(args.project) / "results/input_inventory.json").as_posix()), result)
         elif args.action == "scaffold":
             result = scaffold(args.workspace, args.dut, args.project, args.native_package)

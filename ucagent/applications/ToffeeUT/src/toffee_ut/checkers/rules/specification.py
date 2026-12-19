@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 
 from ...workspace.paths import local_path
+from ...workspace.pdf_documents import validate_pdfs
 from ...workspace.project_setup import line_map_documents, original_documents
 from ...workspace.specifications import matrix_cells
 from ...workspace.source_review import source_review
@@ -125,6 +126,7 @@ def _inventory(ctx):
             f"输入清单 {rel} 没有以对象形式记录 documents 和 rtl 路径，无法确定来源审阅的范围。",
             "重新调用 UTProject(action='inspect')，生成同时包含 documents 和 rtl 的清单。",
             artifact=rel)
+    validate_pdfs(ctx.workspace, value)
     return value, None
 
 
@@ -160,6 +162,8 @@ def _associations(ctx, documents, inventory, review):
                                     "end": segment.get("end"), "reason": segment.get("reason")})
                 else:
                     links.add(segment.get("checkpoint"))
+    for pdf, entry in inventory.get("pdf_text", {}).items():
+        mapped[local_path(ctx.workspace, pdf).resolve()] = mapped[local_path(ctx.workspace, entry["text"]).resolve()]
     pending_requirements, unmapped_confirmed = [], []
     for identifier, requirement in ctx.requirements.items():
         basis = requirement.get("basis")
@@ -170,7 +174,6 @@ def _associations(ctx, documents, inventory, review):
             continue
         links = mapped.get(local_path(ctx.workspace, source).resolve())
         if links is None:
-            # Non-text sources (e.g. a PDF) have no physical line-map obligation.
             unmapped_confirmed.append({"requirement": identifier, "source": requirement.get("source")})
             continue
         if not any(row['requirement'] == identifier and row['id'] in links for row in ctx.design['checkpoints']):
@@ -231,7 +234,8 @@ def requirements(ctx):
             f"设计规格 {design_rel} 是空文件，没有任何规划内容可供后续阶段引用。",
             "先写入规划内容，再检查本阶段。",
             artifact=design_rel)
-    return ctx.success(design_spec=design_rel)
+    scope = {key: inputs[key] for key in ("outside_review_count", "outside_review_files") if key in inputs}
+    return ctx.success(design_spec=design_rel, **scope)
 
 
 def dut(ctx):
@@ -291,7 +295,7 @@ def line_map(ctx):
     if failure:
         return failure
     documents = original_documents(ctx.workspace, ctx.layout, inventory["documents"])
-    if not line_map_documents(documents):
+    if not line_map_documents(documents, inventory):
         return ctx.failure(
             "UT_LINE_MAP_NO_DOCUMENTS",
             "输入清单已盘点，但没有可逐行映射的文本资料；没有原文就无法做行映射，也不能声称映射已经完成。",
@@ -314,7 +318,7 @@ def specification_review(ctx):
     if failure:
         return failure
     documents = original_documents(ctx.workspace, ctx.layout, inventory["documents"])
-    needs_mapping = bool(line_map_documents(documents))
+    needs_mapping = bool(line_map_documents(documents, inventory))
     if failure := _group_failure(ctx, ctx.requirements):
         return failure
     if failure := _checkpoint_failure(ctx):

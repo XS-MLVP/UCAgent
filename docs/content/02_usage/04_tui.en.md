@@ -32,6 +32,7 @@ To reproduce this view, [prepare a single workspace](../01_start/02_normal_mode.
 - Message Panel (Right)
 
   - Live message stream with model replies, reasoning summaries exposed by the backend, tool calls, and system prompts. Reasoning text exposed by CLI backends starts with `[Thinking]`.
+  - Cyan `PROGRESS` means the current batch passed and the next one is ready. Red `FAIL` indicates an unmet check. Green `PASS` indicates a successful check.
   - Supports focus and scroll control. The panel title stays `Message` even after older entries are trimmed; queue overflow and long-line truncation keep an inline omission notice.
 
 - Console (Bottom)

@@ -317,17 +317,20 @@ def test_manifest_and_copy_include_dotfiles_but_exclude_runtime_state(tmp_path):
     """The shared generic policy hashes exactly the files copied into the workspace."""
     from ucagent.core.workspace.preparation import preparation_manifest
     source = raw_dut(tmp_path / "source")
-    for relative in [".include/defs.vh", ".constraints", ".ucagent/info.json", ".git/HEAD", "export_cache/blob"]:
+    retained = {".include/defs.vh", ".constraints", "export_cache/blob", "atd_cache/l2_cache/dep.sv"}
+    ignored = {".ucagent/info.json", ".git/HEAD", ".pytest_cache/tmp", ".mypy_cache/tmp",
+               ".ruff_cache/tmp", "__pycache__/entry", ".venv/bin/python", "temp.pyc"}
+    for relative in retained | ignored:
         path = source / relative
-        path.parent.mkdir(exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(relative)
     manifest = preparation_manifest(source)
     job = PreparationJob(SimpleNamespace(), source, tmp_path / "prepared", "Adder", {}, source_manifest=manifest)
     job.execute()
     assert job.error is None
     assert set(manifest) == {p.relative_to(job.context.workspace).as_posix() for p in job.context.workspace.rglob("*") if p.is_file()}
-    assert {".include/defs.vh", ".constraints"} <= set(manifest)
-    assert not any(key.startswith((".ucagent", ".git", "export_cache")) for key in manifest)
+    assert retained <= set(manifest)
+    assert ignored.isdisjoint(manifest)
 
 
 @pytest.mark.parametrize("kind", ["directory", "escape"])
