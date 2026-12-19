@@ -11,7 +11,14 @@ import stat
 from pydantic import BaseModel, ConfigDict
 
 
-IGNORED_SOURCE_NAMES = frozenset({".ucagent", ".git", "__pycache__", ".venv"})
+IGNORED_SOURCE_NAMES = frozenset({
+    ".ucagent", ".git", "__pycache__", ".venv", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+})
+
+
+def _ignored_source(path):
+    """Exclude only known tool state and bytecode, preserving business directories."""
+    return path.name in IGNORED_SOURCE_NAMES or (path.name.endswith(".pyc") and path.is_file())
 
 
 def _includes_source_path(relative, selected_paths):
@@ -39,7 +46,7 @@ def preparation_source_paths(source, excluded_paths=(), check=None, selected_pat
             raise ValueError(f"Source directory symlink cannot be copied safely: {path}")
         if path.is_dir():
             pending.extend(reversed(sorted(child for child in path.iterdir()
-                if child.name not in IGNORED_SOURCE_NAMES and not child.name.endswith((".pyc", "_cache")))))
+                if not _ignored_source(child))))
         elif path.is_file():
             yield path
         else:
@@ -146,7 +153,7 @@ class WorkspacePreparation:
             return
         destination.mkdir(parents=True, exist_ok=True)
         for child in sorted(source.iterdir()):
-            if child.name in IGNORED_SOURCE_NAMES or child.name.endswith((".pyc", "_cache")):
+            if _ignored_source(child):
                 continue
             self.copy(child, destination / child.name)
 

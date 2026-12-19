@@ -49,11 +49,17 @@ def _relative(root, path):
 
 def wrapper(ctx):
     """Verify the native package export and the declared build-evidence level."""
-    from ...simulation.build_receipts import validate_package_receipts
+    from ...simulation.build_receipts import latest_build_failure, validate_package_receipts
 
     native = ctx.root / "dut" / ctx.dut / "__init__.py"
     artifact = _relative(ctx.root, native)
     if not native.is_file():
+        failure = latest_build_failure(ctx.workspace, ctx.layout, ctx.build_options)
+        if failure:
+            return ctx.failure(**failure)
+        if native.parent.exists():
+            return ctx.failure("UT_WRAPPER_PACKAGE_MISSING", f"原生包目录已存在，但缺少 {artifact}。",
+                               "请操作者核对构建日志并归档残留目录，再按当前配方重新构建。", artifact=artifact)
         return ctx.failure("UT_WRAPPER_PACKAGE_MISSING", f"dut/{ctx.dut}/__init__.py 不存在，未登记原生 DUT 包（{artifact}）。",
                            "在 dut/ 下构建或采纳真实 DUT 包；不要用 Python 替身代替原生包。",
                            artifact=artifact)

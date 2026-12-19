@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ucagent import UCTool
 
-from ..simulation.dut_build import Simulator, build_dut
+from ..simulation.dut_build import BuildInputError, Simulator, build_dut
 from ..simulation.build_receipts import validate_package_receipts
 from ..workspace.layout import project_layout
 from ..workspace.paths import local_path
@@ -104,6 +104,8 @@ class BuildToffeeDUT(UCTool):
                              rtl_defines=args.rtl_defines, include_dirs=args.include_dirs,
                               timeout=timeout,
                              cancelled=self.is_force_exit, progress=lambda message: self.stream_queue.put(message))
+        except BuildInputError as error:
+            return {"ok": False, **error.diagnostic}
         except (ValueError, OSError) as error:
             return {"ok": False, "error_code": "UT_BUILD_ERROR", "error": str(error),
                     "next_action": "Check source_file/filelist/include_dirs, timing, rtl_defines and build_timeout, then read guide_doc/ut_project.md. Preserve existing packages and failure logs; ask the operator for a sufficient call window or an unavailable toolchain."}

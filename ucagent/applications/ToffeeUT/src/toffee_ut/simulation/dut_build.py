@@ -200,6 +200,107 @@ def _input_snapshot(workspace, sources, include_dirs, cwd):
     return {"inputs": inputs, "input_targets": targets, "include_directories": directories}
 
 
+class BuildInputError(ValueError):
+    """Carry the same bounded input problem through tools and stage audits."""
+
+    def __init__(self, code, message, **details):
+        """Identify the affected paths and the operator action required."""
+        super().__init__(message)
+        self.diagnostic = dict(error_code=code, error=message, **details,
+                               next_action="请操作者核对源目录、工作区、ut_rtl_dirs 和构建配方，修正后重新盘点输入。")
+
+
+def build_paths(workspace, root, source_file, filelist, include_dirs, simulator):
+    """Resolve declared inputs without invoking the compiler or examining generated outputs."""
+    sources, includes, missing, absent_dirs = [], [], [], []
+    for field, names in (("source_file", [source_file]), ("filelist", filelist or []),
+                         ("include_dirs", include_dirs or [])):
+        for name in names:
+            try:
+                path = _checked_path(workspace, local_path(workspace, name))
+            except ValueError as error:
+                raise BuildInputError("UT_BUILD_INPUT_PATH", f"{field}: {str(error)[:500]}",
+                                      artifact=str(name)[:300]) from error
+            directory = field == "include_dirs"
+            if not path.exists():
+                (absent_dirs if directory else missing).append(name)
+                continue
+            if directory:
+                if not path.is_dir() or any(path.resolve().is_relative_to(out.resolve())
+                        or out.resolve().is_relative_to(path.resolve()) for out in (root / "dut", root / "results")):
+                    raise BuildInputError("UT_BUILD_INPUT_DIRECTORY",
+                                          f"include_dirs requires an existing directory outside dut/results: {name}",
+                                          artifact=name)
+                includes.append(path)
+            else:
+                suffixes = {".fir"} if simulator == "gsim" else {".v", ".sv"}
+                if not path.is_file() or path.suffix not in suffixes:
+                    raise BuildInputError("UT_BUILD_INPUT_TYPE",
+                                          f"{field} requires a regular {' or '.join(sorted(suffixes))} file: {name}",
+                                          artifact=name)
+                sources.append(path)
+    if missing or absent_dirs:
+        count = len(missing) + len(absent_dirs)
+        first = (missing or absent_dirs)[0]
+        raise BuildInputError("UT_BUILD_INPUT_MISSING", f"构建缺少 {count} 个输入，首项为 {first}。",
+                              artifact=first, missing_count=count, missing_files=missing[:12],
+                              missing_directories=absent_dirs[:12])
+    return sources, includes
+
+
+def check_build_inventory(workspace, root, options, inventory, rtl_dirs):
+    """Require every build source in the inventory unless outside an explicit review scope."""
+    if options is None:
+        return {}
+    workspace = Path(workspace).resolve()
+    sources, _ = build_paths(workspace, root, options["source_file"], options.get("filelist"),
+                             options.get("include_dirs"), options.get("simulator", "verilator"))
+    if not isinstance(inventory, dict) or not isinstance(inventory.get("rtl"), dict):
+        return {}  # The inputs gate reports missing/malformed inventories separately.
+    omitted = sorted({p.relative_to(workspace).as_posix() for p in sources} - inventory["rtl"].keys())
+    if not omitted:
+        return {}
+    selectors = [local_path(workspace, name, allow_root=True) for name in rtl_dirs or []]
+    missing = [name for name in omitted if not selectors or any(
+        (workspace / name).is_relative_to(path) for path in selectors)]
+    if missing:
+        raise BuildInputError("UT_BUILD_INPUT_UNREVIEWED", f"RTL 盘点遗漏 {len(missing)} 个构建输入，首项为 {missing[0]}。",
+                              artifact=missing[0], missing_count=len(missing), missing_files=missing[:12])
+    return {"outside_review_count": len(omitted), "outside_review_files": omitted[:12]}
+
+
+def build_diagnostic(workspace, log, report):
+    """Read bounded compiler output, keeping cancellation and input failures authoritative."""
+    options = report["options"]
+    diagnostic = {"error_code": "DUT_BUILD_FAILED", "error": report["error"][:500],
+                  "next_action": "查看本次构建日志并修正输入。保留日志，如有残留包先请操作者归档再重试。",
+                  "artifact": report["logs"] + "/build.json"}
+    if report.get("interrupted") or report.get("source_changed") or report.get("execution_error"):
+        return diagnostic
+    for name in ("stderr.log", "stdout.log"):
+        path = local_path(workspace, (log / name).relative_to(workspace).as_posix())
+        if not path.is_file() or path.resolve() != path:
+            continue
+        with path.open("rb") as stream:
+            lines = stream.read(1024 * 1024).decode("utf-8", "replace").splitlines()
+        for line in lines:
+            line = line.strip()[:600]
+            if not re.search(r"^%Error\b|(?:^|\s)(?:fatal )?error[:\[]|^fatal:", line, re.I):
+                continue
+            diagnostic.update(error=line.replace(str(workspace) + "/", ""), artifact=report["logs"] + "/" + name)
+            match = re.match(r"%Error(?:-([\w-]+))?: (.+?):(\d+):(\d+):", line)
+            if match:
+                code, source, row, column = match.groups()
+                relative = source.removeprefix(str(workspace) + "/")
+                if relative in report["inputs"]:
+                    diagnostic.update(artifact=relative, line=int(row), column=int(column))
+                if code == "NEEDTIMINGOPT" and options["simulator"] == "verilator" and options["timing"] is False:
+                    diagnostic.update(error_code="UT_BUILD_TIMING_REQUIRED", observed={"timing": False},
+                                      next_action="请操作者确认延时语义和配方 timing: true，保留日志并归档残留包后重新构建。")
+            return diagnostic
+    return diagnostic
+
+
 def build_dut(workspace, dut, project, source_file, *, top=None, filelist=None, jobs=2,
               simulator: Simulator = "verilator", timing=False, rtl_defines=None, include_dirs=None,
               timeout=1200, cancelled=lambda: False, progress=lambda message: None):
@@ -228,10 +329,6 @@ def build_dut(workspace, dut, project, source_file, *, top=None, filelist=None, 
     defines = list(rtl_defines or [])
     _validate_rtl_defines(defines)
     root = _checked_path(workspace, layout["root"])
-    source = _checked_path(workspace, local_path(workspace, source_file))
-    suffixes = {".fir"} if simulator == "gsim" else {".v", ".sv"}
-    if not source.is_file() or source.suffix not in suffixes:
-        raise ValueError(f"source_file for {simulator} must be an existing {' or '.join(sorted(suffixes))} file")
     destination = local_path(workspace, (Path(project) / "dut" / dut).as_posix())
     if destination.exists() or destination.is_symlink():
         raise ValueError("DUT package already exists; use it or ask the operator to archive it before rebuilding")
@@ -241,21 +338,8 @@ def build_dut(workspace, dut, project, source_file, *, top=None, filelist=None, 
             raise ValueError(f"Build outputs must remain in the project's own dut/results directories: {directory}")
         if directory.exists() and not directory.is_dir():
             raise ValueError(f"Build output directory is not a directory: {directory}")
-    sources = [source]
-    for relative in filelist or []:
-        path = _checked_path(workspace, local_path(workspace, relative))
-        if not path.is_file() or path.suffix not in {".v", ".sv"}:
-            raise ValueError("filelist must contain explicit .v/.sv files inside the workspace")
-        sources.append(path)
-    includes = []
-    for relative in include_dirs or []:
-        path = _checked_path(workspace, local_path(workspace, relative))
-        if not path.is_dir():
-            raise ValueError(f"include_dirs must contain existing workspace-relative directories: {relative}")
-        if any(path.resolve().is_relative_to(output.resolve()) or output.resolve().is_relative_to(path.resolve())
-               for output in (destination.parent, root / "results")):
-            raise ValueError(f"include_dirs must not overlap build output directories: {relative}")
-        includes.append(path)
+    sources, includes = build_paths(workspace, root, source_file, filelist, include_dirs, simulator)
+    source = sources[0]
     before = _input_snapshot(workspace, sources, includes, root)
     options = {"simulator": simulator, "timing": timing, "rtl_defines": defines, "include_dirs": list(include_dirs or []),
                "source_file": source_file, "filelist": list(filelist or []), "top": top,
@@ -326,5 +410,6 @@ def build_dut(workspace, dut, project, source_file, *, top=None, filelist=None, 
                       (f"Build inputs changed: {changed_inputs[:12]}" if changed else
                        f"Build failed: returncode={returncode}, interrupted={interrupted!r}; expected {destination / '__init__.py'}.")),
                        next_action="Read the build logs; fix inputs or ask the operator before replacing partial output.")
+        report["diagnostic"] = build_diagnostic(workspace, log, report)
     write_json(log / "build.json", report)
     return report

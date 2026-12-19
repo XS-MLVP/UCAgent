@@ -36,6 +36,8 @@ Depending on how you build or reuse the DUT package, choose one of three paths:
 
 Because `BuildToffeeDUT` does not overwrite an existing package, rebuild in a fresh workspace or archive the old package first whenever you switch simulators or change RTL or build inputs.
 
+Inspection checks the main file, dependencies and include directories of a registered recipe. With explicit `ut_rtl_dirs`, `outside_review_count` and `outside_review_files` report the count and examples of build sources outside review scope. Compilation stays in the DUT build stage. For `UT_BUILD_TIMING_REQUIRED`, confirm delay semantics before enabling `timing: true` in the Verilator recipe. Keep logs and archive partial output before rebuilding.
+
 In [Web Master](07_web_master.md), open **Launch**, choose `toffee-ut:ut` and select the RTL, requirements and supporting files. Set **Config Path** to a business configuration containing `runtime_options.ut_simulator` or `runtime_options.ut_native_build_recipe`. Tag an in-source configuration as **Config**. Click **Launch Task**. The workflow builds the DUT with `BuildToffeeDUT`. Provide the tools, libraries and licenses in each environment used for building, running or viewing.
 
 ## GSim

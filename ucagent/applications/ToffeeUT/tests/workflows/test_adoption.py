@@ -102,7 +102,7 @@ def test_explicit_child_selection_does_not_run_parent_acceptance_or_siblings(tmp
 
 @pytest.mark.parametrize('skills', [False, True])
 def test_text_review_requires_mapping_in_the_explicit_scope(tmp_path, monkeypatch, skills):
-    """A text review needs the stage which can accept the map; PDFs have no physical-line gate."""
+    """Selected text and PDF reviews both require the mapping stage."""
     review, mapping = 'functional_specification_review', 'functional_line_mapping_gap_analysis'
     options = {'runtime_options.ut_task': 'Review sources', 'skill.use_skill': skills,
                'runtime_options.ut_task_stages': [review], 'runtime_options.ut_documents': ['spec.md']}
@@ -116,9 +116,13 @@ def test_text_review_requires_mapping_in_the_explicit_scope(tmp_path, monkeypatc
         assert [row.name for row in stages.stage[-1].stage if not row.skip] == [mapping, review]
     (tmp_path / 'spec.pdf').write_bytes(b'%PDF-1.4\n')
     options.update({'runtime_options.ut_documents': ['spec.pdf'], 'runtime_options.ut_task_stages': [review]})
+    with pytest.raises(ValueError, match=mapping):
+        prepare(tmp_path, monkeypatch, **options)
+    options['runtime_options.ut_task_stages'] = [mapping, review]
     result = prepare(tmp_path, monkeypatch, **options)
     stages = next(row for row in result.cfg.stage if row.name == 'functional_specification_analysis')
-    assert [row.name for row in stages.stage[-1].stage if not row.skip] == [review]
+    assert [row.name for row in stages.stage[-1].stage if not row.skip] == [mapping, review]
+    assert not (tmp_path / "ut_project/results/documents").exists()
 
 
 def test_task_can_select_late_stage_without_a_skip_whitelist(tmp_path, monkeypatch):

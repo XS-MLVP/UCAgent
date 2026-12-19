@@ -31,6 +31,8 @@ ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single 
 
 On the first model call, the managed CLI backend starts a private authenticated MCP endpoint and configures its client. Just opening the TUI without running `loop` or `chat` won't expose a port you can connect to manually; if you want to attach a separate client, add `--mcp-server` as shown below. Client templates live under `ucagent/core/backends/assets`.
 
+With the Codex backend, UCAgent budgets 32 KiB of UTF-8 text for `AGENTS.md`. If necessary, it links to the DUT README first, then moves oversized instructions to `.ucagent/verification-instructions.md` and directs the agent to read them. The startup warning reports both sizes.
+
 ## Manual Dual-Terminal Integration (Using Codex as an Example) {#33-manual-dual-terminal-integration-using-codex-as-an-example}
 
 In Terminal A, start the unit testing task and its MCP Server, then wait for Terminal B to connect:

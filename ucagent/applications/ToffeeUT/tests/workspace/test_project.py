@@ -303,3 +303,101 @@ def test_summary_cli_json_and_tool_paths_identify_the_same_complete_evidence(pro
     machine = json.loads((project / result["machine_report"]).read_text())
     assert main(["summary", str(project), "Block"]) == 0
     assert json.loads(capsys.readouterr().out) == machine
+
+
+def test_registered_recipe_is_checked_before_planning_and_rechecked_live(project):
+    """A consistent subset of copied files cannot prove completeness against a recipe."""
+    from toffee_ut.checkers.project_audit import StageCheckContext
+    from toffee_ut.tools.build_toffee_dut import BuildToffeeDUT
+
+    dep = "inputs/atd_cache/dep.sv"
+    recipe = {"source_file": "inputs/Block.sv", "filelist": [dep], "include_dirs": ["inputs/atd_cache"]}
+    cfg = Config({"write_dirs": ["ut_project"], "runtime_options": {
+        "ut_native_build_recipe": recipe, "ut_rtl_dirs": ["inputs"]}})
+    tool = UTProject(workspace=str(project), project="ut_project", dut="Block", cfg=cfg)
+    build = BuildToffeeDUT(workspace=str(project), project="ut_project", dut="Block", cfg=cfg)
+    ctx = StageCheckContext.from_config(str(project), "ut_project", "Block", "requirements", cfg)
+    for result in [tool.invoke({"action": "inspect"}), ctx.check(), build.invoke({})]:
+        assert result["error_code"] == "UT_BUILD_INPUT_MISSING"
+        assert result["missing_files"] == [dep] and result["missing_count"] == 2
+        assert result["missing_directories"] == ["inputs/atd_cache"]
+    (project / dep).parent.mkdir()
+    (project / dep).write_text("module dep; endmodule\n")
+    result = tool.invoke({"action": "inspect"})
+    assert result["ok"] and ctx.check()["ok"]
+    inventory = project / "ut_project/results/input_inventory.json"
+    data = json.loads(inventory.read_text())
+    del data["rtl"][dep]
+    write_json(inventory, data)
+    assert ctx.check()["error_code"] == "UT_BUILD_INPUT_UNREVIEWED"
+    cfg = Config({"write_dirs": ["ut_project"], "runtime_options": {
+        "ut_native_build_recipe": recipe, "ut_rtl_dirs": ["inputs/Block.sv"]}})
+    scoped = UTProject(workspace=str(project), project="ut_project", dut="Block", cfg=cfg)
+    assert scoped.invoke({"action": "inspect"})["outside_review_files"] == [dep]
+    (project / dep).unlink()
+    assert scoped.invoke({"action": "audit", "phase": "requirements"})["error_code"] == "UT_BUILD_INPUT_MISSING"
+
+
+@pytest.mark.parametrize("fault", ["unavailable", "empty", "encrypted", "damaged", "timeout", "protected"])
+def test_pdf_extraction_failures_cannot_publish_an_inventory(project, monkeypatch, fault):
+    """Extraction, permission and input failures require an actionable recovery."""
+    import subprocess
+
+    def extract(*args, **kwargs):
+        """Model bounded operator failures independently of installed utilities."""
+        if fault == "unavailable":
+            raise FileNotFoundError("pdftotext")
+        if fault == "timeout":
+            raise subprocess.TimeoutExpired("pdftotext", 120)
+        return subprocess.CompletedProcess(args, int(fault in {"encrypted", "damaged"}),
+                                           b"\n\f" if fault == "empty" else b"some text",
+                                           b"Incorrect password" if fault == "encrypted" else b"")
+
+    monkeypatch.setattr("toffee_ut.workspace.pdf_documents.subprocess.run", extract)
+    (project / "inputs/spec.pdf").write_bytes(b"fixture")
+    cfg = Config({"write_dirs": ["ut_project"], "runtime_options": {"ut_documents": ["inputs/spec.pdf"]},
+                  "un_write_dirs": ["ut_project/results/documents"] if fault == "protected" else []})
+    tool = UTProject(workspace=str(project), project="ut_project", dut="Block", cfg=cfg)
+    result = tool.invoke({"action": "inspect"})
+    assert not result["ok"] and result["next_action"]
+    assert ("no-write entry" if fault == "protected" else "inputs/spec.pdf") in result["error"]
+    assert not (project / "ut_project/results/input_inventory.json").exists()
+
+
+def test_pdf_cli_reuses_exact_companion_and_protects_page_mapping(project, monkeypatch, capsys, contract_writer):
+    """Check same-name PDFs, explicit page boundaries, removed entries and altered indexes."""
+    from subprocess import CompletedProcess
+    from toffee_ut.workspace.source_review import source_review
+
+    raw = "first\n\fsecond\n\f"
+    monkeypatch.setattr("toffee_ut.workspace.pdf_documents.subprocess.run",
+                        lambda *a, **kw: CompletedProcess(a, 0, raw.encode(), b""))
+    (project / "inputs/spec.pdf").write_bytes(b"Version A")
+    (project / "inputs/spec.txt").write_text(raw)
+    (project / "inputs/sub").mkdir()
+    (project / "inputs/sub/spec.pdf").write_bytes(b"Version B")
+    assert main(["inspect", str(project), "Block", "--document", "inputs", "--rtl-dir", "inputs"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    entry, other = (data["pdf_text"][path] for path in ("inputs/spec.pdf", "inputs/sub/spec.pdf"))
+    assert entry["text"] == "inputs/spec.txt" and entry["pages"] != other["pages"]
+    assert json.loads((project / entry["pages"]).read_bytes())["pages"][1]["start"] == 2
+    from ucagent.core.tools.fileops import ReadTextFile
+
+    read = ReadTextFile(str(project)).invoke({"path": entry["text"], "start": 2, "count": 1})
+    assert "second" in read and "first" not in read
+    assert json.loads((project / other["pages"]).read_bytes())["pages"][1]["start"] == 2
+    layout = project_layout(project, "Block", "ut_project")
+    assert set(source_review(project, layout, "Block", "line_map")["paths"]) == {
+        "inputs/interface.md", "inputs/spec.txt", other["text"]}
+    assert audit_project(project, "Block", phase="inputs")["ok"]
+    contract_writer(project / "ut_project/docs/spec/verification/Block-line-map.md", {
+        "kind": "line_map", "dut": "Block", "sources": [
+            {"path": entry["text"], "lines": [{"start": 1, "end": 2, "checkpoint": "C1"}]}]})
+    review = source_review(project, layout, "Block", "line_map", checkpoints={"C1"}, record=True)
+    assert review["completed"] == [entry["text"]]
+    path = project / "ut_project/results/input_inventory.json"
+    write_json(path, {**data, "pdf_text": {}, "documents": {}})
+    assert not audit_project(project, "Block", phase="inputs")["ok"]
+    write_json(path, data)
+    (project / other["pages"]).write_text("{}")
+    assert not audit_project(project, "Block", phase="inputs")["ok"]

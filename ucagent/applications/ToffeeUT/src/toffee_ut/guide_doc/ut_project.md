@@ -13,12 +13,16 @@
    工作区根有 `<DUT>.v`、`<DUT>.sv` 或 `<DUT>.fir` 时，默认还查找根目录的 `README.md`、`Doc/` 和源码文件。
    `runtime_options.ut_documents` 和 `runtime_options.ut_rtl_dirs` 分别替换整份资料和 RTL 来源列表。使用工作区相对路径；例如原始来源中的 `inputs/queue-interface.md` 随 Queue 复制后是 `Queue/inputs/queue-interface.md`。请操作者把它与需要保留的资料一起登记，重启任务后重新盘点。
    输入指纹包含所选路径内的 `.v`、`.sv`、`.vh`、`.svh`、`.scala` 和 `.fir`；头文件变化也须重新盘点和复验。
+   已登记构建配方时，核对缺失的文件、目录以及 `outside_review_files` 所列范围外依赖。请操作者恢复缺失输入或确认范围，再重新盘点。不要把范围外的依赖算作已审阅。
+   盘点 PDF 后，按 `guide_doc/ut_stages.md` 读取 `pdf_text` 中的文本和页码索引。提取失败时先请操作者补齐可读资料。
 4. 按当前阶段处理已有规格或补建候选规格，格式见 `guide_doc/ut_contracts.md`。
 
 文档存在只决定从哪里开始阅读。有文档也可能缺协议、版本或独立 expected；无文档
 时可以分析 RTL 继续工作，但候选行为保持 inferred/open，不能自动确认正确性。
 工程维护的设计和验证主规格仍供查阅，不计入原始输入资料，也不做原文逐行映射。
 骨架文档的 `<!-- toffee-ut:unfilled -->` 标记在完成规格后删除。
+
+构建失败后，按返回的 `diagnostic` 核对首个错误、文件和行号。遇到 `UT_BUILD_TIMING_REQUIRED`，请操作者确认延时仿真设置。保留失败日志和残留包，待操作者归档并确认配方后再调用 `BuildToffeeDUT()`。
 
 ## 工程归属
 

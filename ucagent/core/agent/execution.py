@@ -136,7 +136,9 @@ class VerifyAgent:
     def generate_instruction_file(self, file_path):
         """Generate workspace instructions using the shared resource writer."""
         from ucagent.core.workspace.assets import generate_instruction_file
-        return generate_instruction_file(self.workspace, self.dut_name, self._default_system_prompt, file_path)
+        backend = self.cfg.get_value("agent.backend.key_name", None) if hasattr(self, "cfg") else None
+        return generate_instruction_file(self.workspace, self.dut_name, self._default_system_prompt, file_path,
+                                         byte_budget=32768 if backend == "codex" else None)
 
     def render_template(self, template_cfg=None, tmp_overwrite=False):
         """Refresh workflow templates using the shared resource renderer."""

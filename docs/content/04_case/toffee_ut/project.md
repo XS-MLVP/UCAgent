@@ -43,6 +43,12 @@ workspace/task-1@Adder@toffee-ut@ut/             # 任务工作区
 
 如果原工程启动时用了 `--output .`，任务工作区和 Toffee 工程就是同一个目录，工程内路径不用再加 `ut_project/` 前缀；如果用了自定义工程名，把 `ut_project/` 换成实际目录名就行。
 
+## PDF 规格输入
+
+选择 PDF 时，在运行 UCAgent 的环境中提供 Poppler 的 `pdftotext`。盘点使用 `-layout -enc UTF-8` 提取文本，在工程 `results/documents/` 下保存文本和页码索引。`results/input_inventory.json` 的 `pdf_text` 将原件关联到工作区相对路径 `text` 和 `pages`。相同目录下同时选中的同名 TXT 只有在内容匹配时才复用。需求引用原 PDF，逐行映射使用文本路径。
+
+请核对图表、公式和排版。纯扫描件需先做 OCR。提取工具不可用或 PDF 无法读取时，可将 `ut_documents` 改为只选已核对的文本版本，重启后重新盘点。
+
 ## 从一轮运行找到文件 {#run-files}
 
 工作区根 `README.md` 列出工程、规格、用例、问题报告和运行结果的关键路径。若启动输入已经提供根级 README，脚手架会保留其原文，不会把生成的导航说明写进来源资料。工程内的 `docs/Report.md` 是交付入口，`docs/delivery-summary.json` 保存机器摘要。同一个工程里通常会跑很多轮测试，先从 `docs/Report.md` 的本轮运行链接或机器摘要中的 `run` 找到对应的运行目录；查中间结果则用 `RunToffee` 返回的运行 ID，不要靠文件修改时间去猜。

@@ -10,9 +10,12 @@ from ucagent import UCTool
 from ..verification_report.summary import summarize
 from ..failure_review.report_documents import export_case
 from ..simulation.native_coverage import configured_thresholds
+from ..simulation.dut_build import BuildInputError, check_build_inventory
+from .build_toffee_dut import registered_build_options
 from ..simulation.waveform import Observations
 from ..waveforms.readers import configured_readers, reader_scope
 from ..workspace.layout import project_layout
+from ..workspace.pdf_documents import extract_pdfs
 from ..workspace.paths import local_path, write_json
 from ..workspace.project_setup import check_layout, has_layout, inspect_inputs, scaffold
 from ..verification_report.rendering import SUMMARY_JSON
@@ -148,7 +151,12 @@ class UTProject(UCTool):
                                       self.cfg.get_value("runtime_options.ut_documents", None),
                                       self.cfg.get_value("runtime_options.ut_rtl_dirs", None),
                                       self.cfg.get_value("runtime_options.ut_document_mode", "auto"))
-                record_source_documents(self.workspace, self.dut, self.project, self._source_documents)
+                data.update(check_build_inventory(self.workspace, root, registered_build_options(self.cfg), data,
+                                                  self.cfg.get_value("runtime_options.ut_rtl_dirs", None)))
+                extract_pdfs(self.workspace, root, data, self._source_documents,
+                             authorize=lambda paths: require_writable(self.workspace, self.cfg, paths))
+                record_source_documents(self.workspace, self.dut, self.project, self._source_documents,
+                                        pdf_text=data.get("pdf_text"))
                 write_json(root / "results/input_inventory.json", data)
                 return {"ok": True, **data}
             with reader_scope(configured_readers(self.cfg)):
@@ -166,6 +174,8 @@ class UTProject(UCTool):
                     "matrix_gaps": data["matrix_gaps"][:12], "targeted_conflicts": data["targeted_conflicts"][:12],
                     "unconfirmed_requirements": data["unconfirmed_requirements"][:12],
                     "scope_exclusions": data["scope_exclusions"][:12], "issues_total": len(data["issues"])}
+        except BuildInputError as error:
+            return {"ok": False, **error.diagnostic}
         except (ValueError, KeyError, TypeError, OSError, yaml.YAMLError) as error:
             return {"ok": False, "error_code": "UT_PROJECT_ERROR", "error": str(error)[:2000],
                     "next_action": "Check the named path or project setting, then retry this operation."}

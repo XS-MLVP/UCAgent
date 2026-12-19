@@ -5,14 +5,23 @@ import json
 
 from ...workspace.testbench_analysis import collect_test_files, non_verifying_tests
 from ...workspace.paths import cached_digest, local_path
+from ...simulation.dut_build import BuildInputError, check_build_inventory
 from ...workspace.project_setup import check_layout
+from ...workspace.pdf_documents import validate_pdfs
 from ...workspace.spec_sources import InputChanged
 
 
 def inputs(ctx):
     """Check that the input inventory still describes this DUT and its actual source files."""
     path = ctx.root / "results/input_inventory.json"
-    inventory = json.loads(path.read_bytes())
+    inventory = json.loads(path.read_bytes()) if path.is_file() else None
+    try:
+        scope = check_build_inventory(ctx.workspace, ctx.root, ctx.build_options, inventory, ctx.rtl_dirs)
+    except BuildInputError as error:
+        return ctx.failure(**error.diagnostic)
+    if not path.is_file():
+        return ctx.failure("UT_INPUT_INVENTORY_MISSING", f"缺少输入清单 {path}。",
+                           "请先调用 UTProject(action='inspect') 盘点输入。", artifact=str(path))
     if not isinstance(inventory, dict):
         raise ValueError(
             f"{path} 的输入清单必须是对象（至少包含 dut、project、documents、rtl），实际为 {type(inventory).__name__}。"
@@ -47,6 +56,7 @@ def inputs(ctx):
             if actual != expected:
                 error = InputChanged(name, expected, actual, document=field == 'documents')
                 return ctx.failure('UT_INPUT_CHANGED', str(error), error.next_action, artifact=name)
+    validate_pdfs(ctx.workspace, inventory)
     check_layout(ctx.root)
     if not (ctx.root / 'pytest.ini').is_file():
         return ctx.failure(
@@ -56,7 +66,7 @@ def inputs(ctx):
             "运行证据也就不可比。",
             "用 UTProject(action='scaffold') 生成项目 pytest 配置，或按现有工程约定补上 pytest.ini。",
             artifact=str(ctx.root / 'pytest.ini'))
-    return ctx.success()
+    return ctx.success(**scope)
 
 
 def design(ctx):

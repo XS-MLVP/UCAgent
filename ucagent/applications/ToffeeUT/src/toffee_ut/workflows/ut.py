@@ -8,7 +8,7 @@ from ucagent import PluginWorkflow
 
 from ..workspace.layout import project_layout
 from ..workspace.paths import local_path
-from ..workspace.project_setup import check_layout, has_layout, inspect_inputs, line_map_documents
+from ..workspace.project_setup import check_layout, has_layout, inspect_inputs
 from ..simulation.dut_build import LINE_COVERAGE_SIMULATORS, package_entry, resolve_simulator
 from ..simulation.native_coverage import configured_thresholds
 from ..simulation.pytest_runner import MAX_RUN_SEED
@@ -127,7 +127,8 @@ def prepare_context(cfg, context):
     specification = next(stage for stage in cfg.stage if stage.name == "functional_specification_analysis")
     source_review = next(stage for stage in specification.stage if stage.name == "functional_source_review")
     mapping, review = source_review.stage
-    if line_map_documents(inventory["documents"]):
+    # Inspection will supply page-traceable text for selected PDFs before mapping.
+    if inventory["documents"]:
         line_map = Path(context["OUT"]) / "docs/spec/verification" / f"{context['DUT']}-line-map.md"
         review.reference_files = [*review.reference_files, line_map.as_posix()]
     else:
@@ -169,7 +170,7 @@ def prepare_context(cfg, context):
             return active
 
         scope_stages(cfg.stage)
-        if not review.skip and mapping.skip and line_map_documents(inventory['documents']):
+        if not review.skip and mapping.skip and inventory['documents']:
             raise ValueError(f'{review.name} requires current line mapping for text inputs. '
                              f'Include {mapping.name} in runtime_options.ut_task_stages or select {source_review.name}.')
         # Restoring the full task's index or skip flags would override the operator's scope.

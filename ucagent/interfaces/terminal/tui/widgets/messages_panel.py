@@ -304,8 +304,9 @@ class MessagesPanel(AutoScrollMixin, ScrollView, can_focus=True):
             color = "cyan" if name == "Global" else "magenta" if name.startswith("Super:") else "green"
             text.stylize(f"bold {color}", match.start(), match.end())
         if text.plain.startswith(("[Check]", "[Complete]")):
-            for match in re.finditer(r"\b(PASS|FAIL)\b", text.plain):
-                text.stylize("bold green" if match.group() == "PASS" else "bold red", match.start(), match.end())
+            colors = {"PASS": "bold green", "FAIL": "bold red", "PROGRESS": "bold cyan"}
+            for match in re.finditer(r"\b(PASS|FAIL|PROGRESS)\b", text.plain):
+                text.stylize(colors[match.group()], match.start(), match.end())
         return text
 
     def _update_title(self) -> None:

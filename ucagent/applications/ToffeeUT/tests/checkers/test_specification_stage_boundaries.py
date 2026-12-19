@@ -96,7 +96,7 @@ def test_checkpoints_cover_every_requirement(project, contract_writer):
     assert check(project, "checkpoints")["ok"]
 
 
-def test_specification_review_reuses_mapping_only_with_documents(project, contract_writer):
+def test_specification_review_reuses_mapping_only_with_documents(project, contract_writer, monkeypatch):
     """The review covers design structure alone, or design plus the current source mapping."""
     value = design(project)
     value["behavior_groups"] = [{"id": "G1", "behavior": "Input identity", "source": "inputs/interface.md",
@@ -111,7 +111,7 @@ def test_specification_review_reuses_mapping_only_with_documents(project, contra
     assert result["ok"] and result["documents"] is False and result["mapping_reviewed"] is False
 
     (project / "inputs/diagram.pdf").write_bytes(b"%PDF-1.4\n")
-    write_json(inventory, inspect_inputs(project, "Block", documents=["inputs/interface.md", "inputs/diagram.pdf"],
+    write_json(inventory, inspect_inputs(project, "Block", documents=["inputs/interface.md"],
                                          rtl_dirs=["inputs/Block.sv"], mode="provided"))
     result = check(project, "specification_review")
     assert not result["ok"] and result["error_code"] == "UT_LINE_MAP_INCOMPLETE"
@@ -131,19 +131,33 @@ def test_specification_review_reuses_mapping_only_with_documents(project, contra
 
     write_json(inventory, inspect_inputs(project, "Block", documents=["inputs/diagram.pdf"],
                                          rtl_dirs=["inputs/Block.sv"], mode="provided"))
-    assert check(project, "line_map")["error_code"] == "UT_LINE_MAP_NO_DOCUMENTS"
-    result = check(project, "specification_review")
-    assert result["ok"] and result["documents"] is True and result["mapping_reviewed"] is False
+    assert not check(project, "line_map")["ok"]
+    assert not check(project, "specification_review")["ok"]
 
-    # A PDF can support a confirmed requirement, but it has no physical text lines.
-    from toffee_ut.workspace.spec_sources import capture_source_documents, record_source_documents
-    record_source_documents(project, 'Block', 'ut_project', capture_source_documents(
-        project, 'Block', 'ut_project', ['inputs/diagram.pdf']))
-    value['requirements'][0]['source'] = 'inputs/diagram.pdf'
+    from subprocess import CompletedProcess
+    from toffee_ut.tools import UTProject
+    from ucagent.util.config import Config
+
+    monkeypatch.setattr("toffee_ut.workspace.pdf_documents.subprocess.run",
+                        lambda *a, **kw: CompletedProcess(a, 0, b"Identity\n\fOutput\n\f", b""))
+    tool = UTProject(workspace=str(project), dut="Block", project="ut_project",
+                     cfg=Config({"write_dirs": ["ut_project"], "runtime_options": {
+                         "ut_documents": ["inputs/diagram.pdf"], "ut_rtl_dirs": ["inputs/Block.sv"]}}))
+    result = tool.invoke({"action": "inspect"})
+    text = result["pdf_text"]["inputs/diagram.pdf"]["text"]
+    value["requirements"][0]["source"] = "inputs/diagram.pdf"
     write_design(project, contract_writer, value)
-    result = check(project, 'specification_review')
-    assert result['ok'] and not result['mapping_reviewed']
-    assert result['unmapped_confirmed_sources'] == [{'requirement': 'R1', 'source': 'inputs/diagram.pdf'}]
+    assert not check(project, "specification_review")["ok"]
+    contract_writer(project / "ut_project/docs/spec/verification/Block-line-map.md", {
+        "kind": "line_map", "dut": "Block",
+        "sources": [{"path": text, "lines": [{"start": 1, "end": 2, "checkpoint": "C1"}]}]})
+    assert source_review(project, layout, "Block", "line_map", checkpoints={"C1"}, record=True)["completed"] == [text]
+    result = check(project, "specification_review")
+    assert result["ok"] and result["mapping_reviewed"] and not result["unmapped_confirmed_sources"]
+    (project / text).write_text("Replaced\n")
+    assert not check(project, "specification_review")["ok"]
+    assert tool.invoke({"action": "inspect"})["ok"]
+    assert check(project, "specification_review")["ok"]
     (project / 'inputs/diagram.pdf').write_bytes(b'%PDF-1.5\n')
     assert not check(project, 'specification_review')['ok']
 

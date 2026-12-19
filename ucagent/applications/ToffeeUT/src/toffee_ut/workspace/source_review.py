@@ -1,6 +1,7 @@
 """Bind accepted line maps and static reviews to the versions they describe."""
 
 from contextlib import ExitStack
+from io import StringIO
 import fcntl
 import hashlib
 import json
@@ -9,6 +10,7 @@ from pathlib import Path
 from .paths import cached_digest, file_revision, local_path, write_json
 from .project_setup import line_map_documents, original_documents
 from .spec_sources import InputChanged, source_record_path
+from .pdf_documents import validate_pdfs
 
 
 def source_review(workspace, layout, dut, phase, *, checkpoints=None, record=False, reviewed_sources=None):
@@ -26,7 +28,10 @@ def source_review(workspace, layout, dut, phase, *, checkpoints=None, record=Fal
         raise ValueError(f"输入清单记录的不是 DUT {dut} 或工程 {project} 的输入，无法用作本次来源审阅的依据；"
                          "请先调用 UTProject(action='inspect') 重新盘点。")
     if mapping:
-        inputs = line_map_documents(original_documents(workspace, layout, inventory["documents"]))
+        validate_pdfs(workspace, inventory)
+        inputs = line_map_documents(original_documents(workspace, layout, inventory["documents"]), inventory)
+        # Re-review even byte-identical supplied text if its PDF edition changes.
+        editions = {entry["text"]: inventory["documents"][name] for name, entry in inventory.get("pdf_text", {}).items()}
     else:
         inputs = inventory["rtl"]
     document = (f"docs/spec/verification/{dut}-line-map.md" if mapping else f"docs/reviews/{dut}-static-review.md")
@@ -97,6 +102,8 @@ def source_review(workspace, layout, dut, phase, *, checkpoints=None, record=Fal
                 current = cached_digest(source, version)
             if current != inputs[name]:
                 raise InputChanged(name, inputs[name], current, document=mapping)
+            if mapping and name in editions:
+                current = hashlib.sha256((current + editions[name]).encode()).hexdigest()
             previously_checked = saved.get(name)
             # A read-only audit needs a matching saved revision. Check can accept a new one;
             # replacing an existing revision needs confirmation and still requires the content checks below.
@@ -105,7 +112,8 @@ def source_review(workspace, layout, dut, phase, *, checkpoints=None, record=Fal
                 result["stale"].append(name)
                 continue
             if mapping:
-                text = raw.decode("utf-8").splitlines()
+                # Match ReadTextFile: a PDF page break in supplied text is not a newline.
+                text = StringIO(raw.decode("utf-8"), newline=None).readlines()
                 segments = row[field]
                 if not isinstance(segments, list):
                     result["issues"][name] = (f"{name}：lines 必须是闭合的物理行区间数组，当前不是；"

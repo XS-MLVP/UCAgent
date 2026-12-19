@@ -71,9 +71,11 @@ def original_documents(workspace, layout, documents):
             if local_path(workspace, name).resolve() not in maintained}
 
 
-def line_map_documents(documents):
+def line_map_documents(documents, inventory):
     """Select inventoried documents with physical text lines, preserving their recorded hashes."""
-    return {name: identity for name, identity in documents.items() if Path(name).suffix.lower() in TEXT_SPEC_SUFFIXES}
+    texts = {name: identity for name, identity in documents.items() if Path(name).suffix.lower() in TEXT_SPEC_SUFFIXES}
+    texts.update({entry["text"]: entry["sha256"] for entry in inventory.get("pdf_text", {}).values()})
+    return texts
 
 
 def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dirs=None, mode="auto", *, layout=None):
@@ -112,13 +114,17 @@ def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dir
         path = local_path(root, value)
         paths = path.rglob("*") if path.is_dir() else [path]
         for item in paths:
-            if not item.resolve().is_relative_to(root):
+            resolved = item.resolve()
+            if not resolved.is_relative_to(root):
                 raise ValueError(f"Input symlink escapes workspace: {item}")
-            generated_workspace_readme = (item == root / "README.md" and item.is_file()
-                                          and item.suffix.lower() == '.md'
-                                          and WORKSPACE_README_MARKER in item.read_text(encoding="utf-8"))
-            if (item.is_file() and item.suffix.lower() in DOCUMENT_SUFFIXES and item.stat().st_size
-                    and not generated_workspace_readme):
+            if (resolved == root / "README.md" and item.is_file()
+                    and WORKSPACE_README_MARKER in item.read_text(encoding="utf-8")):
+                continue
+            if resolved.is_relative_to(layout["root"] / "results/documents"):
+                continue
+            if item.is_file() and item.suffix.lower() == ".pdf" and not item.stat().st_size:
+                raise ValueError(f"{item} 是空 PDF，请提供完整资料后重新盘点。")
+            if item.is_file() and item.suffix.lower() in DOCUMENT_SUFFIXES and item.stat().st_size:
                 files[item.relative_to(root).as_posix()] = item
         if documents is not None and not path.exists():
             raise FileNotFoundError(f"Explicit document not found: {value}")

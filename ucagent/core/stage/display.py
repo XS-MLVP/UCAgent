@@ -127,10 +127,12 @@ def format_check_result(value: Any, sender: str | None = None, *, tool: str = "C
     if passed is None and "complete" in info:
         passed = info.get("complete")
     status = "PASS" if passed is True else "FAIL" if passed is False else "RESULT"
-    lines = [f"{prefix} | {status}"]
-
     failure = info.get("failure_summary")
     progress = info.get("progress_summary")
+    if (passed is False and failure is None and isinstance(progress, dict)
+            and progress.get("status") == "batch_advanced"):
+        status = "PROGRESS"
+    lines = [f"{prefix} | {status}"]
     scope = failure if isinstance(failure, dict) else progress if isinstance(progress, dict) else None
     if isinstance(scope, dict):
         stage_index = scope.get("stage_index")
