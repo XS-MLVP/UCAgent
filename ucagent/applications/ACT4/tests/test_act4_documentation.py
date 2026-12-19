@@ -1,10 +1,12 @@
 """Check the agent-first documentation entry and executable workflow examples."""
 
+import json
 from pathlib import Path
 import re
 import shlex
 
 from ucagent.interfaces.cli.arguments import get_args
+from ucagent_act4 import run_config
 
 import pytest
 
@@ -25,8 +27,25 @@ def test_readme_has_one_agent_request_instead_of_shell_setup() -> None:
     assert len(re.findall(r"【[^】]+】", request)) == 5
     assert "```bash" not in text
     assert "ACT4-SUITES:START" not in text
+    assert "(docs/quickstart.md)" in text
     assert "(docs/test-suites.md)" in text
     assert "(docs/agent-run.md)" in text
+
+
+@pytest.mark.parametrize("document", ["quickstart.md", "generation.md", "review.md"])
+def test_documented_run_configs_preview_without_creating_workspaces(document, tmp_path, capsys):
+    """Exercise every complete tutorial YAML with the launcher, including local input paths."""
+    text = (PROJECT / "docs" / document).read_text(encoding="utf-8")
+    examples = re.findall(r"```yaml\n(.*?)\n```", text, flags=re.DOTALL)
+    assert examples
+    (tmp_path / "my-act4").mkdir()
+    source = tmp_path / "run.yaml"
+    for example in examples:
+        source.write_text(example, encoding="utf-8")
+        assert run_config.main([str(source), "--print-command"]) == 0
+        config = json.loads(capsys.readouterr().out)["configuration"]
+        assert set(config["assets"]) == set(run_config.ASSET_TYPES)
+        assert not Path(config["workspace"]).exists()
 
 
 @pytest.mark.parametrize("document", [

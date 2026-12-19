@@ -17,7 +17,7 @@ UCAgent-ACT4 没有单独的“只审查、不修复”开关。两个[生成工
 
 ## 1. 复审本地套件
 
-先按 [README](../README.md) 安装并激活环境。以影子栈套件 `Zicfiss` 为例，假设在项目目录里有以下文件。`my-act4/` 代表你**已有的 ACT4 项目源码目录**，不是 UCAgent 的安装目录。不要为通过预览而新建空输入目录。
+先按[入门指南](quickstart.md)安装并激活环境。以影子栈套件 `Zicfiss` 为例，假设在项目目录里有以下文件。`my-act4/` 代表你**已有的 ACT4 项目源码目录**，不是 UCAgent 的安装目录。不要为通过预览而新建空输入目录。
 
 ```text
 act4-demo/
@@ -44,7 +44,7 @@ assets:
   ctp:         {source: local, path: my-act4}
 ```
 
-- **本地文件在哪里？** 把四处 `my-act4` 都换成自己的目录。例如复审 [README](../README.md) 中首次运行后的可编辑源码，四处均填 `output/act4-first/riscv-arch-test`。无需逐个列出文件。相对路径从 YAML 所在目录算起；也可填绝对路径。输入和新工作区不能相同或相互包含，路径不能经过符号链接。
+- **本地文件在哪里？** 把四处 `my-act4` 都换成自己的目录。例如复审[首次运行](quickstart.md#第一次运行)后的可编辑源码，四处均填 `output/act4-first/riscv-arch-test`。无需逐个列出文件。相对路径从 YAML 所在目录算起；也可填绝对路径。输入和新工作区不能相同或相互包含，路径不能经过符号链接。
 - **为什么写四次？** 每类可分别选来源，不能在 `defaults` 中统一设为本地。这里四类均默认为 `mode: improve`、`on_missing: error`。其余[五类共享输入](run-configuration.md#按类别选择)沿用上游的 `repair_only` 策略。若一个文件供多类共用，需选相同来源和兼容的策略。
 - **想使用整个本地仓库的某次提交？** 若是干净的 Git 仓库，可用 `upstream.act4_root` 指向该仓库作为基线，`upstream.act4_ref` 填该仓库当前 `HEAD` 的完整提交号。指定版本与实际检出版本必须一致。若要纳入尚未提交的资产，按本例逐类指定本地来源，不要把有改动的目录当作上游仓库。
 - **只有上次的补丁怎么办？** `path` 可指向包含补丁的目录，例如上次的 `act4_assets/`，而不是某个 `.patch` 文件。需要能在选定的上游提交上准确还原所需源码，见第 7 节。补丁可能不含未改动的文件；能拿到完整源码时优先用源码。仅有 ELF、二进制或日志不够。
@@ -82,9 +82,9 @@ act4-status output/review-local
 | 原版有什么问题？ | `intermediate/Zicfiss/review/review.yaml` 和同目录 `evidence-before.json` | 在初审结果里找问题编号（如 `F3`），核对原始代码位置、检查结果和日志。 |
 | 准备怎么补？ | `intermediate/Zicfiss/completion_plan.yaml` | 看具体缺口及复验要求。列入计划不代表已经修好。 |
 | 改后验证到哪里？ | `final.md`、`intermediate/Zicfiss/review/evidence-after.json` | 按同一问题编号核对修复和未解决事项，对照同一配置的前后证据。测试通过数与覆盖命中数分开看。 |
-| 应该采用哪些改动？ | `changes.patch`、`Zicfiss-expert-review.zip` | 补丁是相对本轮导入基线的差异，无需修改时可为空。评审包用于交给同事；原始日志保留在工作区。 |
+| 应该采用哪些改动？ | `final.md` 的 **PR index**、`prs/PR-NN/changes.patch` | 单份补丁只包含相对本轮导入基线的改动，**不包含导入前就存在的本地修改**。没有改动时不生成 PR。 |
 
-例如，新增一项“普通写入影子栈应被拒绝”的测试，即使报告标为 `fixed`，也要核对是否观察到了**预期原因**，以及哪些位置没有命中。未执行、未验证或仍有外部限制的项目不能当作通过。详细的证据和分批补丁检查见[专家如何审核](generation.md#专家如何审核)。
+要请同事复核，发送 `Zicfiss-expert-review.zip`，原始日志保留在工作区。若报告标记 **Local inputs included**，本轮结论只针对导入的副本。准备向 ACT4 投稿时，在目标上游版本上重建并验证完整改动，见[专家如何审核](generation.md#专家如何审核)。
 
 ## 3. 混用本地和上游资产
 

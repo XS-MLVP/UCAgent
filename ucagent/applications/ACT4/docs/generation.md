@@ -1,39 +1,58 @@
 
-# ACT4 资产生成
+# 生成缺失资产与审查上游套件
 
-提供两个独立入口：状态序列/异常场景使用 `privileged-suite-generation`，无 trap 的表驱动
-指令测试使用 `unprivileged-suite-generation`。这是生成机制而非 ISA 类别的划分：DeveloperGuide
-中的 ZicsrF 等非规则化非特权测试也可采用 priv-style。两者共享资源准备、规范快照和原生贡献验收，但不强行共用
-测试计划格式或 generator。已有模块通过同一生成入口进行 [增量审查和修复](review.md)。
-共用编写约定在运行时 `guide_doc/act4_asset_authoring_guide.md`，设计记录示例在
-`guide_doc/design/native_asset_design_example.md`。启用 `runtime.use_skill` 后，两条路线的计划阶段可选用 `ext/act4/rule-to-coverpoint`；关闭不改变产物或验收。
-先按 [AI agent 执行指南](agent-run.md) 检查 UCAgent、插件和 Codex 启动条件，再按本文执行。
+UCAgent-ACT4 先根据指令集规范列出应测行为，再对照已有资产，最后在工作区副本中补缺、修复和复验。生成和审查使用相同的入口，不会自动改写上游或创建远程 PR。
 
-从 [Test Suite 目录](test-suites.md)选择 `suite`。启动时先校验名称，再显示原名、来源及进度表状态。
-工作流根据规范和原生入口解析位宽变体、组合场景及供应方名称，将完整需求和映射范围写入补全计划。
-缺少资产、工具或模型时，参见[补全范围与外部输入](support-boundaries.md)。
+首次使用请先[安装应用](quickstart.md)。已有本地源码或上次的输出？见[本地套件审查](review.md)。收到审核包后可直接跳到[专家如何审核](#专家如何审核)。
 
 ## 1. 准备运行配置
 
-使用 [统一 YAML 配置](run-configuration.md) 指定目标、路线、工作区、版本、每类来源与策略及限制。
-不要预先在工作区复制 ACT 仓库：资源阶段共享下载，独立 ISA 计划验收后才按所选来源建立可写副本。
-外部干净源码用 upstream 配置；本地未提交成果或上轮输出用类别级 source: local。
+从[套件目录](test-suites.md)复制一个 `suite` 名称，保留大小写。按要测的行为选择 `workflow`：需要设置状态或检查异常时用特权工作流；按位宽和操作数组合检查普通指令结果时用非特权工作流。
 
-## 2. 运行生成
-
-```bash
-act4-run ucagent/applications/ACT4/examples/generation.yaml --print-command
-act4-run ucagent/applications/ACT4/examples/generation.yaml
-```
-
-启动前按 [AI agent 执行指南](agent-run.md) 准备 UCAgent、插件及模型认证。
-最终输出在配置的 workspace/output 下；恢复时使用相同配置，新策略使用新工作区。
+下面两份配置**任选一份**，保存为 `run.yaml`。新任务使用独立的 `workspace`，相对路径从配置文件所在目录算起。
 
 ### 非特权指令生成
 
-在同一配置格式中选择 workflow: unprivileged-suite-generation，并设置相应 suite。
-权威计划是原生 testplans CSV，包括 XLEN、ExtraExtensions 和 coverpoint/variant。新工作区会在 `{OUT}/intermediate/{DUT}/reports/design_review.md` 初始化空骨架；正常恢复不会覆盖已有记录。如果报告目录已存在但缺此文件，在实现阶段按设计示例创建。骨架本身不是已完成的报告。
-场景型入口使用原生 YAML 及状态序列生成器；两条路线都可复用、修复或重生成已有资产。
+**需求一：补齐上游缺失的测试代码。** 以 `I` 的普通整数指令为例，显式写出 `tests` 的默认策略，便于按需修改。示例不预设该套件真的缺少测试。
+
+```yaml
+schema_version: 1
+suite: I
+workflow: unprivileged-suite-generation
+workspace: output/act4-I
+assets:
+  tests:
+    source: upstream
+    mode: improve
+    on_missing: generate
+```
+
+`source` 决定从哪里读，`mode` 决定如何处理已有内容，`on_missing` 决定整类资产找不到时怎么办。已有测试只缺几个场景时由 `improve` 补齐；整类 `tests` 缺失时才触发 `generate`。**只写 `tests` 不会锁定其他类别**，配套的计划或覆盖点也可能需要改动。只想重做某一类时见[重做测试计划](review.md#5-只重做测试计划)。
+
+### 特权场景审查
+
+**需求二：找出上游已有资产的问题并准备修复。** 以需要检查访存异常的影子栈套件 `Zicfiss` 为例：
+
+```yaml
+schema_version: 1
+suite: Zicfiss
+workflow: privileged-suite-generation
+workspace: output/review-Zicfiss
+```
+
+省略 `assets` 时，四类套件资产默认按上例的策略处理，五类共享输入只允许修复可复现的缺陷。没有单独的只读审查开关。若只关心修复前的问题，查看[初审记录](review.md#2-核对导入记录和修复前后证据)。完整选项见[运行配置](run-configuration.md#按类别选择)。
+
+**想针对指定的上游提交投稿？** 默认资源缓存不会自动拉取分支最新提交。可在配置的 `upstream` 下指定 `act4_ref` 为目标提交的完整 SHA。工作流会记录实际使用的提交，无需提前往工作区复制仓库。详见[源码资源复用](environment.md#源码资源复用)。
+
+## 2. 运行生成
+
+在 `run.yaml` 所在目录先执行 `act4-run run.yaml --print-command`，核对解析后的配置。正式运行时执行：
+
+```bash
+act4-run run.yaml
+```
+
+在另一个终端用 `act4-status output/act4-I` 查看需求一的进度；需求二改用 `act4-status output/review-Zicfiss`。工作流结束后打开对应工作区的 `act4_assets/final.md`，核对实际改动和验证限制。出现中断时按[续跑说明](review.md#7-续跑与重新审查)处理。
 
 ## 3. 工作流与产物
 
@@ -50,11 +69,11 @@ act4-run ucagent/applications/ACT4/examples/generation.yaml
 | `prepare_to_contribute` → `validate_native_contribution` | 按问题拆分 PR。从同一导入基线分别验证整组和每份 PR，检查源码、原生生成、参数/CTP 和所选配置的编译运行。 |
 | `generate_final_human_report` | 核对报告、补丁和收据，在同一阶段发布专家审核包。 |
 
-以下路径均相对工作区，`<OUT>` 对应 `--output`，`<Suite>` 对应 suite 名：
+以下路径均相对工作区，`<OUT>` 是配置中的 `output`（默认 `act4_assets`），`<Suite>` 是套件名。审核包只收录其中一部分文件。
 
 | 路径 | 内容 |
 | --- | --- |
-| `<OUT>/intermediate/<Suite>/` | CSV、人类 testplan、coverage 草稿、VM/resource 和 coverage intent 契约 |
+| `<OUT>/intermediate/<Suite>/` | 计划、覆盖草稿、设计记录和验证证据。特权场景以原生 YAML 为准，非特权指令以原生 CSV 为准。 |
 | `<OUT>/intermediate/<Suite>/inputs/` | 原生计划、规范、规则 JSON 和固定来源收据 |
 | `<OUT>/intermediate/<Suite>/completion_plan.yaml` | 用户范围到原生入口、各类缺项的实施与验证计划 |
 | `<OUT>/intermediate/<Suite>/completion-validation/` | 补全任务的实际命令结果、日志和可复核收据 |
@@ -66,7 +85,7 @@ act4-run ucagent/applications/ACT4/examples/generation.yaml
 | `<OUT>/prs/PR-NN/` | 每份 PR 解决一个完整问题。`changes.patch` 单独应用于本轮导入基线，`message.md` 第一行是英文标题，其余为提交正文。空补丁不造 PR。 |
 | `<OUT>/intermediate/<Suite>/asset_checklist.yaml` | 九类资产的复用、生成、修复、报告或不适用决策及类别检查 |
 | `<OUT>/intermediate/<Suite>/asset-validation/` | 隔离检查日志、结果收据及供 final.md 引用的 checklist |
-| `<OUT>/intermediate/<Suite>/reports/` | 累积 AI review、validation state、基线、switch audit、file manifest 和 checker 报告 |
+| `<OUT>/intermediate/<Suite>/reports/` | 设计审查、验证状态、基线和文件清单等。初始化的 `design_review.md` 骨架不代表已经审查。 |
 | `<OUT>/intermediate/<Suite>/experimental/` | 与正式生成链隔离的实验资产 |
 | `riscv-arch-test/coverpoints/{priv,unpriv,norm,param}/` | 正式 coverage/init 和 normative mapping |
 | `asset_contract.yaml` 的 `extension_sources` 所列原生路径 | 正式 generator、模板等；允许已有、共享、子目录实现及独立新配置 |
@@ -75,54 +94,73 @@ act4-run ucagent/applications/ACT4/examples/generation.yaml
 
 ### 专家如何审核
 
-整轮完成后，发送 `<OUT>/<Suite>-expert-review.zip` 即可。例如工作区为 `output/act4-Zicfiss` 且沿用默认输出目录时，发送 `output/act4-Zicfiss/act4_assets/Zicfiss-expert-review.zip`。
+以需求二为例，发送 `output/review-Zicfiss/act4_assets/Zicfiss-expert-review.zip`。解压后可运行 `sha256sum -c SHA256SUMS` 核对文件完整性。打开 `final.md`，先读结论、资产清单和限制，再到 **PR index** 按标题选一份草案。无需先审或应用其他编号的补丁。
 
-1. 解压后从 `README.md` 进入 `final.md`，确认输入基线、贡献范围、九类资产的处理结果和验证限制。在解压目录运行 `sha256sum -c SHA256SUMS` 可核对文件完整性。
-2. 在 `final.md` 的 **PR index** 选择一份草案，核对问题、补丁和提交说明。看 **Standalone native validation** 确认该份在同一导入基线上单独做了哪些检查，再看 **Combined contribution** 的整组结果。只有一份时共用一次验证。编号不代表依赖顺序。根 `changes.patch` 是总差异，不要重复应用。`sources/` 提供改后源码，其他仓库的补丁在 `dependency-patches/`。投稿基线或补丁变化时重新验证；插件不代签或创建远程 PR。
-3. 在包内 `intermediate/<Suite>/review-results/final.md` 逐项核对发现和修复，在同级 `native-validation/receipt.json` 查看各配置实际执行的任务。模型运行通过数按 ELF 计，覆盖率按测量目标和 bin 计。
-4. 在 `intermediate/<Suite>/review/final-accepted.json` 查看留存的生成文件摘要和 `coverage_delta`。`compared` 分列共同 bin 的命中变化（`gained`、`lost`）和定义变化（`added`、`removed`）。`unverified` 给出无法比较的原因，即使候选版本已采集覆盖率也可能出现。需要追查单次实验时，到完整工作区的 `<OUT>/intermediate/<Suite>/review/evidence-experiment-<ID>.json` 查看。
+| 审查步骤 | 打开索引中的链接 | 要确认的问题 |
+| --- | --- | --- |
+| 1. 看依据 | **Submission message** → `prs/PR-NN/message.md`，以及同一条目下的依据链接 | 为什么需要改？补缺对照规范要求，修复对照问题位置、复现记录和原因。 |
+| 2. 查改动 | **Patch** → `prs/PR-NN/changes.patch` | 补丁是否只处理这个问题？测试计划、实际输入、预期结果和覆盖条件是否一致？ |
+| 3. 核对实测 | **Standalone native validation** → `intermediate/<Suite>/native-validation/receipt.json` | 核对上游提交、补丁 SHA-256、实际运行的配置、模型结果以及本次要测的场景。 |
 
-修改已审源码时从 `review_repair` 复验。只改最终报告时使用普通 `Check`，按源码、配置、工具和验证器身份核对已有收据。
-`approved_with_limitations`、`contribution_ready`、参考模型执行和 Sail/RVVI coverage
-表示不同范围的结论。未运行的工具、未验证的目标、框架能力缺口和实验内容必须保留限制，
-不得宣称外部 DUT 验证、全量认证、远程 CI 通过或人工审批。
-参考模型失败不能直接缩减资产生成范围；缺免费验证能力时先安装或实现并独立验证。
-商业许可可选；真实外部输入缺失时说明具体子场景与用户帮助请求。正式 ACT 副本中的
-受保护核心代码变化仍阻塞；确需通用增强时生成独立补丁与回归，在隔离副本验证。
+**选对验证记录。** 例如有多份草案时，`PR-02` 查 `prs.PR-02.results`，根级 `results` 是整组结果，不能代替单份验证。只有一份草案时，单份与整组共用根级 `results`。`basis.pr_patches` 给出各补丁摘要。根目录 `changes.patch` 和 `sources/` 反映全部改动，不能用来判断某一份具体改了什么。
 
-补全任务的验收方法、完整计划示例和最终 `scope_completion` 结果见
-[补全运行指南](../src/ucagent_act4/guide_doc/act4_checker_guide/act4_generation_completion_checker.md)。
-该结果与原生资产的 `generation_result` 分开，不能用资产文件齐全宣称完整执行或覆盖率。
+包内 `intermediate/<Suite>/review-results/final.md` 可查逐项发现与处置。`LINKS.md` 标明哪些证据仅在原工作区。若缺少判断所需的日志，请任务执行者提供对应记录，不要仅凭 `fixed` 或 `passed` 下结论。
 
-具体阶段契约见[运行指南](../src/ucagent_act4/guide_doc/act4_privileged_suite_workflow_guide.md)，
-checker 边界见[checker 总览](../src/ucagent_act4/guide_doc/act4_checker_guide/README.md)。
+### 怎样判断本轮改动是否测到了
+
+**程序通过数和场景命中数是两个指标。** 前者按测试程序（ELF）计，后者按覆盖模型定义的场景（bin）计。对于选定的 Sail 配置，UCAgent-ACT4 调用 ACT4 原生 `make coverage`，用 Verilator 在 Sail 的执行轨迹上运行覆盖模型，再用 `verilator_coverage` 读回结果。这不是芯片 RTL 覆盖率。
+
+**审查示例：影子栈普通写入应被拒绝。** 在 3 个子页分别做普通读、普通写、压栈和出栈核对，共有 12 种目标组合。即使两个参考模型的程序全部通过，也要核对每个子页的普通写是否触发了预期的存储访问异常，而不是任意异常。12/12 只说明这 12 种组合均命中。
+
+`final.md` 的 `generation_result.coverage_closure.status` 汇总本轮改动，不设整个套件的固定覆盖率门槛：
+
+| 状态 | 含义 | 审查动作 |
+| --- | --- | --- |
+| `closed` | 可比范围内未发现本轮缺口，仍可能有历史漏测。 | 核对目标配置和场景，不能据此宣称全覆盖。 |
+| `limited` | 有覆盖缺口或复验差异。 | 看哪些目标受影响，优先排查已有命中回退、本轮目标未命中或定义被删除。 |
+| `unverified` | 缺少可比证据。 | 核对配置、测量记录及原因，不能当作已命中或未命中。 |
+
+覆盖任务的 `passed` 表示成功采集并读回数据；`coverage_unavailable` 表示本次未测量。工具可带限制交付报告，但编译、运行、读回失败或证据被改动仍须处理。**本次要补的场景若没有命中证据，先保留草案。**
+
+### 怎样把漏测变成可贡献的改动
+
+默认的 `improve` 会检查已有资产的漏测。先核对规范与配置是否允许该场景。确实缺少用例时，在实验预算内尝试补测；已有用例时，先追踪是否执行以及覆盖模型是否采对了信号。实验通过不等于正式修复通过，仍需用最终补丁复验。一个漏测不一定是缺陷，也不一定值得单独提交。
+
+需要追查时，从审核包的 `intermediate/<Suite>/` 进入：
+
+- `review/final-accepted.json`：`coverage_opportunities` 是待调查线索，`coverage_closure.gaps` 是本轮缺口，`historical_misses` 单列未变的历史漏测。`coverage_delta` 区分同名场景命中变化（`gained`、`lost`）与定义增删（`added`、`removed`）。
+- `native-validation/receipt.json`：在所选 PR 的覆盖任务中查 `bin_checks`。`compared` 表示完成对照，不代表全覆盖。索引中的 `same-bin gains` 只统计基线未命中、修复后和本次复验均命中的同名场景，具体示例见该套件的 `gained_examples`。新增场景不能用这个数字衡量。
+
+单次实验记录在完整工作区的 `<OUT>/intermediate/<Suite>/review/evidence-experiment-<ID>.json`，操作细节见[覆盖缺口处置步骤](../src/ucagent_act4/guide_doc/act4_extension_review_guide.md#如何处理本轮覆盖缺口)。
 
 ## 4. 贡献边界与结论
 
-两种流程均交付原生计划、规范映射、条件适用的参数映射、CTP 集成和对应生成源码。
-生成 `.S` 是否随源码贡献遵循固定 ACT 的 Git tracked/ignore 规则，不再一概排除。
-测试修复仍在 generator 中完成并重新生成；ELF、日志、工具和本地证据不进入贡献 patch。
+**先看 PR index 的基线标记。** `Clean upstream base` 表示验证用的是报告所列的上游提交。审查通过后，在该提交的干净投稿分支上按索引中的命令只应用选中的 `prs/PR-NN/changes.patch`，再用 `git diff --cached` 核对暂存改动。不要再应用总补丁。`Local inputs included` 表示验证依赖导入的本地输入，不能直接把该结果当作上游验证。含本地输入、投稿基线改变或补丁改动时，先在目标版本上复验。
 
-最终报告区分资产齐备、实际验证、人工提交前提。真实原生验证收据与 generation_result
-摘要须一致。免费原生依赖缺失时安装或补齐后重试；商业许可可选，未执行的验证如实记录。
-命令失败和零 ELF 不是通过；DCO、加密签名和维护者审批
-由贡献者完成，不由 AI 冒充。suite 级原生验证不等于完整上游 CI，尤其共享模板/decoder
-变化需扩大回归。公开规则发布版本与 manual HEAD 独立，规则文本仍需人工/语义核对。
+**再按目标仓库的要求投稿。** 参照 [ACT4 贡献指南](https://github.com/riscv/riscv-arch-test/blob/act4/CONTRIBUTING.md#ai-assisted-contributions)和[非维护者投稿说明](https://github.com/riscv/riscv-arch-test/blob/act4/AGENTS.md#before-opening-an-issue-or-pull-request)：
 
-共同契约和完整示例见 [原生生成指南](../src/ucagent_act4/guide_doc/act4_generation_guide.md)。
+1. 查重并与维护者确认议题和解决方案。每份 PR 关联一个已获同意的上游 issue；报告中的 `PR-02`、`F3` 等不是上游 issue 号。
+2. 测试改动需重新生成 `tests/` 和 `coverpoints/`，核对受 Git 跟踪的生成结果，确认 Sail 和至少一个其他模型通过，并展示目标场景命中证据。所选配置通过不等于上游完整 CI 或真实 DUT 通过。
+3. 核对 `message.md` 的标题、正文、署名和复现方法。由贡献者本人完成 DCO 签署和提交签名，在 PR 中关联议题、说明 AI 辅助和实测范围。不要提交本地日志、ELF 或审核压缩包。
+
+如需检查规则来源，查阅[原生生成指南](../src/ucagent_act4/guide_doc/act4_generation_guide.md)。公开规则索引与规范原文可能对应不同版本，未正式发布的规则不能当作已发布编号。
 
 ## 5. 九类资产的按需补全
 
-两个生成工作流均评估九类资产，但不是九项生成任务。Testplan、CTP、Coverpoints、Tests 按 suite 需要复用、生成或修复；Norm Rules、UDB/Params、RVVI、RVMODEL Macros、Sail 是共享输入，默认不改。只有原基线可复现、候选修复通过同一检查时才交付其修复。仅作参考的资料不要求额外执行兼容性测试，也不报告为通过。真实外部阻塞和
-范围外问题可以报告。不是每轮都重写九类资产，也不能以 ACT 参数映射代替 UDB 定义、
-以签名观察代替 RVVI 信号、以 Python 模型或 Spike 代替 Sail 实现。
+两个生成工作流都评估九类资产，但不一定要改九类文件。**前四类是套件资产**，默认 `improve`，已有内容正确时直接复用。**后五类是共享输入**，只允许 `repair_only`，缺失时不会自行生成。
 
-在 `plan_missing_capabilities` 阶段先冻结清单中独立 Git 仓库的干净基线，再进入源码修改。每类变更有专属检查要求，
-并要求独立预期来源、反例、回归和实际非空结果。缺项补全验收时，在隔离副本执行这些检查；
-源码、模式、脚本、环境、输出或补丁变化会使既有证据失效。最终报告摘要后必须包含检查结果
-生成的九类 checklist，分别显示 referenced（仅核对来源）、reused、generated、repaired、reported、not applicable、范围和
-未解决事项的下一步。required 的报告项不能被写成完整范围已完成。
+| `assets` 配置键 | 资产 | 它解决什么问题？ |
+| --- | --- | --- |
+| `testplan` | 测试计划 | 要测哪些指令、操作数组合或异常场景？ |
+| `tests` | 测试用例和生成器 | 如何构造输入、执行指令并检查结果？ |
+| `coverpoints` | 覆盖点及映射 | 如何从执行轨迹判断某条规范要求对应的场景是否命中？ |
+| `ctp` | 认证测试计划文档 | 如何把测试计划、规范条款和参数表纳入对应章节？ |
+| `norm_rules` | 规范规则 | 架构规范对目标行为提出了哪些明确要求？ |
+| `udb_params` | 架构配置参数定义 | 哪些参数决定目标配置支持什么行为？ |
+| `rvvi` | 执行轨迹接口 | 通过哪些信号观察指令执行和架构状态变化？ |
+| `rvmodel_macros` | 平台适配宏 | 不同测试平台如何启动、结束测试或报告结果？ |
+| `sail` | 指令集参考模型 | 依据架构语义，执行测试程序应得到什么结果？ |
 
-配套项目修改按仓库交付独立补丁。商业动态 coverage 仍可选；本地类别检查不代替维护者审查、
-上游合入、全量 CI、100% 动态覆盖或真实 DUT 认证，也不是任意程序正确性的形式化证明。
-操作和完整格式见 [九类资产验收指南](../src/ucagent_act4/guide_doc/act4_checker_guide/act4_asset_checklist_checker.md)。
+例如，给套件补上已有规则到覆盖点的映射，改的是 `coverpoints`，不是 `norm_rules`。若共享输入本身有误，须在原基线复现缺陷，再用同一项检查验证修复。配套仓库的修复单独交付在 `<OUT>/dependency-patches/`，不混入套件补丁。
+
+**核对实际结果时看 `final.md` 的资产清单，而不是配置中的意图。** `referenced (identity only)` 仅核对来源，不代表实测兼容；`reused`、`generated`、`repaired` 分别表示复用、生成和修复。`reported` 表示仅记录问题，应查看影响和下一步；`not applicable` 表示该范围不适用。必要项仍有未解决的问题时，不能认定全部完成。具体证据要求见[九类资产验收指南](../src/ucagent_act4/guide_doc/act4_checker_guide/act4_asset_checklist_checker.md)。

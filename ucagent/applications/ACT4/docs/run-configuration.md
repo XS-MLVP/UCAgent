@@ -7,8 +7,7 @@
 
 ## 启动和复用
 
-先按[安装与使用](../README.md#安装与使用)选择 pip 或源码安装。两种方式都可以直接使用自己的 `run.yaml`。
-以下命令演示如何在 UCAgent 仓库根目录使用仓库自带的 `Sstc` 完整示例：
+两种[安装方式](quickstart.md)都能在项目目录直接使用 `act4-run run.yaml`。如果已有 UCAgent 源码，也可在仓库根目录使用自带的 `Sstc` 完整示例：
 
 ```bash
 act4-run ucagent/applications/ACT4/examples/generation.yaml --print-command
@@ -18,7 +17,7 @@ act4-status output/act4-Sstc
 
 每次 `act4-run` 首先打印本轮解析后的配置（含九类策略、来源、限制、工作区）和实际启动参数，不打印 UCAgent 全局配置或认证环境。`--print-command` 打印同一份 JSON，不创建工作区、不启动模型。
 
-下图是用[影子栈入门配置](../README.md#检查安装并运行)实际执行预览后的终端输出节选。在 `configuration` 中核对 `suite`、`workflow` 和展开后的 `workspace`；预览通过不代表本地资产已经导入。
+下图是用[影子栈入门配置](quickstart.md#第一次运行)实际执行预览后的终端输出节选。在 `configuration` 中核对 `suite`、`workflow` 和展开后的 `workspace`；预览通过不代表本地资产已经导入。
 
 ![配置预览：Zicfiss、privileged-suite-generation 和解析后的工作区路径](images/config-preview.png)
 
@@ -81,7 +80,7 @@ act4-status output/act4-Sstc
 | `accepted_partial_findings` | 默认 `[]`。只在操作方有意按指定 F-ID 部分交付时填写（如 `[F8]`），不豁免证据要求、不把缺项计为修复；不要把跨运行的同编号当作同一问题。 |
 | `runtime` | `use_skill` 为布尔值；`mcp_port: -1` 自动选择端口，也可指定 1..65535 |
 
-九类键为 `norm_rules`、`udb_params`、`rvvi`、`rvmodel_macros`、`testplan`、`ctp`、`coverpoints`、`sail`、`tests`。
+填写 `assets` 时，从[九类资产对照表](generation.md#5-九类资产的按需补全)选择配置键。只需写出要覆盖的类别和字段。
 未知键、无效目标和含糊策略会报错，不悄悄忽略。显式来源目录必须和工作区分离，不允许软链接路径。
 `upstream` 指定的是干净的固定源码仓库；要使用上次未提交的修改，使用该类别的 `source: local`。
 
