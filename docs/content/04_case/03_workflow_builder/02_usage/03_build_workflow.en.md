@@ -17,7 +17,7 @@ Check that no build, evaluation, or incremental process is active in the same wo
 
 ## tmux Supervision Strategy
 
-The supervision strategy allows the internal Agent within UCAgent to automatically loop. Users or external Agents observe the TUI, check for causes upon consecutive failures, modify only the rules in the parent workflow that are genuinely problematic, and then restart or resume the run. Entry point:
+Under the supervision strategy, UCAgent's internal Agent loops automatically. You or an external Agent monitor the TUI; when failures repeat, trace the cause, fix only the broken rules in the parent workflow, and then restart or resume. Entry point:
 
 ```bash
 make WS="$WS" run
@@ -33,7 +33,7 @@ Intervention turns off the default auto-loop. An external Agent retrieves `RoleI
 make WS="$WS" run RUN_LOOP_ARGS=
 ```
 
-The intervener must still adhere to stage tasks and the Checker; they cannot bypass the process to generate all workflow files directly. This approach is suitable for diagnosing stage failures that are difficult to understand from the TUI but is not appropriate for long-term replacement of workflow execution.
+The intervener still has to follow the stage tasks and pass the Checkers—do not bypass the pipeline to generate all workflow files at once. Use this mode to diagnose stage failures that are hard to understand from the TUI, not as a permanent substitute for normal workflow execution.
 
 ## History and Resume
 
@@ -63,7 +63,7 @@ make -C "$WS/workflow" check
 make -C "$WS/workflow" check_example
 ```
 
-If commands fail, the build cannot be considered successful. Do not claim the workflow itself has passed tests by manually fixing artifacts after supervision; the parent workflow must be corrected and verified with a new run.
+If any command fails, the build has not passed. Do not patch generated artifacts by hand and declare the workflow tested; fix the parent workflow and verify with a fresh run.
 
 ## Environment Startup Methods
 
@@ -78,12 +78,12 @@ If you omit `PYTHON`, it defaults to `$UCAGENT_VENV/bin/python`. The Builder and
 
 ## Supervision Frequency and Intervention Thresholds
 
-Check stages, failure counts, recent invocations, and artifact changes every two minutes during normal stages. A single failure typically allows the Agent to self-correct; three consecutive failures with the same root cause warrant targeted checks; five or more failures or prolonged lack of state changes indicate obvious anomalies. Thresholds are not mechanical termination conditions; long transitions are reasonable but must have tool or file evidence.
+During normal stages, check the active stage, failure count, latest tool calls, and artifact changes every two minutes. A single failure is usually something the Agent fixes on its own; three consecutive failures from the same root cause call for targeted inspection; five or more failures or a long stretch with no state changes signal a real problem. Treat these thresholds as rough guides rather than hard cutoffs—long conversion stages are fine as long as tool calls or file updates show progress.
 
-Before intervening, save the last TUI output and task. Call `RoleInfo` first, work on the current stage, and use the same Checkers for acceptance. Before restarting, check that saved stage progress is compatible with any changes to the build rules.
+Before intervening, save the last TUI output and task details. Call `RoleInfo` first, work only on the current stage, and pass the same Checkers for acceptance. Before restarting, verify that saved stage progress is compatible with any changes made to the build rules.
 
 ## Quality and Recovery
 
-Review whether the implementation plan is more specific than user requirements, whether the workflow build spec is closed, whether developer documentation references real business source code, and whether config placeholders and self-referential citations are complete. Speed is not evidence of quality.
+Verify that the implementation plan adds concrete detail beyond user requirements, the workflow build spec is self-consistent, developer docs cite real business source files, and config placeholders and self-references have been checked. Speed alone proves nothing.
 
-To stop the instance, enter `shutdown` in Console/TUI and wait for cleanup and process exit. SIGINT only requests pause or cancellation, and leaving TUI does not stop the task. If model streaming exceptions auto-retry, continue observing; after process exit, retain `.ucagent` for restart. During recovery, first confirm the saved stage index; do not automatically add `--no-history`.
+To stop an instance, enter `shutdown` in the Console or TUI and wait for cleanup and process exit. SIGINT only requests a pause or cancellation, and exiting the TUI does not stop the task. If model streaming errors auto-retry, keep observing; after the process exits, keep `.ucagent` for a restart. During recovery, check the saved stage index first rather than blindly adding `--no-history`.

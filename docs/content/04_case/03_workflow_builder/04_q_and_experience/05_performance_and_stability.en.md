@@ -1,56 +1,55 @@
-
 # Performance, Context, and Stability Observations
 
 ## Is a 20-40 minute single-stage run normal?
 
-Business complexity affects tool, Checker, and documentation generation times, but duration alone cannot determine normality. Effective long-running tasks continuously generate diverse tool invocations, file changes, or progressively shrink the failing set; ineffective long-running tasks typically repeatedly read the same large files, perform full checks, compress consecutively, or restate conclusions without state changes.
+Business complexity naturally stretches tool, Checker, and doc generation times, so duration alone proves nothing. Healthy long runs keep emitting varied tool calls, updating files, or shrinking the failing set; stalled runs keep re-reading the same large files, re-running full checks, compacting back to back, or repeating the same summary with no state change.
 
-Recording the stage start time, the last five tool invocations, the target file mtime, failure count, and compression timestamp is more reliable than observing the TUI display.
+Logging stage start time, the last five tool calls, target file `mtime`, retry count, and compaction timestamps tells you far more than staring at the TUI.
 
 ## Continuous Context Compression
 
-**Mechanism**: Compression only summarizes existing history. If compression triggers a task to immediately read large amounts of reports, contracts, docs, and source code, the new context will quickly exceed limits again, and the Agent may continuously build understanding without modification.
+**Mechanism**: Compaction only summarizes prior history. If the stage prompt immediately tells the Agent to re-read bulky reports, specs, docs, and source trees in full, the fresh context fills right back up and the Agent spins in discovery loops without editing anything.
 
-**Handling**: Work through evaluations by area and incremental updates by approved batch. Start with indexes and read only direct dependencies. Record verified evidence, current IDs, pending items, and the next action in the run report or stage record so work can resume after compression. Keep operational guidance short and link to detailed contracts.
+**Handling**: Run evaluations by domain and incremental fixes by approved batch. Start from indexes and read only direct dependencies. Record confirmed evidence, active IDs, pending items, and next steps into the run report or stage log so work resumes cleanly after compaction. Keep operational GuideDocs concise and link out to detailed specs.
 
-**Prevention**: Limit single tool output, use line ranges and structured queries; do not interpret "fully understanding the process" as reading every file verbatim.
+**Prevention**: Cap single tool output sizes, read narrow line ranges or structured queries, and avoid prompts that sound like "read every file end to end."
 
 ## `incomplete chunked read`
 
-This exception indicates that the HTTP stream was closed by the peer before the complete response ended. It may involve the model service, proxy, network link, timeout, or connection stability under large requests. It is not a Python file write error directly caused by a business file being locked.
+This means the HTTP stream closed from the peer side before the response finished—typically due to the model backend, proxy, network link, timeouts, or large-payload instability rather than a local file-lock write error.
 
-If the exception consistently occurs after reading a specific file, the file may simply be the last tool result of the next model request, not proving that the read action itself crashed. Compare request context size, whether it consistently occurs at the model node, whether short requests succeed, and different proxy paths and service logs. Editing too much content at once increases generation time and response body, which is a risk factor, but the stack trace alone cannot confirm it as the sole cause.
+If it keeps happening right after reading a specific file, that file is usually just the last tool result before the next model request, not a crash in the reader itself. Compare context size, whether failures cluster on model turns, whether short requests succeed, and logs across proxies and servers. Editing huge chunks at once increases latency and payload size, making it a plausible contributor, though a stack trace alone cannot prove the root cause.
 
 ## `config.yaml` and `Makefile` appearing locked
 
-Use `stat` to inspect the target file and its parent, and check whether another process is writing to the workspace. The parent `make run` guards permissions under `.ucagent/history`; parent `make run_inc` and `run_inc_cli` try to restore owner write permission to `workflow/` on entry and exit. Deployment replaces the file from a temporary sibling, so the directory still needs to be writable. Check the actual path and command error before diagnosing a permission failure.
+Run `stat` on both the target file and its parent directory, and check if another process is writing to the workspace. Parent `make run` guards permissions under `.ucagent/history`, while `make run_inc`/`run_inc_cli` restore owner write permission on `workflow/` on entry and exit. Because deployment replaces targets via a same-directory temp file, the parent directory still needs to be writable. Capture the exact failing path and command error before assuming permissions are broken.
 
 ## Browser profile lock warning
 
-If you run separate browser validation, browser exit can remove a profile `lock` while cleanup is inspecting it, resulting in `ENOENT`. Confirm the test exit code, that the browser exited, and that the missing path is only the lock before cleaning that validation directory. Parent `make run_inc` and `run_inc_cli` clear the outer `tmp/ui_validation/`; do not start them while a validation run uses that path.
+When running separate browser checks, closing the browser can delete the profile `lock` file while cleanup is walking it, producing `ENOENT`. Confirm the test exited cleanly, the browser process is gone, and only that lock path was missing before wiping the validation folder. Note that `make run_inc` and `run_inc_cli` clear outer `tmp/ui_validation/`, so avoid running them concurrently with browser checks using that path.
 
 ## Performance Optimization Principles
 
-- Generate independent files in batches, performing a comprehensive check on the final run.
-- Share specs and register files for serial writes; independent business tools can prepare in parallel.
-- After failure, only re-run affected checks, then perform a full check before stage completion.
-- Read summaries, indexes, and related source code without re-reading full text.
-- Stop repeating commands when state shows no change, entering repair or blocking branches.
+- Batch independent file writes first, then run comprehensive checks once.
+- Serialize writes to shared specs and registration files while preparing independent tools in parallel.
+- Re-run only affected checks during repair, saving the full check for stage sign-off.
+- Read summaries, indexes, and direct source dependencies instead of full-tree re-scans.
+- Stop repeating commands when state and files stop changing, and switch to repair or blocked handling.
 
 ## How to Distinguish Network, Request Size, and Business Errors
 
-Model stream exception stacks typically stop at `httpx/openai streaming`; business errors usually return structured results from Tools or Checkers; local file permission errors appear as specific `PermissionError` or replace failures. Record the exception occurrence node, the size of the last tool result before the request, and behavior after automatic retry.
+The failure layers leave distinct traces: model stream drops usually end inside `httpx/openai streaming`; business failures come back as structured Tool or Checker responses; local permission errors surface as explicit `PermissionError` or replace failures. Log the failing step, the size of the preceding tool result, and what happens on auto-retry.
 
-Stable short requests repeatedly experiencing stream interruption within the same stage while carrying large documents indicate that context or response scale are high-probability factors, but proxy and service limits must still be compared. Failure persists after switching networks, which can only partially rule out link issues and cannot prove a single root cause.
+If short requests stay solid while large-context turns in the same stage repeatedly drop, context or response size is likely involved—still compare proxy and server limits too. Switching networks rules out one link, not every downstream limit.
 
 ## Context Budget Practices
 
-Start with the reference files and indexes required by the current YAML. For each issue, read the relevant implementation and direct dependencies. Bound tool output, record evidence promptly, and retain IDs and next actions so work can resume after compression.
+Start from the references and indexes named in the active YAML, and open only the implementation and direct dependencies tied to each issue. Bound tool outputs, log evidence promptly in structured reports, and track completed IDs plus the next step so recovery after compaction is seamless.
 
 ## Batch Check Strategy
 
-Generate the documentation as a batch, run `make check_docs` once in the generated workflow, then complete the parent stage's document checks. Resolve failures with focused reruns before the full validation. Independent sources can be prepared in parallel; shared config and spec changes need serial updates.
+Generate docs as a batch, run `make check_docs` once in the generated workflow root, and then complete the parent stage's doc acceptance. Debug failures with focused reruns before running the full check. Keep independent source prep parallel and shared config/spec edits serialized.
 
 ## Performance Recording Table
 
-Record at least: stage, start time, last change time, invocation count, failure count, compression count, target file count, and final return code. Compare these metrics across business scenarios to determine if new rules truly improve speed, rather than relying solely on subjective experience.
+Track at least `stage`, start time, last file-change time, invocation count, failure count, compaction count, target file count, and final exit code. Compare those numbers across different business runs to verify whether a rule change actually speeds things up.

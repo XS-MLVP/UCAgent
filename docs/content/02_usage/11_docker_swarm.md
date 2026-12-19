@@ -1,18 +1,13 @@
 
 # Docker Swarm 部署
 
-本文说明如何准备一个 2-3 节点的 Docker Swarm 集群，并使用仓库中的
-`make/master.mk` 启动 UCAgent Master Web。Master 本身作为一个 Swarm service
-运行；从 Master Web 的 Launch 页面创建的验证任务作为单实例 `replicated-job`
-运行，需要支持该模式的 [Docker Engine API 1.41 或更新版本](https://docs.docker.com/reference/api/engine/version-history/#v141-api-changes)。
+本文介绍如何搭建一个 2–3 节点的 Docker Swarm 集群，并使用仓库中的 `make/master.mk` 启动 UCAgent Master Web。Master 以 Swarm service 运行，从 Master Web 的 Launch 页面创建的验证任务则作为单实例 `replicated-job` 运行（需要支持该模式的 [Docker Engine API 1.41 或更新版本](https://docs.docker.com/reference/api/engine/version-history/#v141-api-changes)）。
 
-本文假设使用 Linux 主机和 Docker Engine。Docker Desktop、Colima 或其他远程
-Docker context 也可以使用同一组 Make 目标，但挂载 Docker socket、持久化目录
-和浏览器访问地址需要按实际 context 调整。
+下面的示例在 Linux manager 主机上直接执行 Make 和 Docker Engine。使用 Colima 时，Make 会通过 `colima ssh` 检查 socket 并创建持久化目录；其他远程 Docker context 下，这两步发生在运行 Make 的本机，而挂载路径由远端守护进程解析。因此建议直接登录 manager 节点执行，只切换 context 无法完成远端目录和 socket 的准备。
 
 ## 1. 节点规划
 
-下面的示例使用 3 台主机；只有 2 台时，可以把 `swarm-worker-2` 步骤省略。
+以下示例使用 3 台主机；如果只有 2 台，略过 `swarm-worker-2` 即可。
 
 | 节点 | 示例地址 | 角色 | 用途 |
 | --- | --- | --- | --- |
@@ -20,29 +15,23 @@ Docker context 也可以使用同一组 Make 目标，但挂载 Docker socket、
 | `swarm-worker-1` | `192.168.10.12` | worker | 运行 Master Web 启动的验证 job |
 | `swarm-worker-2` | `192.168.10.13` | worker | 可选的第二个验证节点 |
 
-表中的地址及下文命令均为示例；运行前请替换为各节点实际可互通的地址。
+表中的地址和后续命令里的 IP 均为示例，请替换为各节点之间实际可互通的地址。
 
-所有节点必须能够通过主机名或 IP 互相访问，并使用兼容的 Docker Engine 版本。
-验证任务使用的镜像必须能被每个可能运行任务的节点拉取。默认镜像是
-`ghcr.nju.edu.cn/xs-mlvp/ucagent:latest`。当前 Make 目标不会自动转发私有仓库认证；
-使用私有镜像时，需要在所有可能调度到的节点登录并预先拉取镜像，或将
-`SWARM_IMAGE` 改为所有节点都能访问的镜像地址。首次部署
-时镜像较大，建议先在 manager 和 worker 上执行 `docker pull <SWARM_IMAGE>`；
-对于可变 tag，`swarm_init` 也会在 manager 上重新拉取，以免本地旧 tag 与
-Swarm 解析出的当前 digest 不一致。使用固定 digest 可以确保各节点使用同一版本。
+所有节点需要能够通过主机名或 IP 互相访问，并安装兼容的 Docker Engine 版本。任务镜像也必须能被所有可能运行任务的节点拉取：
 
-在防火墙或云安全组中放行以下端口：
+- 默认镜像为 `ghcr.nju.edu.cn/xs-mlvp/ucagent:latest`。由于 Make 目标不会自动转发私有仓库凭据，如果使用私有镜像，请在所有候选节点上提前登录并拉取镜像，或将 `SWARM_IMAGE` 改为各节点均可拉取的地址。
+- 镜像体积较大，建议首次部署前先在 manager 和 worker 上执行 `docker pull <SWARM_IMAGE>`。如果使用可变 tag，`swarm_init` 也会在 manager 上重新拉取一次，避免本地旧 tag 与 Swarm 解析出的最新 digest 不一致；固定 digest 可以确保所有节点运行同一版本。
+
+请在防火墙或云安全组中放行以下端口：
 
 | 端口 | 协议 | 用途 |
 | --- | --- | --- |
 | `2377` | TCP | Swarm manager 与节点的集群管理 |
 | `7946` | TCP/UDP | 节点发现和 gossip |
 | `4789` | UDP | overlay 网络的 VXLAN 流量 |
-| `8800` | TCP | Master Web；由 `make swarm_master` 发布 |
+| `8800` | TCP | Master Web，由 `make swarm_master` 发布 |
 
-`8800` 只需要对浏览器所在网络开放；前三个端口需要在所有 Swarm 节点之间
-互通。生产环境应按网络边界限制来源，不要把 Docker socket 或 Swarm 管理端口
-直接暴露到公网。
+`8800` 仅需对浏览器所在网络开放，前三个端口需要在所有 Swarm 节点之间互通。生产环境中请按网络边界限制访问来源，避免将 Docker socket 或 Swarm 管理端口直接暴露在公网。
 
 ## 2. 安装 Docker 并初始化 manager
 
@@ -106,7 +95,9 @@ ID                            HOSTNAME         STATUS  AVAILABILITY  MANAGER STA
 ...                           swarm-worker-2   Ready   Active
 ```
 
-如果节点处于 `Down` 或 `Drain`，先修复 Docker 服务和节点间网络，再继续部署。
+- `Down` 表示节点离线，检查 Docker 服务和节点间网络。
+- `Drain` 表示节点暂不接收任务。维护结束且准备恢复调度时，在 manager 上执行 `docker node update --availability active swarm-worker-1`（换成实际节点名），再用 `docker node ls` 确认 `Ready` 和 `Active`。
+
 验证任务默认没有节点约束，因此可被调度到任一可用 worker 或 manager；若需要
 限制任务节点，可在 Master 配置的 `launch.cluster.swarm_extra_args` 中加入
 `--constraint` 等 `docker service create` 参数。该选项要求 Master 容器内有 Docker CLI；Python Docker SDK 路径不应用这些参数。
@@ -184,8 +175,7 @@ HTTP 200 或 401 均表示服务已响应；如果失败，使用 `docker servic
 | `UCAGENT_MASTER_SOURCE` | 空 | 可选的宿主机源码目录，挂载到 Master 和子任务的 `/UCAgent` |
 | `ARGS` | 空 | 追加到 Master CLI 的 UCAgent 参数 |
 
-该部署目标显式传入 `SWARM_MASTER_PERSIST`，默认是 manager 上的 `/tmp/ucagent_master`，覆盖裸 CLI 的 `./workspace` 默认值。Web Projects 使用本地进程；Swarm 任务使用 Launch。建议为长期运行指定专用
-目录，例如：
+该目标显式传入 `SWARM_MASTER_PERSIST`（默认是 manager 上的 `/tmp/ucagent_master`），用来覆盖裸 CLI 的 `./workspace` 默认值。需要注意的是，Web Projects 在本地进程中运行，Swarm 任务则通过 Launch 页面发起。长期运行时，建议为 Master 指定专用目录，例如：
 
 ```bash
 sudo mkdir -p /srv/ucagent/master
@@ -196,12 +186,7 @@ make swarm_master \
   SWARM_MASTER_HOST=192.168.10.11
 ```
 
-`SWARM_MASTER_HOST` 用于 HTTP 就绪探测和命令最后打印的浏览器地址；它应填写
-运行 Make 的主机和浏览器都能访问的 manager IP 或 DNS 名称。Colima 使用
-host 发布模式时，默认值为 `127.0.0.1`；远程 Docker context 或其他网络拓扑应
-显式设置这个变量。Master 与子 Agent 在 overlay 网络中使用服务名
-`ucagent_master:8800` 回连，因此不要把 `SWARM_MASTER_HOST` 填入子 Agent 的
-内部地址配置。
+`SWARM_MASTER_HOST` 用于 HTTP 就绪探测和最后打印的浏览器地址，应设置为运行 Make 的主机与浏览器都能访问到的 manager IP 或 DNS 名称（使用 Colima 的 host 发布模式时默认为 `127.0.0.1`；使用远程 Docker context 或其他拓扑时请显式指定）。Master 与子 Agent 在 overlay 网络中通过服务名 `ucagent_master:8800` 通信，不要将 `SWARM_MASTER_HOST` 填作子 Agent 的内部回连地址。
 
 启动时需要调整默认 backend 或其他 CLI 参数时，通过 `ARGS` 追加：
 
@@ -246,13 +231,9 @@ docker service ps "$task_service" --no-trunc
 docker service logs -f "$task_service"
 ```
 
-若任务没有达到运行状态，先查看 `docker service ps ... --no-trunc` 的错误，再
-检查目标节点是否能拉取 `SWARM_IMAGE`、是否能访问 overlay 网络，以及工作区的
-同步和挂载配置。Master 的 Task 页面也会保留 stdout/stderr 和 Swarm service
-状态。
+如果任务一直没有进入运行状态，先查看 `docker service ps ... --no-trunc` 的报错，再确认目标节点能否拉取 `SWARM_IMAGE`、是否连通 overlay 网络，以及工作区同步和挂载配置是否正确。Master 的 Task 页面也会保存 stdout/stderr 和 Swarm service 状态。
 
-service 达到 1/1、子 Agent 注册成功只说明部署链路可用；完整验收还需确认
-验证阶段推进、最终完成状态和工作区内的实际测试及报告产物。
+看到 service 达到 `1/1` 且子 Agent 注册成功，说明部署链路已经打通；要确认任务是否真正完成，还需核对验证阶段的推进、最终状态以及工作区内的测试报告和产物。
 
 ## 7. 更新、停止和清理
 
@@ -322,9 +303,7 @@ docker service logs ucagent_master
 
 ### 子 Agent 已注册，但验证阶段没有推进
 
-先检查 Task 页输出和所选 backend 在子 Agent 容器内的认证状态；确认模型所需的
-环境变量或凭据实际进入了任务容器。Master Web 能启动或 Swarm service 显示
-`1/1`，都不能代替一次完成的模型调用和阶段验证。
+先查看 Task 页输出，并检查子 Agent 容器内所选 backend 的认证状态，确认模型所需的环境变量或凭据已经正确注入任务容器（Master Web 能打开或 Swarm service 显示 `1/1` 只说明容器已启动，后续推进还取决于模型调用和阶段验证）。
 
 ### 浏览器无法访问打印的地址
 

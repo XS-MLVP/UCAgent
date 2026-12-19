@@ -2933,7 +2933,7 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
-      "path": "docs/content/01_start/06_summary.en.md",
+      "path": "docs/content/04_case/toffee_ut/failures.en.md",
       "markers": [
         "business_command"
       ],
@@ -2941,7 +2941,7 @@
       "review_scope": "inspect_command_usage"
     },
     {
-      "path": "docs/content/01_start/06_summary.md",
+      "path": "docs/content/04_case/toffee_ut/failures.md",
       "markers": [
         "business_command"
       ],
@@ -4396,6 +4396,20 @@
       "review_scope": "inspect_command_usage"
     },
     {
+      "path": "docs/content/02_usage/00_lifecycle.en.md",
+      "markers": ["business_command"],
+      "batches": ["B09"],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/02_usage/00_lifecycle.md",
+      "markers": ["business_command"],
+      "batches": ["B09"],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
       "path": "docs/content/04_case/01_multirun.en.md",
       "markers": [
         "business_command"
@@ -4424,6 +4438,20 @@
       "markers": [
         "business_command"
       ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/04_case/toffee_ut/options.en.md",
+      "markers": ["business_command"],
+      "batches": ["B09"],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/04_case/toffee_ut/options.md",
+      "markers": ["business_command"],
+      "batches": ["B09"],
       "kind": "documentation",
       "review_scope": "inspect_command_usage"
     },

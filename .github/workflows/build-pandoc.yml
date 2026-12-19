@@ -5,11 +5,13 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "mkdocs.yml"
       - ".github/workflows/build-pandoc.yml"
   pull_request:
     branches: [main]
     paths:
       - "docs/**"
+      - "mkdocs.yml"
       - ".github/workflows/build-pandoc.yml"
   workflow_call:
     inputs:
@@ -58,25 +60,36 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.ref }}
-          fetch-tags: true
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Fix repository ownership
         run: |
           # 修复容器中的文件所有权问题，避免 git safe.directory 警告
           chown -R $(id -u):$(id -g) .
 
-      - name: Build PDF (oneside)
+      - name: Build user and developer PDFs (one-sided)
         env:
           HOME: /root
           PDF_ENGINE: tectonic
           LANG: C.UTF-8
           LC_ALL: C.UTF-8
         run: |
+          set -eu
           make pdf-one
+          for guide in ucagent-user-guide.pdf ucagent-developer-guide.pdf; do
+            if [ "$(head -c 5 "$guide")" != '%PDF-' ]; then
+              echo "Missing or invalid handbook: $guide" >&2
+              exit 1
+            fi
+          done
 
       - name: Upload PDFs
         uses: actions/upload-artifact@v4
         with:
           name: ucagent-doc
+          if-no-files-found: error
+          overwrite: true
           path: |
-            ucagent-doc.pdf
+            ucagent-user-guide.pdf
+            ucagent-developer-guide.pdf

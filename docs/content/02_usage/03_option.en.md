@@ -1,12 +1,12 @@
 
-# Parameter Description
+# Command-line options
 
 ## Parameters and Options
 
-The usage of UCAgent is:
+Run `ucagent --help` for options supported by your version. In the syntax below, square brackets indicate optional arguments. Replace angle-bracketed placeholders with actual values.
 
-```bash
-ucagent [application] <workspace> <dut_name> [options]
+```text
+ucagent [application] <workspace> <dut> [options]
 ucagent [workspace] --agent-mode multi [options]
 ucagent [workspace] --as-master [options]
 ucagent attach <session_dir> --agent <agent_id>
@@ -14,31 +14,24 @@ ucagent clean-project [--workspace <project-dir>]
 ucagent prepare-workspace --application <app[:workflow]> --source <dir> --workspace <dir> --dut <name>
 ```
 
-New direct tasks default to `toffee-ut:ut`. To select it explicitly, run `ucagent toffee-ut <workspace> <dut>`. Run `ucagent --list-apps` to see available applications. `prepare-workspace` requires a preparation hook on the selected workflow. If a workspace shares its name with an application or subcommand, use a path beginning with `./`.
+New direct tasks default to `toffee-ut:ut`, or you can select it explicitly with `ucagent toffee-ut <workspace> <dut>`. Run `ucagent --list-apps` to list available applications. If a workspace directory shares its name with an application or subcommand, prefix it with `./` to avoid ambiguity.
 
-`clean-project` deletes one stopped project in full, defaulting to `workspace/`. See [Project cleanup](15_workspaces.md#cleaning-projects-and-development-caches).
+`prepare-workspace` requires the selected workflow to define a workspace preparation hook. `clean-project` removes a stopped project completely (defaulting to `workspace/`); see [Project cleanup](15_workspaces.md#cleaning-projects-and-development-caches).
 
-## Input and Output
+### Input and Output
 
-- workspace: The directory used by the workflow. For ToffeeUT, inputs can live in a directory such as `workspace/Adder/`.
-  - `workspace/<DUT_DIR>/README.md`: DUT verification requirements and objectives
-  - `workspace/<DUT_DIR>/*.md`: Other reference files
-  - `workspace/<DUT_DIR>/*.{v,sv}`: RTL sources with their includes and other dependencies
-  - Other files related to verification (e.g., provided test instances, requirement specifications, etc.)
-- dut_name: The name of the Design Under Test, i.e., <DUT_DIR>, for example: Adder
+`workspace` is the project directory. `dut` names the target for a direct launch. The [workflow](../04_case/applications.md) determines which files the target directory needs. For instance, the [documentation example](../03_develop/08_mini_example.md) reads a project's `README.md`, while [ToffeeUT](../01_start/02_normal_mode.md) uses circuit source files, dependencies and specifications.
 
 ### Output
 
-- The workflow prepares `guide_doc/` and generates documentation, tests, and run results by stage. `--output` overrides the workflow's output directory. ToffeeUT defaults to `ut_project`; actual run evidence goes under `ut_project/results/`.
-
-> For a detailed explanation of the output, refer to [Result Analysis and Process Summary](../01_start/06_summary.md#workspace-structure)
+`--output` sets the workflow's output directory. If omitted, the workflow's `output` setting applies, falling back to `output/` when unspecified. The documentation example writes to `documents/`, while the [default ToffeeUT project](../04_case/toffee_ut/project.md#paths) uses `ut_project/`.
 
 ### Task and workspace
 
 | Parameter | Required | Description | Example |
 | :-------- | :--: | :----------------------------------------------------------- | :------- |
 | workspace | Positional; optional for idle multi/Master | Project workspace or local `.tar.gz` / HTTP(S) archive URL; defaults to `workspace/` under the launch directory | ./workspace |
-| dut | Required for normal tasks; optional for interactive multi | DUT name; required when multi starts an explicit initial workflow | Adder |
+| dut | Required for direct tasks; optional for interactive multi | Target name, typically the design under test in hardware workflows | Adder |
 
 | Option | Short | Value/Type | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -53,7 +46,7 @@ New direct tasks default to `toffee-ut:ut`. To select it explicitly, run `ucagen
 | --plugin | | id/path (repeatable) | Configuration | Load ordinary plugins without workflows |
 | --application | | app[:workflow] (repeatable) | Configuration | Load applications; multiple apps require exactly one explicit workflow |
 | --override | | A.B.C=VALUE[,X.Y=VAL2,...] | None | Override configuration using dot-path notation, can be used repeatedly; values are parsed as Python literals, booleans should be written as `True/False`, unparsed values are treated as strings |
-| --explain-config | | current/single/global/super/sub | current | Show effective Agent settings and their sources, with secrets redacted; do not start execution |
+| --explain-config | | [current/single/global/super/sub] | Off; omitted scope uses `current` | Show redacted settings and their sources without executing a task. Supply normal launch arguments, e.g. `ucagent ./workspace Adder --explain-config` |
 
 ### Execution and models
 
@@ -121,7 +114,7 @@ See [Web Master User Guide](07_web_master.md) for the Master's Dashboard, Launch
 | --ex-tools       | -et  | name1[,name2...] | None     | Comma-separated list of external tool class names (e.g., SqThink); can be used multiple times |
 | --no-embed-tools |      | `true_or_false` (value optional) | `true` | Disables built-in retrieval/memory embedded tools; a bare argument or `true` disables them, while passing `false` enables them |
 | --append-py-path    | -app | path (repeatable)  | []     | Adds Python paths or files for module loading            |
-| --enable-context-manage-tools |      | flag      | Off   | Enables context management tools; applicable to scenarios requiring explicit context management, such as API mode |
+| --enable-context-manage-tools |      | flag      | Off   | Enable `ArbitContextSummary` with the LangChain backend's message management node |
 
 The ToDo tool is used to record plans and does not replace stage verification. Step indices start from 1; a new plan requires 2–20 steps. See the [Tool List](../03_develop/06_tool_list.md) for tool purposes.
 
@@ -170,17 +163,23 @@ The ToDo tool is used to record plans and does not replace stage verification. S
 
 ### Examples
 
-Run a prepared DUT directly:
+Open Global and wait for a task request:
+
+```bash
+ucagent --agent-mode multi --backend opencode --tui
+```
+
+Choose one of these examples for a [prepared ToffeeUT workspace](../01_start/02_normal_mode.md). To start execution using LangChain for direct model access:
 
 ```bash
 ucagent toffee-ut workspace/Adder Adder --backend langchain --tui --loop
 ```
 
-Use the command-line backend to invoke verification tools via MCP:
+Start an [MCP server](../01_start/03_mcp_mode.md) on an automatically assigned port for a manually connected client:
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --backend opencode \
-  --no-embed-tools --mcp-server --mcp-server-port -1 --tui --loop
+ucagent toffee-ut workspace/Adder Adder --backend blank \
+  --mcp-server --mcp-server-port -1 --tui
 ```
 
 Temporarily override configuration:
@@ -195,7 +194,7 @@ ucagent toffee-ut workspace/Adder Adder --config config.yaml \
 
 ## Environment Variable Description
 
-UCAgent supports configuring various parameters via environment variables. Environment variables are used to override the default values in the built-in configuration file; keys explicitly written in the user configuration file take precedence over the configuration file.
+UCAgent reads the environment placeholders in configuration files. If you use a signed-in OpenCode client, its model settings usually suffice. A literal value in a later configuration layer replaces the resolved value from an earlier layer.
 
 ### Model Configuration
 
@@ -207,10 +206,10 @@ UCAgent supports configuring various parameters via environment variables. Envir
 | `OPENAI_CONTEXT_SIZE` | Context window size in tokens for CLI clients that support it. Also the default LangChain summary threshold | CLI client default, `204800` for LangChain |
 | `OPENAI_OUTPUT_SIZE` | Maximum model output per response, in tokens | Not set |
 | `OPENAI_API_MODE` | OpenAI API mode used by the LangChain backend: `auto`, `responses`, or `chat_completions` | `auto` |
-| `OPENAI_RESPONSES_PROBE_TIMEOUT` | Timeout in seconds for the Responses API capability probe before first model work, must be a positive number | `10` |
-| `OPENAI_REASONING_EFFORT` | Reasoning effort for the LangChain backend; passed as-is according to the string supported by the current OpenAI or compatible model service | `xhigh` |
-| `OPENAI_TEMPERATURE` | OpenAI model temperature parameter | Not set |
-| `OPENAI_TOP_P` | OpenAI model top_p parameter | Not set |
+| `OPENAI_RESPONSES_PROBE_TIMEOUT` | Timeout in seconds for probing Responses API support before the first model call (must be positive) | `10` |
+| `OPENAI_REASONING_EFFORT` | Reasoning effort passed verbatim to the OpenAI-compatible endpoint by the LangChain backend; use a value supported by your model | `xhigh` |
+| `OPENAI_TEMPERATURE` | Sampling temperature for the OpenAI model | Not set |
+| `OPENAI_TOP_P` | Nucleus sampling (`top_p`) parameter for the OpenAI model | Not set |
 | `ANTHROPIC_MODEL` | Anthropic Claude model name | `claude-3-7-sonnet-20250219` |
 | `ANTHROPIC_API_KEY` | Anthropic API key | None (must be configured) |
 | `GOOGLE_GENAI_MODEL` | Google Gemini model name | `gemini-2.5-pro` |
@@ -242,7 +241,9 @@ UCAgent supports configuring various parameters via environment variables. Envir
 | `SUMMARY_MAX_KEEP_MSG` | Context message count limit that independently triggers compression; `0` disables this trigger condition | `100` |
 | `SUMMARY_TAIL_KEEP_MSG` | Number of recent messages retained for the LLM | `1` |
 
-`SUMMARY_MAX_CTX_TOKEN` and `SUMMARY_MAX_KEEP_MSG` are two independent trigger conditions; exceeding either one will trigger compression. Context tokens are estimated values before the model call; if the model service returns usage during execution, the LangChain backend will calibrate subsequent estimates using the most recent actual input tokens. In `status`, `ProviderTokens` displays the server-side cumulative tokens as `input/output/total`, `Context` displays the current estimated value and threshold, and `Compression` displays the reason for the most recent compression and the size before and after.
+`SUMMARY_MAX_CTX_TOKEN` and `SUMMARY_MAX_KEEP_MSG` are independent triggers—exceeding either threshold triggers compression. Context tokens are estimated before each model call; whenever the provider returns usage data during execution, the LangChain backend calibrates subsequent estimates against the latest actual input token count.
+
+In `status`, `ProviderTokens` shows cumulative server-side tokens as `input/output/total`, `Context` shows the current estimate against the threshold, and `Compression` shows the reason and before/after sizes for the latest compression.
 
 ### LLM Rate Limiting Configuration
 
@@ -273,15 +274,13 @@ UCAgent supports configuring various parameters via environment variables. Envir
 
 | Environment Variable Name | Description | Default Value |
 | :-------- | :--- | :----- |
-| `HUMAN_CHECK_CK` | Whether to enable human review of check points when verifying complex DUTs | `false` |
-| `UC_ENV_CMD_BACKEND_EX_ARGS` | Additional arguments for command-line backend execution | None |
+| `HUMAN_CHECK_CK` | Enables manual checkpoint review in the `formal:formal` workflow | `false` |
+| `UC_ENV_CMD_BACKEND_EX_ARGS` | Extra CLI backend arguments shared by new and resumed sessions | None |
+| `UC_ENV_CMD_BACKEND_EX_ARGS_N` | Additional arguments only for new sessions | None |
+| `UC_ENV_CMD_BACKEND_EX_ARGS_C` | Additional arguments only when resuming a session | None |
 
-`single.direct.max_stalled_rounds` defaults to `0` and limits consecutive stalled rounds in `--loop`. Set it to `0` to disable, or override it with `--override single.direct.max_stalled_rounds=VALUE`. See [Loop Stall Protection](../03_develop/03_workflow.en.md#9-loop-stall-protection) for counting and recovery rules.
+`single.direct.max_stalled_rounds` defaults to `0` (disabled). Set a positive value with `--override single.direct.max_stalled_rounds=VALUE` to limit consecutive stalled rounds in `--loop`. See [Loop Stall Protection](../03_develop/03_workflow.md#9-loop-stall-protection) for counting and recovery rules.
 
-### Test Tool Configuration
+### Application settings
 
-| Environment Variable Name | Description | Default Value |
-| :-------- | :--- | :----- |
-| `UC_TEST_RCOUNT` | Number of repeated executions for test cases | `3` |
-| `UC_IS_IMP_TEMPLATE` | Whether it is an implementation layer test template | `false` |
-| `UC_SEED_MODEL` | Retrieval mode for random test seeds: `manual` returns the literal value passed to `test_utils.get_seed(seed)` as-is; `random` returns a brand new random seed; `time` generates based on the current time; `uniform:<min>:<max>` takes a uniform value within the closed interval; `normal:<mu>:<sigma>` takes a value from a Gaussian distribution and clamps it to `[0, 2^31-1]`. Invalid values will result in an error directly | `manual` |
+Each [application](../04_case/applications.md) defines its own workflow settings. For example, see [ToffeeUT settings](../04_case/toffee_ut/options.md) for test seeds, worker counts, timeouts and simulators.

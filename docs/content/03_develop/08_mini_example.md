@@ -1,5 +1,5 @@
 
-# Mini 示例
+# 两阶段示例：生成项目文档
 
 `examples/MiniWorkflow/` 用两个阶段展示自定义工作流：第一个阶段读取 Calculator 的 README 并写出分析，第二个阶段用这份分析编写使用文档。示例只处理 Markdown，不依赖 RTL 编译或仿真。
 
@@ -21,16 +21,16 @@ examples/MiniWorkflow/
 
 ## 2. 运行
 
-先完成[源码安装](../01_start/00_installation.md#路径-b源码安装)，激活虚拟环境，再按[直接使用](../02_usage/01_direct.md#1-配置模型)配置模型。在仓库根目录执行：
+完成[源码安装](../01_start/00_installation.md#路径-b源码安装)，激活虚拟环境，沿用[开发入门](01_quick_start.md)中配置好的 OpenCode。下面从仓库根目录运行。`make test` 用 pytest 检查阶段装配和 Markdown 格式；`make run` 每次都会清空并重建示例的 `output/`，需要保留的结果请先另存。
 
 ```bash
-python -m pip install -e .
+python -m pip install pytest
 cd examples/MiniWorkflow
 make test
-make run ARGS="--backend langchain --loop"
+make run ARGS="--backend opencode --loop"
 ```
 
-`pip install -e .` 为此示例安装 `ucagent` 命令，使其能在子目录运行。`make test` 会在仓库内装配真实阶段并检查 Markdown 格式门禁。`make run` 会清理并创建 `output/`，复制 Calculator，再启动 UCAgent：
+如果要通过 [LangChain 直连模型](../02_usage/01_direct.md#1-配置模型)，把 `--backend opencode` 换成 `--backend langchain`。Makefile 复制 Calculator 资料，设置 Python 导入路径并启动 UCAgent。下面是手动启动的等效命令，在 `examples/MiniWorkflow/` 的空工作区上使用，和 `make run` 二选一：
 
 ```bash
 mkdir -p output/Calculator
@@ -38,12 +38,12 @@ cp Calculator/README.md output/Calculator/
 PYTHONPATH=. python3 ../../ucagent.py ./output/ Calculator \
   --config ./mini.yaml \
   --guide-doc-path ./guide_doc/ \
-  -s -hm --tui --backend langchain --loop
+  -s -hm --tui --backend opencode --loop
 ```
 
-保留 `--backend langchain` 并省略 `--loop` 时，可在 TUI 中输入 `loop` 开始。`PYTHONPATH=.` 用于导入当前目录的 `my_tools` 和 `my_checkers`，Makefile 会自动加入该路径。
+省略 `--loop` 时，可在 TUI 中输入 `loop` 开始。`PYTHONPATH=.` 用于导入当前目录的 `my_tools` 和 `my_checkers`，Makefile 会自动加入该路径。
 
-需要使用外部 Code Agent 时，改用：
+要在另一终端手动连接 Codex 时，改用：
 
 ```bash
 make run ARGS="--mcp-server --backend=codex"
@@ -51,7 +51,7 @@ make run ARGS="--mcp-server --backend=codex"
 
 该命令不自动进入模型循环。另一个终端先进入 `examples/MiniWorkflow/output/`，再按 [MCP 接入](../01_start/03_mcp_mode.md#33-手动双终端接入以-codex-为例)配置并启动 Codex。Mini 的任务要求使用 `EditTextFile`，因此这里启用完整 MCP 文件工具。
 
-也可以把整个 `MiniWorkflow/` 复制到其他目录后用 Makefile 运行。若找不到仓库的 `ucagent.py`，Makefile 会调用已安装的 `ucagent`。
+也可以复制整份 `MiniWorkflow/` 到其他目录运行。如果副本找不到仓库里的 `ucagent.py`，`make run` 会改用已安装的 `ucagent`，而 `make test` 只检查部分工具和 Checker 能否导入；即便副本仍引用到原仓库，pytest 跑的也还是原目录的用例。要验证副本中的改动，请在副本目录执行 `make run` 并核对两个阶段及生成的产物。
 
 ## 3. 工作流做了什么
 
@@ -60,7 +60,7 @@ make run ARGS="--mcp-server --backend=codex"
 1. 读取 `Calculator/README.md` 和 `guide_doc/project_analysis_guide.md`；
 2. 生成 `documents/Calculator_analysis.md`（相对于 workspace）；
 3. 使用 `CountWords` 提供统计信息；
-4. 用 `WordCountChecker` 验收 500–2000 字，用 `MarkdownFormatChecker` 检查是否有误写成字面量 `\n` 的换行。
+4. 用 `WordCountChecker` 验收 500–2000 字。`MarkdownFormatChecker` 逐行查找字面量 `\n`，连代码块也会检查。若报告 `MARKDOWN_ESCAPED_NEWLINE`，按返回的文件名和行号定位；示例中确实需要展示转义序列时，应调整检查器规则并补测试。
 
 阶段 `generate_documentation`：
 

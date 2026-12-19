@@ -17,9 +17,21 @@
 % (Can be commented if not desired)
 %\fvset{baselinestretch=0.98}
 
-% Default image scaling for PDF only (does not affect website)
-% Make images 0.8x of the line width by default; explicit width on an image still overrides
-\AtBeginDocument{\setkeys{Gin}{width=.8\linewidth}}
+% Use the full text column for screenshots unless an image specifies a width.
+\AtBeginDocument{\setkeys{Gin}{width=\linewidth}}
+
+% In a nested guide, print the topic groups and bookmark the individual pages.
+\newenvironment{guidetopic}{%
+  \par\bigskip
+  \addtocontents{toc}{\protect\setcounter{tocdepth}{3}}%
+  \hypersetup{bookmarksdepth=4}%
+  \ctexset{%
+    subsubsection/format=\Large\bfseries,
+    paragraph={format=\large\bfseries,runin=false,afterskip=1ex},
+    subparagraph={indent=0pt,runin=false,afterskip=1ex}}
+}{%
+  \addtocontents{toc}{\protect\setcounter{tocdepth}{2}}%
+}
 
 % Improve breaking of long words/URLs inside table cells and paragraphs
 \PassOptionsToPackage{hyphens}{url}

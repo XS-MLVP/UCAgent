@@ -1,7 +1,7 @@
 
 # 快速启动总述：以 DOCX 工作流为例
 
-本组文档带领用户从空业务目录开始，生成一个“根据文字、图片和版式要求生产 DOCX 说明文档”的 UCAgent 工作流，然后执行静态评估、审批问题、运行增量修复，并通过图形化控制台观察全过程。案例重点是 Workflow Builder 的使用方式，不负责规定 DOCX 生成工具的唯一实现。
+这组文档带你从空业务目录出发，生成一个“根据文字、图片和版式要求制作 DOCX 文档”的 UCAgent 工作流，接着跑一遍静态评估、问题审批和增量修复，并在图形控制台里查看全过程。重点是介绍 Workflow Builder 的用法，DOCX 生成工具本身不限于某一种实现。
 
 ## 需要的依赖
 
@@ -14,7 +14,7 @@
 | tmux | 共享终端、构建阶段的子工作流监督和运行评估 | `tmux -V` |
 | PyYAML 等 UCAgent 依赖 | 解析配置和结构化数据 | 使用 UCAgent 自身安装方式安装 |
 
-DOCX 业务工作流最终可能使用 `python-docx`、Pillow、LibreOffice 或字体包，但这些属于生成工作流的业务依赖，应由生成产物的 `requirements.txt`、`setup.py` 和文档声明。Workflow Builder 启动前不要求预装所有未来业务依赖。
+DOCX 业务工作流最终可能会用到 `python-docx`、Pillow、LibreOffice 或字体包，但这些属于生成后工作流自身的业务依赖，会写在生成产物的 `requirements.txt`、`setup.py` 和文档里。启动 Workflow Builder 前不需要提前装好所有业务依赖。
 
 ## 开始前应存在的文件
 
@@ -28,7 +28,7 @@ docx/                       # 本例的业务根目录
         └── assets/
 ```
 
-`guide.md` 描述要生成怎样的工作流；`test_input/` 是给构建流程理解输入契约和创建示例目标使用的样例，不是最终业务工作流的输出目录。样例素材应尽量小、可公开、可重复使用，不应包含真实秘密或大体积生产文件。
+`guide.md` 说明要生成怎样的工作流；`test_input/` 用来向构建流程展示输入格式并创建示例目标，并非最终业务工作流的输出目录。样例素材尽量精简、可公开、可复用，不要放真实敏感信息或大体积生产文件。
 
 ## 四步阅读顺序
 
@@ -54,17 +54,21 @@ make configure-check
 make configure-show
 ```
 
-配置模型连接的方法见[直接使用](../../../02_usage/01_direct.md#1-配置模型)。Builder 的 `setup.py` 把本机配置保存到 `.workflow_builder/local.mk`，不修改 `~/.bashrc`。后续运行时，Make 命令行的 `WS=...` 优先于保存的默认工作区。
+使用默认后端时，先[在 OpenCode 中连接模型](../../../01_start/00_installation.md#3-配置模型后端)。若选 LangChain，先按[模型 API 配置](../../../02_usage/01_direct.md#1-配置模型)设置，再给 Builder 的 `make run` 和评估命令追加 `RUN_EXTRA='--backend langchain'`。增量命令已有 `RUN_EXTRA` 时，将 `--backend langchain` 加进同一对引号。
+
+Builder 的 `setup.py` 把本机配置保存到 `.workflow_builder/local.mk`，不修改 `~/.bashrc`。后续运行时，Make 命令行的 `WS=...` 优先于保存的默认工作区。
+
+如果模型连接依赖代理，在上面的 `python setup.py` 命令末尾加上 `--set WORKFLOW_BUILDER_PROXY_ENABLED=1 --set HTTP_PROXY="$HTTP_PROXY" --set HTTPS_PROXY="$HTTPS_PROXY"`，然后重跑配置和检查。注意先配置好不含账号密码的代理地址（启用代理时 `HTTP_PROXY` 必填）。默认配置会清掉 Make 子进程里的 HTTP、HTTPS 和 ALL_PROXY 代理变量，因此终端里能连通模型，不代表 `make run` 也能直接连通。
 
 ## 成功完成的判定
 
-完成本组文档后，应能确认以下事实：
+走完这组文档后，可以核对以下几项：
 
-- `~/work/ucagent_tasks/docx/workspace/workflow/` 存在，包含配置、工具、Checker、GuideDoc、用户文档和环境设施。
-- 构建过程不是通过人工代写业务产物“伪造通过”，各阶段由实际 Agent 完成并被 Checker 验证。
-- `eval/` 中存在按评估类型保存的结构化报告，关键问题可以在控制台审批。
-- 增量流程有独立 run id、候选目录和历史版本，修复后确定性检查通过。
-- 用户可以区分构建工作流的 Makefile 与生成工作流自己的 Makefile。
+- `~/work/ucagent_tasks/docx/workspace/workflow/` 已生成，里面包含配置、工具、Checker、GuideDoc、用户文档和环境脚本。
+- 构建过程由实际 Agent 跑通并经过 Checker 验证，不是靠人工手写业务产物凑出来的。
+- `eval/` 中保存了按评估类型分类的结构化报告，关键问题可以在控制台里审批。
+- 增量流程有独立的 run id、候选目录和历史版本，修复后确定性检查能够通过。
+- 能分清构建工作流的 Makefile 和生成工作流自带的 Makefile。
 
 ![构建工作区常见结构](../resource/build_workspace_structure.png)
 
@@ -83,7 +87,7 @@ LibreOffice、字体等业务依赖在运行业务工作流前按生成工作流
 
 ## 本案例的两层输入
 
-以下路径以业务根目录 `~/work/ucagent_tasks/docx/` 为起点。第一层输入是给 Workflow Builder 的构建需求，位于 `input/`；第二层是生成工作流将来处理的业务目标，位于 `workspace/workflow/input/<TARGET>/`。构建样例会被转换为生成工作流的 `input/example/`，但用户不应在构建前手工创建整个 `workflow/`。
+以下路径都以业务根目录 `~/work/ucagent_tasks/docx/` 为起点。第一层输入是给 Workflow Builder 看的构建需求，放在 `input/`；第二层是生成后的工作流将来要处理的业务目标，放在 `workspace/workflow/input/<TARGET>/`。构建样例会被转成生成工作流的 `input/example/`，构建前不要手动去建整个 `workflow/`。
 
 | 时刻 | 用户准备 | Agent 生成 |
 | --- | --- | --- |
@@ -94,8 +98,8 @@ LibreOffice、字体等业务依赖在运行业务工作流前按生成工作流
 
 ## 建议保留的运行记录
 
-第一次跑新业务时记录构建开始时间、工作区、tmux session、UCAgent 版本、当前阶段、阶段失败次数和最终返回码。若某阶段超过十分钟，再记录最近工具调用和目标文件时间戳。这些信息能帮助区分正常长生成、Checker重试、上下文空转和模型连接异常。
+第一次跑新业务时，建议记下开始时间、工作区、tmux session、UCAgent 版本、当前阶段、阶段失败次数和最终返回码。如果某个阶段卡了超过十分钟，再补充记下最近的工具调用和目标文件时间戳——这能帮你快速区分正常长生成、Checker 重试、上下文空转和模型连接异常。
 
 ## 快速启动不代表跳过验收
 
-进入 `~/work/ucagent_tasks/docx/workspace/workflow`，首次使用时执行 `make configure`。生成工作流的 `.workflow/local/environment.yaml` 与 Builder 的 `.workflow_builder/local.mk` 分开保存。接着按[构建后的检查](01_build_workflow.md#6-构建结束后的检查)依次执行 `make configure-check`、`make check` 和 `make check_example`。完整业务运行还需由 Checker 重新打开 DOCX 并验证结构和报告。
+进入 `~/work/ucagent_tasks/docx/workspace/workflow`，首次使用时先运行 `make configure`。生成工作流的 `.workflow/local/environment.yaml` 与 Builder 的 `.workflow_builder/local.mk` 分开保存。接着按[构建后的检查](01_build_workflow.md#6-构建结束后的检查)依次执行 `make configure-check`、`make check` 和 `make check_example`。真跑完整业务时，Checker 还会重新打开生成的 DOCX，校验文档结构和报告。

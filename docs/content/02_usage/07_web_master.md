@@ -1,26 +1,16 @@
 
 # Web Master 使用指南
 
-项目目录和 single/multi/Web 的统一规则见[项目工作区](15_workspaces.md)。
-
-本文给出 UCAgent Web Master 的完整操作流：
-
-1. 进入 Master 仪表盘查看 Agent 状态
-2. 在 Projects 创建/打开 single 或 multi 项目，或在 Launch 上传并编译 DUT 任务
-3. 在 Task 页面管理任务生命周期
-4. 在 Agent 页面执行阶段批量操作与结果复盘
-
----
+Web Master 提供一个集中管理项目、任务和 Agent 的浏览器界面。第一次启动可跟着[图文教程](../01_start/04_master_mode.md)操作。已打开面板时，按下面的任务选择页面。
 
 ## 1. 功能概览
 
-Web Master 不只是状态展示，而是完整的任务管理入口，核心能力包括：
-
-1. Dashboard：Agent 列表、筛选、排序、分页、离线策略
-2. Launch：工作区创建、文件导入/上传、模块解析、编译、启动参数预览
-3. Task：托管任务列表、状态筛选、日志查看、停止/删除
-4. Agent：阶段快捷操作（HM/Skip/LFail/LPass）、阶段文件查看、Diff 对比
-5. Web Terminal：在线终端访问（可与本地终端并行）
+- **Projects**：创建、打开或恢复 single 和 multi 项目，沿用[项目工作区](15_workspaces.md)。
+- **Launch**：上传电路与规格、解析模块、编译，预览启动参数。
+- **Dashboard**：查看在线和离线的 Agent，按状态筛选和排序。
+- **Task**：查询托管任务状态和日志，停止或删除任务。
+- **Agent**：检查某个阶段的文件、比较改动、设置审核或跳过阶段。
+- **Web Terminal**：打开在线终端，与本地终端并行使用。
 
 ---
 
@@ -28,7 +18,7 @@ Web Master 不只是状态展示，而是完整的任务管理入口，核心能
 
 ### 2.1 启动 Master
 
-Master 保留本地 Console 控制台，用于执行 Master API、任务、终端、状态和文件管理命令，但不会初始化、探测或调用 API/命令行模型后端。执行 `loop`、`chat`、`next_round` 等模型工作命令时，`BlankBackend` 会直接返回不支持，不会调用模型。
+Master 保留了本地 Console，用于执行 Master API、任务管理、终端、状态查询和文件操作等命令，但本身不会初始化、探测或调用模型后端；如果输入 `loop`、`chat`、`next_round` 等模型执行命令，`BlankBackend` 会直接返回不支持。
 
 ```bash
 
@@ -54,18 +44,13 @@ http://localhost:8800
 ucagent --as-master-persist --as-master --as-master-password "your_password"
 ```
 
-该密码同时保护 HTTP 页面和四个 task/agent 的终端、Web Console WebSocket 代理；
-代理先验证 Master 凭据，再使用子 Agent 凭据连接上游。未设置密码时页面和代理不要求登录，
-不要把无密码 Master 暴露到不可信网络。
-如需为心跳注册设置密钥，在 Master 端使用 `--as-master-key <key>`，各 Agent 用 `--master <host:port> <key>` 注册。
+该密码同时保护 HTTP 页面以及四个 task/agent 的终端和 Web Console WebSocket 代理（代理会先验证 Master 凭据，再使用子 Agent 凭据连接上游）。未设置密码时，页面和代理均不校验登录，切勿把无密码的 Master 暴露到不可信网络。如需为心跳注册设置密钥，在 Master 端加 `--as-master-key <key>`，各 Agent 启动时传入 `--master <host:port> <key>`。
 
-Master 启动本身不要求模型地址、API Key 或模型名称。若需要从 Launch 页面启动子 Agent，可在 Master 进程环境中配置模型变量；它们只用于构造子 Agent 的启动环境。
+Master 本身启动不需要模型地址、API Key 或模型名称；如果想通过 Launch 页面启动子 Agent，可在 Master 进程环境中预先配置好模型变量，供启动子 Agent 时继承。
 
-Master 模式下的 `--backend` 用于设置 Launch 页启动子 Agent 时的默认 backend；Master 当前进程始终使用无模型 backend。
+Master 模式下的 `--backend` 仅用于设置 Launch 页启动子 Agent 时的默认 backend；Master 当前进程始终运行在无模型 backend 上。
 
-如果 Master 和子 Agent 需要运行在 Docker Swarm 中，请按 [Docker Swarm 部署](11_docker_swarm.md)
-完成 2-3 节点集群准备，并在 manager 上执行 `make swarm_master`。该目标会启动
-Master Web 并将 Launch 页默认模式设置为 `docker_swarm`。
+如果 Master 和子 Agent 需要运行在 Docker Swarm 中，请先按 [Docker Swarm 部署](11_docker_swarm.md)准备好 2–3 节点集群，再在 manager 节点上执行 `make swarm_master`——该目标会启动 Master Web，并将 Launch 页默认模式设为 `docker_swarm`。
 
 ### Projects 与 Launch
 
@@ -75,13 +60,16 @@ Master Web 并将 Launch 页默认模式设置为 `docker_swarm`。
 
 ### 与 Multi 共用管理空间
 
-同一管理根只有一个 Master 写入数据库。Multi 连接该 Master，复用 `/api/tasks`、`/api/relaunch`、停止、CMD 控制和事件接口；Web 页面能看到相同任务。新任务默认使用 `task-000001` 等持久递增编号，已结束记录保留。原工作区 relaunch 保持 `task_id/workspace_id`，新进程使用新的 `client_id`，准备日志和已验收产物保存在 `.ucagent/master_db/task_history/`；Global/Super/Sub 文本日志位置见[日志说明](13_global_agent.md#消息与日志的本地保存)。
+同一个管理根目录下只有一个 Master 写入数据库。Multi 连接该 Master 后，会复用 `/api/tasks`、`/api/relaunch`、停止、CMD 控制和事件接口，Web 页面上也能直接看到相同任务：
 
-共享队列仍执行 `master_api.max_task_count` 的物理任务限制；Multi 另声明会话执行容量与命名资源，暂停后的名额须等写入者退出才释放。Global 的默认会话、复用判定与功能差异见 [Global Agent](13_global_agent.md)。
+- 新任务默认分配 `task-000001` 等持久递增编号，已结束记录会保留。
+- 原工作区 relaunch 会沿用原 `task_id/workspace_id` 并生成新的 `client_id`，准备日志与已验收产物保存在 `.ucagent/master_db/task_history/`（Global/Super/Sub 文本日志位置见[日志说明](13_global_agent.md#消息与日志的本地保存)）。
+
+共享队列仍受 `master_api.max_task_count` 的物理任务上限约束；Multi 还会额外管理会话执行容量与命名资源，任务暂停后需要等正在执行的任务进程完全退出才会释放名额。Global 的默认会话、复用判定与功能差异见 [Global Agent](13_global_agent.md)。
 
 ### 2.2 连接 Agent 到 Master
 
-按[普通模式](../01_start/02_normal_mode.md)准备单元测试工作区。Master 要求注册密钥时：
+在任务的启动命令中用 `--master` 指定 Master 的地址。以下用[准备好的 ToffeeUT 工作区](../01_start/02_normal_mode.md)演示。Master 要求注册密钥时：
 
 ```bash
 ucagent toffee-ut workspace/Adder Adder --master 127.0.0.1:8800 your_key
@@ -95,16 +83,16 @@ ucagent toffee-ut workspace/Adder Adder --master 127.0.0.1:8800
 
 ### 2.3 单机容器启动
 
-在已安装 Docker 的主机运行。以下命令只向本机发布管理端口，并把工作区保存在宿主机 `web_management/`；退出容器后目录仍保留：
+在已安装 Docker 的主机上运行。以下命令仅向本机发布管理端口，并将工作区保存在本地 `web_management/` 目录，退出容器后数据仍会保留：
 
 ```bash
 mkdir -p web_management  # 创建用于持久化项目和运行记录的宿主机目录
 docker run --init -it --rm -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800  # 在容器内启动 Master
 ```
 
-浏览器访问 `http://localhost:8800`。容器内路径以 `/workspaces` 为准；已有 DUT 可放入宿主机的挂载目录，也可通过 Launch 上传。容器中的模型客户端需自行完成配置，不能直接复用宿主机上未挂载的登录状态。
+浏览器访问 `http://localhost:8800`。容器内路径以 `/workspaces` 为准，可将已有 DUT 放入主机的挂载目录或通过 Launch 上传；容器内的模型客户端需要单独配置，不会自动复用主机上未挂载的登录状态。
 
-若子 Agent 使用 API 模型，先按[直接使用](01_direct.md#1-配置模型)在宿主机导出模型变量，再用以下命令替代上面的 `docker run`。`-e` 只写变量名，由 Docker 读取当前环境：
+如果子 Agent 使用 LangChain，先按[模型 API 配置](01_direct.md#1-配置模型)在当前主机导出模型变量，再用下面的命令替换上面的 `docker run`（`-e` 只写变量名，由 Docker 读取当前环境）：
 
 ```bash
 docker run --init -it --rm -e OPENAI_API_BASE -e OPENAI_API_KEY -e OPENAI_MODEL -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --backend langchain  # 为子 Agent 传入 API 配置
@@ -136,6 +124,8 @@ docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8
 3. 按字段排序（last_seen/阶段位置等）
 4. 分页浏览大规模 Agent 列表
 5. 批量删除离线 Agent
+
+状态筛选只检查当前页，搜索结果也可能受当前加载页限制。找不到某个 Agent 时，清除筛选后翻页，或去 Task 页按任务 ID 查找。不要从筛选后的空页面推断所有任务都已停止。
 
 列表和 Detail 中的进度条按已完成及跳过的阶段数计算，分别显示 completed 和 skipped 数量；开始最后一个阶段不会自动显示满条。缺少阶段状态的旧记录显示完成情况不可用，不根据当前阶段序号猜测完成数量。
 
@@ -173,7 +163,11 @@ launch:
     simulator: [vcs, verilator, gsim, uvs]
 ```
 
-列表必须非空、名称不能重复，只显示并自动选择列表中配置的仿真器。页面根据 Master 进程的 `PATH` 检测 `picker` 与各仿真器可执行程序；不可用项置灰禁选，悬停显示原因，点击 **Refresh** 可重新检测。刷新会保留仍可用的手动选择；当前选择不可用时，改选优先级最高的可用项。全部不可用时不勾选任何项，并禁用编译。编译在 Master 环境执行；许可证和工具链是否就绪以编译日志为准。
+`simulator` 列表必须非空且名称不能重复，页面只会显示并自动选中列表中配置的仿真器。界面会根据 Master 进程的 `PATH` 检测 `picker` 和各仿真器可执行程序：
+
+- 不可用项会置灰禁用（鼠标悬停可查看原因），点击 **Refresh** 可重新检测。
+- 刷新时会尽量保留仍可用的手动选择；若当前选择不可用，则改选优先级最高的可用项。若全部不可用，则不勾选任何项并禁用编译按钮。
+- 编译在 Master 环境执行，许可证和工具链是否就绪以编译日志为准。
 
 | 仿真器 | 编译时自动配置的波形后缀 | 访问模式 |
 | --- | --- | --- |
@@ -182,15 +176,19 @@ launch:
 | VCS | `.fsdb` | `--rw dpi` |
 | UVS | `.usdb` | `--rw dpi` |
 
-仿真器选择适用于单任务和批量编译。批量运行期间，每个编译与启动请求均使用开始时勾选的仿真器。切换仿真器后须重新编译才能启动任务。任务启动与 Relaunch 复用已有编译产物记录的仿真器，不再检测编译工具是否可用。单任务 YAML 导入使用顶层 `simulator: vcs`，编译 API 使用字符串请求字段 `simulator`，省略时按配置顺序选择第一个可用项；批量任务统一使用表单选择。附加 `picker_args` 不能覆盖仿真器、访问模式、波形文件名或目标名称。各后端输入与配置见[单元测试仿真器指南](15_simulators.md)。
+仿真器选择规则同时适用于单任务和批量编译，具体如下：
 
-Launch 默认设置 `mcp_server: true`、`mcp_server_no_file_tools: false`，为新任务启动包含文件工具的 MCP；实际工具仍受工作流注册、`tools.ignore_tools` / `tools.selected_tools` 和文件权限约束。切换 backend、生成命令预览与提交单个或批量任务均保留文件工具开关的当前选择。
+- **批量与切换**：批量运行期间，每个编译与启动请求都沿用开始时勾选的仿真器；切换仿真器后必须重新编译才能启动任务。任务启动与 Relaunch 会直接复用编译产物中记录的仿真器，不再重复检测编译工具是否可用。
+- **YAML 与 API 参数**：单任务 YAML 导入使用顶层 `simulator: vcs`，编译 API 使用字符串请求字段 `simulator`（省略时按配置顺序选用第一个可用项）；批量任务统一使用表单选择。
+- **附加参数限制**：附加的 `picker_args` 不会覆盖仿真器、访问模式、波形文件名或目标名称。各后端输入与配置见[单元测试仿真器指南](15_simulators.md)。
 
-普通任务工作流可以用 `runtime_options.required_mcp_tools` 声明必需的 MCP 工具名列表，默认空列表表示没有额外要求。MCP 启动前检查最终工具集合；缺失必需工具时返回缺失项与恢复方式。多 Agent 监督器的 MCP 端点按委派权限提供工具，不套用业务工作流的这份清单。
+Launch 默认设置 `mcp_server: true`、`mcp_server_no_file_tools: false`，会为新任务启动包含文件工具的 MCP（实际工具仍受工作流注册、`tools.ignore_tools` / `tools.selected_tools` 和文件权限约束）。切换 backend、生成命令预览以及提交单个或批量任务都会保留文件工具开关的当前选择。
 
-默认配置只影响新启动的任务。已有任务先暂停，在任务 Console 用 `mcp_server_status` 记下当前监听主机和实际端口，再用 `stop_mcp_server` 停止 MCP。用 `start_mcp_server <host> <port>` 按原地址启动，省略 `--no-file-ops`。再次查询状态，等 `state` 为 `ready` 后按实际地址重新连接 `/mcp`，刷新客户端工具列表并确认所需的文件工具可用。
+任务工作流可以通过 `runtime_options.required_mcp_tools` 声明必需的 MCP 工具名列表（默认空列表，即无额外要求）。MCP 启动前会检查最终工具集合，若缺少必需工具则返回缺失项和恢复建议。多 Agent 监督器的 MCP 端点按委派权限提供工具，不套用业务工作流的这份清单。
 
-Docker、Docker Swarm 和 Kubernetes 启动会保留 Master 已解析的应用来源。本地应用项目及清单声明的额外 Python 导入目录会挂载到容器中的相同绝对路径；已有覆盖这些路径的挂载会复用。使用 `UCAGENT_MASTER_SOURCE` 时，仓库内应用的挂载来源按该宿主机路径换算。运行节点必须能访问这些宿主机目录，镜像仍需安装应用依赖；安装态应用则继续按 ID 从镜像中加载。
+以上默认配置只影响新启动的任务。如果已有任务需要补开文件工具：先暂停任务，在任务 Console 用 `mcp_server_status` 记下当前监听主机和实际端口，用 `stop_mcp_server` 停止服务，再运行 `start_mcp_server <host> <port>`（不加 `--no-file-ops`）重启；等状态变为 `ready` 后，按实际地址重连 `/mcp` 并刷新客户端工具列表。
+
+Docker、Docker Swarm 和 Kubernetes 启动时，会保留 Master 已解析的应用来源。本地应用项目和清单中声明的额外 Python 导入目录都会挂载到容器内的相同绝对路径（已有覆盖这些路径的挂载会直接复用）；配置了 `UCAGENT_MASTER_SOURCE` 时，仓库内应用的挂载路径会按该主机目录换算。执行节点必须能访问这些主机目录，镜像中仍需包含应用依赖；已安装的应用则继续按 ID 从镜像内加载。
 
 ### 4.2 建议实践
 
@@ -208,7 +206,7 @@ Docker、Docker Swarm 和 Kubernetes 启动会保留 Master 已解析的应用�
 4. Launch Queue 面板支持拖拽或 ▲▼ 按钮调整等待任务的启动顺序，重新提交的任务排在队尾
 5. Master 页的 Waiting 统计与 TOTAL/ONLINE/OFFLINE 同级展示当前等待任务数
 6. Task 页摘要栏常驻显示当前最大并发数（`master_api.max_task_count`）
-7. 等待任务可在 Launch Queue 面板撤销（Cancel），撤销会删除任务记录及其工作区目录
+7. 要撤销等待任务，先在 Task 页勾选 **Show delete**，再在 Launch Queue 选择 **Cancel**。确认后会删除等待任务记录和对应的工作区目录。
 
 ---
 
@@ -220,7 +218,7 @@ Docker、Docker Swarm 和 Kubernetes 启动会保留 Master 已解析的应用�
 2. 分页查看任务
 3. 查看任务详情（命令、注册状态、PID）
 4. 查看 stdout/stderr 日志
-5. 停止任务与删除记录
+5. 勾选 **Show delete** 后才能操作 **Stop** 和 **Delete**。这里的 **Stop** 请求成功后，页面会在 3 秒后自动尝试删除任务记录。任务仍在停止中时，服务端会拒绝删除。若只想停止并保留记录，在 Dashboard 勾选 **Show stop**，再点正在启动或运行的托管实例旁的 **Stop**。
 6. 在 Launch Queue 面板调整等待任务的启动顺序并撤销等待任务（见 4.3）
 
 ### 5.2 典型排障路径
@@ -231,6 +229,12 @@ Docker、Docker Swarm 和 Kubernetes 启动会保留 Master 已解析的应用�
 4. 任务一直 waiting：并行任务已达到 `master_api.max_task_count` 上限，详情页可见队列位置，等待自动启动或撤销任务
 
 若启动报 `HTTP listeners failed to start`，错误信息会标明服务名称及冲突的 TCP 地址或 Unix socket 路径。默认自动生成的 socket 路径遇到占用时会改用唯一名称，并通过服务状态和心跳公布实际路径；显式指定的 `--sock` 路径冲突仍会报错，已有路径不会被自动删除。
+
+### 5.3 历史分页与长期运行
+
+任务页及等待队列采用服务端游标分页，每页最多 100 条（调整队列顺序只作用于当前连续窗口）。任务详情中的 Executions / Subs 支持分页回看历史执行与 Sub，并可按完整执行 ID 打开对应详情。
+
+管理记录保存在 `.ucagent/master_db/management.sqlite3`；如果存在旧的 JSON 管理目录，需先停机再显式导入，详情见[开发架构](../03_develop/12_multi_agent_architecture.md#历史存储与资源边界)。
 
 ---
 
@@ -270,11 +274,15 @@ Docker、Docker Swarm 和 Kubernetes 启动会保留 Master 已解析的应用�
 
 ### 6.4 执行信息与系统日志
 
-右下角 Output 默认显示 **Activity（执行信息）**：模型/后端消息、工具调用与结果，以及操作结果通知。工具和阶段运行日志、普通 stdout/stderr、命令流式输出、HTTP 访问记录与服务诊断归入 **System logs（系统日志）**；警告或错误会在页签上提示。**Raw output（原始输出）** 保留当前进程捕获的控制台原文，用于排查问题。长工具结果及最近的命令结果可以展开查看。
+右下角 Output 面板包含三个实时视图（长工具结果和最近的命令输出支持展开查看）：
 
-Web 与 TUI 可以同时显示模型消息，打开或关闭 TUI 不会使 Web 丢失模型输出。向上滚动时暂停跟随，点击新内容提示回到底部；Clear 只清空当前浏览器的当前视图，不删除公共日志或其他终端的内容。各视图独立限制记录数量和文本大小，缓冲淘汰、超长记录截断及服务重启都会明确提示。
+- **Activity（执行信息）**：默认视图，显示模型/后端消息、工具调用与结果以及操作结果通知。
+- **System logs（系统日志）**：汇集工具和阶段运行日志、普通 stdout/stderr、命令流式输出、HTTP 访问记录与服务诊断；遇到警告或错误时页签上会有提示。
+- **Raw output（原始输出）**：保留当前进程捕获的控制台原文，方便排查底层问题。
 
-这里展示框架已记录的交互和运行日志，不代表外部命令行后端的完整私有上下文。Multi 输出仅在启用日志参数时保存为按 Agent 分开的文本文件；实时事件不落盘，历史任务可查看已保存的文本日志。位置与保留边界见 [Global Agent](13_global_agent.md#消息与日志的本地保存)。Web 保留 Activity / System logs / Raw output 三个实时视图；Super/Sub TUI Console 只展示系统输出，不展示 HTTP。
+Web 与 TUI 各自独立展示模型消息，打开或关闭 TUI 不会导致 Web 丢失输出。向上滚动时界面会暂停自动跟随，点击新内容提示可回到底部；Clear 只清空当前浏览器视图，不会删除公共日志或其他终端中的内容。各视图都有独立的条数与文本大小上限，发生旧记录清理、超长截断或服务重启时页面会给出明确提示。
+
+这些视图展示的是框架捕获的交互与运行日志，并不包含外部命令行后端的完整私有上下文。Multi 模式下仅在启用日志参数时按 Agent 保存文本文件（实时事件不落盘，历史任务可回看已保存文本），目录与保留规则见 [Global Agent](13_global_agent.md#消息与日志的本地保存)；另外，Super/Sub 的 TUI Console 只显示系统输出，不包含 HTTP 访问记录。
 
 升级后需要重启对应 UCAgent 进程并刷新页面。仅刷新页面不会让运行中的旧进程具备分类接口。
 
@@ -284,7 +292,11 @@ Web 与 TUI 可以同时显示模型消息，打开或关闭 TUI 不会使 Web �
 
 使用压缩工作区启动任务时，子 Agent 的 `master_api.sync_workspace.on_stage_complete` 和 `on_exit` 默认在阶段完成及退出时将工作区同步回 Master。默认规则保留单元测试结果目录（默认为 `ut_project/results/`）与 Picker 原生数据库，排除缓存等临时文件。依赖原运行路径的情形见 [VCS 查看指南](10_vcs.md)和 [UVS 配置](15_simulators.md#uvs)。
 
-`master_api.sync_workspace.ignore_patterns` 在 Master 端用于打包下载，在子 Agent 端用于打包回传；两端各用自己的生效配置。自定义列表会完整替换默认列表；排除 DUT 数据库会影响子任务的覆盖率收集，排除结果目录会使 Master 端缺少报告及其引用的波形。修改配置后需重新加载相关服务/任务，已经被过滤的文件不会自动恢复。
+`master_api.sync_workspace.ignore_patterns` 同时控制 Master 端的打包下载与子 Agent 端的打包回传，两端各自读取自己生效的配置：
+
+- 自定义列表会完整替换默认列表，配置时注意不要漏掉关键产物。
+- 排除 DUT 数据库会影响子任务的覆盖率收集；排除结果目录会导致 Master 端缺少报告及关联波形。
+- 修改配置后需重新加载相关服务或任务，已被过滤掉的文件不会自动补回。
 
 ---
 
@@ -343,8 +355,3 @@ Master 支持统一代理转发到 task/agent 的 cmd、terminal、web-console �
 
 1. TUI：本地快速调试、命令细粒度操作
 2. Web：集中管理、多任务运维、远程协作
-
-
-### 历史分页与长期运行
-
-任务页及等待队列按服务端游标分页，单页最多 100 条；队列顺序调整只作用于当前连续窗口。任务详情的 Executions / Subs 可分页查看旧执行或 Sub，并按完整执行身份打开详情。Agent Dashboard 的筛选和分页在服务端完成，后台刷新不再下载整个历史列表。管理记录使用 `.ucagent/master_db/management.sqlite3`，旧 JSON 管理目录需先停机显式导入，详见 [开发架构](../03_develop/12_multi_agent_architecture.md#历史存储与资源边界)。

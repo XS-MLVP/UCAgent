@@ -21,7 +21,7 @@ Then provide:
 Read the full 07_agent_prompts.en.md protocol in this directory and retain its paths, short commands, supervision and intervention strategies, and repair scope. Then establish understanding.
 ```
 
-The Agent should first confirm the paths, read the key entry points of UCAgent and the central design of the sub-workflows, and then accept subsequent short commands.
+The Agent first verifies the paths, reads UCAgent's key entry points and the sub-workflow's central design, and then accepts short commands.
 
 ## Common Short Commands
 
@@ -31,9 +31,9 @@ The Agent should first confirm the paths, read the key entry points of UCAgent a
 - `View Status`: Report the stage, failure count, latest tool invocation, and changes in artifacts.
 - `Check Failure Cause`: Distinguish the root cause from the Checker, logs, references, context, and external errors.
 - `Deep Repair`: Fix a substantiated issue in the child workflow and verify the fix.
-- `Check Artifacts`: Review the actually generated files, not replacing sub-workflows to supplement artifacts.
+- `Check Artifacts`: Review the generated files without stepping in to produce outputs for the child workflow.
 
-Short commands only have stable meaning after the protocol is loaded and environment variables are agreed upon. When a new Agent or one with compressed context loses critical context, the user should re-provide an environment summary and current status rather than assuming it retains memory from the previous session.
+Short commands only carry a stable meaning once the protocol is loaded and environment variables are set. When starting a new Agent or after context compaction drops key details, resend the environment summary and current state rather than assuming prior session memory survived.
 
 ## Switching Between Supervision and Intervention
 
@@ -45,7 +45,7 @@ The protocol limits repairs to the user-selected `CHILD_WORKFLOW`. During superv
 
 ## State Handoff
 
-Long-process handoffs should record at least: workspace, tmux session, run strategy, current stage, failure count, recent evidence, modified files, tests run, and the next action. This ensures that even if context compression occurs, the Agent will not repeatedly read all documents from scratch.
+For long runs, a handoff should record at least the workspace, tmux session, run strategy, current stage, failure count, recent evidence, modified files, tests run, and next action. That keeps the Agent from re-reading all docs from scratch after context compression.
 
 ## First-Time Load Confirmation Template
 
@@ -73,4 +73,4 @@ If the Agent loses key conventions, reload the protocol and current values, then
 
 The latest user instruction takes priority. `Stop Execution` requests a clean shutdown and confirms exit. `Continue Supervision` does not restart. `Repair and Rerun` includes changes, verification, and restart. `View Status` is read-only.
 
-Status reports must distinguish facts from judgments. "Stage 3 failed 5 times, same error, mtime unchanged" is a fact; "Checker may be too strict" is a hypothesis to be verified. Without evidence, do not directly claim network or model issues.
+Status reports must separate facts from hypotheses. "Stage 3 failed 5 times with the same error and unchanged mtime" is a fact; "the Checker may be too strict" is a hypothesis to test. Do not blame the network or model without evidence.

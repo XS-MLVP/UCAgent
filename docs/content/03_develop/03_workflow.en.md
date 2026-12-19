@@ -1,45 +1,21 @@
 
 # Workflow Configuration
 
-Stage configuration on this page applies to the shared acceptance engine; examples where the model directly calls `Check` / `Complete` assume single mode. For multi callers and submission boundaries, see the [role tool matrix](../02_usage/11_multi_agent.md#role-tool-matrix).
+Start with your inputs and final deliverables. Decide which intermediate results need separate checks and turn them into stages in the YAML `stage` list, in execution order. Each stage specifies what the agent should do, which files to read, what to produce and how to check it.
 
-A workflow consists of a set of stages executed in sequence. Each stage describes tasks, reference files, expected outputs, and a Checker; the Agent can call `Check` to view feedback, then use `Complete` to perform final acceptance and proceed. If a stage fails, it should first be fixed according to the Checker's diagnosis before retrying.
+## 1. Choose a configuration approach
 
-Before completing a stage, use `SetCurrentStageJournal` to record the work summary, artifacts, check results, and unresolved issues. A successful `Check` prompts for a missing journal; `Complete` returns immediately without running Checkers when the journal is missing. Record it and call `Complete` again to run final validation and applicable gates.
+- **Start from scratch:** Set `applications: []` in project configuration to disable the default application. Define `stage` and the tools you need. The [developer quick start](01_quick_start.md) uses a single stage.
+- **Adjust an existing workflow:** Select the application and workflow, then use `--config` to override settings. If you redefine `stage` in the file, supply the entire list. See [configuration loading](#3-configuration-loading-and-template-variables).
+- **Distribute to other projects:** Package the workflow, tools, checkers and instructions as an [application](09_plugins.md).
 
-## 1. Unit Testing Workflow Example
+The workflow defines its own stage names and count. For example, [documentation generation](08_mini_example.md) has two stages, while the [main ToffeeUT workflow](../04_case/toffee_ut/options.md#ut-stages) has 21 top-level stages. Substages run before a parent with its own checks. A grouping-only parent has no runtime index.
 
-For example, start a unit testing task in a prepared workspace with `ucagent toffee-ut ./workspace Adder`, which selects the default workflow `toffee-ut:ut`. The table lists its 21 top-level stages in YAML order. At runtime, child stages come before any parent that has its own gates. A parent used only for grouping has no runtime index. Use the indices from the active run's `task_status` command or `Status` tool with `--skip`, `hmcheck_set`, and `GoToStage`.
-
-| Top Index | Stage | Default Status |
-| ---: | --- | --- |
-| 0 | `requirement_analysis_and_planning` | Executing |
-| 1 | `dut_function_understanding` | Executing |
-| 2 | `functional_specification_analysis`: behavior groups, requirements, checkpoints, line mapping | Line mapping skipped when no input documents exist |
-| 3 | `functional_specification_refine` | Executing |
-| 4 | `static_bug_analysis` | Executing |
-| 5 | `dut_wrapper_implementation`: DUT creation, pytest fixture | Executing |
-| 6 | `coverage_model_implementation`: coverage groups, coverage points, batch implementation | Executing |
-| 7 | `test_environment_implementation`: env, Bundle, Mock, and fixture | Human review and Mock substages are skipped by default |
-| 8 | `basic_api_implementation` | Executing |
-| 9 | `reference_model_implementation` | Enabled by `runtime_options.ut_reference_model=true` |
-| 10 | `reference_model_fixture_imp` | Enabled by `runtime_options.ut_reference_model=true` |
-| 11 | `basic_api_functional_test` | Executing |
-| 12 | `create_test_case_templates` | Executing |
-| 13 | `comprehensive_verification_and_bug_analysis`: batch implementation of test cases | Executing |
-| 14 | `refine_test_cases_based_on_functional_points` | Executing |
-| 15 | `static_bug_validation` | Executing |
-| 16 | `generate_random_test_cases` | Executing |
-| 17 | `line_coverage_analysis_and_improvement` | `runtime_options.ut_line_coverage` defaults to `null`, which enables this stage only for Verilator and VCS |
-| 18 | `verification_review_and_summary` | Executing |
-| 19 | `record_and_report_bugs` | Executing |
-| 20 | `follow_up_failed_cases` | Runs when `runtime_options.ut_case_followup` is `reproduce` or `fix` |
-
-Human environment-spec review, human environment-implementation review, and Mock stages are controlled by `runtime_options.ut_human_env_spec_review`, `runtime_options.ut_human_env_review`, and `runtime_options.ut_mock_components`; all default to false. Without documents, derived requirements remain inferred/open; a stage's presence or skipped status is not proof of verification. Independent applications such as Formal use their own stage acceptance rules.
+In single mode, the agent calls `Check` for feedback, fixes issues and uses `SetCurrentStageJournal` to record the work, artifacts, check results and open issues. `Complete` requires a journal, runs the final checks and waits for any required approval before advancing. For multi mode, see the [role tool matrix](../02_usage/11_multi_agent.md#role-tool-matrix).
 
 ## 2. Stage Fields
 
-This example uses the references and Checker from the [Mini Example](08_mini_example.md). Set `PYTHONPATH` and `--guide-doc-path` as shown there.
+This stage fragment uses references and a checker from the [Mini example](08_mini_example.md). Here `{DUT}` names the project to analyze and `{OUT}` is the output directory. Set `PYTHONPATH` and `--guide-doc-path` as shown in that example.
 
 ```yaml
 stage:
@@ -71,13 +47,17 @@ stage:
 - `output_files`: Workspace-relative paths or file patterns. Both `Check` and `Complete` require at least one match for each pattern after the Checkers pass.
 - `checker`: Verification gates run in order, stopping at the first Checker that does not pass. `Complete` advances after all applicable gates pass.
 - `stage`: List of child stages. A parent with Checkers, reference files, or output files is validated after its children; otherwise it only groups them.
-- `skip`: Skips the stage and its children by default, keeping their runtime entries. `ignore: true` omits the entire subtree.
+- `skip`: Defaults to `false`. Set it to `true` to skip the stage and its children while keeping their runtime entries. `ignore: true` omits the entire subtree.
 - `need_human_check`: Wait for human review after passing the Checker.
-- `skill_list`: Specialized skills for the current stage. When skill support is enabled and the list is nonempty, `Complete` requires validated usage evidence by default. List and read each skill, then record its use or give a reason why it did not apply after a passing `Check` in the current stage. `force_use_skill: false` makes these skills optional.
+- `skill_list`: Stage-specific skills. When enabled and the list is nonempty, use `ListSkill`, read `SKILL.md` with `ReadTextFile` and perform the applicable steps. Pass the current stage's `Check` before using `SetSkillUsage` to record either actual use or a reason the skill did not apply. Then call `Complete`. `force_use_skill: false` makes these skills optional.
 
 ### Files and Links in Stage History
 
-Stage history stores regular output files and symbolic links themselves. Directory links are not traversed; file, dangling, absolute, and external links retain their original target strings, which are also used for history comparisons and content views. Targets inside the output tree are archived at their real paths. External targets are not included automatically, so storing a link does not establish target availability or successful execution. Sync roots and their ancestors must be real directories, and source and destination must not overlap. Avoid concurrent modifications to the output tree during archiving.
+Stage history preserves regular output files and symbolic links themselves:
+
+- Directory symlinks are not traversed; file, dangling, absolute, and external links keep their original target strings, which are also shown in history diffs and file views.
+- When a link target lies inside the output tree, the underlying file is archived normally. External targets are not copied into snapshots automatically, so a saved symlink does not guarantee the target is available or that a run succeeded.
+- Sync roots and their parent directories must be real directories, and source and destination must not overlap. Avoid modifying the output tree concurrently while archiving.
 
 ## 3. Configuration Loading and Template Variables {#3-configuration-loading-and-template-variables}
 
@@ -91,7 +71,7 @@ Configuration is loaded in the following order, with later layers overriding ear
 6. File specified by `--config` (defaults to `config.yaml` if omitted)
 7. CLI arguments and `--override`
 
-When selecting an application workflow, its configuration baseline is inserted after the language default configuration and before the workspace configuration; see [Plugin Development and Release](09_plugins.md). User configuration is searched in the startup directory, `~/.ucagent/`, and the packaged `ucagent/launcher/presets/<lang>/`, in that order. Relative `--config` paths are not workspace-relative. When `--config` is omitted and no `config.yaml` exists, the other configuration layers are sufficient. An explicitly requested file must exist. Source and installed runtimes use these same rules without searching the package parent; pass an explicit path to configuration stored elsewhere.
+When selecting an application workflow, its configuration baseline is inserted after the language default configuration and before the workspace configuration; see [Plugin Development and Release](09_plugins.md). User configuration is searched in the startup directory, `~/.ucagent/`, and the packaged `ucagent/launcher/presets/<lang>/`, in that order (relative `--config` paths resolve from the startup directory, not the workspace). When `--config` is omitted and no `config.yaml` exists, that layer is skipped; an explicitly specified file must exist. Both source checkouts and installed packages follow these same rules without searching the package's parent directory—pass an explicit path to load a configuration stored elsewhere.
 
 Later configuration layers replace each list as a whole, including `stage`, `checker`, and `reference_files`. Use `ref` and `expand` below to build a complete list from reusable stages.
 
@@ -105,8 +85,8 @@ Common template variables:
 
 | Variable | Meaning |
 | --- | --- |
-| `{DUT}` | DUT subdirectory name |
-| `{OUT}` | Output directory under the workspace; ToffeeUT defaults to `ut_project` |
+| `{DUT}` | Launch target name, such as a project or a circuit module |
+| `{OUT}` | Output directory under the workspace, e.g. `documents` for the documentation workflow |
 | `{WORKSPACE}` | Absolute path of the current workspace |
 | `{GUIDE_DOC}` | Runtime `guide_doc` path in the workspace |
 | `{DOC_GEN_LANG}` | Document language, from template configuration |
@@ -128,21 +108,21 @@ stages:
       - "Read {DUT}/README.md"
   review:
     - name: "review_{DUT}"
-      desc: "Review the {DUT} clock and reset"
+      desc: "Review usage instructions for {DUT}"
       task:
-        - "Record the clock and reset signals with label {LABEL}"
+        - "Read {DUT}/README.md and list missing steps with label {LABEL}"
     - name: "summarize_{DUT}"
       desc: "Summarize the review"
       task:
         - "Write the results to {OUT}/{DUT}_review.md"
 ```
 
-Compose one stage and a group of stages in the workflow. The resulting `stage` contains `inspect_Adder`, `review_Mux`, and `summarize_Mux` in that order.
+Import one stage and a group of stages from the same file for two different projects. The expanded `stage` list contains `inspect_Client`, `review_Server` and `summarize_Server` in that order.
 
 ```yaml
 stage:
-  - '$(ref: ./shared_stages.yaml::stages.inspect, DUT=Adder)'
-  - '$(expand: ./shared_stages.yaml::stages.review, DUT=Mux, LABEL="fast,debug")'
+  - '$(ref: ./shared_stages.yaml::stages.inspect, DUT=Client)'
+  - '$(expand: ./shared_stages.yaml::stages.review, DUT=Server, LABEL="fast,debug")'
 ```
 
 - `$(ref: file.yaml::key.path)` preserves the target's YAML type. Use it as a mapping value or a list item. A list target occupies one position as a single value.
@@ -150,21 +130,14 @@ stage:
 - Separate mapping keys with dots and use zero-based list indexes, as in `stages.review[0].name`. Write each directive as a complete YAML scalar. Quote the scalar and use the other quote style for parameter strings inside it.
 - `./` and `../` resolve from the declaring file's directory. Other relative paths try that directory first, then the startup directory, `~/.ucagent/`, and the launch presets for the current language. Absolute paths are also supported.
 - `$(expand: app1:workflows/shared.yaml::stages.review)` reads from the `Plugin.root` of application `app1`. Application IDs use the selected applications and the existing discovery rules for installed entry points and `plugin.search_paths`. Files and symlinks must stay inside the application root. A reference reads configuration data. The caller selects which workflows, tools, and runtime hooks to activate. Include shared YAML files as package data when publishing an application.
-- Append `NAME=value` parameters to override template values for the reference. Values use YAML types. For example, `CC=123` is an integer, `CC="123"` is a string, and `PORTS=[clk, rst]` is a list. Each right-hand side uses the caller's context, so `SOURCE={DUT}, DUT=Mux` keeps the original DUT in `SOURCE`. The resulting context applies to the filename, key path, target content, and nested references. `DUT=Mux` changes only that reference's rendering.
+- Append `NAME=value` parameters to override template values for the reference. Values use YAML types. For example, `CC=123` is an integer, `CC="123"` is a string, and `FILES=[a.md, b.md]` is a list. Each right-hand side uses the caller's context, so `SOURCE={DUT}, DUT=Server` keeps the original target name in `SOURCE`. The resulting context applies to the filename, key path, target content, and nested references. `DUT=Server` changes only that reference's rendering.
 - The loader substitutes environment variables, renders templates, then selects and combines the fragments. Workspace, `--config`, and CLI overrides retain their usual precedence. An indexed override such as `stage[1]` sees the expanded list.
 
 Supply startup settings such as the workflow selector, application search directories, and Agent role directly. A workflow template factory can supply variables for references. Its inputs must be available before it generates those variables. An `output` reference can select a path independent of `{OUT}` and factory variables. Missing files, keys or indexes, non-list `expand` targets, and cycles report the declaring file and configuration location at startup.
 
 ## 4. Skipping, Switching Stages, and Human Review
 
-Skip or restore a stage at startup. These examples use `Adder` in `./workspace`. Replace `2` with the target runtime stage index and choose the command you need:
-
-```bash
-ucagent toffee-ut ./workspace Adder --skip 2
-ucagent toffee-ut ./workspace Adder --unskip 2
-```
-
-Examples for the running console:
+Check stage indices with `task_status` in the single-mode Console. Expanding substages can change the indices from the top-level YAML order. To skip or restore a stage at startup, append `--skip 2` or `--unskip 2` to the original command, replacing `2` with the actual index. At runtime, choose the appropriate command:
 
 ```text
 skip_stage 2
@@ -177,16 +150,26 @@ Replace `2` with the target index from the active run. `skip_stage` and `unskip_
 
 ## 5. Checker Configuration
 
-Checker classes are specified via `clss`. Short names first resolve through the loaded plugins' Checker registry, then fall back to `ucagent.core.checkers`; full paths can point to custom modules. Load the providing plugin before using its short names:
+Checker classes are specified via `clss`. Short names first resolve through the loaded plugins' Checker registry, then fall back to `ucagent.core.checkers`; full paths can point to custom modules. Load the providing plugin before using its short names.
+
+This example uses `my_checkers` from MiniWorkflow. Nest `checker` inside the stage alongside `task`. To try this configuration on its own, use a fresh workspace and the import path from section 2.
 
 ```yaml
-checker:
-  - name: required_sections
-    clss: "my_checkers.RequiredSectionsChecker"
-    args:
-      file_path: "{OUT}/{DUT}_documentation.md"
-      required_sections: ["Project Overview", "Function Description"]
-      need_human_check: false
+applications: []
+stage:
+  - name: document_project
+    desc: "Document the project"
+    task:
+      - "Read {DUT}/README.md. Write {OUT}/{DUT}_documentation.md with level-two headings Project Overview and Function Description in order, each with body text."
+    reference_files: ["{DUT}/README.md"]
+    output_files: ["{OUT}/{DUT}_documentation.md"]
+    checker:
+      - name: required_sections
+        clss: "my_checkers.RequiredSectionsChecker"
+        args:
+          file_path: "{OUT}/{DUT}_documentation.md"
+          required_sections: ["Project Overview", "Function Description"]
+          need_human_check: false
 ```
 
 The framework passes `args` and the current `cfg` to the constructor. Accept `cfg` explicitly or through `**kwargs`. After instantiation, `set_extra` sets new attributes from `extra_args`; it cannot override existing attributes or replace constructor arguments or dedicated setters. The example's `RequiredSectionsChecker` handles `args.need_human_check`. You can also set `need_human_check: true` directly on the stage.
@@ -195,37 +178,37 @@ See [Custom Checker](07_checkers.md) for full implementation, lifecycle, and str
 
 ## 6. Batch Stages
 
-Stages for feature coverage, test templates, test cases, and line mapping use `BatchTask` to manage progress. When configuring batch tasks:
+Use `BatchTask` to track progress when a stage processes a collection of files or items in batches. When configuring batch tasks:
 
 - Set `batch_size` before constructing `BatchTask`;
-- Use the current source document and test files as the source of truth; checkpoints are only for recovery;
+- Use the current inputs and actual outputs as the source of truth; checkpoints are only for recovery;
 - Resynchronize source/generated tasks after source file changes, delete or mark expired tasks;
 - Use `Check` to finish the current batch and expose the next one; in single the Agent calls `Complete`, while multi completes authorized substages and submits for framework finalization, without creating a new Sub for each batch;
 - Failure diagnosis returns only a bounded missing range and the next step; do not dump the entire source or logs into the prompt.
 
-ToffeeUT checks source-line mappings against the registered input documents. See the runtime `guide_doc/ut_stages.md` for line mappings and `guide_doc/ut_contracts.md` for design requirements and verification scenarios.
+## 7. Override parameters and add stages
 
-## 7. Custom Workflows
-
-Copy the entire `stage` list into project configuration when changing it, or use `--override` for a targeted temporary change. This example uses a local `config.yaml` and enables the reference model for `Adder` in `./workspace`:
+For a temporary change, pass a configuration path to `--override`. This example requires approval of the first stage in the [two-stage example](08_mini_example.md). Prepare `output/Calculator/README.md` and run this in `examples/MiniWorkflow/`:
 
 ```bash
-ucagent toffee-ut ./workspace Adder \
-  --config ./config.yaml \
-  --override 'runtime_options.ut_reference_model=True'
+PYTHONPATH=. python3 ../../ucagent.py ./output Calculator \
+  --config ./mini.yaml --guide-doc-path ./guide_doc \
+  --override 'stage[0].need_human_check=True' --tui --loop
 ```
 
-When adding a new stage, provide the task, reference document, output, and Checker simultaneously; if the stage requires skills, ensure that the same goal can still be achieved using standard tools and Checker when skills are disabled. Stage-specific skills, guide_doc, templates, and scripts collectively form the runtime contract, and any change at any layer should be tested synchronously.
+`stage[0]` selects the first item in the configuration list after reference expansion. Once checks pass, [review the analysis](../02_usage/02_assit.md#4-forced-human-review) in Console to advance. For a permanent new stage, such as a final summary, follow the [example of adding a stage](08_mini_example.md#adding-a-stage). Use the previous output as input and define your checks in YAML.
 
 ## 8. Runtime Snapshot
 
 After configuration resolution, UCAgent writes `.ucagent/runtime_config.json` to the workspace with resolved, non-sensitive fields such as `DUT`, `OUT`, `runtime_options`, and `ucagent_python_path`. Skill scripts read the snapshot through `load_runtime_config(workspace)`. `ucagent_python_path` is the absolute import root containing the running package's `ucagent/__init__.py`. The snapshot can also include `plugin_python_paths` for plugins loaded from local source.
 
-The workspace `.ucagent/` directory and all its contents are read-only to the Agent/LLM. The shared system prompt prohibits creating, editing, deleting, moving, or changing permissions on these files through file tools, backend-native tools, shell commands, or scripts. Custom system prompts retain this rule. Built-in file tools reject writes, and the generated opencode configuration also denies native edits to this directory; reads remain available. UCAgent and public workflow tools can still maintain snapshots, progress, and evidence. When the runtime environment blocks work, the model should report the diagnostic and required operator action. The operator repairs configuration or the environment and restarts UCAgent; the model must not edit runtime state or framework/plugin source to repair the environment. Running processes do not automatically reload configuration, system prompts, or backend permissions.
+UCAgent and workflow tools maintain `.ucagent/`. Treat it as read-only for the model. The default system prompt includes this boundary. If you replace the prompt with `--sys-tips` or role settings, include it explicitly. Built-in file tools reject direct writes and the generated OpenCode configuration denies native edits to this directory.
+
+For an environment blocker, have the model report the diagnostic and required action. The operator fixes the configuration or environment and restarts UCAgent. Running processes do not automatically reload configuration, system prompts or backend permissions.
 
 ## 9. Loop Stall Protection {#9-loop-stall-protection}
 
-`single.direct.max_stalled_rounds` accepts a nonnegative integer and defaults to `0`, which disables the Checker-based pause threshold. In a single-mode `--loop`, the runtime checks the latest validation after each completed model round and counts repeated explicit failures in the same stage. Rounds without new validation do not count. File changes alone do not reset the counter.
+`single.direct.max_stalled_rounds` accepts a non-negative integer and defaults to `0`, disabling the Checker-based pause threshold. In a single-mode `--loop`, the runtime inspects the latest validation after each completed model round and increments the counter when the same explicit failure diagnostic repeats within the same stage. Rounds without a new validation do not count, and file changes alone do not reset the counter.
 
 In rounds with new validation, a stage transition, a passing check, batch progress, or the absence of an explicit diagnostic resets the counter. Failure identity is based on the stage, gate index, `error_code`, and `error`. When present, `failure_key` replaces `error` in that comparison. A changed identity starts the count at `1`.
 

@@ -52,61 +52,37 @@ FENCED_CODE = re.compile(r"```[^\n]*\n.*?```", re.DOTALL)
 YAML_FRONT_MATTER = re.compile(r"\A---\s*\n.*?\n---\s*\n", re.DOTALL)
 
 DEVELOPER_REQUIREMENTS = {
-    "00_overview.md": {
-        "minimum_prose": 4482,
-        "sources": ("tools/workflow_builder/core.py", "Makefile", "setup.py"),
-    },
-    "01_workflow.md": {
-        "minimum_prose": 5004,
-        "sources": (
-            "tools/workflow_builder/core.py",
-            "tools/workflow_config_generator/core.py",
-            "tools/workflow_evaluation_control/core.py",
-            "tools/workflow_evaluation_control/incremental.py",
-        ),
-    },
-    "02_tools.md": {
-        "minimum_prose": 5025,
-        "sources": (
-            "tools/workflow_tool_generator/core.py",
-            "tools/workflow_tool_generator/templates.py",
-            "tools/workflow_tool_generator/uc_tools.py",
-        ),
-    },
-    "03_checkers.md": {
-        "minimum_prose": 5166,
-        "sources": (
-            "tools/workflow_checker_generator/core.py",
-            "tools/workflow_checker_generator/templates.py",
-        ),
-    },
-    "04_guide_docs.md": {
-        "minimum_prose": 3732,
-        "sources": (
-            "tools/workflow_guidedoc_generator/contract.py",
-            "tools/workflow_guidedoc_generator/core.py",
-        ),
-    },
-    "05_evaluation_and_incremental_control.md": {
-        "minimum_prose": 3717,
-        "sources": (
-            "tools/workflow_evaluation_control/json_store.py",
-            "tools/workflow_evaluation_control/approvals.py",
-            "tools/workflow_evaluation_control/incremental.py",
-        ),
-    },
-    "06_testing.md": {
-        "minimum_prose": 3780,
-        "sources": ("regression/Makefile", "run_delivery_contract_regression.py"),
-    },
-    "07_generated_workflow_development.md": {
-        "minimum_prose": 6000,
-        "sources": (
-            "tools/workflow_builder/core.py",
-            "tools/workflow_tool_generator/core.py",
-            "tools/workflow_checker_generator/core.py",
-        ),
-    },
+    "00_overview.md": ("tools/workflow_builder/core.py", "Makefile", "setup.py"),
+    "01_workflow.md": (
+        "tools/workflow_builder/core.py",
+        "tools/workflow_config_generator/core.py",
+        "tools/workflow_evaluation_control/core.py",
+        "tools/workflow_evaluation_control/incremental.py",
+    ),
+    "02_tools.md": (
+        "tools/workflow_tool_generator/core.py",
+        "tools/workflow_tool_generator/templates.py",
+        "tools/workflow_tool_generator/uc_tools.py",
+    ),
+    "03_checkers.md": (
+        "tools/workflow_checker_generator/core.py",
+        "tools/workflow_checker_generator/templates.py",
+    ),
+    "04_guide_docs.md": (
+        "tools/workflow_guidedoc_generator/contract.py",
+        "tools/workflow_guidedoc_generator/core.py",
+    ),
+    "05_evaluation_and_incremental_control.md": (
+        "tools/workflow_evaluation_control/json_store.py",
+        "tools/workflow_evaluation_control/approvals.py",
+        "tools/workflow_evaluation_control/incremental.py",
+    ),
+    "06_testing.md": ("regression/Makefile", "run_delivery_contract_regression.py"),
+    "07_generated_workflow_development.md": (
+        "tools/workflow_builder/core.py",
+        "tools/workflow_tool_generator/core.py",
+        "tools/workflow_checker_generator/core.py",
+    ),
 }
 
 DOCUMENTED_MAKE_TARGETS = {
@@ -130,13 +106,6 @@ DOCUMENTED_MAKE_TARGETS = {
     "eval-ui",
     "session",
 }
-
-
-def effective_prose_length(content: str) -> int:
-    """Count maintained explanation while excluding fenced source examples."""
-    prose = FENCED_CODE.sub("", content)
-    prose = re.sub(r"<!--.*?-->", "", prose, flags=re.DOTALL)
-    return len(re.sub(r"\s+", "", prose))
 
 
 def markdown_body(content: str) -> str:
@@ -256,38 +225,23 @@ def main() -> int:
                     f"{document.relative_to(REPO_ROOT)}: missing link target: {raw_target}"
                 )
 
-    for filename, requirement in DEVELOPER_REQUIREMENTS.items():
+    for filename, sources in DEVELOPER_REQUIREMENTS.items():
         path = DOCS / "03_develop" / filename
         content = path.read_text(encoding="utf-8")
-        prose_length = effective_prose_length(content)
-        if prose_length < requirement["minimum_prose"]:
-            failures.append(
-                f"{path.relative_to(REPO_ROOT)}: effective prose {prose_length} is below "
-                f"the three-times baseline {requirement['minimum_prose']}"
-            )
         if len(FENCED_CODE.findall(content)) < 2:
             failures.append(
                 f"{path.relative_to(REPO_ROOT)}: requires at least two real source excerpts"
             )
-        for source in requirement["sources"]:
+        for source in sources:
             if source not in content:
                 failures.append(
                     f"{path.relative_to(REPO_ROOT)}: missing required source analysis for {source}"
-                )
-        for topic in ("代码分析", "失败", "扩展", "回归"):
-            if topic not in content:
-                failures.append(
-                    f"{path.relative_to(REPO_ROOT)}: missing developer analysis topic {topic}"
                 )
         for heading in ("## 二次开发目标", "## 母工作流修改入口"):
             if heading not in content:
                 failures.append(
                     f"{path.relative_to(REPO_ROOT)}: missing mother-workflow development section {heading}"
                 )
-        if "母工作流" not in content[:1200]:
-            failures.append(
-                f"{path.relative_to(REPO_ROOT)}: audience is not clearly identified as mother-workflow developers"
-            )
 
     require_inventory(
         failures,

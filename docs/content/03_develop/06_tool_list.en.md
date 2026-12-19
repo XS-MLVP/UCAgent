@@ -19,9 +19,9 @@ The table lists the main stage tools in single mode. Multi Subs do not expose `C
 | `StageWork` | Track and review independent stage work; enabled by `single.direct.autonomous_stage_work` |
 | `Exit` | Request exit according to current task rules |
 
-`StageDiff` and `StageCommit` are available to the optional pass-review Agent. Operators can use the console commands `stage_diff` and `stage_commit` to view or record stage history. `HumanHelp` can be added as an extension; it is absent from the default stage tool set.
+`StageDiff` and `StageCommit` are available to the optional pass-review Agent, and operators can also use `stage_diff` and `stage_commit` in the console to inspect or record stage history. `HumanHelp` can be added via extension configuration; it is not included in the default stage tool set.
 
-`Check` and `Complete` validate the current artifacts. Pass additional inputs supported by the current Checker in `stage_args`; for example, `{"stage_args": {"full_output": true}}` requests the full check result. A `progress_summary` for a passing batch directs you to the next batch while the stage remains incomplete. See [Workflow Configuration](03_workflow.md) for acceptance rules.
+`Check` and `Complete` validate the current artifacts. Pass extra Checker-supported inputs via `stage_args`—for example, `{"stage_args": {"full_output": true}}` requests full check output. When a passing batch returns a `progress_summary`, follow it to continue with the next batch; the stage itself is not complete yet. See [Workflow Configuration](03_workflow.md) for acceptance rules.
 
 ## Files and Text
 
@@ -46,29 +46,12 @@ Example for `DeleteTextLines.line_blocks`: `[1, [10, 20]]` deletes line 1 and li
 
 For concurrent edit protection, request the current SHA-256 with `ReadTextFile(include_sha256=true)` and pass it as `expected_sha256` to the editing tool. Re-read and redo the edit if a conflict occurs.
 
-## Unit Testing, Commands, and Workspace
+## Commands and workspace
 
 | Tool | Purpose |
 | --- | --- |
-| `UTProject` / `BuildToffeeDUT` | ToffeeUT tools for inspecting or initializing a project and building a native DUT with Picker |
-| `RunToffee` | Stage manager tool declared by the ToffeeUT workflow. Obtain or reuse a full result, or run targeted pytest cases. Returns case outcomes and report paths |
-| `CoverageInfo` | Inspect coverage and misses from applicable validated runs |
-| `UTBatchWrite` | Preview and apply batch updates to ToffeeUT's structured specifications and review entries; run `Check` after writing |
 | `RunBashCommand` | Execute Bash commands in the workspace; ignored by default in tool filter configuration |
 | `WorkDiff` / `WorkCommit` | View Git workspace differences or commit changes with supported file extensions. The default tool filter excludes both, and `WorkCommit` is itself disabled by default |
-
-Do not register test infrastructure errors as DUT bugs. Failed test cases that truly expose DUT defects should retain assertions and record evidence according to the current workflow.
-
-For supported simulators and result artifacts, see [Unit Testing: Simulators and Run Results](../02_usage/15_simulators.md).
-
-## Waveform Evidence
-
-| Tool | Purpose |
-| --- | --- |
-| `WaveInfo` | Inspect the signal catalog and bounded time windows for an exact pytest node ID |
-| `ReviewUTCase` | Manage reproduction, evidence, and authorized candidate fixes for registered CASEs in `toffee-ut:review`, `toffee-ut:fix`, or a unit testing run with case follow-up enabled |
-
-See [Waveform Inspection and Viewers](10_waveform_analysis.md) for formats, query parameters, and browser viewing.
 
 ## Skills, Planning, and Retrieval
 
@@ -80,11 +63,25 @@ See [Waveform Inspection and Viewers](10_waveform_analysis.md) for formats, quer
 | `ResetToDo` / `GetToDoSummary` / `ToDoState` | Clear plan, read summary, or get status |
 | `SemanticSearchInGuideDoc` | Search indexed runtime guidance under the workspace's `guide_doc/` |
 | `MemoryPut` / `MemoryGet` | Write or retrieve memory by scope |
+| `ArbitContextSummary` | Replace conversation context with a supplied summary. Requires LangChain's message management node and `--enable-context-manage-tools`. Excluded from the standard single MCP inventory. |
 
 Use `--use-todo-tools` to enable ToDo tools for the Agent. The standard single-mode MCP inventory does not include them. Search and memory tools require an embedding model and are disabled by default on the CLI; use `--no-embed-tools false` to enable them. Planning, memory, and skill usage cannot replace Checker validation.
 
 ## Assembly and MCP Scope
 
-In single mode, `--mcp-server-no-file-tools` omits the file operation tool group, retaining basic `ReadTextFile`, stage tools, and registered extension tools. Startup also depends on workflow-required tools; see [MCP Integration](../01_start/03_mcp_mode.md). This option does not prohibit all file writes: external clients and custom tools must each comply with workspace permissions. Multi endpoints expose role-specific tools rather than this single-mode inventory.
+In single mode, `--mcp-server-no-file-tools` omits the file operation tool group while keeping the basic `ReadTextFile`, stage tools, and registered extension tools (whether startup succeeds still depends on tools required by the workflow; see [MCP Integration](../01_start/03_mcp_mode.md)). This option only hides the standard file tool group—external clients and custom tools must still enforce workspace permissions on their own. Multi endpoints expose role-specific tools instead of this single-mode inventory.
 
 The default `tools.ignore_tools` configuration includes `RunBashCommand`, `WorkDiff`, and `WorkCommit`. Filter rules are jointly determined by `tools.ignore_tools` and `tools.selected_tools`; adjustments should be confirmed via `tool_list` and MCP tool discovery results. CLI options are documented in [Parameter Description](../02_usage/03_option.md).
+
+## Application tools: ToffeeUT example
+
+[ToffeeUT](../04_case/toffee_ut/overview.md) provides the tools below according to the selected workflow. For other applications, run `tool_list` to see the tools available for your task.
+
+| Tool | Purpose |
+| --- | --- |
+| `UTProject` / `BuildToffeeDUT` | Inspect or initialize a project and build a native DUT with Picker |
+| `RunToffee` | Obtain or reuse a full result, or run targeted pytest cases. Returns case outcomes and [report paths](../04_case/toffee_ut/project.md#run-files) |
+| `CoverageInfo` | Inspect coverage and misses from applicable validated runs |
+| `UTBatchWrite` | Preview and apply batch updates to structured specifications and review entries; run `Check` after writing |
+| `WaveInfo` | Use an exact pytest node ID to inspect the signal catalog and [waveform time windows](../04_case/toffee_ut/waveforms.md) |
+| `ReviewUTCase` | [Reproduce a registered CASE](../04_case/toffee_ut/review.md) or [test an authorized candidate fix](../04_case/toffee_ut/fix.md). Also used for failure follow-up in the main workflow |

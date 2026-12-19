@@ -16,9 +16,9 @@ Checkers should verify observable files, configurations, or command results. Do 
 
 ### From a stage goal to an acceptance rule
 
-Before building a test environment or running a case, decide what the stage must establish, where to observe it and how to judge the result. For “the selected test reproduced the original first failure on this build,” identify the original node, the current build and both first failures. Two logs marked `FAIL` may describe different faults. A reader should be able to follow the rule from its scope, through the first missing piece of evidence, to what its success result establishes. An evidence module can parse files, resolve node ownership and match builds; the rule decides which facts suffice.
+Before setting up an environment or writing test cases for a verification stage, nail down three things: what claim the stage must prove, where to observe the evidence, and what counts as pass or fail. For example, proving that "the selected test reproduced the original first failure on this build" requires checking the original node, the current build, and both first failures—two logs both marked `FAIL` can still point to completely different bugs. Separate fact extraction from rule judgment: an evidence helper can parse files, resolve node ownership, and match builds, while the Checker decides whether those facts satisfy the stage and states explicitly when reuse, exemptions, or an empty selection are allowed.
 
-Keep each diagnostic next to its failure condition. Say what was observed, why it matters here and which artifact to repair. Make the conditions for reuse, exemption or an empty selection explicit. Test at least one plausible counterexample. When refactoring an existing rule, also check the diagnostic fields, the order in which failures surface and the behavior of both `Check` and `Complete`.
+Place a clear diagnostic right at each failure branch explaining what was observed, why it fails the stage, and which artifact to repair next. Include at least one plausible near-miss counterexample in tests. When refactoring an existing rule, verify that diagnostic fields, failure precedence, and `Check`/`Complete` behavior stay intact.
 
 ## Lifecycle
 
@@ -118,16 +118,23 @@ return False, {
 }
 ~~~
 
-If the result needs to retain the original command output, put the bounded diagnostic in `diagnostic` and limit the raw output to a reasonable size. Stage management preserves the original result when there is no complete diagnostic; it does not infer a summary from ordinary `error`, `details`, `STDOUT`, or `STDERR` fields. Callers can pass `{"full_output": true}` in `stage_args` to request the full check result.
+If the result also needs to keep raw command output, place the bounded structured diagnosis under `diagnostic` and cap the raw output size. Stage management preserves the original result when no complete diagnosis is present and does not infer a summary from plain `error`, `details`, `STDOUT`, or `STDERR` fields. Callers can pass `{"full_output": true}` in `stage_args` to request the full check output.
 
-The `is_complete` parameter in `do_check` defaults to `False`; the framework supplies `True` for `Complete`. Callers cannot set it in `stage_args`. Declare the stage-specific keys your Checker consumes in `accepted_stage_args`. The tool result warns about keys no gate declares. `full_output` and `timeout` are framework controls, so Checkers do not declare them.
+The `is_complete` parameter of `do_check` defaults to `False` and is set to `True` by the framework only during `Complete` (callers cannot override it via `stage_args`). Declare any custom `stage_args` keys your Checker reads in `accepted_stage_args`; keys not declared by any gate trigger an unused-key warning in the tool result. Framework controls `full_output` and `timeout` do not need to be declared.
 
-A Checker may add `progress: {"scope": "stable-task-or-batch", "remaining": 12}` to its explicit diagnostic.
-`scope` is a nonempty string of at most 200 characters; `remaining` is a nonnegative integer derived from current inputs and verified artifacts.
-When the same failure recurs and a previously recorded scope reaches a new minimum, the stage manager resets its repeated-failure count. A scope change, a return to an earlier minimum, or a model's progress claim does not reset it. This field does not change Check/Complete acceptance or model execution budgets.
-Repeated-failure notices use `error_code`, `location`, `failure_key`, and, when present, `checker_name` and `checker_class`. `artifact` only locates evidence. Do not assume summaries always include Checker identity. If different checks can share a location and error code, distinguish them with a stable `failure_key` rather than a changing run ID. This count is used by `vmanager.checker_repeat_failures` and is distinct from [model-round stall protection](03_workflow.en.md#9-loop-stall-protection).
+To track progress across checks, a Checker can attach `progress: {"scope": "stable-task-or-batch", "remaining": 12}` to an explicit diagnostic:
 
-When a necessary input or capability is missing, an explicit diagnostic may include `prerequisites: [{"kind": "file_exists", "value": "inputs/spec.md"}]`. Declare the actual dependency of the current failure rather than copying model-supplied `stage_args`. Multi-agent recovery independently checks whether it is missing and whether authorized tools or other roles can restore it. Use registered condition kinds, with at most 20 entries. `tool_available` and `capability_available` must identify capabilities the task requires. Only the current failed check's declaration is authoritative; passing checks or stage changes invalidate it. Ordinary unfinished outputs and implementation difficulty do not establish external dependencies.
+- `scope` is a non-empty string of at most 200 characters, and `remaining` is a non-negative integer computed from current inputs and verified artifacts (changing `scope`, returning to a previous minimum after a regression, or a model claiming completion will not reset the counter).
+- When the same failure recurs and a previously tracked `scope` reaches a lower `remaining` count, the stage manager resets the repeated-failure counter; this field does not alter `Check`/`Complete` acceptance or model execution budgets.
+- Repeated-failure tracking (`vmanager.checker_repeat_failures`) identifies an issue by `error_code`, `location`, `failure_key`, and—when present—`checker_name` and `checker_class` (`artifact` only locates evidence), and is separate from [model-round stall protection](03_workflow.md#9-loop-stall-protection). When distinct checks can report the same location and error code, set a stable `failure_key` instead of embedding a changing run ID.
+
+When a required input or capability is missing, an explicit diagnostic can include `prerequisites: [{"kind": "file_exists", "value": "inputs/spec.md"}]` (up to 20 entries, using registered condition kinds):
+
+- Declare the actual prerequisite behind the current failure rather than echoing model-supplied `stage_args`; multi-agent recovery independently probes whether the item is missing and whether an authorized tool or another role can restore it.
+- Use `tool_available` or `capability_available` only for tools or capabilities the task genuinely requires—ordinary unfinished artifacts or implementation difficulties are not external prerequisites.
+- A prerequisite declaration is authoritative only for the current failing check and expires as soon as the check passes or the stage changes.
+
+`BashScriptChecker` prefers a positive `timeout` passed into the current check (typically the tool budget supplied by `Check` or `Complete`), falling back to its constructor setting otherwise. When troubleshooting, inspect both the call budget and the script output, since a failing script may return only `message`, `STDOUT`, and `STDERR` without an `error_code`.
 
 ## Batch Checker
 
@@ -153,11 +160,11 @@ This call is used within an existing batch Checker's `do_check` and cannot repla
 - Setting `batch_size` before constructing `BatchTask`;
 - Preserving and synchronizing `source_task_list`, `gen_task_list`, `tbd_task_list`, and `cmp_task_list`;
 - Treating source files as the source of truth, using checkpoints only for recovery;
-- Removing or marking tasks as expired when source data changes; unknown, duplicate, or forged progress must fail;
+- Checking for an empty source, duplicate IDs and untraceable outputs before `sync_source_task` and `sync_gen_task`. The difference calculation checks membership and cannot distinguish `['a']` from `['a', 'a']`. Remove or mark expired tasks when sources change;
 - Completing batch transitions with `do_complete()`. When a batch passes and another remains, this saves progress, resets the stage's consecutive failure count, and returns an incomplete result with guidance for the next batch;
 - Returning clear diagnoses for empty source lists, invalid paths, and incomplete artifacts.
 
-Batch recovery uses the owning stage’s `meta_data.batches` in the workflow progress file. The framework attaches the StageManager after restoring stage metadata, then initializes the Checker; standalone Checker callers must follow this order too. Use `BatchTask.save_state()` when reconciliation requires an explicit save; normal transitions already save through `do_complete()`. Both use the existing StageManager writer, including a configured progress filename, without separate batch files.
+Batch recovery reads the owning stage's `meta_data.batches` from the workflow progress file. The framework restores stage metadata, attaches `StageManager`, and then initializes Checkers; standalone callers must follow this same order. Normal batch transitions persist automatically in `do_complete()`, while `BatchTask.save_state()` handles explicit saves after reconciliation. Both write through `StageManager` into the configured progress file without creating separate batch files.
 
 Line mapping formats depend on the workflow. DesignWithPPA's `unit-design-tdd` uses `file_list` to select source files, excluding runtime guides. It maps nonblank physical lines to `FG-*/FC-*/CK-*` or a justified `IGNORE/FC-*/CK-*` (see the runtime `guide_doc/design_spec_line_map.md`). ToffeeUT uses the actual input inventory and maps lines to checkpoint IDs or a justified `IGNORE` (see the runtime `guide_doc/ut_stages.md`). Both limit mapping ranges to 100 physical lines.
 
