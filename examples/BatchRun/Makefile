@@ -1,4 +1,5 @@
 # Run serial verification while retaining each task's original workspace.
+SHELL := /bin/bash
 PYTHON ?= python3
 REPO_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 BATCH_OUTPUT ?= $(REPO_ROOT)/examples/BatchRun/output
@@ -12,17 +13,16 @@ api_batch: backend_args := --backend langchain --loop
 mcp_batch: backend_args := --backend blank --mcp-server --mcp-server-host 127.0.0.1 --mcp-server-port -1 --human
 api_batch mcp_batch:
 	@mkdir -p "$(BATCH_OUTPUT)"
-	@set -eu; \
+	@set -euo pipefail; \
 		output=$$(cd "$(BATCH_OUTPUT)" && pwd -P); \
 		batch=$$(mktemp -d "$$output/$@.XXXXXX"); \
 		printf 'Batch workspace: %s\n' "$$batch"; \
 		for dut in $(DUTS); do \
-			workspace="$$batch/$$dut"; \
-			printf 'Preparing %s in %s\n' "$$dut" "$$workspace"; \
-			$(PYTHON) "$(REPO_ROOT)/ucagent.py" prepare-workspace \
+			printf 'Preparing %s under %s\n' "$$dut" "$$batch"; \
+			workspace=$$($(PYTHON) "$(REPO_ROOT)/ucagent.py" "$$batch" "$$dut" --prepare-only \
 				--application "$(APPLICATION)" \
-				--source "$(REPO_ROOT)/examples/$$dut" --workspace "$$workspace" --dut "$$dut" \
-				--options '$(PREPARE_OPTIONS)'; \
+				--source "$(REPO_ROOT)/examples/$$dut" \
+				--prepare-options '$(PREPARE_OPTIONS)' $(if $(strip $(CFG)),--config "$(CFG)") | tail -n 1); \
 			$(PYTHON) "$(REPO_ROOT)/ucagent.py" "$$workspace" "$$dut" \
 				--agent-mode single --application "$(APPLICATION)" --no-embed-tools --exit-on-completion \
 				--log-file "$$workspace/ucagent.log" --msg-file "$$workspace/messages.log" \

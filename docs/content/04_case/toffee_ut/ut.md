@@ -34,7 +34,7 @@ ucagent toffee-ut /abs/workspace MyDUT --output ut_project \
   --agent-mode single --backend opencode --no-embed-tools --tui --loop
 ```
 
-源码示例用 `make continue_Adder ARGS='--tui --loop'` 续跑，并重传[原来的 Make 参数](../../02_usage/15_workspaces.md)。按实际走到的阶段检查结果：
+源码示例用 `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'` 续跑，并重传[原来的 Make 参数](../../02_usage/15_workspaces.md)。按实际走到的阶段检查结果：
 
 | 到了哪一步 | 核对什么 |
 | --- | --- |

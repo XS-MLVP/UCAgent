@@ -1,0 +1,337 @@
+"""Adapt explicit Web launch forms to the shared task queue."""
+from __future__ import annotations
+
+import copy
+import json
+import logging
+import os
+import shlex
+from pathlib import Path, PurePosixPath
+import shutil
+import uuid
+
+import yaml
+
+from ucagent.core.multi_agent.global_agent.catalog import GlobalWorkflowCatalog
+from ucagent.core.multi_agent.global_agent.session_contracts import SuperProfile, global_policy
+from ucagent.interfaces.server.api_master.common import _plain_config_value
+
+
+def object_field(fields, name):
+    """Validate a JSON form field at the HTTP input boundary."""
+    value = json.loads(fields.get(name, "{}"))
+    if not isinstance(value, dict):
+        raise ValueError(f"{name} must be a JSON object")
+    return value
+
+
+class ManualLaunchMixin:
+    """Translate sources and operator settings without allocating task identities."""
+
+    def _manual_launch_definitions(self):
+        """Expose workflow declarations and configured Multi launch profiles."""
+        catalog = GlobalWorkflowCatalog(self.cfg)
+        configured = self.cfg.get_value("multi.global.launch_profiles", {})
+        profiles = configured.as_dict() if hasattr(configured, "as_dict") else dict(configured)
+        workflows = [{"workflow": entry.ref, "purpose": entry.workflow.purpose,
+                      "inputs": dict(entry.workflow.inputs), "unavailable": entry.unavailable,
+                      "launch_source_help": entry.workflow.launch_source_help}
+                     for entry in catalog.entries.values()]
+        return catalog, workflows, profiles
+
+    def _manual_launch_source(self, fields):
+        """Resolve a selected DUT directory from an allowed source root."""
+        root = self._get_launch_root(fields.get("source_root", ""))
+        if not fields.get("source_path") and root["path"] == str(Path(__file__).resolve().parents[4] / "examples"):
+            raise ValueError("Choose a DUT directory under examples")
+        source = Path(self._safe_under_root(root["path"], fields.get("source_path", ""))).resolve(strict=True)
+        if not source.is_dir():
+            raise ValueError("Select a DUT source directory")
+        upload = fields.get("upload_id")
+        uploads = Path(self.workspace) / ".ucagent/manual_launch_uploads"
+        if source.is_relative_to(uploads) or upload:
+            if (source.parent != uploads or source.name != upload or root["path"] != str(source)
+                    or not root["id"].startswith("upload-")):
+                raise ValueError("Upload and source do not match. Select the original upload again.")
+        return source
+
+    def _manual_source_files(self, fields, source):
+        """Validate every selected file against the chosen DUT directory."""
+        files = json.loads(fields.get("source_files", "[]"))
+        if not isinstance(files, list) or not files or any(not isinstance(item, str) for item in files):
+            raise ValueError("Select at least one DUT source file")
+        selected = []
+        for item in files:
+            path = PurePosixPath(item)
+            if path.is_absolute() or ".." in path.parts or not path.parts:
+                raise ValueError(f"Invalid selected source file: {item}")
+            candidate = source / Path(*path.parts)
+            resolved = candidate.resolve(strict=True)
+            if not resolved.is_relative_to(source) or candidate.is_symlink() or not resolved.is_file():
+                raise ValueError(f"Selected source file is not a regular file: {item}")
+            selected.append(path.as_posix())
+        if len(set(selected)) != len(selected):
+            raise ValueError("Selected source files contain duplicates")
+        categories = json.loads(fields.get("source_categories", "{}"))
+        if not isinstance(categories, dict) or set(categories) != set(selected):
+            raise ValueError("Every selected DUT file must have a category")
+        if any(not isinstance(value, str) or value not in {"main_verilog", "rtl_extra", "requirement", "spec", "config", "misc"}
+               for value in categories.values()):
+            raise ValueError("Selected DUT file has an invalid category")
+        return selected, categories
+
+    def _cleanup_manual_upload(self, workspace):
+        """Release only the upload claimed by this workspace, after publishing task state."""
+        token = workspace.get("manual_upload")
+        if token and self._release_upload(token, workspace["workflow_preparation"]["source_workspace"], workspace["task_id"]):
+            workspace.pop("manual_upload")
+            self._save_db()
+
+    def _release_upload(self, token, expected_source, owner):
+        """Remove a matching private upload and tolerate an already removed directory."""
+        source = Path(self.workspace) / ".ucagent/manual_launch_uploads" / token
+        try:
+            if not token.isalnum() or source.resolve() != source or str(source) != expected_source:
+                logging.getLogger(__name__).error("Upload ownership changed for %s; refusing cleanup", owner)
+                return False
+            shutil.rmtree(source)
+        except OSError as error:
+            if not isinstance(error, FileNotFoundError) or source.exists():
+                logging.getLogger(__name__).exception("Cannot release upload for %s", owner)
+                return False
+        return True
+
+    def _manual_upload_files(self, files):
+        """Store browser uploads in an isolated source directory for one launch."""
+        token = uuid.uuid4().hex
+        source = Path(self.workspace) / ".ucagent" / "manual_launch_uploads" / token
+        if source.resolve() != source:
+            raise ValueError("The upload directory must be inside Master storage without symlinks")
+        source.mkdir(parents=True, exist_ok=False)
+        names = set()
+        try:
+            for upload in files:
+                name = Path(upload.filename or "").name
+                if name in {"", ".", ".."} or name in names:
+                    raise ValueError("Uploaded files must have unique file names")
+                names.add(name)
+                with (source / name).open("xb") as destination:
+                    shutil.copyfileobj(upload.file, destination)
+            if not names:
+                raise ValueError("Select at least one file to upload")
+        except Exception:
+            self._release_upload(token, str(source), "incomplete upload")
+            raise
+        root = {"id": "upload-" + uuid.uuid4().hex, "name": token, "path": str(source)}
+        with self._launch_lock:
+            self._launch_uploads[root["id"]] = root
+        return {"root": root, "files": [{"name": name, "path": name, "size": (source / name).stat().st_size}
+                                         for name in sorted(names)], "upload_id": token}
+
+    def _manual_apply_yaml(self, root_id, path):
+        """Read launch settings and categorized file references from a server YAML file."""
+        root = self._get_launch_root(root_id)
+        yaml_file = Path(self._safe_under_root(root["path"], path)).resolve(strict=True)
+        if yaml_file.suffix.lower() not in {".yaml", ".yml"} or not yaml_file.is_file():
+            raise ValueError("Select a .yaml or .yml launch configuration")
+        try:
+            data = yaml.safe_load(yaml_file.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError as error:
+            raise ValueError(f"Invalid launch YAML: {error}") from error
+        if not isinstance(data, dict):
+            raise ValueError("Launch YAML root must be a mapping")
+        fields = {}
+        aliases = {"task_name": ("task_name", "task"), "dut_name": ("dut_name", "dut", "target_dut"),
+                   "selected_module": ("selected_module", "module", "top_module", "main_module", "dut_module"),
+                   "config": ("config", "config_path", "cfg"), "backend": ("backend",),
+                   "output": ("output",), "launch_mode": ("launch_mode",), "workspace_base": ("workspace_base",),
+                   "master": ("master",)}
+        for target, keys in aliases.items():
+            for key in keys:
+                value = data.get(key)
+                if target in {"backend", "launch_mode"} and value is not None and not isinstance(value, str):
+                    raise ValueError(f"Launch YAML {target} must be a name")
+                if isinstance(value, (str, int, float)) and str(value).strip():
+                    fields[target] = str(value)
+                    break
+        if "launch_mode" in fields:
+            from ucagent.interfaces.server.api_master.common import _normalize_launch_mode
+            fields["launch_mode"] = _normalize_launch_mode(fields["launch_mode"])
+            if fields["launch_mode"] not in self._enabled_launch_modes():
+                raise ValueError(f"Launch mode {fields['launch_mode']!r} is not enabled")
+        buckets = {"main_verilog": [], "rtl_extra": [], "requirement": [], "spec": [], "config": [], "misc": []}
+        file_map = data.get("files", {})
+        if isinstance(file_map, dict):
+            for category, values in file_map.items():
+                normalized = str(category).lower().replace("-", "_")
+                target = {"main": "main_verilog", "main_rtl": "main_verilog", "rtl": "rtl_extra",
+                          "extra_rtl": "rtl_extra", "requirements": "requirement", "verification_needs": "requirement",
+                          "docs": "spec"}.get(normalized, normalized)
+                if target not in buckets:
+                    target = "misc"
+                buckets[target].extend(values if isinstance(values, list) else [values])
+        elif isinstance(file_map, list):
+            for entry in file_map:
+                if isinstance(entry, dict):
+                    category = str(entry.get("type", entry.get("category", "misc"))).lower().replace("-", "_")
+                    values = entry.get("path", entry.get("paths", []))
+                    target = {"main": "main_verilog", "main_rtl": "main_verilog", "rtl": "rtl_extra",
+                              "extra_rtl": "rtl_extra", "requirements": "requirement", "verification_needs": "requirement",
+                              "docs": "spec"}.get(category, category)
+                    buckets[target if target in buckets else "misc"].extend(values if isinstance(values, list) else [values])
+                else:
+                    buckets["misc"].append(entry)
+        elif file_map:
+            raise ValueError("'files' in launch YAML must be a mapping or list")
+        for key, category in (("main_rtl", "main_verilog"), ("main", "main_verilog"), ("filelist", "rtl_extra"),
+                              ("rtl", "rtl_extra"), ("source_extra", "rtl_extra"), ("requirement", "requirement"),
+                              ("verification_needs", "requirement"), ("doc", "spec"), ("spec", "spec"),
+                              ("config_files", "config"), ("misc", "misc")):
+            value = data.get(key)
+            if value:
+                buckets[category].extend(value if isinstance(value, list) else [value])
+        root_path = Path(root["path"]).resolve()
+        yaml_dir = yaml_file.parent
+        config_ref = fields.get("config")
+        if config_ref:
+            buckets["config"].append(config_ref)
+        resolved = {}
+        for category, paths in buckets.items():
+            for raw in paths:
+                if not isinstance(raw, str) or not raw.strip():
+                    raise ValueError("YAML file references must be non-empty paths")
+                candidate = (yaml_dir / raw).resolve()
+                if not candidate.is_relative_to(root_path):
+                    raise ValueError(f"YAML file reference must stay within the selected source root: {raw}")
+                if not candidate.is_file():
+                    raise ValueError(f"YAML referenced file does not exist: {raw}")
+                if resolved.setdefault(candidate, category) != category:
+                    raise ValueError(f"Conflicting categories for YAML input: {raw}")
+        source_dir = Path(os.path.commonpath([yaml_dir, *(path.parent for path in resolved)]))
+        categories = {path.relative_to(source_dir).as_posix(): category for path, category in resolved.items()}
+        if config_ref:
+            fields["config"] = (yaml_dir / config_ref).resolve().relative_to(source_dir).as_posix()
+            if categories[fields["config"]] != "config":
+                raise ValueError("The launch configuration must be categorized as config")
+        relative = source_dir.relative_to(root_path).as_posix()
+        return {"source_path": "" if relative == "." else relative, "fields": fields,
+                "source_files": list(categories), "source_categories": categories}
+
+    def _manual_launch_request(self, fields):
+        """Adapt form choices for both command preview and task submission."""
+        mode = fields.get("agent_mode")
+        if mode not in {"single", "multi"}:
+            raise ValueError("Select Single or Multi mode")
+        catalog, _, profiles = self._manual_launch_definitions()
+        entry = catalog.resolve(fields.get("workflow", ""))
+        dut = fields.get("dut_name", "").strip() or fields.get("selected_module", "").strip()
+        task_name = fields.get("task_name", "").strip() or None
+        advanced = object_field(fields, "launch_options")
+        allowed = set(_plain_config_value(self.cfg.get_value("launch.default_args", {}))) | {"extra_args"}
+        allowed -= {"task_name", "agent_mode", "applications", "launch_mode", "use_zip_workspace",
+                    "config", "backend", "output", "master", "workspace_base"}
+        if set(advanced) - allowed:
+            raise ValueError(f"Unknown launch options: {sorted(set(advanced) - allowed)}")
+        submission = uuid.uuid4().hex
+        req = {**advanced, "agent_role": "super" if mode == "multi" else "single",
+            "workflow": entry.ref, "applications": [entry.ref], "application_sources": [entry.owner.selector],
+            "dut_name": dut, "task_name": task_name, "instruction": f"{entry.workflow.purpose} DUT {dut}.",
+            "inputs": object_field(fields, "inputs"), "preparation": object_field(fields, "preparation"),
+            "env": object_field(fields, "env"), "submission_key": submission,
+            "launch_mode": fields.get("launch_mode", "process"), "use_zip_workspace": False}
+        for name in ("config", "backend", "output", "master", "workspace_base"):
+            if fields.get(name, "").strip():
+                req[name] = fields[name].strip()
+        settings = SuperProfile(task=object_field(fields, "workflow_settings")).task
+        if mode == "multi":
+            profile_name = fields.get("launch_profile", "standard")
+            if profile_name not in profiles:
+                raise ValueError(f"Unknown Multi launch profile: {profile_name}")
+            profile = copy.deepcopy(profiles[profile_name])
+            profile["task"] = {**profile.get("task", {}), **settings}
+            if "config" in req:
+                profile["config"] = req["config"]
+            if "backend" in req:
+                profile.setdefault("super", {}).setdefault("agent", {}).setdefault("backend", {})["key_name"] = req.pop("backend")
+            launch_keys = {"loop", "loop_msg", "no_embed_tools", "exit_on_completion"}
+            launch = {key: req.pop(key) for key in launch_keys if key in req}
+            if launch:
+                profile.setdefault("super", {}).setdefault("launch", {}).update(launch)
+            profile = SuperProfile.model_validate(profile)
+            req.update(profile=profile.model_dump(exclude_unset=True), launch_profile=profile_name,
+                config=profile.config, preparation_timeout=profile.preparation_timeout,
+                resources=profile.resources, owner_session_id="web", request_id=submission,
+                execution_policy=global_policy(self.cfg).execution_policy(),
+                execution_config={"layers": [], "overrides": []})
+        else:
+            req.update(agent_mode="single", override=settings)
+        from ucagent.runtime.agent_sessions import CONFIG_APPLICATION_SOURCES_ENV
+        req["env"][CONFIG_APPLICATION_SOURCES_ENV] = json.dumps({
+            name: item.source if item.python_import_root is not None else item.selector
+            for name, item in catalog.plugins.items() if item.plugin.kind == "application"})
+        source = self._manual_launch_source(fields)
+        req["source_workspace"] = str(source)
+        if fields.get("upload_id"):
+            req["upload_root"] = fields["source_root"]
+        req["source_files"], req["source_categories"] = self._manual_source_files(fields, source)
+        if fields.get("config", "").strip():
+            config = Path(req["config"])
+            candidate = (source / config).resolve(strict=True)
+            if candidate.is_relative_to(source):
+                relative = candidate.relative_to(source).as_posix()
+                if req["source_categories"].get(relative) != "config":
+                    raise ValueError("Select the launch configuration as a Config file")
+                req["source_config"] = relative
+            elif not config.is_absolute() or not candidate.is_file():
+                raise ValueError("Select a valid configuration within the DUT directory")
+            req["config"] = str(candidate)
+        if not entry.workflow.launch_source_help:
+            if list(req["source_categories"].values()).count("main_verilog") != 1:
+                raise ValueError("Tag exactly one selected DUT file as Main RTL")
+            if list(req["source_categories"].values()).count("requirement") != 1:
+                raise ValueError("Tag exactly one selected DUT file as Verification Needs")
+        if entry.workflow.validate_launch_source:
+            entry.workflow.validate_launch_source(source=source, dut_name=dut, categories=req["source_categories"],
+                                                  output=req.get("output") or self.cfg.get_value("launch.default_args.output"))
+        backend = fields.get("backend", "").strip()
+        if backend:
+            from ucagent.core.agent.settings import resolve_agent_config
+            from ucagent.util.config import get_config
+            # Resolve the child's scope. Master's own backend declarations may be different.
+            try:
+                cfg = get_config(config_file=req.get("config"), workspace=self.workspace,
+                                 workflow_config_file=entry.workflow.config_file, discovery=True,
+                                 config_cwd=self.workspace)
+                agent = req.get("profile", {}).get("super", {}).get("agent")
+                resolved = resolve_agent_config(cfg, req["agent_role"], profile_agent=agent)
+            except (AssertionError, TypeError, ValueError, OSError, yaml.YAMLError) as error:
+                raise ValueError(f"Cannot resolve backend {backend!r}. Check the task configuration and profile.") from error
+            choices = _plain_config_value(resolved.get_value("agent.backend", {}))
+            if not isinstance(choices.get(backend), dict) or not choices[backend].get("clss"):
+                raise ValueError(f"Unknown backend {backend!r}. Select a backend declared in the task configuration.")
+        return req
+
+    def _start_manual_launch(self, fields):
+        """Submit explicit form settings through the existing managed task queue."""
+        return self._run_task_launch(self._manual_launch_request(fields))
+
+    def _preview_manual_launch(self, fields):
+        """Reuse the executor's command builder without reserving or starting a task."""
+        from ucagent.util.redaction import REDACTED, redact_config, redact_command
+        req = self._normalized_launch_request(self._manual_launch_request(fields))
+        from ucagent.runtime.workspace_preparation import resolve_task_workflow
+        self._validate_workflow_request(req, resolve_task_workflow(req))
+        req.update(task_id="<task-id>", workspace_id="<workspace-id>", client_id="<client-id>")
+        req = self._managed_launch_request(req)
+        if "override" in req:
+            req["override"] = redact_config(req["override"])
+        req["master"] = fields.get("master", "").split()[0] if fields.get("master", "").strip() else "<master-address>"
+        req["export_cmd_api"] = "<cmd-api-address> [redacted]"
+        for key in ("web_console", "web_terminal"):
+            value = req.get(key)
+            if isinstance(value, str) and len(value.split()) > 1:
+                req[key] = value.split()[0] + " " + REDACTED
+        prepared = {"workspace_dir": str(Path(self.workspace) / "<task-directory>"), "dut_name": req["dut_name"]}
+        argv, _ = self._build_ucagent_command(req, prepared,
+            {"host": "<host>", "port": "<port>", "password": REDACTED})
+        return {"command": shlex.join(redact_command(["ucagent", *argv[2:]]))}

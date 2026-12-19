@@ -11,8 +11,10 @@ from ucagent.core.multi_agent.global_agent.service import GlobalAgentService
 from ucagent.core.multi_agent.global_agent.result import verify_workflow_run_result
 from ucagent.core.tools.global_agent import global_tools
 from ucagent.core.tools.uctool import to_mcp_tool
+from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
 from ucagent.runtime.agent_sessions import AgentSessions
 from ucagent.util.persistence import DirectoryLease
+from ucagent.util.project import format_task_id, task_directory
 from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
 
 
@@ -31,7 +33,7 @@ class Entry:
         return {"workflow": self.ref, "purpose": "Produce", "inputs": self.workflow.inputs, "outputs": self.workflow.outputs}
 
 
-class Client:
+class Client(MasterTaskClient):
     """Record HTTP contract calls while retaining authoritative simulated Master records."""
 
     def __init__(self):
@@ -144,9 +146,10 @@ class Client:
         if path == "/api/workspaces":
             return {"workspaces": [{key: row[key] for key in ("workspace_dir", "workspace_id", "workflow_preparation") if key in row} for row in self.rows.values()]}
         if path == "/api/tasks":
-            task_id = f"task-{len(self.rows) + 1:06d}"
+            task_id = format_task_id(len(self.rows) + 1)
             row = {**body, "task_id": task_id, "workspace_id": task_id, "client_id": "client-1",
-                   "workspace_dir": f"/managed/{task_id}", "process_status": "waiting", "cmd_api": {}}
+                   "workspace_dir": str(task_directory("/managed", task_id, body["dut_name"], body["workflow"], body.get("task_name"))),
+                   "process_status": "waiting", "cmd_api": {}}
             self.rows[task_id] = row
         elif path == "/api/relaunch":
             row = self.rows[body["task_id"]]
@@ -191,7 +194,7 @@ def test_default_reopens_references_and_does_not_duplicate_running_task(runtime)
     runtime.client.rows[first["task_id"]]["process_status"] = "running"
     restored = AgentSessions(runtime.service, runtime.workspace, client=runtime.client)
     second = start(restored, request_id="next-request")
-    assert restored.session_id == "default"
+    assert restored.session_id == "global"
     assert first["task_id"] == second["task_id"]
     assert len([call for call in runtime.client.calls if call[0] == "POST"]) == 1
     assert restored.references.keys() == runtime.references.keys()
@@ -283,7 +286,7 @@ def test_receipt_fences_identity_and_recomputes_evidence(tmp_path, mutation):
     (workspace / "out").mkdir(parents=True)
     artifact = workspace / "out/result.txt"
     artifact.write_text("evidence")
-    payload = {"task_id": "task-000001", "workspace_id": "task-000001", "client_id": "client-1",
+    payload = {"task_id": "task-1", "workspace_id": "task-1", "client_id": "client-1",
                "workflow": "p:produce", "status": "succeeded", "stages": [{"index": 0, "name": "verify", "completed": True}],
                "artifacts": [{"path": "out/result.txt", "size": 8, "sha256": hashlib.sha256(b"evidence").hexdigest()}]}
     if mutation == "client": payload["client_id"] = "client-old"
@@ -293,9 +296,9 @@ def test_receipt_fences_identity_and_recomputes_evidence(tmp_path, mutation):
     if mutation == "path": payload["artifacts"][0]["path"] = "../secret"
     receipt = tmp_path / "receipt.json"
     receipt.write_text(json.dumps(payload))
-    spec = SuperSpec(task_id="task-000001", workflow="p:produce", applications=["p:produce"], instruction="Verify")
+    spec = SuperSpec(task_id="task-1", workflow="p:produce", applications=["p:produce"], instruction="Verify")
     with pytest.raises(ValueError):
-        verify_workflow_run_result(receipt, workspace, spec, ["out/result.txt"], client_id="client-1", workspace_id="task-000001")
+        verify_workflow_run_result(receipt, workspace, spec, ["out/result.txt"], client_id="client-1", workspace_id="task-1")
 
 
 def test_model_configuration_change_does_not_discard_business_progress(runtime):
@@ -359,13 +362,15 @@ def test_owned_master_close_preserves_tasks_owned_by_other_sessions(runtime):
 
 def test_global_output_does_not_change_source_identity(runtime):
     """Controller and task output changes cannot make identical source work appear new."""
-    root = runtime.workspace / "output/default"
-    engine = AgentSessions(runtime.service, runtime.workspace, client=runtime.client, session_dir=root)
+    root = runtime.workspace / "global/.ucagent"
+    engine = runtime
+    assert engine.root == root
     first = start(engine)
-    assert runtime.client.calls[-1][2]["base_root"] == str(root.parent)
+    assert "base_root" not in runtime.client.calls[-1][2]
     engine.client.rows[first["task_id"]]["process_status"] = "running"
     (root / "runtime-state.txt").write_text("controller changed")
-    output = root.parent / "task-000001/workspace"
+    output = runtime.workspace / "task-1@dut@p@produce"
+    engine.client.rows[first["task_id"]]["workspace_dir"] = str(output)
     output.mkdir(parents=True)
     (output / "not-source.v").write_text("module not_source; endmodule")
     second = start(engine, request_id="next")
@@ -511,17 +516,16 @@ def test_deleted_task_notifies_once_and_other_tasks_continue(runtime, monkeypatc
 
 def test_global_and_attached_tui_share_projection(runtime):
     """Both views fence runtime identities and preserve accepted evidence exactly."""
-    from ucagent.interfaces.terminal.tui.agent_view import DiskRunProvider
+    from ucagent.runtime.views.tasks import TaskViews
     first = start(runtime)
     task = runtime.client.rows[first["task_id"]]
     task.update(process_status="stopped", task_outcome="succeeded", evidence_status="accepted",
                 artifacts={"report": "verified"}, stages=[{"completed": True}],
                 runtime_snapshot={"task_id": first["task_id"], "client_id": first["client_id"],
                                   "process_status": "running", "artifacts": {}, "stages": [], "statistics": {"calls": 5}})
-    provider = DiskRunProvider.__new__(DiskRunProvider)
-    provider.client = runtime.client
-    row = runtime.agent_status(first["task_id"])
-    assert row == provider.agent_status(first["task_id"])
+    attached = TaskViews(runtime.client)
+    row, _ = runtime.task_views.super_snapshot(first["task_id"])
+    assert row == attached.super_snapshot(first["task_id"])[0]
     assert row["process_status"] == "stopped" and row["artifacts"] == {"report": "verified"}
     assert row["stages"] == [{"completed": True}] and row["statistics"] == {"calls": 5}
     task["runtime_snapshot"]["client_id"] = "another-execution"
@@ -638,3 +642,44 @@ def test_followup_inputs_and_task_identity_survive_global_reopen(runtime):
         assert len([call for call in runtime.client.calls if call[1] == "/api/tasks"]) == 2
     finally:
         restored.close()
+
+
+def test_named_super_business_reuse_is_scoped_to_the_requested_name(runtime):
+    """A name selects a compatible task without changing its business fingerprint."""
+    def named(name):
+        return runtime.start_super(dict(workflow="p:produce", dut_name="dut",
+            source_workspace=str(runtime.workspace), instruction="Verify", task_name=name))
+    first = named("Adder")
+    second = named("Adder-2")
+    assert first["task_id"] != second["task_id"]
+    assert first["business_key"] == second["business_key"]
+    runtime.client.rows[first["task_id"]]["process_status"] = "running"
+    assert named("Adder")["task_id"] == first["task_id"]
+    assert len(runtime.client.rows) == 2
+
+
+def test_explicit_single_controls_do_not_create_super_ownership(runtime, monkeypatch):
+    """Single control stays outside scheduling, notifications, evidence and shutdown."""
+    key = "project-local"
+    runtime.client.rows[key] = dict(task_id=key, workspace_id=key, client_id="client-1",
+        workspace_dir=str(runtime.workspace / "Adder"), agent_role="single", workflow="other:ut",
+        process_status="running", execution="running", cmd_api={"status": "running"})
+    commands = []
+    monkeypatch.setattr(runtime.client, "single_command", lambda *args: commands.append(args))
+    assert [row["task_id"] for row in runtime.list_agents()["agents"]] == [key]
+    def events(task_id, *, view, client_id, **selection):
+        assert task_id == key and client_id == "client-1" and view == "message"
+        return {"client_id": client_id, "data": [{"text": "x" * 9000}, {"text": "latest"}]}
+    monkeypatch.setattr(runtime.client, "events_page", events)
+    output = runtime.agent_status(key, view="message")["recent_output"]
+    assert len(output["text"]) == 8192 and output["text"].endswith("latest")
+    assert runtime.pause_super(key, control_id="pause")["execution"] == "paused"
+    assert runtime.continue_super(key, "resume", control_id="continue")["accepted"]
+    assert runtime.message_super(key, "check", control_id="message")["accepted"]
+    assert commands == [(key, "client-1", "loop", "resume"), (key, "client-1", "workflow_message", "check")]
+    runtime.cancel_super(key, control_id="stop")
+    runtime.client.rows[key]["process_status"] = "stopped"
+    assert runtime.continue_super(key, control_id="restart")["agent_role"] == "single"
+    assert not runtime.current_tasks and not runtime.references and not runtime.has_active()
+    runtime.client.rows[key]["workspace_dir"] = str(runtime.workspace.parent / "external")
+    assert not runtime.list_agents()["agents"]

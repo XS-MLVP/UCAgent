@@ -56,18 +56,35 @@ assert ToffeeUTChecker is defined_checker
     subprocess.run([sys.executable, '-B', '-c', script, str(ROOT / 'src')], cwd=tmp_path, check=True)
 
 
+def test_bundled_plugin_accepts_the_installed_v3_host(monkeypatch):
+    """The wheel must load its own default workflow after the breaking API release."""
+    from ucagent.core.plugins import PluginError
+
+    monkeypatch.setattr("ucagent.core.plugins.SOURCE_TREE_RUNTIME", False)
+    monkeypatch.setattr("ucagent.core.plugins.__version__", "3.0.0")
+    validate_plugin(get_plugin(), check_dependencies=False)
+    monkeypatch.setattr("ucagent.core.plugins.__version__", "4.0.0")
+    with pytest.raises(PluginError, match="requires UCAgent"):
+        validate_plugin(get_plugin(), check_dependencies=False)
+
+
 def test_workflow_selectors_resolve_to_their_own_entry_and_stage_file():
     """Keep every selectable workflow paired with its own preparation, stages and resources."""
+    from toffee_ut.workflows.bug_review import prepare_review_workspace, validate_review_source
+    from toffee_ut.workspace.source_staging import prepare_toffee_workspace
+
     plugin = validate_plugin(get_plugin())
     assert plugin.default_workflow_name == 'ut'
     assert [w.name for w in plugin.workflows] == ['ut', 'review', 'fix', 'adopt', 'bug_review']
+    preparation = {'ut': prepare_toffee_workspace, 'bug_review': prepare_review_workspace}
     for workflow in plugin.workflows:
         entry = import_module(f'toffee_ut.workflows.{workflow.name}')
         assert workflow.template_context_factory is entry.prepare_context
         assert workflow.config_file == Path(entry.__file__).with_suffix('.yaml')
         assert workflow.guide_doc_paths == (plugin.root / 'guide_doc',)
         assert workflow.skill_paths == ((plugin.root / 'skills',) if workflow.name in {'ut', 'adopt'} else ())
-        assert callable(workflow.prepare_workspace) == (workflow.name == 'ut')
+        assert workflow.prepare_workspace is preparation.get(workflow.name)
+        assert workflow.validate_launch_source is (validate_review_source if workflow.name == 'bug_review' else None)
 
 
 def test_descriptor_manifest_packaging_and_mcp_contracts(tmp_path):

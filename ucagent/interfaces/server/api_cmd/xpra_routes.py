@@ -6,7 +6,7 @@ from typing import Literal
 from urllib.parse import quote, unquote, urlsplit
 
 import aiohttp
-from fastapi import APIRouter, Request, WebSocket
+from fastapi import HTTPException, APIRouter, Request, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.routing import APIRoute
@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr, TypeAdapter, Valid
 
 from ucagent.util.config import Config
 
+from ucagent.interfaces.server.api_cmd.actor_workspace import actor_key, live_target
 from ucagent.interfaces.server.api_cmd.transport import XpraBrowserAccess, authorize_websocket, relay_websocket
 from ucagent.interfaces.server.api_cmd.xpra import XpraError
 
@@ -81,7 +82,7 @@ class _XpraRoute(APIRoute):
         return handle
 
 
-def register_xpra_routes(app, server):
+def register_xpra_routes(app, server, *, allow_waveform=True):
     """Attach feature routes, resolving the current manager after server restarts."""
     router = APIRouter(prefix="/api/xpra", tags=["Xpra"], route_class=_XpraRoute)
     templates = Path(__file__).resolve().parents[1] / "templates"
@@ -119,31 +120,41 @@ def register_xpra_routes(app, server):
                             headers={"Cache-Control": "no-store"})
 
     @router.get("/sessions")
-    def sessions():
+    def sessions(request: Request):
         """List only sessions owned by this CMD service."""
-        return server._xpra.list()
+        return server._xpra.list(actor=actor_key(request.query_params))
 
     @router.post("/sessions", status_code=201)
     def create(body: _CreateSession | _WaveSession, request: Request):
         """Launch a session and return only after its HTML5 endpoint is ready."""
         if isinstance(body, _WaveSession):
+            if not allow_waveform:
+                raise HTTPException(400, "Open a copied file from the history viewer")
             return server._waveform_launch.create(body.wave_meta, request)
-        return server._xpra.create(**body.model_dump())
+        options = body.model_dump()
+        if "actor" in request.query_params:
+            options["actor"] = actor_key(request.query_params)
+            root = Path(request.state.actor_target.root)
+            cwd = (root / body.cwd).resolve()
+            if not cwd.is_relative_to(root):
+                raise HTTPException(403, "Working directory must remain inside the Sub workspace")
+            options["cwd"] = str(cwd.relative_to(Path(server.agent.workspace).resolve()))
+        return server._xpra.create(**options)
 
     @router.get("/sessions/{session_id}")
-    def details(session_id: str):
+    def details(session_id: str, request: Request):
         """Return state, diagnostics and a bounded log tail for one owned session."""
-        return server._xpra.get(session_id)
+        return server._xpra.get(session_id, actor=actor_key(request.query_params))
 
     @router.delete("/sessions/{session_id}")
-    def delete(session_id: str):
+    def delete(session_id: str, request: Request):
         """Stop and delete one owned session without touching other services."""
-        return server._xpra.delete(session_id)
+        return server._xpra.delete(session_id, actor=actor_key(request.query_params))
 
     @router.post("/sessions/{session_id}/connect", status_code=204)
     def connect(session_id: str, request: Request):
         """Renew an authenticated browser's grant before each connection attempt."""
-        server._xpra.socket_path(session_id)
+        server._xpra.socket_path(session_id, actor=actor_key(request.query_params))
         return browser_access.grant(request, Response(status_code=204))
 
     @router.get("/sessions/{session_id}/view", response_class=HTMLResponse)
@@ -159,7 +170,7 @@ def register_xpra_routes(app, server):
         decoded = unquote(path)
         if any(part in (".", "..") for part in decoded.split("/")) or "\\" in decoded or "\0" in decoded:
             raise XpraError(422, "XPRA_PATH_INVALID", "The requested client path is invalid.", "Open the session display page again.")
-        socket_path = server._xpra.socket_path(session_id)
+        socket_path = server._xpra.socket_path(session_id, actor=actor_key(request.query_params))
         # Own the connection UI instead of exposing Xpra's separate login flow.
         # Relative locations keep both direct and Master-prefixed URLs intact.
         if path in ("", "index.html", "connect.html"):
@@ -200,8 +211,14 @@ def register_xpra_routes(app, server):
         """Authenticate the upgrade and relay Xpra without sharing terminal state."""
         if not await authorize_websocket(websocket, server.password, browser_access):
             return
+        query = websocket.query_params
         try:
-            socket_path = server._xpra.socket_path(session_id)
+            if "actor" in query:
+                live_target(server, query)
+            socket_path = server._xpra.socket_path(session_id, actor=actor_key(query))
+        except HTTPException:
+            await websocket.close(code=4403, reason="Sub attempt unavailable")
+            return
         except XpraError as exc:
             await websocket.close(code=4404 if exc.status == 404 else 4503, reason=exc.detail["message"])
             return

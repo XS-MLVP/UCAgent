@@ -23,10 +23,10 @@ ucagent --agent-mode multi --backend opencode --tui
 ucagent <工作区> <目标名> --application <应用ID>:<工作流名> --backend opencode --tui
 ```
 
-例如，[用 ToffeeUT 验证自己的电路](02_normal_mode.md)时，`toffee-ut:ut` 是工作流，`workspace/Adder` 是工作区，`Adder` 是目标名：
+例如，[用 ToffeeUT 验证自己的电路](02_normal_mode.md)时，`toffee-ut:ut` 是工作流，`workspace/task-1@Adder@toffee-ut@ut` 是工作区，`Adder` 是目标名：
 
 ```bash
-ucagent workspace/Adder Adder --application toffee-ut:ut --backend opencode --tui
+ucagent workspace/task-1@Adder@toffee-ut@ut Adder --application toffee-ut:ut --backend opencode --tui
 ```
 
 在终端界面输入 `loop` 开始执行。要在 single 启动后立即执行，给启动命令加 `--loop`（`-l`）。无本地界面的启动规则见[运行控制](../02_usage/10_runtime_control.md)。

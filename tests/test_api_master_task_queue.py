@@ -1,3 +1,4 @@
+from master_workspace_fixture import ready_workspace
 """Focused tests for the master-mode parallel task limit and waiting queue."""
 
 import os
@@ -39,28 +40,10 @@ def _queue_server(max_task_count):
         yield server
 
 
-def _add_compiled_workspace(server):
-    ws = server._create_workspace()
-    server._ensure_workspace_materialized(ws["workspace_id"])
-    picker_workspace = ws["picker_workspace"]
-    with open(os.path.join(picker_workspace, "Adder.v"), "w", encoding="utf-8") as fh:
-        fh.write("module Adder(); endmodule\n")
-    with server._workspaces_lock:
-        server._workspaces[ws["workspace_id"]]["compile"] = {
-            "status": "success",
-            "simulator": "verilator",
-            "picker_workspace": picker_workspace,
-            "dut_name": "Adder",
-            "selected_module": "Adder",
-            "picker_extra_args": [],
-        }
-    return ws
-
-
 def _fake_launch_factory(server):
     calls = []
 
-    def fake_launch(req, ws, prepared, compile_info, picker_status):
+    def fake_launch(req, ws, prepared):
         calls.append(str(req.get("workspace_id") or ""))
         task = server._create_task_record({
             "task_id": str(ws.get("task_id") or req.get("workspace_id") or ""),
@@ -86,7 +69,6 @@ def _launch(client, ws, task_name="task"):
             "workspace_id": ws["workspace_id"],
             "selected_module": "Adder",
             "dut_name": "Adder",
-            "task_name": task_name,
         },
     )
     assert response.status_code == 200
@@ -120,9 +102,9 @@ def test_max_task_count_reads_config_and_falls_back_to_default():
 def test_launch_queues_when_saturated_and_dispatches_in_order():
     with _queue_server(1) as server:
         client = TestClient(server._app)
-        ws1 = _add_compiled_workspace(server)
-        ws2 = _add_compiled_workspace(server)
-        ws3 = _add_compiled_workspace(server)
+        ws1 = ready_workspace(server)
+        ws2 = ready_workspace(server)
+        ws3 = ready_workspace(server)
         fake_launch = _fake_launch_factory(server)
 
         with patch.object(server, "_launch_validated_task", side_effect=fake_launch):
@@ -168,39 +150,13 @@ def test_launch_queues_when_saturated_and_dispatches_in_order():
         assert fake_launch.calls == [ws1["workspace_id"], ws2["workspace_id"], ws3["workspace_id"]]
 
 
-def test_waiting_launch_retains_recorded_simulator_without_compiler_discovery():
-    """Queueing and dispatch must reuse the compiled simulator even after candidate priorities change."""
-    with _queue_server(1) as server:
-        client = TestClient(server._app)
-        ws1 = _add_compiled_workspace(server)
-        ws2 = _add_compiled_workspace(server)
-        ws2["compile"]["simulator"] = "vcs"
-        fake_launch = _fake_launch_factory(server)
-        with (
-            patch.object(server, "_picker_simulator_options", side_effect=AssertionError("Unexpected compiler discovery")),
-            patch.object(server, "_launch_validated_task", side_effect=fake_launch) as launcher,
-        ):
-            assert _launch(client, ws1)["task"]["process_status"] == "starting"
-            assert _launch(client, ws2)["task"]["process_status"] == "waiting"
-            queued_request = server._tasks[ws2["task_id"]]["waiting_request"]
-            assert queued_request["simulator"] == "vcs"
-            server.cfg = Config({
-                "launch": {"default_args": {"launch_mode": ["process"], "simulator": ["verilator"]}},
-                "master_api": {"max_task_count": 1},
-            }).freeze()
-            _finish_task(server, ws1["task_id"])
-            server._dispatch_waiting_tasks()
-            assert server._tasks[ws2["task_id"]]["process_status"] == "starting"
-            assert launcher.call_args.args[0]["simulator"] == "vcs"
-        assert fake_launch.calls == [ws1["workspace_id"], ws2["workspace_id"]]
-
 
 def test_new_submission_queues_behind_existing_waiters():
     with _queue_server(1) as server:
         client = TestClient(server._app)
-        ws1 = _add_compiled_workspace(server)
-        ws2 = _add_compiled_workspace(server)
-        ws3 = _add_compiled_workspace(server)
+        ws1 = ready_workspace(server)
+        ws2 = ready_workspace(server)
+        ws3 = ready_workspace(server)
         fake_launch = _fake_launch_factory(server)
 
         with patch.object(server, "_launch_validated_task", side_effect=fake_launch):
@@ -215,11 +171,11 @@ def test_new_submission_queues_behind_existing_waiters():
             assert server._tasks[ws3["task_id"]]["process_status"] == "waiting"
 
 
-def test_delete_waiting_task_cancels_and_removes_workspace_directory():
+def test_delete_waiting_registered_task_preserves_project_directory():
     with _queue_server(1) as server:
         client = TestClient(server._app)
-        ws1 = _add_compiled_workspace(server)
-        ws2 = _add_compiled_workspace(server)
+        ws1 = ready_workspace(server)
+        ws2 = ready_workspace(server)
         fake_launch = _fake_launch_factory(server)
 
         with patch.object(server, "_launch_validated_task", side_effect=fake_launch):
@@ -229,27 +185,27 @@ def test_delete_waiting_task_cancels_and_removes_workspace_directory():
         ws2_dir = ws2["workspace_dir"]
         assert os.path.isdir(ws2_dir)
 
-        response = client.delete(f"/api/task/{ws2['task_id']}")
+        response = client.delete(f"/api/task/{ws2['task_id']}", params={"expected_client_id": server._tasks[ws2["task_id"]]["client_id"]})
 
         assert response.status_code == 200
-        assert response.json()["removed_workspace_dir"] == ws2_dir
-        assert not os.path.exists(ws2_dir)
-        assert ws2["workspace_id"] not in server._workspaces
+        assert response.json()["removed_workspace_dir"] == ""
+        assert os.path.isdir(ws2_dir)
+        assert ws2["workspace_id"] in server._workspaces
         assert ws2["task_id"] not in server._tasks
 
 
 def test_stop_waiting_task_leaves_record_and_workspace_for_relaunch():
     with _queue_server(1) as server:
         client = TestClient(server._app)
-        ws1 = _add_compiled_workspace(server)
-        ws2 = _add_compiled_workspace(server)
+        ws1 = ready_workspace(server)
+        ws2 = ready_workspace(server)
         fake_launch = _fake_launch_factory(server)
 
         with patch.object(server, "_launch_validated_task", side_effect=fake_launch):
             _launch(client, ws1, "one")
             assert _launch(client, ws2, "two")["task"]["process_status"] == "waiting"
 
-        response = client.post(f"/api/task/{ws2['task_id']}/stop", json={})
+        response = client.post(f"/api/task/{ws2['task_id']}/stop", json={"expected_client_id": server._tasks[ws2["task_id"]]["client_id"]})
 
         assert response.status_code == 200
         assert response.json()["message"] == "Task removed from waiting queue"
@@ -265,8 +221,8 @@ def test_stop_waiting_task_leaves_record_and_workspace_for_relaunch():
 def test_dispatch_failure_keeps_failed_task_record():
     with _queue_server(1) as server:
         client = TestClient(server._app)
-        ws1 = _add_compiled_workspace(server)
-        ws2 = _add_compiled_workspace(server)
+        ws1 = ready_workspace(server)
+        ws2 = ready_workspace(server)
         fake_launch = _fake_launch_factory(server)
 
         with patch.object(server, "_launch_validated_task", side_effect=fake_launch):
@@ -290,11 +246,11 @@ def test_dispatch_failure_keeps_failed_task_record():
 def test_reorder_waiting_queue_changes_dispatch_order():
     with _queue_server(1) as server:
         client = TestClient(server._app)
-        ws_active = _add_compiled_workspace(server)
-        ws_a = _add_compiled_workspace(server)
-        ws_b = _add_compiled_workspace(server)
-        ws_c = _add_compiled_workspace(server)
-        ws_d = _add_compiled_workspace(server)
+        ws_active = ready_workspace(server)
+        ws_a = ready_workspace(server)
+        ws_b = ready_workspace(server)
+        ws_c = ready_workspace(server)
+        ws_d = ready_workspace(server)
         fake_launch = _fake_launch_factory(server)
 
         with patch.object(server, "_launch_validated_task", side_effect=fake_launch):
@@ -331,9 +287,9 @@ def test_reorder_waiting_queue_changes_dispatch_order():
 def test_reorder_waiting_queue_validates_payload_and_keeps_order():
     with _queue_server(1) as server:
         client = TestClient(server._app)
-        ws_active = _add_compiled_workspace(server)
-        ws_a = _add_compiled_workspace(server)
-        ws_b = _add_compiled_workspace(server)
+        ws_active = ready_workspace(server)
+        ws_a = ready_workspace(server)
+        ws_b = ready_workspace(server)
         fake_launch = _fake_launch_factory(server)
 
         with patch.object(server, "_launch_validated_task", side_effect=fake_launch):

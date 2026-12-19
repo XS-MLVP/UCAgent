@@ -23,10 +23,10 @@ In the default `single` mode, one agent runs one workflow. Prepare the workspace
 ucagent <workspace> <target> --application <app-id>:<workflow> --backend opencode --tui
 ```
 
-For example, when [verifying a circuit with ToffeeUT](02_normal_mode.md), `toffee-ut:ut` is the workflow, `workspace/Adder` is the workspace and `Adder` is the target:
+For example, when [verifying a circuit with ToffeeUT](02_normal_mode.md), `toffee-ut:ut` is the workflow, `workspace/task-1@Adder@toffee-ut@ut` is the workspace and `Adder` is the target:
 
 ```bash
-ucagent workspace/Adder Adder --application toffee-ut:ut --backend opencode --tui
+ucagent workspace/task-1@Adder@toffee-ut@ut Adder --application toffee-ut:ut --backend opencode --tui
 ```
 
 Enter `loop` in the terminal UI to start. Add `--loop` (`-l`) to the command to start execution immediately in single mode. See [Runtime Control](../02_usage/10_runtime_control.md) for service launches without a local interface.

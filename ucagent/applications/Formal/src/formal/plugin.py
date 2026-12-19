@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ucagent import Plugin, PluginWorkflow
 
-from .preparation import prepare_formal
+from .preparation import prepare_formal, validate_formal_source
 
 from .checkers import (
     BasicInfoStructureChecker,
@@ -46,7 +46,7 @@ def get_plugin() -> Plugin:
         workflows=(
             PluginWorkflow(
                 name="formal",
-                prepare_workspace=prepare_formal,
+                prepare_workspace=prepare_formal, validate_launch_source=validate_formal_source,
                 config_file=root / "workflows" / "formal.yaml",
                 purpose="Generate formal properties, scripts, coverage evidence and bug reports for RTL.",
                 template_dir=root / "templates" / "formal_test",

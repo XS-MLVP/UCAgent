@@ -58,7 +58,7 @@ async def test_initial_layout_and_readable_status_match_original(console):
         assert app.query_one(ConsoleWidget).region.height == 25
         assert app.query_one(TaskPanel).region.width == 82
         panel = app.query_one(TaskPanel)
-        lines = [Text.from_ansi(line).plain for line in panel._format_task_lines()]
+        lines = panel.query_one("#task-list", Static).content.plain.splitlines()
         assert lines[0].startswith(" 0 *")
         assert "(0 fails" in lines[0]
         status = str(app.query_one("#status-summary", Static).render())

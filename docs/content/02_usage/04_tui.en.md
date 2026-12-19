@@ -8,13 +8,15 @@ Use the terminal UI to monitor progress, read model and tool messages and enter 
 - **Agents tree:** You are in the multi-agent interface. Talk to [Global](13_global_agent.md) or select an existing task to inspect progress.
 - **Mission and Console:** You are viewing execution details. If you came from the Agents tree, press `Esc` to return to Global. The single-mode view below shows how to inspect stages, run commands and control execution.
 
+From a second terminal, run `ucagent attach workspace/task-1@Adder@toffee-ut@ut` for an existing single project or `ucagent attach workspace` for Global. The attached window has its own draft, history and scroll position. Escape returns from a detail page. Ctrl-Q detaches from Global. Closing an attached window leaves the owner running. See [Global Agent](13_global_agent.md) for direct Super and Sub selection.
+
 ## Interface Components
 
 **Mission** on the left shows the current stage. **Message** on the right displays model and tool messages. **Console** at the bottom accepts commands and displays their output. The screenshot shows a manual input check before starting automatic verification with the OpenCode backend.
 
 ![Single-task TUI showing the inventory stage in Mission and Adder RTL and specification paths in Console](../01_start/single-adder.png)
 
-To reproduce this view, [prepare a single workspace](../01_start/02_normal_mode.md#22-prepare-the-unit-testing-workspace) and run `ucagent toffee-ut workspace/Adder Adder --agent-mode single --backend opencode --tui` in a terminal in the project directory. Enter `tool_invoke UTProject {"action":"inspect"}` at the bottom. Check for `Adder/Adder.v` and `Adder/README.md` in the output, then enter `loop` to start model-driven verification. For a task already started in Global, open it from the **Agents** tree instead of starting another process.
+To reproduce this view, [prepare a single workspace](../01_start/02_normal_mode.md#22-prepare-the-unit-testing-workspace) and run `ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single --backend opencode --tui` in a terminal in the project directory. Enter `tool_invoke UTProject {"action":"inspect"}` at the bottom. Check for `Adder/Adder.v` and `Adder/README.md` in the output, then enter `loop` to start model-driven verification. For a task already started in Global, open it from the **Agents** tree instead of starting another process.
 
 - Mission Panel (Left)
 

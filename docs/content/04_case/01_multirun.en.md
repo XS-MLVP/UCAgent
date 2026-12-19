@@ -70,11 +70,11 @@ Do not guess readiness with a fixed `sleep 10`; verify via logs, port probes, or
 Launch these in separate terminals, then specify the source to verify in each conversation (for example, `examples/Adder`) without copying files into the project roots:
 
 ```bash
-make multi MULTI_BACKEND=opencode MULTI_WORKSPACE=workspace_A
-make multi MULTI_BACKEND=opencode MULTI_WORKSPACE=workspace_B
+make multi MULTI_BACKEND=opencode WORKSPACE=workspace_A
+make multi MULTI_BACKEND=opencode WORKSPACE=workspace_B
 ```
 
-Each root owns its own `.ucagent/`, `output/`, and `log/`. Stopping A leaves B running, and both projects can independently have a `task-000001`. Note that reusing a workspace resumes that project under the same project controller lock—changing only the output root does not spin up a separate project. See [Project Workspaces](../02_usage/15_workspaces.md) for the full rules.
+Each root owns `.ucagent/`, `global/`, `task-*/` and `log/`. Stopping A leaves B running; each project may have its own `task-1`. Reusing a workspace resumes it and does not start another independent project. See [Project Workspaces](../02_usage/15_workspaces.md).
 
 ## 5. Master Multi-Tasking
 

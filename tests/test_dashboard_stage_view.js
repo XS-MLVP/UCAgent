@@ -76,7 +76,7 @@ test('Master Detail uses structured rows and retains legacy ANSI fallback', () =
 test('Master list uses completed and skipped counts instead of stage position', () => {
   const agent={id:'a',current_stage_index:3,total_stage_count:4,task_list:{task_list:{stage_list:stages}}};
   const p=page(masterHtml,'function renderTable()', '\nfunction updatePaginationControls', {
-    getVisible:()=>[agent], updateMultiClientAlert(){}, _isSearching:false, _totalPages:1,_totalCount:1,
+    _dashboardRows:[{agent,task:null}],pageAgents:()=>[agent],updateMultiClientAlert(){}, _totalPages:1,_totalCount:1,
     _selectedIds:new Set(), _showUnregisterControls:false, updateBatchBtn(){}, _currentPage:1,
     isOnlineAgent:()=>true, clientRemovalAction:()=>({}), managedTaskStopAction:()=>null,
     formatTimestamp:()=>'', agentBadgeClass:()=>'', canOpenAgent:()=>false,
@@ -85,6 +85,63 @@ test('Master list uses completed and skipped counts instead of stage position', 
   p.run('renderTable()');
   assert.match(p.elements['agents-tbody'].innerHTML,/width:50%/);
   assert.match(p.elements['agents-tbody'].innerHTML,/1\/4 completed · 1 skipped/);
+});
+
+test('Dashboard includes discovered tasks without exposing client-only controls', async () => {
+  const rows=[
+    {task:{task_id:'task-2',client_id:'local',process_status:'stopped',status:'stopped',
+      dut_name:'<Adder>',stages},agent:null},
+    {task:{task_id:'task-3',client_id:'live',process_status:'running',status:'running',
+      cmd_api:{status:'running'}},agent:null},
+    {task:null,agent:{id:'external',status:'online'}},
+  ];
+  const requests=[];
+  const p=page(masterHtml,'let _dashboardRows =','// ── ANSI', {
+    fetch:async url=>{
+      requests.push(url);
+      return {ok:true,json:async()=>({rows,count:3,total_pages:2,page:1,online_count:1,unregistered_count:2})};
+    },
+    localStorage:{setItem(){}},
+  });
+  p.elements['show-offline']={checked:true};
+  p.elements['filter-status']={value:'all'};
+  p.elements['search-box']={value:'Adder'};
+  p.elements['multi-client-alert']={style:{}};
+  p.elements['completed-task-btn']={style:{}};
+  await p.run('_showUnregisterControls=true; _showStopControls=true; loadAgentPage()');
+  p.run('renderTable(); toggleSelectAll(); updateStats()');
+  const markup=p.elements['agents-tbody'].innerHTML;
+  assert.match(requests[0],/^\/api\/dashboard\?/);
+  assert.match(requests[0],/q=adder/);
+  assert.match(markup,/href="\/task\/\?task_id=task-2"/);
+  assert.match(markup,/&lt;Adder&gt;/);
+  assert.match(markup,/1\/4 completed · 1 skipped/);
+  assert.match(markup,/href="\/task\/task-3\/cmd\/"/);
+  assert.match(markup,/data-task="task-3" data-client="live"/);
+  assert.doesNotMatch(markup,/data-task="task-2"|data-id="(?:local|live)"/);
+  assert.equal(p.run('Array.from(_selectedIds).join()'),'external');
+  assert.equal(p.elements['stat-unregistered'].textContent,2);
+  assert.equal(p.elements['page-next'].disabled,false);
+  await p.run('nextPage()');
+  assert.match(requests[1],/page=2/);
+});
+
+test('Dashboard stop targets the execution shown when the user opened confirmation', async () => {
+  const requests=[];
+  let confirm;
+  const p=page(masterHtml,'function confirmStopManagedTask(', '// ── Countdown', {
+    showConfirm(title,message,callback){confirm=callback;},
+    fetch:async (url,options)=>{
+      requests.push({url,method:options.method,body:JSON.parse(options.body)});
+      return {ok:true,json:async()=>({})};
+    },
+    toast(){}, fetchAgents:async()=>{},
+  });
+  p.run("confirmStopManagedTask('task-2','local')");
+  assert.equal(requests.length,0);
+  await confirm();
+  assert.deepEqual(requests,[{url:'/api/task/task-2/stop',method:'POST',
+    body:{force:false,expected_client_id:'local'}}]);
 });
 
 test('Progress handles initial, last, skipped, complete, absent, and returned stages', () => {
@@ -127,7 +184,7 @@ test('Workspace resets and completion requests carry the page session identity',
 
 test('Session creation works with UUID, random bytes, and no crypto object', () => {
   const begin=agentHtml.indexOf('const _commandSession =');
-  const declaration=agentHtml.slice(begin,agentHtml.indexOf('let _runtimeInTui',begin));
+  const declaration=agentHtml.slice(begin,agentHtml.indexOf('let _consoleChatMode',begin));
   for (const crypto of [{randomUUID:()=> 'uuid-session'}, {getRandomValues:bytes=>bytes.fill(23)}, undefined]) {
     const context=vm.createContext({crypto,Uint8Array});
     vm.runInContext(declaration,context);
@@ -191,3 +248,34 @@ for (const saved of [null, '[0,1,2,3]', '[]']) {
     await renderAndCheck();
   });
 }
+
+test('Global offers controls for the observed process, execution and acceptance state', () => {
+  const tree=fs.readFileSync(path.join(server,'static/share/agents.js'),'utf8');
+  const context=vm.createContext({});
+  vm.runInContext(tree.slice(tree.indexOf('function taskActions('),tree.indexOf('function entry(')),context);
+  const actions=(process_status,status,extra={})=>Array.from(context.taskActions({
+    process_status,status,cmd_api:{status:'running'},...extra,
+  }));
+  assert.deepEqual(actions('waiting','queued'),['cancel']);
+  assert.deepEqual(actions('preparing','preparing'),['cancel']);
+  assert.deepEqual(actions('running','running'),['pause','cancel']);
+  assert.deepEqual(actions('running','paused'),['continue','cancel']);
+  assert.deepEqual(actions('running','waiting_human'),['cancel']);
+  assert.deepEqual(actions('running','pausing'),['cancel']);
+  assert.deepEqual(actions('stopping','stopping'),[]);
+  assert.deepEqual(actions('failed','failed'),['continue']);
+  assert.deepEqual(actions('stopped','cancelled',{continuation:{status:'pending'}}),[]);
+  assert.deepEqual(actions('stopped','succeeded',{task_outcome:'succeeded',evidence_status:'accepted'}),[]);
+});
+
+test('Sub guidance keeps Tab navigation and cannot enter runtime chat mode', () => {
+  const p=page(agentHtml,'function _consoleChatToggleAvailable()', 'function _setRuntimeBusy(', {
+    _runtimeBusy:false, _acItems:[], setTimeout(){},
+  });
+  p.context.document.documentElement={dataset:{role:'sub'}};
+  p.elements['#runtime-autocomplete']={style:{display:'none'}};
+  assert.equal(p.run('_consoleChatToggleAvailable()'),false);
+  p.run("handleCmdKeydown({key:'Tab'})");
+  p.context.document.documentElement.dataset.role='single';
+  assert.equal(p.run('_consoleChatToggleAvailable()'),true);
+});

@@ -21,6 +21,12 @@ class View:
                         "planning": {"used": 2, "limit": 3}, "actions": ["grant"] if kind == "budget" else ["reply"],
                         "suggested_grant": {"sub_tool_calls": 100}}}
 
+    last_snapshot = None
+
+    def initial_snapshot(self):
+        """Supply the first detached page before live polling."""
+        return self.snapshot()
+
     def snapshot(self):
         """Return detached data, as the real session transport does."""
         return copy.deepcopy(self.data)
@@ -29,8 +35,10 @@ class View:
         """No messages are needed to render persisted interruption state."""
         return {"data": [], "cursor": cursor}
 
-    def recover(self, request):
+    def recover(self, snapshot, request):
         """Record an explicit action without creating a model or process."""
+        assert snapshot["control_revision"] == 4
+        assert request["issue_id"] == snapshot["recovery"]["issue"]["id"]
         self.calls.append(request)
         self.data["recovery"]["issue"] = None
         self.data["recovery"]["actions"] = []

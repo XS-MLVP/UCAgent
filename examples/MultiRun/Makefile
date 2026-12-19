@@ -16,8 +16,9 @@ clean:
 	make -C ../../ clean
 
 # command to run MCP Adder server
-mcp_cmd = make -C ../../ test_Adder LOOP= BACKEND=blank
-mcp_cwd = output/Adder_$(APORT)
+MULTIRUN_ROOT ?= workspace/multirun
+mcp_cwd = examples/MultiRun/output/Adder_$(APORT)
+mcp_cmd = make -C ../../ test_Adder LOOP= BACKEND=blank WORKSPACE=$(mcp_cwd)
 ifw_cfg = ~/.iflow/settings.json
 ifw_prt = 5000# original mcp port in iflow settings.json
 
@@ -30,9 +31,9 @@ bash_iflow_wait = while [ ! -f 'guide_doc/ut_environment.md' ]; do \
 api_mul: clean
 	tmux kill-session -t my_multi_api_session || true
 	tmux new-session -d -s my_multi_api_session
-	tmux send-keys -t my_multi_api_session:0.0 ". IFLOW_env.bash;make -C ../../ test_Adder BACKEND=langchain ARGS='--no-embed-tools --mcp-server-port -1' CWD=output/A" C-m
+	tmux send-keys -t my_multi_api_session:0.0 ". IFLOW_env.bash;make -C ../../ test_Adder BACKEND=langchain ARGS='--no-embed-tools --mcp-server-port -1' WORKSPACE=$(MULTIRUN_ROOT)" C-m
 	tmux split-window -h -t my_multi_api_session:0.0
-	tmux send-keys -t my_multi_api_session:0.1 "sleep 10; . IFLOW_env.bash;make -C ../../ test_Mux BACKEND=langchain ARGS='--no-embed-tools --mcp-server-port -1' CWD=output/B" C-m
+	tmux send-keys -t my_multi_api_session:0.1 "sleep 10; . IFLOW_env.bash;make -C ../../ test_Mux BACKEND=langchain ARGS='--no-embed-tools --mcp-server-port -1' WORKSPACE=$(MULTIRUN_ROOT)" C-m
 	tmux attach-session -t my_multi_api_session
 
 

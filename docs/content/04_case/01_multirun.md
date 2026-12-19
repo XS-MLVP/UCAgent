@@ -70,11 +70,11 @@ tmux attach-session -t ucagent_multi
 在两个终端分别启动后，再到各自对话里指定要验证的源码路径（如 `examples/Adder`），无需手动复制到项目根目录：
 
 ```bash
-make multi MULTI_BACKEND=opencode MULTI_WORKSPACE=workspace_A
-make multi MULTI_BACKEND=opencode MULTI_WORKSPACE=workspace_B
+make multi MULTI_BACKEND=opencode WORKSPACE=workspace_A
+make multi MULTI_BACKEND=opencode WORKSPACE=workspace_B
 ```
 
-两个根目录各有自己的 `.ucagent/`、`output/` 和 `log/`，各自独立运行、互不影响（甚至都可以从 `task-000001` 开始编号）。注意，复用同一个 workspace 会续跑原项目并受同一把项目控制锁约束，只改输出路径并不能变成两个独立项目。完整规则见[项目工作区](../02_usage/15_workspaces.md)。
+每个根目录拥有自己的 `.ucagent/`、`global/`、`task-*/` 和 `log/`；停止 A 不影响 B，各项目可以分别拥有 `task-1`。使用原 workspace 是续跑原项目，不是另建独立项目。完整规则见[项目工作区](../02_usage/15_workspaces.md)。
 
 ## 5. Master 多任务
 

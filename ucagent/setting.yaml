@@ -99,7 +99,7 @@ master_api:
       - ".git/"
 
 launch:
-  file_browser_roots: []              # empty means the Master management workspace
+  file_browser_roots: []              # additional DUT browse roots alongside UCAgent/examples
   default_args:
     launch_mode: ["process"]          # full support: ["process", "docker", "docker_swarm", "k8s"]
     stream_output: true               # -s flag
@@ -115,19 +115,11 @@ launch:
     use_skill: true
     mcp_server_port: -1               # --mcp-server-port flag; -1 auto-selects a free port per task
     extra_skill_path: ""
-    use_zip_workspace: true           # if true, launch task with a master-hosted workspace .tar.gz URL
-    simulator: ["verilator", "vcs", "gsim", "uvs"] # priority order; select the first available
-    picker_args: []                   # additional picker export arguments used by Compile DUT
+    use_zip_workspace: false          # execute in the canonical task workspace
     workspace_base:                   # default --workspace-base for launched tasks using zipped workspace
       "process": "/tmp/ucagent_workspace_base"
       "*": "{WORKSPACE}"
     extra_args: []                    # additional CLI arguments
-    configs:                          # predefined config options for dropdown
-      UT:
-        applications: ["toffee-ut:ut"]
-      Formal:
-        applications: ["formal:formal"]
-        use_skill: true
   cluster:
     image: "ghcr.nju.edu.cn/xs-mlvp/ucagent:latest" # container image used by docker, docker_swarm, and k8s launch modes
     container_command: "ucagent"                    # command inside the image; local python/cli prefix is replaced with this command
@@ -517,7 +509,6 @@ multi:
       max_runs_per_request: 30
       resources: {}
       workspace_roots: []  # empty: saved source roots or initial launch cwd; project root is always included
-      root: null
       project_root: null  # resolved launch directory; independent of task workspaces
     launch_profiles:
       standard:
@@ -554,11 +545,15 @@ multi:
         For a new pause, explain its next action. When the user asks to continue or provides the requested reply,
         call ContinueSuper directly; do not ask again for permission already given. An automatic notification
         is not a new continuation, pause or cancellation instruction. Budget additions and formal reviews use the Super operator controls.
-        Task-control intent: "停止/暂停/先停一下" (stop/pause) means PauseSuper: interrupt work and keep the Super process.
-        "结束/取消任务/终止进程" (end/cancel/terminate) means CancelSuper: shut down the Super and its Subs.
+        Use ListAgents to match a task name to its ID. Ask if ambiguous. Pass task_name to StartSuper
+        only when the user supplies a name. A new name creates independent work.
+        Single tasks remain independent. Only control them on explicit user instructions.
+        Use AgentStatus with view=message or view=console for requested output.
+        Task-control intent: "停止/暂停/先停一下" (stop/pause) means PauseSuper: interrupt work and keep the task process.
+        "结束/取消任务/终止进程" (end/cancel/terminate) means CancelSuper: shut down the Single or the Super and its Subs.
         Interpret each task separately: "停止 A 的任务，结束 B 的任务" means PauseSuper(A), CancelSuper(B).
         The user need not say "keep the process" to request a pause. A plain stop never authorizes CancelSuper.
-        Pause requires a live Super after startup. If unavailable, report the returned state and wait for the user's choice;
+        Pause requires a live task after startup. If unavailable, report the returned state and wait for the user's choice;
         do not substitute cancellation or start/restart a task just to pause it. ContinueSuper resumes saved progress;
         active Subs are interrupted, not frozen. MessageSuper only supplies guidance and never resumes work.
         Report the returned state: action acknowledgement does not mean pause or shutdown has finished.

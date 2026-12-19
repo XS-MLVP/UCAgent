@@ -54,9 +54,10 @@ def check_layout(root):
     return report
 
 
-def has_layout(root):
+def has_layout(root, *, includes=None):
     """Distinguish existing source/configuration from inputs staged for a new project."""
-    return any((root / name).exists() or (root / name).is_symlink() for name in
+    return any((includes is None or includes(root / name)) and
+               ((root / name).exists() or (root / name).is_symlink()) for name in
                ('workspace.json', 'toffee.toml', 'testbenches', 'env', 'env.py', 'tests', 'conftest.py', 'pytest.ini'))
 
 

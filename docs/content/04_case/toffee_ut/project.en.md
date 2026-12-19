@@ -7,14 +7,14 @@ When you inherit a directory, look for `workspace.json`—its parent directory i
 
 | How you started | Where to look |
 | --- | --- |
-| [Direct single launch](../../01_start/02_normal_mode.md) | The workspace passed on the command line, e.g. `workspace/Adder/` |
-| [Request in Global](../../01_start/first_verification.md) | Follow the task ID to its Super workspace under the project (the default example uses `workspace/output/task-000001/workspace/`). |
+| [Direct single launch](../../01_start/02_normal_mode.md) | The workspace passed on the command line, e.g. `workspace/task-1@Adder@toffee-ut@ut/` |
+| [Request in Global](../../01_start/first_verification.md) | Follow the task ID to its Super workspace under the project (the default example uses `workspace/task-1@Adder@toffee-ut@ut/`). |
 | Web Master Projects | Runs from the selected project root: single mode uses that directory directly, while multi mode places each task workspace inside it by task ID. |
 
 Here is a single-mode Adder task. Right after preparing inputs, you may see only `Adder/`; initialization, builds, tests, and delivery fill in the rest:
 
 ```text
-workspace/Adder/             # Task workspace
+workspace/task-1@Adder@toffee-ut@ut/             # Task workspace
 ├── Adder/                   # RTL and independent requirements
 ├── guide_doc/               # Runtime guides for the agent
 ├── .ucagent/                # Progress, history and runtime settings
@@ -32,11 +32,11 @@ To resume an unfinished task, keep `.ucagent/` and the original `--output` flag 
 
 ## Resolve relative paths {#paths}
 
-Take `ucagent toffee-ut workspace/Adder Adder --output ut_project`:
+Take `ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --output ut_project`:
 
 | Where the path appears | Relative to | Example |
 | --- | --- | --- |
-| Workspace argument and `--config` in the shell | Launch directory | `workspace/Adder` is the workspace; the second `Adder` is the DUT name. |
+| Workspace argument and `--config` in the shell | Launch directory | `workspace/task-1@Adder@toffee-ut@ut` is the workspace; the second `Adder` is the DUT name. |
 | `--output`, `ut_documents`, `ut_rtl_dirs`, and build recipe inputs | Task workspace | `Adder/README.md` points to the prepared requirements file. |
 | File references in `workspace.json`, `run` in reports, and waveform paths | Toffee project | `results/<run-id>` sits under `ut_project/`. |
 
@@ -60,9 +60,9 @@ To verify whether the delivery holds up, [check the delivery report](../../01_st
 
 Ask Global for the task ID, execution ID, and accepted report. **Check original evidence against the accepted snapshot, and use the task workspace when rerunning tests**—editing working files never alters the snapshot. See [check a delivery](../../01_start/first_verification.md#read-delivery) to inspect it.
 
-For `task-000001`, go to `~/ucagent-adder/workspace/output/task-000001/workspace/` and verify that `ut_project/docs/bugs/open/` holds the CASE and its original run matches the accepted report. Do not open the outer `~/ucagent-adder/workspace/` with single mode, since that is the root of the entire multi project.
+For `task-1`, go to `~/ucagent-adder/workspace/task-1@Adder@toffee-ut@ut/` and verify that `ut_project/docs/bugs/open/` holds the CASE and its original run matches the accepted report. Do not open the outer `~/ucagent-adder/workspace/` with single mode, since that is the root of the entire multi project.
 
 - **Keep the original task under Global management:** Feed that task workspace into [isolated debugging](bug_review.md) so all new findings stay in a separate workspace.
-- **Append findings to the original project:** Make sure the task has finished and close its managing Global or Web instance, then replace `/abs/workspace` in the [reproduction](review.md) or [patch](fix.md) command with that task workspace and `MyDUT` with the real DUT name. This registers a standalone single project in the subdirectory without modifying the original accepted snapshot.
+- **Continue in a separate Single task.** Use a different management root and pass the entire completed Super directory as `--source` for `toffee-ut:ut`. Run [reproduction](review.md) or [patching](fix.md) in the newly prepared Single directory. Only an existing Single UT task supports these commands in place.
 
 For project roots, pre-move path checks, and cleanup rules, see [Project Workspaces](../../02_usage/15_workspaces.md).

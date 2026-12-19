@@ -208,16 +208,11 @@ On success, the command prints two kinds of address:
 - `http://ucagent_master:8800` works only for containers on the overlay network.
 - `http://192.168.10.11:8800` is the browser address; use the actual manager address printed by the command.
 
-Open the browser address. The Launch page will have `Docker Swarm` selected by
-default. Create a workspace, import RTL and verification requirements, complete Compile, and click
-**Launch Task** to create a Swarm job named like `ucagent-<task-id>`. The child
-Agent registers with Master through `ucagent_master:8800`; the image and overlay
-network must be available on the node that receives the job.
+On Launch, select **Single** and **Docker Swarm**, choose the workflow, tag the RTL and requirements and click **Launch Task**. After preparation, the Swarm job `ucagent-<task-id>` registers with Master through `ucagent_master:8800`. Each eligible node needs the task image and overlay network.
 
-Compilation runs in the Master container and tests run in the child task container.
-By default the task downloads a workspace archive from Master. With shared workspaces,
-all eligible nodes must access the same data at the same absolute path. For UVS, which
-needs the original compile path, see the [simulator guide](15_simulators.md#uvs).
+The default `use_zip_workspace: false` mounts the task directory at its absolute path. Provide the same data at that path on every eligible node or constrain scheduling to nodes with that mount. A directory local to the manager alone cannot supply workers. For UVS, see the [simulator guide](15_simulators.md#uvs).
+
+For a numbered task, Master also mounts the management root’s `.ucagent/setting.yaml` read-only at the same absolute path when present. Supply a regular file on each eligible node. Use `launch.cluster.extra_mounts` for referenced files and plugin directories outside existing mounts. Keep the management root and its database private.
 
 ## 6. Inspect services and tasks
 
@@ -233,7 +228,7 @@ After Master Web starts a task, use the service name shown in the task details:
 
 ```bash
 docker service ls --filter name=ucagent-
-task_service=ucagent-task-000001  # Replace with the name in Task details.
+task_service=ucagent-task-1  # Replace with the name in Task details.
 docker service ps "$task_service" --no-trunc
 docker service logs -f "$task_service"
 ```
@@ -249,7 +244,7 @@ name; the persistent directory is not removed. To remove only this walkthrough's
 task and Master services:
 
 ```bash
-task_service=ucagent-task-000001  # Replace with this walkthrough's actual service name.
+task_service=ucagent-task-1  # Replace with this walkthrough's actual service name.
 docker service rm "$task_service"
 docker service rm ucagent_master
 ```

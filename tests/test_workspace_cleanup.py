@@ -1,5 +1,6 @@
-"""Project cleanup preserves other projects and excludes active writers."""
+"""Workspace cleanup scopes and runtime lock handling."""
 from contextlib import ExitStack
+import json
 import fcntl
 import os
 from pathlib import Path
@@ -10,16 +11,21 @@ import sys
 import pytest
 
 from ucagent.util.persistence import DirectoryLease, directory_scope
-from ucagent.util.project import declare_project
-from ucagent.util.workspace_cleanup import clean_project, clean_repository_cache
+from ucagent.util.project import allocate_task_id, declare_project, task_directory
+from ucagent.util.workspace_cleanup import clean_project
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def project(root, mode='multi'):
     """Build a project with representative state, logs and user inputs."""
-    declare_project(root, mode, 'Adder' if mode == 'single' else None)
-    for name in ('.ucagent/master_db/management.sqlite3', 'output/task-000001/workspace/result',
+    if mode == 'single':
+        task_id = allocate_task_id(root.parent)
+        root = task_directory(root.parent, task_id, 'Adder', 'toffee-ut:ut')
+        declare_project(root, mode, 'Adder', task_id=task_id, workflow='toffee-ut:ut')
+    else:
+        declare_project(root, mode)
+    for name in ('.ucagent/master_db/management.sqlite3', 'task-2@Adder@toffee-ut@ut/result',
                  'ut_project/results/test.fst', 'log/global/run.log', 'Adder/Adder.sv'):
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -38,8 +44,8 @@ def test_clean_one_project_completely_and_keep_sources(tmp_path, mode):
     (a / 'source-link').symlink_to(source, target_is_directory=True)
     assert clean_project(a)
     assert not a.exists()
-    assert (b / '.ucagent/project.json').is_file()
-    assert (b / 'output/task-000001/workspace/result').is_file()
+    assert (b / 'global/.ucagent/global.json').is_file()
+    assert (b / 'task-2@Adder@toffee-ut@ut/result').is_file()
     assert (source / 'input.dat').read_text() == 'source'
     assert clean_project(a) is False
     assert not a.exists()
@@ -47,8 +53,8 @@ def test_clean_one_project_completely_and_keep_sources(tmp_path, mode):
 
 @pytest.mark.parametrize('lease_path', [
     '.ucagent/controller.lock', '.ucagent/master_db/writer.lock',
-    'output/default/controller.lock',
-    'output/task-000001/workspace/.ucagent/controller.lock',
+    'global/.ucagent/controller.lock',
+    'task-2@Adder@toffee-ut@ut/.ucagent/controller.lock',
 ])
 def test_cleanup_refuses_active_controller_master_or_child(tmp_path, lease_path):
     """A live child still protects the project after its parent controller exits."""
@@ -58,7 +64,7 @@ def test_cleanup_refuses_active_controller_master_or_child(tmp_path, lease_path)
         stack.callback(lease.close)
         with pytest.raises(RuntimeError, match='in use'):
             clean_project(root)
-        assert (root / 'output/task-000001/workspace/result').is_file()
+        assert (root / 'task-2@Adder@toffee-ut@ut/result').is_file()
     assert clean_project(root)
 
 
@@ -137,7 +143,7 @@ def test_cleanup_accepts_empty_prepared_and_master_roots(tmp_path, kind):
 
 @pytest.fixture
 def repository(tmp_path):
-    """Run real Make targets in a disposable source tree, importing the real code."""
+    """Run real Make targets in a disposable source tree without a Python cleanup module."""
     root = tmp_path / 'repository'
     root.mkdir()
     shutil.copy(ROOT / 'Makefile', root / 'Makefile')
@@ -154,100 +160,320 @@ def test_cache_cleanup_preserves_project_sources_venv_and_arbitrary_outputs(repo
                  'UCAgent.egg-info/file', 'ucagent/pkg/__pycache__/code.pyc',
                  'tests/__pycache__/test.pyc', '__pycache__/code.pyc']
     preserved = ['examples/Adder/output/input.dat', 'examples/trace.vcd', 'output/keep.fst',
-                 '.venv/lib/__pycache__/code.pyc', 'log/run.log']
+                 '.venv/lib/__pycache__/code.pyc', 'log/run.log',
+                 'tests/.venv/pkg/__pycache__/keep.pyc', 'ucagent/custom-project/pkg/__pycache__/keep.pyc',
+                 'ucagent/env/pyvenv.cfg', 'ucagent/env/lib/__pycache__/keep.pyc']
     for name in removable + preserved:
         path = repository / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('data')
     project(repository / 'workspace')
     project(repository / 'ucagent/custom-project')
-    clean_repository_cache(repository)
+    result = run_cleanup(repository, "clean_cache")
+    assert result.returncode == 0, result.stdout + result.stderr
     assert all(not (repository / name).exists() for name in removable)
     assert all((repository / name).exists() for name in preserved)
     assert (repository / 'workspace/ut_project/results/test.fst').is_file()
-    assert (repository / 'ucagent/custom-project/.ucagent/project.json').is_file()
+    assert (repository / 'ucagent/custom-project/global/.ucagent/global.json').is_file()
 
 
 def test_cache_cleanup_preserves_project_named_like_build_output(repository, tmp_path):
     """A build directory name is not permission to delete a project or link target."""
     project(repository / 'build')
+    (repository / 'dist/env').mkdir(parents=True)
+    (repository / 'dist/env/pyvenv.cfg').touch()
     external = tmp_path / 'external'
     external.mkdir()
     (external / 'keep').touch()
     (repository / 'site').symlink_to(external, target_is_directory=True)
-    clean_repository_cache(repository)
-    assert (repository / 'build/.ucagent/project.json').is_file()
+    result = run_cleanup(repository, "clean_cache")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (repository / 'build/global/.ucagent/global.json').is_file()
+    assert (repository / 'dist/env/pyvenv.cfg').is_file()
     assert (external / 'keep').is_file()
 
 
+def run_cleanup(repository, target, *variables):
+    """Exercise Make in isolation with a deliberately unavailable Python command."""
+    command = ['make', '--no-print-directory', target, 'PYTHON=/no-such-python', *variables]
+    return subprocess.run(command, cwd=repository, capture_output=True, text=True, timeout=30)
+
+
 @pytest.mark.parametrize('selection', [None, 'workspace B', "workspace 'quoted'"])
-def test_make_clean_selects_default_or_custom_project(repository, selection):
-    """Exercise real cleanup in a temporary repository, including paths with spaces."""
-    project(repository / 'workspace')
-    project(repository / (selection or 'workspace B'))
-    (repository / '.pytest_cache').mkdir()
-    env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE='1', PYTHONSAFEPATH='1')
-    command = ['make', '--no-print-directory', 'clean', f'PYTHON={sys.executable} -S']
-    if selection:
-        command.append(f'MULTI_WORKSPACE={selection}')
-    result = subprocess.run(command, cwd=repository, env=env, capture_output=True, text=True, timeout=30)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert not (repository / (selection or 'workspace')).exists()
-    assert (repository / ('workspace' if selection else 'workspace B')).exists()
-    assert not (repository / '.pytest_cache').exists()
-
-
-def test_make_clean_failure_preserves_caches_and_dut_target_is_bounded(repository):
-    """A refused project deletion stops Make before any cache cleanup."""
-    root = project(repository / 'workspace')
+def test_make_clean_removes_whole_root_and_caches(repository, selection, monkeypatch):
+    root = repository / (selection or 'workspace')
+    project(root / 'Adder', 'single')
+    (root / 'task-2@Adder@toffee-ut@ut').mkdir()
+    (root / 'user-file').touch()
+    sibling = repository / ('workspace' if selection else 'workspace B')
+    sibling.mkdir()
     cache = repository / '.pytest_cache'
     cache.mkdir()
-    env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE='1', PYTHONSAFEPATH='1')
-    lease = DirectoryLease(root / '.ucagent/controller.lock')
-    try:
-        result = subprocess.run(['make', 'clean', f'PYTHON={sys.executable}'], cwd=repository,
-                                env=env, capture_output=True, text=True, timeout=30)
-        assert result.returncode and cache.exists() and root.exists()
-    finally:
-        lease.close()
-    dut = project(repository / 'workspace/Adder', 'single')
-    result = subprocess.run(['make', 'clean_Adder', f'PYTHON={sys.executable}'], cwd=repository,
-                            env=env, capture_output=True, text=True, timeout=30)
+    build = repository / 'build'
+    build.mkdir()
+    source = repository / 'examples'
+    source.mkdir()
+    (source / 'keep').touch()
+    (root / 'source-link').symlink_to(source, target_is_directory=True)
+    variables = [f'WORKSPACE={selection}'] if selection else []
+    with ExitStack() as stack:
+        for path in ['.ucagent/master_db/writer.lock', 'global/.ucagent/controller.lock',
+                     'Adder/.ucagent/controller.lock', 'task-2@Adder@toffee-ut@ut/.ucagent/controller.lock']:
+            stack.callback(DirectoryLease(root / path).close)
+        monkeypatch.setenv('FORCE', '1')
+        blocked = run_cleanup(repository, 'clean', *variables)
+        assert blocked.returncode != 0 and 'in use' in blocked.stdout and root.is_dir()
+        result = run_cleanup(repository, 'clean', *variables, 'FORCE=1')
     assert result.returncode == 0, result.stdout + result.stderr
-    assert not dut.exists() and root.exists() and cache.exists()
+    assert not root.exists()
+    assert not cache.exists() and not build.exists()
+    assert sibling.exists() and (source / 'keep').is_file()
+    assert run_cleanup(repository, 'clean', *variables).returncode == 0
 
 
-@pytest.mark.parametrize('custom', [None, 'custom/Adder'])
-def test_make_clean_preserves_nested_projects_and_honors_dut_override(repository, custom):
-    """Global cleanup refuses nested projects; DUT cleanup removes only the selected project."""
-    root = project(repository / 'workspace')
-    dut = project(root / 'Adder', 'single')
-    selected = project(repository / custom, 'single') if custom else dut
-    sibling = project(root / 'formal_Adder', 'single')
+def test_make_clean_honors_file_only_lease(repository):
+    """An independently locked runtime file protects the whole tree until release."""
+    root = project(repository / "workspace")
+    lock = root / ".ucagent/master_db/writer.lock"
+    with lock.open("w") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        result = run_cleanup(repository, "clean")
+        assert result.returncode and "in use" in result.stdout
+        assert (root / "Adder/Adder.sv").exists()
+    assert run_cleanup(repository, "clean").returncode == 0
+    assert not root.exists()
+
+
+def test_make_clean_refuses_legacy_root(repository):
+    """Do not interpret a removed root selector as permission to delete the default."""
+    for name in ("workspace", "workspace_B"):
+        (repository / name).mkdir()
+    result = run_cleanup(repository, "clean", "MULTI_WORKSPACE=workspace_B")
+    assert result.returncode and "MULTI_WORKSPACE" in result.stdout
+    assert all((repository / name).exists() for name in ("workspace", "workspace_B"))
+
+
+def test_make_cleanup_preview_and_failure_preserve_inputs(repository, monkeypatch):
+    """Dry runs show the commands, and a failed root removal leaves caches alone."""
+    selected = repository / "workspace"
+    selected.mkdir()
+    cache = repository / ".pytest_cache"
+    cache.mkdir()
+    for target in ("clean", "clean_task-2", "clean_cache"):
+        preview = run_cleanup(repository, target, "-n")
+        assert preview.returncode == 0 and "rm -rf" in preview.stdout
+        assert "python" not in preview.stdout.lower()
+    assert selected.exists() and cache.exists()
+    (repository / "rm").symlink_to(shutil.which("false"))
+    monkeypatch.setenv("PATH", f"{repository}:{os.environ['PATH']}")
+    result = run_cleanup(repository, "clean")
+    assert result.returncode != 0 and "Removed workspace" not in result.stdout
+    assert selected.exists() and cache.exists()
+
+
+@pytest.mark.parametrize("selection", [
+    "", "workspace/linked/sub", "workspace/linked/../keep", "workspace/file", "workspace/checkout", "~",
+])
+def test_make_clean_refuses_invalid_roots(repository, selection, monkeypatch):
+    """Reject unsafe paths before deleting either the workspace or its caches."""
+    root = repository / "workspace"
+    root.mkdir()
+    outside = repository / "outside"
+    (outside / "sub").mkdir(parents=True)
+    (root / "linked").symlink_to(outside)
+    (root / "keep").mkdir()
+    (root / "file").touch()
+    (root / "checkout/.git").mkdir(parents=True)
+    (repository / ".pytest_cache").mkdir()
+    monkeypatch.setenv("HOME", str(outside))
+    result = run_cleanup(repository, "clean", f"WORKSPACE={selection}")
+    assert result.returncode != 0
+    assert (outside / "sub").exists() and (root / "file").exists() and (root / "checkout/.git").exists()
+    assert (root / "keep").exists() and (repository / ".pytest_cache").exists()
+
+
+def test_make_clean_accepts_unmanaged_tree(repository):
+    root = repository / 'workspace'
+    (root / 'Adder').mkdir(parents=True)
+    (root / 'Adder/input.sv').touch()
+    result = run_cleanup(repository, 'clean')
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not root.exists()
+
+
+def test_make_clean_rejects_repository_root_without_cleaning_caches(repository):
     cache = repository / '.pytest_cache'
     cache.mkdir()
-    env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONSAFEPATH='1', PYTHONDONTWRITEBYTECODE='1')
-    result = subprocess.run(['make', 'clean', f'PYTHON={sys.executable}'], cwd=repository,
-                            env=env, capture_output=True, text=True, timeout=30)
-    assert result.returncode != 0 and 'Nested project' in result.stdout
-    assert root.exists() and dut.exists() and sibling.exists() and cache.exists()
-    command = ['make', 'clean_Adder', f'PYTHON={sys.executable}']
-    if custom:
-        command.append(f'CWD={custom}')
-    result = subprocess.run(command, cwd=repository, env=env, capture_output=True, text=True, timeout=30)
+    result = run_cleanup(repository, 'clean', 'WORKSPACE=.')
+    assert result.returncode != 0 and 'repository root' in result.stdout
+    assert (repository / 'Makefile').is_file() and cache.exists()
+
+
+@pytest.mark.parametrize('name', ['Adder', 'formal_Adder', 'formal', 'test_Adder'])
+def test_make_clean_child_selects_literal_name_under_workspace(repository, name):
+    root = repository / "workspace 'custom'"
+    managed = root / '.ucagent/master_db'
+    managed.mkdir(parents=True)
+    history = managed / 'management.sqlite3'
+    history.touch()
+    selected = root / name
+    (selected / '.ucagent').mkdir(parents=True)  # Prepared, without a project identity.
+    (selected / 'input.sv').touch()
+    sibling = project(root / 'FIFO', 'single')
+    default = project(repository / 'workspace' / name, 'single')
+    external = project(repository / 'elsewhere' / name, 'single')
+    cache = repository / '.pytest_cache'
+    cache.mkdir()
+    (repository / f'clean_{name}').touch()
+    for legacy in ('CWD', 'FORMAL_CWD', 'MULTI_WORKSPACE'):
+        refused = run_cleanup(repository, f'clean_{name}', f'{legacy}={external}')
+        assert refused.returncode != 0 and 'WORKSPACE' in refused.stdout and default.exists()
+    result = run_cleanup(repository, f'clean_{name}', f'WORKSPACE={root}')
     assert result.returncode == 0, result.stdout + result.stderr
-    assert not selected.exists() and root.exists() and sibling.exists() and cache.exists()
-    if custom:
-        assert dut.exists()
+    assert not selected.exists()
+    assert all(path.exists() for path in [history, sibling, default, external, cache])
 
 
-@pytest.mark.parametrize('target', ['reset_Adder', 'clean_test_Adder'])
-def test_partial_cleanup_is_rejected_without_mutation(repository, target):
-    """Old partial cleanup cannot silently leave completed state with missing evidence."""
-    dut = project(repository / 'workspace/Adder', 'single')
-    result = subprocess.run(['make', target], cwd=repository, capture_output=True, text=True, timeout=20)
-    assert result.returncode != 0 and 'unsupported' in result.stdout
-    assert (dut / 'ut_project/results/test.fst').is_file()
+def test_make_clean_child_uses_each_target_even_with_a_name_override(repository):
+    """Only the requested children may be removed, even across multiple goals."""
+    root = repository / 'workspace'
+    for name in ('Adder', 'FIFO', 'keep'):
+        (root / name).mkdir(parents=True)
+    result = run_cleanup(repository, 'clean_Adder', 'clean_FIFO', 'CLEAN_NAME=keep')
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not (root / 'Adder').exists() and not (root / 'FIFO').exists()
+    assert (root / 'keep').is_dir()
+
+
+def test_make_clean_child_rejects_active_target_and_preserves_active_sibling(repository):
+    root = repository / 'workspace'
+    selected = project(root / 'Adder', 'single')
+    sibling = project(root / 'FIFO', 'single')
+    with ExitStack() as stack:
+        stack.callback(DirectoryLease(sibling / '.ucagent/controller.lock').close)
+        lease = DirectoryLease(selected / '.ucagent/controller.lock')
+        try:
+            result = run_cleanup(repository, 'clean_task-1')
+            assert result.returncode != 0 and 'in use' in result.stdout
+            assert (selected / 'Adder/Adder.sv').is_file()
+        finally:
+            lease.close()
+        result = run_cleanup(repository, 'clean_task-1')
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert not selected.exists() and (sibling / 'Adder/Adder.sv').is_file()
+
+
+@pytest.mark.parametrize('suffix', ['', '@AAA@toffee-ut@ut@CCC', '@AA'])
+def test_make_clean_super_matches_only_the_complete_number(repository, suffix):
+    root = repository / 'workspace'
+    selected = root / 'task-2@AAA@toffee-ut@ut@CCC'
+    sibling = root / 'task-20@AAA@toffee-ut@ut@CCC'
+    for path in (selected, sibling):
+        path.mkdir(parents=True)
+        (path / 'result.txt').touch()
+    unrelated_file = root / 'task-2@notes.txt'
+    unrelated_file.touch()
+    result = run_cleanup(repository, f'clean_task-2{suffix}')
+    if suffix == '@AA':
+        assert result.returncode != 0 and 'does not match' in result.stdout
+        assert selected.exists() and sibling.exists()
+        return
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not selected.exists()
+    assert (sibling / 'result.txt').is_file() and unrelated_file.is_file()
+
+
+def test_make_child_accepts_named_super_with_launch_settings(repository):
+    """Valid Super launch metadata and an optional task name are safe to clean."""
+    path = task_directory(repository / "workspace", "task-7", "Adder", "toffee-ut:ut", "demo")
+    declare_project(path, "super", "Adder", task_id="task-7", workflow="toffee-ut:ut", task_name="demo",
+                    launch={"config": "config.yaml", "applications": ["toffee-ut:ut"],
+                            "override": {"multi.global.policy.workspace_roots": [str(repository)]}})
+    result = run_cleanup(repository, "clean_task-7")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("invalid", ["relocated", "malformed", "launch", "task_id"])
+def test_make_child_checks_declared_task_identity(repository, invalid):
+    """Invalid identity, path or launch metadata must block a task deletion."""
+    target = project(repository / "workspace/Adder", "single")
+    identity = target / ".ucagent/project.json"
+    data = json.loads(identity.read_text())
+    if invalid == "relocated":
+        data["workspace"] = str(repository / "other")
+    elif invalid == "launch":
+        data["launch"] = {"applications": "invalid"}
+    elif invalid == "task_id":
+        data["task_id"] = "task-2"
+    identity.write_text("{" if invalid == "malformed" else json.dumps(data))
+    result = run_cleanup(repository, "clean_task-1")
+    assert result.returncode != 0 and "identity" in result.stdout
+    assert identity.is_file()
+
+
+def test_make_child_holds_directory_and_file_locks_until_removal(repository, monkeypatch):
+    """Verify lock ownership at the deletion boundary and release after a failed rm."""
+    target = repository / "workspace/child"
+    target.mkdir(parents=True)
+    lock = target / "item.import.lock"
+    with lock.open("w") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        result = run_cleanup(repository, "clean_child")
+        assert result.returncode != 0 and "in use" in result.stdout
+    probe = repository / "rm"
+    probe.write_text("""#!/bin/bash
+set -eu
+flock -nx workspace true && exit 2
+flock -ns workspace/child true && exit 3
+flock -nx workspace/child/item.import.lock true && exit 4
+echo 'all locks held'
+exit 5
+""")
+    probe.chmod(0o755)
+    with monkeypatch.context() as patch:
+        patch.setenv("PATH", f"{repository}:{os.environ['PATH']}")
+        result = run_cleanup(repository, "clean_child")
+        assert result.returncode != 0 and "all locks held" in result.stdout
+        assert "Removed workspace" not in result.stdout and lock.exists()
+    assert run_cleanup(repository, "clean_child").returncode == 0
+    assert not target.exists()
+
+
+def test_make_clean_super_refuses_duplicate_number(repository):
+    root = repository / 'workspace'
+    targets = [root / f'task-2@{dut}@toffee-ut@ut' for dut in ('AAA', 'BBB')]
+    for target in targets:
+        target.mkdir(parents=True)
+    result = run_cleanup(repository, 'clean_task-2@AAA')
+    assert result.returncode != 0 and 'Multiple workspace paths for task-2' in result.stdout
+    assert all(target.is_dir() for target in targets)
+
+
+def test_make_clean_super_honors_lease_and_rejects_symlink(repository):
+    root = repository / 'workspace'
+    selected = root / 'task-2@AAA@toffee-ut@ut'
+    with ExitStack() as stack:
+        stack.callback(DirectoryLease(selected / '.ucagent/controller.lock').close)
+        result = run_cleanup(repository, 'clean_task-2@AAA@toffee-ut@ut')
+        assert result.returncode != 0 and 'in use' in result.stdout
+    outside = repository / 'outside'
+    selected.rename(outside)
+    selected.symlink_to(outside, target_is_directory=True)
+    result = run_cleanup(repository, 'clean_task-2')
+    assert result.returncode != 0 and 'symlink' in result.stdout
+    assert outside.is_dir() and selected.is_symlink()
+
+
+@pytest.mark.parametrize('name', ['..', '.', '../external', 'nested/path', 'link'])
+def test_make_clean_child_cannot_escape_selected_directory(repository, name):
+    root = repository / 'workspace'
+    root.mkdir()
+    external = project(repository / 'external', 'single')
+    (root / 'link').symlink_to(external, target_is_directory=True)
+    result = run_cleanup(repository, f'clean_{name}')
+    assert result.returncode != 0
+    assert root.is_dir() and (external / 'Adder/Adder.sv').is_file()
 
 
 def test_cache_cleanup_skips_active_project_and_symlinked_source_tree(repository, tmp_path):
@@ -262,10 +488,11 @@ def test_cache_cleanup_skips_active_project_and_symlinked_source_tree(repository
     (repository / 'ucagent').symlink_to(external, target_is_directory=True)
     lease = DirectoryLease(active / '.ucagent/controller.lock')
     try:
-        clean_repository_cache(repository)
+        result = run_cleanup(repository, "clean_cache")
     finally:
         lease.close()
-    assert (active / '.ucagent/project.json').is_file()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (active / 'global/.ucagent/global.json').is_file()
     assert (external / '__pycache__/keep.pyc').is_file()
 
 
@@ -276,27 +503,11 @@ def test_make_cache_only_preserves_active_projects(repository):
     cache.mkdir()
     lease = DirectoryLease(active / '.ucagent/controller.lock')
     try:
-        result = subprocess.run(['make', 'clean_cache', f'PYTHON={sys.executable}'], cwd=repository,
-                                env=dict(os.environ, PYTHONPATH=str(ROOT), PYTHONSAFEPATH='1', PYTHONDONTWRITEBYTECODE='1'),
-                                capture_output=True, text=True, timeout=20)
+        result = run_cleanup(repository, "clean_cache")
     finally:
         lease.close()
     assert result.returncode == 0, result.stdout + result.stderr
     assert active.exists() and not cache.exists()
-
-
-def test_formal_cleanup_requires_one_explicit_workspace(repository):
-    """Formal cleanup selects a single stopped project rather than deleting all outputs."""
-    selected = project(repository / "workspace/formal 'Adder'", 'single')
-    sibling = project(repository / 'workspace/formal_Other', 'single')
-    env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONSAFEPATH='1', PYTHONDONTWRITEBYTECODE='1')
-    command = ['make', 'clean_formal', f'PYTHON={sys.executable}']
-    result = subprocess.run(command, cwd=repository, env=env, capture_output=True, text=True, timeout=20)
-    assert result.returncode != 0 and selected.exists() and sibling.exists()
-    result = subprocess.run(command + [f'FORMAL_CWD={selected}'], cwd=repository, env=env,
-                            capture_output=True, text=True, timeout=20)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert not selected.exists() and sibling.exists()
 
 
 def test_cli_cleanup_uses_same_validation_and_defaults(tmp_path, monkeypatch, capsys):
@@ -381,3 +592,27 @@ def test_clean_refuses_source_checkout_without_git_directory(repository):
     with pytest.raises(ValueError, match='repository root'):
         clean_project(repository)
     assert (repository / 'Makefile').exists()
+
+
+@pytest.mark.parametrize("entry", ["clean", "clean_task-1", "cli"])
+def test_protected_directory_refuses_cleanup_before_removing_inputs(repository, entry):
+    """A failed cleanup preflight must leave project identity and inputs usable."""
+    task = project(repository / "workspace" / "Adder", "single")
+    guide = task / "guide_doc"
+    guide.mkdir()
+    (guide / "guide.md").write_text("protected")
+    guide.chmod(0o555)
+    try:
+        if os.access(guide, os.W_OK):
+            pytest.skip("Privileged users can remove files from a read-only directory")
+        if entry == "cli":
+            with pytest.raises(PermissionError, match="guide_doc"):
+                clean_project(task)
+        else:
+            result = run_cleanup(repository, entry)
+            assert result.returncode and "guide_doc" in result.stdout
+        assert (task / ".ucagent/project.json").is_file()
+        assert (task / "Adder/Adder.sv").is_file()
+        assert (guide / "guide.md").is_file()
+    finally:
+        guide.chmod(0o755)

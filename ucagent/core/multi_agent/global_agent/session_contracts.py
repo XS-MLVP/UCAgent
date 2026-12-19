@@ -52,9 +52,16 @@ class SuperRequest(StrictContract):
     dut_name: str | None = Field(default=None, min_length=1, pattern=r"^[A-Za-z_][A-Za-z0-9_$-]*$", description="Concrete DUT module name; required when the source contains multiple DUTs.")
     preparation: dict[str, Any] = Field(default_factory=dict, description="Workflow preparation options from ListWorkflows; omit to use defaults.")
     task_id: str | None = Field(default=None, pattern=ID_PATTERN, description="Explicit existing Master task to continue.")
+    task_name: str | None = Field(default=None, description="Only when explicitly named by the user. A new name creates independent work. Repeating the name selects that exact task.")
     workspace_id: str | None = Field(default=None, pattern=ID_PATTERN, description="Existing Web workspace to continue in place.")
     independent: bool = Field(default=False, description="Create a separate task only when the user explicitly requests independent work.")
     inputs: dict[str, AgentArtifactRef] = Field(default_factory=dict)
+
+    @field_validator("task_name")
+    @classmethod
+    def check_name(cls, value):
+        from ucagent.util.project import validate_task_name
+        return validate_task_name(value) if value is not None else None
 
     @field_validator("inputs")
     @classmethod
@@ -123,10 +130,13 @@ class GlobalSettings(StrictContract):
     launch_profiles: dict[str, SuperProfile] = Field(min_length=1)
     resources: dict[str, int] = Field(default_factory=dict)
     workspace_roots: list[str] = Field(default_factory=list)
-    root: str | None = None
     project_root: str | None = None
     max_parallel_supers: int = Field(default=2, ge=1, le=32)
     max_runs_per_request: int = Field(default=12, ge=1, le=1000)
+
+    def execution_policy(self):
+        """Publish the same scheduling limits for Global and manual Super submissions."""
+        return self.model_dump(include={"max_parallel_supers", "max_runs_per_request", "resources"})
 
     @model_validator(mode="after")
     def validate_policy(self):
@@ -148,6 +158,11 @@ def load_global_settings(cfg):
     from ucagent.core.multi_agent.mode import agent_role
     if agent_role(cfg) != "global":
         return None
+    return global_policy(cfg)
+
+
+def global_policy(cfg):
+    """Validate policy and profile resources independently of the controller role."""
     import copy
     raw = cfg.get_value("multi.global.policy", {})
     raw = copy.deepcopy(raw.as_dict() if hasattr(raw, "as_dict") else raw)

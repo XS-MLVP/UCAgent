@@ -7,10 +7,10 @@
 
 ## 1. 为同一个实例打开不同入口
 
-已有 single 实例时，可以直接在它的 Console 中操作。下面以 [ToffeeUT 示例](../01_start/02_normal_mode.md)为例，假设已经准备好 `workspace/Adder/`，先启动一个实例：
+已有 single 实例时，可以直接在它的 Console 中操作。下面以 [ToffeeUT 示例](../01_start/02_normal_mode.md)为例，假设已经准备好 `workspace/task-1@Adder@toffee-ut@ut/`，先启动一个实例：
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --human --loop
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --human --loop
 ```
 
 在该 Console 中依次输入以下命令，每条服务启动后可以用对应的状态命令确认：
@@ -26,7 +26,7 @@ tui
 随后 MCP 客户端可连接 `http://127.0.0.1:5000/mcp`，浏览器可访问 `http://127.0.0.1:8765/`。在 TUI 中按 `q` 会回到同一个 Console，再次输入 `tui` 会复用本地交互会话。也可以在启动命令中一次性开启这些入口：
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --human --tui --loop \
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --human --tui --loop \
   --mcp-server --mcp-server-host 127.0.0.1 --mcp-server-port 5000 \
   --export-cmd-api 127.0.0.1:8765
 ```
@@ -150,4 +150,4 @@ Web 端的文件管理遵循操作员权限：只受 HTTP 认证、选定工作�
 
 在同一进程内切换 Console 和 TUI 会保留本地交互上下文，HTTP 服务也会继续作用于同一个实例。阶段状态、历史记录和部分工具证据会持久化到工作区，进程重启后可据此恢复阶段工作。
 
-长操作记录和输出缓冲主要保存在内存中，因此重启后无法再查询旧的 operation ID，也无法保证恢复完整的模型对话或正在执行中的调用。目前不支持远程 TUI attach 或自动守护进程。single 模式的重启流程见[恢复原则](02_assit.md#8-恢复原则)；multi 模式的本机 attach、存活任务恢复与重试见 [Global Agent](13_global_agent.md)。遇到无响应或意外停止时，可按[运行排障](14_troubleshooting.md)逐步排查。
+本机使用 `ucagent attach <workspace>` 连接已有控制进程。连接入口仅监听本机回环地址，每次执行的凭据保存在当前用户的私有登记目录中。它不改变 once、输入结束或任务完成时的退出策略。网络访问仍需显式配置服务。操作 ID 只在原进程中有效，回看输出不会恢复执行中的调用。执行与尝试的选择见 [Global Agent](13_global_agent.md)。

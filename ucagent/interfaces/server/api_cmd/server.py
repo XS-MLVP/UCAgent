@@ -32,9 +32,9 @@ class ControlApiServer:
     GET  /api/status                   - Structured agent status (?sub_workspace=...)
     GET  /api/server_info              - Running servers info (cmd_api, master_api, mcp)
     GET  /api/runtime/status           - Instance, execution and operation state
-    GET  /api/tasks                    - Task list (?sub_worspace=...)
-    GET  /api/task/{index}             - Task detail (?sub_worspace=...)
-    GET  /api/mission                  - Mission overview (raw ANSI; ?strip_ansi=true to strip&sub_worspace=...)
+    GET  /api/tasks                    - Task list (?sub_workspace=...)
+    GET  /api/task/{index}             - Task detail (?sub_workspace=...)
+    GET  /api/mission                  - Mission overview (raw ANSI; ?strip_ansi=true to strip&sub_workspace=...)
     GET  /api/cmds                     - All available commands  (?prefix=)
     GET  /api/help                     - Command help  (?cmd=<name>)
     GET  /api/tools                    - Tool list with call counts
@@ -45,16 +45,16 @@ class ControlApiServer:
     GET  /api/stage/{index}/task       - Get task detail from a stage
     GET  /api/stage/{index}/file       - Get file content from a stage  (?file_path=...)
     GET  /api/stage/{index}/file_current - Get current stage file content (?file_path=...)
-    GET  /api/workspace_git_status     - Workspace Git modified/untracked files (?sub_worspace=...)
+    GET  /api/workspace_git_status     - Workspace Git modified/untracked files (?sub_workspace=...)
     GET  /api/workspace_git_file       - Workspace Git file content and diff (?file_path=...)
-    GET  /api/events                   - Classified activity/system/raw output with incremental cursors
+    GET  /api/events                   - Message and Console output with independent incremental cursors
     GET  /api/console                  - Captured stdout/stderr ring buffer (?lines=200&strip_ansi=false)
     DELETE /api/console                - Clear captured stdout buffer
     POST /api/cmd                      - Enqueue a single PDB command  {"cmd": "..."}
     POST /api/cmds/batch               - Submit ordered registered commands  {"cmds": [...]}
     POST /api/runtime/pause            - Pause at the next safe boundary
-    GET  /api/files                    - List workspace directory  (?path=subdir&sub_worspace=...)
-    GET  /api/file                     - Read text file content  (?path=...&sub_worspace=...)
+    GET  /api/files                    - List workspace directory  (?path=subdir&sub_workspace=...)
+    GET  /api/file                     - Read text file content  (?path=...&sub_workspace=...)
     POST /api/file/new                 - Create new text file  body: {"path":"...","content":"..."}
     POST /api/file/rename              - Rename file or directory  body: {"path":"...","new_name":"..."}
     POST /api/file/edit                - Save/overwrite text file  body: {"path":"...","content":"..."}
@@ -116,6 +116,7 @@ class ControlApiServer:
         self.tcp = tcp
         self.password = password
         self._xpra = self._new_xpra_manager()
+        self.history_viewers = None
         self._lifecycle_lock = threading.RLock()
         self._listener_sockets = []
         self._listener_errors = []
@@ -132,6 +133,8 @@ class ControlApiServer:
         from ucagent.runtime.events import EventBuffer
         from ucagent.runtime.output import OutputBuffer
         self._console_capture = host_control.output if host_control else OutputBuffer(events=EventBuffer())
+        from ucagent.runtime.views.local import LocalViews
+        self.views = host_control.views if host_control else LocalViews(controller, self.operations, self._console_capture.events)
         self._owns_output = host_control is None
         self._app = self._build_app()
         self._console_capture.install()
@@ -150,22 +153,24 @@ class ControlApiServer:
     def close_sessions(self):
         """Clean up owned GUI applications without closing terminal services."""
         self._xpra.close()
+        if self.history_viewers:
+            self.history_viewers.close()
 
     def _build_app(self):  # noqa: C901 – intentionally long; each section is self-contained
         import mimetypes
-        import os
         import pathlib
 
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", category=DeprecationWarning, module="fastapi")
-            from fastapi import Body, FastAPI, HTTPException, Query, Request
+            from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
             from fastapi.responses import FileResponse, HTMLResponse
         from pydantic import BaseModel, Field
         from uuid import uuid4
-        from ucagent.util.functions import list_files_by_mtime
+        from ucagent.interfaces.server.api_cmd.transport import basic_authorized, validate_workspace_query
 
         app = FastAPI(
             title="UCAgent Control API",
+            dependencies=[Depends(validate_workspace_query)],
             description=(
                 "REST API for the UCAgent runtime. "
                 "Use GET /api/status, /api/mission, /api/tasks, /api/console for monitoring. "
@@ -175,7 +180,6 @@ class ControlApiServer:
         )
 
         # ── auth middleware (HTTP Basic, skips /docs and /redoc) ──────────
-        from ucagent.interfaces.server.api_cmd.transport import basic_authorized
         from starlette.middleware.base import BaseHTTPMiddleware
         from starlette.requests import Request as _Request
         from fastapi.responses import JSONResponse as _JSONResponse
@@ -183,12 +187,28 @@ class ControlApiServer:
         _password = self.password
         _EXCLUDED_PATHS = {"/docs", "/redoc", "/openapi.json"}
 
+        from ucagent.interfaces.server.api_cmd.actor_workspace import live_target
+        identity = self._console_capture.events.identity
+        server = self
+
         class _AuthMiddleware(BaseHTTPMiddleware):
             async def dispatch(self, request: _Request, call_next):
                 if request.url.path in _EXCLUDED_PATHS:
                     return await call_next(request)
                 auth = request.headers.get("Authorization", "")
                 if basic_authorized(_password, auth):
+                    expected = request.query_params.get("expected_client_id")
+                    if expected and identity.get("client_id") != expected:
+                        return _JSONResponse(status_code=409, content={"detail": "Execution changed. Reopen the task."})
+                    if "actor" in request.query_params:
+                        try:
+                            request.state.actor_target = live_target(server, request.query_params)
+                        except HTTPException as error:
+                            return _JSONResponse(status_code=error.status_code, content={"detail": error.detail})
+                        path = request.url.path
+                        if path.startswith(("/api/cmd", "/api/stage", "/api/operations", "/api/sub_workspace",
+                                            "/api/runtime/pause", "/api/console", "/api/tasks", "/api/task/")):
+                            return _JSONResponse(status_code=403, content={"detail": "Use the parent Super for controls"})
                     return await call_next(request)
                 return _JSONResponse(
                     status_code=401,
@@ -197,6 +217,12 @@ class ControlApiServer:
                 )
 
         app.add_middleware(_AuthMiddleware)
+        if hasattr(self.host_control, "project_root"):
+            from ucagent.interfaces.server.api_cmd.session_routes import register_session_routes
+            register_session_routes(app, self)
+            if hasattr(self.host_control, "agent_sessions"):
+                from ucagent.interfaces.server.api_cmd.actor_proxy import register_actor_proxy
+                register_actor_proxy(app, self, self.host_control.agent_sessions)
 
         from ucagent.runtime.control.controller import ControlError
 
@@ -256,28 +282,24 @@ class ControlApiServer:
             session_id: str = Field(default_factory=lambda: uuid4().hex)
 
 
-        def _query_sub_workspace(request: Optional[Request]) -> str:
-            """Read the selected workspace from the existing HTTP query contract."""
-            if request is None:
-                return ""
-            # Keep the documented typo for compatibility and accept the
-            # corrected spelling too.
-            return (
-                request.query_params.get("sub_worspace")
-                or request.query_params.get("sub_workspace")
-                or ""
-            ).strip()
-
-
-        def _request_workspace(request: Optional[Request]):
-            """Resolve the requested workspace through the runtime access owner."""
-            return access.select(_query_sub_workspace(request))
+        def _request_workspace(request: Request):
+            """Resolve the selected target once at the HTTP boundary."""
+            if "actor" in request.query_params:
+                return request.state.actor_target
+            return access.select(request.query_params.get("sub_workspace", ""))
 
         from ucagent.interfaces.server.api_cmd.file_routes import register_file_routes
         from ucagent.interfaces.server.api_cmd.stage_routes import register_stage_routes
         register_file_routes(app, access, queries, _request_workspace,
                              dut_name=getattr(self.agent, "dut_name", "") or "workspace")
-        register_stage_routes(app, control, queries, _request_workspace, _strip_ansi)
+        def actor_snapshot(request):
+            """Refuse a newer attempt even if it replaced the actor during a display read."""
+            state = self.views.sub_snapshot(request.query_params["actor"])
+            if state["sub_attempt"] != int(request.query_params["attempt"]):
+                raise HTTPException(409, "Sub attempt changed")
+            return state
+
+        register_stage_routes(app, control, self.views, _request_workspace, _strip_ansi, actor_snapshot)
 
 
         def command_session(request, session_id, cwd=None, confirmed=False):
@@ -317,11 +339,6 @@ class ControlApiServer:
                 # Guidance and other business records can also have id/state fields.
                 # Only an executor-owned record may be advertised as an operation.
             operation = self.operations.record_result(result.command, data, session_id=session.id, input_line=line)
-            if not is_sub:
-                self._console_capture.events.append(
-                    f"{result.command}: {operation['state']}\n", source="command", kind="result",
-                    operation_id=operation["id"], session_id=session.id,
-                    level="ERROR" if operation["error"] else "INFO")
             return operation
 
 
@@ -331,8 +348,12 @@ class ControlApiServer:
         _COMPLETE_HTML = (_TEMPLATE_DIR / "complete.html").read_text(encoding="utf-8")
         # ── index: HTML dashboard ───────────────────────────────────────
         @app.get("/", summary="HTML dashboard", response_class=HTMLResponse)
-        def index():
-            return HTMLResponse(content=_HTML)
+        def index(request: Request):
+            """Choose a Global overview or one reusable execution dashboard."""
+            role = "sub" if "actor" in request.query_params else identity.get("agent_role", "single")
+            if role == "global":
+                return HTMLResponse((_TEMPLATE_DIR / "global.html").read_text(encoding="utf-8"))
+            return HTMLResponse(content=_HTML.replace('<html lang="zh-CN">', f'<html lang="zh-CN" data-role="{role}">'))
 
         @app.get("/complete", summary="Sub-workspace completion dashboard", response_class=HTMLResponse)
         @app.get("/complete/", include_in_schema=False, response_class=HTMLResponse)
@@ -366,34 +387,35 @@ class ControlApiServer:
             except Exception as exc:
                 raise HTTPException(status_code=500, detail=str(exc))
 
+        def workspace_sessions(target):
+            """Resolve command ownership under the server's session lock."""
+            if not target.is_sub:
+                return set()
+            with self._lifecycle_lock:
+                return {session.id for (_, root), session in self._sessions.items() if root == target.root}
+
         @app.get("/api/runtime/status", summary="Runtime and operation state")
         def runtime_status(request: Request, details: bool = True):
             """Expose application state separately from actual operation results."""
-            workspace, _, is_sub = _request_workspace(request)
-            if is_sub:
-                with self._lifecycle_lock:
-                    sessions = {session.id for (_, root), session in self._sessions.items() if root == workspace}
-                operations = [row for row in self.operations.list(active=True, details=False)
-                              if row["session_id"] in sessions]
-                return {"status": "ok", "data": {"instance": "historical", "execution": "idle", "operations": operations}}
-            from ucagent.runtime.agent_view import runtime_agent_snapshot
             from ucagent.core.multi_agent.super_agent.view import SubSnapshotChanged
+            target = _request_workspace(request)
             try:
-                state = runtime_agent_snapshot(self.host_control, include_outcomes=details) if self.host_control else {"instance": "ready", "execution": "idle"}
+                if "actor" in request.query_params:
+                    state = actor_snapshot(request)
+                else:
+                    state = self.views.snapshot(target, details=details, sessions=workspace_sessions(target))
             except SubSnapshotChanged as error:
                 raise HTTPException(503, str(error)) from error
-            return {"status": "ok", "data": {**state, "operations": self.operations.list(
-                active=True, details=False)}}
+            return {"status": "ok", "data": state}
 
         @app.get("/api/runtime/sub/{sub_id}")
         def runtime_sub(sub_id: str, request: Request):
             """Return one sub view through its parent's authenticated runtime boundary."""
-            if _request_workspace(request)[2]:
+            if _request_workspace(request).is_sub:
                 raise HTTPException(403, "Open the parent runtime to query subs")
-            from ucagent.runtime.agent_view import runtime_sub_snapshot
             from ucagent.core.multi_agent.super_agent.view import SubSnapshotChanged
             try:
-                sub = runtime_sub_snapshot(self.host_control, sub_id)
+                sub = self.views.sub_snapshot(sub_id)
             except KeyError:
                 raise HTTPException(404, "Sub is no longer current; read its saved history") from None
             except SubSnapshotChanged as error:
@@ -404,38 +426,42 @@ class ControlApiServer:
         def operation_history(request: Request, after: int = Query(default=0, ge=0),
                               limit: int = Query(default=50, ge=1, le=100)):
             """Return bounded completion metadata; explicit ID reads retrieve full results."""
-            if _request_workspace(request)[2]:
+            if _request_workspace(request).is_sub:
                 raise HTTPException(403, "Open the parent runtime to query operation history")
             cursor, rows = self.operations.completed_since(after, limit=limit, max_payload_bytes=0)
             return {"status": "ok", "operations": rows, "cursor": cursor, "has_more": len(rows) == limit}
 
         @app.get("/api/operations/{operation_id}")
-        def operation_status(operation_id: str):
-            """Read a detached operation without joining its sub."""
-            return {"status": "ok", "data": control.operation_status(operation_id)}
+        def operation_status(operation_id: str, request: Request):
+            """A saved workspace may inspect only commands submitted in that workspace."""
+            target = _request_workspace(request)
+            data = self.views.operation(target, operation_id, sessions=workspace_sessions(target))
+            return {"status": "ok", "data": data}
 
         @app.post("/api/operations/{operation_id}/cancel")
         def cancel_operation(operation_id: str, request: Request):
             """Cancel the identified operation; sub-workspace views cannot control the parent."""
-            if _request_workspace(request)[2]:
+            if _request_workspace(request).is_sub:
                 raise HTTPException(403, "Parent operations cannot be cancelled from a sub-workspace")
             return {"status": "ok", "data": control.cancel_operation(operation_id)}
 
         @app.post("/api/runtime/pause")
         def pause_runtime(request: Request, body: dict = Body(default={})):
             """Request a safe pause instead of delivering process signals."""
-            if _request_workspace(request)[2]:
+            if _request_workspace(request).is_sub:
                 raise HTTPException(403, "Parent runtime cannot be paused from a sub-workspace")
             expected = body.get("expected_client_id")
-            if expected is not None and expected != control.agent.cfg.get_value("agent_run.client_id", None):
+            if expected is not None and expected != identity.get("client_id", control.agent.cfg.get_value("agent_run.client_id", None)):
                 raise HTTPException(409, "Stale client_id; inspect task status before pausing")
             if self.host_control.snapshot()["instance"] in {"closing", "closed", "failed"}:
                 raise HTTPException(409, "Execution is ending; inspect task status before continuing")
             return {"status": "ok", "data": self.host_control.pause()}
 
         @app.get("/api/stages/state")
-        def stage_state():
-            """Expose the revision required by review and flag updates."""
+        def stage_state(request: Request):
+            """Only the running workspace has a current control revision."""
+            if _request_workspace(request).is_sub:
+                raise HTTPException(403, "Stage controls require the running workspace")
             return {"status": "ok", "data": control.stage_state()}
 
 
@@ -475,16 +501,10 @@ class ControlApiServer:
         # ── GET /api/tools ─────────────────────────────────────────────
         @app.get("/api/tools", summary="Tool list with call counts")
         def get_tools(request: Request):
-            try:
-                _, _, is_sub_workspace = _request_workspace(request)
-                if is_sub_workspace:
-                    return {"status": "ok", "data": []}
-                data = control.tool_list()
-                return {"status": "ok", "data": data}
-            except (HTTPException, WorkspaceAccessError):
-                raise
-            except Exception as exc:
-                raise HTTPException(status_code=500, detail=str(exc))
+            """List the running tools available to the selected workspace."""
+            if "actor" in request.query_params:
+                return {"status": "ok", "data": actor_snapshot(request)["tools"]}
+            return {"status": "ok", "data": self.views.tools(_request_workspace(request))}
 
         # ── GET /api/changed_files ─────────────────────────────────────
         @app.get("/api/changed_files", summary="Recently changed output files")
@@ -492,48 +512,36 @@ class ControlApiServer:
             request: Request,
             count: int = Query(default=10, description="Maximum number of files to return")
         ):
-            try:
-                workspace_root, _, is_sub_workspace = _request_workspace(request)
-                if is_sub_workspace:
-                    files = list_files_by_mtime(workspace_root, count)
-                    data = [
-                        {"delta_seconds": d, "timestamp": t, "file": f}
-                        for d, t, f in files
-                    ]
-                    return {"status": "ok", "data": data, "output_dir": ""}
-                files = control.changed_files(count)
-                data = [
-                    {"delta_seconds": row["age_seconds"], "timestamp": row["mtime"], "file": row["path"]}
-                    for row in files
-                ]
-                _workspace = os.path.abspath(self.agent.workspace)
-                _output_dir = os.path.abspath(self.agent.output_dir)
-                output_dir_rel = os.path.relpath(_output_dir, _workspace)
-                return {"status": "ok", "data": data, "output_dir": output_dir_rel}
-            except (HTTPException, WorkspaceAccessError):
-                raise
-            except Exception as exc:
-                raise HTTPException(status_code=500, detail=str(exc))
+            """Format recent workspace changes for the browser."""
+            target = _request_workspace(request)
+            files = (actor_snapshot(request)["changed_files"][:count] if "actor" in request.query_params
+                     else self.views.changed_files(count, target=target))
+            data = [{"delta_seconds": row["age_seconds"], "timestamp": row["mtime"], "file": row["path"]}
+                    for row in files]
+            return {"status": "ok", "data": data, "output_dir": self.views.output_directory(target)}
 
 
         # ── GET /api/console ───────────────────────────────────────────
         _capture = self._console_capture  # capture ref for closures
 
         @app.get("/api/events", summary="Source-classified output with independent view cursors")
-        def get_events(request: Request, view: str = "activity", after: Optional[int] = Query(default=None, ge=0),
+        def get_events(request: Request, view: str = "message", after: Optional[int] = Query(default=None, ge=0),
                        generation: Optional[str] = None, limit: int = Query(default=200, ge=1, le=1000),
                        tail: bool = False, recent: bool = False, sub_id: Optional[str] = None,
                        sub_attempt: Optional[int] = Query(default=None, ge=0)):
             """Never substitute the host's live output for a selected child's saved transcript."""
-            _, _, is_sub = _request_workspace(request)
-            if view not in ("activity", "system", "raw", "combined"):
-                raise HTTPException(400, "View must be activity, system, raw or combined")
-            if is_sub:
-                return {"status": "ok", "available": False, "data": [],
-                        "message": "No saved execution transcript is available for this workspace."}
-            return {"status": "ok", "available": True,
-                    **_capture.events.read(view, after=None if recent else after, generation=generation,
-                                           limit=limit, tail=tail, sub_id=sub_id, sub_attempt=sub_attempt)}
+            target = _request_workspace(request)
+            if view not in ("message", "console", "activity", "system", "raw", "combined"):
+                raise HTTPException(400, "Unknown event view")
+            if view in {"message", "console"} and sub_id is None:
+                sub_id = ""
+            if "actor" in request.query_params:
+                sub_id = request.query_params["actor"]
+                sub_attempt = int(request.query_params["attempt"])
+                target = access.select()
+            page = self.views.events(target, view, after=None if recent else after, generation=generation,
+                                     limit=limit, tail=tail, sub_id=sub_id, sub_attempt=sub_attempt)
+            return {"status": "ok", **page}
 
         @app.get("/api/console", summary="Captured stdout ring buffer")
         def get_console(
@@ -570,17 +578,17 @@ class ControlApiServer:
             """Return an operation ID that identifies success, failure or pending work."""
             if not body.cmd.strip():
                 raise HTTPException(400, "Command cannot be empty")
+            if "guide_sub" in request.query_params:
+                live_target(self, {**request.query_params, "actor": request.query_params["guide_sub"]})
             session, is_sub = command_session(request, body.session_id, body.cwd, body.confirmed)
             operation = submit_command(body.cmd.strip(), session, is_sub)
-            from ucagent.util.output import output_context
-            with output_context(source="command", kind="input", operation_id=operation["id"], session_id=session.id):
-                if not is_sub:
-                    _capture.inject(f"ucagent> {body.cmd}")
             return {"status": "accepted", "operation_id": operation["id"], "session_id": body.session_id, "data": operation}
 
         @app.post("/api/cmds/batch", summary="Submit ordered commands")
         def post_cmds_batch(body: CmdsBody, request: Request):
             """Execute each command after its predecessor finishes and retain per-command errors."""
+            from ucagent.runtime.control.commands import COMMAND_ORIGIN
+
             session, is_sub = command_session(request, body.session_id, body.cwd, body.confirmed)
             commands = [line.strip() for line in body.cmds if line.strip()]
             if not commands:
@@ -599,14 +607,47 @@ class ControlApiServer:
                         results.append({"cmd": line, "operation_id": child["id"], "state": child["state"], "error": child["error"]})
                     except (ControlError, HTTPException) as error:
                         detail = error.as_dict() if isinstance(error, ControlError) else {"code": "forbidden", "message": str(error.detail), "details": {}}
-                        child = self.operations.record_result(line, None, error=detail)
+                        child = self.operations.record_result(line, None, error=detail, session_id=session.id)
                         results.append({"cmd": line, "operation_id": child["id"], "state": "failed", "error": detail})
                 if any(row["state"] != "succeeded" for row in results):
                     raise OperationFailure("batch_failed", "One or more commands failed or were cancelled.", results)
                 return results
 
-            operation = self.operations.submit("batch", batch)
+            token = COMMAND_ORIGIN.set((session.id, "batch", session.foreground))
+            try:
+                operation = self.operations.submit("batch", batch)
+            finally:
+                COMMAND_ORIGIN.reset(token)
             return {"status": "accepted", "operation_id": operation["id"], "session_id": body.session_id, "data": operation}
+
+        @app.post("/api/runtime/recover")
+        def recover(request: Request, body: dict = Body(...)):
+            """Validate the observed interruption and review revision before dispatch."""
+            import json
+            import shlex
+            if _request_workspace(request).is_sub:
+                raise HTTPException(403, "Use the parent Super for recovery")
+            from ucagent.runtime.agent_view import runtime_agent_snapshot
+            state = runtime_agent_snapshot(self.host_control)
+            recovery = state["recovery"]
+            issue = recovery.get("issue")
+            action = body.get("action")
+            if (not issue or issue["id"] != body.get("issue_id") or action not in recovery["actions"]
+                    or body.get("expected_revision") != state["control_revision"]
+                    or body.get("client_id") != state["client_id"]):
+                raise HTTPException(409, "Interruption changed. Refresh the task.")
+            session, _ = command_session(request, body["session_id"])
+            note = body.get("message", "")
+            if action == "review":
+                single = state["agent_role"] == "single"
+                result = control.review_stage(state["stage_index"], state["control_revision"], True, note,
+                                              resume=single, session=session)
+                if single:
+                    return {"status": "ok", "data": result}
+                action = "resume"
+            payload = {"issue_id": issue["id"], "action": action, "message": note, "grant": body.get("grant", {})}
+            operation = submit_command("workflow_recover " + shlex.quote(json.dumps(payload)), session, False)
+            return {"status": "accepted", "data": operation}
 
         @app.post("/api/stages/review", summary="Review the observed current stage")
         def review_stage(body: StageReviewBody, request: Request):

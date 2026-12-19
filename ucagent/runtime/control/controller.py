@@ -48,6 +48,14 @@ def public_data(value: Any) -> Any:
     raise ControlError("unsupported_result", f"Cannot expose {type(value).__name__} as control data.")
 
 
+def recent_files(root, count):
+    """Project recent files from a resolved output directory or saved workspace."""
+    if type(count) is not int or count < 0:
+        raise ControlError("invalid_argument", "Count must be a non-negative integer.")
+    return [{"age_seconds": age, "mtime": mtime, "path": path}
+            for age, mtime, path in list_files_by_mtime(root, count)]
+
+
 class Controller:
     """Expose ordinary business operations against an already assembled agent."""
 
@@ -81,7 +89,10 @@ class Controller:
         """Queue guidance through the existing planning-boundary instruction contract."""
         service = getattr(self.agent, "multi_agent", None)
         if service is None:
-            raise ControlError("unsupported_mode", "Workflow guidance requires a Super agent")
+            if self.agent.cfg.get_value("runtime_options.agent_mode", "single") != "single":
+                raise ControlError("unsupported_mode", "Guidance requires a Single or Super task")
+            self.agent.queue_guidance(message)
+            return {"accepted": True}
         return service.queue_instruction(message)
 
     def workflow_recovery(self):
@@ -292,7 +303,7 @@ class Controller:
         """Read stage tips; never call the agent's prompt-consuming tips method."""
         return {"tips": self.agent.stage_manager.get_current_tips()}
 
-    def mission_info(self, format=None, *, include_outcomes=True):
+    def mission_info(self, *, include_outcomes=True):
         """Describe stage flags and outcomes without terminal color or layout."""
         manager = self.agent.stage_manager
         stages = public_data(manager.status(include_details=False)["stage_list"])
@@ -344,10 +355,7 @@ class Controller:
 
     def changed_files(self, count=10):
         """Return the requested number of recent output files, without display markup."""
-        if type(count) is not int or count < 0:
-            raise ControlError("invalid_argument", "Count must be a non-negative integer.")
-        return [{"age_seconds": age, "mtime": mtime, "path": path}
-                for age, mtime, path in list_files_by_mtime(self.agent.output_dir, count)]
+        return recent_files(self.agent.output_dir, count)
 
     def list_checkers(self):
         """Return checker identities and stage ownership, never checker instances."""

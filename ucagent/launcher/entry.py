@@ -35,7 +35,7 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
         return True
     if subcommand == "attach":
         from ucagent.interfaces.cli.attach import attach
-        return attach(args.session_dir, args.agent)
+        return attach(args.workspace, args.agent, args.sub, args.execution)
     if subcommand == "prepare-workspace":
         from ucagent.launcher.prepare_workspace import prepare_workflow_workspace
         options = vars(args).copy()
@@ -43,7 +43,6 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
         target = prepare_workflow_workspace(**options)
         info(f"Prepared workspace: {target}")
         return
-
     if run_management_commands(args):
         return True
 

@@ -108,7 +108,7 @@ class RelaunchMixin:
                         ws = self._workspaces.get(workspace_id)
                         ws = dict(ws) if ws else None
                     if ws:
-                        candidate = self._compiled_workspace_dir(ws)
+                        candidate = self._launchable_workspace_dir(ws)
                 except (KeyError, ValueError, OSError):
                     candidate = ""
         return self._completed_sub_workspace_from_path(candidate)
@@ -159,7 +159,7 @@ class RelaunchMixin:
             if agent_workspace_parent:
                 related = related or agent_workspace_parent in {ws_id, ws_task_id}
             try:
-                compiled_path = self._compiled_workspace_match_path(ws)
+                compiled_path = self._task_workspace_path(ws)
             except Exception:
                 compiled_path = ""
             compiled_real = os.path.realpath(os.path.abspath(compiled_path)) if compiled_path else ""
@@ -186,22 +186,12 @@ class RelaunchMixin:
         status = str(task.get("process_status") or "").strip().lower()
         return status in {"stopped", "failed"}
 
-    def _compiled_workspace_match_path(self, ws: Dict[str, Any]) -> str:
-        try:
-            return os.path.abspath(self._compiled_workspace_dir(dict(ws)))
-        except Exception:
-            compile_info = ws.get("compile") or {}
-            for value in (
-                compile_info.get("picker_workspace"),
-                ws.get("picker_workspace"),
-                os.path.join(str(ws.get("workspace_dir") or ""), "workspace"),
-            ):
-                if value:
-                    return os.path.abspath(str(value))
-        return ""
+    def _task_workspace_path(self, ws: Dict[str, Any]) -> str:
+        path = ws["workspace_dir"]
+        return os.path.abspath(path) if path else ""
 
     def _relaunch_ucagent_info_path(self, ws: Dict[str, Any]) -> str:
-        workspace_root = self._compiled_workspace_match_path(ws)
+        workspace_root = self._task_workspace_path(ws)
         if not workspace_root:
             return ""
         return os.path.join(workspace_root, ".ucagent", "ucagent_info.json")
@@ -300,14 +290,10 @@ class RelaunchMixin:
 
     def _relaunch_identity_from_workspace(self, ws: Dict[str, Any], base_info: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         identity = self._relaunch_identity_from_info(base_info or {})
-        compile_info = ws.get("compile") or {}
-        dut_name = str(compile_info.get("dut_name") or "").strip()
-        if dut_name and "dut_name" not in identity:
-            identity["dut_name"] = _safe_name(dut_name, "DUT")
-            identity["DUT"] = identity["dut_name"]
-        selected_module = str(compile_info.get("selected_module") or "").strip()
-        if selected_module and "selected_module" not in identity:
-            identity["selected_module"] = selected_module
+        from ucagent.util.project import read_project
+        project = read_project(ws["workspace_dir"])
+        if project and project.get("dut"):
+            identity.update(dut_name=project["dut"], DUT=project["dut"], selected_module=project["dut"])
         for key in ("task_id", "workspace_id"):
             value = str(ws.get(key) or "").strip()
             if value and key not in identity:
@@ -481,103 +467,14 @@ class RelaunchMixin:
             "workspace_id": target["workspace_id"],
         }
 
-    def _workspace_id_for_relaunch_path(self, workspace_root: str, info: Optional[Dict[str, Any]] = None) -> str:
-        root_abs = os.path.abspath(workspace_root)
-        base_name = os.path.basename(root_abs)
-        if base_name == "workspace":
-            base_name = os.path.basename(os.path.dirname(root_abs))
-        base = _safe_name(base_name, "")
-        if base:
-            return base
-        digest = hashlib.sha256(os.path.realpath(root_abs).encode("utf-8")).hexdigest()[:16]
-        return f"relaunch_{digest}"
-
-    def _validate_relaunch_info_identity(self, workspace_root: str, info: Dict[str, Any], expected_id: str) -> None:
-        mismatches = []
-        info_path = self._ucagent_info_path_for_root(workspace_root)
-        for key in ("workspace_id", "task_id"):
-            raw = str((info or {}).get(key) or "").strip()
-            if not raw:
-                continue
-            actual = _safe_name(raw, "")
-            if actual and actual != expected_id:
-                mismatches.append(f"{key}={raw!r}")
-        if mismatches:
-            raise ValueError(
-                f"Relaunch workspace identity mismatch: {info_path} records "
-                f"{', '.join(mismatches)}, but the workspace directory resolves to '{expected_id}'. "
-                "Update .ucagent/ucagent_info.json to match the workspace directory before relaunching."
-            )
-
-    def _register_relaunch_workspace_from_path(self, workspace_root: str) -> Optional[Dict[str, Any]]:
-        workspace_root = os.path.abspath(os.path.expanduser(str(workspace_root or "").strip()))
-        base_root = os.path.abspath(self.workspace)
-        if not workspace_root or not _path_is_under(base_root, workspace_root):
-            return None
-        if not self._is_ucagent_workspace_root(workspace_root):
-            return None
-        try:
-            info = self._read_ucagent_info_for_root(workspace_root)
-        except Exception:
-            info = {}
-        workspace_id = self._workspace_id_for_relaunch_path(workspace_root, info)
-        self._validate_relaunch_info_identity(workspace_root, info, workspace_id)
-        task_id = workspace_id
-        picker_workspace = workspace_root
-        launch_workspace_dir = os.path.dirname(workspace_root) if os.path.basename(workspace_root) == "workspace" else workspace_root
-        now = _now()
-        with self._workspaces_lock:
-            existing = self._workspaces.get(workspace_id)
-            target_picker_real = os.path.realpath(os.path.abspath(picker_workspace))
-            target_launch_real = os.path.realpath(os.path.abspath(launch_workspace_dir))
-            if existing is not None and not existing.get("manual_relaunch_workspace"):
-                existing_picker = os.path.realpath(os.path.abspath(str(existing.get("picker_workspace") or ""))) if existing.get("picker_workspace") else ""
-                existing_dir = os.path.realpath(os.path.abspath(str(existing.get("workspace_dir") or ""))) if existing.get("workspace_dir") else ""
-                same_target = target_picker_real in {existing_picker, existing_dir} or target_launch_real in {existing_picker, existing_dir}
-                if not same_target:
-                    digest = hashlib.sha256(target_picker_real.encode("utf-8")).hexdigest()[:8]
-                    workspace_id = _safe_name(f"{workspace_id}_{digest}", f"relaunch_{digest}")
-                    task_id = workspace_id
-                    existing = self._workspaces.get(workspace_id)
-            if existing is None:
-                ws = {
-                    "workspace_id": workspace_id,
-                    "workspace_dir": launch_workspace_dir,
-                    "picker_workspace": picker_workspace,
-                    "base_root": base_root,
-                    "created_at": now,
-                    "last_seen": now,
-                    "materialized": True,
-                    "materialized_at": now,
-                    "launch_status": "launched",
-                    "files": [],
-                    "task_id": task_id,
-                    "compile": {},
-                    "manual_relaunch_workspace": True,
-                }
-                self._workspaces[workspace_id] = ws
-                ws = self._workspaces[workspace_id]
-                self._normalize_workspace_locked(ws)
-                self._mark_dirty()
-                return dict(ws)
-            self._normalize_workspace_locked(existing)
-            changed = False
-            for key, value in (
-                ("workspace_dir", launch_workspace_dir),
-                ("picker_workspace", picker_workspace),
-                ("base_root", base_root),
-                ("task_id", task_id),
-            ):
-                if value and existing.get(key) != value:
-                    existing[key] = value
-                    changed = True
-            existing["manual_relaunch_workspace"] = True
-            existing["materialized"] = True
-            existing["launch_status"] = "launched"
-            existing["last_seen"] = now
-            if changed:
-                self._mark_dirty()
-            return dict(existing)
+    def _register_relaunch_workspace_from_path(self, workspace_root):
+        """Reopen an existing canonical Single without guessing its identity."""
+        from ucagent.util.project import read_project
+        identity = read_project(workspace_root)
+        if identity is None or identity["mode"] != "single":
+            raise ValueError("Select a registered task or an existing Single task directory")
+        project = self._open_project(workspace_root)
+        return self._get_workspace(project["project_id"])
 
     def _resolve_relaunch_target(
         self,
@@ -611,61 +508,23 @@ class RelaunchMixin:
         workspaces: List[Dict[str, Any]] = []
         with self._workspaces_lock:
             for ws in self._workspaces.values():
-                self._normalize_workspace_locked(ws)
                 workspaces.append(dict(ws))
 
-        def _matches(ws: Dict[str, Any]) -> bool:
-            ws_id = str(ws.get("workspace_id") or "").strip()
-            ws_task_id = str(ws.get("task_id") or "").strip()
-            if workspace_id and ws_id == workspace_id:
-                return True
-            if task_id and (ws_task_id == task_id or ws_id == task_id):
-                return True
-            if candidate_abs:
-                paths = [
-                    self._compiled_workspace_match_path(ws),
-                    str((ws.get("compile") or {}).get("picker_workspace") or ""),
-                    str(ws.get("picker_workspace") or ""),
-                    os.path.join(str(ws.get("workspace_dir") or ""), "workspace"),
-                ]
-                for path in paths:
-                    if path and os.path.realpath(os.path.abspath(path)) == os.path.realpath(candidate_abs):
-                        return True
-                    if path and _path_is_under(os.path.abspath(path), candidate_abs) and os.path.realpath(os.path.abspath(path)) == os.path.realpath(candidate_abs):
-                        return True
-            return False
-
-        matched = next((ws for ws in workspaces if _matches(ws)), None)
-        if matched is None and candidate_abs:
-            registered = self._register_relaunch_workspace_from_path(candidate_abs)
-            if registered is None and os.path.basename(candidate_abs) != "workspace":
-                registered = self._register_relaunch_workspace_from_path(os.path.join(candidate_abs, "workspace"))
-            if registered is not None:
-                matched = registered
-            first_part = sub_workspace.split("/", 1)[0] if sub_workspace else ""
-            if matched is None and first_part:
-                matched = next(
-                    (
-                        ws for ws in workspaces
-                        if str(ws.get("workspace_id") or "").strip() == first_part
-                        or str(ws.get("task_id") or "").strip() == first_part
-                    ),
-                    None,
-                )
-        if matched is None:
-            ref = task_id or workspace_id or sub_workspace
-            raise KeyError(f"Relaunch workspace for '{ref}' not found")
-
-        resolved_task_id = str(matched.get("task_id") or matched.get("workspace_id") or "").strip()
-        if task_id and resolved_task_id and resolved_task_id != task_id:
-            if candidate_abs and matched.get("manual_relaunch_workspace"):
-                task_id = resolved_task_id
-            else:
-                raise ValueError(f"Sub workspace belongs to task '{resolved_task_id}', not '{task_id}'")
-        if not task_id:
-            task_id = resolved_task_id
-        if not task_id:
-            raise ValueError("Unable to determine relaunch task id")
+        matches = [ws for ws in workspaces
+                   if (not workspace_id or ws.get("workspace_id") == workspace_id)
+                   and (not task_id or ws.get("task_id") == task_id)
+                   and (not candidate_abs or os.path.realpath(ws["workspace_dir"]) == os.path.realpath(candidate_abs))]
+        if not (task_id or workspace_id or candidate_abs) or len(matches) > 1:
+            raise ValueError("Select exactly one project for relaunch")
+        if not matches and candidate_abs and not (task_id or workspace_id):
+            matches.append(self._register_relaunch_workspace_from_path(candidate_abs))
+        if not matches:
+            if sum(bool(value) for value in (task_id, workspace_id, candidate_abs)) > 1:
+                raise ValueError("Relaunch selectors must identify the same task directory")
+            raise KeyError(f"Relaunch workspace for '{task_id or workspace_id or sub_workspace}' not found")
+        matched = matches[0]
+        task_id = matched["task_id"]
+        self._check_project_task(task_id, matched["workspace_id"])
 
         with self._tasks_lock:
             latest_task = self._tasks.get(task_id)
@@ -693,7 +552,7 @@ class RelaunchMixin:
                         "Wait for it to exit or stop it before relaunching."
                     )
 
-        compiled_path = self._compiled_workspace_match_path(ws)
+        compiled_path = self._task_workspace_path(ws)
         compiled_real = os.path.realpath(compiled_path) if compiled_path else ""
         workspace_id = str(ws.get("workspace_id") or "").strip()
         last_client_id = str(ws.get("last_launch_client_id") or "").strip()
@@ -717,10 +576,12 @@ class RelaunchMixin:
                     status = self._agent_status(agent)
                     if status == "exit":
                         continue
-                    if (existing_task and existing_task.get("launch_mode") == "process"
-                            and agent_id == existing_task.get("client_id") and self._task_is_finished(existing_task)
+                    # CLI discovery can archive a Web execution before its last heartbeat expires.
+                    execution = (existing_task if existing_task and existing_task.get("client_id") == agent_id
+                                 else self.store.execution(task_id, agent_id))
+                    if (execution and execution.get("launch_mode") == "process"
+                            and self._task_is_finished(execution)
                             and extra.get("pid") and not _is_pid_alive(extra["pid"])):
-                        # Actual local process exit outranks an unexpired last heartbeat.
                         continue
                     blockers.append(
                         f"Client list still contains agent '{agent_id}' related to task '{task_id}' "
@@ -741,17 +602,12 @@ class RelaunchMixin:
             sub_workspace=sub_workspace,
         )
         ws = target["workspace"]
-        compile_info = ws.get("compile") or {}
-        ucagent_info = self._load_relaunch_ucagent_info(ws)
         blockers = self._relaunch_blockers(target["task_id"], ws)
-        info_dut_name = str(ucagent_info.get("dut_name") or ucagent_info.get("DUT") or "").strip()
-        compile_ready = compile_info.get("status") == "success"
-        info_ready = bool(ucagent_info.get("exists") and info_dut_name)
-        workflow_ready = bool(ws.get("project_mode")) or ws.get("workflow_preparation", {}).get("status") == "ready"
-        if not compile_ready and not info_ready and not workflow_ready:
-            blockers.append(
-                "The relaunch workspace has no successful DUT compile result and .ucagent/ucagent_info.json does not record DUT."
-            )
+        ucagent_info = self._load_relaunch_ucagent_info(ws)
+        preparation = ws.get("workflow_preparation")
+        ready = preparation.get("status") == "ready" if preparation else bool(ws.get("project_mode"))
+        if not ready:
+            blockers.append("Task preparation is incomplete. Retry preparation before resuming.")
         can_relaunch = not blockers
         return {
             "can_relaunch": can_relaunch,
@@ -760,9 +616,7 @@ class RelaunchMixin:
             "task_id": target["task_id"],
             "workspace_id": target["workspace_id"],
             "sub_workspace": sub_workspace,
-            "workspace_source": "compile" if compile_ready else ("ucagent_info" if info_ready else ""),
             "workspace": self._workspace_public(ws),
-            "compile": self._workspace_compile_public(ws),
             "ucagent_info": ucagent_info,
             "task": self._task_public(target["task"], include_logs=False) if target.get("task") else None,
         }

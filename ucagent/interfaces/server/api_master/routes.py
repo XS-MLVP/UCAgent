@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ucagent.runtime.task_queue import WAITING_TASK_STATUS
-from ucagent.runtime.agent_view import label_sub_agents
+from ucagent.runtime.task_contracts import TaskNotFound
 
 import asyncio
 import copy
@@ -17,7 +17,7 @@ import pathlib
 import shutil
 import shlex
 import tempfile
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 from urllib.parse import urlencode
 from fastapi import WebSocketException
 from ucagent.util.log import warning
@@ -35,6 +35,7 @@ from ucagent.interfaces.server.api_master.common import (
     Query,
     Request,
     Response,
+    StaleExecution,
     WebSocket,
     WebSocketDisconnect,
     _CONTAINER_LAUNCH_MODES,
@@ -46,7 +47,6 @@ from ucagent.interfaces.server.api_master.common import (
     _master_log,
     _normalize_launch_mode_list,
     _now,
-    _parse_module_names,
     _path_is_under,
     _plain_config_value,
     _rewrite_html,
@@ -58,6 +58,135 @@ from ucagent.interfaces.server.api_master.common import (
 
 class RoutesMixin:
     """Master HTTP and WebSocket routes, authentication, and UI resources."""
+
+    def _stop_managed_task(self, task_id, *, expected_client_id=None, force=False):
+        """Request graceful shutdown and fall back to executor termination when needed."""
+        with self._launch_lock:
+            try:
+                task = self._get_task(task_id)
+            except KeyError as error:
+                raise HTTPException(status_code=404, detail=str(error)) from error
+            if expected_client_id is not None and task["client_id"] != expected_client_id:
+                raise HTTPException(409, "Stale client_id; inspect the current task before stopping")
+            if task["process_status"] in {"stopped", "failed"}:
+                return {"status": "ok", "task": self._task_public(task), "message": "Task already stopped"}
+            if task.get("observed"):
+                from ucagent.runtime.task_contracts import TaskUnavailable
+                try:
+                    result = self._single_endpoint(task).request("POST", "/api/cmd",
+                        params={"expected_client_id": task["client_id"]}, body={"cmd": "shutdown"})
+                except (ValueError, TaskUnavailable) as error:
+                    raise HTTPException(409, str(error)) from error
+                if result["data"]["state"] in {"failed", "cancelled"}:
+                    raise HTTPException(409, "Single rejected shutdown")
+                return {"status": "ok", "task": self._task_public(task), "message": "Shutdown requested"}
+            task["stop_requested"] = True
+            if task["process_status"] == "preparing":
+                self._preparation_jobs[task_id].cancelled.set()
+                return {"status": "ok", "task": self._task_public(task), "message": "Preparation is draining"}
+            if task["process_status"] == WAITING_TASK_STATUS:
+                task["process_status"] = "stopped"
+                task["task_outcome"] = "cancelled"
+                workspace = self._workspaces.get(task["workspace_id"], {})
+                if workspace.get("workflow_preparation", {}).get("status") == "pending":
+                    task["preparation_failure"] = {"phase": "queued", "next_action": "Retry preparation to start the task."}
+                task["finished_at"] = _now()
+                task["cmd_api"]["status"] = "stopped"
+                task["terminal_api"]["status"] = "stopped"
+                self._append_task_log(task["stderr_log_path"], "Task removed from the waiting queue before it started.")
+                self._save_db()
+                return {"status": "ok", "task": self._task_public(task), "message": "Task removed from waiting queue"}
+            if task["process_status"] == "stopping" and not force:
+                return {"status": "ok", "task": self._task_public(task), "message": "Task is still draining"}
+            graceful = False
+            if (not force and task.get("agent_role") in {"single", "super"}
+                    and task.get("cmd_api", {}).get("status") == "running"):
+                import requests
+                try:
+                    response = requests.post(self._cmd_proxy_url(task, "api/cmd"), json={"cmd": "shutdown"},
+                        params={"expected_client_id": task["client_id"]},
+                        headers=self._build_proxy_headers(task["cmd_api"].get("password", ""), {}), timeout=5)
+                    if response.status_code == 409:
+                        task.pop("stop_requested", None)
+                        raise HTTPException(409, "Execution changed. Refresh the task before stopping.")
+                    response.raise_for_status()
+                    result = response.json()
+                    graceful = (isinstance(result, dict) and result.get("status") == "accepted"
+                                and isinstance(result.get("data"), dict)
+                                and result["data"].get("state") in ("queued", "running", "succeeded"))
+                except (requests.RequestException, ValueError) as error:
+                    self._append_task_log(task["stderr_log_path"], f"Graceful shutdown unavailable: {error}")
+            task["process_status"] = "stopping"
+            if graceful:
+                # Allow the child to restore protected paths and publish its final snapshot.
+                task["shutdown_deadline"] = _now() + 30
+            else:
+                task.pop("shutdown_deadline", None)
+                self._terminate_task(task, force=force)
+            self._mark_dirty()
+            return {"status": "ok", "task": self._task_public(task)}
+
+    def _orphan_task_id(self, agent):
+        """Read the task prefix from a live Agent workspace below this Master's root."""
+        workspace = str((agent.get("extra") or {}).get("workspace") or "").strip()
+        if not workspace:
+            return ""
+        path = pathlib.Path(os.path.abspath(workspace))
+        if path.parent != pathlib.Path(self.workspace):
+            return ""
+        task_id = path.name.split("@", 1)[0]
+        return task_id if re.fullmatch(r"task-[1-9][0-9]*", task_id) else ""
+
+    def stop_verification_tasks(self, task_id=None):
+        """Stop active managed tasks and live task Agents whose records were removed."""
+        if task_id is not None and not re.fullmatch(r"task-[1-9][0-9]*", str(task_id)):
+            raise ValueError("Expected a task ID such as task-2")
+        with self._launch_lock:
+            process_statuses = ("unknown", "pending", "waiting", "preparing", "starting", "running", "stopping")
+            tasks = {task["task_id"]: task for task in self._tasks.select(status=process_statuses)
+                     if task.get("agent_role") in {"single", "super"}}
+            for task in self._tasks.select(status=("running",)):
+                if task.get("observed") and task.get("agent_role") == "single":
+                    tasks[task["task_id"]] = task
+            target_ids = [task_id] if task_id else list(tasks)
+            results = []
+            handled = set()
+            for current_id in target_ids:
+                task = tasks.get(current_id)
+                if task is not None:
+                    try:
+                        result = self._stop_managed_task(current_id)
+                        results.append({"task_id": current_id, "state": "stop_requested",
+                                        "message": result.get("message", "Shutdown requested")})
+                    except HTTPException as error:
+                        results.append({"task_id": current_id, "state": "failed", "message": str(error.detail)})
+                    except Exception as error:
+                        results.append({"task_id": current_id, "state": "failed", "message": str(error)})
+                    handled.add(current_id)
+            with self._agents_lock:
+                agents = [dict(agent) for agent in self._agents.values()
+                          if agent.get("id") != "self" and self._agent_is_online(agent)]
+            for agent in agents:
+                orphan_id = self._orphan_task_id(agent)
+                if not orphan_id or orphan_id in handled or (task_id and orphan_id != task_id):
+                    continue
+                handled.add(orphan_id)
+                try:
+                    import requests
+                    response = requests.post(self._agent_cmd_proxy_url(agent, "api/cmd"),
+                        json={"cmd": "shutdown"}, params={"expected_client_id": agent["id"]},
+                        headers=self._build_proxy_headers(agent.get("cmd_api_password", ""), {}), timeout=5)
+                    response.raise_for_status()
+                    payload = response.json()
+                    if payload.get("status") != "accepted" or payload.get("data", {}).get("state") not in {
+                            "queued", "running", "succeeded"}:
+                        raise ValueError("Agent rejected shutdown")
+                    results.append({"task_id": orphan_id, "state": "stop_requested", "message": "Shutdown requested"})
+                except (HTTPException, requests.RequestException, ValueError) as error:
+                    results.append({"task_id": orphan_id, "state": "failed", "message": str(error)})
+            if task_id and not handled:
+                raise ValueError(f"No running verification task found for '{task_id}'")
+            return {"requested": len(results), "tasks": results}
 
     def _build_app(self):  # noqa: C901
         """Build the authenticated Master application and its HTTP and WebSocket routes."""
@@ -85,7 +214,9 @@ class RoutesMixin:
         password = self.password
         security = HTTPBasic(auto_error=False)
         proxy_timeout = aiohttp.ClientTimeout(total=120, connect=3, sock_connect=3, sock_read=120)
-        from ucagent.interfaces.server.api_cmd.transport import XpraBrowserAccess
+        from ucagent.interfaces.server.api_cmd.transport import (
+            XpraBrowserAccess, validate_workspace_query, validate_workspace_selector,
+        )
         xpra_browser_access = XpraBrowserAccess(password)
 
         async def _proxy_http_request(
@@ -133,7 +264,7 @@ class RoutesMixin:
                         return xpra_browser_access.grant(request, response)
                 except (aiohttp.ClientConnectorError, aiohttp.ServerDisconnectedError, aiohttp.ClientOSError, asyncio.TimeoutError) as exc:
                     last_exc = exc
-                    if attempt >= 2:
+                    if request.method not in {"GET", "HEAD"} or attempt >= 2:
                         break
                     await asyncio.sleep(0.15 * (attempt + 1))
             raise HTTPException(status_code=502, detail=f"Failed to proxy {failure_label}: {last_exc}") from last_exc
@@ -229,7 +360,9 @@ class RoutesMixin:
             with open(os.path.join(self._TEMPLATE_DIR, "projects.html"), encoding="utf-8") as stream:
                 return HTMLResponse(stream.read())
 
-        @app.get("/launch/", summary="Launch page", response_class=HTMLResponse, dependencies=[Depends(_check_password)])
+        launch_dependencies = [Depends(_check_password), Depends(validate_workspace_query)]
+
+        @app.get("/launch/", summary="Launch page", response_class=HTMLResponse, dependencies=launch_dependencies)
         def launch_page():
             path = os.path.join(self._TEMPLATE_DIR, "launch.html")
             with open(path, "r", encoding="utf-8") as fh:
@@ -589,6 +722,29 @@ class RoutesMixin:
                 },
             }
 
+        def registered_agent(agent, status, task, strip_ansi=False):
+            """Attach endpoint links and terminal formatting to a registration projection."""
+            task_id = task["task_id"] if task else self._agent_cached_launch_task_id(agent)
+            data = self.views.agent(agent, status, task, task_id, self._agent_completed_sub_workspace(agent, task))
+            raw = agent.get("mission_info_ansi", "")
+            data["mission_info_ansi"] = _strip_ansi(raw) if strip_ansi else raw
+            data["cmd_api_proxy"] = f"/task/{task_id}/cmd/" if task else f"/agent/{agent['id']}/cmd/"
+            return data
+
+        @app.get("/api/dashboard", summary="List tasks and independent clients", dependencies=[Depends(_check_password)])
+        def dashboard(
+            page: int = Query(default=1, ge=1), page_size: int = Query(default=20, ge=1, le=100),
+            sort_by: Literal["id", "host", "status", "last_seen", "first_seen", "current_stage_index"] = "last_seen",
+            sort_desc: bool = True, include_self: bool = False, include_offline: bool = True,
+            client_status: Literal["all", "online", "offline", "unregistered"] = "all", q: str = "",
+        ):
+            """Publish a single page without registering discovered tasks or modifying client records."""
+            with self._launch_lock, self._agents_lock:
+                self._save_db()
+                return self.views.dashboard(page=page, page_size=page_size, sort_by=sort_by, sort_desc=sort_desc,
+                    include_self=include_self, include_offline=include_offline, client_status=client_status,
+                    cutoff=_now() - self.offline_timeout, q=q.strip(), registered_agent=registered_agent)
+
         @app.get("/api/agents", summary="List all agents", dependencies=[Depends(_check_password)])
         def list_agents(
             include_offline: bool = True,
@@ -600,85 +756,22 @@ class RoutesMixin:
             sort_desc: bool = True,
             q: str = "",
         ):
-            page = max(1, page)
-            page_size = max(1, min(page_size, 100))
-            valid_sort = {"id", "host", "status", "last_seen", "first_seen", "current_stage_index"}
-            if sort_by not in valid_sort:
-                sort_by = "last_seen"
+            """Page registrations under the existing publication and liveness rules."""
             self._save_db()
-            waiting_task_count = self.store.count("tasks", status="waiting")
-            selection = self.store.agent_page(page=page, page_size=page_size, sort_by=sort_by,
-                descending=sort_desc, include_offline=include_offline, include_self=include_self,
-                cutoff=_now() - self.offline_timeout, query=q)
+            selection = self.views.agents(page=page, page_size=page_size, sort_by=sort_by,
+                sort_desc=sort_desc, include_offline=include_offline, include_self=include_self,
+                cutoff=_now() - self.offline_timeout, q=q)
             with self._agents_lock:
                 data = []
-                for key in selection["keys"]:
+                for key in selection.pop("keys"):
                     agent = self._agents[key]
                     if not include_self and str(agent.get("id") or "") == "self":
                         continue
                     st = self._agent_status(agent)
                     if not include_offline and st != "online":
                         continue
-                    tl = agent.get("task_list") or {}
-                    raw_mi = agent.get("mission_info_ansi", "")
-                    launch_task = self._launched_task_for_agent_id(agent["id"])
-                    launch_task_exists = bool(launch_task)
-                    launch_task_id = launch_task.get("task_id", "") if launch_task else self._agent_cached_launch_task_id(agent)
-                    launch_task_status = str(launch_task.get("process_status") or "") if launch_task else ""
-                    launch_task_finished = self._task_is_finished(launch_task)
-                    completed_sub_workspace = self._agent_completed_sub_workspace(agent, launch_task)
-                    data.append({
-                        "id": agent["id"],
-                        "host": agent["host"],
-                        "version": agent["version"],
-                        "cmd_api_tcp": agent["cmd_api_tcp"],
-                        "cmd_api_sock": agent["cmd_api_sock"],
-                        "status": st,
-                        "client_exit": bool(agent.get("client_exit")),
-                        "exited_at": agent.get("exited_at", 0),
-                        "exit_reason": agent.get("exit_reason", ""),
-                        "last_seen": agent["last_seen"],
-                        "first_seen": agent["first_seen"],
-                        "mission": tl.get("mission_name", ""),
-                        "task_index": tl.get("task_index", -1),
-                        "current_stage_index": agent.get("current_stage_index", -1),
-                        "total_stage_count": agent.get("total_stage_count", 0),
-                        "is_mission_complete": agent.get("is_mission_complete", False),
-                        "current_stage_name": agent.get("current_stage_name", ""),
-                        "mcp_running": agent.get("mcp_running", False),
-                        "is_break": agent.get("is_break", False),
-                        "last_cmd": agent.get("last_cmd", ""),
-                        "run_time": agent.get("run_time", ""),
-                        "meta": _copy_jsonable(agent.get("meta", {})) if isinstance(agent.get("meta"), dict) else {},
-                        "mission_info_ansi": _strip_ansi(raw_mi) if strip_ansi else raw_mi,
-                        "task_list": agent.get("task_list"),
-                        "launch": bool(launch_task_id),
-                        "launch_task_exists": launch_task_exists,
-                        "launch_task_id": launch_task_id,
-                        "launch_task_status": launch_task_status,
-                        "launch_task_finished": launch_task_finished,
-                        "completed_sub_workspace": completed_sub_workspace,
-                        "cmd_api_proxy": f"/task/{launch_task_id}/cmd/" if launch_task_exists else f"/agent/{agent['id']}/cmd/",
-                    })
-                total_count = selection["count"]
-                online_count = selection["online_count"]
-                offline_count = selection["offline_count"]
-                total_pages = selection["total_pages"]
-                page = selection["page"]
-                page_data = data
-            return {
-                "status": "ok",
-                "count": total_count,
-                "online_count": online_count,
-                "offline_count": offline_count,
-                "waiting_task_count": waiting_task_count,
-                "page": page,
-                "page_size": page_size,
-                "total_pages": total_pages,
-                "sort_by": sort_by,
-                "sort_desc": sort_desc,
-                "agents": page_data,
-            }
+                    data.append(registered_agent(agent, st, self._launched_task_for_agent_id(key), strip_ansi))
+            return {"status": "ok", **selection, "agents": data}
 
         @app.get("/api/agent/{agent_id}", summary="Agent detail", dependencies=[Depends(_check_password)])
         def get_agent(agent_id: str, strip_ansi: bool = True):
@@ -687,47 +780,7 @@ class RoutesMixin:
             if agent is None:
                 raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
             st = self._agent_status(agent)
-            tl = agent.get("task_list") or {}
-            raw_mi = agent.get("mission_info_ansi", "")
-            launch_task = self._launched_task_for_agent_id(agent["id"])
-            launch_task_exists = bool(launch_task)
-            launch_task_id = launch_task.get("task_id", "") if launch_task else self._agent_cached_launch_task_id(agent)
-            launch_task_status = str(launch_task.get("process_status") or "") if launch_task else ""
-            launch_task_finished = self._task_is_finished(launch_task)
-            completed_sub_workspace = self._agent_completed_sub_workspace(agent, launch_task)
-            data = {
-                "id": agent["id"],
-                "host": agent["host"],
-                "version": agent["version"],
-                "cmd_api_tcp": agent["cmd_api_tcp"],
-                "cmd_api_sock": agent["cmd_api_sock"],
-                "status": st,
-                "client_exit": bool(agent.get("client_exit")),
-                "exited_at": agent.get("exited_at", 0),
-                "exit_reason": agent.get("exit_reason", ""),
-                "last_seen": agent["last_seen"],
-                "first_seen": agent["first_seen"],
-                "mission": tl.get("mission_name", ""),
-                "task_index": tl.get("task_index", -1),
-                "current_stage_index": agent.get("current_stage_index", -1),
-                "total_stage_count": agent.get("total_stage_count", 0),
-                "is_mission_complete": agent.get("is_mission_complete", False),
-                "current_stage_name": agent.get("current_stage_name", ""),
-                "mcp_running": agent.get("mcp_running", False),
-                "is_break": agent.get("is_break", False),
-                "last_cmd": agent.get("last_cmd", ""),
-                "run_time": agent.get("run_time", ""),
-                "meta": _copy_jsonable(agent.get("meta", {})) if isinstance(agent.get("meta"), dict) else {},
-                "mission_info_ansi": _strip_ansi(raw_mi) if strip_ansi else raw_mi,
-                "task_list": agent.get("task_list"),
-                "launch": bool(launch_task_id),
-                "launch_task_exists": launch_task_exists,
-                "launch_task_id": launch_task_id,
-                "launch_task_status": launch_task_status,
-                "launch_task_finished": launch_task_finished,
-                "completed_sub_workspace": completed_sub_workspace,
-                "cmd_api_proxy": f"/task/{launch_task_id}/cmd/" if launch_task_exists else f"/agent/{agent['id']}/cmd/",
-            }
+            data = registered_agent(agent, st, self._launched_task_for_agent_id(agent_id), strip_ansi)
             return {"status": "ok", "agent_status": st, "data": data}
 
         @app.delete("/api/agent/{agent_id}", summary="Remove an agent", dependencies=[Depends(_check_password)])
@@ -745,16 +798,56 @@ class RoutesMixin:
             _master_log(f"Agent '{agent_id}' {action} by operator")
             return {"status": "ok", "message": f"Agent '{agent_id}' {action}.", "block_rejoin": block_rejoin}
 
-        @app.get("/api/launch/file-roots", summary="List configured launch file roots", dependencies=[Depends(_check_password)])
+        @app.get("/api/launch/file-roots", summary="List launch DUT source roots", dependencies=[Depends(_check_password)])
         def launch_file_roots():
             return {"status": "ok", "roots": self._launch_roots}
 
+        @app.post("/api/launch/file-roots", summary="Add a DUT source root", dependencies=[Depends(_check_password)])
+        def add_launch_file_root(body: Dict[str, Any] = Body(...)):
+            try:
+                root = self._add_launch_root(str(body.get("path", "")))
+            except (OSError, ValueError) as error:
+                raise HTTPException(status_code=400, detail=str(error)) from error
+            return {"status": "ok", "root": root, "roots": self._launch_roots}
+
+        @app.get("/api/launch/workflows", summary="List launchable application workflows", dependencies=[Depends(_check_password)])
+        def launch_workflows():
+            from ucagent.core.plugins import resolve_application_selection
+            catalog, workflows, profiles = self._manual_launch_definitions()
+            selectors = self.cfg.get_value("launch.default_args.applications", self.cfg.get_value("applications", []))
+            _, selected = resolve_application_selection(selectors, list(catalog.plugins.values()), check_dependencies=False)
+            default_workflow = f"{selected[0].plugin.name}:{selected[1].name}" if selected else ""
+            available_workflows = {item["workflow"] for item in workflows if not item["unavailable"]}
+            if not default_workflow and "toffee-ut:ut" in available_workflows:
+                default_workflow = "toffee-ut:ut"
+            return {"status": "ok", "workflows": workflows, "profiles": sorted(profiles),
+                    "default_workflow": default_workflow}
+
+        @app.post("/api/launch/preview", summary="Preview the task command", dependencies=[Depends(_check_password)])
+        def launch_preview(body: Dict[str, Any] = Body(...)):
+            try:
+                return self._preview_manual_launch(body)
+            except (KeyError, ValueError, OSError, RuntimeError) as error:
+                raise HTTPException(status_code=400, detail=str(error)) from error
+
+        @app.post("/api/launch/start", summary="Create a Single or Multi task", dependencies=[Depends(_check_password)])
+        async def launch_start(request: Request):
+            try:
+                form = await request.form()
+                fields = {str(key): str(value) for key, value in form.multi_items()
+                          if not hasattr(value, "read")}
+                task = await asyncio.to_thread(self._start_manual_launch, fields)
+            except (KeyError, ValueError, OSError, RuntimeError) as error:
+                raise HTTPException(status_code=400, detail=str(error)) from error
+            self._save_db()
+            status = "failed" if task.get("process_status") == "failed" else "ok"
+            return {"status": status, "task": self._task_public(task, include_logs=True)}
+
         @app.get("/api/launch/config", summary="Get launch default configuration", dependencies=[Depends(_check_password)])
         def launch_config():
-            """Expose launch defaults and current runtime and simulator availability."""
+            """Expose launch defaults and configured executor availability."""
             default_args = _plain_config_value(self.cfg.get_value("launch.default_args", {}) or {})
             backend_cfg = _plain_config_value(self.cfg.get_value("agent.backend", {}) or {})
-            backend_key_name = backend_cfg.get("key_name", "") if isinstance(backend_cfg, dict) else ""
             backend_options = []
             if isinstance(backend_cfg, dict):
                 for key in backend_cfg.keys():
@@ -779,32 +872,35 @@ class RoutesMixin:
                 default_launch_mode = first_available
             elif not any(item["value"] == default_launch_mode and item["enabled"] for item in launch_modes):
                 default_launch_mode = "process"
-            simulators = self._picker_simulator_options()
             return {
                 "status": "ok",
                 "default_args": default_args,
-                "backend_key_name": backend_key_name,
                 "backend_options": backend_options,
-                "simulators": simulators,
-                "default_simulator": next((item["value"] for item in simulators if item["enabled"]), ""),
                 "launch_modes": launch_modes,
                 "default_launch_mode": default_launch_mode,
                 "cluster": self._launch_cluster_config(),
             }
 
-        @app.get("/api/launch/simulators", summary="Detect Picker simulators in the Master environment", dependencies=[Depends(_check_password)])
-        def launch_simulators():
-            """Refresh simulator executable availability without starting a compile."""
-            simulators = self._picker_simulator_options()
-            return {
-                "status": "ok",
-                "simulators": simulators,
-                "default_simulator": next((item["value"] for item in simulators if item["enabled"]), ""),
-            }
-
         @app.get("/api/launch/env-preview", summary="Preview inherited launch environment", dependencies=[Depends(_check_password)])
         def launch_env_preview():
             return {"status": "ok", "items": self._launch_env_preview()}
+
+        @app.post("/api/launch/upload", summary="Upload DUT files for launch", dependencies=[Depends(_check_password)])
+        async def launch_upload(request: Request):
+            try:
+                async with request.form() as form:
+                    files = [value for _, value in form.multi_items() if hasattr(value, "filename") and value.filename]
+                    uploaded = await asyncio.to_thread(self._manual_upload_files, files)
+            except (KeyError, ValueError, OSError, RuntimeError) as error:
+                raise HTTPException(status_code=400, detail=str(error)) from error
+            return {"status": "ok", **uploaded}
+
+        @app.post("/api/launch/apply-yaml", summary="Apply a launch YAML", dependencies=[Depends(_check_password)])
+        def launch_apply_yaml(body: Dict[str, Any] = Body(...)):
+            try:
+                return {"status": "ok", **self._manual_apply_yaml(str(body.get("root_id", "")), str(body.get("path", "")))}
+            except (KeyError, ValueError, OSError, RuntimeError) as error:
+                raise HTTPException(status_code=400, detail=str(error)) from error
 
         @app.get("/api/launch/files", summary="Browse server files for launch", dependencies=[Depends(_check_password)])
         def launch_files(root_id: str, path: str = "", q: str = ""):
@@ -858,32 +954,15 @@ class RoutesMixin:
                 "files": files,
             }
 
-        @app.get("/api/projects", dependencies=[Depends(_check_password)])
-        def list_projects():
-            """List registered project roots without reading their task artifacts."""
-            from ucagent.util.project import read_project
-            projects = []
-            for ws in self._workspaces.values():
-                if not ws.get("project_mode"):
-                    continue
-                row = {"project_id": ws["workspace_id"], "workspace": ws["workspace_dir"], "mode": ws["project_mode"]}
-                try:
-                    identity = read_project(ws["workspace_dir"])
-                    if identity is None:
-                        raise ValueError("Project identity is missing; restore the project directory before opening it")
-                    row.update(identity)
-                except (ValueError, OSError) as error:
-                    row["error"] = str(error)
-                row["task"] = (self._task_public(self._tasks[ws["task_id"]], include_logs=False)
-                               if ws["task_id"] in self._tasks else None)
-                projects.append(row)
-            return {"projects": projects}
+        from ucagent.interfaces.server.api_master.project_routes import cmd_mount, register_project_routes
+        register_project_routes(app, self, _check_password, _proxy_http_request, xpra_browser_access)
 
         @app.post("/api/projects", dependencies=[Depends(_check_password)])
         def open_project(body: Dict[str, Any] = Body(...)):
             """Create or open a project with the same layout used by the CLI."""
             try:
-                project = self._open_project(body.get("workspace"), body.get("mode"), body.get("dut"))
+                project = self._open_project(body.get("workspace"), body.get("mode"), body.get("dut"),
+                                             body.get("application"), body.get("task_name"))
                 return {"project": project}
             except (ValueError, RuntimeError, OSError) as error:
                 raise HTTPException(400, str(error)) from error
@@ -894,481 +973,12 @@ class RoutesMixin:
             try:
                 task = self._start_project(project_id, body)
                 return {"task": self._task_public(task, include_logs=False)}
+            except StaleExecution as error:
+                raise HTTPException(409, str(error)) from error
             except KeyError as error:
                 raise HTTPException(404, str(error)) from error
             except (ValueError, RuntimeError, OSError) as error:
                 raise HTTPException(400, str(error)) from error
-
-        @app.post("/api/workspace", summary="Create launch workspace", dependencies=[Depends(_check_password)])
-        def create_workspace():
-            ws = self._create_workspace()
-            return {"status": "ok", "workspace": self._workspace_public(ws)}
-
-        @app.post("/api/workspace/{workspace_id}/heartbeat", summary="Refresh launch workspace page heartbeat", dependencies=[Depends(_check_password)])
-        def workspace_heartbeat(workspace_id: str, body: Dict[str, Any] = Body(default_factory=dict)):
-            try:
-                status = str((body or {}).get("status") or "").strip()
-                ws = self._touch_workspace_launch_session(workspace_id, status=status)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            if ws.get("launch_status") == "released":
-                self._cleanup_stale_workspaces()
-            return {"status": "ok", "workspace": self._workspace_public(ws)}
-
-        @app.get("/api/workspace/{workspace_id}.tar.gz", summary="Download compiled DUT workspace archive", dependencies=[Depends(_check_workspace_archive_access)])
-        def workspace_download_compiled_archive(workspace_id: str):
-            return _workspace_download_compiled(workspace_id)
-
-        @app.get("/api/workspace/{workspace_id}", summary="Workspace detail", dependencies=[Depends(_check_password)])
-        def get_workspace(workspace_id: str):
-            try:
-                ws = self._get_workspace(workspace_id)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            return {"status": "ok", "workspace": self._workspace_public(ws)}
-
-        @app.get("/api/workspace/{workspace_id}/files", summary="List workspace files", dependencies=[Depends(_check_password)])
-        def workspace_files(workspace_id: str):
-            try:
-                entries = self._list_workspace_tree(workspace_id)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            return {"status": "ok", "files": entries}
-
-        @app.post("/api/workspace/{workspace_id}/file/upload", summary="Upload a file into launch workspace", dependencies=[Depends(_check_password)])
-        async def workspace_upload_file(workspace_id: str, request: Request):
-            try:
-                self._get_workspace(workspace_id)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            try:
-                form = await request.form()
-            except Exception as exc:
-                warning(f"Launch upload parse failed for workspace '{workspace_id}': {exc}")
-                raise HTTPException(status_code=400, detail=f"Failed to parse upload form: {exc}") from exc
-            category = str(form.get("category") or "misc").strip() or "misc"
-            upload_file = None
-            for key in ("file", "upload", "files"):
-                candidate = form.get(key)
-                if hasattr(candidate, "read"):
-                    upload_file = candidate
-                    break
-            if upload_file is None:
-                form_keys = sorted(str(key) for key in form.keys())
-                detail = "Missing uploaded file"
-                if form_keys:
-                    detail += f"; received form fields: {', '.join(form_keys)}"
-                raise HTTPException(status_code=400, detail=detail)
-            category = str(category or "misc").strip() or "misc"
-            if not hasattr(upload_file, "read"):
-                raise HTTPException(status_code=400, detail="Invalid uploaded file")
-            data = await upload_file.read()
-            item = self._store_file_bytes(
-                workspace_id,
-                category,
-                upload_file.filename or "upload.bin",
-                data,
-                "upload",
-                upload_file.filename or "",
-            )
-            ws = self._get_workspace(workspace_id)
-            return {"status": "ok", "file": self._workspace_file_public(ws, item), "workspace": self._workspace_public(ws)}
-
-        @app.post("/api/workspace/{workspace_id}/import-files", summary="Import files from server into launch workspace", dependencies=[Depends(_check_password)])
-        def workspace_import_files(workspace_id: str, body: Dict[str, Any] = Body(default_factory=dict)):
-            root_id = str(body.get("root_id") or "").strip()
-            if not root_id and self._launch_roots:
-                root_id = self._launch_roots[0]["id"]
-            category = str(body.get("category") or "misc").strip() or "misc"
-            raw_paths = body.get("paths") or []
-            if isinstance(raw_paths, str):
-                paths = [raw_paths]
-            elif isinstance(raw_paths, list):
-                paths = [str(item).strip() for item in raw_paths if str(item).strip()]
-            else:
-                raise HTTPException(status_code=400, detail="'paths' must be a list of relative file paths")
-            if not paths:
-                raise HTTPException(status_code=400, detail="No files were selected for import")
-            try:
-                self._get_workspace(workspace_id)
-                root = self._get_launch_root(root_id)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            imported = []
-            for rel_path in paths:
-                try:
-                    abs_path = self._safe_under_root(root["path"], rel_path)
-                except ValueError as exc:
-                    raise HTTPException(status_code=403, detail=str(exc)) from exc
-                if not os.path.isfile(abs_path):
-                    raise HTTPException(status_code=400, detail=f"'{rel_path}' is not a file")
-                imported.append(self._store_existing_file(workspace_id, category, abs_path))
-            ws = self._get_workspace(workspace_id)
-            return {
-                "status": "ok",
-                "files": [self._workspace_file_public(ws, item) for item in imported],
-                "workspace": self._workspace_public(ws),
-            }
-
-        @app.post("/api/workspace/{workspace_id}/apply-yaml", summary="Apply launch YAML spec to workspace", dependencies=[Depends(_check_password)])
-        def workspace_apply_yaml(workspace_id: str, body: Dict[str, Any] = Body(default_factory=dict)):
-            root_id = str(body.get("root_id") or "").strip()
-            if not root_id and self._launch_roots:
-                root_id = self._launch_roots[0]["id"]
-            rel_path = str(body.get("path") or body.get("yaml_path") or "").strip()
-            if not rel_path:
-                raise HTTPException(status_code=400, detail="'path' is required")
-            try:
-                self._get_workspace(workspace_id)
-                root = self._get_launch_root(root_id)
-                yaml_path = self._safe_under_root(root["path"], rel_path)
-                result = self._apply_launch_yaml_spec(workspace_id, yaml_path)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            return {"status": "ok", **result}
-
-        @app.patch("/api/workspace/{workspace_id}/file", summary="Update launch workspace file metadata", dependencies=[Depends(_check_password)])
-        def workspace_update_file(workspace_id: str, body: Dict[str, Any] = Body(default_factory=dict)):
-            try:
-                item_id = str(body.get("item_id") or "").strip()
-                category = str(body.get("category") or "").strip()
-                if not item_id:
-                    raise ValueError("'item_id' is required")
-                if not category:
-                    raise ValueError("'category' is required")
-                ws = self._update_workspace_item_category(workspace_id, item_id, category)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            return {"status": "ok", "workspace": ws}
-
-        @app.delete("/api/workspace/{workspace_id}/file", summary="Delete file from launch workspace", dependencies=[Depends(_check_password)])
-        def workspace_delete_file(workspace_id: str, path: str = Query(...)):
-            try:
-                ws = self._get_workspace(workspace_id)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            item_id = str(path or "").strip()
-            item_by_id = self._find_workspace_item_by_id(ws, item_id)
-            if item_by_id is not None:
-                stored_path = item_by_id.get("stored_path", "")
-                with self._workspaces_lock:
-                    ws_locked = self._workspaces.get(workspace_id)
-                    if ws_locked is not None:
-                        ws_locked["files"] = [
-                            item for item in ws_locked.get("files", [])
-                            if item.get("item_id") != item_id
-                        ]
-                        self._clear_workspace_compile_locked(ws_locked)
-                if stored_path and _path_is_under(ws["workspace_dir"], stored_path) and os.path.exists(stored_path):
-                    if os.path.isdir(stored_path):
-                        shutil.rmtree(stored_path)
-                    else:
-                        os.unlink(stored_path)
-                self._mark_dirty()
-                return {"status": "ok"}
-            try:
-                abs_path = self._safe_under_root(ws["workspace_dir"], path)
-            except ValueError as exc:
-                raise HTTPException(status_code=403, detail=str(exc)) from exc
-            if not os.path.exists(abs_path):
-                raise HTTPException(status_code=404, detail="Path not found")
-            if os.path.isdir(abs_path):
-                shutil.rmtree(abs_path)
-            else:
-                os.unlink(abs_path)
-            with self._workspaces_lock:
-                ws = self._workspaces.get(workspace_id)
-                if ws is not None:
-                    ws["files"] = [item for item in ws.get("files", []) if os.path.abspath(item.get("stored_path", "")) != os.path.abspath(abs_path)]
-                    self._clear_workspace_compile_locked(ws)
-            self._mark_dirty()
-            return {"status": "ok"}
-
-        @app.get("/api/workspace/{workspace_id}/file/download", summary="Download workspace file", dependencies=[Depends(_check_password)])
-        def workspace_download_file(workspace_id: str, path: str):
-            from fastapi.responses import FileResponse
-
-            try:
-                ws = self._get_workspace(workspace_id)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            item = self._find_workspace_item_by_id(ws, str(path or "").strip())
-            if item is not None:
-                abs_path = item.get("stored_path", "")
-            else:
-                try:
-                    abs_path = self._safe_under_root(ws["workspace_dir"], path)
-                except ValueError as exc:
-                    raise HTTPException(status_code=403, detail=str(exc)) from exc
-            if not os.path.isfile(abs_path):
-                raise HTTPException(status_code=404, detail="File not found")
-            return FileResponse(abs_path, filename=os.path.basename(abs_path))
-
-        def _workspace_download_compiled(workspace_id: str):
-            from starlette.background import BackgroundTask
-            from fastapi.responses import FileResponse
-
-            try:
-                ws = self._get_workspace_by_id_or_dirname(workspace_id)
-                archive_path, filename, temp_dir = self._create_compiled_workspace_archive(ws, workspace_id)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            return FileResponse(
-                archive_path,
-                filename=filename,
-                media_type="application/gzip",
-                background=BackgroundTask(shutil.rmtree, temp_dir, ignore_errors=True),
-            )
-
-        @app.get("/api/workspace/{workspace_id}/download", summary="Download compiled DUT workspace", dependencies=[Depends(_check_password)])
-        def workspace_download_compiled(workspace_id: str):
-            return _workspace_download_compiled(workspace_id)
-
-        @app.post("/api/workspace/{workspace_id}/verilog/modules", summary="Parse Verilog modules or the FIRRTL circuit from Main RTL", dependencies=[Depends(_check_password)])
-        def workspace_parse_modules(workspace_id: str, body: Dict[str, Any] = Body(default_factory=dict)):
-            try:
-                ws = self._get_workspace(workspace_id)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            file_path = str(body.get("file_path") or "").strip()
-            try:
-                item = self._select_main_item(ws, file_path)
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            if item is None:
-                raise HTTPException(status_code=400, detail="No Main RTL file found in workspace")
-            try:
-                with open(item["stored_path"], "r", encoding="utf-8", errors="replace") as fh:
-                    modules = _parse_module_names(fh.read(), os.path.splitext(fh.name)[1])
-            except Exception as exc:
-                raise HTTPException(status_code=400, detail=f"Failed to parse Main RTL: {exc}") from exc
-            return {"status": "ok", "file": self._workspace_file_public(ws, item), "modules": modules}
-
-        @app.post("/api/workspace/{workspace_id}/compile", summary="Compile DUT in launch workspace", dependencies=[Depends(_check_password)])
-        @app.post("/api/workspace/{workspace_id}/picker", summary="Run picker export in launch workspace", dependencies=[Depends(_check_password)])
-        def workspace_picker(workspace_id: str, body: Dict[str, Any] = Body(default_factory=dict)):
-            """Compile a workspace using validated simulator settings and return its result."""
-            try:
-                selected_module = str(body.get("selected_module") or "").strip()
-                if not selected_module:
-                    raise ValueError("'selected_module' is required")
-                result = self._compile_workspace_dut(
-                    workspace_id=workspace_id,
-                    effective_dut=str(body.get("dut_name") or "").strip() or selected_module,
-                    selected_module=selected_module,
-                    main_verilog_path=str(body.get("main_verilog_path") or ""),
-                    picker_extra_args=body.get("picker_args", body.get("picker_extra_args", None)),
-                    simulator=body.get("simulator"),
-                )
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            ws = self._get_workspace(workspace_id)
-            return {
-                "status": "ok" if result["picker"]["success"] else "failed",
-                "workspace": self._workspace_public(ws),
-                "compile": self._workspace_compile_public(ws),
-                "result": result["picker"],
-                "prepared": result["prepared"],
-            }
-
-        @app.post("/api/workspace/{workspace_id}/compile/stream", summary="Compile DUT with streaming logs", dependencies=[Depends(_check_password)])
-        def workspace_compile_stream(workspace_id: str, body: Dict[str, Any] = Body(default_factory=dict)):
-            """Compile a workspace with NDJSON progress and a final simulator-specific result."""
-            from fastapi.responses import StreamingResponse
-
-            selected_module = str(body.get("selected_module") or "").strip()
-            if not selected_module:
-                raise HTTPException(status_code=400, detail="'selected_module' is required")
-            effective_dut = str(body.get("dut_name") or "").strip() or selected_module
-            main_verilog_path = str(body.get("main_verilog_path") or "")
-            try:
-                simulator, picker_extra_args = self._validate_compile_options(
-                    body.get("simulator"), body.get("picker_args", body.get("picker_extra_args", None)),
-                )
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-            def emit(event: Dict[str, Any]) -> bytes:
-                return (json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8")
-
-            def stream():
-                """Emit preparation, process output, and the persisted compilation result as NDJSON."""
-                try:
-                    prepared = self._prepare_workspace_layout(
-                        workspace_id,
-                        effective_dut=effective_dut,
-                        selected_module=selected_module,
-                        main_verilog_path=main_verilog_path,
-                        picker_extra_args=picker_extra_args,
-                        simulator=simulator,
-                    )
-                    yield emit({
-                        "type": "info",
-                        "message": (
-                            f"Prepared workspace layout: RTL={prepared['rtl_dir']} DOC={prepared['doc_dir']}\n"
-                            f"Picker: {shlex.join(prepared['picker_command'])}"
-                        ),
-                    })
-                    picker = yield from self._stream_picker_run(
-                        workspace_dir=prepared["workspace_dir"],
-                        picker_workspace=prepared["picker_workspace"],
-                        dut_name=prepared["dut_name"],
-                        selected_module=selected_module,
-                        main_verilog_path=prepared["main_verilog_path"],
-                        filelist_path=prepared["filelist_path"],
-                        f_filelist_paths=prepared["f_filelist_paths"],
-                        picker_extra_args=prepared["picker_extra_args"],
-                        command=prepared["picker_command"],
-                    )
-                    if self._picker_create_conflict(prepared["picker_workspace"], prepared["dut_name"], picker["stdout"] + picker["stderr"]):
-                        yield emit({
-                            "type": "info",
-                            "message": f"Detected existing package directory, cleaning {os.path.join(prepared['picker_workspace'], prepared['dut_name'])} and retrying...",
-                        })
-                        shutil.rmtree(os.path.join(prepared["picker_workspace"], prepared["dut_name"]), ignore_errors=True)
-                        picker = yield from self._stream_picker_run(
-                            workspace_dir=prepared["workspace_dir"],
-                            picker_workspace=prepared["picker_workspace"],
-                            dut_name=prepared["dut_name"],
-                            selected_module=selected_module,
-                            main_verilog_path=prepared["main_verilog_path"],
-                            filelist_path=prepared["filelist_path"],
-                            f_filelist_paths=prepared["f_filelist_paths"],
-                            picker_extra_args=prepared["picker_extra_args"],
-                            command=prepared["picker_command"],
-                        )
-                    readme_path = ""
-                    if picker["success"]:
-                        readme_path = self._copy_requirement_readme(self._get_workspace(workspace_id), prepared["dut_dir"])
-                    compile_info = {
-                        "status": "success" if picker["success"] else "failed",
-                        "dut_name": prepared["dut_name"],
-                        "selected_module": selected_module,
-                        "main_verilog_path": prepared["source_main_verilog_path"],
-                        "compiled_main_verilog_path": prepared["main_verilog_path"],
-                        "picker_workspace": prepared["picker_workspace"],
-                        "rtl_dir": prepared["rtl_dir"],
-                        "doc_dir": prepared["doc_dir"],
-                        "dut_dir": prepared["dut_dir"],
-                        "filelist_path": prepared["filelist_path"],
-                        "source_f_filelist_paths": prepared["source_f_filelist_paths"],
-                        "f_filelist_paths": prepared["f_filelist_paths"],
-                        "generated_filelist": prepared["generated_filelist"],
-                        "config_path": prepared.get("config_path", ""),
-                        "readme_path": readme_path,
-                        "compiled_at": _now(),
-                        "copied_files": prepared["copied_files"],
-                        "simulator": prepared["simulator"],
-                        "waveform_suffix": prepared["waveform_suffix"],
-                        "picker_command": picker["command"],
-                        "picker_extra_args": prepared["picker_extra_args"],
-                        "picker_exit_code": picker["exit_code"],
-                        "picker_stdout": picker["stdout"],
-                        "picker_stderr": picker["stderr"],
-                    }
-                    with self._workspaces_lock:
-                        ws = self._workspaces.get(workspace_id)
-                        if ws is None:
-                            raise KeyError(f"Workspace '{workspace_id}' not found")
-                        ws["compile"] = compile_info
-                    self._mark_dirty()
-                    ws = self._get_workspace(workspace_id)
-                    yield emit({
-                        "type": "final",
-                        "status": "ok" if picker["success"] else "failed",
-                        "workspace": self._workspace_public(ws),
-                        "compile": self._workspace_compile_public(ws),
-                        "result": picker,
-                        "prepared": prepared,
-                    })
-                except Exception as exc:
-                    yield emit({"type": "final", "status": "failed", "error": str(exc)})
-
-            return StreamingResponse(stream(), media_type="application/x-ndjson")
-
-        @app.post("/api/workspace/{workspace_id}/compile/start", summary="Start background DUT compile", dependencies=[Depends(_check_password)])
-        def workspace_compile_start(workspace_id: str, body: Dict[str, Any] = Body(default_factory=dict)):
-            """Validate a simulator selection and start or reuse its background compilation."""
-            try:
-                self._get_workspace(workspace_id)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            selected_module = str(body.get("selected_module") or "").strip()
-            if not selected_module:
-                raise HTTPException(status_code=400, detail="'selected_module' is required")
-            try:
-                runtime = self._start_compile_job(
-                    workspace_id,
-                    str(body.get("dut_name") or "").strip() or selected_module,
-                    selected_module,
-                    str(body.get("main_verilog_path") or ""),
-                    body.get("picker_args", body.get("picker_extra_args", None)),
-                    body.get("simulator"),
-                )
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            return {"status": "ok", "runtime": runtime}
-
-        @app.get("/api/workspace/{workspace_id}/compile/status", summary="Get background DUT compile status", dependencies=[Depends(_check_password)])
-        def workspace_compile_status(workspace_id: str, cursor: int = 0):
-            try:
-                self._get_workspace(workspace_id)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            return {"status": "ok", "runtime": self._compile_runtime_public(workspace_id, cursor)}
-
-        @app.get("/api/workspace/{workspace_id}/config-options", summary="Get available config options for workspace", dependencies=[Depends(_check_password)])
-        def workspace_config_options(workspace_id: str):
-            ws = self._get_workspace(workspace_id)
-            compile_info = ws.get("compile") or {}
-            doc_dir = compile_info.get("doc_dir") or ""
-            default_args = self.cfg.get_value("launch.default_args", {}) or {}
-            if hasattr(default_args, "as_dict"):
-                default_args = default_args.as_dict()
-            predefined_configs = default_args.get("configs", {}) if isinstance(default_args, dict) else {}
-            options = []
-            if isinstance(predefined_configs, dict):
-                for name, value in predefined_configs.items():
-                    name_str = str(name)
-                    if name_str.startswith("_"):
-                        continue
-                    cfg_value = ""
-                    defaults: Dict[str, Any] = {}
-                    value = _plain_config_value(value)
-                    if isinstance(value, dict):
-                        defaults = dict(value)
-                        cfg_value = defaults.pop("cfg", defaults.get("config", ""))
-                        if cfg_value not in (None, ""):
-                            defaults["config"] = cfg_value
-                    else:
-                        cfg_value = value
-                        if cfg_value not in (None, ""):
-                            defaults["config"] = cfg_value
-                    applications = defaults.get("applications", [])
-                    selected_application = next((value for value in applications if ":" in value), None)
-                    options.append({
-                        "name": name_str,
-                        "value": str(selected_application or (applications[0] if applications else None) or cfg_value or name_str),
-                        "source": "predefined",
-                        "defaults": defaults,
-                        "preset_name": name_str,
-                    })
-            if doc_dir and os.path.isdir(doc_dir):
-                try:
-                    for entry in sorted(os.listdir(doc_dir)):
-                        if entry.lower().endswith((".yaml", ".yml")):
-                            options.append({"name": entry, "value": entry, "source": "doc_dir"})
-                except OSError:
-                    pass
-            return {"status": "ok", "options": options, "doc_dir": doc_dir}
 
         @app.post("/api/tasks", summary="Create and start a managed task", dependencies=[Depends(_check_password)])
         def create_task(body: Dict[str, Any] = Body(default_factory=dict)):
@@ -1379,18 +989,17 @@ class RoutesMixin:
             self._save_db()
             return {"status": "ok" if task["process_status"] != "failed" else "failed", "task": self._task_public(task, include_logs=True)}
 
-        @app.get("/api/relaunch/status", summary="Check relaunch availability", dependencies=[Depends(_check_password)])
+        @app.get("/api/relaunch/status", summary="Check relaunch availability", dependencies=launch_dependencies)
         def relaunch_status(
             task_id: str = "",
             workspace_id: str = "",
-            sub_worspace: str = "",
             sub_workspace: str = "",
         ):
             try:
                 data = self._relaunch_status(
                     task_id=task_id,
                     workspace_id=workspace_id,
-                    sub_workspace=sub_worspace or sub_workspace,
+                    sub_workspace=sub_workspace,
                 )
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -1398,11 +1007,10 @@ class RoutesMixin:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             return {"status": "ok", "data": data}
 
-        @app.delete("/api/relaunch/ucagent-info", summary="Switch saved relaunch UCAgent info by config", dependencies=[Depends(_check_password)])
+        @app.delete("/api/relaunch/ucagent-info", summary="Switch saved relaunch UCAgent info by config", dependencies=launch_dependencies)
         def clear_relaunch_ucagent_info(
             task_id: str = "",
             workspace_id: str = "",
-            sub_worspace: str = "",
             sub_workspace: str = "",
             target_config: str = "",
         ):
@@ -1410,7 +1018,7 @@ class RoutesMixin:
                 data = self._clear_relaunch_ucagent_info(
                     task_id=task_id,
                     workspace_id=workspace_id,
-                    sub_workspace=sub_worspace or sub_workspace,
+                    sub_workspace=sub_workspace,
                     target_config=target_config,
                 )
             except KeyError as exc:
@@ -1419,11 +1027,14 @@ class RoutesMixin:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             return {"status": "ok", "data": data}
 
-        @app.post("/api/relaunch", summary="Relaunch a completed managed task", dependencies=[Depends(_check_password)])
+        @app.post("/api/relaunch", summary="Relaunch a completed managed task", dependencies=launch_dependencies)
         def relaunch_task(body: Dict[str, Any] = Body(default_factory=dict)):
-            """Relaunch a completed task with its recorded DUT package and simulator."""
+            """Resume a completed task in its existing workspace."""
+            validate_workspace_selector(body)
             try:
-                task = self._run_relaunch(body)
+                task = self._run_relaunch(body, require_client=True)
+            except StaleExecution as exc:
+                raise HTTPException(409, str(exc)) from exc
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             except ValueError as exc:
@@ -1453,7 +1064,22 @@ class RoutesMixin:
         @app.get("/api/management", dependencies=[Depends(_check_password)])
         def management_identity():
             """Identify a management root before another frontend attaches to it."""
-            return {"workspace": os.path.realpath(self.workspace)}
+            return {"workspace": os.path.realpath(self.workspace),
+                    "source_roots": [str(path) for path in self.workflow_source_roots()]}
+
+        @app.get("/api/workspace/{workspace_id}/files", dependencies=[Depends(_check_password)])
+        def task_workspace_files(workspace_id: str):
+            """List task artifacts without creating or changing task inputs."""
+            try:
+                ws = self._get_workspace(workspace_id)
+                root = pathlib.Path(self._launchable_workspace_dir(ws)).resolve()
+                files = [{"path": path.relative_to(root).as_posix(), "size": path.stat().st_size}
+                         for path in sorted(root.rglob("*")) if path.is_file()
+                         and path.resolve().is_relative_to(root)
+                         and not any(part.startswith(".") for part in path.relative_to(root).parts)]
+                return {"files": files}
+            except (KeyError, ValueError, OSError) as error:
+                raise HTTPException(404, str(error)) from error
 
         @app.get("/api/workspaces", dependencies=[Depends(_check_password)])
         def list_workspaces(source_workspace: str = "", workspace_id: str = "", after: str = "",
@@ -1479,82 +1105,57 @@ class RoutesMixin:
         @app.get("/api/task/{task_id}/history", dependencies=[Depends(_check_password)])
         def task_history(task_id: str, after: str = "", before: str = "", limit: int = Query(default=50, ge=1, le=100)):
             """Page through archived execution summaries without loading other runs."""
-            from ucagent.runtime.agent_view import task_summary
-            rows = self.store.executions(task_id, after=after, before=before, limit=limit)
-            first = task_id + "/" + rows[0]["client_id"] if rows else before or after
-            last = task_id + "/" + rows[-1]["client_id"] if rows else before or after
-            return {"history": [task_summary(row) for row in rows], "cursor": last, "first": first,
-                    "has_more": bool(self.store.executions(task_id, after=last, limit=1)),
-                    "has_previous": bool(first and self.store.executions(task_id, before=first, limit=1))}
+            return self.views.history(task_id, after=after, before=before, limit=limit)
 
         @app.get("/api/task/{task_id}/execution/{client_id}", dependencies=[Depends(_check_password)])
         def execution_detail(task_id: str, client_id: str):
             """Read one exact archived execution for a historical detail page."""
-            task = self.store.execution(task_id, client_id)
-            current = self._tasks.get(task_id)
-            if current and current.get("client_id") == client_id:
-                task = current
-            if task is None:
-                raise HTTPException(404, "Execution not found")
-            return {"task": self._task_public(task)}
+            try:
+                return {"task": self.views.execution(task_id, client_id, self._task_public)}
+            except TaskNotFound as error:
+                raise HTTPException(404, str(error)) from error
 
         @app.get("/api/task/{task_id}/children", dependencies=[Depends(_check_password)])
         def task_children(task_id: str, after: str = "", before: str = "", limit: int = Query(default=50, ge=1, le=100)):
             """Read one lightweight child page without contacting or rendering the Super."""
-            task = self._tasks.get(task_id)
-            if task is None:
-                raise HTTPException(404, "Task not found")
-            display = self.store.display_children.get(task_id + "/" + task["client_id"], {})
-            if after and before:
-                raise HTTPException(400, "Use either after or before")
             try:
-                page = self.store.sub_page(task_id, after=after, before=before, limit=limit, summary=True)
+                return self.views.children(task_id, after=after, before=before, limit=limit)
+            except TaskNotFound as error:
+                raise HTTPException(404, str(error)) from error
             except ValueError as error:
                 raise HTTPException(400, str(error)) from error
-            keys = {(task["client_id"], child["sub_id"]) for child in display.get("children", [])}
-            children = [{**row, "historical": row.get("historical", False)
-                         or (row["client_id"], row["sub_id"]) not in keys} for row in page["subs"]]
-            return {"children": children, "complete": self.store.presentation_complete(task),
-                    **{key: value for key, value in page.items() if key != "subs"}}
 
         @app.get("/api/task/{task_id}/subs", dependencies=[Depends(_check_password)])
         def sub_history(task_id: str, client_id: str = "", after: str = "", before: str = "",
                            limit: int = Query(default=50, ge=1, le=100)):
             """List final sub summaries without embedding them in every task heartbeat."""
-            if after and before:
-                raise HTTPException(400, "Use either after or before")
             try:
-                return self.store.sub_page(task_id, client_id=client_id, after=after, before=before, limit=limit, summary=True)
+                return self.views.subs(task_id, client_id=client_id, after=after, before=before, limit=limit)
             except ValueError as error:
                 raise HTTPException(400, str(error)) from error
 
         @app.get("/api/task/{task_id}/sub/{client_id}/{sub_id}", dependencies=[Depends(_check_password)])
         def sub_detail(task_id: str, client_id: str, sub_id: str):
             """Read one final Sub by its full execution identity."""
-            row = self.store.subs.get(task_id + "/" + client_id + "/" + sub_id)
-            if row is None:
-                raise HTTPException(404, "Sub history not found")
-            from ucagent.runtime.agent_view import project_sub_status
-            task = self._tasks.get(task_id, {})
-            if task.get("client_id") != client_id:
-                task = self.store.execution(task_id, client_id) or {}
-            row = project_sub_status(row, task)
-            label_sub_agents([row])
-            return {"sub": {**row, "historical": True, "readonly": True, "connected": False}}
+            try:
+                return {"sub": self.views.sub_detail(task_id, client_id, sub_id)}
+            except TaskNotFound as error:
+                raise HTTPException(404, str(error)) from error
 
         @app.get("/api/task/{task_id}/events", dependencies=[Depends(_check_password)])
         def historical_events(task_id: str, client_id: str, after: int = 0, view: str = "combined",
+                              generation: Optional[str] = None, tail: bool = False,
                               recent: bool = False, limit: int = Query(default=200, ge=1, le=1000),
                               sub_id: Optional[str] = None,
                               sub_attempt: Optional[int] = Query(default=None, ge=0)):
-            """Explain the live-only event contract without interpreting old output archives."""
-            from ucagent.core.multi_agent.global_agent.session_contracts import ID_PATTERN
-            if not re.fullmatch(ID_PATTERN, task_id) or not re.fullmatch(ID_PATTERN, client_id) or after < 0:
-                raise HTTPException(400, "Invalid task/client/cursor")
-            if view not in {"combined", "activity", "system", "raw"}:
-                raise HTTPException(400, "Invalid event view")
-            return {"available": False, "data": [], "cursor": after, "has_more": False,
-                    "message": "Execution events are live-only. Open the task text logs if logging was enabled."}
+            """Page through an exact execution or Sub attempt."""
+            try:
+                return self.views.historical_events(task_id, client_id, view, after, recent=recent, limit=limit,
+                    generation=generation, tail=tail, sub_id=sub_id or "", sub_attempt=sub_attempt)
+            except TaskNotFound as error:
+                raise HTTPException(404, str(error)) from error
+            except ValueError as error:
+                raise HTTPException(400, str(error)) from error
 
         @app.get("/api/task/{task_id}/artifact", dependencies=[Depends(_check_password)])
         def accepted_artifact(task_id: str, client_id: str, path: str, max_bytes: int = 65536):
@@ -1576,53 +1177,13 @@ class RoutesMixin:
                        limit: int = Query(default=50, ge=1, le=100), workflow: str = "",
                        source: str = "", business: str = "", owner: str = "", client: str = ""):
             """Select a bounded indexed page before constructing public display rows."""
-            from ucagent.runtime.agent_view import task_summary
-            status = list(dict.fromkeys(value for value in status if value))
-            filters = {key: value for key, value in (("status", status), ("dut", dut), ("workflow", workflow),
-                       ("source", source), ("business", business), ("owner", owner), ("client", client)) if value}
-            # Search is an explicit historical query, never the background refresh path.
             self._save_db()
-            watermark = self.store.watermark()
-            if after and before:
-                raise HTTPException(400, "Use either after or before")
-            queued = status == ["waiting"] and not any((dut, q, workflow, source, business, owner, client))
-
-            def matching_tasks(*, after="", before="", limit):
-                """Apply the same ordering and search predicate to page rows and boundary probes."""
-                if queued:
-                    boundary = self._tasks.get(before or after) if before or after else None
-                    position = (self.queue.order(boundary), boundary["task_id"]) if boundary else None
-                    yield from self.store.waiting(limit=limit, after=position if not before else None,
-                                                  before=position if before else None)
-                    return
-                count = 0
-                for task in self._tasks.select(after=after, before=before, **filters):
-                    if q and q.lower() not in " ".join(str(task.get(key, "")) for key in ("task_id", "dut_name", "workspace_dir")).lower():
-                        continue
-                    yield task
-                    count += 1
-                    if count == limit:
-                        return
-
-            selected = list(matching_tasks(after=after, before=before, limit=limit + 1))
-            overflow = len(selected) > limit
-            selected = selected[:limit]
-            if before:
-                selected.reverse()
-            rows = []
-            for task in selected:
-                row = task_summary(task)
-                if task.get("process_status") == "waiting":
-                    row["queue_position"] = self.store.queue_position(task)
-                rows.append(row)
-            first = rows[0]["task_id"] if rows else before or after
-            cursor = rows[-1]["task_id"] if rows else before or after
-            previous = overflow if before else bool(first and next(matching_tasks(before=first, limit=1), None))
-            more = bool(next(matching_tasks(after=cursor, limit=1), None)) if before else overflow
-            return {"status": "ok", "tasks": rows, "count": len(rows), "cursor": cursor, "first": first,
-                    "has_previous": previous, "has_more": more, "watermark": watermark,
-                    "max_task_count": self._max_task_count(), "total_count": self.store.count("tasks"),
-                    "waiting_count": self.store.count("tasks", status="waiting")}
+            try:
+                page = self.views.tasks(status=status, dut=dut, q=q, after=after, before=before, limit=limit,
+                                        workflow=workflow, source=source, business=business, owner=owner, client=client)
+            except ValueError as error:
+                raise HTTPException(400, str(error)) from error
+            return {"status": "ok", **page, "max_task_count": self._max_task_count()}
 
         @app.get("/api/task-counts", dependencies=[Depends(_check_password)])
         def task_counts(roots: list[str] = Query(default=[]), workflows: list[str] = Query(default=[])):
@@ -1632,15 +1193,8 @@ class RoutesMixin:
         @app.get("/api/task-changes", dependencies=[Depends(_check_password)])
         def task_changes(after: int = Query(default=0, ge=0), limit: int = Query(default=100, ge=1, le=100)):
             """Publish one ordered change page with bounded task summaries."""
-            from ucagent.runtime.agent_view import task_summary
             with self._launch_lock:
-                page = self.store.changes(after, limit=limit)
-                for change in page["changes"]:
-                    task = self._tasks.get(change["task_id"])
-                    change["deleted"] = task is None
-                    if task is not None:
-                        change["task"] = task_summary(task)
-                return page
+                return self.views.changes(after, limit=limit)
 
         @app.post("/api/tasks/waiting/order", summary="Reorder the waiting launch queue", dependencies=[Depends(_check_password)])
         def reorder_waiting_tasks(body: Dict[str, Any] = Body(default_factory=dict)):
@@ -1702,99 +1256,35 @@ class RoutesMixin:
                           backup: int = Query(default=0, ge=0, le=5), download: bool = False):
             """Read or download a registered actor's text log, never an arbitrary caller path."""
             from ucagent.core.multi_agent.global_agent.session_contracts import ID_PATTERN
-            from ucagent.util.log_files import read_text_log, sub_log_path
             if not re.fullmatch(ID_PATTERN, task_id) or (client_id and not re.fullmatch(ID_PATTERN, client_id)):
                 raise HTTPException(400, "Invalid task/client identity")
-            task = self._tasks.get(task_id)
-            if client_id and (task is None or task["client_id"] != client_id):
-                task = self.store.execution(task_id, client_id)
-                if task is None:
-                    raise HTTPException(404, "Execution not found")
-            if task is None:
-                raise HTTPException(404, "Task not found")
-            if not client_id or client_id == self._tasks.get(task_id, {}).get("client_id"):
-                self._drain_finished_task_runtime(task)
-            if channel is None:
-                logs = _task_logs_for_display(task)
-                return {"status": "ok", **logs}
-            if channel not in {"system", "messages", "preparation"}:
-                raise HTTPException(400, "Log channel must be system, messages or preparation")
-            files = task.get("output_logs", {})
-            if channel == "preparation":
-                if sub_id:
-                    raise HTTPException(400, "Preparation belongs to the Super execution, not a Sub")
-                if backup:
-                    raise HTTPException(400, "Preparation logs have no rotation backups")
-                if not task.get("preparation_log_path"):
-                    return {"available": False, "reason": "missing",
-                            "message": "This execution has no workspace preparation log."}
-                files = {"preparation": task["preparation_log_path"]}
-            if not files:
-                return {"available": False, "reason": "disabled",
-                        "message": "Logging was not enabled for this execution; no Agent system/message history is saved."}
             try:
-                path = pathlib.Path(files[channel])
-                if sub_id:
-                    path = sub_log_path(path, sub_id, sub_attempt)
-                result = read_text_log(path, backup=backup, download=download)
+                task = self.store.resolve_execution(task_id, client_id)
+                if not client_id or client_id == self._tasks.get(task_id, {}).get("client_id"):
+                    self._drain_finished_task_runtime(task)
+                if channel is None:
+                    return {"status": "ok", **_task_logs_for_display(task)}
+                result = self.views.log(task, channel, sub_id=sub_id, sub_attempt=sub_attempt,
+                                        backup=backup, download=download)
                 if isinstance(result, pathlib.Path):
                     from fastapi.responses import FileResponse
                     return FileResponse(result, media_type="text/plain", filename=result.name)
                 return result
+            except TaskNotFound as error:
+                raise HTTPException(404, str(error)) from error
             except (ValueError, OSError) as error:
                 raise HTTPException(400 if isinstance(error, ValueError) else 500,
                                     f"Cannot read execution log: {error}") from error
 
         @app.post("/api/task/{task_id}/stop", summary="Stop managed task", dependencies=[Depends(_check_password)])
         def stop_task(task_id: str, body: Dict[str, Any] = Body(default_factory=dict)):
-            with self._launch_lock:
-                try:
-                    task = self._get_task(task_id)
-                except KeyError as exc:
-                    raise HTTPException(status_code=404, detail=str(exc)) from exc
-                expected = body.get("expected_client_id")
-                if expected is not None and task["client_id"] != expected:
-                    raise HTTPException(409, "Stale client_id; inspect the current task before stopping")
-                if task["process_status"] in {"stopped", "failed"}:
-                    return {"status": "ok", "task": self._task_public(task), "message": "Task already stopped"}
-                task["stop_requested"] = True
-                if task["process_status"] == "preparing":
-                    self._preparation_jobs[task_id].cancelled.set()
-                    return {"status": "ok", "task": self._task_public(task), "message": "Preparation is draining"}
-                if task["process_status"] == WAITING_TASK_STATUS:
-                    # Nothing is executing yet; leaving the queue keeps the record
-                    # and its workspace so the task can be relaunched later.
-                    task["process_status"] = "stopped"
-                    task["task_outcome"] = "cancelled"
-                    task["finished_at"] = _now()
-                    task["cmd_api"]["status"] = "stopped"
-                    task["terminal_api"]["status"] = "stopped"
-                    self._append_task_log(task["stderr_log_path"], "Task removed from the waiting queue before it started.")
-                    self._mark_dirty()
-                    return {"status": "ok", "task": self._task_public(task), "message": "Task removed from waiting queue"}
-                force = bool((body or {}).get("force"))
-                if task["process_status"] == "stopping" and not force:
-                    return {"status": "ok", "task": self._task_public(task), "message": "Task is still draining"}
-                task["process_status"] = "stopping"
-                graceful = False
-                if not force and task.get("agent_role") == "super" and task.get("cmd_api", {}).get("status") == "running":
-                    import requests
-                    try:
-                        response = requests.post(self._cmd_proxy_url(task, "api/cmd"), json={"cmd": "shutdown"},
-                            headers=self._build_proxy_headers(task["cmd_api"].get("password", ""), {}), timeout=5)
-                        response.raise_for_status()
-                        result = response.json()
-                        graceful = (result.get("status") == "accepted"
-                                    and result.get("data", {}).get("state") in {"queued", "running", "succeeded"})
-                    except requests.RequestException as error:
-                        self._append_task_log(task["stderr_log_path"], f"Graceful shutdown unavailable: {error}")
-                if not graceful:
-                    self._terminate_task(task, force=force)
-                self._mark_dirty()
-                return {"status": "ok", "task": self._task_public(task)}
+            if not body.get("expected_client_id"):
+                raise HTTPException(409, "Refresh the task and supply expected_client_id before stopping")
+            return self._stop_managed_task(task_id,
+                expected_client_id=(body or {}).get("expected_client_id"), force=bool((body or {}).get("force")))
 
         @app.delete("/api/task/{task_id}", summary="Delete managed task record", dependencies=[Depends(_check_password)])
-        def delete_task(task_id: str):
+        def delete_task(task_id: str, expected_client_id: str):
             """Archive and remove a drained task while excluding concurrent queue dispatch."""
             with self._launch_lock:
                 task_snapshot: Dict[str, Any] = {}
@@ -1802,14 +1292,21 @@ class RoutesMixin:
                     task = self._tasks.get(task_id)
                     if task is None:
                         raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+                    if not expected_client_id or expected_client_id != task["client_id"]:
+                        raise HTTPException(409, "Execution changed. Refresh the task before deleting.")
                     if task.get("process_status") in {"preparing", "starting", "running", "stopping", "unknown"}:
                         raise HTTPException(status_code=400, detail="Running or unresolved task cannot be deleted")
                     task_snapshot = dict(task)
                     self.store.archive(task_snapshot)
                     del self._tasks[task_id]
-                if task_snapshot.get("process_status") == WAITING_TASK_STATUS:
-                    # Cancelling a waiting task also drops its workspace so the
-                    # queued submission leaves nothing behind.
+                workspace = self._workspaces.get(task_snapshot["workspace_id"], {})
+                if workspace.get("project_mode") == "single":
+                    workspace["removed_client_id"] = task_snapshot["client_id"]
+                self._save_db()
+                self._cleanup_manual_upload(workspace)
+                if (task_snapshot["process_status"] == WAITING_TASK_STATUS
+                        or workspace.get("workflow_preparation", {}).get("status") in {"pending", "failed", "interrupted"}):
+                    # Drop unused reservations, including a task stopped before preparation.
                     removed_dir = self._purge_waiting_task_workspace(task_snapshot)
                     self._close_task_runtime(task_id)
                     self._save_db()
@@ -1829,28 +1326,18 @@ class RoutesMixin:
             if task["cmd_api"].get("status") not in {"running", "starting", "unavailable"}:
                 raise HTTPException(status_code=503, detail="CMD API service is not available")
 
-            target_url = self._cmd_proxy_url(task, subpath)
+            try:
+                target_url, password = self._task_cmd_target(task, subpath)
+            except ValueError as error:
+                raise HTTPException(409, str(error)) from error
             if request.url.query:
                 target_url += "?" + request.url.query
-            headers = self._build_proxy_headers(task["cmd_api"].get("password", ""), dict(request.headers))
+            headers = self._build_proxy_headers(password, dict(request.headers))
             return await _proxy_http_request(
                 request,
                 target_url,
                 headers,
-                {
-                    '"/api/': f'"/task/{task_id}/cmd/api/',
-                    "'/api/": f"'/task/{task_id}/cmd/api/",
-                    '"/workspace': f'"/task/{task_id}/cmd/workspace',
-                    "'/workspace": f"'/task/{task_id}/cmd/workspace",
-                    '"/complete': f'"/task/{task_id}/cmd/complete',
-                    "'/complete": f"'/task/{task_id}/cmd/complete",
-                    '"/static/': f'"/task/{task_id}/cmd/static/',
-                    "'/static/": f"'/task/{task_id}/cmd/static/",
-                    '"/wave': f'"/task/{task_id}/cmd/wave',
-                    "'/wave": f"'/task/{task_id}/cmd/wave",
-                    '"/surfer': f'"/task/{task_id}/cmd/surfer',
-                    "'/surfer": f"'/task/{task_id}/cmd/surfer",
-                },
+                cmd_mount(f"/task/{task_id}/cmd"),
                 "CMD API",
             )
 
@@ -1883,20 +1370,7 @@ class RoutesMixin:
                 request,
                 target_url,
                 headers,
-                {
-                    '"/api/': f'"/agent/{agent_id}/cmd/api/',
-                    "'/api/": f"'/agent/{agent_id}/cmd/api/",
-                    '"/workspace': f'"/agent/{agent_id}/cmd/workspace',
-                    "'/workspace": f"'/agent/{agent_id}/cmd/workspace",
-                    '"/complete': f'"/agent/{agent_id}/cmd/complete',
-                    "'/complete": f"'/agent/{agent_id}/cmd/complete",
-                    '"/static/': f'"/agent/{agent_id}/cmd/static/',
-                    "'/static/": f"'/agent/{agent_id}/cmd/static/",
-                    '"/wave': f'"/agent/{agent_id}/cmd/wave',
-                    "'/wave": f"'/agent/{agent_id}/cmd/wave",
-                    '"/surfer': f'"/agent/{agent_id}/cmd/surfer',
-                    "'/surfer": f"'/agent/{agent_id}/cmd/surfer",
-                },
+                cmd_mount(f"/agent/{agent_id}/cmd"),
                 "Agent CMD API",
             )
 

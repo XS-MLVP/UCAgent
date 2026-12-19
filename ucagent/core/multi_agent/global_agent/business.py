@@ -12,13 +12,14 @@ _RUNTIME_SETTINGS = {
 
 
 def business_configuration_digest(config, override, workspace, workflow_config_file, *,
-                                  dut_name, template_context_factory, config_applications, applications, plugin_selectors=()):
+                                  dut_name, template_context_factory, config_applications, applications, plugin_selectors=(),
+                                  config_cwd=None):
     """Fingerprint resolved workflow/configuration semantics while permitting provider changes."""
     config_applications = tuple(config_applications)
     selection = {"applications": list(applications), "plugin.selectors": list(plugin_selectors)}
     overrides = [override, selection]
     renderer = ConfigFileRender(discover=True)
-    cfg = get_config(config, overrides, workspace=workspace,
+    cfg = get_config(config, overrides, workspace=workspace, config_cwd=config_cwd,
                      workflow_config_file=workflow_config_file, renderer=renderer).as_dict()
     if renderer.has_references:
         from ucagent.core.agent.configuration import resolve_task_configuration
@@ -26,7 +27,7 @@ def business_configuration_digest(config, override, workspace, workflow_config_f
         overrides.append({"runtime_options.agent_mode": "multi", "agent_run.agent_role": "super"})
         names = {selector.split(":", 1)[0] for selector in applications}
         cfg = resolve_task_configuration(
-            workspace, dut_name, config_file=config, cfg_override=overrides,
+            workspace, dut_name, config_file=config, cfg_override=overrides, config_cwd=config_cwd,
             applications=applications, plugin_selectors=plugin_selectors,
             plugins=[item for item in config_applications if item.plugin.name in names],
             workflow_config_file=str(workflow_config_file) if workflow_config_file else None,

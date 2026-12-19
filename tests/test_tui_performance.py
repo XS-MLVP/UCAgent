@@ -2,7 +2,6 @@
 
 import sqlite3
 import threading
-from types import SimpleNamespace
 
 import pytest
 from textual.app import App
@@ -11,6 +10,8 @@ from rich.text import Text
 from test_runtime_operations import runtime
 from test_runtime_stage_control import build_runtime
 from test_console_runtime import console
+from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
+from ucagent.runtime.views.tasks import TaskViews
 from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView, SubAgentView
 from ucagent.interfaces.terminal.tui.widgets.messages_panel import MessagesPanel
 from ucagent.runtime.control.commands import COMMAND_ORIGIN
@@ -194,12 +195,12 @@ def test_remote_events_reuse_snapshot_but_refresh_execution_identity():
     def status(task_id):
         """Count expensive snapshots while allowing the execution to be replaced."""
         statuses.append(task_id)
-        return {"client_id": client_id, "cmd_api": {"status": "running"}}
+        return {"task_id": task_id, "client_id": client_id, "cmd_api": {"status": "running"}}
 
     def cmd(task_id, path, **kwargs):
         """Return an empty event page from the standard live endpoint."""
         requests.append(path)
-        return {"data": [], "cursor": 0, "generation": client_id}
+        return {"client_id": client_id, "data": [], "cursor": 0, "generation": client_id}
 
     history_requests = []
 
@@ -209,8 +210,9 @@ def test_remote_events_reuse_snapshot_but_refresh_execution_identity():
         history_requests.append(path)
         return {"subs": [], "cursor": "", "has_more": False}
 
-    view = SuperAgentView(SimpleNamespace(agent_status=status,
-        client=SimpleNamespace(cmd=cmd, request=request)), "task")
+    client = MasterTaskClient("http://unused.invalid")
+    client.status, client.cmd, client.request = status, cmd, request
+    view = SuperAgentView(TaskViews(client), "task")
     assert view.snapshot()["stream_id"].endswith("/one")
     view.events_since(view="combined")
     view.events_since(view="system")
@@ -335,7 +337,8 @@ async def test_initial_state_messages_and_input_do_not_wait_for_live_status(sub,
     events = EventBuffer()
     mission = {"mission_name": "Saved mission", "current_index": 0,
                "stages": [{"index": 0, "title": "1-check_interface", "is_current": True}]}
-    child = {"sub_id": "target", "sub_attempt": 1, "status": "running", "display_name": "1-check_interface",
+    events.identity = {"client_id": "client"}
+    child = {"sub_id": "target", "client_id": "client", "sub_attempt": 1, "status": "running", "display_name": "1-check_interface",
              "mission": mission}
     state = {"task_id": "task", "client_id": "client", "cmd_api": {"status": "running"},
              "mission": mission, "children": [child], "status": "running"}
@@ -361,9 +364,11 @@ async def test_initial_state_messages_and_input_do_not_wait_for_live_status(sub,
         assert (method, path, params) == ("GET", "/api/task/task/subs", {"after": "", "before": "", "limit": 50})
         return {"subs": [], "cursor": "", "has_more": False}
 
-    parent = SuperAgentView(SimpleNamespace(agent_status=status,
-        client=SimpleNamespace(cmd=cmd, request=request,
-            sub_status=lambda task, sub, client: status(task))), "task", snapshot=state if seeded else None)
+    client = MasterTaskClient("http://unused.invalid")
+    client.task = lambda key: status(key, live=False)
+    client.status, client.cmd, client.request = status, cmd, request
+    client.sub_status = lambda key, *_: status(key)
+    parent = SuperAgentView(TaskViews(client), "task", snapshot=state if seeded else None)
     view = SubAgentView(parent, "target") if sub else parent
     token = AGENT_ACTOR.set({"sub_id": "target", "sub_attempt": 1} if sub else None)
     try:
@@ -409,7 +414,7 @@ def test_sub_initial_snapshot_preserves_pinned_history_without_live_query(listed
         """Allow saved parent state only, without borrowing the new sub's identity."""
         assert task_id == "task" and not live
         reads.append(live)
-        return {"client_id": "new", "cmd_api": {"status": "running"},
+        return {"task_id": task_id, "client_id": "new", "cmd_api": {"status": "running"},
                 "children": [historical, current] if listed else [current]}
 
     def request(method, path):
@@ -418,8 +423,10 @@ def test_sub_initial_snapshot_preserves_pinned_history_without_live_query(listed
         requests.append(path)
         return {"sub": historical}
 
-    parent = SuperAgentView(SimpleNamespace(agent_status=status,
-        client=SimpleNamespace(request=request)), "task")
+    client = MasterTaskClient("http://unused.invalid")
+    client.task = lambda key: status(key, live=False)
+    client.request = request
+    parent = SuperAgentView(TaskViews(client), "task")
     view = SubAgentView(parent, "same-id", client_id="old")
     snapshot = view.initial_snapshot()
     assert snapshot["stream_id"] == "task/old/same-id/2"

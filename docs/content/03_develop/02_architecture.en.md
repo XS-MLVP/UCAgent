@@ -98,13 +98,21 @@ flowchart TD
 
 Checkers verify actual artifacts and never pass solely because the Agent claims completion. Custom Checkers should check observable facts and return the failing location, expected condition, and next step. See [Custom Checkers](07_checkers.md) for lifecycle and batch rules.
 
+## Runtime Views
+
+`ucagent/runtime/views/` provides structured queries for TUI and Web clients. The interface selects a target, owns page and event cursors, schedules refreshes, and renders the results. Views reuse runtime resources and return detached data without keeping UI state.
+
+The single-agent TUI and CMD share the `LocalViews` instance at `RuntimeHost.views`. Each TUI refresh samples `panel()` once for both the task panel and the status bar. Frequent `activity()` calls read only instance and operation metadata. File scans run separately. Web requests to `/api/runtime/status?details=false` omit stage outcomes but still read changed files and Sub data.
+
+CMD resolves the saved workspace selected by `sub_workspace` once per request. CMD and Master relaunch routes reject the misspelling `sub_worspace` with HTTP 400 to prevent accidental host selection. Saved views can query individual commands, batches, and batch results only for their own workspace sessions. They cannot access the host's live events, tools, or stage control revision. Sessions drain local output while Web event cursors advance independently. See [Multi-agent architecture](12_multi_agent_architecture.md) for query scope across agents.
+
 ## Operation, Stage Control, and Persistence Boundaries
 
 - `OperationExecutor` tracks IDs, states, results, errors, cancellation flags, sessions, and parent/child relationships for long operations. Each instance admits one top-level model operation at a time, while status queries run concurrently without waiting for it to finish.
 - Cancellation is cooperative: the model slot is freed only after the operation actually exits. `RuntimeHost` owns shutdown—draining active operations, persisting state, syncing the workspace, closing services, and restoring resources; detaching a frontend does not trigger cleanup.
 - `StageCoordinator` serializes stage writes and tracks `control_revision`. Human review and stage flag updates carry the observed revision to reject stale or conflicting writes. When approving and continuing, the approval is persisted before the continuation is submitted.
 - Check and Complete business rules still live in `StageManager` / `VerifyStage`. The coordinator only handles concurrency and revisions and never bypasses Checkers, reading records, stage journals, skills, or human review gates.
-- Stage state, history, and tool evidence keep their respective persistence mechanisms. Operation records and output buffers live primarily in memory, so resuming long operations across process restarts, replaying unified decision events, and reattaching remote TUI sessions are not currently supported.
+- Stage state, history, and tool evidence retain their existing persistence mechanisms. Local TUI and Web clients share runtime queries and bounded display transcripts. Process restarts invalidate operation IDs and cannot resume in-flight calls.
 
 Plugins register tools, Checkers, resources, stage hooks, and commands through explicit contribution interfaces (see [Runtime Commands](09_plugins.md#runtime-commands)). Backends are still loaded by class path from configuration and service wiring keeps dedicated entry points, rather than routing every capability through the plugin registry.
 

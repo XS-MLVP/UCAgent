@@ -82,10 +82,10 @@ ucagent --agent-mode multi --backend opencode --tui --log  # 打开 Global 对�
 在上面的 `my-project/` 中启动后，会自动创建 `workspace/` 项目目录，首个任务的验证结果位于：
 
 ```text
-my-project/workspace/output/task-000001/workspace/ut_project/
+my-project/workspace/task-1@Adder@toffee-ut@ut/ut_project/
 ```
 
-其中 `docs/` 保存规格和报告，`tests/` 保存测试，`results/` 保存运行记录和覆盖率；`task-000001` 请替换为实际任务编号。
+其中 `docs/` 保存规格和报告，`tests/` 保存测试，`results/` 保存运行记录和覆盖率；可在 Agent 树中查看对应的目录名。
 
 ## 从源码安装与使用
 
@@ -114,15 +114,15 @@ make multi  # 打开 Global 对话界面，等待输入验证任务
 
 > 对 examples/Adder 进行 ToffeeUT 验证。
 
-`make multi` 默认在仓库根目录下创建 `workspace/`，首个任务的结果保存在 `workspace/output/task-000001/workspace/ut_project/`（以实际任务编号为准）。运行过程中，在 Global 终端右侧的 Agent 树里点开对应的任务（Super），就能看到它的阶段进度、对话消息和运行日志。
+`make multi` 默认在仓库根目录下创建 `workspace/`，首个任务的结果位于 `workspace/task-1@Adder@toffee-ut@ut/ut_project/`（以实际目录为准）。运行时，在 Global 终端界面右侧的 Agent 树中点击对应任务（Super），即可打开该任务的阶段进度、消息和日志。
 
 也可以直接以单任务模式运行仓库自带的 Adder：
 
 ```bash
-make test_Adder  # 准备 workspace/Adder 并自动开始 Adder 单任务验证
+make test_Adder  # 准备并启动编号为 task-N 的 Adder 单任务
 ```
 
-这两个入口默认都走 OpenCode。注意 `make test_Adder` 会重新复制输入文件，但不会清空已有阶段进度；想从头重跑请换一个空工作区，想保留现有输入直接续跑则执行 `make continue_Adder ARGS='--tui --loop'`。此外，示例 Adder 的位宽是故意写错的，如果看到用例失败，记得核对逐例结果和 CASE 报告，区分这是 DUT 本身的缺陷，还是环境、构建或仿真器配置问题。更多 Make 目标请运行 `make help`。
+两个入口默认使用 OpenCode。`make test_Adder` 每次都会新建任务并复制输入。续跑时用 `CWD` 指定完整任务目录，例如 `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'`。Adder 有意保留位宽缺陷；若用例失败，请核对逐例结果和 CASE 报告，区分 DUT 缺陷与安装、构建或仿真器配置问题。更多 Make 参数见 `make help`。
 
 ## 工作流选择
 
@@ -150,14 +150,14 @@ Formal、RTL2Spec、DesignWithPPA、ACT4 等扩展在源码仓库中提供，不
 
 默认情况下，ToffeeUT 的结果存放在启动命令所在目录的以下位置（如果选择了其他工作流或自定义了工作区和输出目录，以实际路径为准）：
 
-- **Global 任务：** 结果位于 `workspace/output/task-*/workspace/ut_project/`。
-- **`make test_Adder`：** 结果位于 `workspace/Adder/ut_project/`。
+- **Global 任务：** 结果位于 `workspace/task-*/ut_project/`。
+- **`make test_Adder`：** 结果位于 `workspace/task-N@Adder@toffee-ut@ut/ut_project/`。
 
 其中 `docs/` 保存规格与交付报告，`tests/` 保存测试，`results/` 保存运行记录和覆盖率。详细说明见[结果分析](https://ucagent.open-verify.cc/content/01_start/06_summary/)。
 
-Global 中输入“继续任务 task-000001”（替换为实际任务 ID）可恢复暂停任务。单任务控制台使用 `task_status` 查看进度，`loop` 继续。
+Global 中输入“继续任务 task-1”（替换为实际任务 ID）可恢复暂停任务。单任务控制台使用 `task_status` 查看进度，`loop` 继续。
 
-需要换个新项目时，指定另一个目录即可：pip 用户运行 `ucagent workspace_B --agent-mode multi --backend opencode --tui --log`，源码用户运行 `make multi MULTI_WORKSPACE=workspace_B`。如果仍传入原 workspace，则会继续上次的任务。
+相同 workspace 用于恢复原项目。另建项目可指定新目录：pip 使用 `ucagent workspace_B --agent-mode multi --backend opencode --tui --log`；源码使用 `make multi WORKSPACE=workspace_B`。
 
 ## TUI 界面与基本操作
 
@@ -202,7 +202,7 @@ ucagent --as-master-persist --as-master  # 启动 Web 管理服务，项目保�
 源码仓库中运行：
 
 ```bash
-make as_master_persist  # 从源码启动同一 Web 管理服务
+make as_master  # 从源码启动同一 Web 管理服务
 ```
 
 浏览器访问 `http://localhost:8800`，进入管理页面。
@@ -217,7 +217,7 @@ make as_master_persist  # 从源码启动同一 Web 管理服务
 
 ### 文件上传与结果查看
 
-- **Launch：** 在浏览器中创建工作区、上传 RTL 和规格、解析模块、编译，并预览启动命令。
+- **Launch** 支持选择或上传 RTL 和需求文件、选择工作流、预览命令和提交任务。
 - **Agent：** 查看阶段产物及文件 Diff；按需设置人工检查（HM）、跳过（Skip）及 LLM 检查（LFail/LPass），支持批量操作。
 
 容器部署、已有 Agent 接入及完整操作见 [Web Master 指南](https://ucagent.open-verify.cc/content/02_usage/07_web_master/)。

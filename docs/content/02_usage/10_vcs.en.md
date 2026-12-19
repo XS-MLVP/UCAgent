@@ -58,7 +58,7 @@ launch:
     use_zip_workspace: false
 ```
 
-Child Agents use the Master's compiled workspace directly, preserving the actual run paths of recordings, coverage databases, and signed viewer metadata. Then start Master from the configured terminal:
+Child Agents use the prepared task directory directly, preserving the actual run paths of recordings, coverage databases, and signed viewer metadata. Then start Master from the configured terminal:
 
 ```bash
 ucagent --as-master-persist --as-master
@@ -66,23 +66,11 @@ ucagent --as-master-persist --as-master
 
 Open `http://localhost:8800`. For remote deployment and authentication, see the [Web Master Guide](07_web_master.md). Running `export` in another terminal does not change an existing process's environment; coordinate running tasks before restarting the affected services.
 
-### Compile and Start from the Launch Page
+### Select VCS for a ToffeeUT task
 
-Follow [Master Mode](../01_start/04_master_mode.md) to import RTL and the specification, mark **Verification Needs**, and select the top module. Select **VCS** under **Picker Simulator** before compiling, then launch with **UT**. Recompile if you change simulators.
+On [Launch](07_web_master.md), choose `toffee-ut:ut`, enter the DUT name and tag **Main RTL** and **Verification Needs**. In **Advanced task options**, set **Workflow settings** to `{"runtime_options.ut_simulator":"vcs"}`. Preview and submit the task.
 
-Launch automatically builds and runs the Picker command with `--sim vcs`, DPI access (`--rw dpi`), `-c`, and FSDB output. This preview is illustrative; you do not need to run it manually:
-
-```bash
-picker export /path/to/Adder.v --sim vcs --rw dpi \
-  --sname Adder --tname Adder --tdir /path/to/workspace/ \
-  -c -w /path/to/workspace/Adder/Adder.fsdb
-```
-
-![Select VCS, compile the DUT, and launch from the Launch page](resource/vcs_launch.png)
-
-Compilation has succeeded in this screenshot, but **Launch Task** has not yet been clicked. The screenshot uses an archived workspace; with a shared workspace the launch command points to a local directory.
-
-If you use Verdi 2024.09 or newer and the default PLI setup is incompatible with your installation, add `--verdi-mode modern` under **Picker Arguments** and recompile. See [Picker's VCS build configuration](https://github.com/XS-MLVP/picker/blob/v3.1.1/template/lib/cmake/vcs.cmake).
+During the build stage, `BuildToffeeDUT` invokes Picker in the task environment. Check the build output there to confirm the simulator and recording settings.
 
 ## Monitor Progress and Read Reports
 
@@ -121,7 +109,7 @@ Viewer tools generate and sign `.fsdb.json`; keep it alongside the recording and
 
 | Symptom | Check first |
 | --- | --- |
-| VCS is disabled in Launch | Check `picker` and `vcs` in the Master's `PATH`; refresh after fixing the environment. |
+| VCS build fails to start | Check the workflow settings and the task environment’s `PATH` for `picker` and `vcs`. |
 | Compilation or simulation reports a license error | Check site licensing, service connectivity, and the exact error. |
 | Native coverage is missing | Check `RunToffee` diagnostics and run logs: the Picker build needs `-c` and `coverage/coverage`, and the fixture must call `Finish()`. Merging multiple VDBs also requires `urg`. |
 | WaveInfo cannot read FSDB | Check wavekit, the NPI path, and dynamic-library dependencies in the runtime environment; restart after changes. |

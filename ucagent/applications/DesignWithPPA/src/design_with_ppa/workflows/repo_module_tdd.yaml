@@ -80,9 +80,9 @@ manager_tools: ["RunDesignTests"]
 multi:
   super:
     delegation:
-      default_role: repo_worker
+      default_profile: repo_worker
   sub:
-    roles:
+    profiles:
       repo_worker:
         system: 使用当前阶段授权的设计和验证工具，依据实际运行结果提交。
         allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, EditTextFile, ReplaceStringInFile, DeleteTextLines, CreateDirectory, RunDesignTests, RunRepoValidation]

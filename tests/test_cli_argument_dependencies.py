@@ -25,6 +25,17 @@ from ucagent.launcher.entry import run
 pytestmark = pytest.mark.usefixtures("cli_runtime")
 
 
+@pytest.fixture(autouse=True)
+def _create_named_dut_sources(tmp_path):
+    """Provide a minimal RTL input under each conventional DUT directory."""
+    for dut_name in ("dut", "DUT"):
+        source = tmp_path / dut_name
+        source.mkdir(exist_ok=True)
+        (source / f"{dut_name}.v").write_text(
+            f"module {dut_name}; endmodule\n", encoding="utf-8"
+        )
+
+
 def _parse_args(*arguments):
     with mock.patch("sys.argv", ["ucagent", *arguments]):
         return get_args()

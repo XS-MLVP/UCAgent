@@ -126,7 +126,7 @@ def register_file_routes(app, access, queries, request_workspace, *, dut_name):
                             page_size: int = Query(default=20, ge=1, le=100), q: str = "",
                             state: str = "all", sort_by: str = "info_mtime", sort_desc: bool = True):
         """Expose the runtime's paginated saved-workspace query."""
-        result = queries.list_subworkspaces(request_workspace(request).root, page=page,
+        result = queries.list_subworkspaces(request_workspace(request), page=page,
                     page_size=page_size, q=q, state=state, sort_by=sort_by, sort_desc=sort_desc)
         return {"status": "ok", **result}
 

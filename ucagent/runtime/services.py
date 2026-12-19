@@ -622,6 +622,14 @@ class ServiceManager:
             return self.status(status_names[command])
         if command in stop_names:
             return self.stop(stop_names[command])
+        if command == "stop_tasks":
+            master = self.get("master")
+            if master is None or not master.is_ready:
+                raise ControlError("unavailable", "Managed task stopping requires a ready local Master service.")
+            try:
+                return master.stop_verification_tasks(arguments.get("task_id"))
+            except ValueError as error:
+                raise ControlError("invalid_argument", str(error)) from error
         if command == "connect_master_list":
             return self.connection_status()
         if command == "terminal_api_list":

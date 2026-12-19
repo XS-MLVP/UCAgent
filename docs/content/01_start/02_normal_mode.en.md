@@ -11,17 +11,17 @@ Keep the top RTL, auxiliary sources, headers and independent requirements under 
 
 ## 2. Prepare the Unit Testing Workspace {#22-prepare-the-unit-testing-workspace}
 
-In this command, `--source` is the original input directory, `--workspace` is the prepared task directory, and `--dut` is the DUT name: `Adder`, `workspace/Adder`, and `Adder` respectively. After installing the prerequisites, run this from the project directory:
+In this command, `--source` is the original input directory, `workspace` is the management root and `Adder` is the DUT name. The preparation command allocates the task number and prints the created directory as its final line. After installing the prerequisites, run this from the project directory:
 
 ```bash
-ucagent prepare-workspace --application toffee-ut:ut \
-  --source Adder --workspace workspace/Adder --dut Adder
+ucagent workspace Adder --source Adder --application toffee-ut:ut --prepare-only
 ```
 
-To use the bundled example instead, run the command from the source repository root and replace `--source Adder` with `--source examples/Adder`. With the files created above, the prepared workspace looks like this:
+To use the bundled example instead, run the command from the source repository root and replace `--source Adder` with `--source examples/Adder`. For example, the first allocated task has this layout:
 
 ```text
-workspace/Adder/
+workspace/task-1@Adder@toffee-ut@ut/
+├── .ucagent/
 └── Adder/
     ├── Adder.v
     └── README.md
@@ -35,16 +35,16 @@ Step 4 reuses the [OpenCode model you configured during installation](00_install
 
 ## 4. Start Verification {#24-start-verification}
 
-From the project directory, start verification in the `workspace/Adder/` workspace prepared above:
+Pass the complete path printed by the preparation command to the launch command. This example uses the first allocated task, `workspace/task-1@Adder@toffee-ut@ut`:
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --agent-mode single \
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single \
   --backend opencode --tui --loop
 ```
 
 If the top name differs or you need multiple source files, register a build recipe as shown in the [simulator guide](../02_usage/15_simulators.md). Add `--config <file>` to the `ucagent toffee-ut` launch command above. `prepare-workspace` does not accept this option.
 
-`--loop` starts execution after the TUI is ready. If you omit it, enter `loop` or `loop "additional requirements"` in the console. To resume after exiting, repeat the launch command. Skip preparation to preserve local input edits.
+`--loop` starts execution after the TUI is ready. If you omit it, enter `loop` or `loop "additional requirements"` in the console. To resume, repeat the launch command with the same workspace, DUT, workflow, configuration, and output directory. Skip preparation to preserve local input edits. For the source example, use `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'` with your [original Make overrides](../02_usage/15_workspaces.md).
 
 ## 5. Intervention During Execution {#25-intervention-during-execution}
 
@@ -52,4 +52,4 @@ Enter `task_status` at the bottom of the [TUI](../02_usage/04_tui.md) to see sta
 
 ## 6. Result Locations {#26-result-locations}
 
-After delivery, open `workspace/Adder/ut_project/docs/README.md` from the launch directory in step 4. [Check the delivery report](06_summary.md) for **Run**, the inputs tested, tests that did not pass and any unverified requirements. For specifications, test code and raw simulation files, see the [project layout](../04_case/toffee_ut/project.md).
+After delivery, open `workspace/task-1@Adder@toffee-ut@ut/ut_project/docs/README.md` from the launch directory in step 4. [Check the delivery report](06_summary.md) for **Run**, the inputs tested, tests that did not pass and any unverified requirements. For specifications, test code and raw simulation files, see the [project layout](../04_case/toffee_ut/project.md).

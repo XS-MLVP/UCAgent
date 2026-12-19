@@ -234,7 +234,7 @@ def test_user_config_search_preserves_user_files_and_bundled_presets(tmp_path, m
 
 
 @pytest.mark.parametrize("roots", [None, [], ["missing-directory"]])
-def test_master_default_browser_root_is_management_workspace(tmp_path, monkeypatch, roots):
+def test_master_default_browser_root_is_repository_examples(tmp_path, monkeypatch, roots):
     """Master never creates browsing roots in its package installation."""
     from ucagent.interfaces.server.api_master.server import MasterApiServer
     from ucagent.util.config import Config
@@ -246,7 +246,9 @@ def test_master_default_browser_root_is_management_workspace(tmp_path, monkeypat
     server.workspace = str(tmp_path / "management")
     Path(server.workspace).mkdir()
     server.cfg = Config({"launch": {"file_browser_roots": roots}})
-    assert server._resolve_launch_roots() == [{"id": "root-1", "name": "management", "path": server.workspace}]
+    root, = server._resolve_launch_roots()
+    assert root["name"] == "examples" and root["path"] == str(ROOT / "examples")
+    assert root["id"].startswith("root-") and root["id"] != server._resolve_launch_roots()[0]["id"]
     assert not installation.exists()
 
 
@@ -259,7 +261,13 @@ def test_master_explicit_browser_roots_are_preserved(tmp_path):
     server = object.__new__(MasterApiServer)
     server.workspace = str(tmp_path / "management")
     server.cfg = Config({"launch": {"file_browser_roots": [{"name": "RTL", "path": str(root)}]}})
-    assert server._resolve_launch_roots() == [{"id": "root-1", "name": "RTL", "path": str(root)}]
+    roots = server._resolve_launch_roots()
+    assert [(item["name"], item["path"]) for item in roots] == [
+        ("examples", str(ROOT / "examples")), ("RTL", str(root))]
+    assert len({item["id"] for item in roots}) == 2
+    # A stale browser must never address a different source at the same position after restart.
+    server.cfg = Config({"launch": {"file_browser_roots": [str(tmp_path)]}})
+    assert {item["id"] for item in roots}.isdisjoint(item["id"] for item in server._resolve_launch_roots())
 
 
 def test_runtime_import_root_handles_ancestor_named_ucagent(tmp_path, monkeypatch):

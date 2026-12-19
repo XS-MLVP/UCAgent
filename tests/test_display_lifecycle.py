@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+from ucagent.runtime.views.tasks import TaskViews
 from ucagent.runtime.agent_view import project_task_status, runtime_agent_display, task_summary
 from ucagent.runtime.task_store import TaskStore, repair_displays
 from ucagent.interfaces.terminal.presentation import format_mission
@@ -80,7 +81,7 @@ def test_history_failure_does_not_discard_current_sub():
     def unavailable(*args, **kwargs):
         """Represent a recoverable history transport failure."""
         raise TaskUnavailable('History temporarily unavailable')
-    provider = SimpleNamespace(client=SimpleNamespace(request=unavailable), agent_status=lambda _: copy.deepcopy(task))
+    provider = TaskViews(SimpleNamespace(history=unavailable, status=lambda _: copy.deepcopy(task)))
     view = SuperAgentView(provider, 'one', snapshot={**task, 'children': []})
     row = view.snapshot()
     assert row['connected'] and row['children'][0]['sub_id'] == 'sub'
@@ -144,6 +145,12 @@ def test_scoped_active_counts_exclude_other_pages_and_history(tmp_path):
         store.tasks['other'] = {'task_id': 'other', 'workflow': 'app:flow', 'source_workspace': '/project-other', 'process_status': 'running'}
         store.flush()
         assert store.active_counts(['/project'], ['app:flow']) == {'active': 120, 'waiting_human': 1}
+        for key, root in [('single', '/project/Adder'), ('nested', '/project/other/DUT'), ('external', '/src/DUT')]:
+            store.tasks[key] = dict(task_id=key, agent_role='single', workspace_dir=root,
+                process_status='running', execution='waiting_human')
+        store.flush()
+        assert store.active_counts(['/project', '/src'], ['app:flow']) == {'active': 121, 'waiting_human': 2}
+        assert store.active_counts(['/project'], []) == {'active': 1, 'waiting_human': 1}
     finally:
         store.db.close()
 
@@ -249,7 +256,7 @@ def test_repair_recovers_local_final_snapshot_after_transport_failure(tmp_path):
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps(saved))
     store.tasks['task'] = task
-    store.workspaces['workspace'] = {'workspace_id': 'workspace', 'picker_workspace': str(workspace)}
+    store.workspaces['workspace'] = {'workspace_id': 'workspace', 'workspace_dir': str(workspace)}
     store.db.close()
     assert repair_displays(tmp_path / 'master') == 1
     assert repair_displays(tmp_path / 'master') == 0
@@ -293,8 +300,8 @@ def test_super_merges_current_and_archived_subs_in_stage_order():
     archived = {'sub_id': 'stage-002-build-sub-001', 'stage_index': 1, 'display_name': '2-build-1',
                 'client_id': 'run', 'status': 'verified', 'state': 'verified'}
     task = {'task_id': 'one', 'client_id': 'run', 'cmd_api': {'status': 'running'}, 'children': [current]}
-    provider = SimpleNamespace(agent_status=lambda _: copy.deepcopy(task), client=SimpleNamespace(
-        request=lambda *args, **kwargs: {'subs': [archived], 'cursor': '', 'has_more': False}))
+    provider = TaskViews(SimpleNamespace(status=lambda _: copy.deepcopy(task),
+        history=lambda *args, **kwargs: {'subs': [archived], 'cursor': '', 'has_more': False}))
     row = SuperAgentView(provider, 'one').snapshot()
     assert [child['display_name'] for child in row['children']] == ['2-build-1', '3-check-1']
     assert [child['status'] for child in row['children']] == ['verified', 'running']
@@ -382,7 +389,7 @@ def test_running_sub_snapshot_survives_exit_and_fresh_page(managed, outcome, exp
             return response.json()
 
         transport.request = request_api
-        provider = SimpleNamespace(client=transport, agent_status=lambda key, **kwargs: transport.status(key))
+        provider = TaskViews(transport)
         parent = SuperAgentView(provider, task['task_id'])
         snapshot = parent.snapshot()
         assert snapshot['status'] == outcome and snapshot['readonly'] and snapshot['partial']
@@ -500,7 +507,7 @@ def test_live_summary_preserves_saved_sub_and_super_page_membership():
     row = project_task_status({**task, 'display_snapshot': saved}, {'execution': 'running', 'child_count': 1})
     assert row['children'][0]['mission'] == saved['children'][0]['mission']
     history = [{'sub_id': 'stage-001-prepare-sub-001', 'client_id': 'run', 'status': 'verified'}]
-    provider = SimpleNamespace(agent_status=lambda _: copy.deepcopy(row), client=SimpleNamespace(request=lambda *args, **kwargs: {
+    provider = TaskViews(SimpleNamespace(status=lambda _: copy.deepcopy(row), history=lambda *args, **kwargs: {
         'subs': history, 'cursor': 'first', 'has_more': True, 'has_previous': False}))
     view = SuperAgentView(provider, 'task')
     assert [c['sub_id'] for c in view.snapshot()['children']] == ['stage-001-prepare-sub-001']
@@ -529,9 +536,9 @@ def test_sub_history_reconciles_stale_display_child(process_status, live_attempt
                 'state': saved_status, 'status': saved_status, 'stage_index': 0,
                 'final': saved_status in {'verified', 'failed', 'cancelled'}, 'partial': False,
                 'display_name': '1-build-1'}]
-    provider = SimpleNamespace(
-        agent_status=lambda _: project_task_status({**task, 'display_snapshot': saved_display}),
-        client=SimpleNamespace(request=lambda *args, **kwargs: {
+    provider = TaskViews(SimpleNamespace(
+        status=lambda _: project_task_status({**task, 'display_snapshot': saved_display}),
+        history=lambda *args, **kwargs: {
             'subs': copy.deepcopy(history), 'cursor': 'first', 'has_more': False, 'has_previous': False}))
 
     child = SuperAgentView(provider, 'task').snapshot()['children'][0]
@@ -558,19 +565,22 @@ def test_live_snapshot_and_archive_share_sub_identity(tmp_path, paged):
     """Real snapshot producers merge one live Sub once and keep earlier executions distinct."""
     from ucagent.runtime.agent_view import runtime_agent_snapshot
     sub_id = "stage-001-prepare-sub-001"
+    workspace = tmp_path / "task-1@DUT@toffee-ut@ut"
     task = {"task_id": "task", "client_id": "run", "process_status": "running",
-            "cmd_api": {"status": "running"}}
+            "agent_role": "super", "workspace_dir": str(workspace), "cmd_api": {"status": "running"}}
     multi = SimpleNamespace(
         sub_snapshots=lambda: {sub_id: {"sub_attempt": 2, "state": "running", "summary": "Live attempt"}},
         status=lambda: {"tasks": [{"sub_id": sub_id, "sub_attempt": 2, "state": "running"}]},
         recovery_status=lambda: {}, stage_issues=lambda: [], operator_instructions=[])
     host = SimpleNamespace(
+        events=SimpleNamespace(identity={"agent_role": "super", "task_id": "task", "client_id": "run"}),
         agent=SimpleNamespace(cfg=Config({"agent_run": {"task_id": "task", "client_id": "run"}}),
-                              multi_agent=multi),
+                              multi_agent=multi, workspace=str(workspace)),
         snapshot=lambda: {"instance": "ready", "execution": "running"},
         operations=SimpleNamespace(stages=None), registry=SimpleNamespace(describe=lambda: []),
         controller=SimpleNamespace(mission_info=lambda **kw: {}, status=lambda: {},
                                    changed_files=lambda **kw: [], tool_list=lambda **kw: []))
+    host.controller.agent = host.agent
     store = TaskStore(tmp_path / "history")
     try:
         store.tasks["task"] = task
@@ -581,10 +591,11 @@ def test_live_snapshot_and_archive_share_sub_identity(tmp_path, paged):
         history = store.sub_page("task")
         if paged:
             history.update(has_more=True)
-        provider = SimpleNamespace(
-            client=SimpleNamespace(request=lambda *a, **kw: copy.deepcopy(history)),
-            agent_status=lambda _: project_task_status(task, runtime_agent_snapshot(host)))
+        provider = TaskViews(SimpleNamespace(
+            history=lambda *a, **kw: copy.deepcopy(history),
+            status=lambda _: project_task_status(task, runtime_agent_snapshot(host))))
         row = SuperAgentView(provider, "task").snapshot()
+        assert row["display_name"] == runtime_agent_snapshot(host)["display_name"] == workspace.name
         children = row["children"]
         assert len(children) == 2
         live = next(child for child in children if child["client_id"] == "run")

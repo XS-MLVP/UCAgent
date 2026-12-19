@@ -58,7 +58,7 @@ launch:
     use_zip_workspace: false
 ```
 
-子 Agent 会直接使用 Master 编译出的工作区，录制、覆盖率数据库和签名查看元数据保留在实际运行路径。然后从已配置的终端启动：
+子 Agent 会直接使用准备好的任务目录，录制、覆盖率数据库和签名查看元数据保留在实际运行路径。然后从已配置的终端启动：
 
 ```bash
 ucagent --as-master-persist --as-master
@@ -66,23 +66,11 @@ ucagent --as-master-persist --as-master
 
 打开 `http://localhost:8800`。远程部署与认证配置见 [Web Master 使用指南](07_web_master.md)。注意，在另一个终端执行 `export` 不会影响已经启动的进程；需要更新环境变量时，请先妥善处理运行中的任务再重启服务。
 
-### 在 Launch 页面编译并启动
+### 为 ToffeeUT 任务选择 VCS
 
-按 [Master 模式](../01_start/04_master_mode.md) 导入 RTL 和规格，标记 **Verification Needs** 并选择顶层模块。编译前在 **Picker Simulator** 中选择 **VCS**；编译完成后用 **UT** 启动。切换仿真器后需要重新编译。
+在 [Launch](07_web_master.md) 选择 `toffee-ut:ut`，填写 DUT 名，标记 **Main RTL** 和 **Verification Needs**。展开 **Advanced task options**，将 **Workflow settings** 设置为 `{"runtime_options.ut_simulator":"vcs"}`，预览并提交任务。
 
-Launch 自动生成并执行 Picker 命令，使用 `--sim vcs`、DPI 访问（`--rw dpi`）、`-c` 和 FSDB 输出。下面是命令预览示意，无需手动执行：
-
-```bash
-picker export /path/to/Adder.v --sim vcs --rw dpi \
-  --sname Adder --tname Adder --tdir /path/to/workspace/ \
-  -c -w /path/to/workspace/Adder/Adder.fsdb
-```
-
-![Launch 页面中选择 VCS、编译 DUT 和启动任务](resource/vcs_launch.png)
-
-图中编译已完成，尚未点击 **Launch Task**；截图使用了压缩工作区。同机共享工作区的启动命令指向本地目录。
-
-如果使用 Verdi 2024.09 或更新版本，且默认 PLI 方式与站点安装不兼容，可按 [Picker 的 VCS 编译配置](https://github.com/XS-MLVP/picker/blob/v3.1.1/template/lib/cmake/vcs.cmake)在 **Picker Arguments** 中加 `--verdi-mode modern` 后重新编译。
+进入构建阶段后，`BuildToffeeDUT` 在任务环境中调用 Picker。请从该阶段的构建输出核对仿真器和录制设置。
 
 ## 查看进度和报告
 
@@ -121,7 +109,7 @@ picker export /path/to/Adder.v --sim vcs --rw dpi \
 
 | 现象 | 优先检查 |
 | --- | --- |
-| Launch 中 VCS 置灰 | Master 的 `PATH` 中是否有 `picker`、`vcs`；修复后刷新检测。 |
+| VCS 构建无法启动 | 核对工作流设置，检查任务环境的 `PATH` 中是否有 `picker` 和 `vcs`。 |
 | 编译或运行报许可证错误 | 核对站点许可证配置、服务连通性和原始错误。 |
 | 没有原生覆盖率 | 核对 `RunToffee` 的诊断和本轮日志，确认 Picker 构建启用 `-c`、生成了 `coverage/coverage`，且 fixture 调用了 `Finish()`；合并多份 VDB 还需 `urg`。 |
 | WaveInfo 无法读 FSDB | 检查当前 Python 的 wavekit、NPI 及动态库依赖；更新环境后重启。 |

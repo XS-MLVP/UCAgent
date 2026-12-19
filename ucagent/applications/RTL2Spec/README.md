@@ -5,7 +5,7 @@
 
 ## 安装
 
-需要 Python 3.11+（含 pip）、Linux/macOS 和 UCAgent `>=2.0.0,<3.0.0`。RTL2Spec 不随 UCAgent 核心 wheel 分发。从 UCAgent 仓库根目录将核心和应用装到同一 Python 环境：
+需要 Python 3.11+（含 pip）、Linux/macOS 和 UCAgent `>=2.4.5,<4.0.0`。RTL2Spec 不随 UCAgent 核心 wheel 分发。从 UCAgent 仓库根目录将核心和应用装到同一 Python 环境：
 
 ```bash
 cd "[你的UCAgent仓库绝对路径]"

@@ -60,7 +60,7 @@ If asked, specify `Adder/` under the launch directory, top module `Adder` and re
 
 ## 3. Find the active stage
 
-Select the agent responsible for this verification task (the Super) in the **Agents** tree. Note the task ID. You can also enter `/agents`, then `/open task-000001` with the actual ID.
+Select the agent responsible for this verification task (the Super) in the **Agents** tree. Note the task ID. You can also enter `/agents`, then `/open task-1` with the actual ID.
 
 The screenshot shows the task opened after we submitted the equivalent request in Chinese. **Mission** shows `Super · task-000001` at the first stage, inventorying the inputs and agreeing on scope. On the right, **Message** shows that Global passed the high-bit and carry checks to the Super. **Console** below displays the logs.
 
@@ -73,19 +73,19 @@ Press **Esc** to return to Global and **wait for the task result notification** 
 
 ## 4. Trace one case through the report {#read-delivery}
 
-First ask in the **Global conversation**, substituting your task ID for `task-000001`:
+First ask in the **Global conversation**, substituting your task ID for `task-1`:
 
-> Check task-000001 and list task_id, client_id, task_outcome and evidence_status. If delivered, use ReadAgentArtifact to read the accepted report. Give me the simulation run ID, exact high-bit test name, inputs, expected and actual values, and report path. Otherwise, tell me which step is pending.
+> Check task-1 and list task_id, client_id, task_outcome and evidence_status. If delivered, use ReadAgentArtifact to read the accepted report. Give me the simulation run ID, exact high-bit test name, inputs, expected and actual values, and report path. Otherwise, tell me which step is pending.
 
 Check for both `task_outcome=succeeded` and `evidence_status=accepted` before reading the delivery report. If the task is running or awaiting review, go back to step 3. If execution ended without acceptance, [check the diagnostics](../02_usage/14_troubleshooting.md). **The workflow can be accepted even when the circuit is faulty.**
 
 **Read the report first.** In the accepted `ut_project/docs/README.md` returned by Global, check **Run** and **Detailed cases**. `task_id` identifies the task, `client_id` distinguishes executions of that task and `run` identifies the simulation used for delivery.
 
-**Optional: verify the original files in a terminal.** Leave Global open and use a second terminal. Replace `task-000001` and `CLIENT_ID` with the `task_id` and `client_id` from Global. Adjust `cd` if your practice directory differs. The script reads the default project's accepted snapshot, checks the receipt, file digests and simulation run, and lists tests that did not pass:
+**Optional: verify the original files in a terminal.** Leave Global open and use a second terminal. Replace `task-1` and `CLIENT_ID` with the `task_id` and `client_id` from Global. Adjust `cd` if your practice directory differs. The script reads the default project's accepted snapshot, checks the receipt, file digests and simulation run, and lists tests that did not pass:
 
 ```bash
 cd ~/ucagent-adder || exit 1
-python3 - task-000001 CLIENT_ID <<'PY'
+python3 - task-1 CLIENT_ID <<'PY'
 import hashlib, json, sys
 from pathlib import Path
 

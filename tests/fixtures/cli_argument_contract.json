@@ -68,6 +68,18 @@
     "required": false,
     "hidden": false
   },
+  "applications": {
+    "options": [
+      "--application"
+    ],
+    "default": null,
+    "const": null,
+    "nargs": null,
+    "type": "str",
+    "choices": null,
+    "required": false,
+    "hidden": false
+  },
   "explain_config": {
     "options": [
       "--explain-config"
@@ -574,6 +586,54 @@
     "required": false,
     "hidden": true
   },
+  "source": {
+    "options": [
+      "--source"
+    ],
+    "default": null,
+    "const": null,
+    "nargs": null,
+    "type": null,
+    "choices": null,
+    "required": false,
+    "hidden": false
+  },
+  "prepare_only": {
+    "options": [
+      "--prepare-only"
+    ],
+    "default": false,
+    "const": true,
+    "nargs": 0,
+    "type": null,
+    "choices": null,
+    "required": false,
+    "hidden": false
+  },
+  "task_name": {
+    "options": [
+      "--task-name"
+    ],
+    "default": null,
+    "const": null,
+    "nargs": null,
+    "type": null,
+    "choices": null,
+    "required": false,
+    "hidden": false
+  },
+  "prepare_options": {
+    "options": [
+      "--prepare-options"
+    ],
+    "default": null,
+    "const": null,
+    "nargs": null,
+    "type": "parse_preparation_options",
+    "choices": null,
+    "required": false,
+    "hidden": false
+  },
   "max_parallel_subs": {
     "options": [
       "--max-subs"
@@ -876,17 +936,5 @@
     "choices": null,
     "required": false,
     "hidden": true
-  },
-  "applications": {
-    "options": [
-      "--application"
-    ],
-    "default": null,
-    "const": null,
-    "nargs": null,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
   }
 }

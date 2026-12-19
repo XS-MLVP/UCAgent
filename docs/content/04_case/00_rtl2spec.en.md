@@ -19,7 +19,7 @@ Both documentation paths have four stages:
 
 ## Generate and check the documents
 
-RTL2Spec requires Python 3.11+ and UCAgent `>=2.0.0,<3.0.0`. Start with the [pip release](../01_start/00_installation.md), then install the application from the repository root in the same virtual environment (FM-Agent is optional if you only generate docs):
+RTL2Spec requires Python 3.11+ and UCAgent `>=2.4.5,<4.0.0`. Start with the [pip release](../01_start/00_installation.md), then install the application from the repository root in the same virtual environment (FM-Agent is optional if you only generate docs):
 
 ```bash
 python -m pip install ./ucagent/applications/RTL2Spec

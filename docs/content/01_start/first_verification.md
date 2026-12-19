@@ -60,7 +60,7 @@ ucagent --agent-mode multi --backend opencode --tui --log
 
 ## 3. 找到正在执行的阶段
 
-在右侧 **Agents** 树选中负责这次验证的 Agent（Super），记下任务编号。也可输入 `/agents` 查看列表，再用 `/open task-000001` 打开任务，替换示例编号。
+在右侧 **Agents** 树选中负责这次验证的 Agent（Super），记下任务编号。也可输入 `/agents` 查看列表，再用 `/open task-1` 打开任务，替换示例编号。
 
 下图是提交上面这句话后实际打开的任务页。左上角 **Mission** 显示 `Super · task-000001`，当前阶段是「盘点输入并约定验证范围」。右侧 **Message** 里，Global 已将“最高位和进位”写进给 Super 的验证要求。下方 **Console** 显示运行日志。
 
@@ -73,19 +73,19 @@ ucagent --agent-mode multi --backend opencode --tui --log
 
 ## 4. 用一条用例核对报告 {#read-delivery}
 
-先在 **Global 的对话框**里提问，把 `task-000001` 换成实际任务编号：
+先在 **Global 的对话框**里提问，把 `task-1` 换成实际任务编号：
 
-> 请查 task-000001，列出 task_id、client_id、task_outcome 和 evidence_status。若已交付，请用 ReadAgentArtifact 读取已验收的报告，给出仿真运行 ID、最高位测试的完整用例名、输入、预期值、实测值和报告路径。若尚未交付，请说明卡在哪一步。
+> 请查 task-1，列出 task_id、client_id、task_outcome 和 evidence_status。若已交付，请用 ReadAgentArtifact 读取已验收的报告，给出仿真运行 ID、最高位测试的完整用例名、输入、预期值、实测值和报告路径。若尚未交付，请说明卡在哪一步。
 
 确认 `task_outcome=succeeded` 且 `evidence_status=accepted` 后再读交付报告。若还在运行或等待审核，回到第 3 步。若执行已结束但未通过验收，先[检查这次执行的诊断](../02_usage/14_troubleshooting.md)。**工作流验收通过，电路仍可能有错误。**
 
 **先读报告。** 在 Global 返回的 `ut_project/docs/README.md` 中，核对 **Run** 和 **Detailed cases**。`task_id` 标识任务，`client_id` 区分这项任务的不同执行，`run` 指向本次交付所引用的仿真。
 
-**可选：在终端复核原件。** 保留 Global 窗口，另开终端。将 `task-000001` 和 `CLIENT_ID` 换成上面查到的 `task_id` 和 `client_id`，按需修改 `cd` 的目录。脚本从默认项目的验收快照读取文件，核对回执、文件摘要和仿真轮次，再列出未通过的用例：
+**可选：在终端复核原件。** 保留 Global 窗口，另开终端。将 `task-1` 和 `CLIENT_ID` 换成上面查到的 `task_id` 和 `client_id`，按需修改 `cd` 的目录。脚本从默认项目的验收快照读取文件，核对回执、文件摘要和仿真轮次，再列出未通过的用例：
 
 ```bash
 cd ~/ucagent-adder || exit 1
-python3 - task-000001 CLIENT_ID <<'PY'
+python3 - task-1 CLIENT_ID <<'PY'
 import hashlib, json, sys
 from pathlib import Path
 

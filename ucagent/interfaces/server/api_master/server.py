@@ -6,6 +6,7 @@ import asyncio
 import copy
 import base64
 import json
+import logging
 import os
 import pathlib
 import re
@@ -24,6 +25,9 @@ from ucagent.util.persistence import DirectoryLease, atomic_json
 from ucagent.util.redaction import redact_config, secret_field
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
+
+from ucagent.runtime.agent_view import super_display_name
+from ucagent.util.project import allocate_task_id
 from ucagent.util.config import Config, get_config
 from ucagent.util.functions import find_available_port, get_abs_path_cwd_ucagent
 from ucagent.util.log import warning
@@ -36,7 +40,6 @@ from ucagent.interfaces.server.api_master.common import (
     _LAUNCH_CLEANUP_INTERVAL_SECONDS,
     _as_bool,
     _config_default_env_bool_literals,
-    _is_picker_f_file,
     _is_pid_alive,
     _mask_secret,
     _master_log,
@@ -57,22 +60,21 @@ from ucagent.interfaces.server.api_master.common import (
 
 from ucagent.interfaces.server.api_master.workspaces import WorkspaceMixin
 from ucagent.interfaces.server.api_master.projects import ProjectMixin
-from ucagent.interfaces.server.api_master.compilation import CompilationMixin
 from ucagent.interfaces.server.api_master.launch_runtime import LaunchRuntimeMixin
 from ucagent.interfaces.server.api_master.relaunch import RelaunchMixin
 from ucagent.interfaces.server.api_master.routes import RoutesMixin
 from ucagent.interfaces.server.api_master.managed import ManagedWorkflowMixin
+from ucagent.interfaces.server.api_master.manual_launch import ManualLaunchMixin
 from ucagent.runtime.task_queue import TaskQueue, ACTIVE_TASK_STATUSES, WAITING_TASK_STATUS
 from ucagent.runtime.task_store import TaskStore
+from ucagent.runtime.views.management import ManagementViews
 from ucagent.runtime.workflow_evidence import WorkflowEvidence
 
 
 class MasterApiServer(
-    ProjectMixin, ManagedWorkflowMixin, WorkspaceMixin, CompilationMixin, LaunchRuntimeMixin, RelaunchMixin, RoutesMixin,
+    ManualLaunchMixin, ProjectMixin, ManagedWorkflowMixin, WorkspaceMixin, LaunchRuntimeMixin, RelaunchMixin, RoutesMixin,
 ):
     """FastAPI-based master that aggregates agents and manages launched tasks."""
-
-    PERIODIC_SAVE_INTERVAL: float = 20.0
 
     MONITOR_INTERVAL: float = 1.0
 
@@ -111,12 +113,13 @@ class MasterApiServer(
         self.offline_timeout = lifecycle_timeout(offline_timeout)
         if self.offline_timeout == 0:
             raise ValueError("offline_timeout must be positive")
-        self.workspace = os.path.abspath(workspace)
+        self.workspace = os.path.realpath(workspace)
+        if (pathlib.Path(self.workspace) / ".ucagent/project.json").exists():
+            raise ValueError("Start Master at the management root, outside Single and Super task directories")
         self.access_key = access_key
         self.password = password
 
         self.cfg = cfg if cfg is not None else get_config(workspace=self.workspace)
-        self._simulator_priority()
 
         self._db_dir = get_abs_path_cwd_ucagent(self.workspace, "master_db")
         os.makedirs(self._db_dir, exist_ok=True)
@@ -142,9 +145,6 @@ class MasterApiServer(
         self._preparation_jobs = {}
         self._dispatching = set()
         self._task_runtime: Dict[str, Dict[str, Any]] = {}
-        self._compile_runtime: Dict[str, Dict[str, Any]] = {}
-        self._compile_runtime_lock = threading.Lock()
-        self._workspace_cleanup_lock = threading.Lock()
         # Serializes saturation checks with task starts so concurrent launches
         # cannot each grab the last free execution slot. Reentrant because
         # waiting-task dispatch re-enters the launch path while holding it.
@@ -162,44 +162,62 @@ class MasterApiServer(
         self._sock_thread: Optional[threading.Thread] = None
         self._monitor_thread: Optional[threading.Thread] = None
         self._monitor_stop = threading.Event()
+        self._monitor_progress = time.monotonic()
         self._online_cache: Dict[str, bool] = {}
         self._proxy_sessions = {}
         self._dirty = False
-        self._last_saved = 0.0
-        self._last_launch_cleanup = 0.0
 
         self._launch_roots = self._resolve_launch_roots()
+        self._launch_uploads = {}
 
         try:
             self._load_db()
-            self.queue = TaskQueue([{"queue_seq": self.store.queue_sequence()}])
             self._app = self._build_app()
         except BaseException:
             self._db_lease.close()
             raise
 
     def _resolve_launch_roots(self) -> List[Dict[str, str]]:
-        """Browse configured input roots, defaulting to the writable management workspace."""
+        """Browse configured roots or the repository examples directory by default."""
         configured = _plain_config_value(self.cfg.get_value("launch.file_browser_roots", None))
-        raw_roots = configured if isinstance(configured, list) else []
-        if not raw_roots:
-            raw_roots = [self.workspace]
+        raw_roots = [{"name": "examples", "path": str(pathlib.Path(__file__).resolve().parents[4] / "examples")}]
+        if isinstance(configured, list):
+            raw_roots.extend(configured)
         resolved: List[Dict[str, str]] = []
         seen = set()
         for idx, item in enumerate(raw_roots):
             if isinstance(item, dict):
-                path = os.path.abspath(str(item.get("path", "")).strip())
+                path = os.path.realpath(os.path.expanduser(str(item.get("path", "")).strip()))
                 name = str(item.get("name", "")).strip() or os.path.basename(path) or f"root-{idx + 1}"
             else:
-                path = os.path.abspath(str(item).strip())
+                path = os.path.realpath(os.path.expanduser(str(item).strip()))
                 name = os.path.basename(path) or f"root-{idx + 1}"
             if not path or path in seen or not os.path.isdir(path):
                 continue
             seen.add(path)
-            resolved.append({"id": f"root-{idx + 1}", "name": name, "path": path})
+            resolved.append({"id": f"root-{uuid.uuid4().hex}", "name": name, "path": path})
         if not resolved:
-            resolved.append({"id": "root-1", "name": os.path.basename(self.workspace) or "workspace", "path": self.workspace})
+            # Installed distributions may have no adjacent examples directory.
+            resolved.append({"id": f"root-{uuid.uuid4().hex}", "name": os.path.basename(self.workspace) or "workspace",
+                             "path": self.workspace})
         return resolved
+
+    def _add_launch_root(self, path: str) -> Dict[str, str]:
+        """Add a user-selected source directory to this Master's DUT browser."""
+        if not path.strip():
+            raise ValueError("Enter a DUT source path")
+        root_path = pathlib.Path(path).expanduser().resolve(strict=True)
+        if not root_path.is_dir():
+            raise ValueError(f"DUT source path is not a directory: {root_path}")
+        if root_path.is_relative_to(pathlib.Path(self.workspace) / ".ucagent/manual_launch_uploads"):
+            raise ValueError("Use the upload returned by Launch instead of adding an upload path")
+        with self._launch_lock:
+            existing = next((root for root in self._launch_roots if root["path"] == str(root_path)), None)
+            if existing:
+                return existing
+            root = {"id": f"root-{uuid.uuid4().hex}", "name": root_path.name, "path": str(root_path)}
+            self._launch_roots.append(root)
+            return root
 
     def _load_db(self) -> None:
         """Attach lazy indexed collections and reconcile only interrupted preparations."""
@@ -208,41 +226,34 @@ class MasterApiServer(
         for task in self._tasks.select(status="preparing"):
             task.update(process_status="failed", finished_at=_now(), task_outcome="failed",
                         error="Master stopped during preparation; partial files were preserved. Retry preparation explicitly.")
+            task["preparation_failure"] = {"phase": "interrupted", "next_action": "Retry preparation explicitly."}
             ws = self._workspaces.get(task.get("workspace_id"), {})
             if ws.get("workflow_preparation"):
                 ws["workflow_preparation"]["status"] = "interrupted"
         self.store.flush()
+        self.queue = TaskQueue([{"queue_seq": self.store.queue_sequence()}])
+        self.views = ManagementViews(self.store, self.queue)
+        self._discover_singles()
 
     def _save_db(self) -> None:
         """Commit changed records; historical records are never copied for a save."""
         with self._launch_lock, self._persistence_lock:
             self.store.flush()
             self._dirty = False
-            self._last_saved = _now()
 
     def _live_tasks(self):
         """Select executors still needing process supervision or final evidence."""
-        yield from self._tasks.select(status=("preparing", "unknown", "pending", "starting", "running", "stopping"))
+        for task in self._tasks.select(status=("preparing", "unknown", "pending", "starting", "running", "stopping")):
+            if not task.get("observed"):
+                yield task
         for task_id in tuple(self._task_runtime):
             task = self._tasks.get(task_id)
             if task and task.get("process_status") in {"stopped", "failed"}:
                 yield task
 
     def _allocate_task_id(self, *, base_root: str | None = None) -> str:
-        """Reserve a readable identifier durably, including deleted and imported identities."""
-        with self._persistence_lock:
-            path = os.path.join(self._db_dir, "sequence.json")
-            state = json.loads(pathlib.Path(path).read_text()) if os.path.exists(path) else {"last": 0}
-            sequence = int(state["last"])
-            while True:
-                sequence += 1
-                candidate = f"task-{sequence:06d}"
-                if (candidate not in self._tasks and candidate not in self._workspaces
-                        and not os.path.lexists(os.path.join(self.workspace, candidate))
-                        and not os.path.lexists(os.path.join(base_root or self.workspace, candidate))):
-                    break
-            atomic_json(path, {"last": sequence})
-            return candidate
+        """Reserve a task ID from the workspace-wide Single/Super sequence."""
+        return allocate_task_id(self.workspace)
 
     def _mark_dirty(self) -> None:
         self._dirty = True
@@ -256,61 +267,36 @@ class MasterApiServer(
         return "online" if self._agent_is_online(agent) else "offline"
 
     def _get_launch_root(self, root_id: str) -> Dict[str, str]:
+        if root_id in self._launch_uploads:
+            return self._launch_uploads[root_id]
         for root in self._launch_roots:
             if root["id"] == root_id:
                 return root
         raise KeyError(f"Launch root '{root_id}' not found")
 
     def _safe_under_root(self, root_path: str, rel_path: str) -> str:
-        root = os.path.abspath(root_path)
+        root = os.path.realpath(root_path)
         clean = (rel_path or "").strip().lstrip("/")
-        candidate = os.path.abspath(os.path.join(root, clean))
+        candidate = os.path.realpath(os.path.join(root, clean))
         if not (candidate == root or candidate.startswith(root + os.sep)):
             raise ValueError("Path traversal is not allowed")
         return candidate
 
-    def _compiled_workspace_dir(self, ws: Dict[str, Any]) -> str:
-        compile_info = ws.get("compile") or {}
-        if compile_info.get("status") != "success":
-            raise ValueError("DUT workspace is not ready. Compile DUT successfully before downloading.")
-        workspace_dir = os.path.abspath(ws.get("workspace_dir", ""))
-        picker_workspace = os.path.abspath(
-            compile_info.get("picker_workspace") or ws.get("picker_workspace") or os.path.join(workspace_dir, "workspace")
-        )
-        if not (picker_workspace == workspace_dir or picker_workspace.startswith(workspace_dir + os.sep)):
-            raise ValueError("Compiled workspace path is outside the launch workspace")
-        if not os.path.isdir(picker_workspace):
-            raise ValueError("Compiled workspace directory not found")
-        return picker_workspace
+    def _launchable_workspace_dir(self, ws):
+        """Resolve the canonical workspace used by execution and archive transport."""
+        path = pathlib.Path(ws["workspace_dir"])
+        if not path.is_dir() or path.is_symlink():
+            raise ValueError(f"Task workspace is missing or is a symlink: {path}")
+        return str(path)
 
-    def _relaunch_workspace_dir(self, ws: Dict[str, Any]) -> str:
-        for value in (
-            ws.get("picker_workspace"),
-            os.path.join(str(ws.get("workspace_dir") or ""), "workspace"),
-            ws.get("workspace_dir"),
-        ):
-            raw = str(value or "").strip()
-            if not raw:
-                continue
-            workspace_root = os.path.abspath(raw)
-            if workspace_root and os.path.isdir(workspace_root) and self._is_ucagent_workspace_root(workspace_root):
-                return workspace_root
-        raise ValueError("Relaunch workspace is missing .ucagent/ucagent_info.json")
-
-    def _launchable_workspace_dir(self, ws: Dict[str, Any]) -> str:
-        compile_info = ws.get("compile") or {}
-        if compile_info.get("status") != "success":
-            return self._relaunch_workspace_dir(ws)
-        return self._compiled_workspace_dir(ws)
-
-    def _create_compiled_workspace_archive(self, ws: Dict[str, Any], archive_stem: str = "") -> Tuple[str, str, str]:
-        picker_workspace = self._launchable_workspace_dir(ws)
+    def _create_task_workspace_archive(self, ws: Dict[str, Any], archive_stem: str = "") -> Tuple[str, str, str]:
+        workspace_dir = self._launchable_workspace_dir(ws)
         archive_stem = _safe_name(
             archive_stem or os.path.basename(os.path.abspath(ws.get("workspace_dir", ""))),
             "workspace",
         )
         return create_workspace_archive(
-            picker_workspace,
+            workspace_dir,
             archive_stem=archive_stem,
             root_name="workspace",
             ignore_patterns=_workspace_sync_ignore_patterns_from_cfg(self.cfg),
@@ -371,7 +357,7 @@ class MasterApiServer(
         if not workspace_id:
             raise ValueError(f"Task '{task.get('task_id')}' has no workspace_id")
         ws = self._get_workspace(workspace_id)
-        target_dir = self._compiled_workspace_dir(ws)
+        target_dir = self._launchable_workspace_dir(ws)
         return {
             "agent": agent,
             "task": task,
@@ -506,16 +492,17 @@ class MasterApiServer(
         client_id = str(data.get("client_id") or uuid.uuid4().hex)
         registered_workspace = self._workspaces.get(data.get("workspace_id"), {})
         log_dir = (pathlib.Path(registered_workspace["workspace_dir"]) / "log" / "web" / client_id
-                   if registered_workspace.get("project_mode") else
+                   if registered_workspace.get("project_mode") and not registered_workspace.get("workflow_preparation") else
                    pathlib.Path(self._db_dir) / "task_history" / task_id / client_id)
         log_dir.mkdir(parents=True, exist_ok=True)
         stdout_log = str(log_dir / "stdout.log")
         stderr_log = str(log_dir / "stderr.log")
         web_console_log = str(log_dir / "web_console.log")
         launch_mode = _normalize_launch_mode(data.get("launch_mode", "process"))
+        req = data.get("cli_args_structured", {})
         task = {
             "task_id": task_id,
-            "task_name": data.get("task_name", "") or task_id,
+            "task_name": req.get("task_name") if req.get("agent_role") in {"single", "super"} else data.get("task_name") or task_id,
             "client_id": client_id,
             "workspace_id": data.get("workspace_id", ""),
             "launch_mode": launch_mode,
@@ -536,9 +523,6 @@ class MasterApiServer(
             "exit_code": None,
             "registered_to_master": False,
             "registered_agent_id": "",
-            "picker_status": "not_started",
-            "picker_command": [],
-            "picker_exit_code": None,
             "stdout_log_path": stdout_log,
             "stderr_log_path": stderr_log,
             "web_console_log_path": web_console_log,
@@ -546,7 +530,11 @@ class MasterApiServer(
             "terminal_api": data.get("terminal_api", {}),
             "web_console": data.get("web_console", {}),
         }
-        req = data.get("cli_args_structured", {})
+        if registered_workspace.get("project_mode") == "multi":
+            task["agent_role"] = "global"
+        if registered_workspace.get("project_mode") == "single":
+            apps = req.get("applications") or []
+            task.update(agent_role="single", workflow=next((app for app in apps if ":" in app), ""))
         for key in ("workflow", "plugin", "source_workspace", "agent_role", "owner_session_id", "resources",
                     "submission_key", "business_key", "instruction", "request_id", "failure_count", "launch_profile"):
             if key in req:
@@ -589,13 +577,13 @@ class MasterApiServer(
         """Build the child Agent CLI command and resolve its environment from launch settings."""
         import ucagent
         cli_path = self._master_source_cli_path() or os.path.join(os.path.dirname(ucagent.__file__), "__main__.py")
-        picker_workspace = prepared.get("picker_workspace") or prepared["workspace_dir"]
+        workspace_dir = prepared["workspace_dir"]
         launch_mode = _normalize_launch_mode(req.get("launch_mode", "process"))
         if req.get("use_zip_workspace", True):
             archive_ref = str(req.get("task_id") or req.get("workspace_id") or "").strip()
             workspace_arg = self._workspace_archive_download_url(archive_ref, launch_mode, master_host)
         else:
-            workspace_arg = picker_workspace
+            workspace_arg = workspace_dir
         argv = [sys.executable, cli_path, workspace_arg, prepared["dut_name"]]
 
         def add_flag(flag: str, enabled: Any) -> None:
@@ -616,6 +604,10 @@ class MasterApiServer(
         add_flag("--internal-super", req.get("agent_role") == "super")
         if req.get("agent_role") != "super":
             add_value("--agent-mode", req.get("agent_mode"))
+            if req.get("agent_mode") == "multi":
+                add_value("--task-name", req.get("task_name"))
+                if "preparation" in req:
+                    add_value("--prepare-options", json.dumps(req["preparation"]))
         add_value("--config", req.get("config"))
         add_list("--plugin", req.get("plugin", []))
         add_list("--application", req.get("applications", []))
@@ -626,6 +618,8 @@ class MasterApiServer(
         add_value("--output", req.get("output"))
 
         override = req.get("override") or {}
+        if req.get("agent_mode") == "single" and req.get("client_id"):
+            override = {**override, "agent_run.client_id": req["client_id"]}
         if override:
             override_str = ",".join(f"{k}={v!r}" for k, v in override.items())
             add_value("--override", override_str)
@@ -1024,7 +1018,7 @@ class MasterApiServer(
             agent_id = str(agent.get("id") or "").strip()
             if task_client_id and agent_id == task_client_id:
                 return agent
-            if task.get("agent_role") == "super":
+            if task.get("agent_role") in {"super", "single"} and task_client_id:
                 continue
             extra = agent.get("extra") or {}
             agent_pid = extra.get("pid")
@@ -1063,6 +1057,11 @@ class MasterApiServer(
 
     def _merge_task_agent_runtime_info(self, task: Dict[str, Any], agent: Dict[str, Any]) -> bool:
         changed = False
+        if task.get("agent_role") == "single" and task.get("client_id") == agent.get("id"):
+            execution = (agent.get("extra") or {}).get("runtime", {}).get("execution")
+            if execution and task.get("execution") != execution:
+                task["execution"] = execution
+                changed = True
         if task.get("agent_role") == "super":
             runtime = (agent.get("extra") or {}).get("runtime", {})
             if task.get("execution_reserved") and runtime.get("reservation") != task.get("execution_reservation"):
@@ -1219,6 +1218,12 @@ class MasterApiServer(
                         self._mark_dirty()
                     else:
                         new_cmd_status = "running" if cmd_ok else "unavailable"
+                        if (task["process_status"] == "stopping" and task.get("shutdown_deadline")
+                                and now >= task["shutdown_deadline"]):
+                            task.pop("shutdown_deadline")
+                            self._append_task_log(task["stderr_log_path"], "Shutdown timed out. Terminating executor.")
+                            self._terminate_task(task)
+                            self._mark_dirty()
                         if term_enabled:
                             new_term_status = "running" if term_ok else "unavailable"
                         else:
@@ -1249,14 +1254,14 @@ class MasterApiServer(
         """
         with self._launch_lock:
             req = self._normalized_launch_request(req)
-            if req.get("agent_role") == "super" and not req.get("workspace_id"):
+            if req.get("agent_role") in {"single", "super"} and not req.get("workspace_id"):
                 return self._workflow_submit(req)
-            ws, prepared, compile_info, picker_status = self._validated_launch_context(req)
-            if picker_status in {"success", "ready"} and (
+            ws, prepared = self._validated_launch_context(req)
+            if ws.get("project_mode") != "multi" and (
                 self._waiting_tasks() or self._active_task_count() >= self._max_task_count() or not self._workflow_capacity(req)
             ):
                 return self._enqueue_waiting_task(req, ws, prepared)
-            return self._launch_validated_task(req, ws, prepared, compile_info, picker_status)
+            return self._launch_validated_task(req, ws, prepared)
 
     def _normalized_launch_request(self, req: Dict[str, Any]) -> Dict[str, Any]:
         """Merge launch defaults and validate explicit settings without probing compilation tools."""
@@ -1264,9 +1269,17 @@ class MasterApiServer(
         default_args = self.cfg.get_value("launch.default_args", {}) or {}
         if hasattr(default_args, "as_dict"):
             default_args = default_args.as_dict()
+        project = self._workspaces.get(req.get("workspace_id"), {})
+        if req.get("source_config") and project.get("workflow_preparation", {}).get("status") == "ready":
+            staged = pathlib.Path(req.get("config") or "")
+            if (str(staged) != project["workflow_preparation"].get("staged_config")
+                    or not staged.is_file() or staged.resolve() != staged
+                    or not staged.is_relative_to(pathlib.Path(project["workspace_dir"]))):
+                raise ValueError("Prepared configuration is missing or outside the task directory")
         if isinstance(default_args, dict):
-            # A configured priority list must never become a task's selected simulator.
-            default_args = {key: value for key, value in default_args.items() if key != "simulator"}
+            if project.get("project_mode"):
+                # Projects inherit workflow choices just like a direct CLI launch.
+                default_args.pop("use_skill", None)
             req = _merge_launch_default_args(req, default_args)
         if any(key in req for key in ("workflow_ref", "plugin_workflow")):
             raise ValueError("Select the task with applications: [application-ID:workflow-name].")
@@ -1275,18 +1288,19 @@ class MasterApiServer(
         if "applications" in req:
             from ucagent.core.plugins import configured_plugin_search_paths, load_plugin, resolve_application_selection
             application_cfg = self.cfg
-            project = self._workspaces.get(req.get("workspace_id"), {})
             if project.get("project_mode"):
                 root = pathlib.Path(project["workspace_dir"])
                 config_path = root / (req.get("config") or "config.yaml")
                 if config_path.is_file():
                     req["config"] = str(config_path.resolve())
-                application_cfg = get_config(req.get("config"), req.get("override"), str(root), discovery=True)
+                application_cfg = get_config(req.get("config"), req.get("override"), str(root), discovery=True, config_cwd=root)
                 application_cfg.update_template({"WORKSPACE": str(root), "DUT": req.get("dut_name") or "",
                                                  "OUT": req.get("output") or ""})
                 # The child resolves relative plugin roots from its project cwd.
                 plugin_paths = application_cfg.get_value("plugin.search_paths", [])
-                if isinstance(plugin_paths, list) and all(isinstance(path, str) and path.strip() for path in plugin_paths):
+                origin = pathlib.Path(application_cfg.__dict__.get("_config_sources", {}).get("plugin.search_paths", ""))
+                if (origin.parts[-2:] != (".ucagent", "setting.yaml") and isinstance(plugin_paths, list)
+                        and all(isinstance(path, str) and path.strip() for path in plugin_paths)):
                     application_cfg = Config({"plugin": {"search_paths": [
                         str(root / pathlib.Path(path).expanduser()) for path in plugin_paths]}})
             paths = configured_plugin_search_paths(application_cfg)
@@ -1303,8 +1317,6 @@ class MasterApiServer(
                 req["workflow"] = workflow_ref
                 req["applications"] = [workflow_ref if item.plugin.name == selected[0].plugin.name
                                        else item.plugin.name for item in applications]
-        if req.get("simulator") is not None:
-            req["simulator"] = self._effective_simulator(req["simulator"])
         enabled_launch_modes = self._enabled_launch_modes()
         requested_launch_mode = req.get("launch_mode", req.get("launch_type", req.get("runtime", None)))
         if isinstance(requested_launch_mode, (list, tuple, set)):
@@ -1319,6 +1331,9 @@ class MasterApiServer(
                 f"Launch mode '{launch_mode}' is not enabled. Enabled launch modes: {', '.join(enabled_launch_modes)}"
         )
         req["launch_mode"] = launch_mode
+        workspace_base = req.get("workspace_base")
+        if isinstance(workspace_base, dict):
+            req["workspace_base"] = workspace_base.get(launch_mode, workspace_base.get("*", ""))
         self._ensure_launch_mode_supported(launch_mode)
         if not str(req.get("client_id") or "").strip():
             req["client_id"] = uuid.uuid4().hex
@@ -1326,136 +1341,21 @@ class MasterApiServer(
 
     def _validated_launch_context(
         self, req: Dict[str, Any]
-    ) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any], str]:
-        """Validate a launch request against the current workspace state.
-
-        Pin an omitted simulator to the successful compile record before queueing.
-        Returns ``(workspace, prepared, compile_info, picker_status)``. Raises
-        ``ValueError`` when the request has no usable compiled workspace.
-        """
+    ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """Validate the task identity and its prepared workspace before execution."""
         workspace_id = req.get("workspace_id", "")
         if not workspace_id:
             raise ValueError("'workspace_id' is required for launch")
         ws = self._get_workspace(workspace_id)
-        if ws.get("project_mode"):
-            return self._project_launch_context(req, ws)
+        self._check_project_task(ws["task_id"], workspace_id)
+        if req.get("task_id", ws["task_id"]) != ws["task_id"]:
+            raise ValueError("Task number and workspace do not match")
         if ws.get("workflow_preparation"):
             return self._workflow_launch_context(req, ws)
+        if ws.get("project_mode"):
+            return self._project_launch_context(req, ws)
 
-        selected_module = (req.get("selected_module") or "").strip()
-        if not selected_module:
-            raise ValueError("'selected_module' is required")
-        effective_dut = (req.get("dut_name") or "").strip() or selected_module
-        compile_info = dict((ws.get("compile") or {}))
-        compiled_simulator = compile_info.get("simulator")
-        requested_simulator = req.get("simulator")
-        if requested_simulator is None:
-            requested_simulator = compiled_simulator
-        allow_ucagent_info_relaunch = bool(req.get("_relaunch_from_ucagent_info")) and compile_info.get("status") != "success"
-        ucagent_info: Dict[str, Any] = {}
-        info_dut_name = ""
-        if allow_ucagent_info_relaunch:
-            try:
-                info_path = self._relaunch_ucagent_info_path(ws)
-                ucagent_info = self._read_json_dict_file(info_path) if info_path else {}
-                info_dut_name = self._relaunch_info_dut_name(ucagent_info)
-            except Exception:
-                ucagent_info = {}
-                info_dut_name = ""
-        current_f_filelists = sorted(
-            os.path.abspath(item.get("stored_path", ""))
-            for item in ws.get("files", [])
-            if _is_picker_f_file(item.get("stored_path") or item.get("original_name") or "")
-        )
-        compiled_f_filelists = sorted(
-            os.path.abspath(str(path))
-            for path in (compile_info.get("source_f_filelist_paths") or compile_info.get("f_filelist_paths") or [])
-            if str(path or "").strip()
-        )
-        requested_picker_args = self._effective_picker_args(req.get("picker_args", req.get("picker_extra_args", None)))
-        compile_matches = (
-            compile_info.get("status") == "success"
-            and compile_info.get("dut_name") == _safe_name(effective_dut, "DUT")
-            and compile_info.get("selected_module") == selected_module
-            and isinstance(compiled_simulator, str)
-            and compiled_simulator == self._effective_simulator(requested_simulator)
-            and compiled_f_filelists == current_f_filelists
-            and list(compile_info.get("picker_extra_args") or []) == requested_picker_args
-            and (
-                not req.get("main_verilog_path")
-                or os.path.abspath(str(compile_info.get("main_verilog_path") or "")) == os.path.abspath(str(req.get("main_verilog_path") or ""))
-            )
-        )
-        info_relaunch_matches = bool(
-            allow_ucagent_info_relaunch
-            and info_dut_name
-            and info_dut_name == _safe_name(effective_dut, "DUT")
-        )
-        if not compile_matches and not info_relaunch_matches:
-            raise ValueError(
-                f"Workspace '{workspace_id}' has no successful compile matching DUT '{_safe_name(effective_dut, 'DUT')}' "
-                f"and module '{selected_module}'. Please compile first."
-            )
-        if requested_simulator == "uvs" and req.get("use_zip_workspace", True):
-            raise ValueError("UVS requires its original compile directory. Set launch.default_args.use_zip_workspace: false "
-                             "and launch with the shared workspace at the same absolute path.")
-
-        if compile_matches:
-            # Keep the package's simulator in both immediate and persisted waiting requests.
-            req["simulator"] = compiled_simulator
-            prepared = {
-                "workspace_dir": ws["workspace_dir"],
-                "picker_workspace": compile_info.get("picker_workspace", ""),
-                "dut_name": compile_info.get("dut_name", ""),
-                "rtl_dir": compile_info.get("rtl_dir", ""),
-                "doc_dir": compile_info.get("doc_dir", ""),
-                "dut_dir": compile_info.get("dut_dir", ""),
-                "main_verilog_path": compile_info.get("compiled_main_verilog_path", ""),
-                "filelist_path": compile_info.get("filelist_path", ""),
-                "source_f_filelist_paths": list(compile_info.get("source_f_filelist_paths") or []),
-                "f_filelist_paths": list(compile_info.get("f_filelist_paths") or []),
-                "generated_filelist": bool(compile_info.get("generated_filelist")),
-                "copied_files": list(compile_info.get("copied_files") or []),
-                "config_path": compile_info.get("config_path", ""),
-                "use_zip_workspace": bool(req.get("use_zip_workspace", True)),
-            }
-            picker_status = compile_info.get("status", "not_started")
-        else:
-            picker_workspace = os.path.abspath(
-                str(ws.get("picker_workspace") or self._compiled_workspace_match_path(ws) or ws["workspace_dir"])
-            )
-            if not os.path.isdir(picker_workspace):
-                raise ValueError(f"Relaunch workspace directory not found: {picker_workspace}")
-            if not self._is_ucagent_workspace_root(picker_workspace):
-                raise ValueError(f"Relaunch workspace is missing .ucagent/ucagent_info.json: {picker_workspace}")
-            doc_dir = os.path.join(picker_workspace, f"{info_dut_name}_Doc")
-            dut_dir = os.path.join(picker_workspace, info_dut_name)
-            if not os.path.isdir(doc_dir):
-                doc_dir = ""
-            prepared = {
-                "workspace_dir": os.path.abspath(str(ws["workspace_dir"])),
-                "picker_workspace": picker_workspace,
-                "dut_name": info_dut_name,
-                "rtl_dir": os.path.join(picker_workspace, f"{info_dut_name}_RTL"),
-                "doc_dir": doc_dir,
-                "dut_dir": dut_dir if os.path.isdir(dut_dir) else "",
-                "main_verilog_path": "",
-                "filelist_path": "",
-                "source_f_filelist_paths": [],
-                "f_filelist_paths": [],
-                "generated_filelist": False,
-                "copied_files": [],
-                "config_path": "",
-                "use_zip_workspace": bool(req.get("use_zip_workspace", True)),
-            }
-            picker_status = "success"
-
-        compiled_config = str(compile_info.get("config_path") or "").strip()
-        current_config = str(req.get("config") or "").strip()
-        if compiled_config and (not current_config or current_config == os.path.basename(compiled_config)):
-            req["config"] = compiled_config
-
-        return ws, prepared, compile_info, picker_status
+        raise ValueError("Select a registered task workspace")
 
     def _max_task_count(self) -> int:
         """Maximum number of tasks the master executes in parallel."""
@@ -1534,7 +1434,7 @@ class MasterApiServer(
                 if not waiting:
                     self._queue_scan_after = None
                     return
-                if not waiting or self._active_task_count() >= self._max_task_count():
+                if self._active_task_count() >= self._max_task_count():
                     return
                 first = next((row for row in waiting if self._workflow_capacity(row.get("waiting_request", {}))), None)
                 if first is None:
@@ -1544,11 +1444,13 @@ class MasterApiServer(
                 task_id = str(first.get("task_id") or "")
                 req = dict(first.get("waiting_request") or {})
                 ws = self._workspaces.get(req.get("workspace_id"), {})
-                if req.get("agent_role") == "super" and ws.get("workflow_preparation", {}).get("status") == "pending":
+                if ws.get("workflow_preparation", {}).get("status") == "pending":
                     try:
                         self._prepare_workflow_task(first, req)
-                    except (ValueError, OSError) as error:
-                        first.update(process_status="failed", error=str(error), finished_at=_now())
+                    except Exception as error:
+                        logging.getLogger(__name__).exception("Cannot start preparation for %s", task_id)
+                        first.update(process_status="failed", task_outcome="failed", error=str(error), finished_at=_now(),
+                                     preparation_failure={"phase": "startup", "next_action": "Correct the input and retry preparation."})
                         ws["workflow_preparation"]["status"] = "failed"
                         self._save_db()
                     continue
@@ -1569,8 +1471,8 @@ class MasterApiServer(
                     # Bypass the saturation check: this slot was reserved by the
                     # check above while holding the launch lock.
                     dispatched = self._normalized_launch_request(req)
-                    ws, prepared, compile_info, picker_status = self._validated_launch_context(dispatched)
-                    self._launch_validated_task(dispatched, ws, prepared, compile_info, picker_status)
+                    ws, prepared = self._validated_launch_context(dispatched)
+                    self._launch_validated_task(dispatched, ws, prepared)
                 except Exception as exc:
                     self._record_dispatch_failure(task_id, req, exc)
                 finally:
@@ -1595,44 +1497,38 @@ class MasterApiServer(
             })
         task["process_status"] = "failed"
         task["finished_at"] = _now()
-        self._append_task_log(task["stderr_log_path"], f"Waiting task launch failed: {exc}")
+        detail = redact_config(str(exc))[-16384:]
+        task["error"] = detail
+        if task.get("agent_role") == "super":
+            task["launch_error"] = detail
+        else:
+            self._append_task_log(task["stderr_log_path"], f"Waiting task launch failed: {detail}")
         self._mark_dirty()
-        _master_log(f"Waiting task '{task_id}' failed to start: {exc}")
+        _master_log(f"Waiting task '{task_id}' failed to start: {detail}")
 
     def _purge_waiting_task_workspace(self, task: Dict[str, Any]) -> str:
-        """Remove a cancelled waiting task's workspace record and directory.
-
-        Returns the removed directory path, or an empty string when the
-        directory was kept because it failed the launch-workspace safety
-        checks (for example a manually registered relaunch workspace).
-        """
+        """Release an unused reservation while preserving files and resumable projects."""
         workspace_id = str(task.get("workspace_id") or "").strip()
         ws_snapshot: Dict[str, Any] = {}
         if workspace_id:
             with self._workspaces_lock:
                 ws_snapshot = dict(self._workspaces.get(workspace_id) or {})
+                workflow = ws_snapshot.get("workflow_preparation")
+                if workflow:
+                    if workflow["status"] in {"pending", "failed", "interrupted"}:
+                        self._workspaces.pop(workspace_id)
+                    return ""
+                if ws_snapshot.get("project_mode"):
+                    return ""
                 self._workspaces.pop(workspace_id, None)
-            with self._compile_runtime_lock:
-                self._compile_runtime.pop(workspace_id, None)
-        ws_dir = str(ws_snapshot.get("workspace_dir") or task.get("workspace_dir") or "")
-        if not ws_dir or not self._launch_tmp_marker_matches(workspace_id, ws_dir):
-            if ws_dir:
-                _master_log(
-                    f"Kept cancelled waiting task directory '{ws_dir}' (launch workspace safety check failed)"
-                )
-            self._mark_dirty()
-            return ""
-        self._remove_path(ws_dir)
         self._mark_dirty()
-        return ws_dir
+        return ""
 
     def _launch_validated_task(
         self,
         req: Dict[str, Any],
         ws: Dict[str, Any],
         prepared: Dict[str, Any],
-        compile_info: Dict[str, Any],
-        picker_status: str,
     ) -> Dict[str, Any]:
         """Start an already validated launch request as a managed task.
 
@@ -1751,18 +1647,10 @@ class MasterApiServer(
             if ws_locked is not None:
                 ws_locked["last_launch_client_id"] = str(req.get("client_id") or "").strip()
 
-        task["picker_command"] = list(compile_info.get("picker_command") or [])
-        task["picker_exit_code"] = compile_info.get("picker_exit_code")
-        task["picker_status"] = picker_status
         req["task_id"] = task["task_id"]
         if req.get("child_access_key"):
             task["child_access_key"] = req["child_access_key"]
         self._save_db()
-
-        if task["picker_status"] not in {"success", "ready"}:
-            task["process_status"] = "failed"
-            task["finished_at"] = _now()
-            return task
 
         if web_console.get("enabled"):
             req["web_console_capture_path"] = task["web_console_log_path"]
@@ -1895,17 +1783,15 @@ class MasterApiServer(
         # Keep admission manifests and private queue payloads out of query serialization.
         request = task.get("cli_args_structured", {})
         public = {key: value for key, value in task.items()
-                  if key not in {"cli_args_structured", "waiting_request", "child_access_key"}}
+                  if key not in {"cli_args_structured", "waiting_request", "child_access_key", "display_snapshot"}}
         public["cli_args_structured"] = {key: value for key, value in request.items()
                                          if key in {"workflow", "plugin", "config", "backend", "output",
                                                     "selected_module", "dut_name", "launch_mode"}}
         data = json.loads(json.dumps(public))
-        display = self.store.displays.get(str(task.get("task_id", "")) + "/" + str(task.get("client_id", "")))
+        data.update(super_display_name(task))
+        display = self.views.presentation(task)
         if display is not None:
-            data["display_snapshot"] = copy.deepcopy(display)
-            data["display_snapshot"]["children"] = [copy.deepcopy(self.store.subs.get(
-                task["task_id"] + "/" + task["client_id"] + "/" + child["sub_id"], child))
-                for child in display.get("children", [])]
+            data["display_snapshot"] = display
         data["history_complete"] = self.store.presentation_complete(task)
         if isinstance(data.get("cmd_api"), dict):
             data["cmd_api"].pop("password", None)
@@ -1914,21 +1800,9 @@ class MasterApiServer(
         if isinstance(data.get("web_console"), dict):
             data["web_console"].pop("password", None)
         # Preserve Web command inspection while redacting transport credentials and environment values.
+        from ucagent.util.redaction import redact_command
         data["cli_args_structured"]["web_console"] = bool(request.get("web_console"))
-        command = list(data.get("resolved_command", []))
-        for index, value in enumerate(command):
-            if value == "--master" and index + 2 < len(command) and not command[index + 2].startswith("--"):
-                command[index + 2] = "<redacted>"
-            if value in {"--export-cmd-api", "--web-console", "--web-terminal"} and index + 1 < len(command):
-                address, separator, _secret = command[index + 1].partition(" ")
-                if separator:
-                    command[index + 1] = address + " <redacted>"
-            if value in {"--override", "--template-cfg-override"} and index + 1 < len(command):
-                command[index + 1] = "<configured overrides>"
-        for index, value in enumerate(command):
-            if value.startswith("--") and "=" not in value and secret_field(value.lstrip("-")) and index + 1 < len(command):
-                command[index + 1] = "<redacted>"
-        data["resolved_command"] = redact_config(command)
+        data["resolved_command"] = redact_command(data.get("resolved_command", []))
         extra = list(data.get("cli_args_extra", []))
         for index, value in enumerate(extra):
             if value.startswith("--") and "=" not in value and secret_field(value.lstrip("-")) and index + 1 < len(extra):
@@ -1937,7 +1811,7 @@ class MasterApiServer(
         data["env"] = {key: "<redacted>" for key in data.get("env", {})}
         data.pop("waiting_request", None)
         data.pop("child_access_key", None)
-        if include_logs:
+        if include_logs and not task.get("observed"):
             logs = _task_logs_for_display(task)
             data["stdout_tail"] = logs["stdout"]
             data["stderr_tail"] = logs["stderr"]
@@ -2072,6 +1946,13 @@ class MasterApiServer(
                 current[key] = raw_value
         return default_updates
 
+    def _task_cmd_target(self, task, subpath):
+        """Resolve both HTTP and Xpra against the exact same execution credentials."""
+        if task.get("observed"):
+            endpoint = self._single_endpoint(task)
+            return endpoint.url + "/" + subpath.lstrip("/"), endpoint.password
+        return self._cmd_proxy_url(task, subpath), task["cmd_api"].get("password", "")
+
     def _cmd_proxy_url(self, task: Dict[str, Any], subpath: str) -> str:
         self._refresh_task_runtime_info_from_agent(task)
         cmd_api = task.get("cmd_api") or {}
@@ -2133,50 +2014,48 @@ class MasterApiServer(
         base = base.rstrip("/")
         return f"{base}/{subpath.lstrip('/')}" if subpath else f"{base}/"
 
+    def _refresh_agent_presence(self):
+        """Record offline transitions independently of task dispatch and persistence."""
+        now = _now()
+        with self._agents_lock:
+            current_ids = set()
+            for agent in self._agents.select(status="online"):
+                aid = agent["id"]
+                current_ids.add(aid)
+                is_online = self._agent_is_online(agent)
+                was_online = self._online_cache.get(aid, True)
+                if was_online and not is_online:
+                    if agent.get("client_exit"):
+                        _master_log(
+                            f"Agent '{aid}' is offline after exit "
+                            f"(reason={agent.get('exit_reason') or 'exit'}, host={agent.get('host', '?')})"
+                        )
+                    else:
+                        elapsed = int(now - agent["last_seen"])
+                        _master_log(
+                            f"Agent '{aid}' went offline (no heartbeat for {elapsed}s, host={agent.get('host', '?')})"
+                        )
+                self._online_cache[aid] = is_online
+                if not is_online:
+                    agent["monitor_offline"] = True
+                    self._mark_dirty()
+        for aid in list(self._online_cache):
+            if aid not in current_ids:
+                del self._online_cache[aid]
+
     def _monitor_loop(self) -> None:
-        while not self._monitor_stop.is_set():
-            self._monitor_stop.wait(self.MONITOR_INTERVAL)
-            if self._monitor_stop.is_set():
-                break
-            now = _now()
-            with self._agents_lock:
-                current_ids = set()
-                for agent in self._agents.select(status="online"):
-                    aid = agent["id"]
-                    current_ids.add(aid)
-                    is_online = self._agent_is_online(agent)
-                    was_online = self._online_cache.get(aid, True)
-                    if was_online and not is_online:
-                        if agent.get("client_exit"):
-                            _master_log(
-                                f"Agent '{aid}' is offline after exit "
-                                f"(reason={agent.get('exit_reason') or 'exit'}, host={agent.get('host', '?')})"
-                            )
-                        else:
-                            elapsed = int(now - agent["last_seen"])
-                            _master_log(
-                                f"Agent '{aid}' went offline (no heartbeat for {elapsed}s, host={agent.get('host', '?')})"
-                            )
-                    self._online_cache[aid] = is_online
-                    if not is_online:
-                        agent["monitor_offline"] = True
-                        self._mark_dirty()
-            for aid in list(self._online_cache):
-                if aid not in current_ids:
-                    del self._online_cache[aid]
-
-            self._refresh_task_states()
-            self._refresh_workflow_tasks()
-            self._dispatch_waiting_tasks()
-
-            if (now - self._last_launch_cleanup) >= _LAUNCH_CLEANUP_INTERVAL_SECONDS:
-                self._last_launch_cleanup = now
-                cleaned = self._cleanup_stale_workspaces()
-                if cleaned:
-                    _master_log(f"Cleaned {cleaned} stale launch workspace(s)")
-
-            if self._dirty and (now - self._last_saved) >= self.PERIODIC_SAVE_INTERVAL:
-                self._save_db()
+        """Supervise independent operations and report progress only after a healthy cycle."""
+        while not self._monitor_stop.wait(self.MONITOR_INTERVAL):
+            healthy = True
+            for operation in (self._refresh_agent_presence, self._discover_singles, self._refresh_task_states,
+                              self._refresh_workflow_tasks, self._dispatch_waiting_tasks):
+                try:
+                    operation()
+                except Exception:
+                    healthy = False
+                    logging.getLogger(__name__).exception("Master monitor failed during %s", operation.__name__)
+            if healthy:
+                self._monitor_progress = time.monotonic()
 
     def start(self, timeout=10) -> Tuple[bool, str]:
         """Start every requested listener and the monitor only after HTTP readiness."""
@@ -2187,7 +2066,6 @@ class MasterApiServer(
                 try:
                     self.store = TaskStore(self._db_dir)
                     self._load_db()
-                    self.queue = TaskQueue([{"queue_seq": self.store.queue_sequence()}])
                 except BaseException:
                     self._db_lease.close()
                     raise
@@ -2198,6 +2076,7 @@ class MasterApiServer(
                 self._db_lease.close()
                 return ok, message
             self._monitor_stop.clear()
+            self._monitor_progress = time.monotonic()
             self._monitor_thread = threading.Thread(target=self._monitor_loop, daemon=True, name="master-monitor")
             try:
                 self._monitor_thread.start()
@@ -2227,6 +2106,7 @@ class MasterApiServer(
             if not ok or (monitor is not None and monitor.is_alive()):
                 return False, "Master service is still stopping"
             self._monitor_thread = None
+            self.history_viewers.close()
             # No listener or queue owner can admit preparation after this point.
             for job in self._preparation_jobs.values():
                 job.cancelled.set()
@@ -2235,6 +2115,10 @@ class MasterApiServer(
             if any(not job.done.is_set() for job in self._preparation_jobs.values()):
                 return False, "Workflow preparation is still draining"
             self._refresh_workflow_tasks()
+            # Only unclaimed handles expire with this server. Failed tasks retain their source for retry.
+            for upload in self._launch_uploads.values():
+                self._release_upload(upload["name"], upload["path"], upload["id"])
+            self._launch_uploads.clear()
             self._online_cache.clear()
             if self._dirty:
                 self._save_db()
@@ -2255,6 +2139,9 @@ class MasterApiServer(
     @property
     def is_ready(self) -> bool:
         """Publish endpoints only while every enabled listener is accepting requests."""
+        if (not self._monitor_thread or not self._monitor_thread.is_alive()
+                or time.monotonic() - self._monitor_progress > max(60, 5 * self.MONITOR_INTERVAL)):
+            return False
         return self._running and not self._stop_requested and all(
             server is not None and server.started and thread is not None and thread.is_alive()
             for enabled, server, thread in ((self.tcp, self._tcp_server, self._tcp_thread),

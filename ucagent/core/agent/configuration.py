@@ -1,6 +1,7 @@
 """Resolve the task configuration and workflow resource contract used by Agent construction."""
 
 from dataclasses import dataclass
+from functools import partial
 import os
 from pathlib import Path
 import random
@@ -50,11 +51,12 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
         *, plugin_selectors=None, plugins=None, workflow_config_file=None, applications=None,
         plugin_guide_doc_paths=(), plugin_skill_paths=(), template_dir=None, template_target=None,
         template_context_factory=None, plugin_runtime_config_keys=(), seed=None,
-        configuration_workspace=None, config_applications=()):
+        configuration_workspace=None, config_applications=(), config_cwd=None):
     """Select a workflow once, then resolve configuration and the resource manifest."""
     workspace = os.path.abspath(workspace)
     configuration_workspace = configuration_workspace or workspace
-    discovery = get_config(config_file, discovery_overrides(cfg_override), configuration_workspace, discovery=True)
+    read_config = partial(get_config, config_file, workspace=configuration_workspace, config_cwd=config_cwd)
+    discovery = read_config(discovery_overrides(cfg_override), discovery=True)
     from ucagent.core.multi_agent.mode import agent_role
     role = agent_role(discovery)
     discovery.update_template({"WORKSPACE": configuration_workspace, "DUT": dut_name, "OUT": output or ""})
@@ -156,8 +158,7 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
     overrides = cfg_override if isinstance(cfg_override, list) else [cfg_override or {}]
     template_inputs = [{key: val for key, val in item.items() if key == "output" or key.startswith("template_overwrite")}
                        for item in overrides]
-    cfg = get_config(config_file, template_inputs, configuration_workspace,
-                     workflow_config_file=workflow_config_file, renderer=bootstrap)
+    cfg = read_config(template_inputs, workflow_config_file=workflow_config_file, renderer=bootstrap)
     if bootstrap.has_references:
         explicit_output = output
         output = cfg.get_value("output") if output is None else output
@@ -168,15 +169,13 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
         templates = {**render_config_value(cfg.template_overwrite.as_dict(), values), **values}
         preview = ConfigFileRender(templates, application_root=application_root, preview=True)
         # Resolve references that the workflow's template factory may consume.
-        cfg = get_config(config_file, cfg_override, configuration_workspace,
-                         workflow_config_file=workflow_config_file, renderer=preview)
+        cfg = read_config(cfg_override, workflow_config_file=workflow_config_file, renderer=preview)
         output = render_config_value(explicit_output, templates) if explicit_output is not None else cfg.get_value("output") or "output"
         if not isinstance(output, str) or is_reference(output) or "{" in output or "}" in output:
             raise ConfigReferenceError("output must resolve to a path before workflow template values are computed. Check for a dependency on {OUT} or a workflow template variable")
         if template_context_factory is not None and values.get("OUT") != output:
             preview = ConfigFileRender({**templates, "OUT": output}, application_root=application_root, preview=True)
-            cfg = get_config(config_file, cfg_override, configuration_workspace,
-                             workflow_config_file=workflow_config_file, renderer=preview)
+            cfg = read_config(cfg_override, workflow_config_file=workflow_config_file, renderer=preview)
         values["OUT"] = output
         cfg.update_template(values)
         try:
@@ -188,10 +187,9 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
         renderer = ConfigFileRender({**render_config_value(cfg.template_overwrite.as_dict(), {**context, **values}),
                                      **context, **values},
                                     application_root=application_root)
-        cfg = get_config(config_file, cfg_override, configuration_workspace,
-                         workflow_config_file=workflow_config_file, renderer=renderer)
+        cfg = read_config(cfg_override, workflow_config_file=workflow_config_file, renderer=renderer)
     else:
-        cfg = get_config(config_file, cfg_override, configuration_workspace, workflow_config_file=workflow_config_file)
+        cfg = read_config(cfg_override, workflow_config_file=workflow_config_file)
         output = output if output is not None else cfg.get_value("output") or "output"
         values = {"OUT": output, "DUT": dut_name, "Version": __version__, "WORKSPACE": workspace}
         cfg.update_template(values)

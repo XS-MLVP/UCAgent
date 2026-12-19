@@ -36,7 +36,7 @@ docker service logs -f ucagent_master
 只清理本次演练的 service：
 
 ```bash
-task_service=ucagent-task-000001  # 替换为 Task 详情中的实际名称
+task_service=ucagent-task-1  # 替换为 Task 详情中的实际名称
 docker service rm "$task_service"
 docker service rm ucagent_master
 ```

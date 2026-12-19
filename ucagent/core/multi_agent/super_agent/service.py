@@ -916,6 +916,14 @@ class MultiAgentService(RecoveryControl):
                                 "planning_turns": sum(self._planning_turns.values())},
                     "events": list(self._events[-30:])}
 
+    def sub_workspace(self, sub_id, attempt):
+        """Resolve the active SubSession, rejecting ended and superseded attempts."""
+        with self._cv:
+            record = self.records[sub_id]
+            if record.sub_attempt != attempt or record.sub is None:
+                raise ValueError("Sub attempt is no longer active")
+            return record.sub.workspace, record.sub.isolated
+
     def sub_snapshots(self, sub_id=None):
         """Capture scheduler facts and display data from the same sub attempt without locking file scans."""
         from .view import scope_mission, SubSnapshotChanged
@@ -935,7 +943,8 @@ class MultiAgentService(RecoveryControl):
                     view = {"mission": scope_mission(self.agent.stage_manager,
                         (record.lease.root, *record.lease.steps), time_costs={}), "tools": [], "changed_files": [],
                         "statistics": {}, "backend": record.profile.backend}
-                views[record.key] = {**view, **row}
+                views[record.key] = {**view, **row, "workspace_active": sub is not None,
+                                     "workspace_mode": ("isolated" if sub.isolated else "shared") if sub else None}
             with self._cv:
                 if all(self.records.get(record.key) is record and record.sub_attempt == row["sub_attempt"]
                        and record.state == row["state"] and record.sub is sub

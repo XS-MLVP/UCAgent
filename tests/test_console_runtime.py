@@ -8,6 +8,7 @@ import threading
 import pytest
 
 from test_runtime_host import make_host
+from test_runtime_services import wait_until
 from ucagent.interfaces.terminal.console import Console
 from ucagent.runtime.session import RuntimeSession
 from ucagent.runtime.output import OutputBuffer
@@ -36,13 +37,20 @@ def test_aliases_and_foreground_cancellation_are_session_local(console):
     other = RuntimeSession(console.host, result_formatter=format_result, operation_formatter=format_operation)
     first = console.execute_line("sleep 10").data
     second = other.execute_line("sleep 10").data
+    operations = console.host.operations
+    wait_until(
+        lambda: all(operations.get(op["id"])["state"] == "running" for op in (first, second)),
+        description="Both sessions' foreground operations running",
+        diagnostics=lambda: [operations.get(op["id"])["state"] for op in (first, second)],
+    )
     assert console.cancel_foreground()
-    assert console.host.operations.wait(first["id"], 2)["state"] == "cancelled"
-    assert console.host.operations.get(second["id"])["state"] == "running"
+    assert operations.wait(first["id"], 2)["state"] == "cancelled"
+    assert operations.get(second["id"])["state"] == "running"
     assert other.cancel_foreground()
+    assert operations.wait(second["id"], 2)["state"] == "cancelled"
     for name in ("nr", "next_round"):
         operation = console.execute_line(name).data
-        assert console.host.operations.wait(operation["id"], 2)["state"] == "succeeded"
+        assert operations.wait(operation["id"], 2)["state"] == "succeeded"
     assert console.agent.invoke_round == 2
 
 

@@ -1,7 +1,7 @@
 /** Incremental, source-labelled console views with browser-local clearing and scroll retention. */
 (function(global){
   'use strict';
-  const views=['activity','system','raw'];
+  const views=['message','console'];
   // Master rewrites HTML, not external scripts. Resolve against this script's
   // mounted URL so both polling and Clear stay inside the owning CMD proxy.
   const scriptUrl=global.document?.currentScript?.src;
@@ -11,10 +11,10 @@
 
   class ConsoleView {
     /** Bind view controls without acquiring a runtime message consumer or deleting shared history. */
-    constructor({output,notice,newButton,tabs,request,scope=()=>'',renderAnsi=strip}){
-      Object.assign(this,{output,notice,newButton,tabs,request,scope,renderAnsi});
-      this.view='activity';this.epoch=0;this.scopeValue=scope();this.autoScroll=true;
-      this.states={};this.systemSeen=0;this.systemNotice=null;
+    constructor({output,notice,newButton,tabs,request,scope=()=>'',input=null}){
+      Object.assign(this,{output,notice,newButton,tabs,request,scope,input});
+      this.view='message';this.epoch=0;this.scopeValue=scope();this.autoScroll=true;
+      this.states={};
       for(const view of views)this.states[view]=this.makeState();
       for(const [view,button] of Object.entries(tabs))button.addEventListener('click',()=>this.select(view));
       output.addEventListener('scroll',()=>{
@@ -24,40 +24,48 @@
         if(state.follow)newButton.hidden=true;
       });
       newButton.addEventListener('click',()=>{this.states[this.view].follow=true;this.scrollToEnd();});
-      this.select('activity');
+      this.select('message');
     }
 
     /** Allocate independent cursor, content, expansion and scrolling state for one tab. */
-    makeState(){return {generation:null,cursor:null,rows:[],bytes:0,scroll:0,follow:true,busy:false,version:0,message:''};}
+    makeState(){return {generation:null,cursor:null,rows:[],bytes:0,scroll:0,follow:true,busy:false,version:0,message:'',unread:0,draft:''};}
 
     /** Switch tabs without resetting their cursors or another tab's reading position. */
     select(view){
       if(!views.includes(view))return;
       this.states[this.view].scroll=this.output.scrollTop;
+      if(this.input){
+        this.states[this.view].draft=this.input.value;
+        this.input.value=this.states[view].draft;
+      }
       this.view=view;
+      this.states[view].unread=0;
+      this.updateBadge();
       for(const [name,button] of Object.entries(this.tabs)){
         button.classList.toggle('active',name===view);button.setAttribute('aria-selected',String(name===view));
       }
       const state=this.states[view];
       this.output.replaceChildren(...state.rows.map(row=>row.node));
-      this.output.scrollTop=state.scroll;this.notice.textContent=state.message;
+      this.output.scrollTop=state.follow?this.output.scrollHeight:state.scroll;this.notice.textContent=state.message;
       this.newButton.hidden=true;
-      this.poll();
+      this.poll(view);
     }
 
     /** Reset all display state when navigating to a different workspace. */
     checkScope(){
       const value=this.scope();
       if(value===this.scopeValue)return;
-      this.scopeValue=value;this.epoch++;this.systemSeen=0;this.systemNotice=null;
+      this.scopeValue=value;this.epoch++;
       for(const view of views)this.states[view]=this.makeState();
       this.output.replaceChildren();this.notice.textContent='';this.updateBadge();
     }
 
     /** Fetch bounded pages; stale requests cannot repopulate a cleared or switched workspace. */
-    async poll(){
+    refresh(){return Promise.all(views.map(view=>this.poll(view)));}
+
+    async poll(view=this.view){
       this.checkScope();
-      const view=this.view,state=this.states[view],epoch=this.epoch,version=state.version;
+      const state=this.states[view],epoch=this.epoch,version=state.version;
       if(state.busy)return;
       state.busy=true;
       let more=false;
@@ -73,7 +81,7 @@
           if(this.view===view)this.notice.textContent=state.message;
           return;
         }
-        if(page.reset){this.systemSeen=0;state.rows=[];state.bytes=0;state.scroll=0;if(this.view===view)this.output.replaceChildren();}
+        if(page.reset){state.unread=0;state.rows=[];state.bytes=0;state.scroll=0;if(this.view===view)this.output.replaceChildren();}
         if(page.reset||page.gap)state.message=page.reset?'Service restarted; displaying the new transcript.':'Earlier output is no longer available in this view.';
         else if(state.message.startsWith('Connection unavailable:'))state.message='';
         const following=state.follow&&this.autoScroll;
@@ -81,8 +89,7 @@
         const removed=this.append(state,page.data||[],view);
         state.cursor=page.cursor;state.generation=page.generation;
         more=!!page.has_more;
-        this.systemNotice=page.system_notice;
-        if(view==='system'&&this.systemNotice&&state.cursor>=this.systemNotice.id)this.systemSeen=this.systemNotice.id;
+        if(this.view!==view)state.unread+=page.data.length;
         this.updateBadge();
         if(this.view===view){
           this.notice.textContent=state.message;
@@ -99,7 +106,7 @@
         }
       }finally{
         if(version===state.version)state.busy=false;
-        if(more&&epoch===this.epoch&&version===state.version&&view===this.view)setTimeout(()=>this.poll(),0);
+        if(more&&epoch===this.epoch&&version===state.version)setTimeout(()=>this.poll(view),0);
       }
     }
 
@@ -126,8 +133,7 @@
           if(this.view===view)this.output.append(node);
         }
         row.text+=event.text;state.bytes+=event.text.length;
-        if(view==='raw')row.content.innerHTML=this.renderAnsi(row.text);
-        else row.content.textContent=strip(row.text);
+        row.content.textContent=strip(row.text);
         if(event.truncated)state.message='An oversized output record was truncated.';
       }
       while(state.rows.length>2000||state.bytes>512*1024){
@@ -139,11 +145,14 @@
       return removed;
     }
 
-    /** Show warnings even while their system-log tab is not selected. */
+    /** Unread counts belong to this page, never to the execution owner. */
     updateBadge(){
-      const unseen=this.systemNotice&&this.systemNotice.id>this.systemSeen;
-      this.tabs.system.textContent='System logs'+(unseen?' · '+this.systemNotice.level:'');
-      this.tabs.system.classList.toggle('has-notice',!!unseen);
+      for(const view of views){
+        const count=this.states[view].unread;
+        const name=view==='message'?'Message':'Console';
+        this.tabs[view].textContent=name+(count?' · '+count:'');
+        this.tabs[view].classList.toggle('has-notice',count>0);
+      }
     }
 
     /** Resume following the active view after an explicit scroll-to-latest action. */
@@ -160,7 +169,7 @@
         if(epoch!==this.epoch||version!==state.version)return;
         state.rows=[];state.bytes=0;state.cursor=page.cursor??null;state.generation=page.generation??null;
         state.message=page.available===false?page.message:'';state.scroll=0;state.follow=true;
-        if(view==='system'&&page.system_notice)this.systemSeen=page.system_notice.id;
+        state.unread=0;
         if(this.view===view){this.output.replaceChildren();this.notice.textContent=state.message;this.newButton.hidden=true;}
         this.updateBadge();
       }catch(error){if(this.view===view)this.notice.textContent='Clear failed: '+error.message;}

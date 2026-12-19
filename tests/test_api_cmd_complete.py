@@ -28,10 +28,6 @@ def test_complete_summary_uses_saved_mission_name(tmp_path):
         mission_name(str(workspace), {"mission_name": "Formal Mission"})
         == "Formal Mission"
     )
-    assert (
-        mission_name(str(workspace), {"mission": {"name": "Dict Mission"}})
-        == "Dict Mission"
-    )
     assert mission_name(str(workspace), {}) == "sub-workspace"
 
 

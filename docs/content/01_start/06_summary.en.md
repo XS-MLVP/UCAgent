@@ -7,7 +7,7 @@ After full verification, open `docs/README.md` to find out what ran, which tests
 
 **For a task submitted through Global**, start with the [accepted snapshot for that execution](first_verification.md#read-delivery). Ask in the Global conversation, substituting your own task ID:
 
-> Check the accepted report for task-000001. What ran, which tests did not pass, and which requirements are still unverified? Include the execution ID, run ID and report path.
+> Check the accepted report for task-1. What ran, which tests did not pass, and which requirements are still unverified? Include the execution ID, run ID and report path.
 
 **For a direct launch**, open `ut_project/docs/README.md` in the [task workspace](../04_case/toffee_ut/project.md#workspace). The same directory holds the machine-readable `delivery-summary.json`. If you [selected specific stages](../04_case/toffee_ut/ut.md#scope), make sure delivery was in scope before relying on a report that could be from an earlier task.
 

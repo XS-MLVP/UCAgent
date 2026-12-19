@@ -12,7 +12,7 @@ MCP（模型上下文协议）让外部 AI 助手调用 UCAgent 提供的工作�
 
 先[安装 UCAgent](00_installation.md)，按所用客户端的要求连接模型，按工作流要求准备输入。同一工作区只启动一个 UCAgent 进程。
 
-下方命令以 ToffeeUT 为例，要先按[单任务指南](02_normal_mode.md)准备 `workspace/Adder/`。若你使用[文档工作流](../03_develop/08_mini_example.md)，请用该示例的命令启动服务，再按本页说明连接客户端。
+下方命令以 ToffeeUT 为例，要先按[单任务指南](02_normal_mode.md)准备 `workspace/task-1@Adder@toffee-ut@ut/`。若你使用[文档工作流](../03_develop/08_mini_example.md)，请用该示例的命令启动服务，再按本页说明连接客户端。
 
 ## 使用命令行后端 {#32-使用命令行后端}
 
@@ -25,7 +25,7 @@ export UC_ENV_CMD_BACKEND_EX_ARGS="--model <provider/model>"
 启动单元测试和 OpenCode：
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --agent-mode single \
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single \
   --backend opencode --tui --loop
 ```
 
@@ -36,7 +36,7 @@ ucagent toffee-ut workspace/Adder Adder --agent-mode single \
 在终端 A 启动单元测试任务和 MCP Server，等待终端 B 连接：
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --agent-mode single \
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single \
   --backend codex --no-embed-tools --mcp-server --tui
 ```
 
@@ -59,7 +59,7 @@ Codex 使用 `url` 配置 streamable HTTP MCP；不需要另写 `transport = "ht
 在终端 B 切换到同一工作区，再启动客户端：
 
 ```bash
-cd workspace/Adder
+cd workspace/task-1@Adder@toffee-ut@ut
 codex
 ```
 

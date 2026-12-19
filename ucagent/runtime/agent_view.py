@@ -1,11 +1,23 @@
 """Common CMD projection of a Super and its live subs."""
 import copy
+from pathlib import Path
 import re
 import time
+
+from ucagent.runtime.views.contracts import PanelSnapshot, TaskSummary
+from ucagent.util.redaction import redact_config
 
 
 DISPLAY_FIELDS = frozenset({"task_id", "client_id", "revision", "captured_at", "final", "partial",
                             "mission", "statistics", "backend", "use_skills", "tools", "changed_files", "children"})
+
+
+_SUB_FIELDS = (DISPLAY_FIELDS - {"children"}) | {
+    "workspace_active", "workspace_mode", "sub_id", "sub_attempt", "sub_sequence", "agent_role", "parent_id", "stage_index", "plan_id",
+    "task_ref", "display_name", "state", "status", "instruction", "summary", "artifacts", "issue",
+    "execution_issue", "batch_progress", "validation", "recovery_history", "evidence", "error",
+    "warnings", "profile", "budget", "activity", "execution_started_at", "historical", "readonly", "connected",
+}
 
 
 def task_status(row):
@@ -56,9 +68,14 @@ def freeze_display(row):
         tool["is_hot"] = False
 
 
+def sub_presentation(sub):
+    """Select detached Sub facts without forwarding private launch or connection data."""
+    return redact_config({key: value for key, value in sub.items() if key in _SUB_FIELDS})
+
+
 def project_sub_status(sub, task):
     """Reconcile saved sub activity with its owning execution, preserving observed results."""
-    row = copy.deepcopy(sub)
+    row = sub_presentation(sub)
     row.setdefault("state", row.get("status", "unknown"))
     row["status"] = {"submitted": "validating"}.get(row.get("status"), row.get("status", "unknown"))
     row.setdefault("client_id", task.get("client_id"))
@@ -74,6 +91,13 @@ def project_sub_status(sub, task):
                    partial=bool(row.get("partial") or (active and not row.get("final"))), final=True)
         freeze_display(row)
     return row
+
+
+def super_display_name(task):
+    """Project the canonical Single or Super task directory into every task view."""
+    if task.get("agent_role") in {"single", "super"} and task.get("workspace_dir"):
+        return {"display_name": Path(task["workspace_dir"]).name}
+    return {}
 
 
 def project_task_status(task, state=None):
@@ -104,6 +128,7 @@ def project_task_status(task, state=None):
         row.update(final=True, partial=bool(display.get("partial") or not display.get("final")))
     if ended:
         freeze_display(row)
+    row.update(super_display_name(row))
     row["status"] = task_status(row)
     row["accepted"] = True
     children = {}
@@ -116,32 +141,48 @@ def project_task_status(task, state=None):
     return row
 
 
+def panel_snapshot(controller, *, include_outcomes=False) -> PanelSnapshot:
+    """Collect the fields shared by the local TUI and live CMD snapshot."""
+    cfg = controller.agent.cfg
+    return {"mission": controller.mission_info(include_outcomes=include_outcomes),
+            "statistics": controller.status(),
+            "backend": cfg.get_value("agent.backend.key_name", "unknown"),
+            "use_skills": cfg.get_value("skill.use_skill", False),
+            "tools": controller.tool_list(include_schema=False)}
+
+
 def runtime_agent_snapshot(host, *, include_outcomes=False):
     """Project existing domain owners without a separate HTTP server, queue or event buffer."""
     agent = host.agent
     state = host.snapshot()
     stages = host.operations.stages.snapshot() if host.operations.stages else {"stages": [], "stage_index": 0}
     multi = getattr(agent, "multi_agent", None)
-    task_id = agent.cfg.get_value("agent_run.task_id") if agent.cfg.has_attr("agent_run") else None
-    client_id = agent.cfg.get_value("agent_run.client_id") if agent.cfg.has_attr("agent_run") else None
+    identity = host.events.identity
+    task_id = identity.get("task_id")
+    client_id = identity.get("client_id")
+    recovery = multi.recovery_status() if multi else {}
+    if not multi and getattr(agent, "_need_human", False):
+        current = next((stage for stage in stages["stages"] if stage["index"] == stages["stage_index"]), None)
+        if current and current["needs_human_check"]:
+            recovery = {"issue": {"id": f"review-{stages['control_revision']}", "kind": "review",
+                                   "summary": current["name"], "next_action": "Review the current stage."},
+                        "actions": ["review"]}
     children = []
     if multi:
         for sub_id, item in multi.sub_snapshots().items():
             children.append(project_sub_status({**item, "sub_id": sub_id,
                              "task_id": task_id, "client_id": client_id, "agent_role": "sub", "status": item["state"]}, state))
     label_sub_agents(children)
-    return {**state, **stages, "status": task_status(state), "task_id": task_id,
+    display = super_display_name({**identity, "workspace_dir": agent.workspace}) if identity.get("agent_role") == "super" else {}
+    return {**state, **stages, **display, "status": task_status(state), "task_id": task_id,
             "client_id": client_id,
             "workflow": getattr(agent, "workflow_ref", ""), "children": children,
-            "recovery": multi.recovery_status() if multi else {},
+            "recovery": recovery, "agent_role": identity.get("agent_role", "single"),
             "stage_issues": multi.stage_issues() if multi else [],
             "instructions": copy.deepcopy(multi.operator_instructions[-100:]) if multi else [],
-            "mission": host.controller.mission_info(include_outcomes=include_outcomes), "statistics": host.controller.status(),
-            "backend": agent.cfg.agent.backend.get_value("key_name", "unknown") if agent.cfg.has_attr("agent") else "unknown",
-            "use_skills": agent.cfg.skill.get_value("use_skill", False) if agent.cfg.has_attr("skill") else False,
+            **panel_snapshot(host.controller, include_outcomes=include_outcomes),
             "commands": [{"name": row["name"], "aliases": row["aliases"]} for row in host.registry.describe()],
-            "changed_files": host.controller.changed_files(count=5),
-            "tools": [{key: row[key] for key in ("name", "call_count", "is_hot")} for row in host.controller.tool_list(include_schema=False)]}
+            "changed_files": host.controller.changed_files(count=5)}
 
 
 def runtime_agent_summary(host):
@@ -160,7 +201,7 @@ def runtime_agent_summary(host):
             "stage_issues": multi.stage_issues() if multi else []}
 
 
-def task_summary(task):
+def task_summary(task) -> TaskSummary:
     """Project a bounded task-tree row without copying sub history or launch inputs."""
     snapshot = task.get("runtime_snapshot", {})
     row = {key: task.get(key) for key in (
@@ -183,9 +224,10 @@ def task_summary(task):
     for key in ("error", "preparation_progress"):
         if task.get(key):
             row[key] = str(task[key])[:1000]
+    row.update(super_display_name(row))
     row["status"] = task_status(row)
     row["accepted"] = True
-    return row
+    return copy.deepcopy(row)
 
 
 def runtime_agent_display(host, task, *, final=False):

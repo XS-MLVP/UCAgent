@@ -216,7 +216,7 @@ def get_plugin() -> Plugin:
                 ),
             ),
         ),
-        requires_ucagent=">=2.4.0,<3.0.0",
+        requires_ucagent=">=2.4.5,<4.0.0",
         python_requirements=(
             "uc-toffee[runner]>=2.4,<3",
             "vcdvcd>=2.3.5,<3.0.0",

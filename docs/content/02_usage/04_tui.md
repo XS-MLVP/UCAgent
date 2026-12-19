@@ -8,13 +8,15 @@
 - **看到 Agents 树**：你在多 Agent 界面。通过 [Global](13_global_agent.md) 对话，选中已有任务查看进度。
 - **看到 Mission 和 Console**：你正在查看执行详情。如果是从 Agents 树点进来的，按 `Esc` 返回 Global。以下用 single 界面演示如何查看阶段、运行命令和控制执行。
 
+在另一终端用 `ucagent attach workspace/task-1@Adder@toffee-ut@ut` 连接已有 single 项目，用 `ucagent attach workspace` 连接 Global。附加窗口独立保留草稿、输入历史和滚动位置。详情页按 Escape 返回，Global 按 Ctrl-Q 断开。关闭附加窗口不会停止原进程。直接选择 Super 和 Sub 的方法见 [Global Agent](13_global_agent.md)。
+
 ## 界面组成
 
 左侧 **Mission** 显示当前阶段，右侧 **Message** 显示模型和工具的消息，下方 **Console** 接收命令并显示输出。下图是在 OpenCode 后端启动自动验证前，手动检查 Adder 输入的界面。
 
 ![单任务 TUI：Mission 显示当前输入盘点阶段，Console 显示 Adder 的 RTL 和规格路径](../01_start/single-adder.png)
 
-要复现上图，先[准备 single 工作区](../01_start/02_normal_mode.md#22-准备单元测试工作区)，在项目目录的终端运行 `ucagent toffee-ut workspace/Adder Adder --agent-mode single --backend opencode --tui`。在底部输入 `tool_invoke UTProject {"action":"inspect"}`，核对输出中的 `Adder/Adder.v` 和 `Adder/README.md`。确认无误后输入 `loop`，让模型开始验证。已从 Global 启动的任务直接在 **Agents** 树中打开，无需另起进程。
+要复现上图，先[准备 single 工作区](../01_start/02_normal_mode.md#22-准备单元测试工作区)，在项目目录的终端运行 `ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single --backend opencode --tui`。在底部输入 `tool_invoke UTProject {"action":"inspect"}`，核对输出中的 `Adder/Adder.v` 和 `Adder/README.md`。确认无误后输入 `loop`，让模型开始验证。已从 Global 启动的任务直接在 **Agents** 树中打开，无需另起进程。
 
 - Mission 面板（左侧）
 

@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import time
 
 
 def atomic_json(path, value, *, private=False):
@@ -68,19 +69,27 @@ def directory_scope(path, *, exclusive=False, create=True):
 class DirectoryLease:
     """Hold an OS lock until all writers owned by this process have drained."""
 
-    def __init__(self, path):
-        """Acquire without waiting; PID files or elapsed time never establish ownership."""
+    def __init__(self, path, *, timeout=0):
+        """Fail fast for controllers, waiting only for explicitly short-lived writer leases."""
         path = Path(path)
         self._scope = directory_scope(path.parent)
         self._scope.__enter__()
         try:
             self.stream = path.open("a+")
-            try:
-                fcntl.flock(self.stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError as error:
-                self.stream.close()
-                raise RuntimeError(f"Directory already has an active controller: {path.parent}") from error
+            deadline = time.monotonic() + timeout
+            while True:
+                try:
+                    fcntl.flock(self.stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError as error:
+                    if not timeout:
+                        raise RuntimeError(f"Directory already has an active controller: {path.parent}") from error
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"Timed out waiting for writer lock: {path}") from error
+                    time.sleep(.01)
         except BaseException:
+            if hasattr(self, "stream"):
+                self.stream.close()
             self._scope.__exit__(None, None, None)
             raise
 

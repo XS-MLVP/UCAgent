@@ -14,12 +14,8 @@ from ucagent.util.functions import fmt_time_deta, fmt_time_stamp
 
 def mission_name(workspace_root: str, info: dict) -> str:
     """Read the saved mission display name or use the workspace directory name."""
-    for key in ("mission_name", "mission", "misson_name"):
-        value = info.get(key)
-        if isinstance(value, dict):
-            value = value.get("name")
-        if value:
-            return str(value)
+    if info.get("mission_name"):
+        return info["mission_name"]
     return os.path.basename(os.path.normpath(workspace_root)) or "Sub Workspace"
 
 
@@ -97,35 +93,25 @@ class WorkspaceQueries:
         """Bind explicit workspace selection without attaching runtime or Agent owners."""
         self.access = access
 
-    def status(self, workspace_root: str, info: dict) -> str:
+    def statistics(self, workspace_root: str, info: dict) -> dict:
         """Read saved runtime statistics without querying a live Agent."""
         stage_items = saved_stage_items(info)
         stage_index = info.get("stage_index", 0)
         all_completed = bool(info.get("all_completed", False))
-        try:
-            stage_index_int = int(stage_index)
-        except (TypeError, ValueError):
-            stage_index_int = 0
-        run_end = info.get("time_end") or time.time()
-        run_time = None
-        if info.get("time_begin") is not None:
-            try:
-                run_time = fmt_time_deta(float(run_end) - float(info.get("time_begin")))
-            except Exception:
-                run_time = None
         rows = [
             ("UCAgent", info.get("version", "unknown")),
             ("Workspace", workspace_root),
             ("Seed", info.get("seed", "N/A")),
-            ("Stage", f"{stage_index_int}/{len(stage_items)}"),
+            ("Stage", f"{stage_index}/{len(stage_items)}"),
             ("All Completed", all_completed),
             ("Agent Exit", bool(info.get("is_agent_exit", False))),
         ]
-        if info.get("time_begin") is not None:
-            rows.append(("Start Time", fmt_time_stamp(info.get("time_begin"))))
-        if run_time:
-            rows.append(("Run Time", run_time))
-        return "\n".join(f"{key}: {value}" for key, value in rows)
+        started = info.get("time_begin")
+        if started is not None:
+            ended = info.get("time_end")
+            rows.append(("Start Time", fmt_time_stamp(started)))
+            rows.append(("Run Time", fmt_time_deta((time.time() if ended is None else ended) - started)))
+        return dict(rows)
 
     def task_list(self, workspace_root: str, info: dict) -> dict:
         """Project saved stages into the task-list response contract."""
@@ -312,7 +298,7 @@ class WorkspaceQueries:
         detail["llm_suggestions"] = llm_suggestions
         return data
 
-    def mission_info(self, workspace_root: str, info: dict) -> dict:
+    def mission_info(self, workspace_root: str, info: dict, *, include_outcomes=True) -> dict:
         """Project saved mission rows and shared stage outcomes."""
         task_data = self.task_list(workspace_root, info)
         current_index = task_data["task_index"]
@@ -335,7 +321,7 @@ class WorkspaceQueries:
             is_completed = bool(stage.get("is_completed", False))
             detail = stage_detail_map.get(index, {})
             outcome = None
-            if stage.get("reached", False) or is_completed or is_current:
+            if include_outcomes and (stage.get("reached", False) or is_completed or is_current):
                 outcome = self.stage_outcome(workspace_root, detail)
             ret["stages"].append({
                 "index": index,
@@ -343,7 +329,7 @@ class WorkspaceQueries:
                 "time_cost": time_cost,
                 "skill_list": stage.get("skill_list", []),
                 "reached": stage.get("reached", False),
-                "outcome": outcome,
+                **({"outcome": outcome} if include_outcomes else {}),
                 "title": title,
                 "is_current": is_current,
                 "is_completed": is_completed,
@@ -382,9 +368,9 @@ class WorkspaceQueries:
             return query.current_file(file_path)
         return query.historical_file(file_path, require_commit=True)
 
-    def list_subworkspaces(self, raw="", *, page=1, page_size=20, q="", state="all", sort_by="info_mtime", sort_desc=True):
+    def list_subworkspaces(self, target, *, page=1, page_size=20, q="", state="all", sort_by="info_mtime", sort_desc=True):
         """Discover, filter and page saved children under the selected workspace."""
-        current_root, current_rel, _ = self.access.select(raw)
+        current_root, current_rel, _ = target
         items = [
             self.summary(root, current_root=current_root)
             for root in self.access.roots(current_root, max_depth=2)

@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Union
 
 from ucagent.core.plugins import Plugin
 from ucagent.interfaces.cli.actions import CheckAction, HookMessageAction, discovery_search_paths, plugin_help_text
+from ucagent.interfaces.cli.workspace_preparation import parse_preparation_options
 from ucagent.version import __version__
 
 OverrideDict = Dict[str, Any]
@@ -521,6 +522,11 @@ def build_argument_parser(prog="ucagent", *, discovery=False, application: Plugi
     execution.add_argument("--agent-mode", choices=["single", "multi"], default=None,
                         help="Run a single Agent or start Global/Super/Sub execution")
     parser.add_argument("--internal-super", action="store_true", help=argparse.SUPPRESS)
+    task.add_argument("--source", help="DUT source directory for a new task")
+    task.add_argument("--prepare-only", action="store_true", help="Create and prepare a Single task, then exit")
+    execution.add_argument("--task-name", help="Append a custom name to a new Single or Super task directory")
+    execution.add_argument("--prepare-options", type=parse_preparation_options,
+                           help="Workflow preparation options as a JSON object for the initial Super")
     execution.add_argument("--max-subs", dest="max_parallel_subs", type=int, default=None,
                         help="Maximum concurrent Subs per Super (1..128)")
     execution.add_argument(
@@ -715,11 +721,14 @@ def get_args(argv=None) -> argparse.Namespace:
 
         commands = argparse.ArgumentParser(prog="ucagent")
         subparsers = commands.add_subparsers(dest="subcommand", required=True)
-        add_attach_arguments(subparsers.add_parser("attach", description="Connect to an existing Agent session"))
+        add_attach_arguments(subparsers.add_parser("attach", description="Open a running project or its saved execution in the TUI", allow_abbrev=False))
         add_preparation_arguments(subparsers.add_parser("prepare-workspace", description="Prepare a workspace for a workflow", allow_abbrev=False))
         clean = subparsers.add_parser("clean-project", description="Delete one stopped project, including its inputs and history", allow_abbrev=False)
         clean.add_argument("--workspace", default="workspace", help="Project directory to delete (default: ./workspace)")
-        return commands.parse_args(arguments)
+        args = commands.parse_args(arguments)
+        if args.subcommand == "attach" and args.sub and not args.agent:
+            commands.error("--sub requires --agent")
+        return args
 
     parser = build_argument_parser()
     application = None

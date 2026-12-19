@@ -203,14 +203,11 @@ make swarm_master \
 - `http://ucagent_master:8800`：只适用于同一 overlay 网络中的容器。
 - `http://192.168.10.11:8800`：浏览器访问地址，应使用实际输出的 manager 地址。
 
-打开浏览器访问后，Master Web 的 Launch 页面默认会选择 `Docker Swarm`。创建
-工作区、导入 RTL 和验证需求、完成 Compile，再点击 **Launch Task**，即可创建一个名称类似
-`ucagent-<task-id>` 的 Swarm job。子 Agent 通过 `ucagent_master:8800` 注册回
-Master；任务镜像和 overlay 网络必须在调度到的节点上可用。
+在 Launch 选择 **Single** 和 **Docker Swarm**，选好工作流，标记 RTL 和验证需求，再点击 **Launch Task**。准备完成后，Swarm 任务 `ucagent-<task-id>` 通过 `ucagent_master:8800` 注册回 Master。各可调度节点都需要任务镜像和 overlay 网络。
 
-编译在 Master 容器内执行，运行在子任务容器内执行。默认从 Master 下载压缩工作区；
-使用共享工作区时，各可调度节点须以同一绝对路径访问同一份数据。需要原编译路径的
-UVS 请参照[仿真器指南](15_simulators.md#uvs)。
+默认 `use_zip_workspace: false`，容器按绝对路径挂载任务目录。请确保所有可调度节点在该路径访问同一份数据，或将任务限制在已有该挂载的节点。仅在 manager 本机创建目录无法供其他 worker 使用。UVS 的路径要求见[仿真器指南](15_simulators.md#uvs)。
+
+启动编号任务时，若管理根下有 `.ucagent/setting.yaml`，Master 会按相同绝对路径只读挂载该文件。请在各可调度节点提供普通文件，避免使用符号链接。设置中引用的其他文件和插件目录若不在已有挂载内，请通过 `launch.cluster.extra_mounts` 单独提供，避免暴露整个管理根和 Master 数据库。
 
 ## 6. 验证 service 和任务
 
@@ -226,7 +223,7 @@ Master Web 启动任务后，使用任务详情中的 service 名称检查子 Ag
 
 ```bash
 docker service ls --filter name=ucagent-
-task_service=ucagent-task-000001  # 替换为任务详情中的实际名称
+task_service=ucagent-task-1  # 替换为任务详情中的实际名称
 docker service ps "$task_service" --no-trunc
 docker service logs -f "$task_service"
 ```
@@ -241,7 +238,7 @@ docker service logs -f "$task_service"
 目录不会被 Makefile 删除。只清理本次演练的任务和 Master service：
 
 ```bash
-task_service=ucagent-task-000001  # 替换为本次演练的实际 service 名称
+task_service=ucagent-task-1  # 替换为本次演练的实际 service 名称
 docker service rm "$task_service"
 docker service rm ucagent_master
 ```

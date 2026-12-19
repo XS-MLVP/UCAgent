@@ -9,7 +9,7 @@ Run `ucagent --help` for options supported by your version. In the syntax below,
 ucagent [application] <workspace> <dut> [options]
 ucagent [workspace] --agent-mode multi [options]
 ucagent [workspace] --as-master [options]
-ucagent attach <session_dir> --agent <agent_id>
+ucagent attach <workspace> [--agent <task_id> [--sub <sub_id>]] [--execution <execution_id>]
 ucagent clean-project [--workspace <project-dir>]
 ucagent prepare-workspace --application <app[:workflow]> --source <dir> --workspace <dir> --dut <name>
 ```
@@ -18,7 +18,7 @@ New direct tasks default to `toffee-ut:ut`, or you can select it explicitly with
 
 `prepare-workspace` requires the selected workflow to define a workspace preparation hook. `clean-project` removes a stopped project completely (defaulting to `workspace/`); see [Project cleanup](15_workspaces.md#cleaning-projects-and-development-caches).
 
-### Input and Output
+### Input
 
 `workspace` is the project directory. `dut` names the target for a direct launch. The [workflow](../04_case/applications.md) determines which files the target directory needs. For instance, the [documentation example](../03_develop/08_mini_example.md) reads a project's `README.md`, while [ToffeeUT](../01_start/02_normal_mode.md) uses circuit source files, dependencies and specifications.
 
@@ -58,6 +58,10 @@ New direct tasks default to `toffee-ut:ut`, or you can select it explicitly with
 | --loop / --no-loop | -l | flag | Off | Submit or disable the automatic loop during initialization (supports --loop-msg) |
 | --loop-msg | | str | Empty | The first message injected when entering the loop |
 | --agent-mode | | single / multi | Unset | Select single Agent or three-layer Global/Super/Sub execution; overrides configuration. See [Multi-agent](11_multi_agent.md) and [Global Agent](13_global_agent.md). |
+| --source | | Path | Unset | DUT source directory for a new task |
+| --prepare-only | | flag | No | Prepare a Single task directory and exit |
+| --prepare-options | | JSON object | Unset | Pass preparation options to a new Single or initial Super |
+| --task-name | | str | Unset | Name a new Single or initial Super task |
 | --max-subs | | int | Unset | Per-Super limit for concurrently running Sub agents (1–128) |
 | --backend | | str | None | Specify backend (overrides configuration file settings) |
 | --icmd | | str (repeatable) | [] | Initial commands to execute at startup, can be used multiple times |
@@ -76,8 +80,8 @@ New direct tasks default to `toffee-ut:ut`, or you can select it explicitly with
 `--web-console` provides a standalone Web session; `--web-terminal` can be used simultaneously with the local terminal. For example:
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --tui --web-console '127.0.0.1:8000 mysecret'
-ucagent toffee-ut workspace/Adder Adder --human --web-terminal '127.0.0.1:8818 mysecret'
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --tui --web-console '127.0.0.1:8000 mysecret'
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --human --web-terminal '127.0.0.1:8818 mysecret'
 ```
 
 See [Web Master User Guide](07_web_master.md) for the Master's Dashboard, Launch, Task, and Agent pages.
@@ -172,20 +176,20 @@ ucagent --agent-mode multi --backend opencode --tui
 Choose one of these examples for a [prepared ToffeeUT workspace](../01_start/02_normal_mode.md). To start execution using LangChain for direct model access:
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --backend langchain --tui --loop
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --backend langchain --tui --loop
 ```
 
 Start an [MCP server](../01_start/03_mcp_mode.md) on an automatically assigned port for a manually connected client:
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --backend blank \
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --backend blank \
   --mcp-server --mcp-server-port -1 --tui
 ```
 
 Temporarily override configuration:
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --config config.yaml \
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --config config.yaml \
   --override 'runtime_options.ut_reference_model=True' \
   --override 'common.agent.conversation_summary.max_tokens=16384'
 ```

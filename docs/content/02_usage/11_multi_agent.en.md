@@ -19,10 +19,10 @@ ucagent --agent-mode multi --backend opencode --max-subs 2 --tui \
 make multi MULTI_BACKEND=opencode
 
 # Independent second project
-make multi MULTI_BACKEND=opencode MULTI_WORKSPACE=workspace_B
+make multi MULTI_BACKEND=opencode WORKSPACE=workspace_B
 ```
 
-Both the CLI and Make create `./workspace` automatically. After launching `make multi MULTI_BACKEND=opencode`, simply enter “Perform ToffeeUT verification on examples/Adder”: Global works directly from the original source and prepares each task workspace automatically, with no manual DUT copy required. Inside the project, `output/default/` holds the Global conversation and `output/task-000001/workspace/` holds task workspaces, so no output-root override is needed. To start another independent project, use a different workspace (`--output` selects the workflow artifact directory, not the project root); see [Project Workspaces](15_workspaces.md).
+CLI and Make create `./workspace` automatically. After `make multi MULTI_BACKEND=opencode`, enter “Perform ToffeeUT verification on examples/Adder”. Global uses the original source and prepares the task workspace automatically; no manual DUT copy is needed. Its Global session uses `global/.ucagent/`, and a new ToffeeUT task for Adder uses `task-1@Adder@toffee-ut@ut/`; no output-root override is needed. Change workspace for another independent project. `--output` selects workflow artifacts, not the project root. See [Project Workspaces](15_workspaces.md).
 
 Startup behavior depends on whether an initial task is provided:
 

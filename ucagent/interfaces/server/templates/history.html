@@ -10,10 +10,17 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; } nav { position: sticky; 
 </style></head><body>
 <nav><a id="back" href="/task/">Back to tasks</a> · <a href="#stages">Stages</a> · <a href="#statistics">Statistics</a> · <a href="#tools">Tools</a> · <a href="#files">Files</a></nav>
 <h1 id="title">Execution details</h1><p id="status" role="status">Loading…</p>
+<section><button id="message">Message</button> <button id="console">Console</button>
+<button id="latest" hidden>Latest ↓</button>
+<div id="notice" role="status"></div><div id="output" style="overflow:auto;max-height:42vh"></div></section>
+<script src="/static/share/console-view.js"></script>
+<div id="actors"></div>
 <section id="stages"><h2>Stages</h2><table><thead><tr><th>Stage</th><th>Status</th><th>Failures</th><th>Time</th></tr></thead><tbody></tbody></table></section>
 <section id="statistics"><h2>Statistics</h2><dl></dl></section>
 <section id="tools"><h2>Tool calls</h2><ul></ul></section>
-<section id="files"><h2>Changed files</h2><ul></ul></section>
+<section id="files"><h2>Changed files</h2><ul></ul>
+<h3>Saved artifacts</h3><div id="artifacts"></div><button id="viewer">Open copies in Xpra</button>
+<span id="viewer-status"></span></section>
 <section><h2>Result</h2><pre id="result"></pre></section>
 <script>
 /** Insert trusted structure with untrusted values only as text. */
@@ -21,20 +28,70 @@ function element(tag, text) { const node = document.createElement(tag); node.tex
 async function load() {
   const params = new URLSearchParams(location.search);
   const task = params.get('task'), client = params.get('client'), sub_id = params.get('sub');
-  if (!task || !client) throw new Error('Task and execution identities are required.');
-  document.getElementById('back').href = `/task/#task-${encodeURIComponent(task)}`;
-  const path = `/api/task/${encodeURIComponent(task)}/` + (sub_id
+  const project=params.get('project'),agent=params.get('agent');
+  if ((!project&&!task) || !client) throw new Error('Task and execution identities are required.');
+  const scoped=location.pathname?.endsWith('/'+'api/session/history/');
+  const root=scoped?location.pathname.slice(0,-'api/session/history/'.length):'';
+  if(scoped){
+    document.getElementById('back').textContent='Back to Global';
+    document.getElementById('back').href=root;
+  }else if(project){
+    document.getElementById('back').textContent='Back to projects';
+    document.getElementById('back').href='/projects/';
+  }else document.getElementById('back').href = `/task/#task-${encodeURIComponent(task)}`;
+  const path = project?`/api/projects/${encodeURIComponent(project)}/history/${encodeURIComponent(client)}`:`/api/task/${encodeURIComponent(task)}/` + (sub_id
     ? `sub/${encodeURIComponent(client)}/${encodeURIComponent(sub_id)}` : `execution/${encodeURIComponent(client)}`);
-  const response = await fetch(path);
+  const selection=new URLSearchParams();
+  if(agent)selection.set('agent',agent);
+  if(sub_id)selection.set('sub',sub_id);
+  const actor=new URLSearchParams({task_id:task,client_id:client,sub_id:sub_id||'',live:'false'});
+  const response = await fetch(scoped?root+'api/session/actor?'+actor:path+(project?'?'+selection:''));
   if (!response.ok) throw new Error(`Unable to read execution: HTTP ${response.status}`);
   const data = await response.json();
-  const base = data.sub || data.task;
-  const row = {...base, ...(base.display_snapshot || {})};
-  document.getElementById('title').textContent = row.display_name || `${task} · ${sub_id || client}`;
-  document.getElementById('status').textContent = `${row.task_outcome || row.status || row.process_status} · Read-only`
+  const base = scoped?data:data.sub || data.task;
+  const row = base.display_snapshot ?? base;
+  const byId=id=>document.getElementById(id);
+  for(const row of [...(base.agents||[]),...(base.children||[])]){
+    const link=element('a',row.display_name||row.sub_id||row.task_id);
+    const next=new URLSearchParams(params);
+    if(project)next.set('agent',agent||row.task_id);
+    if(row.sub_id)next.set('sub',row.sub_id);
+    link.href='?'+next;
+    byId('actors').append(link,' · ');
+  }
+  new UCAgentConsoleView({output:byId('output'),notice:byId('notice'),newButton:byId('latest'),
+    tabs:{message:byId('message'),console:byId('console')},request:async url=>{
+      const query=new URL(url,location.href).searchParams;
+      query.set('client_id',client);
+      for(const [key,value] of selection)query.set(key,value);
+      if(!query.has('after'))query.set('recent','true');
+      if(sub_id){query.set('sub_id',sub_id);query.set('sub_attempt',base.sub_attempt);}
+      if(scoped)query.set('task_id',task);
+      const endpoint=scoped?root+'api/session/events':project?path+'/events':`/api/task/${encodeURIComponent(task)}/events`;
+      const response=await fetch(endpoint+'?'+query);
+      if(!response.ok)throw Error('Execution transcript unavailable');
+      return response.json();
+    }});
+  const files=project&&!agent?row.saved_files||[]:Object.keys(base.artifacts||{});
+  for(const name of files){
+    const entry=element('div','');
+    const file=element(project&&!agent?'a':'span',name);
+    if(project&&!agent)file.href=path+'/file?'+new URLSearchParams({path:name});
+    entry.append(file);byId('artifacts').append(entry);
+  }
+  if(!files.length)byId('artifacts').textContent='No saved artifacts available.';
+  byId('viewer').disabled=!files.length;
+  byId('viewer').onclick=async()=>{
+    const response=await fetch((scoped?root+'api/session/viewer?':'/api/history/viewer?')+params,{method:'POST'});
+    const data=await response.json();
+    if(response.ok)location.assign(scoped?root+data.url.slice(1):data.url);
+    else byId('viewer-status').textContent=data.detail;
+  };
+  document.getElementById('title').textContent = base.display_name || `${project||task} · ${sub_id || client}`;
+  document.getElementById('status').textContent = `${base.task_outcome || base.status || base.process_status} · Read-only`
     + (row.captured_at ? ` · Saved ${new Date(row.captured_at * 1000).toLocaleString()}` : '')
     + (row.partial ? ' · Some historical fields are unavailable' : '');
-  const stages = row.mission?.stages || row.stages || [];
+  const stages = row.mission?.stages || base.stages || [];
   for (const stage of stages) {
     const tr = document.createElement('tr');
     for (const text of [stage.title || stage.name, stage.is_skipped ? 'Skipped' : (stage.is_completed || stage.completed) ? 'Completed' : 'Unfinished', stage.fail_count ?? 'Unavailable', stage.time_cost ?? 'Unavailable']) tr.append(element('td', text));
@@ -47,7 +104,7 @@ async function load() {
   for (const file of row.changed_files || []) document.querySelector('#files ul').append(element('li', `${file.path}${file.deleted ? ' (deleted)' : ''}`));
   if (!row.tools) document.querySelector('#tools ul').append(element('li', 'Historical tool statistics unavailable'));
   if (!row.changed_files) document.querySelector('#files ul').append(element('li', 'Historical file changes unavailable'));
-  document.getElementById('result').textContent = [row.summary, row.error].filter(Boolean).join('\n');
+  document.getElementById('result').textContent = [base.summary, base.error].filter(Boolean).join('\n');
 }
 load().catch(error => { document.getElementById('status').textContent = error.message; });
 </script></body></html>

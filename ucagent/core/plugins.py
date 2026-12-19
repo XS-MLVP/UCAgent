@@ -114,9 +114,16 @@ class PluginWorkflow:
     inputs: Mapping[str, str] = field(default_factory=dict)
     outputs: Mapping[str, str] = field(default_factory=dict)
     skill_packages: Mapping[str, str] = field(default_factory=dict)
+    in_place_for: tuple[str, ...] = ()
+    validate_launch_source: Callable | None = None
+    launch_source_help: str = ""
 
     def __post_init__(self):
         """Normalize optional catalog metadata without registering any business tools."""
+        if not isinstance(self.in_place_for, tuple) or any(
+            not isinstance(name, str) or not _PLUGIN_NAME_RE.fullmatch(name) for name in self.in_place_for
+        ):
+            raise PluginError("Workflow in_place_for must contain workflow names from this application")
         if not isinstance(self.skill_packages, Mapping) or any(
             not isinstance(dist, str) or not _PLUGIN_NAME_RE.fullmatch(dist)
             or not isinstance(package, str) or not package.isidentifier()
@@ -128,6 +135,10 @@ class PluginWorkflow:
             if not isinstance(value, Mapping) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in value.items()):
                 raise PluginError(f"Workflow {name} must map file paths to descriptions")
         from ucagent.core.workspace.preparation import PreparationOptions
+        if self.validate_launch_source is not None and not callable(self.validate_launch_source):
+            raise PluginError("Workflow validate_launch_source must be callable")
+        if not isinstance(self.launch_source_help, str) or (self.launch_source_help and not self.validate_launch_source):
+            raise PluginError("Custom launch_source_help requires a launch source validator")
         if self.prepare_workspace is not None and not callable(self.prepare_workspace):
             raise PluginError("Workflow prepare_workspace must be callable")
         if self.preparation_schema is not None and (not isinstance(self.preparation_schema, type) or
@@ -491,13 +502,15 @@ def configured_plugin_search_paths(cfg: Any) -> tuple[Path, ...]:
         values = []
     if not isinstance(values, list):
         raise PluginError("Configuration value plugin.search_paths must be a list")
+    source = Path(cfg.__dict__.get("_config_sources", {}).get("plugin.search_paths", ""))
+    base = source.parent.parent if source.parts[-2:] == (".ucagent", "setting.yaml") else Path.cwd()
     paths = []
     for value in values:
         if not isinstance(value, str) or not value.strip():
             raise PluginError(
                 "Configuration value plugin.search_paths must contain non-empty strings"
             )
-        paths.append(Path(value).expanduser().resolve())
+        paths.append((base / Path(value).expanduser()).resolve())
     _local_plugin_manifests(paths)
     return tuple(paths)
 
@@ -861,7 +874,7 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
                     _resolve_skill_root(root, Path(path), "workflow skill")
                     for path in workflow.skill_paths
                 ),
-                skill_packages=dict(workflow.skill_packages),
+                skill_packages=dict(workflow.skill_packages), in_place_for=workflow.in_place_for,
                 python_requirements=workflow_python_requirements,
                 command_requirements=workflow_command_requirements,
                 template_target=workflow.template_target,
@@ -869,8 +882,13 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
                 runtime_config_keys=workflow_runtime_config_keys,
                 purpose=workflow.purpose, inputs=dict(workflow.inputs), outputs=dict(workflow.outputs),
                 prepare_workspace=workflow.prepare_workspace, preparation_schema=workflow.preparation_schema,
+                validate_launch_source=workflow.validate_launch_source, launch_source_help=workflow.launch_source_help,
             )
         )
+    for workflow in plugin.workflows:
+        missing = set(workflow.in_place_for) - workflow_names
+        if missing:
+            raise PluginError(f"Workflow {workflow.name!r} references unknown in_place_for workflows: {sorted(missing)}")
     if plugin.default_workflow is not None and (
         not isinstance(plugin.default_workflow, str) or plugin.default_workflow not in workflow_names
     ):

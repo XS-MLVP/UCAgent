@@ -2857,7 +2857,7 @@
       "debugger_control": "\\b(?:check_pdb_trace|BdbQuit|PyThreadState_SetAsyncExc)\\b",
       "legacy_http": "/api/(?:pdb_status|interrupt)\\b",
       "pdb_mention": "\\bpdb\\b",
-      "business_command": "\\b(?:add_un_write_path|add_write_path|agent_break|agent_is_break|agent_unbreak|changed_files|chcwd|checker_attr|cmd_api_start|cmd_api_status|cmd_api_stop|cmd_timeout|config_detail|connect_master_close|connect_master_list|connect_master_to|continue_with_message|current_tips|del_un_write_path|del_write_path|exit_unset|export_agent|export_checker|export_stage_manager|get_sys_tips|hmcheck_cstat|hmcheck_fail|hmcheck_list|hmcheck_pass|hmcheck_pass_and_continue|hmcheck_set|list_checkers|list_demo_cmds|list_rw_paths|lmcheck_flist|lmcheck_fset|lmcheck_plist|lmcheck_pset|logo_and_version|master_api_list|master_api_start|master_api_status|master_api_stop|mcp_server_status|message_config|messages_config|messages_info|messages_print|messages_reset|messages_summary|mission_info|next_round|next_round_with_message|protect_files_off|protect_files_on|render_template|repeat_mode|set_sys_tips|short_prompt|short_prompt_del|short_prompt_list|short_prompt_set|show_web_session|skip_stage|stage_cfile_content|stage_commit|stage_diff|stage_file_content|stage_outcome|start_mcp_server|start_mcp_server_no_file_ops|stop_mcp_server|sync_workspace_back|task_detail|task_status|terminal_api_list|terminal_api_start|terminal_api_status|terminal_api_stop|tool_invoke|tool_list|tool_timeout_list|tool_timeout_set|unskip_stage)\\b"
+      "business_command": "\\b(?:add_un_write_path|add_write_path|agent_break|agent_is_break|agent_unbreak|changed_files|chcwd|checker_attr|cmd_api_start|cmd_api_status|cmd_api_stop|cmd_timeout|config_detail|connect_master_close|connect_master_list|connect_master_to|continue_with_message|current_tips|del_un_write_path|del_write_path|exit_unset|export_agent|export_checker|export_stage_manager|get_sys_tips|hmcheck_cstat|hmcheck_fail|hmcheck_list|hmcheck_pass|hmcheck_pass_and_continue|hmcheck_set|list_checkers|list_demo_cmds|list_rw_paths|lmcheck_flist|lmcheck_fset|lmcheck_plist|lmcheck_pset|logo_and_version|master_api_list|master_api_start|master_api_status|master_api_stop|mcp_server_status|message_config|messages_config|messages_info|messages_print|messages_reset|messages_summary|mission_info|next_round|next_round_with_message|protect_files_off|protect_files_on|render_template|repeat_mode|set_sys_tips|short_prompt|short_prompt_del|short_prompt_list|short_prompt_set|show_web_session|skip_stage|stop_tasks|stage_cfile_content|stage_commit|stage_diff|stage_file_content|stage_outcome|start_mcp_server|start_mcp_server_no_file_ops|stop_mcp_server|sync_workspace_back|task_detail|task_status|terminal_api_list|terminal_api_start|terminal_api_status|terminal_api_stop|tool_invoke|tool_list|tool_timeout_list|tool_timeout_set|unskip_stage)\\b"
     },
     "reference_kind_note": "Markers record static references/mentions, not proof that a command executes. Dynamic command surfaces are recorded under entrypoints. Business-name-only matches require inspection, not automatic modification; some are unrelated function names."
   },
@@ -2933,7 +2933,7 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
-      "path": "docs/content/04_case/toffee_ut/failures.en.md",
+      "path": "docs/content/01_start/04_master_mode.en.md",
       "markers": [
         "business_command"
       ],
@@ -2941,9 +2941,31 @@
       "review_scope": "inspect_command_usage"
     },
     {
-      "path": "docs/content/04_case/toffee_ut/failures.md",
+      "path": "docs/content/01_start/04_master_mode.md",
       "markers": [
         "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/02_usage/00_lifecycle.en.md",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/02_usage/00_lifecycle.md",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
       ],
       "kind": "documentation",
       "review_scope": "inspect_command_usage"
@@ -3069,6 +3091,70 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
+      "path": "docs/content/02_usage/10_runtime_control.en.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
+      "path": "docs/content/02_usage/10_runtime_control.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
+      "path": "docs/content/02_usage/11_multi_agent.en.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/02_usage/11_multi_agent.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/02_usage/13_global_agent.en.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/02_usage/13_global_agent.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/02_usage/14_troubleshooting.en.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/02_usage/14_troubleshooting.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
       "path": "docs/content/03_develop/01_quick_start.en.md",
       "markers": [
         "business_command"
@@ -3133,6 +3219,22 @@
       "review_scope": "inspect_command_usage"
     },
     {
+      "path": "docs/content/03_develop/09_plugins.en.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
+      "path": "docs/content/03_develop/09_plugins.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
       "path": "docs/content/03_develop/10_waveform_analysis.en.md",
       "markers": [
         "pdb_mention",
@@ -3151,6 +3253,54 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
+      "path": "docs/content/04_case/01_multirun.en.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/04_case/01_multirun.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/04_case/02_batchrun.en.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/04_case/02_batchrun.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/04_case/03_workflow_builder/02_usage/03_build_workflow.en.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/04_case/03_workflow_builder/02_usage/03_build_workflow.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
       "path": "docs/content/04_case/03_workflow_builder/02_usage/07_agent_prompts.en.md",
       "markers": [
         "business_command"
@@ -3167,6 +3317,52 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
+      "path": "docs/content/04_case/toffee_ut/failures.en.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/04_case/toffee_ut/failures.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/04_case/toffee_ut/options.en.md",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "docs/content/04_case/toffee_ut/options.md",
+      "markers": [
+        "business_command"
+      ],
+      "batches": [
+        "B09"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "examples/BatchRun/README.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
       "path": "examples/CustomChecker/README.md",
       "markers": [
         "business_command"
@@ -3176,6 +3372,14 @@
     },
     {
       "path": "examples/CustomTools/README.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "examples/Gencov/GenCov/USAGE.md",
       "markers": [
         "business_command"
       ],
@@ -3199,6 +3403,38 @@
       "review_scope": "inspect_command_usage"
     },
     {
+      "path": "examples/MiniWorkflow/README.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "examples/MultiRun/README.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "examples/RandomTC/README.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "examples/ToffeeUT/README.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage"
+    },
+    {
       "path": "examples/WebAPI/README.md",
       "markers": [
         "pdb_mention",
@@ -3208,9 +3444,36 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
-      "path": "tests/test_api_master_compilation.py",
+      "path": "tests/benchmark_loop_retry.py",
       "markers": [
-        "pdb_service"
+        "pdb_type"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Historical benchmark imports the retired debugger; not an active runtime consumer."
+    },
+    {
+      "path": "tests/distribution_probe.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Installed distribution probes verify scoped command timeout propagation from project configuration to child Agents."
+    },
+    {
+      "path": "tests/test_agent_presentation_regressions.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Exercise display and task query projections without dispatching legacy commands."
+    },
+    {
+      "path": "tests/test_agent_settings.py",
+      "markers": [
+        "business_command"
       ],
       "kind": "test",
       "review_scope": "migrate_dependency_or_documentation"
@@ -3278,6 +3541,14 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
+      "path": "tests/test_cli_sessions.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage"
+    },
+    {
       "path": "tests/test_cmdline_backend.py",
       "markers": [
         "business_command",
@@ -3297,6 +3568,14 @@
       "review_scope": "inspect_command_usage"
     },
     {
+      "path": "tests/test_console_runtime.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
       "path": "tests/test_control.py",
       "markers": [
         "business_command"
@@ -3305,11 +3584,105 @@
       "review_scope": "inspect_command_usage"
     },
     {
+      "path": "tests/test_control_api_runtime.py",
+      "markers": [
+        "legacy_http",
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
+      "path": "tests/test_dashboard_stage_view.js",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
       "path": "tests/test_diff_ops.py",
       "markers": [
         "business_command"
       ],
       "kind": "test",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "tests/test_display_lifecycle.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Verify durable display fields and history delivery through current runtime APIs."
+    },
+    {
+      "path": "tests/test_global_agent.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Current Global declarations and command timeout follow a restarted Super."
+    },
+    {
+      "path": "tests/test_global_console.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "tests/test_global_launch.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Global launch tests verify scoped command timeout propagation from explicit and default project configuration."
+    },
+    {
+      "path": "tests/test_global_tui.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "tests/test_history_pagination.js",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Verify web history pagination and changed-files display data."
+    },
+    {
+      "path": "tests/test_initialization.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
+      "path": "tests/test_launch_configuration_contract.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Scoped command timeout and private launch transport obey source precedence."
+    },
+    {
+      "path": "tests/test_lifecycle_review.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
       "review_scope": "inspect_command_usage"
     },
     {
@@ -3352,6 +3725,31 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
+      "path": "tests/test_multi_agent_file_access.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "tests/test_multi_launch.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Real child processes preserve scoped command timeout across independent config files."
+    },
+    {
+      "path": "tests/test_plugin_commands.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
       "path": "tests/test_plugin_runtime_extensions.py",
       "markers": [
         "pdb_type",
@@ -3361,11 +3759,53 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
+      "path": "tests/test_project_attachment.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "tests/test_runtime_frontends.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "tests/test_runtime_import_boundaries.py",
+      "markers": [
+        "pdb_type",
+        "debugger_control",
+        "pdb_mention"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "tests/test_runtime_integration.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
       "path": "tests/test_runtime_operations.py",
       "markers": [
         "business_command"
       ],
       "kind": "test",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "tests/test_runtime_safety.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
       "review_scope": "inspect_command_usage"
     },
     {
@@ -3386,11 +3826,43 @@
       "review_scope": "inspect_command_usage"
     },
     {
+      "path": "tests/test_runtime_shutdown.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
       "path": "tests/test_runtime_stage_control.py",
       "markers": [
         "business_command"
       ],
       "kind": "test",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "tests/test_runtime_views.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "tests/test_stage_work.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "tests/test_sub_display.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
       "review_scope": "inspect_command_usage"
     },
     {
@@ -3409,6 +3881,50 @@
       ],
       "kind": "test",
       "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
+      "path": "tests/test_task_panel.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Task panel tests query current Controller projections."
+    },
+    {
+      "path": "tests/test_tui_parity.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "tests/test_tui_performance.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Exercise lightweight mission queries, bounded operation results and responsive TUI output."
+    },
+    {
+      "path": "tests/test_verify_pdb_mission_info.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Retained filename tests Controller mission and file queries."
+    },
+    {
+      "path": "tests/test_verify_pdb_tool_invoke.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Retained filename tests registry tool invocation and owned operations."
     },
     {
       "path": "tests/test_waveform_routes.py",
@@ -3430,21 +3946,11 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
-      "path": "ucagent/core/backends/cmdline.py",
-      "markers": [
-        "business_command",
-        "pdb_attribute",
-        "pdb_mention"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "ucagent/core/checkers/base.py",
+      "path": "tests/test_workspace_history.py",
       "markers": [
         "business_command"
       ],
-      "kind": "source_or_configuration",
+      "kind": "test",
       "review_scope": "inspect_command_usage"
     },
     {
@@ -3460,19 +3966,121 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
-      "path": "ucagent/runtime/control/commands.py",
+      "path": "ucagent/api.py",
       "markers": [
         "business_command"
       ],
-      "kind": "production",
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Lazy public exports include the template renderer, not a debugger command."
+    },
+    {
+      "path": "ucagent/applications/DesignWithPPA/Makefile",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
       "review_scope": "inspect_command_usage"
     },
     {
-      "path": "ucagent/runtime/control/controller.py",
+      "path": "ucagent/applications/DesignWithPPA/src/design_with_ppa/checkers/ppa_iteration.py",
       "markers": [
         "business_command"
       ],
-      "kind": "production",
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage",
+      "review_note": "changed_files describes plugin iteration evidence, not a runtime command."
+    },
+    {
+      "path": "ucagent/applications/DesignWithPPA/src/design_with_ppa/optimization_log.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage",
+      "review_note": "changed_files is an optimization log data field."
+    },
+    {
+      "path": "ucagent/applications/DesignWithPPA/src/design_with_ppa/ppa/dashboard.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Dashboard documentation references the current tool_invoke command."
+    },
+    {
+      "path": "ucagent/applications/DesignWithPPA/src/design_with_ppa/ppa/tool.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/applications/DesignWithPPA/src/design_with_ppa/repo/validation.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage",
+      "review_note": "changed_files represents repository validation evidence."
+    },
+    {
+      "path": "ucagent/applications/DesignWithPPA/tests/test_optimization_log.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Tests validate the changed_files optimization log data field."
+    },
+    {
+      "path": "ucagent/applications/RTL2Spec/docs/reference.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage",
+      "review_note": "cmd_timeout is a shared downstream configuration key, not debugger control."
+    },
+    {
+      "path": "ucagent/core/agent/execution.py",
+      "markers": [
+        "business_command",
+        "debugger_control",
+        "pdb_attribute",
+        "pdb_mention",
+        "pdb_service",
+        "pdb_type"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
+      "path": "ucagent/core/agent/settings.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
+      "path": "ucagent/core/backends/cmdline.py",
+      "markers": [
+        "business_command",
+        "pdb_attribute",
+        "pdb_mention"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
+      "path": "ucagent/core/checkers/base.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
       "review_scope": "inspect_command_usage"
     },
     {
@@ -3492,7 +4100,7 @@
       "review_scope": "inspect_command_usage"
     },
     {
-      "path": "ucagent/applications/DesignWithPPA/Makefile",
+      "path": "ucagent/core/multi_agent/super_agent/service.py",
       "markers": [
         "business_command"
       ],
@@ -3500,7 +4108,7 @@
       "review_scope": "inspect_command_usage"
     },
     {
-      "path": "ucagent/applications/DesignWithPPA/src/design_with_ppa/ppa/tool.py",
+      "path": "ucagent/core/multi_agent/super_agent/view.py",
       "markers": [
         "business_command"
       ],
@@ -3508,7 +4116,7 @@
       "review_scope": "inspect_command_usage"
     },
     {
-      "path": "ucagent/runtime/operations.py",
+      "path": "ucagent/core/stage/history.py",
       "markers": [
         "business_command"
       ],
@@ -3516,27 +4124,66 @@
       "review_scope": "inspect_command_usage"
     },
     {
-      "path": "ucagent/runtime/services.py",
+      "path": "ucagent/core/stage/llm_suggestion/langchain_suggestion.py",
       "markers": [
         "business_command"
       ],
-      "kind": "production",
+      "kind": "source_or_configuration",
       "review_scope": "inspect_command_usage"
     },
     {
-      "path": "ucagent/scripts/ucagent-client/SKILL.md",
+      "path": "ucagent/core/stage/vmanager.py",
       "markers": [
-        "pdb_service",
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/core/stage/vstage.py",
+      "markers": [
+        "business_command",
+        "pdb_attribute",
         "pdb_mention"
       ],
-      "kind": "documentation",
+      "kind": "source_or_configuration",
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
-      "path": "ucagent/scripts/ucagent-client/scripts/ucagent_client.py",
+      "path": "ucagent/core/tools/uctool.py",
       "markers": [
-        "legacy_http",
-        "pdb_mention",
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/core/tools/workdiff.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/core/workspace/assets.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
+      "path": "ucagent/interfaces/cli/arguments.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
+      "path": "ucagent/interfaces/cli/options.py",
+      "markers": [
         "business_command"
       ],
       "kind": "source_or_configuration",
@@ -3570,6 +4217,14 @@
       ],
       "kind": "source_or_configuration",
       "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
+      "path": "ucagent/interfaces/server/api_cmd/stage_routes.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "production",
+      "review_scope": "inspect_command_usage"
     },
     {
       "path": "ucagent/interfaces/server/api_cmd/waveform_routes.py",
@@ -3639,6 +4294,14 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
+      "path": "ucagent/interfaces/server/static/share/agents.js",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "production",
+      "review_scope": "inspect_command_usage"
+    },
+    {
       "path": "ucagent/interfaces/server/templates/agent.html",
       "markers": [
         "legacy_http",
@@ -3649,24 +4312,16 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
-      "path": "ucagent/setting.yaml",
-      "markers": [
-        "pdb_type",
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "ucagent/core/stage/llm_suggestion/langchain_suggestion.py",
+      "path": "ucagent/interfaces/server/templates/history.html",
       "markers": [
         "business_command"
       ],
       "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
+      "review_scope": "inspect_command_usage",
+      "review_note": "Render stored changed-files display data through the history detail page."
     },
     {
-      "path": "ucagent/core/stage/vmanager.py",
+      "path": "ucagent/interfaces/terminal/console.py",
       "markers": [
         "business_command"
       ],
@@ -3674,25 +4329,7 @@
       "review_scope": "inspect_command_usage"
     },
     {
-      "path": "ucagent/core/stage/vstage.py",
-      "markers": [
-        "business_command",
-        "pdb_attribute",
-        "pdb_mention"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "ucagent/core/tools/uctool.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "ucagent/core/tools/workdiff.py",
+      "path": "ucagent/interfaces/terminal/presentation.py",
       "markers": [
         "business_command"
       ],
@@ -3708,12 +4345,28 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
+      "path": "ucagent/interfaces/terminal/tui/agent_screen.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
       "path": "ucagent/interfaces/terminal/tui/app.py",
       "markers": [
         "pdb_type"
       ],
       "kind": "source_or_configuration",
       "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
+      "path": "ucagent/interfaces/terminal/tui/global_app.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
     },
     {
       "path": "ucagent/interfaces/terminal/tui/handlers.py",
@@ -3749,15 +4402,147 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
-      "path": "ucagent/interfaces/terminal/tui/widgets/status_bar.py",
+      "path": "ucagent/interfaces/terminal/tui/widgets/task_panel.py",
       "markers": [
-        "pdb_type"
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/launcher/launch.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/launcher/preparation.py",
+      "markers": [
+        "business_command"
       ],
       "kind": "source_or_configuration",
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
-      "path": "ucagent/interfaces/terminal/tui/widgets/task_panel.py",
+      "path": "ucagent/runtime/agent_view.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/runtime/control/commands.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "production",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/runtime/control/controller.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "production",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/runtime/host.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/runtime/operations.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "production",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/runtime/project_runs.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "production",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/runtime/services.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "production",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/runtime/transcript.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "production",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/runtime/views/contracts.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/runtime/views/local.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/runtime/views/tasks.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Project persisted changed-files display data for Super/Sub pages."
+    },
+    {
+      "path": "ucagent/runtime/workspace/queries.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "production",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/scripts/ucagent-client/SKILL.md",
+      "markers": [
+        "pdb_service",
+        "pdb_mention"
+      ],
+      "kind": "documentation",
+      "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
+      "path": "ucagent/scripts/ucagent-client/scripts/ucagent_client.py",
+      "markers": [
+        "legacy_http",
+        "pdb_mention",
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
+      "path": "ucagent/setting.yaml",
       "markers": [
         "pdb_type",
         "business_command"
@@ -3788,728 +4573,6 @@
       ],
       "kind": "source_or_configuration",
       "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "ucagent/core/agent/execution.py",
-      "markers": [
-        "business_command",
-        "debugger_control",
-        "pdb_attribute",
-        "pdb_mention",
-        "pdb_service",
-        "pdb_type"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "tests/test_stage_work.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "tests/test_lifecycle_review.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "tests/test_runtime_safety.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "tests/test_runtime_shutdown.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "ucagent/runtime/host.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "tests/test_control_api_runtime.py",
-      "markers": [
-        "legacy_http",
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "ucagent/interfaces/terminal/console.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "tests/test_console_runtime.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "tests/test_plugin_commands.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "tests/test_runtime_import_boundaries.py",
-      "markers": [
-        "pdb_type",
-        "debugger_control",
-        "pdb_mention"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "tests/test_runtime_integration.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "ucagent/interfaces/terminal/presentation.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "tests/test_tui_parity.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "tests/test_runtime_frontends.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/02_usage/10_runtime_control.en.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "docs/content/02_usage/10_runtime_control.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "docs/content/03_develop/09_plugins.en.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "docs/content/03_develop/09_plugins.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "tests/test_initialization.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "ucagent/interfaces/cli/arguments.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "ucagent/launcher/preparation.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "ucagent/core/workspace/assets.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "ucagent/interfaces/cli/options.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "tests/test_workspace_history.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "ucagent/core/stage/history.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "production",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "ucagent/interfaces/server/api_cmd/stage_routes.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "production",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "ucagent/runtime/workspace/queries.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "production",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "tests/test_dashboard_stage_view.js",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/02_usage/14_troubleshooting.en.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/02_usage/14_troubleshooting.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/02_usage/13_global_agent.en.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/02_usage/13_global_agent.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "tests/test_cli_sessions.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "tests/test_multi_agent_file_access.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "ucagent/launcher/launch.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "ucagent/interfaces/terminal/tui/global_app.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "ucagent/runtime/agent_view.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "ucagent/interfaces/terminal/tui/agent_screen.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "tests/test_tui_performance.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "inspect_command_usage",
-      "review_note": "Exercise lightweight mission queries, bounded operation results and responsive TUI output."
-    },
-    {
-      "path": "tests/test_global_tui.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "tests/test_sub_display.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "ucagent/core/multi_agent/super_agent/service.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "ucagent/core/multi_agent/super_agent/view.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "tests/benchmark_loop_retry.py",
-      "markers": [
-        "pdb_type"
-      ],
-      "kind": "test",
-      "review_scope": "inspect_command_usage",
-      "review_note": "Historical benchmark imports the retired debugger; not an active runtime consumer."
-    },
-    {
-      "path": "tests/test_task_panel.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "inspect_command_usage",
-      "review_note": "Task panel tests query current Controller projections."
-    },
-    {
-      "path": "tests/test_verify_pdb_mission_info.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "inspect_command_usage",
-      "review_note": "Retained filename tests Controller mission and file queries."
-    },
-    {
-      "path": "tests/test_verify_pdb_tool_invoke.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "inspect_command_usage",
-      "review_note": "Retained filename tests registry tool invocation and owned operations."
-    },
-    {
-      "path": "ucagent/api.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage",
-      "review_note": "Lazy public exports include the template renderer, not a debugger command."
-    },
-    {
-      "path": "ucagent/applications/DesignWithPPA/src/design_with_ppa/checkers/ppa_iteration.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage",
-      "review_note": "changed_files describes plugin iteration evidence, not a runtime command."
-    },
-    {
-      "path": "ucagent/applications/DesignWithPPA/src/design_with_ppa/optimization_log.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage",
-      "review_note": "changed_files is an optimization log data field."
-    },
-    {
-      "path": "ucagent/applications/DesignWithPPA/src/design_with_ppa/ppa/dashboard.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage",
-      "review_note": "Dashboard documentation references the current tool_invoke command."
-    },
-    {
-      "path": "ucagent/applications/DesignWithPPA/src/design_with_ppa/repo/validation.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage",
-      "review_note": "changed_files represents repository validation evidence."
-    },
-    {
-      "path": "ucagent/applications/DesignWithPPA/tests/test_optimization_log.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "inspect_command_usage",
-      "review_note": "Tests validate the changed_files optimization log data field."
-    },
-    {
-      "path": "ucagent/applications/RTL2Spec/docs/reference.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage",
-      "review_note": "cmd_timeout is a shared downstream configuration key, not debugger control."
-    },
-    {
-      "path": "examples/RandomTC/README.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "ucagent/core/agent/settings.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "tests/test_agent_settings.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "docs/content/02_usage/11_multi_agent.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/02_usage/11_multi_agent.en.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "tests/test_global_agent.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "inspect_command_usage",
-      "review_note": "Current Global declarations and command timeout follow a restarted Super."
-    },
-    {
-      "path": "tests/test_launch_configuration_contract.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "inspect_command_usage",
-      "review_note": "Scoped command timeout and private launch transport obey source precedence."
-    },
-    {
-      "path": "tests/distribution_probe.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "inspect_command_usage",
-      "review_note": "Installed distribution probes verify scoped command timeout propagation from project configuration to child Agents."
-    },
-    {
-      "path": "tests/test_global_launch.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "inspect_command_usage",
-      "review_note": "Global launch tests verify scoped command timeout propagation from explicit and default project configuration."
-    },
-    {
-      "path": "tests/test_multi_launch.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "inspect_command_usage",
-      "review_note": "Real child processes preserve scoped command timeout across independent config files."
-    },
-    {
-      "path": "tests/test_agent_presentation_regressions.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "inspect_command_usage",
-      "review_note": "Exercise display and task query projections without dispatching legacy commands."
-    },
-    {
-      "path": "tests/test_display_lifecycle.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "inspect_command_usage",
-      "review_note": "Verify durable display fields and history delivery through current runtime APIs."
-    },
-    {
-      "path": "tests/test_history_pagination.js",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "inspect_command_usage",
-      "review_note": "Verify web history pagination and changed-files display data."
-    },
-    {
-      "path": "ucagent/interfaces/server/templates/history.html",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage",
-      "review_note": "Render stored changed-files display data through the history detail page."
-    },
-    {
-      "path": "ucagent/interfaces/terminal/tui/agent_view.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage",
-      "review_note": "Project persisted changed-files display data for Super/Sub pages."
-    },
-    {
-      "path": "docs/content/01_start/04_master_mode.en.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/01_start/04_master_mode.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/02_usage/00_lifecycle.en.md",
-      "markers": ["business_command"],
-      "batches": ["B09"],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/02_usage/00_lifecycle.md",
-      "markers": ["business_command"],
-      "batches": ["B09"],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/04_case/01_multirun.en.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/04_case/01_multirun.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/04_case/02_batchrun.en.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/04_case/02_batchrun.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/04_case/toffee_ut/options.en.md",
-      "markers": ["business_command"],
-      "batches": ["B09"],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/04_case/toffee_ut/options.md",
-      "markers": ["business_command"],
-      "batches": ["B09"],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/04_case/03_workflow_builder/02_usage/03_build_workflow.en.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/04_case/03_workflow_builder/02_usage/03_build_workflow.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "examples/BatchRun/README.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "examples/Gencov/GenCov/USAGE.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "examples/MiniWorkflow/README.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "examples/MultiRun/README.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "examples/ToffeeUT/README.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
     }
   ],
   "additional_connections": [
@@ -4527,6 +4590,13 @@
       "canonical_name": "quit",
       "owner": "ucagent/runtime/host.py",
       "contract": "Explicit instance shutdown in every frontend; bare q/quit/exit detach only when entered in TUI."
+    },
+    {
+      "name": "stop_tasks",
+      "canonical_name": "stop_tasks",
+      "owner": "ucagent/runtime/services.py",
+      "contract": "Stop every active verification task managed by the local Master, or select one by task-N ID.",
+      "dispatch": "services"
     },
     {
       "name": "workflow_recovery",

@@ -10,16 +10,13 @@ body{font:15px system-ui,sans-serif;background:#10151f;color:#e3e9f4;margin:0}ma
 <body><main>
 <a href="/">← Dashboard</a>
 <h1>Projects</h1>
-<p>Each workspace owns its configuration, progress, outputs and logs. Single runs directly in the project; multi starts a Global that manages tasks inside the project. Closing this page leaves execution running.</p>
+<p>Open an existing task directory or register the Global controller with . as its directory. Create new verification tasks from <a href="/launch/">Launch</a>. Closing this page leaves execution running.</p>
 <form id="project-form">
-<label class="wide">Workspace<input name="workspace" required placeholder="project-A or an allowed absolute directory"></label>
-<label>Mode<select name="mode"><option value="">Read existing project</option><option value="single">single</option><option value="multi">multi</option></select></label>
-<label>DUT<input name="dut" placeholder="Required for a single workflow"></label>
-<label>Application / workflow<input name="application" placeholder="e.g. toffee-ut:ut"></label>
+<label class="wide">Project directory<input name="workspace" required placeholder=". or task-1@Adder@toffee-ut@ut"></label>
+<label>Mode<select name="mode"><option value="">Read existing project</option><option value="multi">Global controller</option></select></label>
 <label>Backend<input name="backend" placeholder="Use configured backend"></label>
 <label class="wide">Configuration file<input name="config" placeholder="Optional; absolute or relative to this project"></label>
-<label class="wide">Instruction<input name="instruction" placeholder="Optional initial request"></label>
-<button class="wide" type="submit">Create / open project</button>
+<button class="wide" type="submit">Open project</button>
 </form>
 <p id="notice" role="status"></p>
 <div id="projects"></div>
@@ -41,11 +38,10 @@ async function api(path, body) {
 /** Collect only explicit operator launch choices; omitted settings remain saved. */
 function launchOptions() {
   const fields = new FormData(form), options = {};
-  for (const [field, key] of [['dut','dut_name'],['backend','backend'],['config','config'],['instruction','loop_msg']]) {
+  for (const [field, key] of [['backend','backend'],['config','config']]) {
     const value = fields.get(field).trim();
     if (value) options[key] = value;
   }
-  if (fields.get('application').trim()) options.applications = [fields.get('application').trim()];
   return options;
 }
 /** Disable duplicate submissions while a requested action is pending. */
@@ -66,17 +62,33 @@ async function refreshProjects() {
       const article = document.createElement('article'), title = document.createElement('h2');
       title.textContent = project.workspace;
       const summary = document.createElement('p');
-      summary.textContent = `${project.mode} · ${project.error || project.task?.process_status || 'Ready'}${project.dut ? ' · ' + project.dut : ''}`;
+      const unprepared = project.prepared === false;
+      const preparation = unprepared && (project.preparation_status === 'pending'
+        ? project.task?.process_status || 'Waiting for preparation'
+        : 'Preparation ' + (project.preparation_status || 'incomplete'));
+      summary.textContent = `${project.mode} · ${(project.archive_only && 'Archived') || project.error || preparation || (project.controller && 'Running') || project.task?.process_status || 'Ready'}${project.dut ? ' · ' + project.dut : ''}`;
       const nav = document.createElement('nav'), start = document.createElement('button');
       start.textContent = 'Start / resume';
-      start.disabled = Boolean(project.error);
-      start.onclick = () => action(start, () => api(`/api/projects/${encodeURIComponent(project.project_id)}/start`, launchOptions()));
+      start.disabled = Boolean(unprepared || project.archive_only || project.error || project.controller || ['waiting','preparing','starting','running','stopping','unknown'].includes(project.task?.process_status));
+      start.onclick = () => action(start, () => api(`/api/projects/${encodeURIComponent(project.project_id)}/start`, {...launchOptions(), expected_client_id: project.task?.client_id ?? null}));
+      if (project.controller) {
+        const attach = document.createElement('a');
+        attach.textContent = 'Attach';
+        attach.href = `/project/${project.project_id}/${project.controller}/cmd/`;
+        nav.append(attach);
+      }
       nav.append(start);
-      if (project.task) {
+      for (const client of project.history || []) {
+        const link = document.createElement('a');
+        link.href = '/task/history/?' + new URLSearchParams({project: project.project_id, client});
+        link.textContent = 'History · ' + client.slice(0, 8);
+        nav.append(link);
+      }
+      if (project.task && !project.archive_only) {
         const taskId = project.task.task_id;
         const stop = document.createElement('button');
         stop.textContent = 'Stop project';
-        stop.onclick = () => action(stop, () => api(`/api/task/${encodeURIComponent(taskId)}/stop`, {}));
+        stop.onclick = () => action(stop, () => api(`/api/task/${encodeURIComponent(taskId)}/stop`, {expected_client_id: project.task.client_id}));
         const details = document.createElement('a');
         details.textContent = 'Execution and logs'; details.href = `/task/?task_id=${encodeURIComponent(taskId)}`;
         nav.append(stop, details);
@@ -95,7 +107,6 @@ form.onsubmit = event => {
   event.preventDefault();
   const fields = new FormData(form), body = {workspace: fields.get('workspace').trim()};
   if (fields.get('mode')) body.mode = fields.get('mode');
-  if (fields.get('dut').trim()) body.dut = fields.get('dut').trim();
   action(form.querySelector('button'), () => api('/api/projects', body));
 };
 refreshProjects();

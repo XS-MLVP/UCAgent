@@ -50,10 +50,7 @@ SWARM_FORWARD_ENV := OPENAI_MODEL OPENAI_API_KEY OPENAI_API_BASE \
 
 # Local Master
 as_master: ## Start the local Master service
-	$(CMD) --as-master --export-cmd-api ${ARGS}
-
-as_master_persist: ## Start Master with PATH_PERSISTENT for persistent storage
-	$(CMD) --as-master-persist ${PATH_PERSISTENT}  --export-cmd-api --as-master ${ARGS}
+	$(CMD) "$(WORKSPACE)" --as-master --export-cmd-api ${ARGS}
 
 # Swarm validation and resources
 swarm_check: ## Check Docker, its socket, and Swarm manager readiness

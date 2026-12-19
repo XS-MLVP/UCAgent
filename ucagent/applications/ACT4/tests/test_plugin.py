@@ -152,7 +152,7 @@ def test_registry_rejects_conflicts_without_global_mutation(monkeypatch, checker
 
 @pytest.mark.parametrize(
     "version,compatible",
-    [("0.9.1", False), ("3.0.0", False), ("2.0.0", True)],
+    [("0.9.1", False), ("3.0.0", True), ("4.0.0", False), ("2.0.0", True)],
 )
 def test_ucagent_compatibility_matches_verified_baseline(monkeypatch, version, compatible) -> None:
     """Require the core release exercised by the plugin's lifecycle tests."""
