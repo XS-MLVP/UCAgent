@@ -1,7 +1,7 @@
 """Allocate and materialize task workspaces independently of launch interfaces."""
 from pathlib import Path
 
-from ucagent.runtime.workspace_preparation import PreparationJob
+from ucagent.runtime.workspace_preparation import PreparationJob, preparation_options
 from ucagent.util.project import allocate_task_workspace, declare_project, workspace_exclusions
 from ucagent.util.persistence import DirectoryLease
 
@@ -17,18 +17,23 @@ def task_preparation(*, task_id, workspace, mode, workflow_ref, workflow, source
         lease = DirectoryLease(directory / ".ucagent/controller.lock")
         try:
             declare_project(directory, mode, dut, task_id=task_id,
-                            workflow=workflow_ref, task_name=task_name)
+                            workflow=workflow_ref, task_name=task_name, prepared=False)
         except BaseException:
             lease.close()
             raise
         return lease
+
+    def publish(directory):
+        """Commit readiness under the same controller lease as the validated inputs."""
+        declare_project(directory, mode, dut, task_id=task_id, workflow=workflow_ref,
+                        task_name=task_name, prepared=True)
 
     source = Path(source).resolve()
     owned_paths = workspace_exclusions(Path(workspace).parent, ())
     excluded_paths = tuple(dict.fromkeys((*excluded_paths,
         *(path for path in owned_paths if not source.is_relative_to(path)))))
     return PreparationJob(workflow, source, workspace, dut, options or {},
-                          on_created=claim, managed=True, excluded_paths=excluded_paths, selected_paths=selected_paths, **job_options)
+                          on_created=claim, on_ready=publish, managed=True, excluded_paths=excluded_paths, selected_paths=selected_paths, **job_options)
 
 
 def prepare_new_task(*, workspace_root, source, dut, workflow_ref, workflow,
@@ -37,6 +42,7 @@ def prepare_new_task(*, workspace_root, source, dut, workflow_ref, workflow,
     source = Path(source).expanduser().resolve(strict=True)
     if not source.is_dir():
         raise ValueError("DUT source must be a directory")
+    preparation_options(workflow, options or {})
     task_id, target = allocate_task_workspace(workspace_root, dut, workflow_ref, task_name)
     job = task_preparation(task_id=task_id, workspace=target, mode="single",
         workflow_ref=workflow_ref, workflow=workflow, source=source, dut=dut,

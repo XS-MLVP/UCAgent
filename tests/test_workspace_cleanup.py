@@ -200,7 +200,7 @@ def run_cleanup(repository, target, *variables):
 
 
 @pytest.mark.parametrize('selection', [None, 'workspace B', "workspace 'quoted'"])
-def test_make_clean_removes_whole_root_and_caches(repository, selection):
+def test_make_clean_removes_whole_root_and_caches(repository, selection, monkeypatch):
     root = repository / (selection or 'workspace')
     project(root / 'Adder', 'single')
     (root / 'task-2@Adder@toffee-ut@ut').mkdir()
@@ -220,12 +220,37 @@ def test_make_clean_removes_whole_root_and_caches(repository, selection):
         for path in ['.ucagent/master_db/writer.lock', 'global/.ucagent/controller.lock',
                      'Adder/.ucagent/controller.lock', 'task-2@Adder@toffee-ut@ut/.ucagent/controller.lock']:
             stack.callback(DirectoryLease(root / path).close)
-        result = run_cleanup(repository, 'clean', *variables)
+        monkeypatch.setenv('FORCE', '1')
+        blocked = run_cleanup(repository, 'clean', *variables)
+        assert blocked.returncode != 0 and 'in use' in blocked.stdout and root.is_dir()
+        result = run_cleanup(repository, 'clean', *variables, 'FORCE=1')
     assert result.returncode == 0, result.stdout + result.stderr
     assert not root.exists()
     assert not cache.exists() and not build.exists()
     assert sibling.exists() and (source / 'keep').is_file()
     assert run_cleanup(repository, 'clean', *variables).returncode == 0
+
+
+def test_make_clean_honors_file_only_lease(repository):
+    """An independently locked runtime file protects the whole tree until release."""
+    root = project(repository / "workspace")
+    lock = root / ".ucagent/master_db/writer.lock"
+    with lock.open("w") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        result = run_cleanup(repository, "clean")
+        assert result.returncode and "in use" in result.stdout
+        assert (root / "Adder/Adder.sv").exists()
+    assert run_cleanup(repository, "clean").returncode == 0
+    assert not root.exists()
+
+
+def test_make_clean_refuses_legacy_root(repository):
+    """Do not interpret a removed root selector as permission to delete the default."""
+    for name in ("workspace", "workspace_B"):
+        (repository / name).mkdir()
+    result = run_cleanup(repository, "clean", "MULTI_WORKSPACE=workspace_B")
+    assert result.returncode and "MULTI_WORKSPACE" in result.stdout
+    assert all((repository / name).exists() for name in ("workspace", "workspace_B"))
 
 
 def test_make_cleanup_preview_and_failure_preserve_inputs(repository, monkeypatch):
@@ -300,8 +325,10 @@ def test_make_clean_child_selects_literal_name_under_workspace(repository, name)
     cache = repository / '.pytest_cache'
     cache.mkdir()
     (repository / f'clean_{name}').touch()
-    result = run_cleanup(repository, f'clean_{name}', f'WORKSPACE={root}',
-                         f'CWD={external}', f'FORMAL_CWD={external}')
+    for legacy in ('CWD', 'FORMAL_CWD', 'MULTI_WORKSPACE'):
+        refused = run_cleanup(repository, f'clean_{name}', f'{legacy}={external}')
+        assert refused.returncode != 0 and 'WORKSPACE' in refused.stdout and default.exists()
+    result = run_cleanup(repository, f'clean_{name}', f'WORKSPACE={root}')
     assert result.returncode == 0, result.stdout + result.stderr
     assert not selected.exists()
     assert all(path.exists() for path in [history, sibling, default, external, cache])
@@ -336,6 +363,10 @@ def test_make_clean_super_matches_only_the_complete_number(repository, suffix):
     unrelated_file = root / 'task-2@notes.txt'
     unrelated_file.touch()
     result = run_cleanup(repository, f'clean_task-2{suffix}')
+    if suffix == '@AA':
+        assert result.returncode != 0 and 'does not match' in result.stdout
+        assert selected.exists() and sibling.exists()
+        return
     assert result.returncode == 0, result.stdout + result.stderr
     assert not selected.exists()
     assert (sibling / 'result.txt').is_file() and unrelated_file.is_file()
@@ -413,7 +444,7 @@ def test_make_clean_super_honors_lease_and_rejects_symlink(repository):
     selected = root / 'task-2@AAA@toffee-ut@ut'
     with ExitStack() as stack:
         stack.callback(DirectoryLease(selected / '.ucagent/controller.lock').close)
-        result = run_cleanup(repository, 'clean_task-2@AA')
+        result = run_cleanup(repository, 'clean_task-2@AAA@toffee-ut@ut')
         assert result.returncode != 0 and 'in use' in result.stdout
     outside = repository / 'outside'
     selected.rename(outside)
@@ -550,3 +581,27 @@ def test_clean_refuses_source_checkout_without_git_directory(repository):
     with pytest.raises(ValueError, match='repository root'):
         clean_project(repository)
     assert (repository / 'Makefile').exists()
+
+
+@pytest.mark.parametrize("entry", ["clean", "clean_task-1", "cli"])
+def test_protected_directory_refuses_cleanup_before_removing_inputs(repository, entry):
+    """A failed cleanup preflight must leave project identity and inputs usable."""
+    task = project(repository / "workspace" / "Adder", "single")
+    guide = task / "guide_doc"
+    guide.mkdir()
+    (guide / "guide.md").write_text("protected")
+    guide.chmod(0o555)
+    try:
+        if os.access(guide, os.W_OK):
+            pytest.skip("Privileged users can remove files from a read-only directory")
+        if entry == "cli":
+            with pytest.raises(PermissionError, match="guide_doc"):
+                clean_project(task)
+        else:
+            result = run_cleanup(repository, entry)
+            assert result.returncode and "guide_doc" in result.stdout
+        assert (task / ".ucagent/project.json").is_file()
+        assert (task / "Adder/Adder.sv").is_file()
+        assert (guide / "guide.md").is_file()
+    finally:
+        guide.chmod(0o755)

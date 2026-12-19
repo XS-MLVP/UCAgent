@@ -592,6 +592,13 @@ class LaunchRuntimeMixin:
 
         if not (prepared.get("use_zip_workspace") is True):
             add_mount(prepared.get("workspace_dir"))
+            from ucagent.util.project import read_project
+            workspace = Path(prepared["workspace_dir"]).resolve()
+            settings = workspace.parent / ".ucagent/setting.yaml"
+            if (settings.exists() or settings.is_symlink()) and (read_project(workspace) or {}).get("mode") in {"single", "super"}:
+                if settings.resolve() != settings or not settings.is_file():
+                    raise ValueError(f"Management settings must be a regular, non-symlink file: {settings}")
+                add_mount(settings)
         source_host_path = self._master_source_host_path()
         if source_host_path:
             add_mount(source_host_path, _MASTER_SOURCE_CONTAINER_PATH, require_exists=False)
@@ -638,7 +645,16 @@ class LaunchRuntimeMixin:
                 mounts.append((str(host_root), str(root)))
         if sources:
             cluster_env[CONFIG_APPLICATION_SOURCES_ENV] = json.dumps(sources)
+        settings = str(Path(prepared["workspace_dir"]).resolve().parent / ".ucagent/setting.yaml") if not use_zip_workspace else None
+        if settings and (settings, settings) in mounts:
+            for source, target in mounts:
+                if (source, target) == (settings, settings):
+                    continue
+                if (Path(settings).is_relative_to(Path(os.path.abspath(target)))
+                        or Path(settings).is_relative_to(Path(source).resolve())):
+                    raise ValueError(f"Mount conflicts with read-only management settings: {target}")
         context = {
+            "settings_mount": settings,
             "cfg": cfg,
             "name": f"ucagent-{task['task_id']}",
             "env": cluster_env,
@@ -1223,7 +1239,7 @@ class LaunchRuntimeMixin:
             client = self._docker_sdk_client()
             network = str(cfg.get("docker_network") or "").strip() or None
             volumes = {
-                source: {"bind": target, "mode": "rw"}
+                source: {"bind": target, "mode": "ro" if target == context["settings_mount"] else "rw"}
                 for source, target in context["mounts"]
             }
             ports = {
@@ -1253,7 +1269,10 @@ class LaunchRuntimeMixin:
         if network:
             cmd.extend(["--network", network])
         for source, target in context["mounts"]:
-            cmd.extend(["-v", f"{source}:{target}"])
+            if target == context["settings_mount"]:
+                cmd.extend(["--mount", f"type=bind,source={source},target={target},readonly"])
+            else:
+                cmd.extend(["-v", f"{source}:{target}"])
         cmd.extend(["--workdir", context["workspace_dir"]])
         for port in self._published_ports(cmd_api, terminal_api, web_console, "docker", master_host_for_task):
             cmd.extend(["-p", f"{port['host_port']}:{port['container_port']}"])
@@ -1285,7 +1304,7 @@ class LaunchRuntimeMixin:
         if not self._docker_cli_available():
             client = self._docker_sdk_client()
             mounts = [
-                {"Type": "bind", "Source": source, "Target": target}
+                {"Type": "bind", "Source": source, "Target": target, "ReadOnly": target == context["settings_mount"]}
                 for source, target in context["mounts"]
             ]
             task_template = {
@@ -1336,7 +1355,8 @@ class LaunchRuntimeMixin:
         if network:
             cmd.extend(["--network", network])
         for source, target in context["mounts"]:
-            cmd.extend(["--mount", f"type=bind,source={source},target={target}"])
+            readonly = ",readonly" if target == context["settings_mount"] else ""
+            cmd.extend(["--mount", f"type=bind,source={source},target={target}{readonly}"])
         cmd.extend(["--workdir", context["workspace_dir"]])
         for key, value in sorted(context["env"].items()):
             key = str(key)
@@ -1375,8 +1395,9 @@ class LaunchRuntimeMixin:
         volumes = []
         for index, (source, target) in enumerate(context["mounts"], start=1):
             vol_name = f"workspace-{index}"
-            volumes.append({"name": vol_name, "hostPath": {"path": source, "type": "Directory"}})
-            volume_mounts.append({"name": vol_name, "mountPath": target})
+            readonly = target == context["settings_mount"]
+            volumes.append({"name": vol_name, "hostPath": {"path": source, "type": "File" if readonly else "Directory"}})
+            volume_mounts.append({"name": vol_name, "mountPath": target, "readOnly": readonly})
         container = {
             "name": "ucagent",
             "image": cfg["image"],

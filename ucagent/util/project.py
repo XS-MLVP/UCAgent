@@ -75,7 +75,7 @@ def allocate_task_id(root):
     root = project_path(root)
     root.mkdir(parents=True, exist_ok=True)
     metadata = root / ".ucagent"
-    lease = DirectoryLease(metadata / "task_sequence.lock")
+    lease = DirectoryLease(metadata / "task_sequence.lock", timeout=5)
     try:
         sequence_file = metadata / "task_sequence.json"
         sequence = json.loads(sequence_file.read_text(encoding="utf-8"))["last"] if sequence_file.exists() else 0
@@ -143,7 +143,7 @@ def read_project(workspace):
     return data
 
 
-def declare_project(workspace, mode, dut=None, *, launch=None, task_id=None, task_name=None, workflow=None):
+def declare_project(workspace, mode, dut=None, *, launch=None, task_id=None, task_name=None, workflow=None, prepared=None):
     """Validate and persist identity under a short lock, without claiming execution."""
     if not isinstance(mode, str) or mode not in {"single", "multi", "super"}:
         raise ValueError("Expected single, multi or an internal super task")
@@ -176,7 +176,9 @@ def declare_project(workspace, mode, dut=None, *, launch=None, task_id=None, tas
         else:
             data = {"version": 2, "workspace": str(root), "mode": mode}
             if mode in {"single", "super"}:
-                data.update(task_id=task_id, workflow=workflow, task_name=task_name)
+                data.update(task_id=task_id, workflow=workflow, task_name=task_name, prepared=False)
+        if prepared is not None:
+            data["prepared"] = prepared
         if mode != "multi" and dut:
             data["dut"] = dut
         if launch is not None:

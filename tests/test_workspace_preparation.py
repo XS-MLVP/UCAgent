@@ -167,6 +167,12 @@ def test_make_preparation_uses_hook_and_preserves_previous_assets(tmp_path):
 
 def test_invalid_preparation_registration(tmp_path):
     """Keep malformed hooks and schemas out of both plugin catalogs and launchers."""
+    from dataclasses import replace
+    from ucagent.core.plugins import validate_plugin
+    plugin = load_plugin("toffee-ut", check_dependencies=False).plugin
+    invalid = replace(plugin.workflows[0], in_place_for=("missing-workflow",))
+    with pytest.raises(PluginError, match="unknown in_place_for"):
+        validate_plugin(replace(plugin, workflows=(invalid, *plugin.workflows[1:])), check_dependencies=False)
     with pytest.raises(PluginError, match="callable"):
         PluginWorkflow(name="task", config_file=tmp_path / "task.yaml", prepare_workspace="shell string")
     with pytest.raises(PluginError, match="requires a hook"):
@@ -519,3 +525,41 @@ def test_relative_sources_search_roots_and_reject_ambiguity(tmp_path):
     declare_project(other, 'multi')
     raw_dut(other / 'task-1')
     assert all(not Path(row['source_workspace']).is_relative_to(other) for row in catalog.list()['duts'])
+
+
+@pytest.mark.parametrize("rewrite", [False, True])
+def test_selected_file_must_reach_the_workspace_intact(tmp_path, rewrite):
+    """A hook that skips or alters selected inputs cannot publish a prepared task."""
+    from ucagent.core.workspace.preparation import preparation_manifest
+    from ucagent.runtime.task_workspaces import task_preparation
+    from ucagent.util.project import read_project
+
+    def stage(ctx):
+        """Exercise both an omitted and a corrupted main RTL file."""
+        if rewrite:
+            ctx.copy(ctx.source / "Adder.v", ctx.workspace / "Adder.v")
+            (ctx.workspace / "Adder.v").write_text("replaced")
+
+    source = raw_dut(tmp_path / "src")
+    path = tmp_path / "tasks/task-1@Adder@test@verify"
+    path.parent.mkdir()
+    selected = ["Adder.v"]
+    job = task_preparation(task_id="task-1", workspace=path, mode="single", workflow_ref="test:verify",
+        workflow=SimpleNamespace(prepare_workspace=stage), source=source, dut="Adder", selected_paths=selected,
+        source_manifest=preparation_manifest(source, selected_paths=selected), source_categories={"Adder.v": "main_verilog"})
+    job.execute()
+    assert isinstance(job.error, ValueError) and "not staged intact" in str(job.error)
+    assert read_project(path)["prepared"] is False
+
+
+@pytest.mark.parametrize("nested", [None, ".ucagent/state", ".git/HEAD", "Adder/empty/.ucagent/state"])
+def test_toffee_rejects_empty_or_runtime_only_sources(tmp_path, nested):
+    """Managed metadata and empty directories do not constitute staged business files."""
+    source = tmp_path / "empty"
+    source.mkdir()
+    if nested:
+        (source / nested).parent.mkdir(parents=True)
+        (source / nested).write_text("ignored")
+    job = PreparationJob(workflow("ToffeeUT", "ut"), source, tmp_path / "workspace", "Adder", {})
+    job.execute()
+    assert isinstance(job.error, ValueError) and "No ToffeeUT inputs" in str(job.error)

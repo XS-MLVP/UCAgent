@@ -134,6 +134,10 @@ class GlobalSettings(StrictContract):
     max_parallel_supers: int = Field(default=2, ge=1, le=32)
     max_runs_per_request: int = Field(default=12, ge=1, le=1000)
 
+    def execution_policy(self):
+        """Publish the same scheduling limits for Global and manual Super submissions."""
+        return self.model_dump(include={"max_parallel_supers", "max_runs_per_request", "resources"})
+
     @model_validator(mode="after")
     def validate_policy(self):
         """Require unique workflow choices and declared positive resource capacities."""
@@ -154,6 +158,11 @@ def load_global_settings(cfg):
     from ucagent.core.multi_agent.mode import agent_role
     if agent_role(cfg) != "global":
         return None
+    return global_policy(cfg)
+
+
+def global_policy(cfg):
+    """Validate policy and profile resources independently of the controller role."""
     import copy
     raw = cfg.get_value("multi.global.policy", {})
     raw = copy.deepcopy(raw.as_dict() if hasattr(raw, "as_dict") else raw)

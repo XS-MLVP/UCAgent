@@ -728,7 +728,7 @@ def test_relaunch_drops_finished_old_task_record_before_launch():
             )
 
         with patch.object(server, "_run_task_launch", side_effect=fake_run_launch):
-            response = client.post("/api/relaunch", json={"task_id": old_task["task_id"]})
+            response = client.post("/api/relaunch", json={"expected_client_id": old_task["client_id"], "task_id": old_task["task_id"]})
 
         assert response.status_code == 200
         assert launched[0]["task_id"] == old_task["task_id"]
@@ -772,7 +772,7 @@ def test_relaunch_preserves_canonical_workspace():
             )
 
         with patch.object(server, "_run_task_launch", side_effect=fake_run_launch):
-            response = client.post("/api/relaunch", json={"task_id": old_task["task_id"], "use_zip_workspace": True})
+            response = client.post("/api/relaunch", json={"expected_client_id": old_task["client_id"], "task_id": old_task["task_id"], "use_zip_workspace": True})
 
         assert response.status_code == 200
         assert launched[0]["workspace_id"] == workspace_id
@@ -783,7 +783,7 @@ def test_manual_relaunch_reads_canonical_project_identity(tmp_path):
     from ucagent.util.project import allocate_task_workspace, declare_project
     server = MasterApiServer(workspace=str(tmp_path))
     task_id, root = allocate_task_workspace(tmp_path, "Adder", "toffee-ut:ut")
-    declare_project(root, "single", "Adder", task_id=task_id, workflow="toffee-ut:ut")
+    declare_project(root, "single", "Adder", task_id=task_id, workflow="toffee-ut:ut", prepared=True)
     target = server._resolve_relaunch_target(sub_workspace=root.name)
     assert target["task_id"] == task_id
     assert target["workspace"]["workspace_dir"] == str(root)
@@ -991,7 +991,7 @@ def test_agent_list_keeps_cached_launch_task_id_after_task_record_delete():
         task = server._create_task_record({"task_id": "task-1", "client_id": "agent-1"})
         task["process_status"] = "stopped"
 
-        removed = client.delete("/api/task/task-1")
+        removed = client.delete("/api/task/task-1", params={"expected_client_id": "agent-1"})
         assert removed.status_code == 200
 
         response = client.get("/api/agents")
@@ -1036,3 +1036,73 @@ def test_master_registration_keeps_zero_index_and_structured_stage_details(tmp_p
             assert record["current_stage_index"] == index
             assert record["task_list"]["task_list"]["stage_list"] == rows
     assert client.get("/static/share/stage-view.js").status_code == 200
+
+
+@pytest.mark.parametrize("mode", ["docker", "docker_swarm", "k8s"])
+@pytest.mark.parametrize("cli", [True, False])
+def test_container_management_settings_are_a_read_only_file(tmp_path, monkeypatch, mode, cli):
+    """Check file and directory flags in every executor's actual launch arguments."""
+    from unittest.mock import MagicMock
+    server = MasterApiServer(workspace=str(tmp_path))
+    monkeypatch.delenv("UCAGENT_MASTER_SOURCE", raising=False)
+    prepared = ready_workspace(server)
+    settings = tmp_path / ".ucagent/setting.yaml"
+    settings.write_text("runtime_options:\n  ut_workers: 7\n")
+    target = str(settings)
+    task = {"task_id": prepared["task_id"], "resolved_command": ["python", "ucagent.py", "/task", "Adder"],
+            "stdout_log_path": "", "stderr_log_path": ""}
+    mounts = server._cluster_mounts(prepared)
+    assert (target, target) in mounts
+    assert not any(source in {str(tmp_path), str(settings.parent)} for source, _ in mounts)
+    assert (target, target) not in server._cluster_mounts({**prepared, "use_zip_workspace": True})
+    monkeypatch.setattr(server, "_docker_cli_available", lambda: cli)
+    client = MagicMock()
+    client.containers.run.return_value.id = "test"
+    client.api.create_service.return_value = {"ID": "test"}
+    client.api.inspect_service.return_value = {"Spec": {"TaskTemplate": {"Networks": [{"Target": "ucagent_net"}]}}}
+    monkeypatch.setattr(server, "_docker_sdk_client", lambda: client)
+    monkeypatch.setattr(server, "_write_docker_env_file", lambda *args: "/tmp/unused")
+    monkeypatch.setattr(server, "_start_external_log_capture", lambda *args: None)
+    monkeypatch.setattr(server, "_docker_sdk_log_capture", lambda *args: None)
+    monkeypatch.setattr(server, "_remove_exited_swarm_service_before_launch", lambda *args: None)
+    commands = []
+    def execute(argv, **kwargs):
+        """Capture the Docker command without contacting an executor."""
+        commands.append(argv)
+        return 0, "test", ""
+    monkeypatch.setattr(server, "_run_control_command", execute)
+    args = task, {}, prepared, {}, {}, {}
+    if mode == "k8s":
+        pod = server._k8s_manifest(*args)["spec"]["template"]["spec"]
+        volume = next(vol for vol in pod["volumes"] if vol["hostPath"]["path"] == target)
+        assert volume["hostPath"]["type"] == "File"
+        bindings = {vol["mountPath"]: vol for vol in pod["containers"][0]["volumeMounts"]}
+        assert bindings[target]["readOnly"] and not bindings[prepared["workspace_dir"]]["readOnly"]
+    else:
+        getattr(server, "_start_task_" + mode)(*args)
+        if cli:
+            assert f"type=bind,source={target},target={target},readonly" in commands[0]
+        elif mode == "docker":
+            volumes = client.containers.run.call_args.kwargs["volumes"]
+            assert volumes[target] == {"bind": target, "mode": "ro"}
+            assert volumes[prepared["workspace_dir"]]["mode"] == "rw"
+        else:
+            mounts = client.api.create_service.call_args.kwargs["task_template"]["ContainerSpec"]["Mounts"]
+            assert [item["Target"] for item in mounts if item["ReadOnly"]] == [target]
+    server.stop()
+
+
+def test_refuse_redirected_or_conflicting_management_settings(tmp_path, monkeypatch):
+    """An implicit bind must not follow a link or conflict with a wider writable mount."""
+    server = MasterApiServer(workspace=str(tmp_path))
+    prepared = ready_workspace(server)
+    settings = tmp_path / ".ucagent/setting.yaml"
+    settings.symlink_to(tmp_path / "other.yaml")
+    with pytest.raises(ValueError, match="non-symlink"):
+        server._cluster_mounts(prepared)
+    settings.unlink()
+    settings.write_text("{}")
+    monkeypatch.setattr(server, "_launch_cluster_config", lambda: {"extra_mounts": [f"{tmp_path}:{tmp_path}"]})
+    with pytest.raises(ValueError, match="conflicts"):
+        server._cluster_launch_context({}, {}, prepared, "docker")
+    server.stop()

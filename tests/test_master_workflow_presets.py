@@ -16,7 +16,7 @@ from ucagent.util.project import allocate_task_workspace, declare_project
 def task_workspace(parent, workflow="toffee-ut:ut"):
     """Declare a task before testing launch configuration against its identity."""
     task_id, root = allocate_task_workspace(parent, "DUT", workflow)
-    declare_project(root, "single", "DUT", task_id=task_id, workflow=workflow)
+    declare_project(root, "single", "DUT", task_id=task_id, workflow=workflow, prepared=True)
     return root
 
 

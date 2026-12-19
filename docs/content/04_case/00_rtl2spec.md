@@ -19,7 +19,7 @@ RTL2Spec 是位于 `ucagent/applications/RTL2Spec/` 的按需安装应用，支�
 
 ## 生成并核对文档
 
-运行环境需要 Python 3.11+ 和 UCAgent `>=2.0.0,<3.0.0`。请先按[安装与环境自检](../01_start/00_installation.md)配好基础环境，再在同一虚拟环境的仓库根目录下安装应用（只生成文档时无需安装 FM-Agent）：
+运行环境需要 Python 3.11+ 和 UCAgent `>=2.4.5,<4.0.0`。请先按[安装与环境自检](../01_start/00_installation.md)配好基础环境，再在同一虚拟环境的仓库根目录下安装应用（只生成文档时无需安装 FM-Agent）：
 
 ```bash
 python -m pip install ./ucagent/applications/RTL2Spec

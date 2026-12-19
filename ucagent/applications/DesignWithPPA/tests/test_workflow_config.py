@@ -1220,8 +1220,8 @@ def test_workflow_constructs_with_optional_skills(
     cfg.set_value("skill.use_skill", skills_enabled)
     cfg._temp_cfg = _template_context("output", str(tmp_path))
     cfg.update_template(cfg._temp_cfg)
-    role = cfg.multi.super.delegation.default_role
-    allowed = cfg.get_value(f"multi.sub.roles.{role}.allowed_tools")
+    profile = cfg.multi.super.delegation.default_profile
+    allowed = cfg.get_value(f"multi.sub.profiles.{profile}.allowed_tools")
     assert {"RunDesignTests", "RunDesignConsistency", "AnalyzePPA", "InspectDesignWaveform"} <= set(allowed)
     assert not {"RunToffee", "RunRepoValidation"}.intersection(allowed)
     plugin = get_plugin()

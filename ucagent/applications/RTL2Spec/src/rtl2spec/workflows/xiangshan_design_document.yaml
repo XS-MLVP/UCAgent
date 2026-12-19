@@ -3,8 +3,8 @@ template_overwrite:
   XS_CONFIG: '$(XIANGSHAN_CONFIG: DefaultConfig)'
 multi:
   sub:
-    roles:
-      worker:
+    profiles:
+      default:
         allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, EditTextFile, ReplaceStringInFile, DeleteTextLines, CreateDirectory, RTL2SpecCommand]
 tools:
   selected_tools:

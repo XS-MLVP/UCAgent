@@ -84,7 +84,7 @@ def test_relaunch_recovers_saved_application_composition(tmp_path, monkeypatch, 
     server = MasterApiServer(workspace=str(tmp_path), cfg=Config({}).freeze())
     from ucagent.util.project import allocate_task_workspace, declare_project
     task_id, original = allocate_task_workspace(tmp_path, "Adder", "toffee-ut:adopt")
-    declare_project(original, "single", "Adder", task_id=task_id, workflow="toffee-ut:adopt",
+    declare_project(original, "single", "Adder", task_id=task_id, workflow="toffee-ut:adopt", prepared=True,
                     launch={"applications": saved})
     (original / ".ucagent/ucagent_info.json").write_text(json.dumps({
         "dut_name": "Adder", "workflow_ref": "toffee-ut:adopt" if saved else None,

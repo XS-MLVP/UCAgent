@@ -1,5 +1,5 @@
 """Workflow-owned preparation contracts and bounded workspace copying."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 import shutil
@@ -99,11 +99,18 @@ class WorkspacePreparation:
     source_manifest: dict | None = None
     selected_paths: tuple[str, ...] | None = None
 
+    source_categories: dict[str, str] = field(default_factory=dict)
+    copied: dict[str, Path] = field(default_factory=dict)
+
+    def includes(self, path):
+        """Apply the same selection to layout discovery and recursive copying."""
+        return _includes_source_path(Path(path).relative_to(self.source).as_posix(), self.selected_paths)
+
     def copy(self, source, destination):
         """Copy inputs without following directory links or importing runtime state."""
         source, destination = Path(source), Path(destination)
         relative = source.relative_to(self.source).as_posix()
-        if not _includes_source_path(relative, self.selected_paths):
+        if not self.includes(source):
             return
         if not source.resolve().is_relative_to(self.source.resolve()):
             raise ValueError(f"Source symlink escapes workspace: {source.name}")
@@ -134,6 +141,8 @@ class WorkspacePreparation:
             if expected is not None and expected != {"size": size, "sha256": digest.hexdigest()}:
                 raise ValueError(f"Source input changed after submission: {relative}; submit the updated inputs again")
             shutil.copystat(source, destination)
+            if relative in self.source_categories:
+                self.copied[relative] = destination
             return
         destination.mkdir(parents=True, exist_ok=True)
         for child in sorted(source.iterdir()):

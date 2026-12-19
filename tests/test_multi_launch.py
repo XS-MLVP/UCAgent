@@ -78,7 +78,7 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path, continua
     server = MasterApiServer(workspace=str(tmp_path), cfg=prepared.cfg)
     task_id, child = allocate_task_workspace(tmp_path, "Adder", "toffee-ut:ut")
     child.mkdir()
-    declare_project(child, "super", "Adder", task_id=task_id, workflow="toffee-ut:ut")
+    declare_project(child, "super", "Adder", task_id=task_id, workflow="toffee-ut:ut", prepared=True)
     ws = {"workspace_id": task_id, "task_id": task_id}
     profile = settings.launch_profiles["standard"]
     req = {"agent_role": "super", "task_id": ws["task_id"], "workspace_id": ws["workspace_id"], "client_id": "test-client",

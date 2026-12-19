@@ -249,7 +249,7 @@ name = "ucagent-design-with-ppa"
 version = "0.4.7"
 requires-python = ">=3.11"
 dependencies = [
-  "UCAgent>=2.4.0,<3.0.0",
+  "UCAgent>=2.4.5,<4.0.0",
   "uc-toffee[runner]>=2.4,<3",
   "vcdvcd>=2.3.5,<3.0.0",
   "pylibfst>=0.2.1,<0.3.0",
@@ -263,7 +263,7 @@ design-with-ppa = "design_with_ppa.plugin:get_plugin"
 本地目录、wheel 或已经发布的发行包；不能假定示例包已在 PyPI 发布。`requires_ucagent`
 和发行包的 UCAgent 依赖范围应一致，下限使用实际验证过的版本。
 
-安装后，Python 的 distribution metadata 会提供发现信息。以下命令从仓库根目录运行，要求已安装 `UCAgent>=2.4.0,<3.0.0`。若当前检出的核心尚未达到此版本，请按 `ucagent/applications/DesignWithPPA/README.md` 的配套源码步骤验证：
+安装后，Python 的 distribution metadata 会提供发现信息。以下命令从仓库根目录运行，要求已安装 `UCAgent>=2.4.5,<4.0.0`。若当前检出的核心尚未达到此版本，请按 `ucagent/applications/DesignWithPPA/README.md` 的配套源码步骤验证：
 
 ```bash
 python3 -m pip install ./ucagent/applications/DesignWithPPA
@@ -661,7 +661,9 @@ ucagent ./workspace LowPrecisionMatMul2x2 \
 | `purpose` | 在 Global 工作流目录中说明适用任务，默认空字符串 |
 | `inputs` | 交接文件路径到说明的映射，如 `{"inputs/spec.md": "已验收规格"}`。路径必须在 `inputs/` 下，Global 提交的交接键须与声明完全一致 |
 | `outputs` | 可供交接的工作区相对文件路径到说明的映射，如 `{"output/review.md": "复核报告"}` |
+| `in_place_for` | 同一应用内的工作流名元组。对应的已准备 Single 任务可以显式运行当前工作流并保留原工作流声明。 |
 | `prepare_workspace` / `preparation_schema` | 准备新工作区的回调及其选项类型；指定选项类型时必须同时提供回调并继承 `PreparationOptions` |
+| `validate_launch_source` / `launch_source_help` | Web 预览和提交时，以关键字参数 `source`、`dut_name`、`categories`（相对路径到文件类别的映射）和 `output` 调用可选的只读校验函数。输入无效时抛出 `ValueError`。提供非空说明时必须同时声明校验函数，由工作流的提示和校验替代默认的主 RTL 和需求标签要求。 |
 | `guide_doc_paths` | 追加该工作流专属 runtime guide_doc |
 | `template_dir` | 指向具体模板目录，例如 `root / "templates" / "unit_design"`。渲染时在其父目录下按工作流 YAML 的 `template: unit_design` 查找 |
 | `template_target` | workspace 相对目标模板，例如 `{OUT}`；不得解析为 workspace 根、逃逸路径或与只读目录重叠 |
@@ -736,7 +738,7 @@ sdist 构建 wheel，可以隔离源码树中既有的 `build/` 缓存，避免�
 也可以使用等价的 `uv build` 默认流程。不要只对可能含旧缓存的源码树运行
 `python3 -m build --wheel`。
 
-还要在源码树外验证 wheel。DesignWithPPA 要求 `UCAgent>=2.4.0,<3.0.0`。将 `UCAGENT_WHEEL` 设为满足该范围的待验框架 wheel 的绝对路径；若尚无合适的构建，只能报告源码验证结果。
+还要在源码树外验证 wheel。DesignWithPPA 要求 `UCAgent>=2.4.5,<4.0.0`。将 `UCAGENT_WHEEL` 设为满足该范围的待验框架 wheel 的绝对路径；若尚无合适的构建，只能报告源码验证结果。
 
 ```bash
 python3 -m venv /tmp/design-with-ppa-verify
@@ -808,6 +810,8 @@ UCAgent 启动时解析阶段配置和模板上下文、检查依赖并准备工
 插件提供的清理入口只是开发辅助工具，不能依赖 Git 状态来决定删除范围。清理目标必须限定为插件根目录内明确列举的输出、构建和缓存目录，并拒绝通过可覆盖的 workspace 或 output 参数扩大范围，确保已跟踪源文件和本地修改保持不变。发布前应在临时目录验证三项边界：目标缓存被删除、无关文件保留、插件根目录外的路径不被触碰。
 
 ## 工作流工作区准备
+
+处理勾选文件时，布局探测应使用 `ctx.includes(path)`。`ctx.source_categories` 将来源相对路径映射到文件分类。请用 `ctx.copy(source, destination)` 复制，以便准备流程定位配置副本并核验已选的非 `misc` 文件内容。
 
 `PluginWorkflow.prepare_workspace` 可选声明一个接收 `WorkspacePreparation` 的准备函数。若配置 `preparation_schema`，它须继承 `PreparationOptions`（严格 Pydantic 校验）且同时声明准备函数。Global 通过 `ListWorkflows` 暴露参数结构；Global 准备任务且未声明钩子时，运行时安全复制指定源工作区。
 

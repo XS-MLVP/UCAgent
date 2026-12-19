@@ -231,9 +231,7 @@ class AgentSessions:
                    "execution_config": execution_config,
                    "profile": profile.model_dump(exclude_unset=True), "launch_profile": spec.launch_profile, "owner_session_id": str(self.root), "request_id": request_id,
                    "resources": profile.resources, "preparation_timeout": profile.preparation_timeout,
-                   "execution_policy": {"max_parallel_supers": self.settings.max_parallel_supers,
-                                        "max_runs_per_request": self.settings.max_runs_per_request,
-                                        "resources": self.settings.resources}}
+                   "execution_policy": self.settings.execution_policy()}
         if spec.task_name is not None:
             payload["task_name"] = spec.task_name
         if spec.independent and (spec.task_id or spec.workspace_id):
@@ -502,9 +500,7 @@ class AgentSessions:
                     "submission_key": key, "request_id": continuation["request_id"],
                     "retry_preparation": bool(preparation and preparation.get("status") != "ready"),
                     "owner_session_id": str(self.root), "resources": profile.resources,
-                    "execution_policy": {"max_parallel_supers": self.settings.max_parallel_supers,
-                                         "max_runs_per_request": self.settings.max_runs_per_request,
-                                         "resources": self.settings.resources},
+                    "execution_policy": self.settings.execution_policy(),
                     "config": str((self.workspace / config).resolve()) if config else None,
                     "profile": profile.model_dump(exclude_unset=True)})
                 continuation.update(client_id=task["client_id"], relaunched=True, action="starting")

@@ -799,3 +799,22 @@ def test_fix_recipe_uses_only_recorded_build_rtl_closure(original, monkeypatch):
     write_json(receipt, bad_receipt)
     with pytest.raises(ValueError, match='package-files'):
         prepare_review(original, 'ut_project', 'Block', reports, original.parent / 'weak', 'fix')
+
+
+def test_review_launch_selection_requires_complete_plan_inputs(original):
+    """Accept an untagged handoff and reject missing source files or mismatched launch options."""
+    from toffee_ut.workflows.bug_review import validate_review_source
+
+    report, _ = failing_reports(original)
+    target = original.parent / "selected-review"
+    assert prepare_review(original, "ut_project", "Block", [report], target)["ok"]
+    categories = {p.relative_to(target).as_posix(): "misc" for p in target.rglob("*") if p.is_file()}
+    args = dict(source=target, dut_name="Block", output="review", categories=categories)
+    validate_review_source(**args)
+    for change in ({"dut_name": "Other"}, {"output": "wrong"}):
+        with pytest.raises(ValueError, match="output review"):
+            validate_review_source(**{**args, **change})
+    for name in ("review-plan.json", "baseline/inputs/Block.sv", next(iter(load_review(target)["handoff_files"]))):
+        assert name in categories
+        with pytest.raises(ValueError, match="prepare-review"):
+            validate_review_source(**{**args, "categories": {k: v for k, v in categories.items() if k != name}})

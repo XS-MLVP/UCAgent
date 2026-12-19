@@ -510,52 +510,21 @@ class RelaunchMixin:
             for ws in self._workspaces.values():
                 workspaces.append(dict(ws))
 
-        def _matches(ws: Dict[str, Any]) -> bool:
-            ws_id = str(ws.get("workspace_id") or "").strip()
-            ws_task_id = str(ws.get("task_id") or "").strip()
-            if workspace_id and ws_id == workspace_id:
-                return True
-            if task_id and (ws_task_id == task_id or ws_id == task_id):
-                return True
-            if candidate_abs:
-                paths = [
-                    self._task_workspace_path(ws),
-                    str(ws.get("workspace_dir") or ""),
-                ]
-                for path in paths:
-                    if path and os.path.realpath(os.path.abspath(path)) == os.path.realpath(candidate_abs):
-                        return True
-            return False
-
-        matched = next((ws for ws in workspaces if _matches(ws)), None)
-        if matched is None and candidate_abs:
-            registered = self._register_relaunch_workspace_from_path(candidate_abs)
-            if registered is not None:
-                matched = registered
-            first_part = sub_workspace.split("/", 1)[0] if sub_workspace else ""
-            if matched is None and first_part:
-                matched = next(
-                    (
-                        ws for ws in workspaces
-                        if str(ws.get("workspace_id") or "").strip() == first_part
-                        or str(ws.get("task_id") or "").strip() == first_part
-                    ),
-                    None,
-                )
-        if matched is None:
-            ref = task_id or workspace_id or sub_workspace
-            raise KeyError(f"Relaunch workspace for '{ref}' not found")
-
-        resolved_task_id = str(matched.get("task_id") or matched.get("workspace_id") or "").strip()
-        if task_id and resolved_task_id and resolved_task_id != task_id:
-            if candidate_abs and matched.get("manual_relaunch_workspace"):
-                task_id = resolved_task_id
-            else:
-                raise ValueError(f"Sub workspace belongs to task '{resolved_task_id}', not '{task_id}'")
-        if not task_id:
-            task_id = resolved_task_id
-        if not task_id:
-            raise ValueError("Unable to determine relaunch task id")
+        matches = [ws for ws in workspaces
+                   if (not workspace_id or ws.get("workspace_id") == workspace_id)
+                   and (not task_id or ws.get("task_id") == task_id)
+                   and (not candidate_abs or os.path.realpath(ws["workspace_dir"]) == os.path.realpath(candidate_abs))]
+        if not (task_id or workspace_id or candidate_abs) or len(matches) > 1:
+            raise ValueError("Select exactly one project for relaunch")
+        if not matches and candidate_abs and not (task_id or workspace_id):
+            matches.append(self._register_relaunch_workspace_from_path(candidate_abs))
+        if not matches:
+            if sum(bool(value) for value in (task_id, workspace_id, candidate_abs)) > 1:
+                raise ValueError("Relaunch selectors must identify the same task directory")
+            raise KeyError(f"Relaunch workspace for '{task_id or workspace_id or sub_workspace}' not found")
+        matched = matches[0]
+        task_id = matched["task_id"]
+        self._check_project_task(task_id, matched["workspace_id"])
 
         with self._tasks_lock:
             latest_task = self._tasks.get(task_id)
@@ -635,7 +604,8 @@ class RelaunchMixin:
         ws = target["workspace"]
         blockers = self._relaunch_blockers(target["task_id"], ws)
         ucagent_info = self._load_relaunch_ucagent_info(ws)
-        ready = bool(ws.get("project_mode")) or ws.get("workflow_preparation", {}).get("status") == "ready"
+        preparation = ws.get("workflow_preparation")
+        ready = preparation.get("status") == "ready" if preparation else bool(ws.get("project_mode"))
         if not ready:
             blockers.append("Task preparation is incomplete. Retry preparation before resuming.")
         can_relaunch = not blockers

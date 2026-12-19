@@ -36,7 +36,7 @@ Depending on how you build or reuse the DUT package, choose one of three paths:
 
 Because `BuildToffeeDUT` does not overwrite an existing package, rebuild in a fresh workspace or archive the old package first whenever you switch simulators or change RTL or build inputs.
 
-When launching from [Web Master](07_web_master.md), import the RTL and specification, pick a backend under **Picker Simulator**, compile, and launch with **UT** (if a backend is disabled, verify the Master process's `PATH` and click **Refresh**). Compilation, execution, and viewing can happen in separate environments, so make sure tools, libraries, and licenses are configured wherever each step runs.
+In [Web Master](07_web_master.md), open **Launch**, choose `toffee-ut:ut` and select the RTL, requirements and supporting files. Set **Config Path** to a business configuration containing `runtime_options.ut_simulator` or `runtime_options.ut_native_build_recipe`. Tag an in-source configuration as **Config**. Click **Launch Task**. The workflow builds the DUT with `BuildToffeeDUT`. Provide the tools, libraries and licenses in each environment used for building, running or viewing.
 
 ## GSim
 
