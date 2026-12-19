@@ -334,6 +334,17 @@ def test_make_clean_child_selects_literal_name_under_workspace(repository, name)
     assert all(path.exists() for path in [history, sibling, default, external, cache])
 
 
+def test_make_clean_child_uses_each_target_even_with_a_name_override(repository):
+    """Only the requested children may be removed, even across multiple goals."""
+    root = repository / 'workspace'
+    for name in ('Adder', 'FIFO', 'keep'):
+        (root / name).mkdir(parents=True)
+    result = run_cleanup(repository, 'clean_Adder', 'clean_FIFO', 'CLEAN_NAME=keep')
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not (root / 'Adder').exists() and not (root / 'FIFO').exists()
+    assert (root / 'keep').is_dir()
+
+
 def test_make_clean_child_rejects_active_target_and_preserves_active_sibling(repository):
     root = repository / 'workspace'
     selected = project(root / 'Adder', 'single')

@@ -234,21 +234,25 @@ def test_cancellation_context_reaches_cmdline_backend_without_async_exceptions(r
 
 def test_runner_cleanup_on_output_callback_failure(tmp_path):
     """A failing output consumer cannot leave a direct child running."""
-    pids = []
+    stdout = []
 
     def reject(stream, text):
-        """Record the real child PID before simulating a frontend failure."""
-        if stream == "stdout" and "\n" in text:
-            pids.append(int(text.strip()))
+        """Collect the PID across output chunks before simulating a frontend failure."""
+        if stream != "stdout":
+            return
+        stdout.append(text)
+        if "\n" in text:
             raise RuntimeError("output consumer failed")
 
     with pytest.raises(RuntimeError, match="consumer failed"):
         run_shell_process(tmp_path, python_command("import os,time;print(os.getpid(),flush=True);time.sleep(30)"), reject)
+    pids = "".join(stdout).splitlines()
     assert len(pids) == 1
+    pid = int(pids[0])
     with pytest.raises(ProcessLookupError):
-        os.kill(pids[0], 0)
+        os.kill(pid, 0)
     with pytest.raises(ChildProcessError):
-        os.waitpid(pids[0], os.WNOHANG)
+        os.waitpid(pid, os.WNOHANG)
 
 
 def test_closed_output_pipes_do_not_prevent_timeout(runtime):
