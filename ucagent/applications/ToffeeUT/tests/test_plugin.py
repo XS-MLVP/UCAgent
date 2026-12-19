@@ -79,7 +79,7 @@ def test_workflow_selectors_resolve_to_their_own_entry_and_stage_file():
         assert workflow.config_file == Path(entry.__file__).with_suffix('.yaml')
         assert workflow.guide_doc_paths == (plugin.root / 'guide_doc',)
         assert workflow.skill_paths == ((plugin.root / 'skills',) if workflow.name in {'ut', 'adopt'} else ())
-        assert callable(workflow.prepare_workspace) == (workflow.name == 'ut')
+        assert callable(workflow.prepare_workspace) == (workflow.name in {'ut', 'bug_review'})
 
 
 def test_descriptor_manifest_packaging_and_mcp_contracts(tmp_path):
