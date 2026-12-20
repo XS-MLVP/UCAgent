@@ -3,7 +3,7 @@
 
 ## 准备开发环境
 
-UCAgent 主发行包自带 ToffeeUT 应用，使用 `ucagent toffee-ut <workspace> <DUT>` 启动默认工作流 `toffee-ut:ut`。独立开发包名为 `ucagent-toffee-ut`，导入名为 `toffee_ut`，它另行提供 `toffee-ut` 辅助命令。工作流入口和适用任务见[用户指南](user-guide.md#已注册工作流)。
+UCAgent 主发行包自带 ToffeeUT 应用，使用 `ucagent toffee-ut <workspace> <DUT>` 启动默认工作流 `toffee-ut:ut`。独立开发包名为 `ucagent-toffee-ut`，导入名为 `toffee_ut`，它另行提供 `toffee-ut` 辅助命令。独立安装该包需要 `UCAgent>=2.6.0,<4.0.0`。工作流入口和适用任务见[用户指南](user-guide.md#已注册工作流)。
 
 运行 `python ucagent/applications/ToffeeUT/scripts/setup_env.py --venv /abs/venv` 可创建单独的插件虚拟环境。脚本使用仓库和插件的 requirements 文件安装依赖、以 editable 模式安装独立插件包，并通过 `.pth` 引用所选 UCAgent 源码。激活该环境后运行以下命令；工具和 pytest 使用同一解释器。
 

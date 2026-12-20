@@ -146,9 +146,8 @@ assert get_args(['toffee-ut', 'workspace', 'DUT']).applications == ['toffee-ut']
         assert "--meta" in result.stdout
 
 
-@pytest.mark.parametrize("name", ["RTL2Spec", "DesignWithPPA", "ACT4"])
-def test_standalone_plugin_builds_from_checkout_and_complete_sdist(tmp_path, name):
-    """License roots survive both source-checkout and published-sdist build layouts."""
+def copy_plugin_project(tmp_path, name):
+    """Recreate the checkout layout used to include root license notices."""
     repository = tmp_path / "repository"
     project = repository / "ucagent/applications" / name
     shutil.copytree(ROOT / "ucagent/applications" / name, project,
@@ -156,6 +155,42 @@ def test_standalone_plugin_builds_from_checkout_and_complete_sdist(tmp_path, nam
     (repository / "ucagent/__init__.py").touch()
     for policy in ("LICENSE", "NOTICE.md"):
         shutil.copy2(ROOT / policy, repository / policy)
+    return project
+
+
+@pytest.mark.parametrize("name", ["Formal", "ToffeeUT"])
+def test_standalone_launch_plugins_require_a_compatible_host(tmp_path, name):
+    """pip must reject old hosts before an entry point constructs a new PluginWorkflow."""
+    project = copy_plugin_project(tmp_path, name)
+    wheel = build_artifact(project, "wheel")
+    installed = tmp_path / "installed"
+    with zipfile.ZipFile(wheel) as archive:
+        archive.extractall(installed)
+    script = """
+from importlib.metadata import distributions
+from pathlib import Path
+import sys
+from packaging.requirements import Requirement
+
+installed = Path(sys.argv[1])
+sys.path[:0] = sys.argv[1:]
+distribution, = distributions(path=[str(installed)])
+host, = (req for req in map(Requirement, distribution.requires) if req.name.lower() == 'ucagent')
+assert host == Requirement('UCAgent>=2.6.0,<4.0.0'), host
+entry, = (ep for ep in distribution.entry_points if ep.group == 'ucagent.plugins')
+plugin = entry.load()()
+assert plugin.root.is_relative_to(installed)
+assert host == Requirement('UCAgent' + plugin.requires_ucagent)
+"""
+    result = subprocess.run([sys.executable, "-I", "-B", "-c", script, str(installed), str(ROOT)],
+                            cwd=tmp_path, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("name", ["RTL2Spec", "DesignWithPPA", "ACT4"])
+def test_standalone_plugin_builds_from_checkout_and_complete_sdist(tmp_path, name):
+    """License roots survive both source-checkout and published-sdist build layouts."""
+    project = copy_plugin_project(tmp_path, name)
     build_artifact(project, "wheel")
     sdist = build_artifact(project, "sdist")
     assert not (project / "LICENSE").exists() and not (project / "NOTICE.md").exists()

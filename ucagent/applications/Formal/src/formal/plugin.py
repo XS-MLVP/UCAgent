@@ -28,6 +28,7 @@ def get_plugin() -> Plugin:
     return Plugin(
         name="formal",
         version="0.1.0",
+        requires_ucagent=">=2.6.0,<4.0.0",
         description="Formal (SVA) verification workflow",
         root=root,
         checkers=(

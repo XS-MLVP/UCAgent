@@ -2,7 +2,7 @@
 
 Formal 是独立的 UCAgent 应用，提供基于 SystemVerilog Assertions（SVA）的验证规划、功能检测点、属性实现、FormalMC 运行、覆盖率分析、Bug 报告与验证总结。执行单元测试请选 `toffee-ut:ut`；Formal 不会启动单元测试工作流。
 
-Python 发行包名为 `ucagent-formal`，应用 ID 为 `formal`，工作流为 `formal:formal`。包要求 Python 3.11+，对 `UCAgent` 未声明版本范围；建议核心与 Formal 使用同一检出版本，不要据此推断旧版核心也兼容。
+Python 发行包名为 `ucagent-formal`，应用 ID 为 `formal`，工作流为 `formal:formal`。独立安装需要 Python 3.11+ 和 `UCAgent>=2.6.0,<4.0.0`。从源码运行时请使用同一检出版本的核心与 Formal。
 
 ## 安装与依赖
 
