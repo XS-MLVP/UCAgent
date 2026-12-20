@@ -18,6 +18,7 @@ MODULE_API = {
     "ucagent.core.plugins": {"load_plugin"},
     "ucagent.core.workspace.preparation": {"rtl_source", "picker_export_command", "PICKER_SIMULATORS", "simulator_rw_mode"},
     "ucagent.util.config": {"get_config"},
+    "ucagent.util.persistence": {"atomic_json", "DirectoryLease"},
     "ucagent.util.diff_ops": {
         "append_ignore_file", "get_current_branch", "get_dirty_files", "get_untracked_files",
         "git_add_and_commit", "has_untracked_files", "init_git_repo", "is_dirty", "new_branch",
@@ -107,6 +108,8 @@ def test_documented_plugin_import_forms_are_allowed(source):
 
 @pytest.mark.parametrize("source", [
     "from ucagent import RuntimeHost",
+    "from ucagent.runtime.task_workspaces import prepare_new_task",
+    "from ucagent.util.persistence import directory_scope",
     "from ucagent.core.checkers.base import Checker",
     "from ucagent.util.functions import an_internal_helper",
     "import ucagent.util.functions as fc\nfc.an_internal_helper()",

@@ -49,7 +49,9 @@ Framework internals import their own modules directly, while plugins should rely
 
 The package root exports:
 
-`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`.
+`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `prepare_new_task`, `read_project`, `task_directory`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`.
+
+A dedicated application launcher can call `prepare_new_task(workspace_root=..., source=..., dut=..., workflow_ref=..., workflow=...)` once to prepare a numbered Single. Keep the returned path. For a restart, resolve the saved identity with `task_directory(root, task_id, dut_name, workflow, task_name=None)` and check the mode, DUT, workflow and prepared state with `read_project(path)`. Use `atomic_json(path, value)` for an application-owned binding and close each `DirectoryLease(lock_path)` after use.
 
 Version and package information retains `__version__`, `__author__`, `__email__`,
 `__description__`, `banner`, and `SOURCE_TREE_RUNTIME`. Package-location discovery
@@ -80,6 +82,7 @@ class paths remain valid.
 | `ucagent.core.plugins` | `load_plugin` (load a dependency application's Python capabilities without activating its workflow) |
 | `ucagent.core.workspace.preparation` | `rtl_source`, `picker_export_command`, `PICKER_SIMULATORS`, `simulator_rw_mode` |
 | `ucagent.util.config` | `get_config` |
+| `ucagent.util.persistence` | `atomic_json`, `DirectoryLease` |
 | `ucagent.util.diff_ops` | `append_ignore_file`, `get_current_branch`, `get_dirty_files`, `get_untracked_files`, `git_add_and_commit`, `has_untracked_files`, `init_git_repo`, `is_dirty`, `new_branch` |
 | `ucagent.util.file_policy` | `deepest_matching_write_entry`, `is_file_writeable`, `wildcard_entry_overlaps`, `write_entry_has_wildcards` |
 | `ucagent.util.functions` | `dump_as_json`, `find_files_by_glob`, `find_files_by_pattern`, `fmt_time_stamp`, `import_class_from_str`, `load_json_file`, `load_ucagent_info`, `make_llm_tool_ret`, `match_pattern_list`, `rm_workspace_prefix`, `save_json_file` |

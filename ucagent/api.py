@@ -34,6 +34,9 @@ _EXPORTS = {
     'WorkspacePreparation': ('ucagent.core.workspace.preparation', 'WorkspacePreparation'),
     'resolve_agent_config': ('ucagent.core.agent.settings', 'resolve_agent_config'),
     'explain_agent_config': ('ucagent.core.agent.settings', 'explain_agent_config'),
+    'prepare_new_task': ('ucagent.runtime.task_workspaces', 'prepare_new_task'),
+    'read_project': ('ucagent.util.project', 'read_project'),
+    'task_directory': ('ucagent.util.project', 'task_directory'),
     'load_runtime_config': ('ucagent.util.config', 'load_runtime_config'),
     'to_mcp_tool': ('ucagent.core.tools.uctool', 'to_mcp_tool'),
 }
