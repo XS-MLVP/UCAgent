@@ -58,6 +58,8 @@ basic_info:
 - `ports.inputs` 与 `ports.outputs` 是列表，每项须包含 `name`、`width`、`signal_type`、`desc`；输出项另含 `potential_issue`。`parameters` 是列表，每项含 `name`、`default`、`range`、`desc`。
 - `core_functions`、`correctness_requirements`、`parameter_impact` 是文本列表。
 - `clock_reset` 包含 `clock_signal`、整数 `clock_count`、`clock_type`、`cdc_note`、`reset_signal`、`reset_type`、`reset_init_state`。
+- `clock_count` 是非负整数。有时钟时填写主时钟输入端口的准确名称。时钟和复位必须对应两个不同的顶层输入，不能填写输出名或内部信号。生成环境使用 `clk` 和 `rst_n`，检查别名是否与其他 DUT 端口同名。
+- 按 RTL 的复位条件明确填写 `reset_type`，例如 `异步低有效` 或 `同步高有效`。如 `rstn` 或 `reset_b` 在低电平复位，就填低有效。对照输入条件核对生成的复位连接、断言禁用条件和脚本中的有效电平。
 - `architecture` 包含非空文本 `ascii_diagram`、`datapath`、`control_logic`。
 - `special_units.arithmetic` 与 `special_units.storage` 是列表；每项含 `unit_type`、布尔 `exists`、文本 `note`。
 - `env_config_notes.clock_constraints` 与 `input_constraints` 是文本列表；`reset_sequence` 是文本。

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ucagent import Plugin, PluginWorkflow
 
-from .preparation import prepare_formal, validate_formal_source
+from .preparation import formal_context, prepare_formal, validate_formal_source
 
 from .checkers import (
     BasicInfoStructureChecker,
@@ -50,6 +50,9 @@ def get_plugin() -> Plugin:
                 prepare_workspace=prepare_formal, validate_launch_source=validate_formal_source,
                 config_file=root / "workflows" / "formal.yaml",
                 purpose="Generate formal properties, scripts, coverage evidence and bug reports for RTL.",
+                template_target="{OUT}",
+                template_context_factory=formal_context,
+                launch_source_help="Select DUT.v or DUT.sv as Main RTL. Tag dependencies as Extra RTL and optional documents as Verification Needs or Spec.",
                 template_dir=root / "templates" / "formal_test",
                 skill_paths=(root / "skills",),
                 guide_doc_paths=(root / "guide_doc",),

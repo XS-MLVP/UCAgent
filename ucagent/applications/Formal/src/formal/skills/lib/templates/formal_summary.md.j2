@@ -14,17 +14,22 @@
 
 | 属性类型 | 规格属性总数 | Log (Pass) | Log (Fail) | Log (Trivially_True) | 覆盖率(Cover) |
 |----------|-----------------------|------------|------------|----------------------|---------------|
-| Assume   | {{ summary.stats.assume_total or 0 }} | 无数据 | 无数据 | 无数据 | - |
-| SVA (CK) | {{ summary.stats.sva_total or 0 }} | {{ summary.stats.assert_pass or 0 }} | {{ summary.stats.assert_fail or 0 }} | {{ summary.stats.assert_tt or 0 }} | - |
-| Cover    | {{ summary.stats.cover_total or 0 }} | - | - | - | {{ summary.stats.cover_pass or 0 }}/{{ summary.stats.cover_total or 0 }} |
+| Assume   | {{ summary.stats.assume_total }} | 无数据 | 无数据 | 无数据 | - |
+| SVA (CK) | {{ summary.stats.sva_total }} | {{ summary.stats.assert_pass }} | {{ summary.stats.assert_fail }} | {{ summary.stats.assert_tt }} | - |
+| Cover    | {{ summary.stats.cover_total }} | - | - | - | {{ summary.stats.cover_pass }}/{{ summary.stats.cover_total }} |
 
 ## 3. COI 覆盖率报告 (Cone-Of-Influence)
 
 | 类型 | 目标总数 | 已覆盖数 | 未覆盖数 | 覆盖率 |
 |------|----------|----------|----------|--------|
-| Net  | {{ summary.coverage.nets.total or 0 }} | {{ summary.coverage.nets.covered or 0 }} | {{ summary.coverage.nets.uncovered or 0 }} | {{ summary.coverage.nets.pct or 0 }}% |
-| Dff  | {{ summary.coverage.dffs.total or 0 }} | {{ summary.coverage.dffs.covered or 0 }} | {{ summary.coverage.dffs.uncovered or 0 }} | {{ summary.coverage.dffs.pct or 0 }}% |
-
+{% for key, name in [("nets", "Net"), ("dffs", "Dff")] -%}
+{% if key in summary.coverage -%}
+{% set metric = summary.coverage[key] -%}
+| {{ name }} | {{ metric.total }} | {{ metric.covered }} | {{ metric.uncovered }} | {{ metric.pct | round(4) }}% |
+{% else -%}
+| {{ name }} | 未报告 | 未报告 | 未报告 | 未报告 |
+{% endif -%}
+{% endfor %}
 **未覆盖信号说明：**
 {% for item in summary.coi_assessment.unreachable_notes or [] -%}
 - {{ item }}

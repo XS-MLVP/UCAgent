@@ -23,17 +23,15 @@ Run from the repository root:
 make formal_Adder
 ```
 
-This prepares `workspace/formal_Adder/` from `examples/Formal/Adder` and opens the TUI; enter `loop` to begin. Adder's `sum` is intentionally one bit too narrow, so expect a counterexample to diagnose. For your own DUT, run:
+This prepares `workspace/task-N@Adder@formal@formal/` from `examples/Formal/Adder` and opens the TUI; enter `loop` to begin. Adder's `sum` is intentionally one bit too narrow, so expect a counterexample to diagnose. For your own DUT, run:
 
 ```bash
-ucagent prepare-workspace --application formal:formal \
-  --source /path/to/Adder --workspace ./formal-workspace --dut Adder
-ucagent formal ./formal-workspace Adder --output formal_test --tui
+ucagent formal ./formal-workspace Adder --source /path/to/Adder --tui
 ```
 
 ## 3. Checkpoints
 
-Keep `--output formal_test`. The workflow tracks state in `formal_test/.formal_records.yaml` and renders documents, SV, and TCL files from it. At each step, the agent runs `Check` to verify results, logs a stage journal, and advances with `Complete`. Handle any separate counterexample tests or static analysis files as directed by the active stage.
+Each new run gets a numbered task directory under the selected root. The default output is `formal_test`. Use `--output` to choose another task-relative directory. The workflow tracks state in `formal_test/.formal_records.yaml` and renders documents, SV, and TCL files from it. At each step, the agent runs `Check` to verify results, logs a stage journal, and advances with `Complete`. Handle any separate counterexample tests or static analysis files as directed by the active stage.
 
 1. **Basic info**: Populate `basic_info` to generate `02_{DUT}_basic_info.md`. Keep `FG-API` and `FG-COVERAGE` in the spec, and fill `sva_body` for each checkpoint (CK).
 2. **Script and log**: Run FormalMC. Make sure `avis.log` yields parseable results with zero blackboxes; defer `FALSE` outcomes to the next analysis step.
@@ -42,7 +40,7 @@ Keep `--output formal_test`. The workflow tracks state in `formal_test/.formal_r
 
 ## 4. Results and Limits
 
-Start by inspecting `formal_test/.formal_records.yaml` inside your workspace (`workspace/formal_Adder/` for the Make target, or `formal-workspace/` for the custom command above).
+Start by inspecting `formal_test/.formal_records.yaml` inside your workspace (`workspace/task-N@Adder@formal@formal/` for the Make target, or `formal-workspace/task-N@Adder@formal@formal/` for the custom command above).
 
 - Cross-check the specification, environment analysis, and summary in documents `01`, `02`, `03`, `05`, and `07` alongside the YAML records. Check `04_{DUT}_bug_report.md` if an `RTL_BUG` was confirmed; otherwise `bugs: []` stays empty and no bug report is needed.
 - Review the generated `{DUT}_checker.sv`, `{DUT}_wrapper.sv`, `{DUT}_formal.tcl`, `avis.log`, and `avis/fanin.rep` under `formal_test/tests/`.

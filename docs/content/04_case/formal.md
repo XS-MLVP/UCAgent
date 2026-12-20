@@ -23,17 +23,15 @@ ucagent --validate-plugin formal
 make formal_Adder
 ```
 
-这条命令会用 `examples/Formal/Adder` 准备好 `workspace/formal_Adder/` 并打开 TUI，进入后输入 `loop` 即可启动。示例里的 Adder 把 `sum` 故意少写了一位，跑完预期会出现反例供分析。如果要验证自己的 DUT，按下面方式启动：
+这条命令会用 `examples/Formal/Adder` 准备好 `workspace/task-N@Adder@formal@formal/` 并打开 TUI，进入后输入 `loop` 即可启动。示例里的 Adder 把 `sum` 故意少写了一位，跑完预期会出现反例供分析。如果要验证自己的 DUT，按下面方式启动：
 
 ```bash
-ucagent prepare-workspace --application formal:formal \
-  --source /path/to/Adder --workspace ./formal-workspace --dut Adder
-ucagent formal ./formal-workspace Adder --output formal_test --tui
+ucagent formal ./formal-workspace Adder --source /path/to/Adder --tui
 ```
 
 ## 3. 检查点
 
-请保持 `--output formal_test`。主流程会在 `formal_test/.formal_records.yaml` 中维护所有状态和记录，并由此渲染出文档、SV 和 TCL 脚本。Agent 每次先调用 `Check` 校验结果，写好阶段日志后再用 `Complete` 推进。如果有额外的反例测试或静态分析文件，按当前阶段的提示处理即可。
+每次新建会在指定管理根中分配一个编号任务目录。默认输出为 `formal_test`，可用 `--output` 指定任务内相对目录。主流程会在 `formal_test/.formal_records.yaml` 中维护所有状态和记录，并由此渲染出文档、SV 和 TCL 脚本。Agent 每次先调用 `Check` 校验结果，写好阶段日志后再用 `Complete` 推进。如果有额外的反例测试或静态分析文件，按当前阶段的提示处理即可。
 
 1. **基本信息**：填写 `basic_info` 生成 `02_{DUT}_basic_info.md`；规格中保留 `FG-API` 和 `FG-COVERAGE`，并为每个检测点（CK）补全 `sva_body`。
 2. **脚本与日志**：运行 FormalMC。`avis.log` 需要能正常解析出结果且 blackbox 数量为 0；跑出的 `FALSE` 留到下一步集中分析。
@@ -42,7 +40,7 @@ ucagent formal ./formal-workspace Adder --output formal_test --tui
 
 ## 4. 结果与边界
 
-验收时从当前工作区的 `formal_test/.formal_records.yaml` 看起（Make 示例对应 `workspace/formal_Adder/`，上面的自定义命令对应 `formal-workspace/`）。
+验收时从当前工作区的 `formal_test/.formal_records.yaml` 看起（Make 示例对应 `workspace/task-N@Adder@formal@formal/`，上面的自定义命令对应 `formal-workspace/task-N@Adder@formal@formal/`）。
 
 - 对照同目录生成的 `01`、`02`、`03`、`05`、`07` 文档核对规格、环境分析和总结。只有在确认存在 `RTL_BUG` 时才需要查看 `04_{DUT}_bug_report.md`；没有确认缺陷时保留 `bugs: []` 即可。
 - 实际跑工具的脚本和日志放在 `formal_test/tests/` 下，可以核对 `{DUT}_checker.sv`、`{DUT}_wrapper.sv`、`{DUT}_formal.tcl`、`avis.log` 和 `avis/fanin.rep`。

@@ -25,8 +25,8 @@ BugReportConsistencyChecker — Stage 10 : bug_report.md covers all RTL_BUG entr
 StaticFormalBugLinkageChecker— Stage 11: links static-analysis bugs to formal results
 
 Design principles:
-- RTL bug classification is document-driven: the environment analysis
-  document (``07_{DUT}_env_analysis.md``) is the single source of truth.
+- RTL bug classification is document-driven: current failing assertions must agree with
+  the analysis in .formal_records.yaml.
 - Log parsing is centralised in ``parse_avis_log()`` (``formal_tools.py``)
   and cached via ``FormalStageContext`` across checkers in the same stage.
 - All return values use ``self._pass(msg)`` / ``self._fail(err, details, suggestion)``
@@ -39,6 +39,8 @@ import json
 import os
 import re
 import time
+from pathlib import Path
+from fractions import Fraction
 
 from ucagent import Checker
 from ucagent.util.log import info, warning
@@ -47,28 +49,32 @@ from ucagent.util.log import info, warning
 # Shared utilities – single source of truth
 from formal.skills.lib.formal_paths import FormalPaths
 from formal.skills.lib.formal_tools import (
-    parse_avis_log,
+    valid_sva_body,
     extract_property_code,
-    strip_prop_prefix,
+    assertion_links,
     extract_property_details,
     run_formal_verification,
-    extract_rtl_bug_from_analysis_doc,
+    generate_bug_report_doc,
     extract_static_bugs,
     summarize_execution,
     extract_python_test_functions,
     analyze_signal_coverage_usage,
     FormalStageContext,
     log_filename,
-    coverage_report_path,
     parse_coverage,
     required_script_commands,
     load_records,
     get_all_ck_from_records,
+    proof_rtl_files,
+    analysis_entry_numbers,
+    verify_bug_report,
+    proof_property_names,
     update_records_sva_body,
     save_records,
     auto_scaffold_analysis_entries,
     auto_scaffold_bug_entries,
     generate_planning_doc,
+    generate_env_analysis_doc,
     generate_basic_info_doc,
     generate_summary_doc,
     render_formal_environment,
@@ -81,7 +87,17 @@ class BaseFormalChecker(Checker):
     def __init__(self, dut_name, **kwargs):
         super().__init__()
         self.dut_name = dut_name
-        self.paths = FormalPaths(dut=dut_name)
+        self.accepted_ratio_threshold = float(kwargs.get("accepted_ratio_threshold", 100.0))
+        if not 0 <= self.accepted_ratio_threshold <= 100:
+            raise ValueError("accepted_ratio_threshold must be between 0 and 100")
+        self.paths = FormalPaths(dut=dut_name, out="formal_test")
+
+    def set_workspace(self, workspace):
+        """Use this checker's workspace and resolved output independently of other run sessions."""
+        cfg = getattr(self, "cfg", None)
+        values = cfg.get_value("_temp_cfg", {}) if cfg else {}
+        self.paths = FormalPaths(workspace=os.path.abspath(workspace), dut=self.dut_name, out=values.get("OUT"))
+        return super().set_workspace(workspace)
 
     def _pass(self, msg: str) -> tuple[bool, str]:
         return True, msg
@@ -89,47 +105,23 @@ class BaseFormalChecker(Checker):
     def _fail(self, err: str, details: str = "", suggestion: str = "") -> tuple[bool, dict]:
         return False, {"error": err, "details": details, "suggestion": suggestion}
 
-    def _ensure_tcl_executed(self, dep_paths: list, tcl_script_path: str, timeout: int = 300) -> tuple[bool, dict, bool]:
-        """
-        Ensures that the TCL script is re-executed if any dependency file
-        has uncommitted changes (detected via git dirty-file list).
-
-        When source files (checker.sv, wrapper.sv) are dirty, re-running the
-        EDA tool is mandatory and the log is guaranteed to be regenerated.
-
-        Returns: (is_success, error_result_or_none, was_executed)
-        """
-        need_rerun = False
-        rerun_reason = ""
-
-        # Check if any dependency file has uncommitted changes
+    def _read_records(self):
+        """Report malformed YAML before checking individual stage requirements."""
         try:
-            from ucagent.util import diff_ops
-            dirty_files = set(diff_ops.get_dirty_files(self.workspace))
-            for dep in dep_paths:
-                rel_dep = os.path.relpath(dep, self.workspace)
-                if rel_dep in dirty_files:
-                    need_rerun = True
-                    rerun_reason = f"{os.path.basename(dep)} has uncommitted changes"
-                    break
-        except (ValueError, Exception):
-            # Not a git repo or workspace not set — fallback: always rerun
-            need_rerun = True
-            rerun_reason = "Git status unavailable, running verification to be safe"
+            return load_records(self.paths.records_yaml), None
+        except (OSError, ValueError) as error:
+            return None, self._fail("Cannot read .formal_records.yaml", str(error),
+                                    "Correct the indicated file or field and rerun Check.")
 
-        if need_rerun:
-            info(f"🚀 {rerun_reason}, executing TCL script...")
-            res = run_formal_verification(tcl_script_path, timeout, records_path=self.paths.records_yaml)
-            if not res["success"]:
-                return False, {
-                    "error": "❌ TCL script execution failed",
-                    "details": f"{res['error']}\n{summarize_execution(res.get('stdout', ''), res.get('stderr', ''))}",
-                    "suggestion": "Please check the TCL script, checker.sv, and wrapper.sv for syntax errors"
-                }, True
-                
-            info("✅ TCL execution successful, logs updated")
-            
-        return True, {}, need_rerun
+    def _ensure_tcl_executed(self, timeout, *, require_existing=False):
+        """Re-render current records and reuse a proof only for identical inputs and evidence."""
+        try:
+            render_formal_environment(self.paths, load_records(self.paths.records_yaml))
+        except (OSError, ValueError) as error:
+            return {"success": False, "error": str(error)}
+        return run_formal_verification(self.paths.tcl, timeout, paths=self.paths, reuse=True,
+                                       require_existing=require_existing,
+                                       on_start=lambda worker: self.set_check_process(worker, timeout))
 
 
 class PlanningStructureChecker(BaseFormalChecker):
@@ -137,7 +129,9 @@ class PlanningStructureChecker(BaseFormalChecker):
 
     def do_check(self, timeout=0, **kwargs) -> tuple[bool, object]:
         """Validate planning fields in .formal_records.yaml and render the planning markdown."""
-        records = load_records(self.paths.records_yaml)
+        records, failure = self._read_records()
+        if failure:
+            return failure
         if not records or not records.planning:
             return self._fail(
                 "❌ planning data missing in .formal_records.yaml",
@@ -163,7 +157,9 @@ class PlanningStructureChecker(BaseFormalChecker):
                 details="\n".join(f"  - {e}" for e in errors),
             )
 
-        generate_planning_doc(records, self.paths.planning)
+        if not generate_planning_doc(records, self.paths.planning):
+            return self._fail(f"Could not render {os.path.basename(self.paths.planning)}",
+                              suggestion="Check planning fields and the report path, then rerun Check.")
         info(f"Auto-generated planning doc: {self.paths.planning}")
         return self._pass("✅ Planning section is complete and rendered.")
 
@@ -173,7 +169,9 @@ class BasicInfoStructureChecker(BaseFormalChecker):
 
     def do_check(self, timeout=0, **kwargs) -> tuple[bool, object]:
         """Validate basic_info fields in .formal_records.yaml and render the basic info markdown."""
-        records = load_records(self.paths.records_yaml)
+        records, failure = self._read_records()
+        if failure:
+            return failure
         if not records or not records.basic_info:
             return self._fail(
                 "❌ basic_info data missing in .formal_records.yaml",
@@ -239,10 +237,7 @@ class BasicInfoStructureChecker(BaseFormalChecker):
             if not isinstance(parameter, dict) or any(not str(parameter.get(key, "")).strip()
                     for key in ("name", "default", "range", "desc")):
                 errors.append(f"parameters[{index}] must contain name/default/range/desc")
-        clock_reset = (basic_info.get("clock_reset", {}) or {})
-        clock_count = str(clock_reset.get("clock_count", "")).strip()
-        if clock_count and clock_count != "0" and not str(clock_reset.get("clock_signal", "")).strip():
-            errors.append("clock_reset.clock_signal is empty for a clocked DUT")
+        errors.extend(validate_extra_config_against_design(records))
         if not basic_info.get("core_functions"):
             errors.append("core_functions is empty")
         if not basic_info.get("correctness_requirements"):
@@ -265,8 +260,6 @@ class FormalSpecJsonChecker(BaseFormalChecker):
 
     """Validates the spec structure in .formal_records.yaml."""
 
-    _VALID_STYLES = {"assume", "comb", "seq", "cover"}
-
     def __init__(self, dut_name, check_level="ck", **kwargs):
         super().__init__(dut_name, **kwargs)
         self._counts = {"fg": 0, "fc": 0, "ck": 0}
@@ -281,7 +274,9 @@ class FormalSpecJsonChecker(BaseFormalChecker):
                 suggestion="Restore .formal_records.yaml and fill spec.function_groups per guide_doc/functions_and_checks.md.",
             )
 
-        records = load_records(records_path)
+        records, failure = self._read_records()
+        if failure:
+            return failure
         if not records or not records.spec:
             return self._fail(
                 "❌ Spec structure missing in .formal_records.yaml",
@@ -293,7 +288,7 @@ class FormalSpecJsonChecker(BaseFormalChecker):
             return self._fail("❌ spec.function_groups is empty. Define at least one function group (FG).")
 
         errors = []
-        fg_ids = set()
+        fg_ids, fc_ids = set(), set()
         fc_count = 0
         ck_count = 0
 
@@ -302,6 +297,10 @@ class FormalSpecJsonChecker(BaseFormalChecker):
             if not fg_id:
                 errors.append("A function group is missing 'id' field.")
                 continue
+            if not fg_id.startswith("FG-") or not fg_id[3:].strip():
+                errors.append(f"{fg_id}: Use FG- followed by a group name.")
+            if fg_id in fg_ids:
+                errors.append(f"Duplicate FG id '{fg_id}'. Use a unique id for each group.")
             fg_ids.add(fg_id)
 
             functions = fg.functions
@@ -317,32 +316,28 @@ class FormalSpecJsonChecker(BaseFormalChecker):
                 if not fc_id:
                     errors.append(f"{fg_id}: A function is missing 'id' field.")
                     continue
+                if self._check_level in ("fc", "ck"):
+                    if not fc_id.startswith("FC-") or not fc_id[3:].strip():
+                        errors.append(f"{fg_id}: Use FC- followed by a function name for '{fc_id}'.")
+                    if fc_id in fc_ids:
+                        errors.append(f"{fg_id}: Duplicate FC id '{fc_id}'. Use a unique id for each function.")
+                    fc_ids.add(fc_id)
                 fc_count += 1
 
-                # CK-level checks (ck level only)
+                ck_count += len(fc.check_points)
                 if self._check_level == "ck":
-                    cks = fc.check_points
-                    if not cks:
+                    if not fc.check_points:
                         errors.append(f"{fc_id}: No check_points (CK) defined.")
-                        continue
+                    for ck in fc.check_points:
+                        required_group = {"assume": "FG-API", "cover": "FG-COVERAGE"}.get(ck.style.lower())
+                        if required_group and fg_id != required_group:
+                            errors.append(f"{ck.id}: Place {ck.style} checkpoints in {required_group}.")
 
-                    for ck in cks:
-                        ck_id = ck.id
-                        style = ck.style
-                        if not ck_id:
-                            errors.append(f"{fc_id}: A check_point is missing 'id' field.")
-                            continue
-                        if not ck_id.startswith("CK-"):
-                            errors.append(f"{ck_id}: CK id must start with 'CK-'.")
-                        if style.lower() not in self._VALID_STYLES:
-                            errors.append(
-                                f"{ck_id}: Invalid style '{style}'. "
-                                f"Must be one of: {', '.join(sorted(self._VALID_STYLES))}"
-                            )
-                        ck_count += 1
-                else:
-                    # Count CKs for display even if not validating
-                    ck_count += len(fc.check_points)
+        if self._check_level == "ck":
+            try:
+                proof_property_names(records)
+            except ValueError as error:
+                errors.append(str(error))
 
         for required in ("FG-API", "FG-COVERAGE"):
             if required not in fg_ids:
@@ -394,7 +389,9 @@ class PropertyStructureChecker(BaseFormalChecker):
         if not os.path.exists(records_path):
             return self._fail(f"Records file {records_path} not found.")
 
-        records = load_records(records_path)
+        records, failure = self._read_records()
+        if failure:
+            return failure
         if not records or not records.spec:
             return self._fail("No spec found in records.")
 
@@ -407,7 +404,7 @@ class PropertyStructureChecker(BaseFormalChecker):
                 for ck in fc_item.check_points:
                     ck_count += 1
                     body = ck.sva_body or ""
-                    if body and "[LLM-TODO]" not in body and "1'b1;" not in body:
+                    if valid_sva_body(body):
                         implemented_count += 1
                     else:
                         errors.append(f"Missing or placeholder SVA implementation in YAML for '{ck.id}'")
@@ -443,18 +440,11 @@ class ScriptGenerationChecker(BaseFormalChecker):
     """Integrated checker for the script_generation stage."""
     def do_check(self, timeout=300, **kwargs) -> tuple[bool, object]:
         """Validates the formal verification script (TCL)."""
-        records = load_records(self.paths.records_yaml)
+        records, failure = self._read_records()
+        if failure:
+            return failure
         if not records:
             return self._fail("❌ .formal_records.yaml not found", suggestion="Run previous stages first.")
-
-        clock_cfg, reset_cfg = get_primary_clock_reset(records)
-        mismatches = validate_extra_config_against_design(records)
-        if mismatches:
-            return self._fail(
-                "❌ basic_info.clock_reset does not match DUT interface description",
-                details="\n".join(f"  - {item}" for item in mismatches),
-                suggestion="Update .formal_records.yaml.basic_info.clock_reset and related input port signal_type fields before rendering formal.tcl and wrapper.",
-            )
 
         try:
             render_formal_environment(self.paths, records)
@@ -471,6 +461,7 @@ class ScriptGenerationChecker(BaseFormalChecker):
         with open(tcl_path, 'r', encoding='utf-8') as f:
             tcl_content = f.read()
 
+        clock_cfg, reset_cfg = get_primary_clock_reset(records)
         required_cmds = ["read_design", "prove"]
         if clock_cfg.get("signal"):
             required_cmds.append("def_clk")
@@ -488,7 +479,7 @@ class ScriptGenerationChecker(BaseFormalChecker):
         info("🚀 Step 2/2: Executing TCL script and validating...")
         res = run_formal_verification(tcl_path, timeout,
                                       on_start=lambda w: self.set_check_process(w, timeout),
-                                      records_path=self.paths.records_yaml)
+                                      paths=self.paths)
 
         if not res["success"]:
             err = res.get("error", "Unknown error")
@@ -515,6 +506,8 @@ class ScriptGenerationChecker(BaseFormalChecker):
                 f"The next stage will involve analyzing these failures."
             )
 
+        if parsed.get("trivially_true"):
+            return self._pass(f"Verification produced {len(parsed['trivially_true'])} TRIVIALLY_TRUE properties for analysis.")
         return self._pass("✅ Script generation checks passed. All properties passed.")
 
 
@@ -523,187 +516,80 @@ class EnvironmentAnalysisChecker(BaseFormalChecker):
     """Validates the environment analysis document against log results."""
 
     VALID_TT_ROOT_CAUSES = {"ASSUME_TOO_STRONG", "SIGNAL_CONSTANT", "WRAPPER_ERROR", "DESIGN_EXPECTED"}
-    VALID_TT_ACTIONS = {"FIXED", "ACCEPTED"}
-    VALID_FA_RESOLUTIONS = {"RTL_BUG", "ENV_FIXED", "ENV_PENDING", "COVER_EXPECTED_FAIL"}
 
     def __init__(self, dut_name, accepted_ratio_threshold=50.0, **kwargs):
-        super().__init__(dut_name, **kwargs)
-        self.accepted_ratio_threshold = accepted_ratio_threshold
+        super().__init__(dut_name, accepted_ratio_threshold=accepted_ratio_threshold, **kwargs)
 
-    # _extract_prop_code is replaced by extract_property_code() from formal_tools.
-
-
-    # -------------------------------------------------------------------------
-    # Validation sub-methods (extracted from do_check step 6)
-    # -------------------------------------------------------------------------
-    def _validate_completeness(self, tt_props, false_props, cover_fail, tt_entries, fa_entries):
-        """Validate that every abnormal log property has a corresponding doc entry.
-
-        Uses strip_prop_prefix() to normalize both sides before comparison,
-        so 'A_CK_X', 'CK_X', and 'M_CK_X' all match the same core name.
-
-        Returns a list of error strings (empty if all complete).
-        """
+    @classmethod
+    def validate_analysis(cls, records, log, checker_content, threshold):
+        """Validate the current classifications and retain resolved entries for the audit trail."""
+        analysis = records.analysis
+        if not analysis:
+            if log["trivially_true"] or log["false"] or log["cover_fail"]:
+                return ["Missing analysis in .formal_records.yaml. Recheck the environment analysis."]
+            return []
         errors = []
-
-        # Build normalized lookup: core_name -> original entry key
-        tt_core = {strip_prop_prefix(k): k for k in tt_entries}
-        fa_core = {strip_prop_prefix(k): k for k in fa_entries}
-
-        # 6a: every TT prop must have a <TT-*> entry
-        missing_tt = [p for p in tt_props if strip_prop_prefix(p) not in tt_core]
-        if missing_tt:
-            errors.append(
-                f"❌ {len(missing_tt)} TRIVIALLY_TRUE properties missing analysis in document:\n"
-                + "\n".join(f"  - {p} (needs a <TT-NNN> entry)" for p in missing_tt)
-                + f"\n  Log properties (normalized): {[strip_prop_prefix(p) for p in tt_props]}"
-                + f"\n  Doc entries (normalized):     {list(tt_core.keys())}"
-            )
-
-        # 6b: every FALSE prop must have a <FA-*> entry
-        missing_fa = [p for p in (false_props + cover_fail) if strip_prop_prefix(p) not in fa_core]
-        if missing_fa:
-            errors.append(
-                f"❌ {len(missing_fa)} FALSE properties missing analysis in document:\n"
-                + "\n".join(f"  - {p} (needs a <FA-NNN> entry)" for p in missing_fa)
-                + f"\n  Log properties (normalized): {[strip_prop_prefix(p) for p in (false_props + cover_fail)]}"
-                + f"\n  Doc entries (normalized):     {list(fa_core.keys())}"
-            )
-
+        for prefix, entries, labels in (
+            ("TT", analysis.tt_entries, set(log["trivially_true"])),
+            ("FA", analysis.fa_entries, set(log["false"] + log["cover_fail"])),
+        ):
+            try:
+                analysis_entry_numbers(entries, prefix)
+            except ValueError as error:
+                errors.append(str(error))
+            missing = labels.difference(e.prop_name for e in entries)
+            if missing:
+                errors.append(f"Missing {prefix} analysis for {', '.join(sorted(missing)[:10])}")
+            for entry in entries:
+                label = entry.prop_name
+                if not entry.analysis.strip() or "[LLM-TODO" in entry.analysis:
+                    errors.append(f"{entry.id} {label}: fill analysis with the evidence and reason")
+                if label in labels:
+                    if (entry.proof_id != records.run_results.proof_id or
+                            entry.sva_code != extract_property_code(checker_content, label)):
+                        errors.append(f"{entry.id} {label}: proof changed. Recheck the environment analysis.")
+                if prefix == "TT":
+                    if entry.root_cause not in cls.VALID_TT_ROOT_CAUSES:
+                        errors.append(f"{entry.id} {label}: set root_cause per guide_doc/env_analysis.md")
+                    required = "ACCEPTED" if label in labels else "FIXED"
+                    if entry.action != required:
+                        errors.append(f"{entry.id} {label}: current proof requires action {required}")
+                else:
+                    expected = ("RTL_BUG" if label in log["false"] else
+                                "COVER_EXPECTED_FAIL" if label in log["cover_fail"] else "ENV_FIXED")
+                    if entry.resolution != expected:
+                        errors.append(f"{entry.id} {label}: justify {expected} or correct the environment and rerun the proof")
+                    kind = "cover" if label.startswith("C_") else "assert"
+                    if entry.prop_type != kind:
+                        errors.append(f"{entry.id} {label}: set prop_type to {kind}")
+        count = sum(e.action == "ACCEPTED" for e in analysis.tt_entries)
+        total = len(analysis.tt_entries)
+        if count * 100 > threshold * total:
+            errors.append(f"TRIVIALLY_TRUE ACCEPTED ratio {count}/{total} exceeds {threshold:g}%. "
+                          "Review the constraints and rerun the proof.")
         return errors
 
-    @staticmethod
-    def _is_unfilled(value: str) -> bool:
-        """Check if a field value is an unfilled scaffold placeholder."""
-        v = value.strip()
-        return not v or v == "[LLM-TODO]" or v.startswith("[LLM-TODO")
-
-    def _validate_entry_quality(self, tt_entries, fa_entries):
-        """Validate field completeness, enum values, ACCEPTED ratio, and ENV_PENDING gate.
-
-        Returns ``(errors, warnings)`` — both lists of strings.
-        """
-        errors = []
-        warnings = []
-
-        # 6c: ACCEPTED ratio threshold
-        if tt_entries:
-            accepted_count = sum(
-                1 for e in tt_entries.values()
-                if e.get("action", "").strip().upper() == "ACCEPTED"
-            )
-            total_tt = len(tt_entries)
-            accepted_ratio = (accepted_count / total_tt * 100) if total_tt > 0 else 0
-            if accepted_ratio > self.accepted_ratio_threshold:
-                errors.append(
-                    f"❌ ACCEPTED ratio for TRIVIALLY_TRUE too high: "
-                    f"{accepted_count}/{total_tt} = {accepted_ratio:.0f}% "
-                    f"(threshold: {self.accepted_ratio_threshold:.0f}%)\n"
-                    f"  → Too many TRIVIALLY_TRUE properties accepted without fixing. "
-                    f"Review and fix the underlying assume constraints."
-                )
-
-        # 6d: Field completeness, [LLM-TODO] detection, and enum validity
-        _TT_REQUIRED = ["root_cause", "action", "analysis"]
-        for prop, entry in tt_entries.items():
-            for field_key in _TT_REQUIRED:
-                val = entry.get(field_key, "")
-                if val is None or self._is_unfilled(str(val)):
-                    errors.append(
-                        f"❌ <TT> entry '{prop}': field '{field_key}' "
-                        f"is unfilled. Fill this in .formal_records.yaml → analysis.tt_entries."
-                    )
-
-            root_cause = entry.get("root_cause")
-            action     = entry.get("action")
-            if root_cause and not self._is_unfilled(str(root_cause)):
-                if str(root_cause).upper() not in self.VALID_TT_ROOT_CAUSES:
-                    warnings.append(
-                        f"⚠️  <TT> entry '{prop}' has unknown root cause: '{root_cause}'."
-                    )
-            if action and not self._is_unfilled(str(action)):
-                if str(action).upper() not in self.VALID_TT_ACTIONS:
-                    errors.append(f"❌ <TT> entry '{prop}' has invalid action: '{action}'.")
-
-        _FA_REQUIRED = ["resolution", "analysis"]
-        for prop, entry in fa_entries.items():
-            for field_key in _FA_REQUIRED:
-                val = entry.get(field_key, "")
-                if val is None or self._is_unfilled(str(val)):
-                    errors.append(
-                        f"❌ <FA> entry '{prop}': field '{field_key}' "
-                        f"is unfilled. Fill this in .formal_records.yaml → analysis.fa_entries."
-                    )
-
-            resolution = entry.get("resolution")
-            if resolution and not self._is_unfilled(str(resolution)):
-                if str(resolution).upper() not in self.VALID_FA_RESOLUTIONS:
-                    errors.append(f"❌ <FA> entry '{prop}' has invalid resolution: '{resolution}'.")
-
-        # 6e: ENV_PENDING resolution gate
-        unresolved_env = [
-            prop for prop, entry in fa_entries.items()
-            if entry.get("resolution", "").strip().upper() == "ENV_PENDING"
-        ]
-        if unresolved_env:
-            errors.append(
-                f"❌ {len(unresolved_env)} ENV_PENDING properties are analyzed but NOT yet resolved:\n"
-                + "\n".join(f"  - '{p}'" for p in unresolved_env) + "\n"
-                f"  Hint: Re-run verification after adding/modifying assume constraints, "
-                f"then update the 'resolution' field to 'ENV_FIXED'."
-            )
-
-        return errors, warnings
-
-    # -------------------------------------------------------------------------
-    # Main check
-    # -------------------------------------------------------------------------
     def do_check(self, timeout=300, **kwargs) -> tuple:
         """Validates the formal environment analysis report."""
-        log_path = self.paths.log
-        checker_path = self.paths.checker
-        analysis_path = self.paths.analysis
-        wrapper_path = self.paths.wrapper
-
-        # Step 0: Ensure TCL is executed (updates records.run_results)
-        exec_success, exec_result, was_rerun = self._ensure_tcl_executed(
-            [checker_path, wrapper_path], self.paths.tcl, timeout
-        )
-        if not exec_success:
-            return self._fail(**exec_result)
-
-        # Step 1: Load records (which now contains proactive run_results)
+        result = self._ensure_tcl_executed(timeout)
+        if not result["success"]:
+            return self._fail("Formal verification failed", result["error"],
+                              "Check the selected RTL and SVA properties, then rerun Check.")
         records_path = self.paths.records_yaml
-        records = load_records(records_path)
+        records, failure = self._read_records()
+        if failure:
+            return failure
         if not records or not records.run_results:
-            return self._fail("❌ No run results found in .formal_records.yaml. Ensure TCL has been executed.")
-
+            return self._fail("Missing proof results in .formal_records.yaml",
+                              suggestion="Check the current proof and rerun Check.")
         run_res = records.run_results
-        tt_props = run_res.tt_properties
-        all_fail = run_res.failing_properties
-        # Distinguish between failing asserts and failing covers
-        false_props = [p for p in all_fail if not (p.startswith("C_") or "COVER" in p.upper())]
-        cover_fail = [p for p in all_fail if (p.startswith("C_") or "COVER" in p.upper())]
-        
-        # Reconstruct parsed log dict for downstream tools
-        log_result_dict = {
-            "pass": [], # We don't track passing ones explicitly in run_results for space
-            "trivially_true": tt_props,
-            "false": false_props,
-            "cover_pass": [], 
-            "cover_fail": cover_fail,
-        }
+        log_result_dict = result["parsed_log"]
+        tt_props = log_result_dict["trivially_true"]
+        false_props = log_result_dict["false"]
+        cover_fail = log_result_dict["cover_fail"]
+        checker_path = self.paths.checker
 
         info(f"🔍 Analysis data loaded from YAML (Timestamp: {run_res.timestamp})")
-
-        # --- Diagnostic output ---
-        checker_content = FormalStageContext.get_or_create(self).get_checker_content(checker_path)
-        if tt_props:
-            info(f"⚠️  {len(tt_props)} TRIVIALLY_TRUE properties detected.")
-        if all_fail:
-            for prop in all_fail:
-                code = extract_property_code(checker_content, prop)
-                info(f"❌ FALSE: {prop}\n  SVA code:\n{code}")
 
         # Step 2: Convergence Check
         history = run_res.iteration_history
@@ -725,49 +611,17 @@ class EnvironmentAnalysisChecker(BaseFormalChecker):
                 if p2_fail <= prev_fail:
                     conv_msg += "⚠️  STAGNATION: Fail count has not decreased for 3 iterations.\n"
 
-        # --- Auto Scaffolding: YAML analysis entries ---
-        # Note: raw log_result converted back to dict for the helper if needed, 
-        # or update helper to accept RunResults.
-        log_result_dict = {
-            "trivially_true": tt_props,
-            "false": false_props,
-            "cover_fail": cover_fail
-        }
-        if auto_scaffold_analysis_entries(records, log_result_dict, checker_content):
-            save_records(records_path, records)
-            info("🏗️ Automatically scaffolded [LLM-TODO] entries in .formal_records.yaml")
-
-        # Step 4-5: Load entries for validation
-        json_has_analysis = False
-        tt_entries = {}
-        fa_entries = {}
-        
-        if records.analysis:
-            json_has_analysis = True
-            tt_entries = {e.prop_name: e.model_dump() for e in records.analysis.tt_entries}
-            fa_entries = {e.prop_name: e.model_dump() for e in records.analysis.fa_entries}
-
-        if not json_has_analysis:
-            summary_lines = [
-                f"📊 Log Summary: {run_res.stats.get('pass_count')} pass, {run_res.stats.get('tt_count')} TT, "
-                f"{run_res.stats.get('fail_count')} assert fail, {run_res.stats.get('cover_fail_count')} cover fail",
-            ]
-            if conv_msg: summary_lines.append(f"\n{conv_msg}")
-
-            return False, {
-                "error": "❌ Environment analysis not found in .formal_records.yaml",
-                "details": f"Run sva-audit to fill analysis entries.",
-                "log_summary": "\n".join(summary_lines),
-                "iteration": len(history),
-            }
-
-
-        # Step 6: Dual-source validation (log × analysis doc)
-        # Note: checker.sv is no longer a validation source — analysis doc is sole truth for bug classification
-        errors = self._validate_completeness(tt_props, false_props, cover_fail, tt_entries, fa_entries)
-        quality_errors, warnings = self._validate_entry_quality(tt_entries, fa_entries)
-        errors.extend(quality_errors)
-
+        try:
+            checker_content = Path(checker_path).read_text(encoding="utf-8")
+            if auto_scaffold_analysis_entries(records, log_result_dict, checker_content):
+                save_records(records_path, records)
+            errors = self.validate_analysis(records, log_result_dict, checker_content, self.accepted_ratio_threshold)
+        except (OSError, ValueError) as error:
+            return self._fail("Cannot verify analysis in .formal_records.yaml", str(error),
+                              "Correct the indicated entries using guide_doc/env_analysis.md and rerun Check.")
+        tt_entries = {e.prop_name: e.model_dump() for e in records.analysis.tt_entries}
+        fa_entries = {e.prop_name: e.model_dump() for e in records.analysis.fa_entries}
+        warnings = []
         # --- 6f: Convergence warnings ---
         if conv_msg:
             warnings.append(conv_msg)
@@ -775,17 +629,17 @@ class EnvironmentAnalysisChecker(BaseFormalChecker):
         # Build report
         report = {
             "log_summary": {
-                "assert_pass": run_res.stats.get("pass_count", 0),
+                "assert_pass": len(log_result_dict["pass"]),
                 "assert_trivially_true": len(tt_props),
                 "assert_fail": len(false_props),
-                "cover_pass": run_res.stats.get("cover_pass_count", 0),
+                "cover_pass": len(log_result_dict["cover_pass"]),
                 "cover_fail": len(cover_fail),
             },
             "doc_summary": {
                 "tt_entries": len(tt_entries),
                 "fa_entries": len(fa_entries),
                 "rtl_bug_count": sum(1 for e in fa_entries.values()
-                                     if e.get("resolution", "").strip().upper() == "RTL_BUG"),
+                                     if (e.get("resolution") or "").strip().upper() == "RTL_BUG"),
             },
             "iteration": len(history),
         }
@@ -801,27 +655,23 @@ class EnvironmentAnalysisChecker(BaseFormalChecker):
             )
             return False, report
 
-        # All checks passed — auto-regenerate markdown from YAML
-        try:
-            from formal.skills.lib.formal_tools import generate_env_analysis_doc
-            generate_env_analysis_doc(records, log_result_dict, self.paths.analysis)
-            info(f"Auto-regenerated analysis doc: {self.paths.analysis}")
-        except Exception as e:
-            info(f"Warning: Could not regenerate analysis doc: {e}")
+        if not generate_env_analysis_doc(records, log_result_dict, self.paths.analysis):
+            return self._fail(f"Could not render {os.path.basename(self.paths.analysis)}",
+                              suggestion="Check analysis entries and the report path, then rerun Check.")
 
         # Build summary
         tt_fixed = sum(1 for e in tt_entries.values()
-                       if e.get("action", "").strip().upper() == "FIXED")
+                       if (e.get("action") or "").strip().upper() == "FIXED")
         tt_accepted = sum(1 for e in tt_entries.values()
-                          if e.get("action", "").strip().upper() == "ACCEPTED")
+                          if (e.get("action") or "").strip().upper() == "ACCEPTED")
         fa_rtl_bug = sum(1 for e in fa_entries.values()
-                         if e.get("resolution", "").strip().upper() == "RTL_BUG")
+                         if (e.get("resolution") or "").strip().upper() == "RTL_BUG")
         fa_env_fixed = sum(1 for e in fa_entries.values()
-                           if e.get("resolution", "").strip().upper() == "ENV_FIXED")
+                           if (e.get("resolution") or "").strip().upper() == "ENV_FIXED")
         fa_env_pending = sum(1 for e in fa_entries.values()
-                             if e.get("resolution", "").strip().upper() == "ENV_PENDING")
+                             if (e.get("resolution") or "").strip().upper() == "ENV_PENDING")
         fa_cover_expected = sum(1 for e in fa_entries.values()
-                                if e.get("resolution", "").strip().upper() == "COVER_EXPECTED_FAIL")
+                                if (e.get("resolution") or "").strip().upper() == "COVER_EXPECTED_FAIL")
 
         report["message"] = (
             f"✅ Environment analysis validation passed (iteration #{len(history)})\n"
@@ -844,48 +694,49 @@ class EnvironmentAnalysisChecker(BaseFormalChecker):
 # Coverage Analysis  (Stage 8)
 # =============================================================================
 
+def _meets_coverage(coi, threshold):
+    """Compare measured counts directly, including when the displayed percent is rounded."""
+    nets = coi["nets"]
+    return 100 * nets["covered"] >= Fraction(str(threshold)) * nets["total"]
+
+
 class CoverageAnalysisChecker(BaseFormalChecker):
     """Coverage analysis checker for the coverage_analysis_and_optimization stage."""
 
     def __init__(self, dut_name, **kwargs):
         super().__init__(dut_name, **kwargs)
         self.coi_threshold = float(kwargs.get("coi_threshold", 100.0))
+        if not 0 <= self.coi_threshold <= 100:
+            raise ValueError("coi_threshold must be between 0 and 100")
 
     def do_check(self, timeout=300, **kwargs) -> tuple[bool, object]:
-        """Validates formal verification COI coverage."""
+        """Check measured Nets coverage against the configured threshold."""
+        result = self._ensure_tcl_executed(timeout)
+        if not result["success"]:
+            return self._fail("Formal verification failed", result["error"],
+                              "Check the selected RTL and SVA properties, then rerun Check.")
+        try:
+            coi = parse_coverage(self.paths.tests)
+        except (OSError, ValueError) as error:
+            return self._fail("Invalid or missing avis/fanin.rep", str(error),
+                              "Regenerate the COI report for the current design and rerun Check.")
 
-
-        checker_path = self.paths.checker
-        fanin_path = coverage_report_path(self.paths.tests)
-
-        # Step 1: Ensure TCL is executed if dependency files changed
-        exec_success, exec_result, was_rerun = self._ensure_tcl_executed(
-            [checker_path], self.paths.tcl, timeout
-        )
-        if not exec_success:
-            exec_result["suggestion"] = "Please check checker.sv and wrapper.sv for syntax errors"
-            return self._fail(err=exec_result.get("error", ""), details=exec_result.get("details", ""), suggestion=exec_result.get("suggestion", ""))
-
-        # Step 2: Parse coverage via adapter
-        info(f"🔍 Parsing COI coverage report...")
-        coi = parse_coverage(self.paths.tests)
-
-        overall_pct = coi.get("overall_pct", 0.0)
-        uncovered = coi.get("uncovered", [])
-        all_ok = overall_pct >= self.coi_threshold
+        nets = coi["nets"]
+        overall_pct = coi["overall_pct"]
+        uncovered = coi["uncovered"]
+        all_ok = _meets_coverage(coi, self.coi_threshold)
 
         report = {
-            "Threshold": f">= {self.coi_threshold:.0f}%",
-            "Overall COI Pct": f"{overall_pct:.1f}%",
+            "Threshold": f">= {self.coi_threshold:g}%",
+            "Overall COI Pct": f"{overall_pct:.4f}%",
             "Uncovered Signal Count": len(uncovered),
             "Uncovered Signals (First 30)": uncovered[:30],
         }
 
-        # Add detailed metrics if explicitly populated (e.g. FormalMC)
-        if "nets" in coi:
-            report["Nets COI"] = f"{coi['nets']['pct']:.1f}% ({coi['nets']['covered']}/{coi['nets']['total']})"
-        if "dffs" in coi:
-            report["Dffs COI"] = f"{coi['dffs']['pct']:.1f}% ({coi['dffs']['covered']}/{coi['dffs']['total']})"
+        for key in ("nets", "dffs"):
+            if key in coi:
+                metric = coi[key]
+                report[f"{key.title()} COI"] = f"{metric['pct']:.4f}% ({metric['covered']}/{metric['total']})"
 
         if all_ok:
             return True, {
@@ -894,7 +745,7 @@ class CoverageAnalysisChecker(BaseFormalChecker):
             }
         else:
             issues = [
-                f"Insufficient COI: {overall_pct:.1f}% < {self.coi_threshold:.0f}%\n"
+                f"Insufficient COI: {nets['covered']}/{nets['total']} Nets covered, need >= {self.coi_threshold:g}%\n"
                 f"  → Check the 'FormalMC' output to find which logic is not influenced by assertions.\n"
                 f"  → Typically, you should write assertions monitoring the uncovered signals, or trace to find unused logic."
             ]
@@ -941,7 +792,7 @@ class CoverageAnalysisChecker(BaseFormalChecker):
             return False, {
                 "error": "\n".join(issues),
                 "report": report,
-                "suggestion": f"View complete list of uncovered signals: {fanin_path}"
+                "suggestion": f"View complete list of uncovered signals: {self.paths.fanin}"
             }
 
 
@@ -950,242 +801,150 @@ class CoverageAnalysisChecker(BaseFormalChecker):
 # Counterexample Python Test Generation Checker
 # =============================================================================
 
+def _classified_defects(checker, timeout):
+    """Read current classifications only after matching them against the latest proof."""
+    proof = checker._ensure_tcl_executed(timeout, require_existing=True)
+    if not proof["success"]:
+        raise ValueError(proof["error"])
+    records = load_records(checker.paths.records_yaml)
+    if not records or not records.run_results:
+        raise ValueError("Missing proof results in .formal_records.yaml")
+    log = proof["parsed_log"]
+    errors = EnvironmentAnalysisChecker.validate_analysis(
+        records, log, Path(checker.paths.checker).read_text(encoding="utf-8"), checker.accepted_ratio_threshold)
+    if errors:
+        raise ValueError("\n".join(errors[:10]))
+    return records, log["false"], log
+
+
 class CounterexampleTestgenChecker(BaseFormalChecker):
-    """Validates generated Python counterexample test cases."""
+    """Validate the structure of the tests for current RTL defects."""
 
     def do_check(self, timeout=0, **kwargs) -> tuple[bool, object]:
-        """Validates that counterexample test cases are correctly generated."""
-        analysis_path = self.paths.analysis
-        test_path = self.paths.test_file
+        """Check exact, unique test names and executable assertions and cleanup in each test."""
+        try:
+            _, defects, _ = _classified_defects(self, timeout)
+        except (ValueError, OSError) as error:
+            return self._fail("Check the current proof and .formal_records.yaml", str(error),
+                              "Update the environment analysis for this DUT and rerun Check.")
+        path = Path(self.paths.test_file)
+        try:
+            if not defects:
+                lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+                if not any(line.lstrip("# ").strip() for line in lines) or any(not line.startswith("#") for line in lines):
+                    raise ValueError("Leave only a comment explaining why no counterexample tests are required.")
+                return self._pass("No RTL_BUG properties to reproduce.")
+            functions = extract_python_test_functions(str(path), paths=self.paths)
+        except (OSError, SyntaxError, ValueError) as error:
+            return self._fail(f"Invalid counterexample file: {path.name}", str(error),
+                              f"Create or correct {path.name} following guide_doc/counterexample.md.")
 
-        # Step 1: Extract RTL bugs from analysis document
-        ctx = FormalStageContext.get_or_create(self)
-        rtl_bugs = ctx.get_rtl_bug_properties(analysis_path)
-        info(f"Found {len(rtl_bugs)} RTL_BUG properties from analysis document")
-
-        # Step 2: Check test file existence
-        if not os.path.exists(test_path):
-            if not rtl_bugs:
-                return self._fail(
-                    "❌ Test file does not exist",
-                    details=(
-                        f"Please create '{self.paths.test_file}'. "
-                        "Since no RTL_BUG properties were found, "
-                        "the file should contain a comment explaining that no RTL defects "
-                        "were found and no counterexample tests are required."
-                    ),
-                )
-            return self._fail(
-                "❌ Test file does not exist",
-                details=(
-                    f"Please create '{self.paths.test_file}' with test functions "
-                    f"for the following {len(rtl_bugs)} RTL_BUG properties: "
-                    f"{', '.join(rtl_bugs)}"
-                ),
-            )
-
-        # Step 3: No RTL bugs case
-        if not rtl_bugs:
-            return True, {
-                "message": "✅ No RTL_BUG properties found; test file exists",
-                "note": "Consider adding a comment indicating no RTL defects were found",
-            }
-
-        # Step 3: Extract implemented test functions
-        impl_functions = extract_python_test_functions(test_path)
-        if not impl_functions:
-            return self._fail(
-                f"❌ No test_cex_* functions found in {self.paths.test_file}",
-                details=(
-                    f"Found {len(rtl_bugs)} RTL_BUG properties but no "
-                    "counterexample test functions. Each RTL_BUG property "
-                    "needs a corresponding test_cex_* function."
-                ),
-            )
-
-        # Step 5: Check coverage — each RTL bug should have a test
-        # Normalize names: A_CK_XXX -> ck_xxx for matching test_cex_ck_xxx
+        expected = {"test_cex_" + label.removeprefix("A_").lower() for label in defects}
         errors = []
-
-        # Build a mapping from normalized CK name to test function
-        covered_bugs = set()
-        for bug_prop in rtl_bugs:
-            # Normalize: A_CK_XXX -> ck_xxx (strip prefix then lowercase)
-            normalized = strip_prop_prefix(bug_prop).lower()
-
-            # Exact matching: test function name must end with the normalized property name
-            # e.g., test_cex_ck_core_arith_result should match ck_core_arith_result
-            found = False
-            for func_name in impl_functions:
-                func_suffix = func_name.lower().removeprefix('test_cex_')
-                if func_suffix == normalized or func_name.lower().endswith('_' + normalized):
-                    found = True
-                    covered_bugs.add(bug_prop)
-                    break
-
-            if not found:
-                errors.append(
-                    f"Missing test for RTL_BUG property '{bug_prop}': "
-                    f"expected a function like 'test_cex_{normalized}'"
-                )
-
-        # Step 6: Validate test function quality
-        quality_warnings = []
-        for func_name, info_dict in impl_functions.items():
-            if not info_dict['has_assert']:
-                errors.append(
-                    f"Function '{func_name}' has no assert statement. "
-                    "Each counterexample test must verify expected vs actual output."
-                )
-            if not info_dict['has_finish']:
-                quality_warnings.append(
-                    f"Function '{func_name}' missing dut.Finish() call. "
-                    "This may cause resource leaks."
-                )
-
+        if len(expected) != len(defects):
+            errors.append("Distinct assertions need distinct lowercase test names. Rename conflicting CK identifiers.")
+        for name in sorted(expected - functions.keys()):
+            errors.append(f"Missing test {name}")
+        for name in sorted(functions.keys() - expected):
+            errors.append(f"Unexpected test {name}")
+        for name, evidence in functions.items():
+            if not evidence["has_assert"]:
+                errors.append(f"{name}: assert an actual dut output or its saved value inside try")
+            if not evidence["has_finish"]:
+                errors.append(f"{name}: call dut.Finish() in finally")
         if errors:
-            result = {
-                "error": f"❌ Counterexample test validation failed ({len(errors)} issues)",
-                "issues": errors,
-                "rtl_bugs_total": len(rtl_bugs),
-                "covered": len(covered_bugs),
-                "test_functions_found": list(impl_functions.keys()),
-            }
-            if quality_warnings:
-                result["warnings"] = quality_warnings
-            return False, result
-
-        # All checks passed
-        result = {
-            "message": (
-                f"✅ Counterexample test generation passed: "
-                f"{len(rtl_bugs)} RTL_BUG properties covered by "
-                f"{len(impl_functions)} test functions"
-            ),
-            "rtl_bugs": rtl_bugs,
-            "test_functions": list(impl_functions.keys()),
-        }
-        if quality_warnings:
-            result["warnings"] = quality_warnings
-        return True, result
+            return self._fail(f"Invalid counterexample tests in {path.name}", "\n".join(errors[:10]),
+                              "Use one test per RTL_BUG as shown in guide_doc/counterexample.md.")
+        return True, {"message": "Counterexample test structure checked", "rtl_bugs": defects,
+                      "test_functions": list(functions)}
 
 
+def _bug_report_errors(paths, records, defects):
+    """Cross-check defect identities, specification hierarchy and selected physical RTL lines."""
+    bugs = records.bugs or []
+    errors = []
+    if len({bug.id for bug in bugs}) != len(bugs):
+        errors.append("Duplicate BG-FORMAL identifier")
+    if len(bugs) != len(defects) or {bug.property for bug in bugs} != set(defects):
+        errors.append("Report exactly one bug per current RTL_BUG: " + ", ".join(defects[:10]))
+    links = assertion_links(records)
+    rtl_files = {file.relative_to(paths.workspace).as_posix() for file in proof_rtl_files(paths)}
+    line_counts = {}
+    for bug in bugs:
+        if bug.proof_id != records.run_results.proof_id:
+            errors.append(f"{bug.id}: proof changed. Recheck the bug report.")
+        if not re.fullmatch(r"BG-FORMAL-[0-9]{3,}", bug.id):
+            errors.append(f"Invalid BG-FORMAL identifier for {bug.property}")
+        for key, value in bug.model_dump().items():
+            if isinstance(value, str) and (not value.strip() or "[LLM-TODO" in value):
+                errors.append(f"{bug.id}: fill {key}")
+        for key in ("severity", "confidence"):
+            if getattr(bug, key) not in {"HIGH", "MEDIUM", "LOW"}:
+                errors.append(f"{bug.id}: set {key} to HIGH, MEDIUM or LOW")
+        if links.get(bug.property) != (bug.ck_id, bug.fc_id, bug.fg_id):
+            errors.append(f"{bug.id}: ck_id, fc_id and fg_id must match spec for {bug.property}")
+        if bug.rtl_file not in rtl_files:
+            errors.append(f"{bug.id}: rtl_file must name a selected RTL file relative to the workspace")
+            continue
+        if bug.rtl_file not in line_counts:
+            with (Path(paths.workspace) / bug.rtl_file).open("rb") as source:
+                line_counts[bug.rtl_file] = sum(1 for _ in source)
+        if not 1 <= bug.rtl_line <= line_counts[bug.rtl_file]:
+            errors.append(f"{bug.id}: rtl_line outside {bug.rtl_file} (1..{line_counts[bug.rtl_file]})")
+    return errors
 
-# =============================================================================
-# Bug Report Checker  (Stage 10)
-# =============================================================================
 
 class BugReportConsistencyChecker(BaseFormalChecker):
-    """Bug report consistency checker for the formal_execution stage."""
-
-    def __init__(self, dut_name, **kwargs):
-        super().__init__(dut_name, **kwargs)
+    """Require a current, complete and reproducibly rendered bug report."""
 
     def do_check(self, timeout=0, **kwargs) -> tuple[bool, object]:
-        """Validates the consistency of the formal verification bug report."""
-
-        records_path = self.paths.records_yaml
-        if not os.path.exists(records_path):
-            return self._fail(
-                "❌ .formal_records.yaml not found",
-                suggestion="Run previous stages to create .formal_records.yaml.",
-            )
-
-        records = load_records(records_path)
-        if not records:
-            return self._fail(f"❌ .formal_records.yaml not found at {records_path}")
-
-        # --- Auto Scaffolding: YAML bug entries ---
+        """Validate bug entries against the current proof and publish only the checked report."""
         try:
+            records, defects, _ = _classified_defects(self, timeout)
+            if not defects:
+                if records.bugs or os.path.lexists(self.paths.bug_report):
+                    return self._fail("No current RTL_BUG, but previous findings remain",
+                                      suggestion=f"Set bugs to [] and move the old {self.paths.bug_report} out of the output directory.")
+                return self._pass("No RTL defects to report.")
             if auto_scaffold_bug_entries(records):
-                save_records(records_path, records)
-                info("🏗️ Automatically scaffolded [LLM-TODO] bug entries in .formal_records.yaml")
-        except Exception as e:
-            warning(f"Failed to auto-scaffold bug entries: {e}")
+                save_records(self.paths.records_yaml, records)
+            errors = _bug_report_errors(self.paths, records, defects)
+        except (OSError, ValueError) as error:
+            return self._fail("Cannot verify bugs in .formal_records.yaml", str(error),
+                              "Check the proof, analysis, selected RTL and output directory, then rerun Check.")
+        if errors:
+            return self._fail("Incomplete or inconsistent bugs in .formal_records.yaml", "\n".join(errors[:10]),
+                              "Correct the listed entries using guide_doc/bug_report.md and rerun Check.")
+        if not generate_bug_report_doc(records, self.paths.bug_report):
+            return self._fail(f"Could not render {self.paths.bug_report}",
+                              suggestion="Check the bug fields and output directory, then rerun Check.")
+        return True, {"message": "Bug report generated", "rtl_defects": defects}
 
-        # Step 1: Extract RTL defects from analysis
-        if not records or not records.analysis:
-            return self._fail("❌ No analysis in .formal_records.yaml. Run sva-audit first.")
 
-        if not isinstance(records.analysis, dict):
-            fa_list = records.analysis.fa_entries
-            rtl_defects = [e.prop_name for e in fa_list if e.resolution and e.resolution.upper() == "RTL_BUG"]
-        else:
-            fa_list = records.analysis.get("fa_entries", [])
-            rtl_defects = [e["prop_name"] for e in fa_list if e.get("resolution", "").upper() == "RTL_BUG"]
-            
-        info(f"Extracted {len(rtl_defects)} RTL_BUG properties")
-
-        if not rtl_defects:
-            return True, {
-                "message": "✅ No RTL defects to report",
-                "note": "No properties judged as RTL_BUG",
-            }
-
-        # Step 2: Extract reported bugs
-        if not records.bugs:
-            return self._fail(
-                "❌ No bugs field in .formal_records.yaml",
-                details=f"Run bug-report to fill bugs for: {', '.join(rtl_defects)}",
-            )
-
-        reported_props = [b.property for b in records.bugs]
-
-        # Step 3: Compare using normalized names
-        defect_core = {strip_prop_prefix(d): d for d in rtl_defects}
-        report_core = {strip_prop_prefix(r): r for r in reported_props}
-
-        missing = [defect_core[k] for k in defect_core if k not in report_core]
-        extra = [report_core[k] for k in report_core if k not in defect_core]
-
-        if missing or extra:
-            issues = []
-            if missing:
-                issues.append(f"Missing reports ({len(missing)}): {', '.join(missing)}")
-            if extra:
-                issues.append(f"Extra reports ({len(extra)}): {', '.join(extra)}")
-            return self._fail("❌ Bug report inconsistent", details="\n".join(issues))
-
-        # Step 4: Check for unfilled [LLM-TODO] fields in bugs
-        _BUG_REQUIRED = ["description", "root_cause", "trigger", "expected", "actual", "fix", "severity", "confidence"]
-        unfilled_errors = []
-        for bug in records.bugs:
-            bug_id = bug.id
-            bug_dict = bug.model_dump()
-            for field_key in _BUG_REQUIRED:
-                val = str(bug_dict.get(field_key, "")).strip()
-                if not val or val == "[LLM-TODO]" or val.startswith("[LLM-TODO"):
-                    unfilled_errors.append(
-                        f"❌ Bug '{bug_id}' ({bug.property}): "
-                        f"field '{field_key}' is unfilled (value: '{val}'). "
-                        f"Fill this field in .formal_records.yaml → bugs."
-                    )
-        if unfilled_errors:
-            return self._fail(
-                f"❌ Bug report has {len(unfilled_errors)} unfilled fields",
-                details="\n".join(unfilled_errors),
-            )
-
-        # Step 5: Auto-regenerate markdown from JSON on pass
-        try:
-            from formal.skills.lib.formal_tools import generate_bug_report_doc
-            generate_bug_report_doc(records, self.paths.bug_report)
-            info(f"Auto-regenerated bug report: {self.paths.bug_report}")
-        except Exception as e:
-            info(f"Warning: Could not regenerate bug report: {e}")
-
-        return True, {
-            "message": f"✅ Bug report check passed: {len(rtl_defects)} RTL defects reported",
-            "rtl_defects": rtl_defects,
-        }
+def _verified_bug_report(checker, timeout):
+    """Require the current analysis, exact defects and their published report."""
+    records, defects, log = _classified_defects(checker, timeout)
+    errors = _bug_report_errors(checker.paths, records, defects)
+    if errors:
+        raise ValueError("\n".join(errors[:10]))
+    verify_bug_report(records, checker.paths.bug_report)
+    return records, defects, log
 
 
 class FormalSummaryChecker(BaseFormalChecker):
     """Validates YAML-backed summary data and renders final summary markdown."""
 
+    def __init__(self, dut_name, coi_threshold=90.0, **kwargs):
+        super().__init__(dut_name, **kwargs)
+        self.coi_threshold = float(coi_threshold)
+        if not 0 <= self.coi_threshold <= 100:
+            raise ValueError("coi_threshold must be between 0 and 100")
+
     def do_check(self, timeout=0, **kwargs) -> tuple[bool, object]:
         """Validate summary fields in .formal_records.yaml and render the final summary markdown."""
-        records = load_records(self.paths.records_yaml)
+        records, failure = self._read_records()
+        if failure:
+            return failure
         if not records or not records.summary:
             return self._fail(
                 "❌ summary data missing in .formal_records.yaml",
@@ -1194,24 +953,63 @@ class FormalSummaryChecker(BaseFormalChecker):
 
         summary = records.summary
         errors = []
-        if not str(summary.get("core_function", "")).strip():
-            errors.append("core_function is empty")
-        if not str(summary.get("overall_result", "")).strip():
-            errors.append("overall_result is empty")
-        if not str(summary.get("acceptance_conclusion", "")).strip():
-            errors.append("acceptance_conclusion is empty")
+        for key in ("stats_override", "stats", "coverage"):
+            if key in summary:
+                errors.append(f"Remove summary.{key}. Counts come from avis.log and avis/fanin.rep.")
+        for key in ("core_function", "overall_result", "acceptance_conclusion"):
+            if not isinstance(summary.get(key), str) or not summary[key].strip():
+                errors.append(f"summary.{key} must be nonempty text")
+        completeness = summary.get("completeness")
         for key in ("safety", "liveness", "cover"):
-            if not str((summary.get("completeness", {}) or {}).get(key, "")).strip():
-                errors.append(f"completeness.{key} is empty")
-
+            value = completeness.get(key) if isinstance(completeness, dict) else None
+            if not isinstance(value, str) or not value.strip():
+                errors.append(f"summary.completeness.{key} must be nonempty text")
+        assessment = summary.get("coi_assessment")
+        notes = assessment.get("unreachable_notes") if isinstance(assessment, dict) else None
+        if not isinstance(notes, list) or any(not isinstance(item, str) or not item.strip() for item in notes):
+            errors.append("summary.coi_assessment.unreachable_notes must be a list of notes (or [])")
+        severe = summary.get("severe_bugs")
+        if not isinstance(severe, list):
+            errors.append("summary.severe_bugs must be a list of high severity bugs (or [])")
+        else:
+            expected = {bug.id: bug.property for bug in records.bugs or [] if bug.severity == "HIGH"}
+            for index, item in enumerate(severe):
+                if not isinstance(item, dict) or any(
+                    not isinstance(item.get(key), str) or not item[key].strip()
+                    for key in ("bug_id", "bug_type", "desc", "checker_link")
+                ):
+                    errors.append(f"summary.severe_bugs[{index}] needs bug_id, bug_type, desc and checker_link")
+                elif expected.pop(item["bug_id"], None) != item["checker_link"]:
+                    errors.append(f"summary.severe_bugs[{index}] must link one HIGH bug to its failing property")
+            if expected:
+                errors.append("Missing HIGH bug(s) in summary.severe_bugs: " + ", ".join(sorted(expected)[:10]))
         if errors:
             return self._fail(
-                f"❌ summary validation failed ({len(errors)} issues)",
-                details="\n".join(f"  - {e}" for e in errors),
+                "Invalid summary in .formal_records.yaml", "\n".join(errors[:10]),
+                "Correct the listed fields using guide_doc/formal_summary.md and rerun Check.",
             )
 
-        coverage = parse_coverage(self.paths.tests)
-        generate_summary_doc(records, self.paths.summary, coverage=coverage)
+        if not records.spec or not records.run_results:
+            return self._fail("Missing proof results in .formal_records.yaml",
+                              suggestion="Complete the proof and COI checks before generating the summary.")
+        try:
+            records, _, parsed_log = _verified_bug_report(self, timeout)
+        except (OSError, ValueError) as error:
+            return self._fail("Current proof, analysis and bug report are required for the summary", str(error),
+                              "Recheck the proof, environment analysis and defect report for this DUT.")
+        try:
+            coverage = parse_coverage(self.paths.tests)
+        except (OSError, ValueError) as error:
+            return self._fail("Invalid or missing avis/fanin.rep", str(error),
+                              "Regenerate and check the COI report before generating the summary.")
+        if not _meets_coverage(coverage, self.coi_threshold):
+            nets = coverage["nets"]
+            return self._fail("Insufficient COI in avis/fanin.rep",
+                              f"{nets['covered']}/{nets['total']} Nets covered, need >= {self.coi_threshold:g}%",
+                              "Recheck coverage and the affected properties before generating the summary.")
+        if not generate_summary_doc(records, self.paths.summary, parsed_log=parsed_log, coverage=coverage):
+            return self._fail(f"Could not render {os.path.basename(self.paths.summary)}",
+                              suggestion="Check summary fields and the report path, then rerun Check.")
         info(f"Auto-generated summary doc: {self.paths.summary}")
         return self._pass("✅ Summary section is complete and rendered.")
 
@@ -1222,65 +1020,33 @@ class FormalSummaryChecker(BaseFormalChecker):
 # =============================================================================
 
 class StaticFormalBugLinkageChecker(BaseFormalChecker):
-    """Static Bug and Formal Verification Linkage Checker."""
-
-    def __init__(self, dut_name, **kwargs):
-        super().__init__(dut_name, **kwargs)
+    """Link a supplied static analysis to the current verified formal defect report."""
 
     def do_check(self, timeout=0, **kwargs) -> tuple[bool, object]:
-        """Validates the linkage between static bugs and formal verification results."""
-
-
-        static_path = self.paths.static_doc
-        bug_report_path = self.paths.bug_report
-        log_path = self.paths.log
-
-        # Step 1: Parse static bug analysis document (delegated to formal_tools)
-        info("🔍 Parsing static bug analysis document...")
-        static_bugs = extract_static_bugs(static_path)
-
-        pending = static_bugs["pending"]
-        confirmed = static_bugs["confirmed"]
-        false_positive = static_bugs["false_positive"]
-
-        info(f"  - Pending Linkage: {len(pending)}")
-        info(f"  - Confirmed: {len(confirmed)}")
-        info(f"  - False Positives: {len(false_positive)}")
-
-        # Step 2: Check for pending linkage bugs
-        if pending:
-            pending_list = "\n".join(f"  - {bg_id}: {link_tag}" for bg_id, link_tag in pending)
-            return self._fail(
-                f"❌ Found {len(pending)} static bugs not yet linked to formal verification results",
-                details=(
-                    f"The following static bug entries still have <LINK-BUG-[BG-TBD]> tags and need to be updated based on formal verification results:\n{pending_list}\n\n"
-                    "Linkage Rules:\n"
-                    "  - If formal verification confirms the bug → Replace with <LINK-BUG-[BG-XXX-NNN]>\n"
-                    "  - If formal verification does not find the bug → Replace with <LINK-BUG-[BG-NA]>\n\n"
-                    "Reference Documents:\n"
-                    f"  - Formal Verification Results: {log_path}\n"
-                    f"  - Bug Report: {bug_report_path}"
-                ),
-            )
-
-        # Step 3: Statistics
+        """Validate one complete link for each static finding against current formal evidence."""
+        path = Path(self.paths.static_doc)
+        try:
+            if path.is_symlink() or not path.is_file():
+                raise ValueError(f"Missing or invalid static analysis file: {path.name}")
+            records, _, _ = _verified_bug_report(self, timeout)
+            findings = extract_static_bugs(str(path), bug_ids={bug.id for bug in records.bugs or []})
+        except (ValueError, OSError) as error:
+            return self._fail(f"Cannot verify static links in {path.name}", str(error),
+                              "Check the current proof and bug report, then give every <BG-STATIC-*> finding "
+                              "one LINK-BUG tag following guide_doc/static_bug_linkage.md.")
+        confirmed, false_positive = findings["confirmed"], findings["false_positive"]
         total = len(confirmed) + len(false_positive)
-        confirmed_rate = len(confirmed) / total * 100 if total > 0 else 0
-        false_positive_rate = len(false_positive) / total * 100 if total > 0 else 0
-
-        # Step 4: Build pass report
-        result = {
-            "message": "✅ Static bug and formal verification results linkage check passed",
+        return True, {
+            "message": "Static findings checked against current formal defects",
             "statistics": {
                 "Total Static Bugs": total,
                 "Confirmed": len(confirmed),
                 "False Positives": len(false_positive),
-                "Confirmation Rate": f"{confirmed_rate:.1f}%",
-                "False Positive Rate": f"{false_positive_rate:.1f}%",
+                "No Bug": len(findings["no_bug"]),
+                "Confirmation Rate": f"{100 * len(confirmed) / total:.1f}%" if total else "N/A",
+                "False Positive Rate": f"{100 * len(false_positive) / total:.1f}%" if total else "N/A",
             },
             "confirmed_bugs": confirmed,
             "false_positive_bugs": false_positive,
-            "static_doc": static_path,
+            "static_doc": str(path),
         }
-
-        return True, result

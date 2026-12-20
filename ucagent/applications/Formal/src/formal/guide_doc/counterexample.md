@@ -160,5 +160,5 @@ def test_cex_ck_counter_overflow():
 
 1. 从本次 RTL 与 DUT 包确认端口名、极性和时序；从 `avis.log`、反例轨迹及 `{OUT}/.formal_records.yaml` 确认属性和分类。
 2. 函数 docstring 写明属性、反例条件、预期与已观察行为。
-3. 每个测试至少写一条比较实际行为与独立规格的 `assert`；保留能复现真实缺陷的失败。
-4. 在 `finally` 中释放 DUT；保存复现代码后调用 `Check`，代码结构通过不代表仿真已执行。
+3. 在 `try` 中用 `assert` 比较实际输出与独立规格。以 `dut` 为实例名，直接读输出引脚（如 `dut.sum.value`、`dut.sum.S()` 或 `dut.sum[0]`），也可先读入局部变量再断言。确保断言可达，保留能复现真实缺陷的失败。
+4. 在同一 `try` 的 `finally` 中直接调用 `dut.Finish()`。保存复现代码后调用 `Check`，代码结构通过不代表仿真已执行。

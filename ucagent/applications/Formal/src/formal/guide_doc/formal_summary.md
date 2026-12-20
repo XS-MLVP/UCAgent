@@ -6,12 +6,14 @@
 
 - `core_function`：总结 DUT 职责。
 - `overall_result`：说明已验证的配置、约束、实际结果和遗留问题。
-- `coi_assessment.unreachable_notes`：记录未覆盖、不可达或范围外逻辑及理由。
+- `coi_assessment.unreachable_notes`：逐项记录未覆盖、不可达或范围外逻辑及理由。没有时填 `[]`。
 - `completeness.safety` / `liveness` / `cover`：逐类说明实际覆盖、未执行或不适用的理由。
-- `severe_bugs`：列出严重缺陷，每条填写 `bug_id`、`bug_type`、`desc`、`checker_link`。没有时为空列表。
+- `severe_bugs`：列出 `bugs` 中的每项 `HIGH` 缺陷，各写一次。`bug_id` 和 `checker_link` 分别填写对应的 `id` 和 `property`，补充 `bug_type` 和 `desc`。没有时填 `[]`。
 - `acceptance_conclusion`：说明是否建议验收，以及证明范围和阻塞项。
 
-属性数量、日志结果和 COI 数值由工作流整理。若覆盖报告无数据、属性超时或未决，在结论中如实说明；覆盖达标不抹去已确认的缺陷。填写后用 `Check` 生成报告，核对内容并调用 `Complete`。
+属性数量由当前规格确定，验证结果和 COI 数值取自本次 `tests/avis.log` 和 `tests/avis/fanin.rep`。仅填写上面的总结字段，勿在 `summary` 中另填统计。缺少 Dff 指标时，报告显示“未报告”。
+
+总结前，逐一确认本次 TRIVIALLY_TRUE、失败断言和未命中覆盖点已有结论，所有已确认的 RTL 缺陷与生成的报告一致，Nets 实际覆盖比例达到工作流要求。若设计、属性或结果已变化，或者证明和覆盖率证据不完整，先重新完成对应的证明、分析与覆盖率检查。填写后用 `Check` 生成报告，核对内容并调用 `Complete`。覆盖达标不抹去已确认的缺陷。
 
 ## 完整报告示例
 
@@ -42,8 +44,8 @@
 
 | 类型 | 目标总数 | 已覆盖数 | 未覆盖数 | 覆盖率 |
 |------|----------|----------|----------|--------|
-| Net  | 5 | 5 | 0 | 100.0% |
-| Dff  | 0 | 0 | 0 | 0% |
+| Net | 5 | 5 | 0 | 100.0% |
+| Dff | 0 | 0 | 0 | 0.0% |
 
 **未覆盖信号说明：**
 - 本例是组合逻辑，无 Dff；Net COI 达标不会改变位宽缺陷。

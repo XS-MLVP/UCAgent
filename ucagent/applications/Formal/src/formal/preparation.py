@@ -2,13 +2,27 @@
 from pathlib import Path
 
 from ucagent.core.workspace.preparation import rtl_source
+from ucagent.util.persistence import atomic_json
+
+from .skills.lib.inputs import SELECTION, formal_inputs, selected_files
 
 
 def validate_formal_source(*, source, dut_name, categories, output):
     """Require the selected top-level filename to match the requested DUT."""
-    main = next((name for name, category in categories.items() if category == "main_verilog"), "")
-    if Path(main).name not in {f"{dut_name}.v", f"{dut_name}.sv"}:
-        raise ValueError(f"Select {dut_name}.v or {dut_name}.sv as Main RTL")
+    selected_files(Path(source), dut_name, categories)
+
+
+def formal_context(cfg, context):
+    """Make read obligations follow the same source selection as the generated proof."""
+    dut = context["DUT"]
+    main, extra, docs = formal_inputs(context["WORKSPACE"], dut)
+    inputs = docs + ([main] if main else []) + extra
+    out = context["OUT"]
+    return {
+        "FORMAL_INPUTS": inputs,
+        "FORMAL_BASIC_INPUTS": ["guide_doc/basic_info.md", *inputs],
+        "FORMAL_SPEC_INPUTS": [*docs, f"{out}/02_{dut}_basic_info.md", f"{out}/01_{dut}_verification_needs_and_plan.md"],
+    }
 
 
 def prepare_formal(ctx):
@@ -21,6 +35,9 @@ def prepare_formal(ctx):
         # Flattening only the main file's parent breaks sibling includes and can overwrite other inputs.
         for name in ctx.selected_paths:
             ctx.copy(ctx.source / name, target / name)
+        files = {ctx.copied[name].relative_to(ctx.workspace).as_posix(): role
+                 for name, role in ctx.source_categories.items() if role not in {"misc", "config"}}
+        atomic_json(ctx.workspace / SELECTION, {"dut": ctx.dut_name, "files": files})
         return
     root = rtl_source(ctx.source, ctx.dut_name)
     for path in sorted(root.iterdir()):

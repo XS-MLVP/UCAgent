@@ -36,10 +36,14 @@ make formal_Adder
 ucagent formal ./workspace Adder --source /path/to/Adder-rtl --output formal_test --tui
 ```
 
-`ucagent formal ...` 等价于 `ucagent ... --application formal:formal`；也可在任务配置中设置 `applications: ["formal:formal"]`。请显式使用 `--output formal_test`：当前模板与检查器使用 `formal_test/`，仅改变 `--output` 不会迁移这些文件。
+`ucagent formal ...` 等价于 `ucagent ... --application formal:formal`；也可在任务配置中设置 `applications: ["formal:formal"]`。输出默认放在编号任务的 `formal_test/` 下。可用 `--output reports/formal` 选择其他工作区相对目录，模板、阶段引用、检查器和技能使用同一个输出目录。续跑时传入已有编号任务目录，保持输出目录一致，省略 `--source`。
 
 在任务配置中设置 `skill.use_skill: false` 可关闭技能。按阶段提示和 `guide_doc/`，用 `ReadTextFile`、`ReplaceStringInFile` 或 `EditTextFile` 维护 `formal_test/.formal_records.yaml`，通过 `Check` 查看生成结果和诊断，记录阶段日志后调用 `Complete`。启用技能时按当前阶段列出的技能完成使用记录；两种方式的产物和证明要求相同。
 
 基本信息阶段须从当前 `basic_info` 成功生成 `02_<DUT>_basic_info.md`。完整字段列表和可直接套用的 YAML 结构见 [basic_info 记录契约](src/formal/guide_doc/basic_info.md)。功能分组时登记 `spec.parameters` 与 `spec.whitebox_signals`，分组、功能点和检测点检查均要求保留 `FG-API` 和 `FG-COVERAGE`。
 
 输入目录内应提供同名顶层 Verilog/SystemVerilog 文件和完整依赖；自动环境渲染从顶层文件读取 ANSI 风格的端口声明。已有设计文档可作为参考；用 `--source` 创建 Formal 任务时，源工作区根目录的 `<DUT>_Doc/` 会复制到新任务目录的 `<DUT>/Doc/`。仍须提供可独立编译的 RTL。RTL2Spec 的单元测试接续不会替你创建 Formal 任务。[Formal 示例](../../../examples/Formal/README.md)说明 MCP 接入和实际交付物。
+
+在 Web Launch 中将顶层文件标为 **Main RTL**，依赖的 `.v`、`.sv`、`.vh`、`.svh` 标为 **Extra RTL**。如有需求文件，将其标为 **Verification Needs**，补充资料标为 **Spec**。保留源目录层次，顶层文件可位于子目录。**Other Source** 只作为辅助文件复制，不作为编译单元或需求入口。
+
+每次证明需为当前 DUT 的每条断言和覆盖属性返回明确结果。未决、缺项、重名或旧日志均不能通过检查。FALSE 和覆盖失败进入后续分析，TRIVIALLY_TRUE 需解释成因。

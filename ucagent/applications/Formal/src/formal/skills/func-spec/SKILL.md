@@ -57,6 +57,6 @@ Markdown 排版契约：本技能生成、维护或展示的任何 Markdown 中�
 
 1. 对于每一个状态转移或者核心功能 Seq 检测点，尽最大可能配对提供一个 Cover 检查（证明其可达性）。
 2. 在规划阶段严禁编写真实的 SystemVerilog 代码，只写逻辑描述。
-3. 必须包含 `FG-API`（环境约束）和 `FG-COVERAGE`（可达性覆盖）两个功能组。
-4. 检测点 `id` 必须以 `CK-` 开头，使用大写字母和横杠（如 `CK-CORE-ARITH-RESULT`）。
-5. `style` 必须是 `Assume` / `Comb` / `Seq` / `Cover` 之一。
+3. 将所有 `Assume` 放到 `FG-API`（环境约束），所有 `Cover` 放到 `FG-COVERAGE`（可达性覆盖）。这两个组都必须存在。
+4. FG、FC、CK 的标识在各自层级全局唯一。检测点标识以 `CK-` 开头，连字符替换为下划线后仍须唯一。
+5. `style` 选择 `Assume`、`Comb`、`Seq` 或 `Cover`，其中至少有一条 `Comb` 或 `Seq` 断言检查 DUT 预期行为。
