@@ -1,6 +1,7 @@
 """Manual Web and CLI launches share task identity, preparation and queue semantics."""
 from contextlib import ExitStack
 import json
+import os
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -1120,6 +1121,11 @@ def test_workflow_validation_reads_only_its_own_environment(manual, monkeypatch)
     """Per-task YAML substitutions must match launch without contaminating the next preview."""
     server, client, source, *_ = manual
     monkeypatch.delenv("SOURCE_PATH", raising=False)
+    picker = source.parent / "test-bin" / "picker"
+    picker.parent.mkdir()
+    picker.write_text('#!/bin/sh\n[ "$1" = "--version" ] && echo "picker test"\nexit 0\n')
+    picker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{picker.parent}{os.pathsep}{os.environ['PATH']}")
     plugin = Path(__file__).resolve().parents[1] / "ucagent/applications/DesignWithPPA"
     server.cfg.set_value("multi.global.policy.application_selectors", [str(plugin)])
     server.cfg.set_value("multi.global.policy.allowed_workflows", ["design-with-ppa:repo-module-tdd"])
