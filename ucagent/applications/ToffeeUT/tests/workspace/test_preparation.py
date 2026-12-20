@@ -198,6 +198,105 @@ def test_web_preview_rejects_unusable_role_before_copying(tmp_path, name, role, 
     assert not (tmp_path / ".ucagent").exists()
 
 
+def _register_shared_testbench(source, project):
+    """Use a distinct testbench for a DUT whose default would be reserved."""
+    metadata = source / project / "workspace.json"
+    metadata.parent.mkdir(parents=True)
+    metadata.write_text(json.dumps({"schema": 2, "fixtures": "conftest.py", "duts": {"Shared": {
+        "testbench": "shared_tb", "environment": "env.py", "tests": ["tests"],
+        "design_spec": ["docs/spec/design/Shared.md"], "verification_spec": ["docs/spec/verification/Shared.md"],
+    }}}))
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+def test_web_dut_name_checked_before_task_allocation(tmp_path, monkeypatch, mode):
+    """Both Web endpoints must reject names that cannot form a ToffeeUT project."""
+    from fastapi.testclient import TestClient
+    from toffee_ut.workspace.layout import project_layout
+    from ucagent.interfaces.server.api_master.server import MasterApiServer
+    from ucagent.util.config import Config
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    source = tmp_path / "inputs"
+    source.mkdir()
+    (source / "DUT.v").write_text("module Block_2; endmodule\nmodule Shared; endmodule")
+    (source / "needs.md").write_text("Check the output of each block.")
+    (source / "task.yaml").write_text("output: custom\n")
+    _register_shared_testbench(source, "custom")
+    cfg = Config({
+        "applications": ["toffee-ut:ut"],
+        "launch": {"file_browser_roots": [str(source)], "default_args": {"launch_mode": ["process"]}},
+        "multi": {"global": {
+            "policy": {"application_selectors": [str(Path(__file__).resolve().parents[2])],
+                       "allowed_workflows": ["toffee-ut:ut"]},
+            "launch_profiles": {"standard": {}},
+        }},
+    })
+    server = MasterApiServer(workspace=str(tmp_path / "management"), cfg=cfg, password="operator")
+    try:
+        with TestClient(server._app) as client:
+            client.auth = ("", server.password)
+            roots = client.get("/api/launch/file-roots").json()["roots"]
+            categories = {"DUT.v": "main_verilog", "needs.md": "requirement",
+                          "custom/workspace.json": "misc", "task.yaml": "config"}
+            fields = {"source_root": next(row["id"] for row in roots if row["path"] == str(source)),
+                      "source_path": "", "agent_mode": mode, "workflow": "toffee-ut:ut",
+                      "source_files": json.dumps(list(categories)), "source_categories": json.dumps(categories)}
+            for dut in ("shared", "Shared", "block-a", "block$a"):
+                with pytest.raises(ValueError, match="DUT") as error:
+                    project_layout(source, dut)
+                request = {**fields, "dut_name": dut}
+                for response in (client.post("/api/launch/preview", json=request),
+                                 client.post("/api/launch/start", data=request)):
+                    assert response.status_code == 400, response.text
+                    assert response.json()["detail"] == str(error.value)
+            for number, options in enumerate(({"dut_name": "Block_2"},
+                                              {"dut_name": "Shared", "config": "task.yaml"}), start=1):
+                request = {**fields, **options}
+                preview = client.post("/api/launch/preview", json=request)
+                assert preview.status_code == 200, preview.text
+                start = client.post("/api/launch/start", data=request)
+                assert start.status_code == 200, start.text
+                assert start.json()["task"]["task_id"] == f"task-{number}"
+    finally:
+        server.stop()
+
+
+@pytest.mark.parametrize("project, output, valid", [
+    ("ut_project", None, True), ("custom", "custom", True), ("other", None, False),
+    ("nested/custom", "nested/custom", False), ("nested/custom", "Shared/nested/custom", True),
+])
+def test_web_testbench_uses_only_selected_staged_project(tmp_path, project, output, valid):
+    """The selected registration must reach the actual output directory to override a reserved default."""
+    from toffee_ut.workspace.layout import project_layout
+    from ucagent.core.workspace.preparation import preparation_manifest
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "DUT.v").write_text("module Shared; endmodule")
+    (source / "needs.md").write_text("Check the output of Shared.")
+    _register_shared_testbench(source, project)
+    workflow = next(row for row in get_plugin().workflows if row.name == "ut")
+    categories = {"DUT.v": "main_verilog", "needs.md": "requirement"}
+    with pytest.raises(ValueError, match="testbench"):
+        workflow.validate_launch_source(source=source, dut_name="Shared", categories=categories, output=output)
+    categories[f"{project}/workspace.json"] = "misc"
+    workspace = tmp_path / "workspace"
+    job = PreparationJob(workflow, source, workspace, "Shared", {},
+                         selected_paths=list(categories), source_categories=categories,
+                         source_manifest=preparation_manifest(source, selected_paths=categories))
+    job.execute()
+    assert job.error is None
+    if valid:
+        workflow.validate_launch_source(source=source, dut_name="Shared", categories=categories, output=output)
+        assert project_layout(workspace, "Shared", output or "ut_project")["testbench"] == "shared_tb"
+    else:
+        with pytest.raises(ValueError, match="testbench"):
+            workflow.validate_launch_source(source=source, dut_name="Shared", categories=categories, output=output)
+        with pytest.raises(ValueError, match="testbench"):
+            project_layout(workspace, "Shared", output or "ut_project")
+
+
 def test_web_main_rtl_conflict_with_configuration_fails_before_inspection(tmp_path, monkeypatch):
     """A conflicting registered build must not replace the tagged main file on startup."""
     from ucagent.core.agent.configuration import resolve_task_configuration

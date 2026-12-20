@@ -1,7 +1,9 @@
 """Bind Web Launch file roles to the staged paths used by the UT workflow."""
 
 import json
+from pathlib import Path
 
+from .layout import preserve_source_layout, project_registration, validate_dut_name
 from .paths import direct_path, has_content, local_path, write_json
 
 
@@ -43,6 +45,19 @@ def _selected_paths(root, categories, *, check_content=False):
 
 def validate_launch_source(*, source, dut_name, categories, output):
     """Reject invalid Web selections during preview without preparing the task."""
+    validate_dut_name(dut_name)
+    # Only metadata copied to the active project can override the default testbench.
+    source = Path(source)
+    selected = {source / name for name in categories}
+    included = selected | {parent for path in selected for parent in path.parents}
+    prefix = Path(".") if preserve_source_layout(source, dut_name, included.__contains__) else Path(dut_name)
+    metadata = Path(output or "ut_project") / "workspace.json"
+    registration = None
+    if metadata.is_relative_to(prefix):
+        name = metadata.relative_to(prefix).as_posix()
+        if name in categories:
+            registration = direct_path(local_path(source, name))
+    project_registration(dut_name, registration)
     _selected_paths(source, categories, check_content=True)
 
 
