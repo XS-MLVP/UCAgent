@@ -21,7 +21,7 @@ _THEME_SCRIPT = "share/ucagent-shell.js"
 
 
 def register_workspace_view_routes(app, request_workspace, *, dependencies=(), raw_headers=None,
-                                   private_directory=None):
+                                   private_directory=None, cmd_access=None):
     """Install read-only views for the workspace selected by the hosting API."""
     templates = Path(__file__).resolve().with_name("templates")
     file_template = Template((templates / "file_preview.html").read_text(encoding="utf-8"), autoescape=True)
@@ -76,7 +76,14 @@ def register_workspace_view_routes(app, request_workspace, *, dependencies=(), r
                    summary="Serve workspace file as static asset")
     def serve_workspace_file(path: str, request: Request):
         """Serve an existing in-workspace file through the shared path policy."""
-        target = view_target(WorkspaceFiles(request_workspace(request).root), path)
+        workspace = request_workspace(request)
+        # Relative HTML assets need the saved task directory in the path, without a query string.
+        first, separator, rest = path.partition("/")
+        if (cmd_access is not None and cmd_access.task_root and not workspace.is_sub
+                and separator and first.startswith("task-") and "@" in first):
+            workspace = cmd_access.select(first)
+            path = rest
+        target = view_target(WorkspaceFiles(workspace.root), path)
         if not os.path.isfile(target):
             raise HTTPException(404, f"'{path}' not found or is a directory")
         media_type, _ = mimetypes.guess_type(target)

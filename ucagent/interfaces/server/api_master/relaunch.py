@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from ucagent.runtime.workspace.access import saved_task
 from ucagent.util.persistence import DirectoryLease
 from ucagent.util.progress import read_progress, runtime_progress_path, switch_progress_config
 from ucagent.util.project import controller_lock, global_workspace
@@ -91,6 +92,18 @@ class RelaunchMixin:
         candidates.sort(key=lambda item: item[0], reverse=True)
         return candidates[0][1]
 
+    def saved_task_status(self, path):
+        """Expose only process state and end time to the local saved-workspace viewer."""
+        task_id = Path(path).name.partition("@")[0]
+        with self._tasks_lock, self.store.db.lock:
+            # The operator can stop the Master API while its CMD viewer remains open.
+            if self.store.db._closed:
+                return None, None
+            task = self._tasks.get(task_id)
+            if task and task.get("workspace_dir") == str(path):
+                return task.get("process_status"), task.get("finished_at") or None
+        return None, None
+
     def _task_completed_sub_workspace(self, task: Optional[Dict[str, Any]]) -> str:
         if not task:
             return ""
@@ -109,30 +122,22 @@ class RelaunchMixin:
                         candidate = self._launchable_workspace_dir(ws)
                 except (KeyError, ValueError, OSError):
                     candidate = ""
-        return self._completed_sub_workspace_from_path(candidate)
+        return self._completed_sub_workspace_from_path(candidate, task_id=task["task_id"])
 
-    def _completed_sub_workspace_from_path(self, path: str) -> str:
+    def _completed_sub_workspace_from_path(self, path: str, *, task_id: str = "") -> str:
         candidate = str(path or "").strip()
         if not candidate:
             return ""
         candidate = os.path.abspath(candidate)
         base = os.path.abspath(self.workspace)
-        if not _path_is_under(base, candidate):
-            return ""
-        try:
-            info_path = self._relaunch_ucagent_info_path({"workspace_dir": candidate})
-        except (OSError, ValueError):
-            # Invalid or stale runtime snapshots are reported by the relaunch status endpoint.
-            return ""
-        if not os.path.isfile(info_path):
+        if not saved_task(base, candidate, task_id=task_id):
             return ""
         rel = os.path.relpath(candidate, base)
         return "" if rel == "." else rel
 
     def _agent_completed_sub_workspace(self, agent: Dict[str, Any], launch_task: Optional[Dict[str, Any]] = None) -> str:
-        completed = self._task_completed_sub_workspace(launch_task)
-        if completed:
-            return completed
+        if launch_task:
+            return self._task_completed_sub_workspace(launch_task)
         agent_id = str((agent or {}).get("id") or "").strip()
         if not agent_id:
             return ""
@@ -354,10 +359,12 @@ class RelaunchMixin:
             if not _path_is_under(self.workspace, candidate_abs):
                 raise ValueError("Sub workspace must be under the master workspace")
 
-        workspaces: List[Dict[str, Any]] = []
         with self._workspaces_lock:
-            for ws in self._workspaces.values():
-                workspaces.append(dict(ws))
+            if workspace_id:
+                workspace = self._workspaces.get(workspace_id)
+                workspaces = [dict(workspace)] if workspace else []
+            else:
+                workspaces = [dict(ws) for ws in self._workspaces.values()]
 
         matches = [ws for ws in workspaces
                    if (not workspace_id or ws.get("workspace_id") == workspace_id)
@@ -457,6 +464,11 @@ class RelaunchMixin:
         ready = preparation.get("status") == "ready" if preparation else bool(ws.get("project_mode"))
         if not ready:
             blockers.append("Task preparation is incomplete. Retry preparation before resuming.")
+        elif preparation and not target["task"]:
+            if ws.get("project_mode") == "single":
+                blockers.append("This task record was removed. Use Start / resume in Projects to reopen the Single.")
+            else:
+                blockers.append("This Super task record was removed. Its saved files and execution history remain available.")
         can_relaunch = not blockers
         return {
             "can_relaunch": can_relaunch,

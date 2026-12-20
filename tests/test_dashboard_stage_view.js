@@ -79,8 +79,8 @@ test('Master list uses completed and skipped counts instead of stage position', 
     _dashboardRows:[{agent,task:null}],pageAgents:()=>[agent],updateMultiClientAlert(){}, _totalPages:1,_totalCount:1,
     _selectedIds:new Set(), _showUnregisterControls:false, updateBatchBtn(){}, _currentPage:1,
     isOnlineAgent:()=>true, clientRemovalAction:()=>({}), managedTaskStopAction:()=>null,
-    formatTimestamp:()=>'', agentBadgeClass:()=>'', canOpenAgent:()=>false,
-    canStopManagedTask:()=>false, shouldOpenCompletedWorkspace:()=>false, syncHeaderCheckbox(){}, updatePaginationControls(){},
+    formatTimestamp:()=>'', agentBadgeClass:()=>'', openTarget:()=>'',
+    syncHeaderCheckbox(){}, updatePaginationControls(){},
   });
   p.run('renderTable()');
   assert.match(p.elements['agents-tbody'].innerHTML,/width:50%/);
@@ -89,7 +89,7 @@ test('Master list uses completed and skipped counts instead of stage position', 
 
 test('Dashboard includes discovered tasks without exposing client-only controls', async () => {
   const rows=[
-    {task:{task_id:'task-2',client_id:'local',process_status:'stopped',status:'stopped',
+    {task:{task_id:'task-2',client_id:'local',process_status:'stopped',status:'cancelled',
       dut_name:'<Adder>',stages},agent:null},
     {task:{task_id:'task-3',client_id:'live',process_status:'running',status:'running',
       cmd_api:{status:'running'}},agent:null},
@@ -116,6 +116,8 @@ test('Dashboard includes discovered tasks without exposing client-only controls'
   assert.match(requests[0],/q=adder/);
   assert.match(markup,/href="\/task\/\?task_id=task-2"/);
   assert.match(markup,/&lt;Adder&gt;/);
+  assert.match(markup,/cancelled · stopped/);
+  assert.doesNotMatch(markup,/running · running/);
   assert.match(markup,/1\/4 completed · 1 skipped/);
   assert.match(markup,/href="\/task\/task-3\/cmd\/"/);
   assert.match(markup,/data-task="task-3" data-client="live"/);
@@ -279,4 +281,65 @@ test('Sub guidance keeps Tab navigation and cannot enter runtime chat mode', () 
   p.run("handleCmdKeydown({key:'Tab'})");
   p.context.document.documentElement.dataset.role='single';
   assert.equal(p.run('_consoleChatToggleAvailable()'),true);
+});
+
+test('Open follows task execution state even without a current heartbeat', () => {
+  const p = page(masterHtml, 'function openTarget(', '// ── Task/client warnings', {
+    selfCmdApiAvailable: () => true, isOnlineAgent: agent => agent?.status === 'online',
+  });
+  const task = {task_id: 'task-11', process_status: 'stopped', completed_sub_workspace:'task-11@DUT@toffee-ut@ut',
+    cmd_api: {status: 'running'}};
+  const stale = {status:'online', cmd_api_tcp:'old', cmd_api_proxy:'/agent/old/cmd/'};
+  for (const agent of [null, stale]) {
+    const url = new URL(p.context.openTarget(task, agent), 'http://localhost');
+    assert.equal(url.pathname, '/agent/self/cmd/');
+    assert.equal(url.searchParams.get('task_id'), task.task_id);
+    assert.equal(url.searchParams.get('sub_workspace'), task.completed_sub_workspace);
+  }
+  assert.equal(p.context.openTarget({...task, process_status:'running'}, null), '/task/task-11/cmd/');
+  assert.equal(p.context.openTarget({...task, process_status:'failed', completed_sub_workspace:''}, stale), '');
+  assert.equal(p.context.openTarget(null, stale), stale.cmd_api_proxy);
+  p.context.selfCmdApiAvailable = () => false;
+  assert.equal(p.context.openTarget(task, null), '');
+});
+
+test('proxied recovery checks and resumes the same task through Master without rewinding', async () => {
+  const requests = [], window = {location:{}};
+  const mounted = agentHtml.replace(/(["'])\/api\//g, '$1/agent/self/cmd/api/');
+  const p = page(mounted, 'function _relaunchQueryParams()', 'async function openRelaunchDialog()', {
+    _subWorkspace: 'task-2@DUT@toffee-ut@ut', _relaunchTaskId: 'task-2',
+    _selectedStageIndexes: () => [4], openModal(){}, _masterPath: path => path, window,
+    masterFetch: async (url, options) => {
+      requests.push([url, options]);
+      return {status:'ok', task:{task_id:'task-2'}};
+    }
+  });
+  const labels = {};
+  for (const field of ['backend','config','stage','instruction']) {
+    const label = labels[field] = {style:{}};
+    p.elements['#relaunch-' + field] = {closest:() => label};
+  }
+  await p.run('_fetchRelaunchStatus()');
+  const status = new URL(requests[0][0], 'http://localhost');
+  assert.equal(status.pathname, '/api/relaunch/status');
+  assert.equal(status.searchParams.get('task_id'), 'task-2');
+  assert.equal(status.searchParams.get('sub_workspace'), p.context._subWorkspace);
+  const data = {task_id:'task-2', workspace_id:'task-2', workspace:{workspace_dir:'/tmp/task-2'},
+    task:{agent_role:'super', client_id:'previous', evidence_status:'missing'}};
+  p.context._openRelaunchDialog(data);
+  assert.equal(labels.stage.style.display, 'none');
+  assert.equal(labels.backend.style.display, 'none');
+  await p.run('submitRelaunch()');
+  assert.equal(requests[1][0], '/api/relaunch');
+  assert.equal(requests[1][1].method, 'POST');
+  assert.deepEqual(JSON.parse(requests[1][1].body), {task_id:'task-2',workspace_id:'task-2',expected_client_id:'previous'});
+  assert.equal(window.location.href, '/task/?task_id=task-2');
+  data.task.evidence_status = 'accepted';
+  p.context._openRelaunchDialog(data);
+  assert.equal(p.elements['#relaunch-stage'].value, '4');
+  assert.equal(labels.stage.style.display, '');
+  data.task.agent_role = 'single';
+  p.context._openRelaunchDialog(data);
+  assert.equal(labels.backend.style.display, '');
+  assert.equal(labels.instruction.style.display, 'none');
 });

@@ -79,8 +79,16 @@ def run_application(request: LaunchRequest):
             try:
                 configure_services(host.services, no_file_ops=request.mcp_no_file_tools)
                 if request.master:
-                    host.services.master_factory = lambda **kwargs: MasterApiServer(
-                        **{**kwargs, "workspace": prepared.project_root})
+                    # The control Agent lives in .ucagent/master, beside the database, not the tasks.
+                    host.controller.workspace_access.task_root = Path(prepared.project_root)
+
+                    def create_master(**kwargs):
+                        """Bind saved workspace views to the current Master's execution records."""
+                        master = MasterApiServer(**{**kwargs, "workspace": prepared.project_root})
+                        host.controller.workspace_queries.task_status = master.saved_task_status
+                        return master
+
+                    host.services.master_factory = create_master
                 configure_agent_sessions(agent, prepared)
                 project_owner = False
                 if not request.master and not request.emulate_config:

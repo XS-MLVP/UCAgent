@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>UCAgent Sub Workspaces</title>
+<title>UCAgent Saved Workspaces</title>
 <link rel="icon" type="image/svg+xml" href="/static/share/ucagent-favicon.svg">
 <link rel="stylesheet" href="/static/share/ucagent-shell.css">
 <style>
@@ -81,7 +81,7 @@ tbody tr:last-child td{border-bottom:none}
 </head>
 <body>
 <header id="hdr">
-  <div class="logo uc-shell-brand"><span class="uc-shell-brand-mark">UC</span><span>UC<span>Agent</span> Complete</span></div>
+  <div class="logo uc-shell-brand"><span class="uc-shell-brand-mark">UC</span><span>UC<span>Agent</span> Saved Workspaces</span></div>
   <div id="status-line">Loading...</div>
   <div class="sep"></div>
   <div class="hdr-actions" id="uc-shell-header-actions">
@@ -109,6 +109,7 @@ tbody tr:last-child td{border-bottom:none}
       <option value="waiting">Waiting</option>
       <option value="completed">Completed</option>
       <option value="exited">Exited</option>
+      <option value="unknown">Unknown</option>
     </select>
     <select id="sort-by" class="select" onchange="onSortChange()">
       <option value="info_mtime">Sort: modified</option>
@@ -253,11 +254,11 @@ async function initNav(){
   }catch(e){}
 }
 function _stateBadge(state){
-  const label={running:"Running",waiting:"Waiting",completed:"Completed",exited:"Exited"}[state]||state||"Unknown";
+  const label={running:"Running",waiting:"Waiting",completed:"Completed",exited:"Exited",unknown:"Unknown"}[state]||state||"Unknown";
   const cls=["running","waiting","completed","exited"].includes(state)?state:"exited";
   return `<span class="badge ${cls}">${esc(label)}</span>`;
 }
-function _boolText(v){return v?"yes":"no"}
+function _boolText(v){return v==null?"—":v?"yes":"no"}
 function _renderProgress(row){
   const pct=Math.max(0,Math.min(100,Number(row.progress_percent||0)));
   return `<div class="progress-wrap"><div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div><span class="progress-text">${esc(row.progress_label||"-")}</span></div>`;
@@ -326,6 +327,10 @@ async function loadWorkspaces(){
     const j=await r.json().catch(()=>({status:"error",detail:"Non-JSON response"}));
     if(!r.ok||j.status!=="ok")throw new Error(j.detail||j.message||"Request failed");
     const summary=j.summary||{};
+    if(summary.can_delete===false){
+      _showDeleteControls=false;
+      qs("#show-delete-controls").closest("label").style.display="none";
+    }
     _lastRows=j.data||[];
     _setStats(summary);
     _renderRows(_lastRows);

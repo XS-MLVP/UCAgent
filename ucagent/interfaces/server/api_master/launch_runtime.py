@@ -42,32 +42,38 @@ class LaunchRuntimeMixin:
     """Process and cluster launch runtimes, availability checks, and log collection."""
 
     def _start_task_process(self, task: Dict[str, Any], env: Dict[str, str]) -> subprocess.Popen:
-        if task.get("agent_role") == "super":
-            from ucagent.util.log_files import DiagnosticTail
-            stdout_log, stderr_log = DiagnosticTail(), DiagnosticTail()
-        else:
-            stdout_log = open(task["stdout_log_path"], "a", encoding="utf-8", buffering=1)
-            stderr_log = open(task["stderr_log_path"], "a", encoding="utf-8", buffering=1)
+        """Keep local process output available independently of the Master process lifetime."""
+        super_task = task.get("agent_role") == "super"
         with ExitStack() as resources:
             descriptors = ()
-            if task.get("agent_role") == "super":
+            if super_task:
                 context = task["cli_args_structured"]["launch_config"]
                 stream = resources.enter_context(tempfile.TemporaryFile(mode="w+b"))
                 stream.write(json.dumps(context).encode("utf-8"))
                 stream.seek(0)
                 descriptors = (stream.fileno(),)
                 env = {**env, "UCAGENT_LAUNCH_CONFIG_FD": str(stream.fileno())}
+                stdout = stderr = subprocess.PIPE
+            else:
+                # The child inherits the files, so its next write survives a Master restart.
+                stdout = resources.enter_context(open(task["stdout_log_path"], "ab"))
+                stderr = resources.enter_context(open(task["stderr_log_path"], "ab"))
             proc = subprocess.Popen(
                 task["resolved_command"],
                 cwd=task["workspace_dir"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                stdout=stdout,
+                stderr=stderr,
                 text=True,
                 bufsize=1,
                 env=env,
                 pass_fds=descriptors,
                 start_new_session=True,
             )
+        if not super_task:
+            self._task_runtime[task["task_id"]] = {"process": proc}
+            return proc
+        from ucagent.util.log_files import DiagnosticTail
+        stdout_log, stderr_log = DiagnosticTail(), DiagnosticTail()
         runtime = {
             "process": proc,
             "stdout_log": stdout_log,

@@ -42,7 +42,7 @@ make as_master WORKSPACE=workspace_B
 
 # Installed command
 
-ucagent --as-master-persist --as-master
+ucagent --as-master-persist --as-master --export-cmd-api
 ```
 
 Default access address:
@@ -54,7 +54,7 @@ http://localhost:8800
 If password protection is required:
 
 ```bash
-ucagent --as-master-persist --as-master --as-master-password "your_password"
+ucagent --as-master-persist --as-master --export-cmd-api --as-master-password "your_password"
 ```
 
 This password protects the HTTP pages as well as all four task/agent terminal and Web Console WebSocket proxies—each proxy authenticates Master credentials first before connecting upstream with child credentials. Without a password, pages and proxies allow unauthenticated access, so never expose a passwordless Master on an untrusted network. For heartbeat registration, pass `--as-master-key <key>` on Master and `--master <host:port> <key>` to each Agent.
@@ -69,7 +69,7 @@ To run Master and child Agents in Docker Swarm, set up a 2- or 3-node cluster fo
 
 Use **Launch** to select a DUT directory and workflow, enter the module name, and choose **Single** or **Multi**. Single creates an independent verification task. Multi creates a Super that delegates to Subs according to its workflow. Every submission allocates a task directory under the Master management root.
 
-Use **Projects** to open and resume existing task directories or register the root's Global controller. **Attach** connects to a running instance. See [Project Workspaces](15_workspaces.md) for directory identity and resume commands.
+Use **Projects** to open and resume a Single task directory or register the root's Global controller. Use **Task** for Super tasks. **Attach** connects to a running instance. See [Project Workspaces](15_workspaces.md) for directory identity and resume commands.
 
 Registering a Single task from another root reserves its task number here. New CLI and Web tasks skip that number. If the number has already been allocated here, use a separate Master for the other root, even if the local directory has yet to appear.
 
@@ -143,7 +143,13 @@ The dashboard shows one row per task. This includes Single tasks that Master dis
 3. Search by task ID, DUT, workflow, client ID, host, or mission. Sort and page through the results.
 4. Unregistering clients or deleting offline registrations preserves the tasks. Tasks without registrations cannot be selected for batch cleanup.
 
-Status filters apply to the current page. Search results can also be limited to the loaded page. If an Agent is missing, clear filters and page through the list, or look up its task ID on the Task page. An empty filtered view does not mean all tasks have stopped.
+Master applies search and status filters before pagination. If a task is missing, clear the filters and check that Master is serving the original management root.
+
+After restarting Master, use the same `WORKSPACE` and the address printed at startup. When the task and process states differ, **Task status** shows both, for example `cancelled · stopped`. Use the process state to choose an action.
+
+- **Running**. Once CMD is available, **Open** connects to the current execution.
+- **Stopped** or **Failed**. **Open** shows saved stages and files for a prepared task directory directly under this management root when a progress file is available. Viewing it leaves the process stopped. **Saved Workspaces** lists these local snapshots. Both views require the Master's CMD service, enabled by `make as_master` or `--export-cmd-api`.
+- To continue, select **Task ID → Resume task**, or choose **Open → Relaunch → Resume task** and leave **Stage index** blank. Keep the task record. If preparation failed, fix the reported cause and choose **Retry preparation** in the task details.
 
 Opening another Dashboard tab in the same browser shows **Dashboard opened in another tab** on the previous tab. The previous tab stops contacting Master and cancels pending requests. Choose **Reactivate this tab** to reload it and resume refreshes.
 

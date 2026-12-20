@@ -119,6 +119,8 @@ class ProjectMixin:
         if not any(root.is_relative_to(path) for path in allowed):
             raise ValueError("Project workspace must be inside the management root or a configured launch.file_browser_roots directory")
         data = read_project(root)
+        if data and data["mode"] == "super":
+            raise ValueError(f"Open Super task {data['task_id']} on the Task page of its original Master to view or resume it.")
         mode = mode or (data or {}).get("mode")
         if not isinstance(mode, str) or mode not in {"single", "multi"}:
             raise ValueError("Select single or multi when creating a project")

@@ -23,11 +23,11 @@ In a local browser, open the Master `endpoint.url` from the startup output or `m
 
 ## 2. Choose Projects or Launch
 
-Use **Projects** to resume an existing task or attach to a running instance. Use **Launch** to create a task from source files.
+Use **Projects** to resume a Single task or attach to a running controller. Use **Launch** to create a task from source files.
 
 ### Projects
 
-Open the task directory in **Projects** or register the Global controller for the management root. Select **Attach** to view a running task. See [Project workspaces](../02_usage/15_workspaces.md) for directory names and resume commands.
+Open the Single task directory in **Projects** or register the Global controller for the management root. Select **Attach** to view a running task. See [Project workspaces](../02_usage/15_workspaces.md) for directory names and resume commands.
 
 ### Launch
 
@@ -38,7 +38,7 @@ Open the task directory in **Projects** or register the Global controller for th
 ## 3. Monitor and review {#monitor-master}
 
 - **Dashboard**: View Agent online status, progress, and offline tasks.
-- **Task**: View launch commands, stdout/stderr and task status. **Stop** here schedules automatic record deletion. To keep the record, enable **Show stop** on Dashboard and click **Stop** for that instance.
+- **Task**: View launch commands, stdout/stderr and task status. **Stop** keeps the record. To continue a stopped Single or Super, select its task ID and click **Resume task**. **Delete** archives the execution and removes it from the list.
 - **Agent**: View phases, files, and Diffs; batch switch between HM, Skip, LFail, and LPass.
 - **Web Terminal**: Access the sub-Agent's terminal; whether it can run in parallel with the local terminal depends on the sub-Agent's launch parameters.
 

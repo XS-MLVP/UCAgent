@@ -12,7 +12,8 @@ from ucagent.core.multi_agent.global_agent.contracts import WorkflowRunResult
 from ucagent.core.multi_agent.global_agent.session_contracts import SuperProfile
 from ucagent.core.plugins import load_plugin, pinned_application_sources
 from ucagent.interfaces.server.api_master.common import StaleExecution
-from ucagent.util.project import read_project, source_roots, workspace_exclusions
+from ucagent.util.persistence import DirectoryLease
+from ucagent.util.project import controller_lock, read_project, source_roots, workspace_exclusions
 from ucagent.runtime.workspace_preparation import preparation_options, resolve_task_workflow
 from ucagent.core.workspace.preparation import preparation_manifest, preparation_digest
 
@@ -206,8 +207,7 @@ class ManagedWorkflowMixin:
             else:
                 task["process_status"] = "waiting"
         if task["process_status"] in {"failed", "stopped"}:
-            for service in ("cmd_api", "terminal_api", "web_console"):
-                task[service]["status"] = "stopped"
+            self._mark_task_services_stopped(task)
         self._save_db()
         self._preparation_jobs.pop(task_id)
         if ws["workflow_preparation"]["status"] == "ready":
@@ -387,7 +387,6 @@ class ManagedWorkflowMixin:
                 partial = Path(workspace["workspace_dir"])
                 if partial.is_symlink() or (partial.exists() and (read_project(partial) or {}).get("task_id") != task_id):
                     raise ValueError(f"Task directory already in use: {partial}")
-                from ucagent.util.persistence import DirectoryLease
                 preparation_options(resolve_task_workflow(req), req.get("preparation", {}))
                 try:
                     lease = DirectoryLease(partial / ".ucagent/controller.lock") if partial.exists() else None
@@ -440,6 +439,8 @@ class ManagedWorkflowMixin:
             req["force_stage_index"] = body.get("force_stage_index")
             req.update(task_id=status["task_id"], workspace_id=status["workspace_id"], client_id=uuid.uuid4().hex)
             identity = read_project(status["workspace"]["workspace_dir"])
+            if identity is None:
+                raise ValueError("Project identity is missing. Restore the original project directory before resuming.")
             # A recorded request without CLI selectors inherits applications from its config.
             if current is None:
                 req = {**identity.get("launch", {}), **req}
@@ -461,7 +462,14 @@ class ManagedWorkflowMixin:
                     raise ValueError("Reopening stages requires an accepted task, a valid force_stage_index and an explicit instruction")
             if req.get("agent_role") == "super" and (req.get("no_history") or req.get("template_overwrite")):
                 raise ValueError("Relaunch must preserve existing history and templates")
-            self._validated_launch_context(req)
+            try:
+                self._validated_launch_context(req)
+                if status["workspace"].get("workflow_preparation"):
+                    # A CLI controller can take ownership while Master is offline.
+                    lease = DirectoryLease(controller_lock(status["workspace"]["workspace_dir"], identity["mode"]))
+                    lease.close()
+            except RuntimeError as error:
+                raise StaleExecution(str(error)) from error
             # Only the child has the resolved workflow progress file and its controller lease.
             req["switch_config"] = req.get("agent_role") != "super" and "config" in body
             if req.get("agent_role") == "super":
