@@ -5,7 +5,7 @@
 
 ## 安装
 
-需要 Python 3.11+（含 pip）、Linux/macOS 和 UCAgent `>=2.4.5,<4.0.0`。RTL2Spec 不随 UCAgent 核心 wheel 分发。从 UCAgent 仓库根目录将核心和应用装到同一 Python 环境：
+需要 Python 3.11+（含 pip）、Linux/macOS 和 UCAgent `>=2.6.0,<4.0.0`。RTL2Spec 不随 UCAgent 核心 wheel 分发。从 UCAgent 仓库根目录将核心和应用装到同一 Python 环境：
 
 ```bash
 cd "[你的UCAgent仓库绝对路径]"
@@ -41,14 +41,14 @@ bash ucagent/applications/RTL2Spec/scripts/install.sh --python python --fmagent-
 | --- | --- |
 | UCAgent 仓库根目录 | 执行安装命令，提供插件源码和示例 RTL |
 | 任务目录 | 存放 `rtl2spec.yaml`，执行模板导出和启动命令 |
-| YAML 的 `rtl2spec.workspace` | 存放输入与生成结果；相对路径以 YAML 所在目录为基准 |
-| YAML 的 `rtl2spec.output` | 工作区内的输出目录，必须为空或尚不存在 |
+| YAML 的 `rtl2spec.workspace` | 首次指向存放输入的根目录，续跑时指向原编号任务目录。相对路径以 YAML 所在目录为基准 |
+| YAML 的 `rtl2spec.output` | 编号任务目录内的输出目录，新任务须为空或尚不存在 |
 
 任务目录可以自行更换，后续 `cd` 路径保持一致。`rtl2spec --init` 在当前目录导出任务配置，不覆盖已有文件，也不检查 FM-Agent 环境或保存 root/python。下面的 YAML 示例展示任务字段。`guide_doc/`、`.ucagent/` 和输出由运行时生成，无需手工创建。
 
 ## 可选 FM-Agent 模块规格
 
-将任务配置的 `fmagent.enabled` 改为 `true`，在证据阶段前自动准备模块规格。`mode: run` 使用已准备的 FM-Agent 环境，以原生 `chip --only-spec` 生成资料；`resume`、`isolate` 透传原生选项。`mode: reuse` 直接使用输入项目已有的 `fm_agent/`，无需 FM-Agent 环境，也不得设置 `resume: true` 或 `isolate: true`。两个模式都会将项目的 `fm_agent/` 和存在的 `.codegraph/` **永久迁至 `{OUT}-fmagent/`**，任务结束不搬回。两个输出目录须为空或不存在，且在输入项目及其 Git 仓库之外。再次 reuse 时，可手动复制旧 `fm_agent/` 回输入项目，选择新的空输出，保留旧交付副本。
+将任务配置的 `fmagent.enabled` 改为 `true`，在证据阶段前自动准备模块规格。`mode: run` 使用已准备的 FM-Agent 环境，以原生 `chip --only-spec` 生成资料；`resume`、`isolate` 透传原生选项。`mode: reuse` 直接使用输入项目已有的 `fm_agent/`，无需 FM-Agent 环境，也不得设置 `resume: true` 或 `isolate: true`。两个模式都会将编号任务副本中的 `fm_agent/` 和存在的 `.codegraph/` **永久迁至 `{OUT}-fmagent/`**，任务结束不搬回。两个输出目录须为空或不存在，且在输入项目及其 Git 仓库之外。源目录中的原件保留。再次 reuse 时，确认源目录中有完整的 `fm_agent/`，另启新任务。
 
 四个下游阶段均读取实际发现的 spec/info。进入草稿阶段时自动向 `{OUT}/specs/` 原样导出全部发现的 `*_spec.md`，保持原层级、文件名和字节；info 若存在则只留在原生副本中。没有 spec 时创建空目录；不要求正文非空、格式或模块覆盖，不生成占位 spec，也不修订其正文。specs 不纳入中文文档质量签核；不同目录里的同名 spec 可保留在分层输出中，但会阻止后续平铺导出或单元测试接续。完整配置、直接 UCAgent 入口和失败处理见[参考手册](docs/reference.md)。
 
@@ -62,7 +62,7 @@ bash ucagent/applications/RTL2Spec/scripts/install.sh --python python --fmagent-
 
 在 `rtl2spec --config` 使用的 YAML 中设置 `toffee_ut.enabled: true`；文档生成完成后，入口准备 DUT 包和文档并启动独立的 `toffee-ut:ut`。默认只生成并导出文档。接续前安装 Picker、Toffee 运行依赖和所选仿真器；默认 Verilator，也可经 `runtime_options.ut_simulator` 选择 `vcs` 或 `uvs`。GSim 的 FIRRTL 输入直接使用 `toffee-ut:ut`。此接续不会启动 `formal:formal`。
 
-`toffee_ut.workspace` 默认是上游工作区内的 `verification`；请选择无既有 DUT 包、准备记录或验证状态的新目录。Generic 继续使用现有 `rtl2spec.json` 的文件顺序、include、宏和参数。香山使用本次生成结果和完整生成器 filelist，不重复调用生成入口。
+`toffee_ut.workspace` 默认是上游工作区内的 `verification`；请选择无既有 DUT 包、准备记录或验证状态的新目录。接续会将 DUT 包、RTL 和文档一起放入其中的 `task-N@<DUT>@toffee-ut@ut/`，到该编号任务目录查看验证结果。Generic 继续使用现有 `rtl2spec.json` 的文件顺序、include、宏和参数。香山使用本次生成结果和完整生成器 filelist，不重复调用生成入口。
 
 复用已有文档并接续验证时，将 `rtl2spec.mode` 改为 `reuse` 并设置 `rtl2spec.source` 为旧输出目录，同时设置 `toffee_ut.enabled: true`。`source` 相对 YAML 解析，只提供文档；硬件仍来自当前 workspace 的输入工程。此模式跳过整个生成 mission，忽略 FM-Agent 配置和环境，与 `fmagent.mode: reuse` 不同。
 
@@ -258,20 +258,20 @@ rtl2spec --config rtl2spec.yaml
 
 `--config rtl2spec.yaml` 指定要读取的配置文件。这条命令读取 YAML，启动选定的后端，并按 `workflow` 执行获取证据、编写草稿、源码复核和最终验收。通用工作流读取 `inputs/模块名/` 中的 RTL；香山工作流先根据源码和 `XS_CONFIG` 生成目标 RTL，再编写文档。配置有误时按报错提示修正，再执行同一条命令。
 
-结果写入 `workspace` 下的 `output` 目录。使用本页配置时，两个任务分别输出到：
+首次启动会在 `rtl2spec.workspace` 下分配独立编号任务，只准备选定的输入工程。结果写入该任务内的 `rtl2spec.output` 目录。假设两个示例各自分配到 `task-1`，输出位置如下。
 
 | 任务 | 输出目录 |
 | --- | --- |
-| GenericBlock | `~/rtl2spec-runs/generic/generic-spec-workspace/outputs/` |
-| Sbuffer | `~/rtl2spec-runs/xiangshan/xiangshan-spec-workspace/outputs/` |
+| GenericBlock | `~/rtl2spec-runs/generic/generic-spec-workspace/task-1@GenericBlock@rtl2spec@generic-design-document/outputs/` |
+| Sbuffer | `~/rtl2spec-runs/xiangshan/xiangshan-spec-workspace/task-1@Sbuffer@rtl2spec@xiangshan-design-document/outputs/` |
 
-如果想从其他目录启动，可以直接指定配置文件的完整路径。例如下面的命令仍运行同一个 GenericBlock 任务：
+如果想从其他目录启动，可以直接指定配置文件的完整路径。例如可从任意目录读取 GenericBlock 配置。
 
 ```bash
 rtl2spec --config ~/rtl2spec-runs/generic/rtl2spec.yaml
 ```
 
-更换模块、输入或配置后开始新任务时，将 YAML 中的 `output` 改为新的空目录，如 `outputs/run-002`，用于保留上一轮结果并避免新旧证据混用。同一次运行中可以修订当前文档并重新验收。其他字段与后端配置见[启动配置参考](docs/reference.md#启动配置)。
+要续跑未完成的普通文档任务，请将原 YAML 中的 `rtl2spec.workspace` 改为实际编号任务目录，例如 `./generic-spec-workspace/task-1@GenericBlock@rtl2spec@generic-design-document`，保持模块、工作流、配置和输出不变，再执行启动命令。已有输出需通过当前源码和配置的证据校验。要使用变更后的输入或重新执行 FM-Agent 准备，请把 `workspace` 指回输入根目录以创建新任务。其他字段与后端配置见[启动配置参考](docs/reference.md#启动配置)。
 
 ## 查看生成结果
 
@@ -286,7 +286,7 @@ rtl2spec --config ~/rtl2spec-runs/generic/rtl2spec.yaml
 | `evidence/` | RTL、精确端口清单、输入基线；`ports.md` 提供附录 A 骨架 |
 | `logs/` | 工具调用和阶段耗时 |
 
-先读设计文档，再查看质量报告与验收记录。文档验收检查结构、引用和证据一致性；未执行的硬件验证保留 `Unrun`/`Open`。启用单元测试接续后，实际测试结果另见验证工作区的 `ut_project/results/`；常见报错与修复入口见[工具参考](docs/reference.md#常见问题)。
+先读设计文档，再查看质量报告与验收记录。文档验收检查结构、引用和证据一致性；未执行的硬件验证保留 `Unrun`/`Open`。启用单元测试接续后，实际测试结果另见验证工作区内编号任务的 `ut_project/results/`；常见报错与修复入口见[工具参考](docs/reference.md#常见问题)。
 
 流程不依赖 Skill。Mermaid 图保留在 Markdown 源码中，阅读时使用支持 Mermaid 的查看器即可。
 

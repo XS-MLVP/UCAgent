@@ -50,7 +50,7 @@ def read_settings(config_file: Path) -> tuple[dict, LaunchSettings, ToffeeUTSett
     return data, settings, verification
 
 
-def build_command(config_file: Path) -> list[str]:
+def generation_command(config_file: Path, *, prepare: bool) -> tuple[Path, str, list[str]]:
     """Resolve startup paths relative to the YAML and preserve UCAgent's config loader."""
     config_file = config_file.expanduser().resolve(strict=True)
     data, settings, _ = read_settings(config_file)
@@ -61,11 +61,40 @@ def build_command(config_file: Path) -> list[str]:
         workspace = config_file.parent / workspace
     workspace = workspace.resolve()
     output_root(workspace, settings.output)
-    return [
+    from ucagent import prepare_new_task, read_project
+
+    selected = f"rtl2spec:{workflow}"
+    identity = read_project(workspace)
+    flags = ["--no-history"]
+    if identity and identity["mode"] == "super":
+        raise ValueError("A Super task cannot be used as a Single task workspace")
+    if identity and identity["mode"] == "single":
+        launch = identity.get("launch", {})
+        if (not identity.get("prepared") or identity["dut"] != settings.module or identity["workflow"] != selected
+                or launch.get("config", str(config_file)) != str(config_file)
+                or launch.get("output", settings.output) != settings.output):
+            raise ValueError("Resume requires the original task directory, module, workflow, config and output")
+        flags = []
+    elif prepare:
+        from .plugin import get_plugin
+
+        descriptor = next(item for item in get_plugin().workflows if item.name == workflow)
+        workspace = prepare_new_task(workspace_root=workspace, source=workspace, dut=settings.module,
+                                     workflow_ref=selected, workflow=descriptor)
+        print(f"RTL2Spec task: {workspace}", flush=True)
+    else:
+        flags.extend(["--source", str(workspace)])
+    command = [
         sys.executable, "-P", "-m", "ucagent", str(workspace), settings.module,
-        "--application", f"rtl2spec:{workflow}", "--config", str(config_file), "--output", settings.output,
-        "--no-history", "--mcp-server",
+        "--application", selected, "--config", str(config_file), "--output", settings.output,
+        *flags, "--mcp-server",
     ]
+    return workspace, selected, command
+
+
+def build_command(config_file: Path) -> list[str]:
+    """Let a standalone UCAgent command allocate its own task when no handoff needs the path."""
+    return generation_command(config_file, prepare=False)[2]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -95,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
             return continue_to_toffee_ut(config_file, settings, verification)
         command = build_command(config_file)
         os.execv(sys.executable, command)
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError, yaml.YAMLError) as exc:
+    except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError, yaml.YAMLError) as exc:
         parser.exit(2, f"rtl2spec: {exc}\n")
     return 0
 

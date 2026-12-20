@@ -10,7 +10,7 @@ from pathlib import Path
 import yaml
 
 from .evidence import output_root
-from .launch import LaunchSettings, ToffeeUTSettings, build_command
+from .launch import LaunchSettings, ToffeeUTSettings, generation_command
 from .verification_prepare import handoff_documents, prepare_hardware
 
 SHARED_CONFIG_KEYS = (
@@ -134,18 +134,23 @@ def continue_to_toffee_ut(config_file: Path, settings: LaunchSettings,
         if followup != "none" and resolve_agent_config(shared_cfg).agent.backend.key_name not in ("langchain", "blank", "opencode"):
             raise ValueError("runtime_options.ut_case_followup requires a langchain, blank or opencode backend")
 
+    execution = workspace
     if settings.mode == "run":
         from ucagent.util.functions import load_ucagent_info
 
-        info_path = workspace / ".ucagent/ucagent_info.json"
+        execution, workflow, command = generation_command(config_file, prepare=True)
+        command.extend(["--loop", "--exit-on-completion", "--mcp-server-port", "-1"])
+        source = output_root(execution, settings.output)
+        info_path = execution / ".ucagent/ucagent_info.json"
         before = info_path.stat().st_mtime_ns if info_path.exists() else None
-        command = [*build_command(config_file), "--loop", "--exit-on-completion", "--mcp-server-port", "-1"]
         result = subprocess.run(command, check=False)
-        info = load_ucagent_info(str(workspace))
+        info = load_ucagent_info(str(execution))
         updated = info_path.exists() and info_path.stat().st_mtime_ns != before
-        completed = updated and isinstance(info, dict) and info.get("all_completed") is True and info.get("dut_name") == settings.module and bool(info.get("stages_info"))
+        completed = (updated and isinstance(info, dict) and info.get("all_completed") is True
+                     and info.get("dut_name") == settings.module and info.get("stages_info")
+                     and info.get("workflow_ref") == workflow)
         if result.returncode not in (0, 1) or not completed:
-            print(f"RTL2Spec stopped (exit status {result.returncode}); no current completed mission for {settings.module}. Preserve {workspace} and inspect .ucagent/ucagent_info.json.", file=sys.stderr)
+            print(f"RTL2Spec stopped (exit status {result.returncode}); no current completed mission for {settings.module}. Preserve {execution} and inspect .ucagent/ucagent_info.json.", file=sys.stderr)
             return result.returncode or 1
         print(f"RTL2Spec completed (upstream exit status {result.returncode})", flush=True)
 
@@ -155,18 +160,18 @@ def continue_to_toffee_ut(config_file: Path, settings: LaunchSettings,
     if not toffee_ut.enabled:
         return 0
 
-    prepare_hardware(workspace, verification, source, settings.module, config,
+    prepare_hardware(execution, verification, source, settings.module, config,
                      generic=settings.workflow.startswith("generic"), fresh=settings.mode == "run",
                      simulator=simulator)
     handoff_documents(source, verification / f"{settings.module}_Doc", settings.module)
-    runtime_dir = verification / ".rtl2spec-toffee-ut"
+    runtime_dir = verification / ".ucagent"
     runtime_dir.mkdir(mode=0o700)
-    downstream_config = runtime_dir / "config.yaml"
+    downstream_config = runtime_dir / "rtl2spec-toffee-ut.yaml"
     shared = shared_cfg.as_dict()
     with open(downstream_config, "x", encoding="utf-8", opener=lambda path, flags: os.open(path, flags, 0o600)) as stream:
         yaml.safe_dump(shared, stream)
     command = [sys.executable, "-P", "-m", "ucagent", str(verification), settings.module,
-               "--application", "toffee-ut:ut", "--config", str(downstream_config), "--mcp-server",
+               "--application", "toffee-ut:ut", "--source", str(verification), "--config", str(downstream_config), "--mcp-server",
                "--loop", "--exit-on-completion", "--mcp-server-port", "-1"]
     os.execv(sys.executable, command)
     return 0

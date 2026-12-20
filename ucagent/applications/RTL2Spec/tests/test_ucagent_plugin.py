@@ -65,7 +65,7 @@ def test_command_rejects_shell_like_arguments(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "version,compatible",
     [("1.9.9", False), ("2.0.0.dev14", False), ("2.0.0", False), ("2.4.4", False),
-     ("2.4.5", True), ("26.9.2.dev14", False), ("3.0.0", True), ("4.0.0", False)],
+     ("2.4.5", False), ("2.5.0", False), ("2.6.0", True), ("26.9.2.dev14", False), ("3.0.0", True), ("4.0.0", False)],
 )
 def test_ucagent_compatibility_matches_verified_baseline(monkeypatch, version, compatible):
     """Reject unverified old cores while allowing the declared tested baseline."""
