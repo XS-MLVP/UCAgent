@@ -779,6 +779,29 @@ def test_master_only_backend_is_not_a_child_backend(manual):
     assert task["waiting_request"]["backend"] == "fixture_multi"
 
 
+@pytest.mark.parametrize("stale", ["toffee-ut:old-name", "removed-application:old-name"])
+@pytest.mark.parametrize("enable_ut", [True, False])
+def test_missing_launch_default_preserves_catalog_but_rejects_explicit_request(manual, stale, enable_ut):
+    """An obsolete default must neither break the form nor redirect explicit launches."""
+    server, client, source, *_ = manual
+    server.cfg.set_value("launch.default_args.applications", [stale])
+    if enable_ut:
+        server.cfg.set_value("multi.global.policy.application_selectors", ["toffee-ut"])
+        server.cfg.set_value("multi.global.policy.allowed_workflows", ["toffee-ut:ut"])
+    response = client.get("/api/launch/workflows")
+    assert response.status_code == 200
+    catalog = response.json()
+    assert catalog["default_workflow"] == ("toffee-ut:ut" if enable_ut else "")
+    assert [row["workflow"] for row in catalog["workflows"]] == [
+        "toffee-ut:ut" if enable_ut else "multi-evidence:verify"]
+    fields = {"source_root": server._add_launch_root(str(source))["id"], "source_path": "",
+              "agent_mode": "single", "workflow": stale, "dut_name": "DUT",
+              "source_files": '["DUT.v"]', "source_categories": '{"DUT.v":"main_verilog"}'}
+    assert client.post("/api/launch/preview", json=fields).status_code == 400
+    assert client.post("/api/launch/start", data=fields).status_code == 400
+    assert not server._tasks and not server._workspaces
+
+
 def test_manual_launch_excludes_in_place_only_workflows(manual):
     """Reject attempts to create new tasks for workflows that require an existing project."""
     server, client, source, *_ = manual
