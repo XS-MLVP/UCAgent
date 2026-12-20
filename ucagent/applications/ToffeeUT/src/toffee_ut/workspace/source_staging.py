@@ -1,5 +1,6 @@
 """Stage raw ToffeeUT inputs while preserving existing verification project layouts."""
 
+from .launch_inputs import save_launch_inputs
 from .project_setup import has_layout
 
 
@@ -24,3 +25,4 @@ def prepare_toffee_workspace(ctx):
     if not any(path.is_file() for path in destination.rglob("*")
                if ".ucagent" not in path.relative_to(destination).parts):
         raise ValueError("No ToffeeUT inputs to stage. Select DUT sources or an existing verification project.")
+    save_launch_inputs(ctx)

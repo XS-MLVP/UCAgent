@@ -12,6 +12,8 @@
    首次盘点默认查找 `<DUT>/README.md`、`<DUT>/Doc/`、`<DUT>_Doc/` 和工作区根的 `inputs/docs/`，RTL 来源为 `<DUT>_RTL/`、`<DUT>/` 和工程内的 `rtl/`。
    工作区根有 `<DUT>.v`、`<DUT>.sv` 或 `<DUT>.fir` 时，默认还查找根目录的 `README.md`、`Doc/` 和源码文件。
    `runtime_options.ut_documents` 和 `runtime_options.ut_rtl_dirs` 分别替换整份资料和 RTL 来源列表。使用工作区相对路径；例如原始来源中的 `inputs/queue-interface.md` 随 Queue 复制后是 `Queue/inputs/queue-interface.md`。请操作者把它与需要保留的资料一起登记，重启任务后重新盘点。
+   使用 Web Launch 时，按清单中的 `main_verilog` 选择构建主文件。Main RTL 和 Extra RTL 组成源码清单，Verification Needs 和 Spec 组成资料清单。Other Source 只作附加文件。显式配置必须与所选文件一致。
+   显式资料须为非空的 `.md`、`.txt`、`.rst` 或 `.pdf`，RTL 也须有内容。更换输入、向所选目录添加文件后，重新盘点并复审受影响的内容。
    输入指纹包含所选路径内的 `.v`、`.sv`、`.vh`、`.svh`、`.scala` 和 `.fir`；头文件变化也须重新盘点和复验。
    已登记构建配方时，核对缺失的文件、目录以及 `outside_review_files` 所列范围外依赖。请操作者恢复缺失输入或确认范围，再重新盘点。不要把范围外的依赖算作已审阅。
    盘点 PDF 后，按 `guide_doc/ut_stages.md` 读取 `pdf_text` 中的文本和页码索引。提取失败时先请操作者补齐可读资料。
@@ -173,6 +175,8 @@ ASCII 标识符；拒绝空项、空值、重名和控制字符。值只接受�
 | `package-files` | 当前原生包的静态资产与有效成功构建的输出一致，输入和配方也匹配。 |
 | `legacy-input-recipe` | 回执只证明当前输入和配方，未提供当时输出的字节身份。 |
 | `receipt-free-adoption` | 外部包通过结构检查，没有本 DUT 的构建回执。 |
+
+`RunToffee` 在执行、发布和复用结果前核对构建证据。切换配方、改动 RTL 或替换原生包后，如已有回执不再匹配，先恢复一致的输入和包，或请操作者归档旧包后重新构建。`refresh=true` 也需要构建证据与当前输入一致。
 
 出现 `No current native build evidence` 或配方冲突时，按诊断中的回执路径检查当前包、构建输入和配方。若归属仍不清楚，保留原件并请操作者确认。构建证据不替代后续真实运行和功能验收；授权试修须有可核验的 `package-files` 证据，见 `guide_doc/ut_bug_review.md`。
 

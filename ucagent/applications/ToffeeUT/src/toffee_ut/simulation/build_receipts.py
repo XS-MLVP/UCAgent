@@ -9,6 +9,7 @@ import re
 
 from ucagent.core.workspace.preparation import PICKER_SIMULATORS
 
+from ..workspace.launch_inputs import check_main_source
 from ..workspace.paths import cached_digest, file_revision, local_path
 
 
@@ -431,6 +432,7 @@ def validate_package_receipts(workspace, layout, *, recorded_at=None, expected_o
             continue
         try:
             contract = _current_contract(workspace, layout, receipt, record, recorded_at)
+            check_main_source(workspace, dut, record["options"]["source_file"])
             if expected_options is not None:
                 if record.get("path_format") != "workspace-relative":
                     raise ValueError(

@@ -104,3 +104,111 @@ def test_flat_workspace_excludes_maintained_specs_from_original_documents(tmp_pa
     inventory = inspect_inputs(tmp_path, "DUT")
     assert set(inventory["documents"]) == {"README.md"}
     assert set(inventory["rtl"]) == {"DUT.v"}
+
+
+def _stage_selection(tmp_path, categories):
+    """Copy exactly the tagged Web inputs with the same manifest as Launch."""
+    from ucagent.core.workspace.preparation import preparation_manifest
+
+    source = tmp_path / "source"
+    for name, role in categories.items():
+        path = source / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("a & b" if role == "misc" else f"a ^ b - {name}")
+    workflow = next(row for row in get_plugin().workflows if row.name == "ut")
+    job = PreparationJob(workflow, source, tmp_path / "workspace", "DUT", {},
+                         selected_paths=list(categories), source_categories=categories,
+                         source_manifest=preparation_manifest(source, selected_paths=categories))
+    job.execute()
+    if job.error:
+        raise job.error
+    return job.context.workspace
+
+
+@pytest.mark.parametrize("main, needs, others, prefix", [
+    ("src/DUT.v", "DUT/README.md", {}, ""),
+    ("src/DUT.v", "DUT/README.md", {"DUT/DUT.v": "misc"}, ""),
+    ("DUT.v", "needs.md", {"README.md": "misc"}, "DUT/"),
+    ("src/top.sv", "needs.md", {"lib/defs.svh": "rtl_extra", "Doc/timing.txt": "spec", "extra.v": "misc"}, "DUT/"),
+])
+def test_web_selection_reaches_configuration_and_inspection_on_resume(
+        tmp_path, monkeypatch, main, needs, others, prefix):
+    """Startup and subsequent inspections must agree on actual staged paths and bytes."""
+    from toffee_ut.tools import UTProject
+    from toffee_ut.workspace.paths import digest
+    from ucagent.core.agent.configuration import resolve_task_configuration
+    from ucagent.core.plugins import LoadedPlugin
+
+    categories = {**others, main: "main_verilog", needs: "requirement"}
+    workspace = _stage_selection(tmp_path, categories)
+    monkeypatch.chdir(workspace)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    rtl = [prefix + main, *(prefix + name for name, role in others.items() if role == "rtl_extra")]
+    docs = [prefix + needs, *(prefix + name for name, role in others.items() if role == "spec")]
+    for _ in range(2):
+        task = resolve_task_configuration(str(workspace), "DUT",
+                                          plugins=[LoadedPlugin(get_plugin(), "toffee-ut", "test")],
+                                          applications=["toffee-ut:ut"])
+        assert task.cfg.runtime_options.ut_rtl_dirs == rtl
+        assert task.cfg.runtime_options.ut_documents == docs
+        assert task.cfg.runtime_options.ut_document_mode == "provided"
+        tool = UTProject(workspace=str(workspace), project="ut_project", dut="DUT", cfg=task.cfg)
+        result = tool.invoke({"action": "inspect"})
+        assert result["ok"], result
+        saved = json.loads((workspace / "ut_project/results/input_inventory.json").read_bytes())
+        assert saved["main_verilog"] == prefix + main
+        for field, selected in (("documents", docs), ("rtl", rtl)):
+            assert saved[field] == {name: digest(tmp_path / "source" / name.removeprefix(prefix)) for name in selected}
+            assert inspect_inputs(workspace, "DUT")[field] == saved[field]
+        assert set(capture_source_documents(workspace, "DUT", "ut_project")) == set(docs)
+
+
+def test_web_selection_cannot_be_replaced_by_config_or_build_argument(tmp_path):
+    """An equivalent directory selector is valid, a different actual file set is not."""
+    from toffee_ut.simulation.dut_build import build_dut
+
+    workspace = _stage_selection(tmp_path, {"src/DUT.v": "main_verilog", "DUT/needs.md": "requirement",
+                                            "DUT/DUT.v": "misc", "DUT/README.md": "misc"})
+    assert set(inspect_inputs(workspace, "DUT", rtl_dirs=["src"])["rtl"]) == {"src/DUT.v"}
+    with pytest.raises(ValueError, match="ut_rtl_dirs"):
+        inspect_inputs(workspace, "DUT", rtl_dirs=["DUT"])
+    with pytest.raises(ValueError, match="ut_documents"):
+        inspect_inputs(workspace, "DUT", documents=["DUT/README.md"])
+    with pytest.raises(ValueError, match="Main RTL"):
+        build_dut(workspace, "DUT", "ut_project", "DUT/DUT.v")
+    assert not (workspace / "ut_project").exists()
+
+
+@pytest.mark.parametrize("name, role, content", [
+    ("empty.v", "main_verilog", " \n"), ("header.svh", "main_verilog", "// header"),
+    ("list.f", "rtl_extra", "DUT.v"), ("notes.md", "requirement", "\ufeff\t"),
+    ("notes.docx", "requirement", "unsupported"), ("empty.txt", "spec", ""),
+])
+def test_web_preview_rejects_unusable_role_before_copying(tmp_path, name, role, content):
+    """Launch preview and staged inventory require the same input types."""
+    workflow = next(row for row in get_plugin().workflows if row.name == "ut")
+    (tmp_path / name).write_text(content)
+    categories = {name: role}
+    for default, selected in (("DUT.v", "main_verilog"), ("needs.md", "requirement")):
+        if role != selected:
+            (tmp_path / default).write_text("input")
+            categories[default] = selected
+    with pytest.raises(ValueError, match=name):
+        workflow.validate_launch_source(source=tmp_path, dut_name="DUT", categories=categories, output=None)
+    assert not (tmp_path / ".ucagent").exists()
+
+
+def test_web_main_rtl_conflict_with_configuration_fails_before_inspection(tmp_path, monkeypatch):
+    """A conflicting registered build must not replace the tagged main file on startup."""
+    from ucagent.core.agent.configuration import resolve_task_configuration
+    from ucagent.core.plugins import LoadedPlugin
+
+    workspace = _stage_selection(tmp_path, {"src/DUT.v": "main_verilog", "DUT/needs.md": "requirement",
+                                            "DUT/DUT.v": "misc"})
+    monkeypatch.chdir(workspace)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    with pytest.raises(ValueError, match="Main RTL"):
+        resolve_task_configuration(str(workspace), "DUT", plugins=[LoadedPlugin(get_plugin(), "toffee-ut", "test")],
+                                   applications=["toffee-ut:ut"],
+                                   cfg_override=[{"runtime_options.ut_native_build_recipe": {"source_file": "DUT/DUT.v"}}])
+    assert not (workspace / "ut_project/results/input_inventory.json").exists()

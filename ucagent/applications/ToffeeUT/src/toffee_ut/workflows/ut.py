@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ucagent import PluginWorkflow
 
+from ..workspace.launch_inputs import check_main_source, validate_launch_source
 from ..workspace.layout import project_layout
 from ..workspace.paths import local_path
 from ..workspace.project_setup import check_layout, has_layout, inspect_inputs
@@ -27,6 +28,7 @@ def get_workflow(root):
         name="ut", config_file=root / "workflows/ut.yaml",
         purpose="Verify a digital DUT from RTL and specifications using Toffee and native simulation.",
         prepare_workspace=prepare_toffee_workspace, template_context_factory=prepare_context,
+        validate_launch_source=validate_launch_source,
         guide_doc_paths=(root / "guide_doc",), skill_paths=(root / "skills",),
         skill_packages={"uc-toffee": "toffee"},
     )
@@ -61,6 +63,8 @@ def prepare_context(cfg, context):
     if run_seed is not None and (type(run_seed) is not int or not 1 <= run_seed <= MAX_RUN_SEED):
         raise ValueError(f"runtime_options.ut_run_seed must be null or an integer in [1, {MAX_RUN_SEED}]")
     recipe = registered_build(cfg)
+    if recipe:
+        check_main_source(context["WORKSPACE"], context["DUT"], recipe.source_file)
     layout = project_layout(context["WORKSPACE"], context["DUT"], context["OUT"])
     package = package_entry(context["WORKSPACE"], layout, native)
     # A default for a new build cannot identify an existing package.
@@ -81,6 +85,9 @@ def prepare_context(cfg, context):
     if has_layout(root):
         check_layout(root)
     cfg.un_freeze()
+    if "main_verilog" in inventory:
+        cfg.set_value("runtime_options.ut_rtl_dirs", inventory["rtl_paths"])
+        cfg.set_value("runtime_options.ut_documents", inventory["document_paths"])
     cfg.set_value("runtime_options.ut_simulator", simulator)
     cfg.set_value("runtime_options.ut_line_coverage", line_coverage)
     configured_thresholds(cfg)

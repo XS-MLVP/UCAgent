@@ -77,6 +77,12 @@ def write_once(path, content):
         os.link(draft.name, path)
 
 
+def has_content(path):
+    """Ignore a UTF-8 BOM and whitespace without loading a large source into memory."""
+    with path.open(encoding="utf-8-sig", errors="replace") as stream:
+        return any(block.strip() for block in iter(lambda: stream.read(4096), ""))
+
+
 def digest(path):
     """Hash actual file bytes, including empty files."""
     with Path(path).open("rb") as stream:
