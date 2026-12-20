@@ -69,6 +69,12 @@ def test_unmocked_default_export_cannot_start_real_agent(tmp_path):
     """The shared safety guard stops a forgotten subprocess mock before process creation."""
     target = tmp_path / "run.yaml"
     assert main(["--init", "generic", "--config", str(target)]) == 0
+    root = tmp_path / "generic-spec-workspace"
+    source = root / "inputs/GenericBlock"
+    source.mkdir(parents=True)
+    (source / "GenericBlock.sv").write_text("module GenericBlock(input clk); endmodule\n")
     with pytest.raises(pytest.fail.Exception, match="Real agent process forbidden"):
         main(["--config", str(target)])
-    assert not (tmp_path / "generic-spec-workspace").exists()
+    task, = root.glob("task-*")
+    assert (task / "inputs/GenericBlock/GenericBlock.sv").is_file()
+    assert not (task / ".ucagent/ucagent_info.json").exists()

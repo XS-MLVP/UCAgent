@@ -54,6 +54,8 @@ def fake_picker(monkeypatch, fail=None):
 
     def run(command, **kwargs):
         """Record export and simulate a complete or incomplete package."""
+        if command[0] == "git":
+            return external(command, **kwargs)
         if command[0] == sys.executable:
             assert Path(command[3]).name == "package_probe.py"
             return external(command, **kwargs)
@@ -274,10 +276,14 @@ def test_two_missions_keep_the_explicit_toffee_workflow_isolated(tmp_path, monke
     monkeypatch.setenv("RTL2SPEC_CONFIG", "WrongConfig")
     monkeypatch.setenv("CONTINUATION_SENTINEL", "unchanged")
     config = launch_config(tmp_path, mode)
-    source = tmp_path / ("saved" if mode == "reuse" else "workspace/outputs")
-    documents(source)
-    events, execs = [], []
     workspace = tmp_path / "workspace"
+    execution = workspace if mode == "reuse" else workspace / "task-1@Block@rtl2spec@generic-design-document"
+    source = tmp_path / "saved" if mode == "reuse" else execution / "outputs"
+    if mode == "reuse":
+        documents(source)
+    else:
+        generic(workspace)
+    events, execs = [], []
 
     def run(command, **kwargs):
         """Publish only the existing core completion record, without starting an Agent."""
@@ -286,15 +292,18 @@ def test_two_missions_keep_the_explicit_toffee_workflow_isolated(tmp_path, monke
         assert command[command.index("--mcp-server-port") + 1] == "-1"
         assert kwargs == {"check": False}
         assert os.environ["CONTINUATION_SENTINEL"] == "unchanged"
-        info = workspace / ".ucagent/ucagent_info.json"
-        info.parent.mkdir(parents=True, exist_ok=True)
-        info.write_text(json.dumps({"all_completed": completed, "dut_name": "Block", "stages_info": {"0": {"complete": True}}}))
+        assert Path(command[4]) == execution
+        assert (execution / "inputs/Block/Block.sv").is_file()
+        documents(source)
+        info = execution / ".ucagent/ucagent_info.json"
+        info.write_text(json.dumps({"all_completed": completed, "dut_name": "Block", "stages_info": {"0": {"complete": True}},
+                                    "workflow_ref": "rtl2spec:generic-design-document"}))
         return SimpleNamespace(returncode=exit_code)
 
     def prepare(root, target, docs, module, resolved_config, **kwargs):
         """Capture resolved settings and hardware source binding."""
         events.append("prepare")
-        assert root == workspace and docs == source
+        assert root == execution and docs == source
         assert resolved_config == "Configured"
         assert kwargs == {"generic": True, "fresh": mode == "run", "simulator": "verilator"}
         (target / "Block_RTL").mkdir(parents=True)
@@ -463,16 +472,25 @@ def test_full_generic_reuse_does_not_load_dotenv(tmp_path, monkeypatch):
     documents(tmp_path / "saved")
     generic(tmp_path / "workspace")
     (tmp_path / "workspace/.env").write_text("CONTINUATION_SENTINEL=from_dotenv\n")
-    calls = fake_picker(monkeypatch)
     execs = []
-    monkeypatch.setattr("rtl2spec.verification.os.execv", lambda executable, command: execs.append(command))
-    assert main(["--config", str(config)]) == 0
+    with monkeypatch.context() as patch:
+        calls = fake_picker(patch)
+        patch.setattr("rtl2spec.verification.os.execv", lambda executable, command: execs.append(command))
+        assert main(["--config", str(config)]) == 0
     assert len(calls) == 1 and len(execs) == 1
     assert os.environ["CONTINUATION_SENTINEL"] == "inherited"
     assert calls[0][1]["env"]["CONTINUATION_SENTINEL"] == "inherited"
     verification = tmp_path / "workspace/verification"
     assert (verification / "Block_Doc/Child_spec.md").read_bytes() == b"spec\r\n\x00"
     assert (verification / "Block_RTL/Block.sv").is_file()
+    command, = execs
+    from ucagent.launcher.entry import run
+    assert run([*command[4:], "--prepare-only"]) == 0
+    task, = verification.glob("task-*@Block@toffee-ut@ut")
+    assert (task / "Block_Doc/Child_spec.md").read_bytes() == (verification / "Block_Doc/Child_spec.md").read_bytes()
+    for name in ("Block/__init__.py", "Block_RTL/Block.sv", "Block/README.md"):
+        assert (task / name).read_bytes() == (verification / name).read_bytes()
+    assert not list(task.rglob("rtl2spec-toffee-ut.yaml"))
 
 
 def test_preparation_failure_never_starts_downstream(tmp_path, monkeypatch):
@@ -553,7 +571,7 @@ def test_handoff_preserves_compatible_options(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "execv", lambda *args: None)
     assert main(["--config", str(config)]) == 0
     assert "uvs" in calls[0][0]
-    data = yaml.safe_load((tmp_path / "workspace/verification/.rtl2spec-toffee-ut/config.yaml").read_text())
+    data = yaml.safe_load((tmp_path / "workspace/verification/.ucagent/rtl2spec-toffee-ut.yaml").read_text())
     assert all(data["runtime_options"][k] == v for k, v in options.items())
     assert data["single"]["direct"] == {"autonomous_stage_work": False, "max_stalled_rounds": 0}
 
@@ -567,7 +585,7 @@ def test_handoff_preserves_nested_runtime_option_leaf_sources(tmp_path, monkeypa
     fake_picker(monkeypatch)
     monkeypatch.setattr(os, "execv", lambda *args: None)
     assert main(["--config", str(config)]) == 0
-    data = yaml.safe_load((tmp_path / "workspace/verification/.rtl2spec-toffee-ut/config.yaml").read_text())
+    data = yaml.safe_load((tmp_path / "workspace/verification/.ucagent/rtl2spec-toffee-ut.yaml").read_text())
     assert data["runtime_options"]["ut_native_coverage_thresholds"] == {"line": 87}
     assert "ut_workers" not in data["runtime_options"]
 
@@ -589,16 +607,23 @@ def test_generic_inputs_tree_is_read_only(tmp_path, monkeypatch, redirect, capsy
 
 
 @pytest.mark.parametrize("verify", [False, True])
-@pytest.mark.parametrize("failure", ["old", "wrong-dut", "no-stages"])
+@pytest.mark.parametrize("failure", ["old", "wrong-dut", "wrong-workflow", "no-stages"])
 def test_stale_completed_mission_cannot_continue(tmp_path, monkeypatch, verify, failure):
     """An old complete record must not turn a newly failed child into success."""
     from rtl2spec import verification as handoff
 
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     config = launch_config(tmp_path, mode="run", toffee_ut={"enabled": verify})
-    info = tmp_path / "workspace/.ucagent/ucagent_info.json"
-    info.parent.mkdir(parents=True)
+    from rtl2spec.launch import generation_command
+
+    generic(tmp_path / "workspace")
+    task, ref, _ = generation_command(config, prepare=True)
+    data = yaml.safe_load(config.read_text())
+    data["rtl2spec"]["workspace"] = str(task)
+    config.write_text(yaml.safe_dump(data))
+    info = task / ".ucagent/ucagent_info.json"
     payload = {"all_completed": True, "dut_name": "Other" if failure == "wrong-dut" else "Block",
+               "workflow_ref": "rtl2spec:xiangshan-design-document" if failure == "wrong-workflow" else ref,
                "stages_info": {} if failure == "no-stages" else {"0": {}}}
     info.write_text(json.dumps(payload))
 
@@ -610,20 +635,19 @@ def test_stale_completed_mission_cannot_continue(tmp_path, monkeypatch, verify, 
     monkeypatch.setattr(handoff.subprocess, "run", run)
     monkeypatch.setattr(handoff, "prepare_hardware", lambda *args, **kwargs: pytest.fail("stale record reached preparation"))
     assert main(["--config", str(config)]) == 1
-    assert not (tmp_path / "workspace/Block_Doc").exists()
+    assert not (task / "Block_Doc").exists()
 
 
-def test_xiangshan_fresh_chain_never_regenerates_downstream(tmp_path, monkeypatch):
+def test_xiangshan_fresh_chain_never_regenerates_downstream(tmp_path, monkeypatch, workspace):
     """One substituted upstream generation entry feeds the whole fresh continuation."""
     from rtl2spec import verification as handoff
 
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     config = launch_config(tmp_path, mode="run")
     data = yaml.safe_load(config.read_text())
-    data["rtl2spec"].update(workflow="xiangshan-design-document", output="custom/output")
+    data["rtl2spec"].update(workflow="xiangshan-design-document", output="custom/output", workspace=str(workspace))
     data["template_overwrite"] = {"XS_CONFIG": "Custom"}
     config.write_text(yaml.safe_dump(data))
-    workspace = tmp_path / "workspace"
     calls = fake_picker(monkeypatch)
     external = subprocess.run
     upstream_generations = []
@@ -633,15 +657,17 @@ def test_xiangshan_fresh_chain_never_regenerates_downstream(tmp_path, monkeypatc
         """Publish one actual-shaped generation result, then let preparation consume it."""
         if "ucagent" in command:
             upstream_generations.append(command)
-            split = workspace / ".cache/current/split"
+            task = Path(command[4])
+            assert task.parent == workspace and (task / "third_party/XiangShan/.git").is_dir()
+            split = task / ".cache/current/split"
             split.mkdir(parents=True)
             (split / "Block.sv").write_text("module Block; endmodule\n")
             (split / "filelist.f").write_text("Block.sv\nDependency.sv\n")
-            (workspace / ".cache/generation-Block.json").write_text(json.dumps({"rtl": str(split / "Block.sv"), "command": "xiangshan.runMain top.TopMain --config Custom"}))
-            documents(workspace / "custom/output")
-            info = workspace / ".ucagent/ucagent_info.json"
-            info.parent.mkdir(parents=True, exist_ok=True)
-            info.write_text(json.dumps({"all_completed": True, "dut_name": "Block", "stages_info": {"0": {}}}))
+            (task / ".cache/generation-Block.json").write_text(json.dumps({"rtl": str(split / "Block.sv"), "command": "xiangshan.runMain top.TopMain --config Custom"}))
+            documents(task / "custom/output")
+            info = task / ".ucagent/ucagent_info.json"
+            info.write_text(json.dumps({"all_completed": True, "dut_name": "Block", "stages_info": {"0": {}},
+                                        "workflow_ref": "rtl2spec:xiangshan-design-document"}))
             return SimpleNamespace(returncode=1)
         assert command[0] != "bash", "downstream invoked generation entry"
         return external(command, **kwargs)
@@ -664,16 +690,21 @@ def test_export_and_verification_switch_matrix(tmp_path, monkeypatch, mode, expo
     data["rtl2spec"]["export_docs"] = export
     config.write_text(yaml.safe_dump(data))
     workspace = tmp_path / "workspace"
-    source = tmp_path / "saved" if mode == "reuse" else workspace / "outputs"
-    documents(source)
+    if mode == "reuse":
+        documents(tmp_path / "saved")
+    else:
+        generic(workspace)
     events = []
 
     def run(command, **kwargs):
         """Publish a current native completion without running a workflow."""
         events.append("upstream")
-        info = workspace / ".ucagent/ucagent_info.json"
-        info.parent.mkdir(parents=True, exist_ok=True)
-        info.write_text(json.dumps({"all_completed": True, "dut_name": "Block", "stages_info": {"0": {}}}))
+        task = Path(command[4])
+        assert task.parent == workspace
+        documents(task / "outputs")
+        info = task / ".ucagent/ucagent_info.json"
+        info.write_text(json.dumps({"all_completed": True, "dut_name": "Block", "stages_info": {"0": {}},
+                                    "workflow_ref": "rtl2spec:generic-design-document"}))
         return SimpleNamespace(returncode=1)
 
     def prepare(*args, **kwargs):

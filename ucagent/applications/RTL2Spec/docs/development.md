@@ -56,7 +56,7 @@ UCAgent/ucagent/applications/RTL2Spec/
 
 ## 修改约定
 
-- 发行包依赖与 `requires_ucagent` 均声明 `UCAgent>=2.4.5,<4.0.0`。安装态核心会执行运行时版本检查；直接运行核心检出源码时不按版本字符串拒绝加载。单元测试接续还依赖当前核心提供的 `toffee-ut:ut`、Picker 编译接口与所选仿真器支持。使用同一检出版本验证，以免将声明的版本范围误当成下游的实机兼容矩阵。
+- 发行包依赖与 `requires_ucagent` 均声明 `UCAgent>=2.6.0,<4.0.0`。安装态核心会执行运行时版本检查；直接运行核心检出源码时不按版本字符串拒绝加载。单元测试接续还依赖当前核心提供的 `toffee-ut:ut`、Picker 编译接口与所选仿真器支持。使用同一检出版本验证，以免将声明的版本范围误当成下游的实机兼容矩阵。
 - 格式或行为变化时，同步工作流、guide_doc、模板、Checker 和相关测试；阶段所需规范文件列入 `reference_files`。修改资源后用新工作区验证。
 - 写作规则统一维护在[生成指南](../src/rtl2spec/guide_doc/generation_guide.md)和[文档模板](../src/rtl2spec/guide_doc/chip_design_document_template_zh.md)。模板版本独立于插件版本，使用 SemVer。
 - `tests/fixtures/design_document.md` 是合成 RTL 的独立完整样例。模板结构变化时同步审阅样例；测试样例随 sdist 发布；运行指南中的完整教学例与其保持结构一致。
