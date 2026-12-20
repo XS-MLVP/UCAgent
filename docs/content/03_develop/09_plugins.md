@@ -49,7 +49,9 @@ plugin:
 
 根包公开以下接口：
 
-`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`。
+`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `prepare_new_task`, `read_project`, `task_directory`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`。
+
+应用专用启动器可调用一次 `prepare_new_task(workspace_root=..., source=..., dut=..., workflow_ref=..., workflow=...)` 准备编号 Single，保存返回的任务路径。续跑时用 `task_directory(root, task_id, dut_name, workflow, task_name=None)` 定位已登记的任务，通过 `read_project(path)` 核对模式、DUT、工作流和准备状态。应用可用 `atomic_json(path, value)` 保存自己的绑定记录，用完 `DirectoryLease(lock_path)` 后须调用 `close()`。
 
 版本和包信息保留 `__version__`、`__author__`、`__email__`、`__description__`、`banner` 和 `SOURCE_TREE_RUNTIME`。需要定位运行中的安装时，可以读取 `ucagent.__file__`；框架内部从 `ucagent.version` 导入版本信息。
 
@@ -71,6 +73,7 @@ from ucagent.util.log import info, warning
 | `ucagent.core.plugins` | `load_plugin`（加载依赖应用的 Python 能力，不激活其工作流） |
 | `ucagent.core.workspace.preparation` | `rtl_source`、`picker_export_command`、`PICKER_SIMULATORS`、`simulator_rw_mode` |
 | `ucagent.util.config` | `get_config` |
+| `ucagent.util.persistence` | `atomic_json`, `DirectoryLease` |
 | `ucagent.util.diff_ops` | `append_ignore_file`, `get_current_branch`, `get_dirty_files`, `get_untracked_files`, `git_add_and_commit`, `has_untracked_files`, `init_git_repo`, `is_dirty`, `new_branch` |
 | `ucagent.util.file_policy` | `deepest_matching_write_entry`, `is_file_writeable`, `wildcard_entry_overlaps`, `write_entry_has_wildcards` |
 | `ucagent.util.functions` | `dump_as_json`, `find_files_by_glob`, `find_files_by_pattern`, `fmt_time_stamp`, `import_class_from_str`, `load_json_file`, `load_ucagent_info`, `make_llm_tool_ret`, `match_pattern_list`, `rm_workspace_prefix`, `save_json_file` |
