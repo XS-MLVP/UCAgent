@@ -10,7 +10,7 @@
 
 ## 安装与环境
 
-运行环境需要 Python 3.11+、`UCAgent>=2.4.5,<4.0.0`、Picker、Verilator（含 `verilator_coverage`）、Yosys 和 OpenSTA；仓库模块示例还需要 Git。请在 UCAgent 仓库根目录的全新虚拟环境中运行以下命令：
+运行环境需要 Python 3.11+、`UCAgent>=2.6.0,<4.0.0`、Picker、Verilator（含 `verilator_coverage`）、Yosys 和 OpenSTA；仓库模块示例还需要 Git。请在 UCAgent 仓库根目录的全新虚拟环境中运行以下命令：
 
 ```bash
 python3 -m pip install -e . 'vcdvcd>=2.3.5,<3'
@@ -32,7 +32,7 @@ cd ucagent/applications/DesignWithPPA
 DESIGN_WITH_PPA_NO_REGRESSION_METRICS=performance,area,timing,power make run CASE=LowPrecisionMatMul2x2
 ```
 
-1. 进入 `output/workspace_LowPrecisionMatMul2x2_verilog/` 工作区，先看 `LowPrecisionMatMul2x2/` 下的 `README.md` 和 `spec/`。流程会先写出 Python 参考实现与测试用例，再验证 RTL，最后迭代测量并优化 PPA。
+1. 进入 `output/workspace_LowPrecisionMatMul2x2_verilog/task-N@LowPrecisionMatMul2x2@design-with-ppa@unit-design-tdd/` 工作区，先看 `LowPrecisionMatMul2x2/` 下的 `README.md` 和 `spec/`。流程会先写出 Python 参考实现与测试用例，再验证 RTL，最后迭代测量并优化 PPA。
 2. 打开工作区的 `uc_test_report/index.html`，确认参考实现和最终 RTL 通过了同一套完整用例，且行覆盖率达标。
 3. 对照 `design/<DUT>_ppa_dashboard.html` 与 `design/<DUT>_optimization_log.html`（这里 `<DUT>` 为 `LowPrecisionMatMul2x2`），查看每一轮的测算数据以及最终选出的版本。
 
@@ -48,7 +48,7 @@ make prepare-repo-demo-source
 make run-repo CASE=repo_byte_increment SOURCE_PATH="$PWD/output/repo_demo_source"
 ```
 
-1. 在 `output/workspace_repo_byte_increment_repo/` 中核对 `source_snapshot/`。换成自己的仓库时，注意 `SOURCE_PATH` 和工作区目录不能互相嵌套。
+1. 在 `output/workspace_repo_byte_increment_repo/task-N@repo_byte_increment@design-with-ppa@repo-module-tdd/` 中核对 `source_snapshot/`。换成自己的仓库时，注意 `SOURCE_PATH` 和工作区目录不能互相嵌套。
 2. 建立基线前先确认任务目标、PPA 约定、参考实现和工作负载这四项——基线一旦冻结，修改它们就需要重新建工作区。随后的 `module_test_cases` 阶段会编写 pytest 用例，检查通过后测试集也会锁定。
 3. 打开 `design/repo/delivery/summary.md`，核对源提交、基线数据和交付版本。顺着页面里的链接可以查看逐轮测量结果，再对照同目录下的 `interface_changes.md` 和 `changes.patch` 审查接口与代码改动。注意这里只验证了这一个模块，正式合入前仍需另行评审和集成补丁。
 

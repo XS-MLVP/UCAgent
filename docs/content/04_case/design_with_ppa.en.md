@@ -10,7 +10,7 @@
 
 ## Installation and Environment
 
-You need Python 3.11+, `UCAgent>=2.4.5,<4.0.0`, Picker, Verilator (including `verilator_coverage`), Yosys, and OpenSTA; the repository example also needs Git. Run these commands in a fresh virtual environment at the UCAgent repository root:
+You need Python 3.11+, `UCAgent>=2.6.0,<4.0.0`, Picker, Verilator (including `verilator_coverage`), Yosys, and OpenSTA; the repository example also needs Git. Run these commands in a fresh virtual environment at the UCAgent repository root:
 
 ```bash
 python3 -m pip install -e . 'vcdvcd>=2.3.5,<3'
@@ -32,7 +32,7 @@ cd ucagent/applications/DesignWithPPA
 DESIGN_WITH_PPA_NO_REGRESSION_METRICS=performance,area,timing,power make run CASE=LowPrecisionMatMul2x2
 ```
 
-1. In `output/workspace_LowPrecisionMatMul2x2_verilog/`, read `README.md` and `spec/` under `LowPrecisionMatMul2x2/`. The workflow builds a Python reference and test suite first, verifies the RTL, and then measures and optimizes PPA.
+1. In `output/workspace_LowPrecisionMatMul2x2_verilog/task-N@LowPrecisionMatMul2x2@design-with-ppa@unit-design-tdd/`, read `README.md` and `spec/` under `LowPrecisionMatMul2x2/`. The workflow builds a Python reference and test suite first, verifies the RTL, and then measures and optimizes PPA.
 2. Open `uc_test_report/index.html` in the workspace and verify that both the reference model and final RTL pass the same full test suite while meeting the line coverage target.
 3. Compare `design/<DUT>_ppa_dashboard.html` with `design/<DUT>_optimization_log.html` (where `<DUT>` is `LowPrecisionMatMul2x2`) to review per-round measurements and the chosen implementation.
 
@@ -48,7 +48,7 @@ make prepare-repo-demo-source
 make run-repo CASE=repo_byte_increment SOURCE_PATH="$PWD/output/repo_demo_source"
 ```
 
-1. Check `source_snapshot/` inside `output/workspace_repo_byte_increment_repo/`. When pointing at your own repository, keep `SOURCE_PATH` and the workspace completely separate—neither directory may sit inside the other.
+1. Check `source_snapshot/` inside `output/workspace_repo_byte_increment_repo/task-N@repo_byte_increment@design-with-ppa@repo-module-tdd/`. When pointing at your own repository, keep `SOURCE_PATH` and the workspace completely separate—neither directory may sit inside the other.
 2. Confirm the task brief, PPA contract, reference implementation, and workload before locking the baseline; changing any of those four later requires a fresh workspace. Next, `module_test_cases` generates the pytest suite and freezes it once checks pass.
 3. Open `design/repo/delivery/summary.md` to verify the source commit, baseline numbers, and delivered variant. Follow its links for round-by-round metrics, and compare `interface_changes.md` with `changes.patch` in the same directory. Keep in mind that only this single module was tested—review and integrate the patch into your repository separately.
 

@@ -10,7 +10,7 @@
 
 两个工作流的逐轮优化方向、改动和实测结果可通过自动生成的 [PPA 优化日志](docs/ppa-optimization-log.md)查看。
 
-Python 发行包名为 `ucagent-design-with-ppa`，插件 ID 为 `design-with-ppa`。独立安装需要 Python 3.11 及以上和 `UCAgent>=2.4.5,<4.0.0`，以使用配套的 ToffeeUT 测试运行和波形查询接口。
+Python 发行包名为 `ucagent-design-with-ppa`，插件 ID 为 `design-with-ppa`。独立安装需要 Python 3.11 及以上和 `UCAgent>=2.6.0,<4.0.0`，以使用配套的 ToffeeUT 测试运行和波形查询接口。
 
 ## 构建与安装
 
@@ -25,7 +25,7 @@ make -C ucagent/applications/DesignWithPPA validate
 在同一 Python 环境安装和启动 `ucagent`。安装包通过 `ucagent.plugins` 注册应用；
 启动时使用 `--application design-with-ppa:unit-design-tdd` 或 `--application design-with-ppa:repo-module-tdd`。
 
-若环境中已安装符合 `UCAgent>=2.4.5,<4.0.0` 的核心，也可从仓库根目录构建并安装独立 wheel：
+若环境中已安装符合 `UCAgent>=2.6.0,<4.0.0` 的核心，也可从仓库根目录构建并安装独立 wheel：
 
 ```bash
 cd ucagent/applications/DesignWithPPA
@@ -120,15 +120,17 @@ make test
 DESIGN_WITH_PPA_NO_REGRESSION_METRICS=performance,area,timing,power make run
 CASE=modular_alu_with_ex_verilog make run
 DESIGN_WITH_PPA_NO_REGRESSION_METRICS=performance,area,timing,power make run-chisel
-make dashboard
+make dashboard DASHBOARD_WORKSPACE=output/workspace_LowPrecisionMatMul2x2_verilog/task-1@LowPrecisionMatMul2x2@design-with-ppa@unit-design-tdd
 ```
 
 `make run` 和 `make run-chisel` 会优先使用同一仓库中的 UCAgent 源码入口；源码入口不存在时才使用 `PATH` 中已安装的 `ucagent`。默认运行 `LowPrecisionMatMul2x2`，生成内容位于：
 
 ```text
-output/workspace_LowPrecisionMatMul2x2_verilog
-output/workspace_LowPrecisionMatMul2x2_chisel
+output/workspace_LowPrecisionMatMul2x2_verilog/task-N@LowPrecisionMatMul2x2@design-with-ppa@unit-design-tdd
+output/workspace_LowPrecisionMatMul2x2_chisel/task-N@LowPrecisionMatMul2x2@design-with-ppa@unit-design-tdd
 ```
+
+Web Launch 可直接选择案例目录中的 `README.md` 和 `spec/` 下的 Markdown 文件，也可从上一级目录选中 `<DUT>/README.md` 和对应的规格。仓库模式的规格可选，源仓库需另行配置。多个任务共存或查看 Chisel 结果时，请用 `DASHBOARD_WORKSPACE` 指定对应的编号任务目录。
 
 主要覆盖变量如下：
 
@@ -137,7 +139,7 @@ output/workspace_LowPrecisionMatMul2x2_chisel
 | `CASE` | `LowPrecisionMatMul2x2` | 选择 `cases/` 下的案例。 |
 | `CASE_SOURCE_ROOT` | `cases` | 指定案例输入根目录。 |
 | `WORKSPACE_ROOT` | `output` | 指定生成 workspace 的根目录。 |
-| `DASHBOARD_WORKSPACE` | `$(VERILOG_WORKSPACE)` | 指定 `make dashboard` 服务的工作区；查看 Chisel 结果时设为对应工作区。 |
+| `DASHBOARD_WORKSPACE` | 唯一的 Verilog 编号任务 | 指定生成看板的编号任务目录，将示例中的 `task-1` 换成实际分配的任务号。 |
 | `OUTPUT` | `design` | 指定 workspace 内的设计输出目录；直接运行 `ucagent` 时用 `--output`。 |
 | `BACKEND` | `opencode` | 指定 UCAgent 的模型执行后端。 |
 | `ARGS` | 空 | 向 `ucagent` 追加参数。 |
@@ -149,7 +151,7 @@ output/workspace_LowPrecisionMatMul2x2_chisel
 ```bash
 CASE=LowPrecisionMatMul2x2 BACKEND=opencode DESIGN_WITH_PPA_NO_REGRESSION_METRICS=performance,area,timing,power \
   ARGS='--override design_with_ppa.min_optimization_iterations=3' make run
-PORT=8080 make dashboard
+PORT=8080 make dashboard DASHBOARD_WORKSPACE=output/workspace_LowPrecisionMatMul2x2_verilog/task-1@LowPrecisionMatMul2x2@design-with-ppa@unit-design-tdd
 ```
 
 ## 最终交付报告

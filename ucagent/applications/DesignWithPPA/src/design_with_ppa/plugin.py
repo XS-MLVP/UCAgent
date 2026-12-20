@@ -55,6 +55,35 @@ from .checkers import (
 )
 
 
+def _case_prefix(source, dut_name, selected):
+    """Find the only case README among the files the operator actually selected."""
+    candidates = [
+        prefix for prefix in ("", f"{dut_name}/")
+        if (selected is None or prefix + "README.md" in selected) and (source / prefix / "README.md").is_file()
+    ]
+    if len(candidates) != 1:
+        raise ValueError(f"Select exactly one case README.md at the source root or under {dut_name}/")
+    return candidates[0]
+
+
+def validate_unit_source(*, source, dut_name, categories, output):
+    """The unit workflow starts from a specification, before RTL is written."""
+    prefix = _case_prefix(source, dut_name, categories)
+    if not any(name.startswith(prefix + "spec/") and name.endswith(".md") for name in categories):
+        raise ValueError(f"Select at least one Markdown specification under {prefix}spec/")
+
+
+def validate_repo_source(*, source, dut_name, categories, output):
+    """The repository workflow accepts a README with optional supplemental specifications."""
+    _case_prefix(source, dut_name, categories)
+
+
+def prepare_design_workspace(ctx):
+    """Keep case inputs under the DUT for both raw cases and already structured sources."""
+    prefix = _case_prefix(ctx.source, ctx.dut_name, ctx.selected_paths)
+    ctx.copy(ctx.source, ctx.workspace if prefix else ctx.workspace / ctx.dut_name)
+
+
 def create_tools(context: PluginContext) -> list[object]:
     """Create the plugin's analysis and full-consistency tools for one workspace."""
 
@@ -142,6 +171,9 @@ def get_plugin() -> Plugin:
         workflows=(
             PluginWorkflow(
                 name="unit-design-tdd",
+                validate_launch_source=validate_unit_source,
+                launch_source_help="Select the case README.md and spec/*.md files, either at the root or under the DUT name.",
+                prepare_workspace=prepare_design_workspace,
                 config_file=root / "workflows" / "unit_design_tdd.yaml",
                 purpose="Design a unit RTL module through TDD, coverage closure and PPA optimization.",
                 guide_doc_paths=(root / "guide_doc",),
@@ -183,6 +215,9 @@ def get_plugin() -> Plugin:
             ),
             PluginWorkflow(
                 name="repo-module-tdd",
+                validate_launch_source=validate_repo_source,
+                launch_source_help="Select the case README.md and any spec/ files. Configure the source repository separately.",
+                prepare_workspace=prepare_design_workspace,
                 config_file=root / "workflows" / "repo_module_tdd.yaml",
                 purpose="Run repository or module TDD with snapshots, interface evolution and PPA optimization.",
                 guide_doc_paths=(root / "guide_doc",),
@@ -216,7 +251,7 @@ def get_plugin() -> Plugin:
                 ),
             ),
         ),
-        requires_ucagent=">=2.4.5,<4.0.0",
+        requires_ucagent=">=2.6.0,<4.0.0",
         python_requirements=(
             "uc-toffee[runner]>=2.4,<3",
             "vcdvcd>=2.3.5,<3.0.0",
