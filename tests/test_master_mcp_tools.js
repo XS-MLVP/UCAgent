@@ -56,15 +56,20 @@ function launchPage(backend = 'blank', disabled = false) {
   const evaluate = code => vm.runInContext(code, context);
   context.api = async (url, options) => {
     requests.push({url, body: options.body});
+    if(url==='/api/launch/backends')return {backend_options:[{value:'opencode'}]};
     return {status: 'ok', task: {task_id: 'task-1', process_status: 'waiting'}};
   };
   for (const [key, value] of Object.entries({'backend': backend, 'source-root': 'root-1',
     'agent-mode': 'single', 'workflow': 'toffee-ut:ut', 'dut-name': 'Adder', 'launch-mode': 'process', 'launch-profile':'standard'})) getElementById(key).value = value;
   getElementById('agent-mode-multi').value='multi';getElementById('agent-mode-multi').checked=false;
   evaluate(`state.workflows=[{workflow:'toffee-ut:ut',required_source_categories:['main_verilog','requirement']}];state.selectedPath = ''; state.currentRoot={id:'root-1',name:'examples',path:'/repo/examples'}; state.selectedRoot=state.currentRoot; state.selectedFiles=new Map([['DUT.v',{path:'DUT.v',name:'DUT.v',size:20,category:'main_verilog'}],['README.md',{path:'README.md',name:'README.md',size:30,category:'requirement'}]]); state.environments=[]; renderDynamicLaunchSettings({mcp_server:true,mcp_server_no_file_tools:${disabled}});`);
+  evaluate('state.backendScope=backendScope()');
+  const tick = () => preview();
   const checkPreview = async () => {
     assert.equal(getElementById('launch').disabled,true);
-    await preview();
+    const pending=preview;
+    await pending();
+    if(preview!==pending)await preview();
     assert.equal(getElementById('launch').disabled,false,getElementById('launch-preview').textContent);
   };
   const submit = async () => {
@@ -72,7 +77,7 @@ function launchPage(backend = 'blank', disabled = false) {
     await checkPreview();
     await evaluate('launchTask()');
   };
-  return {evaluate, fields, getElementById, requests, context, checkPreview, submit};
+  return {evaluate, fields, getElementById, requests, context, checkPreview, submit, tick};
 }
 
 for (const backend of ['codex', 'opencode', 'claude', 'langchain', 'blank']) {
@@ -459,4 +464,82 @@ test('the workflow declares file requirements independently of its help text', a
   await page.checkPreview();
   page.evaluate(`state.workflows[0].launch_source_help='Tag inputs';byId('workflow').value='toffee-ut:ut';updatePreview()`);
   assert.match(page.getElementById('file-gate-status').textContent,/Main RTL.*Verification Needs/);
+});
+
+test('the current workflow, mode, profile and selected config determine backend choices', async () => {
+  const page=launchPage('blank'), backend=page.getElementById('backend');
+  const scopes=[];
+  page.context.api=async (url,options)=>{
+    if(url==='/api/launch/preview')return {command:JSON.parse(options.body).backend};
+    assert.equal(url,'/api/launch/backends');
+    const fields=JSON.parse(options.body);
+    scopes.push(fields);
+    assert.equal('env' in fields||'master' in fields||'launch_options' in fields,false);
+    const value=fields.config?'from_file':fields.workflow==='other:flow'?'from_workflow':fields.launch_profile;
+    return {backend_options:[{value},{value:'opencode'}]};
+  };
+  page.getElementById('agent-mode-multi').checked=true;
+  page.evaluate('updateMode()');
+  assert.equal(backend.disabled,true);
+  await page.checkPreview();
+  assert.deepEqual(backend.options.map(option=>option.value),['','standard','opencode']);
+  assert.equal(backend.value,'');
+  backend.value='opencode';
+  const profile=page.getElementById('launch-profile');
+  profile.value='alternate';profile.dispatch('change',profile);
+  await page.checkPreview();
+  assert.equal(backend.value,'opencode');
+  assert.equal(backend.options[1].value,'alternate');
+  page.evaluate("byId('workflow').value='other:flow';updateInputs()");
+  await page.checkPreview();
+  assert.equal(backend.options[1].value,'from_workflow');
+  page.evaluate("state.selectedFiles.set('cfg.yaml',{category:'config'});byId('config').value='cfg.yaml';updatePreview()");
+  await page.checkPreview();
+  assert.equal(backend.options[1].value,'from_file');
+  assert.equal(scopes.at(-1).source_root,'root-1');
+  assert.equal(JSON.parse(scopes.at(-1).source_categories)['cfg.yaml'],'config');
+  backend.value='from_file';
+  page.evaluate("byId('task-name').value='run';updatePreview()");
+  await page.checkPreview();
+  assert.equal(scopes.length,4);
+  assert.equal(page.getElementById('launch-preview').textContent,'from_file');
+});
+
+test('out-of-order backend replies cannot replace newer choices or approve an invalid config', async () => {
+  const page=launchPage('opencode'), backend=page.getElementById('backend');
+  let resolve;
+  page.context.api=()=>new Promise(done=>{resolve=done;});
+  page.evaluate("byId('config').value='/configs/old';updatePreview()");
+  const stale=page.tick();
+  page.evaluate("byId('config').value='/configs/bad';updatePreview()");
+  page.context.api=async()=>{throw new Error('invalid task configuration');};
+  await page.tick();
+  assert.equal(page.getElementById('launch').disabled,true);
+  assert.match(page.getElementById('launch-preview').textContent,/invalid task configuration/);
+  page.evaluate("byId('config').value='/configs/new';updatePreview()");
+  page.context.api=async url=>url==='/api/launch/backends'?{backend_options:[{value:'new'}]}:{command:'new'};
+  await page.checkPreview();
+  resolve({backend_options:[{value:'stale'}]});
+  await stale;
+  assert.deepEqual(backend.options.map(option=>option.value),['','new']);
+  assert.equal(page.getElementById('launch-preview').textContent,'new');
+});
+
+test('manifest backends survive refresh and an unknown explicit choice cannot silently fall back', async () => {
+  const page=launchPage('blank');
+  page.context.api=async (url,options)=>{
+    if(url==='/api/launch/backends')return {backend_options:[{value:'fixture'}]};
+    const request=JSON.parse(options.body);
+    if(request.backend==='unknown')throw new Error('Unknown backend');
+    return {command:request.backend};
+  };
+  page.evaluate("applyYamlFields({config:'profile.yaml',backend:'fixture'})");
+  await page.checkPreview();
+  assert.equal(page.getElementById('backend').value,'fixture');
+  assert.equal(page.getElementById('launch-preview').textContent,'fixture');
+  page.evaluate("resetYamlFields();applyYamlFields({config:'other.yaml',backend:'unknown'})");
+  await page.tick();
+  await page.tick();
+  assert.equal(page.getElementById('launch').disabled,true);
+  assert.equal(page.getElementById('launch-preview').textContent,'Unknown backend');
 });

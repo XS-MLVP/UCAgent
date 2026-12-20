@@ -3,7 +3,7 @@
 'use strict';
 const tags={main_verilog:'Main RTL',rtl_extra:'Extra RTL',requirement:'Verification Needs',spec:'Spec',config:'Config',misc:'Other Source'};
 const byId = id => document.getElementById(id);
-const state = {path:'', search:'', selectedPath:null, selectedRoot:null, roots:[], workflows:[], environments:[], envMax:3, envExpanded:false, previewTimer:null, previewVersion:0, previewFields:null, yamlDefaults:new Map(), addingBatch:false, browseVersion:0, submitting:false, workspaceBaseDefault:'', manualWorkspaceBase:false, selectedFiles:new Map(),batchItems:[],uploadId:''};
+const state = {path:'', search:'', selectedPath:null, selectedRoot:null, roots:[], workflows:[], environments:[], envMax:3, envExpanded:false, previewTimer:null, previewVersion:0, previewFields:null, backendScope:null, yamlDefaults:new Map(), addingBatch:false, browseVersion:0, submitting:false, workspaceBaseDefault:'', manualWorkspaceBase:false, selectedFiles:new Map(),batchItems:[],uploadId:''};
 
 /** Call the authenticated Master API and surface request errors. */
 async function api(path, options={}) {
@@ -51,6 +51,7 @@ async function loadDefinitions(){
   fillSelect(byId('launch-profile'),profiles.map(value=>({value})),profiles.includes('standard')?'standard':profiles[0]);
   fillSelect(byId('source-root'),roots.roots.map(item=>({value:item.id})),roots.roots[0]?.id,
     item=>roots.roots.find(root=>root.id===item.value)?.name||item.value);
+  if(selectedAgentMode()==='single'&&!byId('config').value.trim())state.backendScope=backendScope();
   renderEnvironmentTable();
   renderDynamicLaunchSettings(config.default_args);
   updateInputs();
@@ -322,11 +323,52 @@ function sharedLaunchFields(){
     launch_options:JSON.stringify(collectLaunchSettings())};
 }
 
-/** Keep the current source, upload and names private to the individual form. */
+/** Share the same selected source and file labels with the preview and the backend list. */
+function sourceFields(){
+  return {source_root:state.selectedRoot?.id||byId('source-root').value,source_path:state.selectedPath,
+    source_files:JSON.stringify([...state.selectedFiles.keys()]),
+    source_categories:JSON.stringify(Object.fromEntries([...state.selectedFiles].map(([path,file])=>[path,file.category]))),
+    upload_id:state.uploadId};
+}
 function launchFields(){
-  return {...sharedLaunchFields(),source_root:state.selectedRoot?.id||byId('source-root').value,source_path:state.selectedPath,
-    dut_name:byId('dut-name').value.trim(),task_name:byId('task-name').value.trim(),
-    source_files:JSON.stringify([...state.selectedFiles.keys()]),source_categories:JSON.stringify(Object.fromEntries([...state.selectedFiles].map(([path,file])=>[path,file.category]))),upload_id:state.uploadId};
+  return {...sharedLaunchFields(),...sourceFields(),dut_name:byId('dut-name').value.trim(),task_name:byId('task-name').value.trim()};
+}
+
+/** Keep environment values, credentials and unrelated form edits out of backend discovery. */
+function backendScope(){
+  const agent_mode=selectedAgentMode(),config=byId('config').value.trim();
+  return JSON.stringify({agent_mode,workflow:byId('workflow').value,config,
+    launch_profile:agent_mode==='multi'?byId('launch-profile').value:'',
+    ...(config?sourceFields():{})});
+}
+
+/** Keep manifest choices visible until the server confirms or rejects their backend. */
+function selectManifestBackend(value){
+  const backend=byId('backend');
+  if(value&&![...backend.options].some(option=>option.value===value)){
+    const option=document.createElement('option');
+    option.value=option.textContent=value;
+    option.dataset.imported='true';
+    option.disabled=true;
+    backend.append(option);
+  }
+  backend.value=value;
+}
+
+async function refreshBackends(scope,version){
+  try{
+    const data=await api('/api/launch/backends',{method:'POST',headers:{'Content-Type':'application/json'},body:scope});
+    if(version!==state.previewVersion)return;
+    const backend=byId('backend'),selected=backend.value;
+    fillSelect(backend,[{value:''},...data.backend_options],selected,item=>item.value||'Use configured backend');
+    if(selected&&state.yamlDefaults.get('backend')?.imported===selected)selectManifestBackend(selected);
+    state.backendScope=scope;
+    updatePreview();
+  }catch(error){
+    if(version!==state.previewVersion)return;
+    updateReadiness([error.message]);
+    byId('launch-preview').textContent=error.message;
+  }
 }
 
 /** Refresh the server-built command and ignore responses to superseded form edits. */
@@ -334,6 +376,20 @@ function updatePreview(){
   clearTimeout(state.previewTimer);
   const version=++state.previewVersion;
   state.previewFields=null;
+  const scope=backendScope();
+  byId('backend').disabled=scope!==state.backendScope;
+  if(scope!==state.backendScope&&byId('workflow').value&&
+     (selectedAgentMode()!=='multi'||byId('launch-profile').value)&&
+     (!byId('config').value.trim()||state.selectedPath!==null)){
+    byId('launch').disabled=true;
+    if(!updateReadiness().length){
+      byId('launch-readiness').classList.toggle('ready',false);
+      byId('launch-readiness').textContent='Updating backend choices…';
+    }
+    byId('launch-preview').textContent='Updating backend choices…';
+    state.previewTimer=setTimeout(()=>refreshBackends(scope,version),180);
+    return;
+  }
   if(byId('batch-mode').checked){
     const missing=updateReadiness();
     byId('launch-preview').textContent=missing.length?'Waiting for required inputs…':'Batch submits each queued YAML as a separate task.';
@@ -365,7 +421,7 @@ function updatePreview(){
 function resetYamlFields(){
   for(const [id,previous] of state.yamlDefaults){
     if(byId(id).value!==previous.imported)continue;
-    byId(id).value=previous.value;
+    if(id==='backend')selectManifestBackend(previous.value);else byId(id).value=previous.value;
     if(id==='workspace-base')state.manualWorkspaceBase=previous.manual;
   }
   state.yamlDefaults.clear();
@@ -382,14 +438,8 @@ function applyYamlFields(fields){
   for(const key of ['task_name','config','backend','output','launch_mode','workspace_base','master']){
     if(fields[key]===undefined)continue;
     const id=key.replaceAll('_','-'),field=byId(id);
-    if(id==='backend'&&fields[key]&&![...field.options].some(option=>option.value===fields[key])){
-      const option=document.createElement('option');
-      option.value=option.textContent=fields[key];
-      option.dataset.imported='true';
-      field.append(option);
-    }
     state.yamlDefaults.set(id,{value:field.value,imported:String(fields[key]),manual:state.manualWorkspaceBase});
-    field.value=fields[key];
+    if(id==='backend')selectManifestBackend(fields[key]);else field.value=fields[key];
     if(id==='workspace-base')state.manualWorkspaceBase=true;
   }
   if(fields.dut_name||fields.selected_module)byId('dut-name').value=fields.dut_name||fields.selected_module;
@@ -513,7 +563,7 @@ byId('source-root').onchange=()=>{
   return browse('','').catch(error=>setResult(error.message,'failure'));
 };
 byId('browse-up').onclick=()=>browse(state.path.split('/').slice(0,-1).join('/')).catch(error=>setResult(error.message,'failure'));
-byId('browse-refresh').onclick=()=>browse().catch(error=>setResult(error.message,'failure'));
+byId('browse-refresh').onclick=()=>{state.backendScope=null;return browse().catch(error=>setResult(error.message,'failure'));};
 byId('browse-search-button').onclick=()=>browse(state.path,byId('browse-search').value.trim()).catch(error=>setResult(error.message,'failure'));
 byId('browse-search').onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();byId('browse-search-button').click();}};
 function selectCurrentDirectory(){

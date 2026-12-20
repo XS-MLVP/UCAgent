@@ -184,6 +184,8 @@ Select **Apply YAML Config** to load launch settings and file categories. File r
 
 Leave **Config Path** blank to use the Multi profile configuration, then `launch.default_args.config`, then the default `config.yaml` search. Relative defaults are resolved from the Master management root before starting the child. A file named `config.yaml` selected as **Other Source** stays a data file. Set **Config Path** explicitly to override the default.
 
+The **Backend** list follows the selected mode, workflow, Multi launch profile and **Config Path**. A valid selection is retained when these change. Multi excludes `blank`. If a manifest names an unavailable backend, correct the selection or the configuration before launching.
+
 Enable **Batch** and use **Add YAML Tasks** for server-side YAML files. **Launch Batch** submits them in order with shared mode, workflow, configuration, output, execution settings and environment. Each item uses its own source and task name. YAML launch fields such as `backend` take precedence over form defaults. A file that fails to parse or submit stays in the queue with its error. Other files continue. Correct the file and click **Launch Batch** again to reread failed entries and skip accepted tasks. **Clear Batch** empties the page queue for another batch, including previously used paths. Submitted tasks remain in Master.
 
 The DUT browser occupies the top of the page. Full-width launch settings follow, with compact Single/Multi choices beside the section heading. Environment variables and the command preview sit side by side on desktop and stack on narrow screens. Launch shares the Master Dark, Light and Graphite themes and retains the saved theme choice.
@@ -213,8 +215,9 @@ Single supports configured processes and containers. Container nodes need the ta
 Stop creating a temporary workspace with `POST /api/workspace`. Launch clients now send the selection with each request.
 
 1. Read `GET /api/launch/workflows`. Browse with `GET /api/launch/file-roots` and `GET /api/launch/files`, add a root with `POST /api/launch/file-roots`, or upload with `POST /api/launch/upload`. Use `POST /api/launch/apply-yaml` to parse a manifest.
-2. Send JSON to `POST /api/launch/preview` and submit form fields to `POST /api/launch/start`. Encode `source_files` and `source_categories` as JSON strings. The workflow handles compilation and simulator selection. The old workspace editing, heartbeat, compile, Picker and archive endpoints and `GET /api/launch/simulators` have been removed.
-3. Query `GET /api/dashboard`, `GET /api/tasks` or `GET /api/task/{task_id}`. The retained `GET /api/workspace/{workspace_id}/files` lists task artifacts. Use `GET /api/projects` to list projects and `POST /api/projects` to register one. For a previous run, read `GET /api/projects/{key}/history/{client}` and its `/events` or `/file` endpoints. Open the viewer with `POST /api/history/viewer`.
+2. The backend list in `GET /api/launch/config` applies to the initial Single selection. For other selections, send `agent_mode`, `workflow` and the Multi `launch_profile` to `POST /api/launch/backends` as JSON. When specifying `config`, include the same source and file fields as in the preview.
+3. Send JSON to `POST /api/launch/preview` and submit form fields to `POST /api/launch/start`. Encode `source_files` and `source_categories` as JSON strings. The workflow handles compilation and simulator selection. The old workspace editing, heartbeat, compile, Picker and archive endpoints and `GET /api/launch/simulators` have been removed.
+4. Query `GET /api/dashboard`, `GET /api/tasks` or `GET /api/task/{task_id}`. The retained `GET /api/workspace/{workspace_id}/files` lists task artifacts. Use `GET /api/projects` to list projects and `POST /api/projects` to register one. For a previous run, read `GET /api/projects/{key}/history/{client}` and its `/events` or `/file` endpoints. Open the viewer with `POST /api/history/viewer`.
 
 ---
 

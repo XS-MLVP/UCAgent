@@ -182,6 +182,8 @@ docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8
 
 **Config Path** 留空时，依次使用 Multi 配置档中的配置、`launch.default_args.config`、默认的 `config.yaml` 查找规则。相对默认路径从 Master 管理根开始解析，子进程沿用解析结果。标记为 **Other Source** 的同名 `config.yaml` 仅作为数据。填写 **Config Path** 可覆盖默认配置。
 
+**Backend** 列表随模式、工作流、Multi 配置档和 **Config Path** 更新。仍可用的选项会保留。Multi 不提供 `blank`。如果 YAML 指定的后端不可用，请在提交前更正选择或配置。
+
 启用 **Batch** 后，从服务器文件浏览器选择 YAML 并点击 **Add YAML Tasks**。**Launch Batch** 按队列顺序提交，复用当前模式、工作流、配置路径、输出、执行参数和环境设置。每项独立使用自己的来源和任务名。YAML 中的 `backend` 等启动字段优先于表单默认值。解析或提交失败的条目显示错误，其他条目继续。修正原文件后再次点击 **Launch Batch**，会重读失败项并跳过已受理任务。**Clear Batch** 仅清空页面队列，可在下一批复用相同路径，已提交的任务仍保留在 Master 中。
 
 页面顶部是 DUT 浏览区，中间启动配置占据整行，Single/Multi 以紧凑选项显示在配置区标题旁。底部环境变量和命令预览在桌面端并排，窄屏自动纵向排列。主题复用 Master 的 Dark、Light、Graphite 设置，并保持已保存的选择。
@@ -211,8 +213,9 @@ Single 使用已配置的进程或容器执行器，容器节点必须以相同�
 客户端无需再调用 `POST /api/workspace` 创建临时工作区。每次请求直接带上选中的来源与文件。
 
 1. 用 `GET /api/launch/workflows` 查询工作流。用 `GET /api/launch/file-roots` 和 `GET /api/launch/files` 浏览文件，`POST /api/launch/file-roots` 添加来源，或用 `POST /api/launch/upload` 上传。`POST /api/launch/apply-yaml` 解析清单。
-2. 向 `POST /api/launch/preview` 发送 JSON，向 `POST /api/launch/start` 提交表单。`source_files` 和 `source_categories` 均编码为 JSON 字符串。编译和模拟器选择由工作流处理。原工作区编辑、心跳、编译、Picker、归档接口及 `GET /api/launch/simulators` 已移除。
-3. 用 `GET /api/dashboard`、`GET /api/tasks` 或 `GET /api/task/{task_id}` 查看任务。保留的 `GET /api/workspace/{workspace_id}/files` 用于列出任务产物。用 `GET /api/projects` 列出项目，`POST /api/projects` 登记项目。查看历史运行时读取 `GET /api/projects/{key}/history/{client}` 及其 `/events`、`/file` 子路径，通过 `POST /api/history/viewer` 打开查看器。
+2. `GET /api/launch/config` 返回初始 Single 选择的后端列表。其他选择可将 `agent_mode`、`workflow` 和 Multi 使用的 `launch_profile` 以 JSON 发送到 `POST /api/launch/backends`。指定 `config` 时同时传入与预览相同的来源和文件字段。
+3. 向 `POST /api/launch/preview` 发送 JSON，向 `POST /api/launch/start` 提交表单。`source_files` 和 `source_categories` 均编码为 JSON 字符串。编译和模拟器选择由工作流处理。原工作区编辑、心跳、编译、Picker、归档接口及 `GET /api/launch/simulators` 已移除。
+4. 用 `GET /api/dashboard`、`GET /api/tasks` 或 `GET /api/task/{task_id}` 查看任务。保留的 `GET /api/workspace/{workspace_id}/files` 用于列出任务产物。用 `GET /api/projects` 列出项目，`POST /api/projects` 登记项目。查看历史运行时读取 `GET /api/projects/{key}/history/{client}` 及其 `/events`、`/file` 子路径，通过 `POST /api/history/viewer` 打开查看器。
 
 ---
 
