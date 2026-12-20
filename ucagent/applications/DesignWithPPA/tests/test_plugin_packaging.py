@@ -49,7 +49,7 @@ def test_plugin_metadata_requires_managed_toffee_runner() -> None:
     )
     host, = (req for req in map(Requirement, project['project']['dependencies']) if req.name == 'UCAgent')
     assert host.specifier == SpecifierSet(plugin.requires_ucagent)
-    assert '2.4.4' not in host.specifier and '2.4.5' in host.specifier and '3.0.0' in host.specifier
+    assert '2.4.4' not in host.specifier and '2.5.0' not in host.specifier and '2.6.0' in host.specifier and '3.0.0' in host.specifier
     assert '4.0.0' not in host.specifier and '26.9.2' not in host.specifier
     assert plugin.version == "0.4.7"
     assert project["project"]["version"] == "0.4.7"
