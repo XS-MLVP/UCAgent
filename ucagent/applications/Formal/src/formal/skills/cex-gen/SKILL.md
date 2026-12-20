@@ -17,7 +17,7 @@ description: 根据 RTL_BUG 反例编写 Python 引脚级复现用例，并检�
 
 ### 2. 填写测试逻辑
 
-使用 `EditTextFile` 创建文件。每个属性编写一个 `test_cex_*` 函数，例如 `A_CK_SUM_WIDTH` 对应 `test_cex_ck_sum_width`。按 `guide_doc/counterexample.md` 的完整示例添加真实的驱动和断言，并在 `finally` 中调用 `dut.Finish()`。若无 `RTL_BUG`，创建仅含说明注释的文件。
+使用 `EditTextFile` 创建文件。每个属性编写一个 `test_cex_*` 函数，例如 `A_CK_SUM_WIDTH` 对应 `test_cex_ck_sum_width`。按 `guide_doc/counterexample.md` 的完整示例驱动引脚。在 `try` 中对 `dut` 的实际输出或已读取的局部变量写可达的 `assert`，在对应的 `finally` 中调用 `dut.Finish()`。若无 `RTL_BUG`，创建仅含说明注释的文件。
 
 ### 3. 检查并完成
 

@@ -35,12 +35,11 @@ def main():
     parser.add_argument("-value", default="")
     args = parser.parse_args()
 
-    paths = FormalPaths()
-    if paths.dut == "N/A":
-        print(str_error("Cannot determine DUT. Set DUT env var or ensure .formal_records.yaml exists."))
-        return
-
-    records = load_records(paths.records_yaml)
+    try:
+        paths = FormalPaths()
+        records = load_records(paths.records_yaml)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
     if not records:
         records = FormalRecords(dut=paths.dut)
     if args.action == "show":
@@ -68,16 +67,13 @@ def main():
                 append_nested_value(target_root[root_name], sub_path, value)
             else:
                 raise ValueError("append requires a nested list path")
-    except Exception as exc:
-        print(str_error(str(exc)))
-        return
+    except (TypeError, ValueError, KeyError) as exc:
+        parser.error(str(exc))
 
     save_records(paths.records_yaml, records)
     print(str_info(f"Updated {args.path}"))
 
 
-if __name__ == "__main__":
-    main()
 def _build_env_view(records):
     basic_info = records.basic_info or {}
     return {
@@ -103,3 +99,7 @@ def _resolve_target(records, path: str):
         raise ValueError("extra_config is not a mapping")
     sub_path = path
     return records, "extra_config", sub_path
+
+
+if __name__ == "__main__":
+    main()

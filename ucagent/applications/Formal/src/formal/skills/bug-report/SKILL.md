@@ -9,7 +9,7 @@ Markdown 排版契约：本技能生成、维护或展示的任何 Markdown 中�
 
 本技能指导如何从验证分析中提取 RTL Bug 并通过 **脚本** 将报告写入 `.formal_records.yaml`。
 
-本阶段的唯一事实来源是 `.formal_records.yaml.bugs`。
+先核对当前证明和环境分析，再用实际反例更新 `.formal_records.yaml.bugs`。输入变化后逐条复核标为 `[LLM-TODO]` 的描述和关联信息。
 
 > **文档格式与归因方法参见 `guide_doc/bug_report.md`**
 

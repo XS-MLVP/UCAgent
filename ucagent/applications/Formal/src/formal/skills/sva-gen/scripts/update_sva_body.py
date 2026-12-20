@@ -51,4 +51,8 @@ if __name__ == "__main__":
     parser.add_argument("ck_id", help="The Checkpoint ID (e.g., CK-ADD-CORE-EQUATION)")
     parser.add_argument("body", help="The SVA code body string")
     args = parser.parse_args()
-    update_sva_body(args.ck_id, args.body)
+    try:
+        if not update_sva_body(args.ck_id, args.body):
+            sys.exit(1)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))

@@ -11,6 +11,8 @@ Markdown 排版契约：本技能生成、维护或展示的任何 Markdown 中�
 
 ## 步骤
 
+先调用 `Check` 获取本轮待复核条目。保留已生成的 ID 与属性代码，按实际证据改写标有 `[LLM-TODO]` 的分析。当前仍为 TRIVIALLY_TRUE 时说明接受依据并填 `ACCEPTED`，重跑确认消除后才填 `FIXED`。
+
 ### 1. 查看待填写条目
 
 向 `RunSkillScript` 传入以下参数，查看仍需填写的条目：

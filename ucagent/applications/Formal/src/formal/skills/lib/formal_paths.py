@@ -1,66 +1,26 @@
 # -*- coding: utf-8 -*-
 """Centralized formal verification path resolution."""
-import yaml
 import os
-import json
 from dataclasses import dataclass, field
+from pathlib import Path
+
+from ucagent import load_runtime_config
+
 
 @dataclass
 class FormalPaths:
-    """All formal artifacts paths, derived from DUT/OUT environment variables or explicit parameters.
-    
-    In Checker: FormalPaths(dut=dut_name)
-    In Skill scripts: FormalPaths() (auto-detects DUT from .formal_records.yaml or env)
-    """
+    """Resolve task paths from the checker's explicit context or the running Skill's snapshot."""
     dut: str = field(default=None)
     out: str = field(default=None)
     workspace: str = field(default_factory=lambda: os.environ.get("UCAGENT_WORKSPACE", os.getcwd()))
 
     def __post_init__(self):
-        if self.out is None:
-            self.out = os.environ.get("OUT", "formal_test")
-        
-        # normalize: strip trailing slash and /tests suffix
-        self.out = self.out.rstrip("/")
-        if self.out.endswith("/tests"):
-            self.out = self.out[:-6]
-
-        # Auto-detect dut from JSON or env
-        if not self.dut:
-            self.dut = os.environ.get("DUT", "")
-        if not self.dut:
-            json_path = os.path.join(self.workspace, self.out, ".formal_records.yaml")
-            if os.path.exists(json_path):
-                try:
-                    with open(json_path, "r", encoding="utf-8") as f:
-                        data = yaml.safe_load(f)
-                    self.dut = data.get("dut", "")
-                except (yaml.YAMLError, OSError):
-                    pass
-        if not self.dut:
-            info_path = os.path.join(self.workspace, ".ucagent", "ucagent_info.json")
-            if os.path.exists(info_path):
-                try:
-                    with open(info_path, "r", encoding="utf-8") as f:
-                        data = json.load(f)
-                    self.dut = data.get("dut_name") or data.get("DUT") or ""
-                except (json.JSONDecodeError, OSError):
-                    pass
-        if not self.dut:
-            candidates = []
-            for entry in os.listdir(self.workspace):
-                path = os.path.join(self.workspace, entry)
-                if not os.path.isdir(path):
-                    continue
-                if entry.startswith(".") or entry in {self.out, "guide_doc"}:
-                    continue
-                if os.path.exists(os.path.join(path, f"{entry}.v")) or os.path.exists(os.path.join(path, f"{entry}.sv")):
-                    candidates.append(entry)
-            if len(candidates) == 1:
-                self.dut = candidates[0]
-        if not self.dut:
-            self.dut = "N/A"
-
+        """Honor explicit task options or the shared snapshot when invoked by a Skill."""
+        if not self.dut or (not self.out and (Path(self.workspace) / ".ucagent/runtime_config.json").is_file()):
+            config = load_runtime_config(self.workspace)
+            self.dut = self.dut or config["DUT"]
+            self.out = self.out or config["OUT"]
+        self.out = self.out or "formal_test"
 
     @property
     def base(self) -> str:
@@ -125,10 +85,6 @@ class FormalPaths:
     @property
     def rtl_dir(self) -> str:
         return os.path.join(self.workspace, self.dut)
-
-    @property
-    def rtl_path(self) -> str:
-        return os.path.join(self.rtl_dir, f"{self.dut}.v")
 
     @property
     def records_yaml(self) -> str:
