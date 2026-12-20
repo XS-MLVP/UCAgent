@@ -50,10 +50,10 @@ class DUTCatalog:
                 prepared = [name[:-4] for name in dirs if name.endswith("_RTL") and
                             any((path / name / (name[:-4] + ext)).is_file() for ext in (".v", ".sv"))]
                 candidates = [(name, "prepared") for name in prepared]
-                if not prepared:
-                    candidates = [(Path(name).stem, "source") for name in sorted(files)
-                                  if Path(name).suffix in {".v", ".sv"} and not (path / name).is_symlink()]
-                else:
+                # Prefer a prepared copy only for the same DUT at this source.
+                candidates.extend((Path(name).stem, "source") for name in sorted(files)
+                                  if Path(name).suffix in {".v", ".sv"} and not (path / name).is_symlink())
+                if prepared:
                     dirs[:] = [name for name in dirs if name not in {*prepared, *(n + "_RTL" for n in prepared)}]
                 for name, kind in candidates:
                     key = (name, str(path))

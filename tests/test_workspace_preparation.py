@@ -566,3 +566,15 @@ def test_toffee_rejects_empty_or_runtime_only_sources(tmp_path, nested):
     job = PreparationJob(workflow("ToffeeUT", "ut"), source, tmp_path / "workspace", "Adder", {})
     job.execute()
     assert isinstance(job.error, ValueError) and "No ToffeeUT inputs" in str(job.error)
+
+
+def test_mixed_prepared_and_raw_duts_share_a_source(tmp_path):
+    """A prepared DUT hides only its own duplicates and generated children."""
+    raw_dut(tmp_path / "Other_RTL", "Other")
+    (tmp_path / "Other.v").write_text("module Other; endmodule")
+    (tmp_path / "Raw.sv").write_text("module Raw; endmodule")
+    (tmp_path / "Other_RTL" / "Internal.sv").write_text("module Internal; endmodule")
+    catalog = DUTCatalog(tmp_path)
+    assert [(row["dut_name"], row["kind"]) for row in catalog.list()["duts"]] == [
+        ("Other", "prepared"), ("Raw", "source")]
+    assert catalog.resolve("Raw", None) == ("Raw", tmp_path)
