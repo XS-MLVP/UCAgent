@@ -1,5 +1,5 @@
 """Read-only Global tree over the owner's frozen, scope-checked selection."""
-from ucagent.runtime.project_runs import archived_actor, run_directory
+from ucagent.runtime.executions import archived_actor, run_directory
 from ucagent.runtime.transcript import saved_events
 
 

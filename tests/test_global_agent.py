@@ -1,6 +1,7 @@
 """Global default-session reuse through the public Master task and result contracts."""
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import quote, urlencode
 import copy
 import hashlib
 import json
@@ -14,7 +15,7 @@ from ucagent.core.tools.uctool import to_mcp_tool
 from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
 from ucagent.runtime.agent_sessions import AgentSessions
 from ucagent.util.persistence import DirectoryLease
-from ucagent.util.project import format_task_id, task_directory
+from ucagent.util.workspace_identity import format_task_id, task_directory
 from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
 
 
@@ -54,7 +55,15 @@ class Client(MasterTaskClient):
         rows = rows[-limit:] if before else rows[:limit]
         from ucagent.runtime.agent_view import task_summary
         first, last = (rows[0]["task_id"], rows[-1]["task_id"]) if rows else (before or after, before or after)
-        return {"tasks": [task_summary(row) for row in rows], "cursor": last, "first": first,
+        summaries = [task_summary(row) for row in rows]
+        for task in summaries:
+            actions = task["actions"] = {}
+            if task["process_status"] in {"stopped", "failed"}:
+                actions["history"] = "/task/history/?" + urlencode({"task": task["task_id"], "client": task["client_id"]})
+            elif task["cmd_api"]["status"] == "running":
+                key, client = quote(task["task_id"], safe=""), quote(task["client_id"], safe="")
+                actions["connect"] = f"/task/{key}/execution/{client}/cmd/"
+        return {"tasks": summaries, "cursor": last, "first": first,
                 "has_more": any(row["task_id"] > last for row in candidates),
                 "has_previous": any(row["task_id"] < first for row in candidates), "watermark": 0}
 

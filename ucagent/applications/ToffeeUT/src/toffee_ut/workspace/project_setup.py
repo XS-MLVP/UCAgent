@@ -6,7 +6,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-from .launch_inputs import DOCUMENT_SUFFIXES, RTL_SUFFIXES, TEXT_SPEC_SUFFIXES, launch_inputs
+from .launch_inputs import DOCUMENT_SUFFIXES, RTL_SUFFIXES, TEXT_SPEC_SUFFIXES, check_selection, launch_inputs
 from .layout import has_layout, project_layout
 from .paths import cached_digest, direct_path, file_revision, has_content, local_path, write_once
 
@@ -156,11 +156,8 @@ def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dir
         if rtl_dirs is not None and not path.exists():
             raise FileNotFoundError(f"找不到指定的 RTL 输入：{value}。")
     if selection:
-        for option, observed, expected in (("ut_documents", found, selection["document_paths"]),
-                                            ("ut_rtl_dirs", sources, selection["rtl_paths"])):
-            if set(observed) != set(expected):
-                raise ValueError(f"runtime_options.{option} 与 Web Launch 输入标签冲突，"
-                                 f"选定 {expected[:10]}，实际盘点 {sorted(observed)[:10]}。请核对配置和输入路径。")
+        check_selection("ut_documents", found, selection["document_paths"])
+        check_selection("ut_rtl_dirs", sources, selection["rtl_paths"])
         registered = selection
     if mode == "provided" and not found:
         raise ValueError("provided 模式要求至少提供一份非空文档。")

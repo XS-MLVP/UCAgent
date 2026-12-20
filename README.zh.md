@@ -209,11 +209,11 @@ make as_master  # 从源码启动同一 Web 管理服务
 
 ### 基本操作
 
-1. 打开 **Projects**，填写项目 workspace；新项目选择 `multi`，Backend 填 `opencode`，点击 **Create / open project**。已有 CLI 项目可填写原工作区路径，使用 **Read existing project**。
-2. 点击项目的 **Start / resume** 启动或恢复项目，再通过 **Open console** 进入 Global，输入验证需求。
+1. 打开 **Launch**，选择应用工作流和 **Single** 或 **Multi**。
+2. 选择输入文件，核对 DUT、后端和命令预览，点击 **Launch Task**。同一工作区里已启动的命令行任务可以直接从任务列表打开。
 3. 在 **Task** 页面查看执行状态、准备日志和运行日志；需要中断时使用停止操作。
 4. 在 Dashboard 的 Agent 列表中点击 **Open** 进入 Agent 控制页，查看阶段进度和产物。点击 **Web Terminal** 打开在线终端；按钮不可用时，先在该 Agent 的命令输入框执行 `terminal_api_start` 启用终端服务。
-5. 下次从 **Projects** 打开相同 workspace，并点击 **Start / resume**，继续原项目。
+5. 再次启动 Master 时使用原工作区。从 **Task** 打开任务详情，查看历史或选择可用的 **Resume task**。
 
 ### 文件上传与结果查看
 

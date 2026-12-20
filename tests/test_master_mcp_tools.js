@@ -62,7 +62,7 @@ function launchPage(backend = 'blank', disabled = false) {
   for (const [key, value] of Object.entries({'backend': backend, 'source-root': 'root-1',
     'agent-mode': 'single', 'workflow': 'toffee-ut:ut', 'dut-name': 'Adder', 'launch-mode': 'process', 'launch-profile':'standard'})) getElementById(key).value = value;
   getElementById('agent-mode-multi').value='multi';getElementById('agent-mode-multi').checked=false;
-  evaluate(`state.workflows=[{workflow:'toffee-ut:ut',required_source_categories:['main_verilog','requirement']}];state.selectedPath = ''; state.currentRoot={id:'root-1',name:'examples',path:'/repo/examples'}; state.selectedRoot=state.currentRoot; state.selectedFiles=new Map([['DUT.v',{path:'DUT.v',name:'DUT.v',size:20,category:'main_verilog'}],['README.md',{path:'README.md',name:'README.md',size:30,category:'requirement'}]]); state.environments=[]; renderDynamicLaunchSettings({mcp_server:true,mcp_server_no_file_tools:${disabled}});`);
+  evaluate(`state.workflows=[{workflow:'toffee-ut:ut',source_categories:{main_verilog:'Main RTL',requirement:'Verification Needs',rtl_extra:'Extra RTL',spec:'Spec',config:'Config',misc:'Other Source'},source_suffixes:{main_verilog:['.v','.sv'],rtl_extra:['.v','.sv','.vh','.svh'],requirement:['.md'],spec:['.md']},required_source_categories:['main_verilog','requirement']}];state.selectedPath = ''; state.currentRoot={id:'root-1',name:'examples',path:'/repo/examples'}; state.selectedRoot=state.currentRoot; state.selectedFiles=new Map([['DUT.v',{path:'DUT.v',name:'DUT.v',size:20,category:'main_verilog'}],['README.md',{path:'README.md',name:'README.md',size:30,category:'requirement'}]]); state.environments=[]; renderDynamicLaunchSettings({mcp_server:true,mcp_server_no_file_tools:${disabled}});`);
   evaluate('state.backendScope=backendScope()');
   const tick = () => preview();
   const checkPreview = async () => {
@@ -542,4 +542,73 @@ test('manifest backends survive refresh and an unknown explicit choice cannot si
   await page.tick();
   assert.equal(page.getElementById('launch').disabled,true);
   assert.equal(page.getElementById('launch-preview').textContent,'Unknown backend');
+});
+
+
+test('Launch suggests only filename suffixes declared by the active workflow', () => {
+  const page=launchPage();
+  page.evaluate('state.selectedFiles.clear()');
+  assert.equal(page.evaluate("automaticFileCategory('Gate.SV')"),'misc');
+  assert.equal(page.evaluate("automaticFileCategory('Gate.sv')"),'main_verilog');
+  assert.equal(page.evaluate("automaticFileCategory('inputs.YAML')"),'config');
+});
+
+test('Switching workflows recomputes roles and submits only the new preparation fields and artifacts', () => {
+  const page=launchPage(), get=page.getElementById;
+  page.evaluate(`state.workflows.push({workflow:'custom:build',source_categories:{hdl:'Design',misc:'Other Source'},
+    source_suffixes:{hdl:['.v']},required_source_categories:['hdl'],inputs:{'in/data':'Prior design'},
+    preparation_schema:{properties:{count:{type:'integer'},check:{type:'boolean'}}}});
+    byId('workflow-settings').value='{"obsolete":true}';byId('preparation').value='{"old":2}';
+    byId('inputs').value='{"previous":{}}';byId('workflow').value='custom:build';byId('workflow').onchange()`);
+  assert.deepEqual(JSON.parse(page.evaluate('sourceFields().source_categories')),{'DUT.v':'hdl','README.md':'misc'});
+  assert.match(get('workflow-fields').innerHTML,/Prior design/);
+  assert.equal(get('workflow-settings').value,'{}');
+  for(const [option,kind,value] of [['count','integer','3'],['check','boolean','false']])
+    get('workflow-fields').dispatch('input',{dataset:{option,kind},value});
+  for(const [key,value] of Object.entries({task_id:'task-3',client_id:'exact',path:'out/data'}))
+    get('workflow-fields').dispatch('input',{dataset:{artifact:'in/data',key},value});
+  const fields=page.evaluate('launchFields()');
+  assert.deepEqual(JSON.parse(fields.preparation),{count:3,check:false});
+  assert.deepEqual(JSON.parse(fields.inputs),{'in/data':{task_id:'task-3',client_id:'exact',path:'out/data'}});
+  get('workflow').value='toffee-ut:ut';
+  get('workflow').onchange();
+  assert.equal(get('inputs').value,'{}');
+  assert.equal(get('preparation').value,'{}');
+  assert.deepEqual(JSON.parse(page.evaluate('sourceFields().source_categories')),{'DUT.v':'main_verilog','README.md':'requirement'});
+});
+
+test('Mixed YAML batch keeps its own mode, workflow and options across form changes', async () => {
+  const page=launchPage('blank');
+  page.evaluate(`byId('batch-mode').checked=true;byId('launch-mode').value='docker';
+    byId('workflow-settings').value='{"skill.use_skill":false}';byId('preparation').value='{"old":1}';
+    state.backendScope=null;state.batchItems=[
+      {root_id:'root-1',source_path:'a',path:'one.yaml',source_files:['d.v'],source_categories:{'d.v':'main_verilog'},
+       fields:{workflow:'formal:formal',agent_mode:'multi',dut_name:'D'}},
+      {root_id:'root-1',source_path:'b',path:'two.yaml',source_files:['b.v'],source_categories:{'b.v':'main_verilog'},
+       fields:{agent_mode:'single',dut_name:'B',backend:'custom'}}];updatePreview()`);
+  assert.equal(page.getElementById('launch').disabled,false);
+  await page.evaluate('launchTask()');
+  const [first,second]=page.requests.map(item=>item.body);
+  assert.equal(first.get('workflow'),'formal:formal');
+  assert.equal(first.get('launch_mode'),'process');
+  assert.equal(first.get('backend'),'');
+  assert.equal(first.get('workflow_settings'),'{}');
+  assert.equal(first.get('preparation'),'{}');
+  assert.equal(second.get('launch_mode'),'docker');
+  assert.equal(second.get('backend'),'custom');
+  assert.equal(second.get('launch_profile'),'');
+  assert.equal(second.get('preparation'),'{"old":1}');
+});
+
+test('YAML mode and workflow reset to the pre-import form and unsupported roles stay visible', () => {
+  const page=launchPage();
+  page.evaluate(`state.workflows.push({workflow:'demo:test',source_categories:{misc:'Other Source'},required_source_categories:[]});
+    byId('launch-mode').value='docker';applyYamlFields({agent_mode:'multi',workflow:'demo:test'})`);
+  assert.equal(page.evaluate('selectedAgentMode()'),'multi');
+  assert.match(page.getElementById('selected-files-table').innerHTML,/Unsupported role/);
+  assert.ok(page.evaluate('missingRequirements()').includes('correct unsupported file roles'));
+  page.evaluate('resetYamlFields()');
+  assert.equal(page.evaluate('selectedAgentMode()'),'single');
+  assert.equal(page.getElementById('launch-mode').value,'docker');
+  assert.equal(page.getElementById('workflow').value,'toffee-ut:ut');
 });

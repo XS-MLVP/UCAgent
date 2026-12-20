@@ -15,7 +15,7 @@ ucagent /abs/workspace MyDUT --output ut_project \
   --agent-mode single --backend opencode --tui --loop
 ```
 
-续跑同一次接入时，重新执行上面的命令并保留相同的 `--override`。注意 Web Projects 重开 single 项目时不会自动恢复这项 CLI 覆盖；如果习惯从 Web 端重开，可以把 `vmanager.progress_file` 写进专门的 `--config` 配置文件里。
+续跑同一次接入时，重新执行上面的 CLI 命令并保留相同的 `--override`。Web 不会自动恢复任意 CLI 覆盖项。也可把 `vmanager.progress_file` 写入接入专用配置文件，通过 `--config` 指定。
 
 启动后向 Agent 说明你的目标、完成标准以及不用动的部分。例如：“只排查 monitor 同拍漏采，列出受影响的测试和复验建议，先不要改代码。”
 

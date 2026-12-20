@@ -13,12 +13,12 @@ _RUNTIME_SETTINGS = {
 
 def business_configuration_digest(config, override, workspace, workflow_config_file, *,
                                   dut_name, template_context_factory, config_applications, applications, plugin_selectors=(),
-                                  config_cwd=None):
+                                  config_cwd=None, environment=None):
     """Fingerprint resolved workflow/configuration semantics while permitting provider changes."""
     config_applications = tuple(config_applications)
     selection = {"applications": list(applications), "plugin.selectors": list(plugin_selectors)}
     overrides = [override, selection]
-    renderer = ConfigFileRender(discover=True)
+    renderer = ConfigFileRender(discover=True, environment=environment)
     cfg = get_config(config, overrides, workspace=workspace, config_cwd=config_cwd,
                      workflow_config_file=workflow_config_file, renderer=renderer).as_dict()
     if renderer.has_references:
@@ -32,7 +32,7 @@ def business_configuration_digest(config, override, workspace, workflow_config_f
             plugins=[item for item in config_applications if item.plugin.name in names],
             workflow_config_file=str(workflow_config_file) if workflow_config_file else None,
             template_context_factory=template_context_factory,
-            config_applications=config_applications, seed=0,
+            config_applications=config_applications, seed=0, environment=environment,
         ).cfg.as_dict()
     data = {key: value for key, value in cfg.items() if key not in _RUNTIME_SETTINGS}
     # Moving the execution circuit beside the stage manager must not change

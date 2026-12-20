@@ -1,7 +1,7 @@
 
 # Master Mode
 
-Use Master to open projects, start tasks and monitor progress in a browser. **Projects** can reuse a workspace created on the command line. Choose **Launch** when you want to select or upload source files.
+Use Master to start tasks, interact with existing tasks in the same workspace and track progress in a browser.
 
 ## 1. Start Master
 
@@ -21,18 +21,16 @@ At the repository root, the equivalent Make commands are `make as_master` and `m
 
 In a local browser, open the Master `endpoint.url` from the startup output or `master_api_status` (usually `http://127.0.0.1:8800`). Master defaults to `0.0.0.0:8800` and selects a free port if the default is busy. To change the listener address, specify it after `--as-master`. Add `--as-master-password <password>` to protect the panel and `--as-master-key <key>` to restrict client registration.
 
-## 2. Choose Projects or Launch
+## 2. Open or create a task
 
-Use **Projects** to resume a Single task or attach to a running controller. Use **Launch** to create a task from source files.
+### Existing tasks
 
-### Projects
-
-Open the Single task directory in **Projects** or register the Global controller for the management root. Select **Attach** to view a running task. See [Project workspaces](../02_usage/15_workspaces.md) for directory names and resume commands.
+Select a CLI Single or a Super started by Global under the same management root in **Task**. Choose **Open** to connect to the current execution, or inspect history and resume options in task details. See [Task Workspaces](../02_usage/15_workspaces.md).
 
 ### Launch
 
-1. In **Select DUT**, choose `Adder.v` and `README.md` under `examples/Adder/`, or use **Upload Files** for [your local inputs](first_verification.md#adder-input).
-2. In **Launch Settings**, confirm `Adder`, select **Single** or **Multi**, and choose `toffee-ut:ut`. Check the backend and required environment variables.
+1. In **Workflow**, choose `toffee-ut:ut` and **Single** or **Multi**.
+2. In **Source files**, choose `Adder.v` and `README.md` under `examples/Adder/` or upload [local inputs](first_verification.md#adder-input). Check the file roles, DUT name `Adder`, backend and required environment variables.
 3. Check **Resolved Command Preview**, click **Launch Task** and open the task link in the response. If preparation fails, correct the cause and select **Retry preparation**. See the [Web Master guide](../02_usage/07_web_master.md) for details.
 
 ## 3. Monitor and review {#monitor-master}

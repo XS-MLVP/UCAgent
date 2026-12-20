@@ -49,9 +49,9 @@ plugin:
 
 根包公开以下接口：
 
-`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `prepare_new_task`, `read_project`, `task_directory`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`。
+`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `prepare_new_task`, `read_workspace_identity`, `task_directory`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`。
 
-应用专用启动器可调用一次 `prepare_new_task(workspace_root=..., source=..., dut=..., workflow_ref=..., workflow=...)` 准备编号 Single，保存返回的任务路径。续跑时用 `task_directory(root, task_id, dut_name, workflow, task_name=None)` 定位已登记的任务，通过 `read_project(path)` 核对模式、DUT、工作流和准备状态。应用可用 `atomic_json(path, value)` 保存自己的绑定记录，用完 `DirectoryLease(lock_path)` 后须调用 `close()`。
+应用专用启动器可调用一次 `prepare_new_task(workspace_root=..., source=..., dut=..., workflow_ref=..., workflow=...)` 准备编号 Single，保存返回的任务路径。续跑时用 `task_directory(root, task_id, dut_name, workflow, task_name=None)` 定位已创建的任务，通过 `read_workspace_identity(path)` 核对模式、DUT、工作流和准备状态。应用可用 `atomic_json(path, value)` 保存自己的绑定记录，用完 `DirectoryLease(lock_path)` 后须调用 `close()`。
 
 版本和包信息保留 `__version__`、`__author__`、`__email__`、`__description__`、`banner` 和 `SOURCE_TREE_RUNTIME`。需要定位运行中的安装时，可以读取 `ucagent.__file__`；框架内部从 `ucagent.version` 导入版本信息。
 
@@ -667,8 +667,11 @@ ucagent ./workspace LowPrecisionMatMul2x2 \
 | `in_place_for` | 同一应用内的工作流名元组。对应的已准备 Single 任务可以显式运行当前工作流并保留原工作流声明。 |
 | `prepare_workspace` / `preparation_schema` | 准备新工作区的回调及其选项类型；指定选项类型时必须同时提供回调并继承 `PreparationOptions` |
 | `manual_launch` | 默认为 `True`。只能打开已有工程的工作流可设为 `False`。Web Launch 会隐藏该工作流，并拒绝直接预览或提交。此字段只控制通过 Web Launch 新建任务。 |
-| `required_source_categories` | 文件类别组成的元组，类别不可重复。Web Launch 要求每个列出的类别恰好选择一个文件。`"main_verilog"` 表示 Main RTL，`"requirement"` 表示 Verification Needs。默认值 `()` 表示不要求特定标签。 |
-| `validate_launch_source` / `launch_source_help` | Web 预览和提交在检查必选标签后，以关键字参数 `source`、`dut_name`、`categories`（相对路径到文件类别的映射）和 `output` 调用可选的只读校验函数。输入无效时抛出 `ValueError`。帮助文字只用于展示。 |
+| `source_categories` / `source_suffixes` | 角色 ID 到显示名的映射，以及角色到扩展名元组的映射。浏览器按声明顺序匹配文件后缀，区分大小写。`config` 和 `misc` 由 Web 提供。 |
+| `required_source_categories` | 不重复的已声明角色元组。每个必填角色必须恰好对应一个文件。默认 `()`。 |
+| `validate_launch_settings` | 预览和提交时对解析后的子任务配置调用只读函数 `validate_launch_settings(cfg)`。配置不合法时抛出 `ValueError`。 |
+| `resume_blocker` | 工作流只允许新任务时，填写禁止原地恢复的原因和下一步。默认为空。 |
+| `validate_launch_source` / `launch_source_help` | Web 预览和提交在检查必选标签后，以关键字参数 `source`、`dut_name`、`categories`（相对路径到文件类别的映射）、`output` 和 `cfg`（已解析的子任务配置）调用可选的只读校验函数。输入无效时抛出 `ValueError`。帮助文字只用于展示。 |
 | `guide_doc_paths` | 追加该工作流专属 runtime guide_doc |
 | `template_dir` | 指向具体模板目录，例如 `root / "templates" / "unit_design"`。渲染时在其父目录下按工作流 YAML 的 `template: unit_design` 查找 |
 | `template_target` | workspace 相对目标模板，例如 `{OUT}`；不得解析为 workspace 根、逃逸路径或与只读目录重叠 |

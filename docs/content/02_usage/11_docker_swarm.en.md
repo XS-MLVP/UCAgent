@@ -180,7 +180,7 @@ Common Make targets and variables:
 | `UCAGENT_MASTER_SOURCE` | Empty | Optional host source tree mounted at `/UCAgent` in Master and child tasks |
 | `ARGS` | Empty | Additional UCAgent arguments appended to the Master CLI |
 
-This target passes `SWARM_MASTER_PERSIST` explicitly (defaulting to `/tmp/ucagent_master` on the manager), overriding the bare CLI's `./workspace` default. Note that Web Projects runs local processes, while Swarm jobs are started from Launch. For a long-running deployment, configure a dedicated persistence directory:
+This target passes `SWARM_MASTER_PERSIST` explicitly (defaulting to `/tmp/ucagent_master` on the manager), overriding the bare CLI's `./workspace` default. Select Single and `docker_swarm` in **Launch** to start a Swarm task. For a long-running deployment, configure a dedicated persistence directory:
 
 ```bash
 sudo mkdir -p /srv/ucagent/master

@@ -9,7 +9,7 @@ When you inherit a directory, look for `workspace.json`—its parent directory i
 | --- | --- |
 | [Direct single launch](../../01_start/02_normal_mode.md) | The workspace passed on the command line, e.g. `workspace/task-1@Adder@toffee-ut@ut/` |
 | [Request in Global](../../01_start/first_verification.md) | Follow the task ID to its Super workspace under the project (the default example uses `workspace/task-1@Adder@toffee-ut@ut/`). |
-| Web Master Projects | Runs from the selected project root: single mode uses that directory directly, while multi mode places each task workspace inside it by task ID. |
+| Web Master | Look up the directory in **Task**. `.ucagent/workspace.json` identifies the task and `ut_project/workspace.json` describes the Toffee project. |
 
 Here is a single-mode Adder task. Right after preparing inputs, you may see only `Adder/`; initialization, builds, tests, and delivery fill in the rest:
 
@@ -72,4 +72,4 @@ For `task-1`, go to `~/ucagent-adder/workspace/task-1@Adder@toffee-ut@ut/` and v
 - **Keep the original task under Global management:** Feed that task workspace into [isolated debugging](bug_review.md) so all new findings stay in a separate workspace.
 - **Continue in a separate Single task.** Use a different management root and pass the entire completed Super directory as `--source` for `toffee-ut:ut`. Run [reproduction](review.md) or [patching](fix.md) in the newly prepared Single directory. Only an existing Single UT task supports these commands in place.
 
-For project roots, pre-move path checks, and cleanup rules, see [Project Workspaces](../../02_usage/15_workspaces.md).
+See [Task Workspaces](../../02_usage/15_workspaces.md) for management roots and cleanup rules.

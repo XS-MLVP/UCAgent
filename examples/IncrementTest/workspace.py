@@ -1,4 +1,4 @@
-"""Prepare independent, cleanup-compatible Adder projects for the comparison."""
+"""Prepare independent, cleanup-compatible Adder workspaces for the comparison."""
 
 import os
 from pathlib import Path
@@ -28,7 +28,7 @@ def project_root():
 def main(action):
     """Reserve a fresh directory before staging, or validate the selected revision for resume."""
     root = project_root()
-    from ucagent.util.project import allocate_task_workspace, declare_project, read_project
+    from ucagent.util.workspace_identity import allocate_task_workspace, read_workspace_identity, write_workspace_identity
 
     baseline_name, changed_name = os.environ["BASELINE_NAME"], os.environ["CHANGED_NAME"]
     inputs = {"Adder.v": Path("Adder_new.v"), "README.md": Path("Adder_new_README.md")}
@@ -40,8 +40,8 @@ def main(action):
     if action in ("resume_baseline", "verify"):
         if workspace is None or not (workspace / '.ucagent').is_dir():
             raise SystemExit(f"Expected a prepared task named {task_name!r} under {root}.")
-        identity = read_project(workspace)
-        if identity["mode"] != "single" or identity["task_name"] != task_name:
+        identity = read_workspace_identity(workspace)
+        if not identity or not identity.get("prepared") or identity["mode"] != "single" or identity["task_name"] != task_name:
             raise SystemExit(f"Task identity does not match {workspace}.")
         if action == "resume_baseline":
             inputs = {name: Path('../Adder') / name for name in inputs}
@@ -68,8 +68,8 @@ def main(action):
             for name, original in inputs.items():
                 shutil.copyfile(original, source / name)
         prepare_workflow_workspace(application="toffee-ut:ut", source=source, workspace=workspace, dut="Adder")
-    declare_project(workspace, "single", "Adder", task_id=task_id, workflow="toffee-ut:ut",
-                    task_name=task_name)
+    write_workspace_identity(workspace, "single", "Adder", task_id=task_id, workflow="toffee-ut:ut",
+                             task_name=task_name, prepared=True)
     print(workspace)
 
 

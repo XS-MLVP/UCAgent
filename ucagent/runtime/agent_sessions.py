@@ -16,7 +16,7 @@ from ucagent.runtime.views.tasks import TaskViews
 from ucagent.core.multi_agent.global_agent.session_contracts import SuperRequest
 from ucagent.core.multi_agent.global_agent.duts import DUTCatalog
 from ucagent.core.multi_agent.global_agent.business import business_configuration_digest
-from ucagent.util.project import global_workspace, workspace_exclusions
+from ucagent.util.workspace_identity import global_workspace, workspace_exclusions
 from ucagent.core.workspace.preparation import PreparationOptions, preparation_manifest, preparation_digest
 from ucagent.runtime.agent_events import GlobalInbox, InboxFull
 from ucagent.util.persistence import atomic_json
@@ -811,10 +811,10 @@ class AgentSessions:
         drained = not self.thread or not self.thread.is_alive()
         if drained:
             if self.events and self.events.transcript:
-                from ucagent.runtime.project_runs import archive_agents
+                from ucagent.runtime.executions import archive_agents
                 try:
                     self.archived_agents = archive_agents(self)
                 except (TaskUnavailable, ValueError, OSError) as error:
-                    self.host.record_warning("project_history", error)
+                    self.host.record_warning("execution_history", error)
             self.session_db.close()
         return {"closed": drained}

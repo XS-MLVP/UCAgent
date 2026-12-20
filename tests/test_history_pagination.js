@@ -138,7 +138,7 @@ test('task changes ignore stale details and a missing log keeps the selected rec
       calls.push(url);
       if (url.includes('task-1')) return previous;
       if (url.includes('/logs')) throw Object.assign(new Error('log not found'), {status:404});
-      return {task:{task_id:'task-2',client_id:'client-2',process_status:'stopped',
+      return {task:{task_id:'task-2',client_id:'client-2',process_status:'stopped',actions:{resume:true},
         cmd_api:{status:'running'},terminal_api:{enabled:true},web_console:{port:5555}}};
     }
   });

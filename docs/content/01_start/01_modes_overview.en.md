@@ -1,7 +1,7 @@
 
 # UCAgent Execution Modes Overview
 
-Choose how to divide the work. Use **single** when you have selected a workflow and want one agent to run it. Use **multi** to assign tasks in conversation and let agents share the work. Both modes support terminal interaction and launch from **Projects** in Web Master.
+Choose how to divide the work. Use **single** when you have selected a workflow and want one agent to run it. Use **multi** to assign tasks in conversation and let agents share the work. Web Master’s **Launch** creates standalone Single tasks or Multi tasks coordinated by a Super.
 
 To resume an existing task, reuse the original project's mode and [workspace](../02_usage/15_workspaces.md). See the [task lifecycle](../02_usage/00_lifecycle.md) to check status, pause or resume work.
 
@@ -57,6 +57,6 @@ See [Parameter Description](../02_usage/03_option.md) for details on each parame
 
 ## Master Mode
 
-Master manages projects and tasks in a browser, usually at `http://127.0.0.1:8800` locally. Create or resume single and multi projects in **Projects**. To upload and compile a circuit and start verification, use **Launch**. You cannot combine `--as-master` and `--agent-mode multi` in one launch command.
+Master manages tasks in a browser, usually at `http://127.0.0.1:8800` locally. Use **Launch** to create tasks and **Task** to inspect or resume them. Start Global from a terminal. Run `--as-master` and `--agent-mode multi` separately.
 
-Follow the [illustrated tutorial](04_master_mode.md) to start Master and open a project. To manage running tasks, inspect logs or configure the execution environment, see the [Web Master guide](../02_usage/07_web_master.md).
+Follow the [illustrated tutorial](04_master_mode.md) to start Master and open a task. To manage running tasks, inspect logs or configure the execution environment, see the [Web Master guide](../02_usage/07_web_master.md).

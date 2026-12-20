@@ -14,6 +14,7 @@ from .ppa import AnalyzePPA, resolve_ppa_config
 from .consistency import RunDesignConsistency
 from .rtl import build_rtl_template_context
 from .repo.checkers import RepoModuleChecker
+from .repo.common import repository_source
 from .repo.tools import RunRepoValidation
 from .checkers import (
     DesignAllPassBatchTestsChecker,
@@ -66,14 +67,14 @@ def _case_prefix(source, dut_name, selected):
     return candidates[0]
 
 
-def validate_unit_source(*, source, dut_name, categories, output):
+def validate_unit_source(*, source, dut_name, categories, output, cfg=None):
     """The unit workflow starts from a specification, before RTL is written."""
     prefix = _case_prefix(source, dut_name, categories)
     if not any(name.startswith(prefix + "spec/") and name.endswith(".md") for name in categories):
         raise ValueError(f"Select at least one Markdown specification under {prefix}spec/")
 
 
-def validate_repo_source(*, source, dut_name, categories, output):
+def validate_repo_source(*, source, dut_name, categories, output, cfg=None):
     """The repository workflow accepts a README with optional supplemental specifications."""
     _case_prefix(source, dut_name, categories)
 
@@ -171,6 +172,8 @@ def get_plugin() -> Plugin:
         workflows=(
             PluginWorkflow(
                 name="unit-design-tdd",
+                source_categories={"requirement": "Case README", "spec": "Specification"},
+                source_suffixes={"requirement": ("README.md",), "spec": (".md",)},
                 validate_launch_source=validate_unit_source,
                 launch_source_help="Select the case README.md and spec/*.md files, either at the root or under the DUT name.",
                 prepare_workspace=prepare_design_workspace,
@@ -215,7 +218,10 @@ def get_plugin() -> Plugin:
             ),
             PluginWorkflow(
                 name="repo-module-tdd",
+                source_categories={"requirement": "Case README", "spec": "Specification"},
+                source_suffixes={"requirement": ("README.md",), "spec": (".md",)},
                 validate_launch_source=validate_repo_source,
+                validate_launch_settings=repository_source,
                 launch_source_help="Select the case README.md and any spec/ files. Configure the source repository separately.",
                 prepare_workspace=prepare_design_workspace,
                 config_file=root / "workflows" / "repo_module_tdd.yaml",

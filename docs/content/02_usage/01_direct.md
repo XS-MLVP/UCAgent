@@ -57,7 +57,7 @@ common:
 
 ## 2. 准备工作区
 
-按所选工作流的要求准备[项目工作区](15_workspaces.md)。运行[文档生成示例](../03_develop/08_mini_example.md)时，完成模型配置后可直接回到该示例。以下 ToffeeUT 示例按[单任务指南](../01_start/02_normal_mode.md)准备 RTL、规格和 `workspace/task-1@Adder@toffee-ut@ut/` 工作区。
+按所选工作流的要求准备[任务工作区](15_workspaces.md)。运行[文档生成示例](../03_develop/08_mini_example.md)时，完成模型配置后可直接回到该示例。以下 ToffeeUT 示例按[单任务指南](../01_start/02_normal_mode.md)准备 RTL、规格和 `workspace/task-1@Adder@toffee-ut@ut/` 工作区。
 
 ## 3. 直接使用 CLI
 

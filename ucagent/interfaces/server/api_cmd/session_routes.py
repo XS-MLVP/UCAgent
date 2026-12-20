@@ -1,4 +1,4 @@
-"""Scope-checked project access shared by attached TUI and browser clients."""
+"""Scope-checked workspace access shared by attached TUI and browser clients."""
 from pathlib import Path
 import re
 
@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from ucagent.core.multi_agent.global_agent.session_contracts import ID_PATTERN
-from ucagent.runtime.project_runs import project_snapshot
+from ucagent.runtime.executions import execution_snapshot
 from ucagent.runtime.task_contracts import TaskUnavailable, TaskNotFound
 from ucagent.runtime.views.contracts import Stream
 
@@ -25,7 +25,7 @@ def register_session_routes(app, server):
     @router.get("")
     def identity():
         """Identify the controller without disclosing endpoint credentials."""
-        return project_snapshot(host)
+        return execution_snapshot(host)
 
     if not hasattr(host, "agent_sessions"):
         app.include_router(router)

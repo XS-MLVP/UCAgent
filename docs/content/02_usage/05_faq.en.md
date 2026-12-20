@@ -21,9 +21,9 @@ Basic file operations need no embedding model. Single mode disables embedding an
 
 Give each project its own [workspace](15_workspaces.md). For example, if the first Global uses `./workspace`, run `ucagent workspace_B --agent-mode multi --backend opencode --tui` in another terminal. You can pause and resume the projects independently. See [concurrent execution](../04_case/01_multirun.md) for other options.
 
-### Why does startup report an active controller or a project identity conflict?
+### Why do I see an active controller or workspace identity conflict?
 
-A single project cannot run two single or Global controllers at the same time. Stop the existing CLI or Web process before resuming, or use a separate workspace. Keep the original mode and single DUT when reopening, and do not delete lock files or edit project identity files to bypass the check.
+One Global can run per management root, alongside multiple tasks. Each task directory permits one active executor. Connect to the running task or stop it before resuming. Keep the original mode and DUT. Leave lock and identity files intact.
 
 ### UCAgent exited midway, how to recover?
 

@@ -28,7 +28,7 @@ def _selection(module, categories):
     return prefix, main[0] if main else None
 
 
-def validate_generic_source(*, source, dut_name, categories, output):
+def validate_generic_source(*, source, dut_name, categories, output, cfg=None):
     """Check manifest entries against the selected files before queuing preparation."""
     prefix, _ = _selection(dut_name, categories)
     if output and Path(output).is_relative_to(GENERIC_INPUT_ROOT):

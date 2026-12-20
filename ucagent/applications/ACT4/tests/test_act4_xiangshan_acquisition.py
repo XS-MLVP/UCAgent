@@ -108,7 +108,7 @@ def test_gap_generation_runs_existing_workflow_and_requires_completed_stages(har
         assert argv[1:5] == ["-m", "ucagent", str(cwd), "H"]
         assert cwd.name == f"task-1@H@act4@{workflow_name}"
         assert json.loads((cwd / "handoff-request.json").read_text())["job"]["id"] == "G1"
-        assert json.loads((cwd / ".ucagent/project.json").read_text())["prepared"] is True
+        assert json.loads((cwd / ".ucagent/workspace.json").read_text())["prepared"] is True
         assert log == cwd / "workflow.log"
         assert argv[argv.index("--application") + 1] == workflow_id
         assert "--exit-on-completion" in argv and "--loop" in argv

@@ -10,17 +10,17 @@ ucagent [application] <workspace> <dut> [options]
 ucagent [workspace] --agent-mode multi [options]
 ucagent [workspace] --as-master [options]
 ucagent attach <workspace> [--agent <task_id> [--sub <sub_id>]] [--execution <execution_id>]
-ucagent clean-project [--workspace <project-dir>]
+ucagent clean-workspace [--workspace <workspace-dir>]
 ucagent prepare-workspace --application <app[:workflow]> --source <dir> --workspace <dir> --dut <name>
 ```
 
 新建直接任务默认选择 `toffee-ut:ut`，也可用 `ucagent toffee-ut <workspace> <dut>` 显式指定；可用 `ucagent --list-apps` 查看当前支持的应用。当工作目录与某个应用或子命令同名时，请使用带 `./` 的路径避免歧义。
 
-`prepare-workspace` 要求所选工作流声明了工作区准备钩子。`clean-project` 用于彻底删除一个已停止的项目（默认目标目录为 `workspace/`），详见[项目清理](15_workspaces.md#清理项目与开发缓存)。
+`prepare-workspace` 要求所选工作流声明了工作区准备钩子。`clean-workspace` 用于彻底删除一个已停止的工作区（默认目标目录为 `workspace/`），详见[工作区清理](15_workspaces.md#清理工作区与开发缓存)。
 
 ### 输入
 
-`workspace` 是项目目录，`dut` 是直接启动时的目标名。目标目录里放哪些文件由[工作流](../04_case/applications.md)决定。例如，[文档生成示例](../03_develop/08_mini_example.md)读取项目的 `README.md`；[ToffeeUT 单元验证](../01_start/02_normal_mode.md)使用待测电路的源码、依赖和规格。
+`workspace` 指定工作区，`dut` 是直接启动时的目标名。目标目录里放哪些文件由[工作流](../04_case/applications.md)决定。例如，[文档生成示例](../03_develop/08_mini_example.md)读取项目的 `README.md`；[ToffeeUT 单元验证](../01_start/02_normal_mode.md)使用待测电路的源码、依赖和规格。
 
 ### 输出
 
@@ -30,7 +30,7 @@ ucagent prepare-workspace --application <app[:workflow]> --source <dir> --worksp
 
 | 参数      | 必填 | 说明                                                         | 示例     |
 | :-------- | :--: | :----------------------------------------------------------- | :------- |
-| workspace | 位置参数；交互 multi/Master 可省略 | 项目工作区，也可传本地 `.tar.gz` 或 HTTP(S) 压缩包 URL；省略时使用启动目录下的 `workspace/` | ./workspace |
+| workspace | 位置参数；交互 multi/Master 可省略 | 任务工作区，也可传本地 `.tar.gz` 或 HTTP(S) 压缩包 URL；省略时使用启动目录下的 `workspace/` | ./workspace |
 | dut | 直接任务必填；交互 multi 可省略 | 任务目标名，在硬件工作流中通常是待测设计的名称 | Adder |
 
 | 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
@@ -148,8 +148,8 @@ ToDo 工具用于记录计划，不替代阶段验收。步骤索引从 1 开始
 | 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | --log      |      | flag      | 否     | 启用日志                         |
-| --log-file |      | path      | 自动   | 日志输出文件；相对路径按项目根解析 |
-| --msg-file |      | path      | 自动   | 消息日志文件；相对路径按项目根解析 |
+| --log-file |      | path      | 自动   | 日志输出文件；相对路径按启动工作区解析 |
+| --msg-file |      | path      | 自动   | 消息日志文件；相对路径按启动工作区解析 |
 
 ### 检查与管理操作
 

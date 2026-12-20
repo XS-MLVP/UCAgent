@@ -7,7 +7,7 @@
 
 - **第一次体验 UCAgent**：[安装并连接大语言模型](01_start/00_installation.md)，跟随[快速开始](01_start/first_verification.md)用内置应用 ToffeeUT 完成一次单元验证。教程提供输入文件，最后带你[核对报告](01_start/first_verification.md#read-delivery)。
 - **已经有明确目标**：[按任务选择应用](04_case/applications.md)，查看对应的输入、工具要求和运行方法。可以直接从自己的项目开始。
-- **接着做上次的任务**：打开[原项目工作区](02_usage/15_workspaces.md)，查找任务并[恢复执行](02_usage/00_lifecycle.md)。
+- **接着做上次的任务**：打开[原任务工作区](02_usage/15_workspaces.md)，查找任务并[恢复执行](02_usage/00_lifecycle.md)。
 
 ## 运行和管理任务
 

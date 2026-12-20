@@ -13,7 +13,7 @@ from ucagent.core.multi_agent.global_agent.session_contracts import SuperProfile
 from ucagent.core.plugins import load_plugin, pinned_application_sources
 from ucagent.interfaces.server.api_master.common import StaleExecution
 from ucagent.util.persistence import DirectoryLease
-from ucagent.util.project import controller_lock, read_project, source_roots, workspace_exclusions
+from ucagent.util.workspace_identity import controller_lock, read_workspace_identity, source_roots, workspace_exclusions
 from ucagent.runtime.workspace_preparation import preparation_options, resolve_task_workflow
 from ucagent.core.workspace.preparation import preparation_manifest, preparation_digest
 
@@ -240,16 +240,28 @@ class ManagedWorkflowMixin:
 
     def _workflow_launch_context(self, req, ws):
         """Validate the shared task identity and prepared plugin assets."""
-        preparation = ws["workflow_preparation"]
-        if preparation.get("status") != "ready" or preparation.get("workflow") != req.get("workflow"):
+        if req.get("agent_role") == "global" or req.get("agent_mode") == "multi":
+            raise ValueError("Global controllers must be started from the CLI")
+        preparation = ws.get("workflow_preparation")
+        if preparation and (preparation.get("status") != "ready" or preparation.get("workflow") != req.get("workflow")):
             raise ValueError("Workflow workspace preparation is not ready or does not match")
         if req.get("no_history") or req.get("template_overwrite"):
             raise ValueError("Original workspace continuation cannot disable history or overwrite templates")
         path = Path(ws["workspace_dir"])
         if path.is_symlink() or path.parent != Path(self.workspace) or not path.is_dir():
             raise ValueError("Prepared workflow workspace is missing or relocated")
-        identity = read_project(path)
-        if (not identity or identity.get("prepared") is not True or identity["workflow"] != req["workflow"]
+        identity = read_workspace_identity(path)
+        if not preparation:
+            if not identity or identity["mode"] != "single" or ws.get("agent_role") != "single":
+                raise ValueError("Select a prepared Single task workspace")
+            if req.get("agent_mode", "single") != "single":
+                raise ValueError("Cannot change the task mode")
+            req.setdefault("agent_role", "single")
+            req.setdefault("task_name", identity.get("task_name"))
+            req.setdefault("dut_name", identity["dut"])
+            req.setdefault("selected_module", identity["dut"])
+            req.setdefault("log", True)
+        if (not identity or identity.get("prepared") is not True or identity["workflow"] != req.get("workflow", identity["workflow"])
                 or identity["mode"] != req.get("agent_role")
                 or identity["task_id"] != ws["task_id"] or identity.get("task_name") != req.get("task_name")
                 or identity["dut"] != req.get("dut_name")):
@@ -342,7 +354,8 @@ class ManagedWorkflowMixin:
         return business_configuration_digest(
             config, override, workspace, workflow.config_file, dut_name=req["dut_name"], config_cwd=config_cwd,
             template_context_factory=workflow.template_context_factory, config_applications=providers.values(),
-            applications=req["applications"], plugin_selectors=req.get("plugin", []))
+            applications=req["applications"], plugin_selectors=req.get("plugin", []),
+            environment=self._launch_environment(req) if req.get("owner_session_id") == "web" else None)
 
     def _run_relaunch(self, body, *, require_client=False):
         """Validate and archive before replacing one execution, with idempotent client fencing."""
@@ -354,6 +367,15 @@ class ManagedWorkflowMixin:
                                                        sub_workspace=body.get("sub_workspace", ""))
                 task_id = target["task_id"]
             current = self._tasks.get(task_id)
+            if current and current.get("observed"):
+                from ucagent.runtime.executions import execution_owner
+                root = Path(current["workspace_dir"])
+                owner = execution_owner(root)
+                if owner and ("port" not in owner or current["client_id"] != owner["client_id"]):
+                    identity = read_workspace_identity(root)
+                    if identity and identity.get("launch"):
+                        self._observe_single(root, owner, identity)
+                        current = self._tasks[task_id]
             key = body.get("submission_key")
             previous = self._task_for_submission(key, body)
             if previous is not None:
@@ -385,7 +407,7 @@ class ManagedWorkflowMixin:
                 req.update(body, client_id=uuid.uuid4().hex, submission_request=submitted)
                 req["submission_key"] = key or uuid.uuid4().hex
                 partial = Path(workspace["workspace_dir"])
-                if partial.is_symlink() or (partial.exists() and (read_project(partial) or {}).get("task_id") != task_id):
+                if partial.is_symlink() or (partial.exists() and (read_workspace_identity(partial) or {}).get("task_id") != task_id):
                     raise ValueError(f"Task directory already in use: {partial}")
                 preparation_options(resolve_task_workflow(req), req.get("preparation", {}))
                 try:
@@ -394,7 +416,7 @@ class ManagedWorkflowMixin:
                     raise StaleExecution(str(error)) from error
                 try:
                     if lease:
-                        declared = read_project(partial)
+                        declared = read_workspace_identity(partial)
                         if (not declared or declared.get("mode") != req["agent_role"]
                                 or declared.get("task_id") != task_id or declared.get("workflow") != req["workflow"]
                                 or declared.get("dut") != req["dut_name"] or declared.get("task_name") != req.get("task_name")):
@@ -438,9 +460,9 @@ class ManagedWorkflowMixin:
             # Relaunch resumes by default; neither old execution arguments nor launch defaults authorize a rewind.
             req["force_stage_index"] = body.get("force_stage_index")
             req.update(task_id=status["task_id"], workspace_id=status["workspace_id"], client_id=uuid.uuid4().hex)
-            identity = read_project(status["workspace"]["workspace_dir"])
+            identity = read_workspace_identity(status["workspace"]["workspace_dir"])
             if identity is None:
-                raise ValueError("Project identity is missing. Restore the original project directory before resuming.")
+                raise ValueError("Workspace identity is missing. Restore the original task directory before resuming.")
             # A recorded request without CLI selectors inherits applications from its config.
             if current is None:
                 req = {**identity.get("launch", {}), **req}
@@ -464,10 +486,9 @@ class ManagedWorkflowMixin:
                 raise ValueError("Relaunch must preserve existing history and templates")
             try:
                 self._validated_launch_context(req)
-                if status["workspace"].get("workflow_preparation"):
-                    # A CLI controller can take ownership while Master is offline.
-                    lease = DirectoryLease(controller_lock(status["workspace"]["workspace_dir"], identity["mode"]))
-                    lease.close()
+                # A CLI controller can take ownership while Master is offline.
+                lease = DirectoryLease(controller_lock(status["workspace"]["workspace_dir"], identity["mode"]))
+                lease.close()
             except RuntimeError as error:
                 raise StaleExecution(str(error)) from error
             # Only the child has the resolved workflow progress file and its controller lease.

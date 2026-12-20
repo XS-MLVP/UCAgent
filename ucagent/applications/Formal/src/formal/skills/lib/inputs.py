@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+from ucagent import read_workspace_identity
+
 SELECTION = ".ucagent/formal_inputs.json"
 
 
@@ -40,6 +42,8 @@ def formal_inputs(workspace, dut):
             if not name.startswith(f"{dut}/") or role not in ("main_verilog", "rtl_extra", "requirement", "spec"):
                 raise ValueError(f"Invalid selected Formal file for {dut}: {name}")
         return selected_files(workspace, dut, data["files"])
+    if (read_workspace_identity(workspace) or {}).get("has_source_selection"):
+        raise ValueError(f"Missing Formal input selection {SELECTION}. Restore the original file or create a new task.")
     root = workspace / dut
     files = sorted(path.relative_to(workspace).as_posix() for path in root.iterdir()
                    if path.is_file() and path.suffix in {".v", ".sv"}) if root.is_dir() else []

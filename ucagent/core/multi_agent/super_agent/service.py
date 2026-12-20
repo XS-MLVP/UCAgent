@@ -1024,7 +1024,9 @@ class MultiAgentService(RecoveryControl):
             workflow.join(max(0, deadline - time.monotonic()))
         with self._cv:
             closed = not self.has_active()
-            if (closed and self.issue is None and self.workflow_state != "completed"
+            # Startup can fail before the first stage is loaded. There is no execution to pause yet.
+            if (closed and self._checkpoint_stage is not None and self.issue is None
+                    and self.workflow_state != "completed"
                     and (self._totals["plans"] or self._instruction or self.agent.stage_manager.stage_index)):
                 latest = next(reversed(self.plans.values()), None)
                 target = (latest["tasks"][0] if latest and latest["state"] != "completed"

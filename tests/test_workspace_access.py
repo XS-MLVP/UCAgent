@@ -11,9 +11,8 @@ import pytest
 
 from test_control_api_runtime import api
 from ucagent.core.workspace.files import WorkspaceAccessError, WorkspaceFiles
-from ucagent.runtime.project_runs import project_id
 from ucagent.runtime.workspace.access import WorkspaceAccess
-from ucagent.util.project import declare_project, task_directory
+from ucagent.util.workspace_identity import write_workspace_identity, task_directory
 
 
 def saved_workspace(root):
@@ -206,18 +205,18 @@ def test_master_saved_task_selection_and_confinement(api, tmp_path, tmp_path_fac
     root = tmp_path_factory.mktemp("management")
     host.controller.workspace_access.task_root = root
     child = saved_workspace(task_directory(root, "task-11", "DUT", "toffee-ut:ut", "named"))
-    declare_project(child, mode, "DUT", task_id="task-11", workflow="toffee-ut:ut", task_name="named", prepared=True)
+    write_workspace_identity(child, mode, "DUT", task_id="task-11", workflow="toffee-ut:ut", task_name="named", prepared=True)
     (child / "report").mkdir()
     (child / "report/style.css").write_text("body{}")
     (child / "report/index.html").write_text('<link href="style.css">')
-    key = project_id(child) if mode == "single" else "task-11"
+    key = "task-11"
     private = saved_workspace(root / ".ucagent/master_db")
     (private / "internal").write_text("private")
     saved_workspace(root / "task-1@DUT@toffee-ut@ut")
     saved_workspace(child / "nested")
     (root / "task-5@DUT@toffee-ut@ut").symlink_to(child, target_is_directory=True)
     partial = saved_workspace(task_directory(root, "task-6", "DUT", "toffee-ut:ut"))
-    declare_project(partial, mode, "DUT", task_id="task-6", workflow="toffee-ut:ut", prepared=False)
+    write_workspace_identity(partial, mode, "DUT", task_id="task-6", workflow="toffee-ut:ut", prepared=False)
     listing = client.get("/api/sub_workspaces").json()
     assert listing["summary"]["can_delete"] is False
     assert [row["path"] for row in listing["data"]] == [child.name]

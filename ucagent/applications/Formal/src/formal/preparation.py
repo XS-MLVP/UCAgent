@@ -7,7 +7,7 @@ from ucagent.util.persistence import atomic_json
 from .skills.lib.inputs import SELECTION, formal_inputs, selected_files
 
 
-def validate_formal_source(*, source, dut_name, categories, output):
+def validate_formal_source(*, source, dut_name, categories, output, cfg=None):
     """Require the selected top-level filename to match the requested DUT."""
     selected_files(Path(source), dut_name, categories)
 

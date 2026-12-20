@@ -81,12 +81,13 @@ def _arguments(text):
 class ConfigFileRender:
     """Read configuration files with one task's template and file lookup policy."""
 
-    def __init__(self, context=None, *, application_root=None, preview=False, discover=False, discovery_sections=()):
+    def __init__(self, context=None, *, application_root=None, preview=False, discover=False, discovery_sections=(), environment=None):
         """Allow discovery reads and a preview before workflow template values exist."""
         self.context = context or {}
         self.application_root = application_root
         self.preview = preview
         self.discover = discover
+        self.environment = environment
         self.discovery_sections = frozenset(discovery_sections)
         self.has_references = False
         self.pending = []
@@ -131,7 +132,7 @@ class ConfigFileRender:
         path = Path(file).resolve()
         if path not in self._raw:
             try:
-                data = load_yaml_with_env_vars(path)
+                data = load_yaml_with_env_vars(path, environment=self.environment)
             except yaml.YAMLError as error:
                 mark = getattr(error, "problem_mark", None)
                 location = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""

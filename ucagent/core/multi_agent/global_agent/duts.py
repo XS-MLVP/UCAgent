@@ -1,23 +1,23 @@
-"""Discover DUT inputs within explicit project boundaries without reading runtime trees."""
+"""Discover DUT inputs within explicit root boundaries without reading runtime trees."""
 from pathlib import Path
 import os
 import re
 
-from ucagent.util.project import source_roots
+from ucagent.util.workspace_identity import source_roots
 
 
 class DUTCatalog:
     """Resolve concrete DUT/source pairs, requiring clarification for ambiguous names."""
 
-    def __init__(self, project, roots=(), runtime_root=None):
-        """Retain the project and additional explicitly allowed source roots."""
-        self.project = Path(project).resolve()
-        self.roots = list(source_roots(self.project, roots))
+    def __init__(self, root, roots=(), runtime_root=None):
+        """Retain the root and additional explicitly allowed source roots."""
+        self.root = Path(root).resolve()
+        self.roots = list(source_roots(self.root, roots))
         self.runtime_root = Path(runtime_root).resolve() if runtime_root else None
         self.excluded_paths = ()
 
     def source(self, value):
-        """Resolve an exact source under project/source roots without choosing ambiguous paths."""
+        """Resolve an exact source under root/source roots without choosing ambiguous paths."""
         candidates = list(dict.fromkeys((root / value).resolve() for root in self.roots))
         candidates = [path for path in candidates if path.is_dir()
                       and any(path.is_relative_to(root) for root in self.roots)]
@@ -39,9 +39,9 @@ class DUTCatalog:
                 dirs[:] = sorted(name for name in dirs if not name.startswith('.') and name not in {
                     "node_modules", "__pycache__", "guide_doc", "docs", "tests", "ucagent", "build"}
                     and not (path / name).is_symlink()
-                    and not (((path / name / ".ucagent/project.json").is_file()
+                    and not (((path / name / ".ucagent/workspace.json").is_file()
                               or (path / name / "global/.ucagent/global.json").is_file())
-                             and (path / name).resolve() != self.project)
+                             and (path / name).resolve() != self.root)
                     and not any((path / name).resolve().is_relative_to(root) for root in self.excluded_paths)
                     and not (self.runtime_root and (path / name).resolve().is_relative_to(self.runtime_root)))
                 visited += 1

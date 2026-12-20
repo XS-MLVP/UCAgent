@@ -870,14 +870,14 @@ def find_file_in_paths(filename, search_paths):
     return None
 
 
-def load_yaml_with_env_vars(file_path):
+def load_yaml_with_env_vars(file_path, *, environment=None):
     """Load YAML after environment-variable substitution.
 
     Supports negated boolean scalars like ``not true`` and ``-false``.
     """
     with open(file_path, 'r', encoding='utf-8') as file:
         content = file.read()
-        rendered_content = replace_bash_var(content, os.environ, yaml_quoted=True)
+        rendered_content = replace_bash_var(content, os.environ if environment is None else environment, yaml_quoted=True)
         return yaml.load(rendered_content, Loader=UCAgentConfigLoader)
 
 
@@ -1061,9 +1061,9 @@ def resolve_user_config_file(config_file, user_home, lang, *, cwd=None):
     target_file = 'config.yaml' if config_file is None else os.fspath(config_file)
     directory = Path(cwd or os.getcwd())
     search = [str(directory)]
-    if config_file is None and (directory / ".ucagent/project.json").is_file():
-        from .project import read_project
-        if read_project(directory).get("config_is_input"):
+    if config_file is None and (directory / ".ucagent/workspace.json").is_file():
+        from .workspace_identity import read_workspace_identity
+        if read_workspace_identity(directory).get("config_is_input"):
             search.clear()
     return find_file_in_paths(target_file, [
         *search,
@@ -1161,9 +1161,9 @@ def get_config(
     # 5. A declared task inherits its management settings before its own overrides.
     if workspace is not None:
         root = Path(workspace).resolve()
-        if (root / ".ucagent/project.json").is_file():
-            from .project import read_project
-            if read_project(root)["mode"] in {"single", "super"}:
+        if (root / ".ucagent/workspace.json").is_file():
+            from .workspace_identity import read_workspace_identity
+            if read_workspace_identity(root)["mode"] in {"single", "super"}:
                 inherited = root.parent / ".ucagent/setting.yaml"
                 if inherited.is_file():
                     _merge_config_file(cfg, str(inherited), loaded_configs, renderer)

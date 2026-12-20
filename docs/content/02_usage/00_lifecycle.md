@@ -10,9 +10,9 @@
 | 想用自然语言提交任务 | [启动 Global](13_global_agent.md)，说明输入位置、目标和应用 | 在 Agents 树中选中负责这项任务的 Super |
 | 已经选好工作流和工作区 | 用[单任务模式](../01_start/01_modes_overview.md#普通模式)，按应用指南直接启动 | 本地 [TUI](04_tui.md) 或 Console |
 | 已有外部 Code Agent | [通过 MCP 连接](../01_start/03_mcp_mode.md)，确认客户端能看到工作流工具 | 客户端对话和对应任务的 Console |
-| 在浏览器里管理项目 | [在 Master 中创建或打开项目](../01_start/04_master_mode.md) | Projects、Task 和 Agent 页面 |
+| 在浏览器里管理任务 | [在 Master 中创建或打开任务](../01_start/04_master_mode.md) | Launch、Task 和 Agent 页面 |
 
-记录启动目录、工作区绝对路径、任务目标名（CLI 中的 `dut`）、工作流和配置。续跑时沿用[原项目身份](15_workspaces.md)，不要重新复制输入。
+记录启动目录、工作区绝对路径、任务目标名（CLI 中的 `dut`）、工作流和配置。续跑时沿用[原任务身份](15_workspaces.md)，不要重新复制输入。
 
 ## 2. 看懂当前状态
 

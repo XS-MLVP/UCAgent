@@ -250,13 +250,14 @@ def test_repair_recovers_local_final_snapshot_after_transport_failure(tmp_path):
     """A stopped manager can recover the exact local copy without inventing missing metrics."""
     store = TaskStore(tmp_path / 'master')
     workspace = tmp_path / 'workspace'
-    task = {'task_id': 'task', 'client_id': 'run', 'workspace_id': 'workspace', 'process_status': 'stopped'}
+    task = {'task_id': 'task', 'client_id': 'run', 'workspace_id': 'task', 'process_status': 'stopped'}
     saved = display(task, final=True)
     path = workspace / '.ucagent/display/run.json'
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps(saved))
     store.tasks['task'] = task
-    store.workspaces['workspace'] = {'workspace_id': 'workspace', 'workspace_dir': str(workspace)}
+    store.workspaces['task'] = {'workspace_id': 'task', 'task_id': 'task', 'agent_role': 'single',
+                                'workspace_dir': str(workspace)}
     store.db.close()
     assert repair_displays(tmp_path / 'master') == 1
     assert repair_displays(tmp_path / 'master') == 0

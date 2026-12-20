@@ -1,7 +1,7 @@
 
-# Project Workspaces
+# Task Workspaces
 
-One management root stores Global, Single and Multi tasks together. Master and Global take the root as their workspace. Single and Super take their own task directories. Paths are relative to the launch directory by default.
+Master and Global use the management root. To create a Single, supply this root and `--source`. To resume, pass the specific task directory. Supers run in the directories allocated by Master. Relative paths default to the launch directory.
 
 ```text
 workspace/
@@ -16,7 +16,7 @@ workspace/
     ut_project/
 ```
 
-Each task has its own execution lease, inputs, checkpoints and workflow outputs. Global stores its identity in `global/.ucagent/global.json` and its conversation alongside it. Single and Super store identity in their own `.ucagent/project.json`. One Master writes the database. Starting Master first lets it stay available after Global exits. Starting Global first creates a local Master if needed. Running `make as_master` then reports the existing URL. Use a fresh root for this layout.
+Each task has its own execution lease, inputs, checkpoints and workflow outputs. Global stores its identity in `global/.ucagent/global.json` and its conversation alongside it. Single and Super store identity in their own `.ucagent/workspace.json`. One Master writes the database. Starting Master first lets it stay available after Global exits. Starting Global first creates a local Master if needed. Running `make as_master` then reports the existing URL. Use a fresh root for this layout.
 
 Single and Super share one task sequence under the management root. Numbering starts at `task-1` without padding and continues as `task-2`, `task-20`, `task-1020`, and so on. The directory format is `task-<number>@<DUT>@<application-ID>@<workflow>[@<task-name>]`. The `@` delimiter preserves hyphens in names such as `toffee-ut`. Web, TUI and the filesystem show the same full directory name. APIs and Global commands use `task-N`.
 
@@ -49,27 +49,27 @@ A shared allocator owns task numbers and directory names. Single and Super use t
 
 ## Configuration, Inputs and Logs
 
-Single and Super load `<management-root>/.ucagent/setting.yaml` first, followed by the task directory’s `.ucagent/setting.yaml`, explicit `--config`, then CLI overrides. Relative `plugin.search_paths` in workspace settings resolve from the management root or task directory that declares them. The default project path is resolved before configuration discovery. Workflow `{WORKSPACE}` remains the actual execution directory and `{OUT}` remains the workflow's artifact directory.
+Single and Super load `<management-root>/.ucagent/setting.yaml` first, followed by the task directory’s `.ucagent/setting.yaml`, explicit `--config`, then CLI overrides. Relative `plugin.search_paths` in workspace settings resolve from the management root or task directory that declares them. The default workspace path is resolved before configuration discovery. Workflow `{WORKSPACE}` remains the actual execution directory and `{OUT}` remains the workflow's artifact directory.
 
-Single uses prepared inputs. Multi keeps original sources separate from project storage: after `make multi MULTI_BACKEND=opencode`, enter “Perform ToffeeUT verification on examples/Adder”; the project is created automatically and StartSuper prepares each task from its source. Source discovery defaults to the project and the initial launch directory. A nonempty `multi.global.policy.workspace_roots` replaces the additional roots. Relative source paths are checked under these roots; ambiguous matches require an absolute path. The resolved source roots are saved for CLI/Web reopening. When the same-root Master is already running, Global inherits its source roots by default and can explicitly narrow the scope. To add roots, configure `multi.global.policy.workspace_roots` in the management root's `.ucagent/setting.yaml` and restart Master. For `make test_multi_Adder`, ensure the policy covers `SRC/Adder`.
+Single uses prepared inputs. Multi keeps original sources separate from workspace storage: after `make multi MULTI_BACKEND=opencode`, enter “Perform ToffeeUT verification on examples/Adder”; the management root is created automatically and StartSuper prepares each task from its source. Source discovery defaults to the management root and the initial launch directory. A nonempty `multi.global.policy.workspace_roots` replaces the additional roots. Relative source paths are checked under these roots; ambiguous matches require an absolute path. The resolved source roots are saved for CLI/Web reopening. When the same-root Master is already running, Global inherits its source roots by default and can explicitly narrow the scope. To add roots, configure `multi.global.policy.workspace_roots` in the management root's `.ucagent/setting.yaml` and restart Master. For `make test_multi_Adder`, ensure the policy covers `SRC/Adder`.
 
 `make test_multi_Adder PREPARE_OPTIONS='{"key":"value"}'` passes a JSON object to preparation for the initial Super. Use keys and values supported by the selected workflow. Direct CLI launches accept `--prepare-options`.
 
-Discovery skips other declared projects. Preparation normally excludes project logs and registered managed output trees. Explicitly selecting an existing task workspace as the source preserves its task artifacts, including `results/` and `dut/` in an existing Toffee project. For a fresh verification, select the original DUT directory or a copy of the inputs without prior runs and compiled packages.
+Discovery skips other task workspaces. Preparation normally excludes workspace logs and managed output trees. Explicitly selecting an existing task workspace as the source preserves its task artifacts, including `results/` and `dut/` in an existing Toffee project. For a fresh verification, select the original DUT directory or a copy of the inputs without prior runs and compiled packages.
 
-`--log`, `--log-file` or `--msg-file` enable text logs. Single defaults to project `log/ucagent-log.log` and `log/ucagent-msg.log`; Global uses `log/global/`, and the Web Master controller uses `log/master/`. Explicit relative log paths resolve against the project; absolute paths are preserved.
+`--log`, `--log-file` or `--msg-file` enable text logs. Single defaults to `log/ucagent-log.log` and `log/ucagent-msg.log` in the task directory. Global and Web Master use `log/global/` and `log/master/` under the management root. Explicit relative log paths resolve against the launch workspace. Absolute paths are preserved.
 
-## Web Projects
+## Creating and resuming tasks from Web
 
-In Master Launch, upload a local DUT directory or select an external directory, configure Single/Multi and the application workflow, then submit. Each submission creates a task. Single and Super share the management root's number sequence. See the [Web Master guide](07_web_master.md) for settings.
+Use the same OS user and management root for Master and your tasks. By default `make as_master` uses `workspace/` under the launch directory. Master discovers numbered Single executions in direct child directories and manages the Supers started by Global. **Launch** selects input sources and allocates a new task directory. See [Web Master](07_web_master.md).
 
-Projects can reopen a prepared task. Ordinary CLI resume inherits its declared workflow. On a Single UT task, explicitly selecting `toffee-ut:adopt`, `toffee-ut:review` or `toffee-ut:fix` preserves the original workflow. A task without a successful preparation marker must be prepared again from its source. Global uses the management root. Relaunch keeps the directory and `task_id`, assigning a new execution `client_id`. Closing the browser leaves the task running. Task views expose stage progress, Message/Console, files and Xpra tool results.
+Open or inspect executions in **Task**. Resuming preserves the directory and number (`workspace_id` equals `task_id`) and assigns a new `client_id`. Closing the browser leaves tasks running. After a Master restart you can inspect progress and history, and resume eligible workflows from the details page. Local CLI endpoints and execution history live under the current user’s `~/.ucagent/executions/`.
 
-Projects lists declared tasks, Global controllers and retained project history. Run framework-only workspaces without a task number, such as MiniWorkflow’s `output/`, through their original CLI entry point.
+CLI resume inherits the declared workflow. For a Single UT task, explicitly selecting `toffee-ut:adopt`, `toffee-ut:review` or `toffee-ut:fix` preserves the primary workflow. Prepare again if the ready marker is missing. Use the CLI for unnumbered framework workspaces and the CLI or TUI to operate Global.
 
-When you explicitly switch configurations in Projects, Single and Global use the progress file selected for that execution. Separate progress files stay independent. If multiple configurations share one progress file, Web keeps backups by full configuration path. Switching back to a previous path restores its progress, even when the filenames in different directories match.
+Each management root has its own numbering. Preserve older data by backing up the entire management root and starting with a fresh directory. This version does not import the previous workspace layout.
 
-## Cleaning projects and development caches
+## Cleaning workspaces and development caches
 
 Run these commands from the repository root. They default to `workspace/`. Set `WORKSPACE` to select a different management root.
 
@@ -81,7 +81,7 @@ Run these commands from the repository root. They default to `workspace/`. Set `
 | `make clean_task-2@AAA@toffee-ut@ut@CCC` | Deletes only an exact match for the complete name. |
 | `make clean_cache` | Removes only repository development caches and build artifacts. |
 
-These Make targets run Bash commands directly on Linux or WSL without Python. They require GNU Make, GNU Coreutils, GNU find and `flock`. Removing an individual task with a `.ucagent/project.json` file also requires `jq` to validate its identity. Preview the commands with `make -n clean` or `make -n clean_task-2`.
+These Make targets run Bash commands directly on Linux or WSL without Python. They require GNU Make, GNU Coreutils, GNU find and `flock`. Removing an individual task with a `.ucagent/workspace.json` file also requires `jq` to validate its identity. Preview the commands with `make -n clean` or `make -n clean_task-2`.
 
 `make clean` deletes the entire management root without prompting, including Master data, Global, tasks, inputs and logs. Stop all controllers first. Active workspace locks block cleanup. Passing `FORCE=1` on the Make command line bypasses the root lock check and can cause data loss while processes are still running. A failed workspace deletion skips cache cleanup.
 
@@ -91,6 +91,6 @@ Both workspace cleanup commands remove the directory itself. A missing target su
 
 Cache cleanup removes `.pytest_cache`, `__pycache__`, `UCAgent.egg-info`, `build`, `dist` and `site` at the repository root, plus Python caches in the `ucagent/` and `tests/` source trees. It skips projects and virtual environments in these locations. Root-level `output/` and `log/` directories remain intact.
 
-For a task placed outside the management root through `CWD` or `FORMAL_CWD`, use `ucagent clean-project --workspace <directory>`. This CLI path resolves against the current directory. The CLI continues to check runtime locks, project identities and nested independent projects.
+For a task placed outside the management root through `CWD` or `FORMAL_CWD`, use `ucagent clean-workspace --workspace <directory>`. This CLI path resolves against the current directory. The CLI continues to check runtime locks, workspace identities and nested independent workspaces.
 
-Make and `clean-project` check directory permissions before removing files. If cleanup reports a protected directory, confirm the task has exited, restore the original permissions on the reported path and retry. `FORCE=1` does not bypass this check.
+Make and `clean-workspace` check directory permissions before removing files. If cleanup reports a protected directory, confirm the task has exited, restore the original permissions on the reported path and retry. `FORCE=1` does not bypass this check.

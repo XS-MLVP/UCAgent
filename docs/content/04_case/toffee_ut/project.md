@@ -9,7 +9,7 @@
 | --- | --- |
 | [直接启动 single](../../01_start/02_normal_mode.md) | 启动命令里传入的工作区，例如 `workspace/task-1@Adder@toffee-ut@ut/` |
 | [Global 提交](../../01_start/first_verification.md) | 按任务编号进入项目下对应的 Super 工作区（默认示例为 `workspace/task-1@Adder@toffee-ut@ut/`） |
-| Web Master 的 Projects | 从所选项目根目录原地启动：single 直接用该目录；multi 再按任务编号找对应的工作区 |
+| Web Master | 在 **Task** 查看任务目录。`.ucagent/workspace.json` 保存任务身份，`ut_project/workspace.json` 描述 Toffee 工程。 |
 
 下面以 single 模式的 Adder 为例。刚准备好输入时，目录下通常只能看到 `Adder/`；随着初始化、构建、测试和交付逐步推进，其他目录才会陆续生成：
 
@@ -72,4 +72,4 @@ workspace/task-1@Adder@toffee-ut@ut/             # 任务工作区
 - **保留 Global 对原任务的管理**：把这个任务工作区作为输入来源交给[独立调试](bug_review.md)，所有复核结论都会保存在新工作区里。
 - **在独立 Single 任务中继续**。另选管理根，将已结束的 Super 任务目录整体作为 `--source`，用 `toffee-ut:ut` 准备新任务。在新生成的 Single 目录内执行[原工程复现](review.md)或[试修](fix.md)。只有已准备好的 Single UT 任务可以原地执行这些命令。
 
-管理项目根、迁移前的路径检查与清理规则见[项目工作区](../../02_usage/15_workspaces.md)。
+管理根与清理规则见[任务工作区](../../02_usage/15_workspaces.md)。

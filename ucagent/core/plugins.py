@@ -117,8 +117,12 @@ class PluginWorkflow:
     in_place_for: tuple[str, ...] = ()
     validate_launch_source: Callable | None = None
     launch_source_help: str = ""
+    source_categories: Mapping[str, str] = field(default_factory=dict)
+    source_suffixes: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     required_source_categories: tuple[str, ...] = ()
+    validate_launch_settings: Callable | None = None
     manual_launch: bool = True
+    resume_blocker: str = ""
 
     def __post_init__(self):
         """Normalize optional catalog metadata without registering any business tools."""
@@ -141,12 +145,26 @@ class PluginWorkflow:
             raise PluginError("Workflow validate_launch_source must be callable")
         if not isinstance(self.launch_source_help, str):
             raise PluginError("Workflow launch_source_help must be a string")
+        if not isinstance(self.resume_blocker, str):
+            raise PluginError("Workflow resume_blocker must be a string")
         if type(self.manual_launch) is not bool:
             raise PluginError("Workflow manual_launch must be a boolean")
+        if self.validate_launch_settings is not None and not callable(self.validate_launch_settings):
+            raise PluginError("Workflow validate_launch_settings must be callable")
+        if (not isinstance(self.source_categories, Mapping)
+                or any(not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", key)
+                       or key in {"config", "misc"} or not isinstance(label, str) or not label.strip()
+                       for key, label in self.source_categories.items())):
+            raise PluginError("Workflow source_categories must map role IDs to labels, excluding config and misc")
+        if (not isinstance(self.source_suffixes, Mapping)
+                or any(role not in self.source_categories or not isinstance(suffixes, tuple)
+                       or any(not isinstance(value, str) or not value for value in suffixes)
+                       for role, suffixes in self.source_suffixes.items())):
+            raise PluginError("Workflow source_suffixes must map declared categories to tuples of filename suffixes")
         if (not isinstance(self.required_source_categories, tuple)
-                or any(name not in ("main_verilog", "requirement") for name in self.required_source_categories)
+                or any(not isinstance(name, str) or name not in self.source_categories for name in self.required_source_categories)
                 or len(set(self.required_source_categories)) != len(self.required_source_categories)):
-            raise PluginError("Workflow required_source_categories must be a tuple of unique main_verilog or requirement tags")
+            raise PluginError("Workflow required_source_categories must be a tuple of unique declared tags")
         if self.prepare_workspace is not None and not callable(self.prepare_workspace):
             raise PluginError("Workflow prepare_workspace must be callable")
         if self.preparation_schema is not None and (not isinstance(self.preparation_schema, type) or
@@ -891,7 +909,10 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
                 purpose=workflow.purpose, inputs=dict(workflow.inputs), outputs=dict(workflow.outputs),
                 prepare_workspace=workflow.prepare_workspace, preparation_schema=workflow.preparation_schema,
                 validate_launch_source=workflow.validate_launch_source, launch_source_help=workflow.launch_source_help,
-                required_source_categories=workflow.required_source_categories, manual_launch=workflow.manual_launch,
+                source_categories=workflow.source_categories, source_suffixes=workflow.source_suffixes,
+                required_source_categories=workflow.required_source_categories,
+                validate_launch_settings=workflow.validate_launch_settings, manual_launch=workflow.manual_launch,
+                resume_blocker=workflow.resume_blocker,
             )
         )
     for workflow in plugin.workflows:

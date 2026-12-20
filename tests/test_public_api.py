@@ -30,7 +30,7 @@ from ucagent import (
     WorkspacePreparation,
     load_runtime_config,
     prepare_new_task,
-    read_project,
+    read_workspace_identity,
     task_directory,
     to_mcp_tool,
 )
@@ -51,7 +51,7 @@ def test_root_exports_stable_extension_contract():
         Argument, BaseReadWrite, BatchTask, CommandRequirement, CommandSpec, Config,
         Plugin, PluginContext, PluginError, PluginLaunchContext, PluginLaunchHooks,
         PluginWorkflow, PreparationOptions,
-        WorkspacePreparation, load_runtime_config, prepare_new_task, read_project, task_directory, to_mcp_tool,
+        WorkspacePreparation, load_runtime_config, prepare_new_task, read_workspace_identity, task_directory, to_mcp_tool,
     ))
 
 
@@ -92,7 +92,7 @@ def test_root_api_contains_only_declared_extension_types_and_metadata():
         "PLUGIN_API_VERSION", "Plugin", "PluginContext", "PluginError", "PluginWorkflow",
         "PluginLaunchContext", "PluginLaunchHooks",
         "PreparationOptions", "UCTool", "WorkspacePreparation", "load_runtime_config", "to_mcp_tool",
-        "resolve_agent_config", "explain_agent_config", "prepare_new_task", "read_project", "task_directory",
+        "resolve_agent_config", "explain_agent_config", "prepare_new_task", "read_workspace_identity", "task_directory",
         "__version__", "__author__", "__email__", "__description__", "banner", "SOURCE_TREE_RUNTIME",
     }
     assert set(ucagent.__all__) == expected

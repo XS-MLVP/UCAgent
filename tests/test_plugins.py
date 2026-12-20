@@ -1352,7 +1352,7 @@ def test_launch_hook_releases_temporary_workspace(launch_extensions, tmp_path, o
 
     def hook(context):
         """Confirm the temporary workspace exists before stopping startup."""
-        assert (context.workspace / ".ucagent/project.json").is_file()
+        assert (context.workspace / ".ucagent/workspace.json").is_file()
         workspaces.append(context.workspace)
         if isinstance(outcome, Exception):
             raise outcome

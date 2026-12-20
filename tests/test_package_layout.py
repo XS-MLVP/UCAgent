@@ -134,7 +134,7 @@ def test_master_and_config_emulation_remain_independent_options():
         assert not plan.default_model and not plan.model_requested
         assert prepared.cfg.agent.backend.key_name == "blank"
         assert options["dut_name"] == "DUT_TEST"
-        project = Path(prepared.project_root)
+        project = Path(prepared.launch_root)
         assert Path(options["workspace"]) == project / ".ucagent/master"
         assert (project / "DUT_TEST/__init__.py").is_file()
     assert not project.exists()

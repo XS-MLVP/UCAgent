@@ -65,8 +65,8 @@ def cli_runtime(tmp_path):
     """Isolate argument-plumbing tests; real CLI lifecycle lives in test_runtime_cli."""
     with patch("ucagent.runtime.host.RuntimeHost") as factory, patch("ucagent.interfaces.terminal.console.Console") as console, \
          patch("ucagent.launcher.launch.configure_agent_sessions"), \
-         patch("ucagent.runtime.project_runs.prepare_run", return_value=True), \
-         patch("ucagent.runtime.project_runs.publish_owner"):
+         patch("ucagent.runtime.executions.prepare_run", return_value=True), \
+         patch("ucagent.runtime.executions.publish_owner"):
 
         host = factory.return_value
         host.agent.workspace = str(tmp_path)

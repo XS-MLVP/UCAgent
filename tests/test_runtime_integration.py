@@ -117,9 +117,9 @@ def test_real_master_stays_alive_without_model_and_shuts_down_via_http(tmp_path)
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
-    from ucagent.util.project import declare_project, task_directory
+    from ucagent.util.workspace_identity import write_workspace_identity, task_directory
     saved = task_directory(tmp_path, "task-1", "DUT", "toffee-ut:ut")
-    declare_project(saved, "single", "DUT", task_id="task-1", workflow="toffee-ut:ut", prepared=True)
+    write_workspace_identity(saved, "single", "DUT", task_id="task-1", workflow="toffee-ut:ut", prepared=True)
     (saved / ".ucagent/ucagent_info.json").write_text('{"stage_index": 1, "mission_name": "Saved DUT"}')
     command = cli_command(tmp_path, backend="blank") + ["--as-master", "127.0.0.1:0", "--export-cmd-api", f"127.0.0.1:{port}"]
     logfile = tmp_path / "master.log"

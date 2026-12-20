@@ -15,7 +15,7 @@ From the project directory containing `Adder/`, start Global:
 ucagent --agent-mode multi --backend opencode --tui --log
 ```
 
-By default this creates or opens the [project workspace](15_workspaces.md) under `./workspace`. Start by asking:
+By default this creates or opens the [task workspace](15_workspaces.md) under `./workspace`. Start by asking:
 
 > Which workflows are available in this project? List the inputs and deliverables for each one. Do not start a task yet.
 
@@ -30,7 +30,7 @@ Global prepares the task workspace and launches a Super; select the task in the 
 Workflow matching and launch entry points follow these rules:
 
 - For a new unit-verification request without a named workflow, Global picks `toffee-ut:ut` when available, whereas existing tasks keep their original workflows. Unless you ask for a separate task, Global reuses a single compatible task (or asks you to pick when several match). Source directories must reside inside the project or a configured source root.
-- `--agent-mode multi` and `--as-master` are separate launch entry points and cannot be combined in one command. Multi connects to the project's local Master (or starts it automatically), so Web and Multi share tasks, workspaces, queues, and control APIs. Global selects workflows across tasks, while each Super runs one workflow.
+- `--agent-mode multi` and `--as-master` are separate launch entry points and cannot be combined in one command. Multi connects to the management root's local Master (or starts it automatically), so Web and Multi share tasks, workspaces, queues, and control APIs. Global selects workflows across tasks, while each Super runs one workflow.
 
 ## How do I follow up on a task?
 
@@ -75,16 +75,16 @@ multi:
 - `max_parallel_supers` limits Supers preparing or executing concurrently. A profile's `super.delegation.max_parallel_subs` limits Subs for that Super.
 - Profile `resources` consume capacity of the same name. For example, a simulator capacity of 1 serializes Supers requiring it.
 - `max_runs_per_request` limits launches for one user request and subsequent launches triggered by its results; retries also consume this budget. `max_attempts` permits the initial execution plus retries up to that total in a failure sequence. Operator cancellation and reconnecting do not count as failures. Reconnecting does not consume launch budget; relaunch does not erase previous failure consumption.
-- The project directory defaults to `workspace/` under the launch directory and can be set with a positional argument or `WORKSPACE`. It stores project state independently of DUT source locations. By default, source discovery includes the project and the initial launch directory. A nonempty `workspace_roots` replaces that additional source-root list; configured relative roots resolve against the project.
+- The management root defaults to `workspace/` under the launch directory. Set it using a positional argument or `WORKSPACE`. It stores runtime state separately from DUT sources. Source discovery searches the management root and the initial launch directory. A nonempty `workspace_roots` replaces the additional roots. Relative paths resolve against the management root.
 - Global reopens the session at `global/.ucagent/`. Master owns task identities and accepted evidence across conversations.
 
 ### Default Session, Continuation, and Automatic Exit
 
-Reopening Global restores task references, request states, and recent user/assistant messages. Any interrupted model call is marked `interrupted` without replaying its tool calls (full backend-private model memory is not guaranteed to survive). One Master owns each management database, and one Global controller owns each project.
+Reopening Global restores task references, request states, and recent user/assistant messages. Any interrupted model call is marked `interrupted` without replaying its tool calls (full backend-private model memory is not guaranteed to survive). One Master owns each management database, and one Global controller owns each management root.
 
-Use `--task-name Adder`, `MULTI_TASK_NAME=Adder` or `StartSuper(task_name="Adder", …)` to set a custom name. A new name starts independent work, and a repeated name resumes compatible work. An occupied name with a conflicting task identity is rejected. Without a name, Global uses its standard reuse rules. Use the ID from `ListAgents` to control the task. See [Project Workspaces](15_workspaces.md) for directory naming.
+Use `--task-name Adder`, `MULTI_TASK_NAME=Adder` or `StartSuper(task_name="Adder", …)` to set a custom name. A new name starts independent work, and a repeated name resumes compatible work. An occupied name with a conflicting task identity is rejected. Without a name, Global uses its standard reuse rules. Use the ID from `ListAgents` to control the task. See [Task Workspaces](15_workspaces.md) for directory naming.
 
-Same-root Single tasks appear alongside Supers. Use `AgentStatus(task_id, view="message")` or `view="console"` for up to 8,192 characters of recent output. Only explicit user requests authorize pause, resume, guidance or termination. Single tasks do not consume Global budgets, trigger automatic follow-ups or delay Global exit. See [Project Workspaces](15_workspaces.md) for paths and examples.
+Same-root Single tasks appear alongside Supers. Use `AgentStatus(task_id, view="message")` or `view="console"` for up to 8,192 characters of recent output. Only explicit user requests authorize pause, resume, guidance or termination. Single tasks do not consume Global budgets, trigger automatic follow-ups or delay Global exit. See [Task Workspaces](15_workspaces.md) for paths and examples.
 
 - **Service ports**: Local Supers bind OS-assigned automatic ports and report them to Master (relaunching allocates new automatic ports; explicit ports bind as configured and fail on conflicts).
 
@@ -95,7 +95,7 @@ Task control tools divide responsibilities clearly:
 - **Request budgets and deduplication**: One user request can track multiple Supers under `request_id` for attribution and launch budgets, deduplicating continue/pause/cancel actions by message, task, and action (replays return the recorded result; after cancellation, a fresh explicit instruction can continue the task even within the same request without resetting budgets or failure counts). Continuation during shutdown waits for the old process to exit (another cancel withdraws that wait), and completed continuation records keep their original results even if the task is ended later.
 - **Automatic notifications**: Notifications may kick off downstream new tasks already requested by the user, but never continue, pause, or cancel existing tasks (even via `StartSuper`); new interruptions require fresh user instructions. After a Global restart, unfinished control actions become `blocked` instead of replaying, while each `/continue TASK_ID`, `/pause TASK_ID`, or `/cancel TASK_ID` command starts a new action.
 
-Control records live in the session's `session.sqlite3`. If startup asks for a control import, stop Global and run `python -m ucagent.runtime.task_store import-controls <session_directory>` against `<project>/global/.ucagent/`: it backs up `session.before-controls.sqlite3` and converts records atomically while leaving tasks, workspaces, and budgets untouched and starting no tasks. Restart Global, check task status, and resume explicitly. If control records are missing, restore from a verified session backup rather than deleting records to bypass deduplication.
+Control records live in the session's `session.sqlite3`. If startup asks for a control import, stop Global and run `python -m ucagent.runtime.task_store import-controls <session_directory>` against `<workspace>/global/.ucagent/`: it backs up `session.before-controls.sqlite3` and converts records atomically while leaving tasks, workspaces, and budgets untouched and starting no tasks. Restart Global, check task status, and resume explicitly. If control records are missing, restore from a verified session backup rather than deleting records to bypass deduplication.
 
 An existing Single keeps its identity. Only a Super with matching DUT, workflow, source fingerprint, preparation settings and business configuration can reuse its evidence. Hidden inputs such as `.include/defs.vh` participate in the fingerprint. If inputs change after admission, submit the updated source again.
 
@@ -107,7 +107,7 @@ Queued launch declarations are stored as private Master launch material. Configu
 
 ## DUT Selection and Workspace Preparation
 
-`ListDUTs` performs a bounded scan of the project and additional source roots (up to 3 subdirectory levels, 2,000 directories, and 200 candidates), detecting raw RTL and `<DUT>_RTL` workspaces while skipping hidden runtime directories. For deeper trees or non-RTL tasks, pass `dut_name` and `source_workspace` explicitly (paths must fall within allowed roots, excluding Global's runtime-state directories).
+`ListDUTs` performs a bounded scan of the management root and additional source roots (up to 3 subdirectory levels, 2,000 directories, and 200 candidates), detecting raw RTL and `<DUT>_RTL` workspaces while skipping hidden runtime directories. For deeper trees or non-RTL tasks, pass `dut_name` and `source_workspace` explicitly (paths must fall within allowed roots, excluding Global's runtime-state directories).
 
 `StartSuper` resolves the DUT, workflow, and preparation options:
 
@@ -159,7 +159,7 @@ The Super page accepts registered Console commands such as `status` and `task_st
 
 ## Viewing from Another Terminal
 
-Use the project root. The following examples select single, Global, Super and Sub respectively. Copy task and Sub IDs from the tree.
+Pass the task directory for a Single, or the management root for Global and its Supers and Subs. Copy task and Sub IDs from the Agent tree.
 
 ```bash
 ucagent attach workspace/task-1@Adder@toffee-ut@ut
@@ -168,7 +168,9 @@ ucagent attach workspace --agent task-1
 ucagent attach workspace --agent task-1 --sub stage-001-prepare-sub-001
 ```
 
-Attach shares the existing controller and does not start a workflow. After normal shutdown, both Web History and the attached TUI can navigate the saved Global tree. A forced exit can leave only the initial snapshot and previously written output. Closing the viewer leaves execution running. After shutdown the saved execution opens read-only. Use `--execution <execution_id>` to select a previous project run. The project execution ID appears in the History link as `client`. Managed tasks retain their own client and attempt IDs. Global limits task visibility by its workflow catalog and source roots.
+Operate Global from the CLI or TUI. `ucagent attach` connects to the local controller or browses the saved task tree after normal shutdown. A forced exit may leave only the initial snapshot and partial output. Web Master lists same-root Singles and Supers and provides access to Subs through their Super.
+
+Closing the attached TUI leaves the controller running. Use `--execution <execution_id>` to view an earlier local execution in read-only mode. Managed tasks have separate execution and attempt IDs. Global limits the visible tasks to its workflow catalog and source roots.
 
 Same-root local Master discovery and verified local process execution are supported: closing Global detaches from an existing external Master, whereas a Global-owned Master shuts down referenced tasks and saves progress before exiting (reopening reuses the same management space). Remote automatic discovery and container execution for managed workflows are not enabled, and workspace/process isolation is not an OS security sandbox.
 
@@ -201,7 +203,7 @@ Each session preserves all pending messages plus the latest 20 terminal turns (s
 
 ### State and Evidence Index
 
-| Location relative to the project | Purpose and boundary |
+| Location relative to the management root | Purpose and boundary |
 | --- | --- |
 | `.ucagent/master_db/management.sqlite3` | Shared task/workspace records; process liveness is probed separately |
 | `global/.ucagent/session.json` / `session.sqlite3` | Identity manifest, indexed references, request associations and notification cursors; no task scheduler |
@@ -233,7 +235,7 @@ task-1@Adder@toffee-ut@ut@Adder/log/<run_id>/<client_id>/
 
 Log collection, rotation, and querying follow these rules:
 
-Each live channel retains up to 10,000 chunks and roughly 1 MiB of text. `GET /api/events?view=message` and `view=console` support independent cursors. Both channels are saved by default, independently of `--log`. Each rotates at 1 MiB of serialized records with one previous segment per execution. Oversized records can cross the rotation threshold. The project registry under `~/.ucagent/projects/` holds single and Global runs. Managed transcripts use the Master’s `task_history/<task_id>/<client_id>/` directory. Each Sub is selected by ID and attempt. Only framework-captured and backend-published content is available.
+Each live channel retains up to 10,000 chunks and roughly 1 MiB of text. `GET /api/events?view=message` and `view=console` support independent cursors. Both channels are saved by default, independently of `--log`. Each rotates at 1 MiB of serialized records with one previous segment per execution. Oversized records can cross the rotation threshold. Local Single and Global runs use `~/.ucagent/executions/`. Managed transcripts use the Master’s `task_history/<task_id>/<client_id>/` directory. Each Sub is selected by ID and attempt. Only framework-captured and backend-published content is available.
 
 Master `GET /api/task/{task_id}/logs?client_id=...&channel=messages` reads the message tail; `channel=system` selects system logs. Use `sub_id` and `sub_attempt` for a Sub, `backup=0..5` for a rotation, and `download=true` to download it. Task logs default to the Super's two text files and its separate preparation log. Before an execution produces a transcript, Console displays available workspace preparation diagnostics.
 

@@ -45,7 +45,7 @@ ucagent --backend blank --emulate-config --config task.yaml
 ucagent workspace/ DUT --config task.yaml --backend langchain --tui --loop
 ```
 
-该命令的 `workspace/` 就是 single 项目根；产物在 `workspace/docs/`，状态在 `workspace/.ucagent/`，加 `--log` 后日志在 `workspace/log/`。换 workspace 可独立运行另一项目，续跑使用原路径与 DUT。公开 multi 和 Web Projects 的布局见[项目工作区](../docs/content/02_usage/15_workspaces.md)。
+该命令使用 `workspace/` 作为执行目录，产物在 `workspace/docs/`，状态在 `workspace/.ucagent/`，加 `--log` 后日志在 `workspace/log/`。续跑使用原路径与 DUT。编号任务和 Web Master 的目录布局见[任务工作区](../docs/content/02_usage/15_workspaces.md)。
 
 ## 增加验收
 

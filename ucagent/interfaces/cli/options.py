@@ -11,7 +11,7 @@ import yaml
 from ucagent.interfaces.cli.arguments import OverrideDict, OverrideValues, get_list_from_str, parse_reference_files
 from ucagent.util.functions import append_python_path
 from ucagent.util.config import get_config, discovery_overrides
-from ucagent.util.project import project_path
+from ucagent.util.workspace_identity import workspace_path
 from ucagent.core.multi_agent.mode import agent_role
 from ucagent.core.plugins import configured_application_selectors
 from ucagent.core.agent.settings import agent_scope, scope_path
@@ -65,7 +65,7 @@ def parse_launch_options(args) -> dict:
         if args.workspace and (args.workspace.endswith(".tar.gz") or args.workspace.startswith(("http://", "https://"))):
             create_workspace = False
         else:
-            args.workspace = str(project_path(args.workspace))
+            args.workspace = str(workspace_path(args.workspace))
             create_workspace = True
     discovery = get_config(args.config, discovery_overrides(args.override), args.workspace, discovery=True)
     role = agent_role(discovery)
@@ -83,7 +83,7 @@ def parse_launch_options(args) -> dict:
     if args.task_name is not None:
         if not has_startup_workflow or args.dut is None or internal_super or args.as_master is not None:
             raise ValueError("--task-name requires a DUT and a task workflow")
-        from ucagent.util.project import validate_task_name
+        from ucagent.util.workspace_identity import validate_task_name
         validate_task_name(args.task_name)
     if args.prepare_options is not None and (not has_startup_workflow or args.dut is None or internal_super or args.as_master is not None):
         raise ValueError("--prepare-options requires a DUT and a task workflow")

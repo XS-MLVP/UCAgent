@@ -32,17 +32,17 @@ This is a responsibility tree rather than a one-process-per-role mapping: Super 
 
 The launcher wires these components and injects endpoints and process-launch capabilities; core modules never import runtime or interfaces to stand up network services. Global owns cross-workflow selection in multi mode; see [Workflow Handoff](../02_usage/12_workflow_handoff.md).
 
-## Project Paths and Ownership
+## Workspace Paths and Ownership
 
-`util/project.py` defines the shared paths and identities. `launcher/preparation.py` holds each execution lease and keeps `project_root` separate from the task workspace. Single and Super use `.ucagent/project.json` in their respective directories. Global uses `global/.ucagent/global.json`. Master owns the management database and preparation queue. Discovery excludes sibling tasks, controller state and logs.
+`util/workspace_identity.py` allocates task numbers and validates identities. `launcher/preparation.py` holds the execution lock and distinguishes `launch_root` from the execution directory. Single and Super use `.ucagent/workspace.json` inside each task. Global uses `global/.ucagent/global.json`.
 
-`runtime/project_runs.py` owns local project execution identities, private endpoint registration and read-only snapshots. The launcher binds a loopback CMD listener to the existing runtime. Web checks allowed roots in `api_master/project_routes.py`. An attached TUI uses `interfaces/server/project_client.py` to access the same queries. Global enforces task visibility in `api_cmd/session_routes.py` and pins dashboards to an execution and attempt in `actor_proxy.py`. `SavedGlobalViews` reads the archived tree without starting Master.
+`runtime/executions.py` saves local execution snapshots and private loopback endpoints. `api_master/workspaces.py` discovers numbered Singles under the same root, checks workspace and execution identity, and reuses task history and the CMD proxy. `interfaces/server/workspace_client.py` supports local TUI attachment. `SavedGlobalViews` reads the offline Global tree.
 
-`util/project.py` allocates task IDs and names task directories. `runtime/task_workspaces.py` builds the same preparation job for Single and Super. CLI waits for preparation during startup, Make forwards CLI arguments, and Master schedules preparation in its existing task queue. Web form and DUT source adaptation belongs to `api_master/manual_launch.py`, which reuses shared task allocation, preparation, execution and recovery.
+`runtime/task_workspaces.py` builds the same preparation job for Single and Super. CLI waits for preparation during startup, Make forwards CLI arguments, and Master schedules preparation in its existing task queue. Web form and DUT source adaptation belongs to `api_master/manual_launch.py`, which reuses shared task allocation, preparation, execution and recovery.
 
-`api_master/projects.py` registers roots in the existing workspace store and reuses launch/relaunch and task execution. It validates the shared identity and controller lease rather than creating another scheduler. A standalone Web Master keeps management records in `.ucagent/master_db/` and its controller state in `.ucagent/master/`. This avoids writing a business project's stage checkpoint. Layouts, configuration and user-facing constraints are specified in [Project Workspaces](../02_usage/15_workspaces.md).
+Master keeps management records in `.ucagent/master_db/` and its own control state in `.ucagent/master/`. Task details report available actions. Connections and control requests check execution identity. See [Task Workspaces](../02_usage/15_workspaces.md).
 
-`tests/test_project_workspaces.py` covers default paths, locks, CLI/Web reopening, independent single/single, multi/multi and mixed lifetimes, project-local plugin discovery, and Global→Super→Sub completion. `tests/test_project_page.js` covers page registration and execution controls.
+`tests/test_workspace_discovery.py` and `tests/test_workspace_attachment.py` cover discovery, locks, cross-interface resume, history and root isolation. `tests/test_manual_launch.py` covers Web forms, preparation and queuing.
 
 ## Master and Runtime Boundaries
 

@@ -26,8 +26,8 @@ from ucagent.util.redaction import redact_config, secret_field
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
-from ucagent.runtime.agent_view import super_display_name
-from ucagent.util.project import allocate_task_id, reserve_project_tasks
+from ucagent.runtime.agent_view import DISPLAY_FIELDS, super_display_name
+from ucagent.util.workspace_identity import allocate_task_id
 from ucagent.util.config import Config, get_config, resolve_user_config_file
 from ucagent.util.functions import find_available_port, get_abs_path_cwd_ucagent
 from ucagent.util.log import warning
@@ -59,7 +59,6 @@ from ucagent.interfaces.server.api_master.common import (
 )
 
 from ucagent.interfaces.server.api_master.workspaces import WorkspaceMixin
-from ucagent.interfaces.server.api_master.projects import ProjectMixin
 from ucagent.interfaces.server.api_master.launch_runtime import LaunchRuntimeMixin
 from ucagent.interfaces.server.api_master.relaunch import RelaunchMixin
 from ucagent.interfaces.server.api_master.routes import RoutesMixin
@@ -72,7 +71,7 @@ from ucagent.runtime.workflow_evidence import WorkflowEvidence
 
 
 class MasterApiServer(
-    ManualLaunchMixin, ProjectMixin, ManagedWorkflowMixin, WorkspaceMixin, LaunchRuntimeMixin, RelaunchMixin, RoutesMixin,
+    ManualLaunchMixin, ManagedWorkflowMixin, WorkspaceMixin, LaunchRuntimeMixin, RelaunchMixin, RoutesMixin,
 ):
     """FastAPI-based master that aggregates agents and manages launched tasks."""
 
@@ -114,7 +113,7 @@ class MasterApiServer(
         if self.offline_timeout == 0:
             raise ValueError("offline_timeout must be positive")
         self.workspace = os.path.realpath(workspace)
-        if (pathlib.Path(self.workspace) / ".ucagent/project.json").exists():
+        if (pathlib.Path(self.workspace) / ".ucagent/workspace.json").exists():
             raise ValueError("Start Master at the management root, outside Single and Super task directories")
         self.access_key = access_key
         self.password = password
@@ -223,9 +222,6 @@ class MasterApiServer(
         """Attach lazy indexed collections and reconcile only interrupted preparations."""
         self._agents, self._tasks = self.store.agents, self.store.tasks
         self._workspaces, self._removed = self.store.workspaces, self.store.removed
-        imported = self.store.imported_singles(pathlib.Path(self.workspace))
-        if imported:
-            reserve_project_tasks(self.workspace, imported, registered=True)
         for task in self._tasks.select(status="preparing"):
             task.update(process_status="failed", finished_at=_now(), task_outcome="failed",
                         error="Master stopped during preparation; partial files were preserved. Retry preparation explicitly.")
@@ -494,10 +490,7 @@ class MasterApiServer(
             if requested_task_id and task_id in self._tasks and task_id not in self._dispatching:
                 raise ValueError(f"Task '{task_id}' already exists")
         client_id = str(data.get("client_id") or uuid.uuid4().hex)
-        registered_workspace = self._workspaces.get(data.get("workspace_id"), {})
-        log_dir = (pathlib.Path(registered_workspace["workspace_dir"]) / "log" / "web" / client_id
-                   if registered_workspace.get("project_mode") and not registered_workspace.get("workflow_preparation") else
-                   pathlib.Path(self._db_dir) / "task_history" / task_id / client_id)
+        log_dir = pathlib.Path(self._db_dir) / "task_history" / task_id / client_id
         log_dir.mkdir(parents=True, exist_ok=True)
         stdout_log = str(log_dir / "stdout.log")
         stderr_log = str(log_dir / "stderr.log")
@@ -534,11 +527,6 @@ class MasterApiServer(
             "terminal_api": data.get("terminal_api", {}),
             "web_console": data.get("web_console", {}),
         }
-        if registered_workspace.get("project_mode") == "multi":
-            task["agent_role"] = "global"
-        if registered_workspace.get("project_mode") == "single":
-            apps = req.get("applications") or []
-            task.update(agent_role="single", workflow=next((app for app in apps if ":" in app), ""))
         for key in ("workflow", "plugin", "source_workspace", "agent_role", "owner_session_id", "resources",
                     "submission_key", "business_key", "instruction", "request_id", "failure_count", "launch_profile"):
             if key in req:
@@ -743,10 +731,7 @@ class MasterApiServer(
 
         argv.extend([str(v) for v in req.get("extra_args", []) if str(v).strip()])
 
-        env = os.environ.copy()
-        env_updates = self._launch_default_env_updates()
-        env_updates.update(_resolve_launch_env_references(req.get("env") or {}, {**env, **env_updates}))
-        env.update({str(k): str(v) for k, v in env_updates.items()})
+        env = self._launch_environment(req)
         if req.get("application_sources"):
             from ucagent.core.plugins import load_plugins, pinned_application_sources
             from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
@@ -1277,7 +1262,7 @@ class MasterApiServer(
             if req.get("agent_role") in {"single", "super"} and not req.get("workspace_id"):
                 return self._workflow_submit(req)
             ws, prepared = self._validated_launch_context(req)
-            if ws.get("project_mode") != "multi" and (
+            if (
                 self._waiting_tasks() or self._active_task_count() >= self._max_task_count() or not self._workflow_capacity(req)
             ):
                 return self._enqueue_waiting_task(req, ws, prepared)
@@ -1289,16 +1274,16 @@ class MasterApiServer(
         default_args = self.cfg.get_value("launch.default_args", {}) or {}
         if hasattr(default_args, "as_dict"):
             default_args = default_args.as_dict()
-        project = self._workspaces.get(req.get("workspace_id"), {})
-        if req.get("source_config") and project.get("workflow_preparation", {}).get("status") == "ready":
+        workspace = self._workspaces.get(req.get("workspace_id"), {})
+        if req.get("source_config") and workspace.get("workflow_preparation", {}).get("status") == "ready":
             staged = pathlib.Path(req.get("config") or "")
-            if (str(staged) != project["workflow_preparation"].get("staged_config")
+            if (str(staged) != workspace["workflow_preparation"].get("staged_config")
                     or not staged.is_file() or staged.resolve() != staged
-                    or not staged.is_relative_to(pathlib.Path(project["workspace_dir"]))):
+                    or not staged.is_relative_to(pathlib.Path(workspace["workspace_dir"]))):
                 raise ValueError("Prepared configuration is missing or outside the task directory")
         if isinstance(default_args, dict):
-            if project.get("project_mode"):
-                # Projects inherit workflow choices just like a direct CLI launch.
+            if workspace.get("agent_role") == "single":
+                # Single tasks inherit workflow choices just like a direct CLI launch.
                 default_args.pop("use_skill", None)
             req = _merge_launch_default_args(req, default_args)
         if any(key in req for key in ("workflow_ref", "plugin_workflow")):
@@ -1308,8 +1293,8 @@ class MasterApiServer(
         if "applications" in req:
             from ucagent.core.plugins import configured_plugin_search_paths, load_plugin, resolve_application_selection
             application_cfg = self.cfg
-            if project.get("project_mode"):
-                root = pathlib.Path(project["workspace_dir"])
+            if workspace.get("agent_role") == "single":
+                root = pathlib.Path(workspace["workspace_dir"])
                 config_path = resolve_user_config_file(req.get("config"), str(pathlib.Path.home()),
                                                        self.cfg.get_value("lang", "zh"), cwd=root)
                 if config_path:
@@ -1317,7 +1302,7 @@ class MasterApiServer(
                 application_cfg = get_config(req.get("config"), req.get("override"), str(root), discovery=True, config_cwd=root)
                 application_cfg.update_template({"WORKSPACE": str(root), "DUT": req.get("dut_name") or "",
                                                  "OUT": req.get("output") or ""})
-                # The child resolves relative plugin roots from its project cwd.
+                # The child resolves relative plugin roots from its workspace.
                 plugin_paths = application_cfg.get_value("plugin.search_paths", [])
                 origin = pathlib.Path(application_cfg.__dict__.get("_config_sources", {}).get("plugin.search_paths", ""))
                 if (origin.parts[-2:] != (".ucagent", "setting.yaml") and isinstance(plugin_paths, list)
@@ -1368,15 +1353,9 @@ class MasterApiServer(
         if not workspace_id:
             raise ValueError("'workspace_id' is required for launch")
         ws = self._get_workspace(workspace_id)
-        self._check_project_task(ws["task_id"], workspace_id)
         if req.get("task_id", ws["task_id"]) != ws["task_id"]:
             raise ValueError("Task number and workspace do not match")
-        if ws.get("workflow_preparation"):
-            return self._workflow_launch_context(req, ws)
-        if ws.get("project_mode"):
-            return self._project_launch_context(req, ws)
-
-        raise ValueError("Select a registered task workspace")
+        return self._workflow_launch_context(req, ws)
 
     def _max_task_count(self) -> int:
         """Maximum number of tasks the master executes in parallel."""
@@ -1528,7 +1507,7 @@ class MasterApiServer(
         _master_log(f"Waiting task '{task_id}' failed to start: {detail}")
 
     def _purge_waiting_task_workspace(self, task: Dict[str, Any]) -> str:
-        """Release an unused reservation while preserving files and resumable projects."""
+        """Release an unused reservation while preserving files and resumable workspaces."""
         workspace_id = str(task.get("workspace_id") or "").strip()
         ws_snapshot: Dict[str, Any] = {}
         if workspace_id:
@@ -1539,7 +1518,7 @@ class MasterApiServer(
                     if workflow["status"] in {"pending", "failed", "interrupted"}:
                         self._workspaces.pop(workspace_id)
                     return ""
-                if ws_snapshot.get("project_mode"):
+                if ws_snapshot.get("materialized"):
                     return ""
                 self._workspaces.pop(workspace_id, None)
         self._mark_dirty()
@@ -1561,7 +1540,7 @@ class MasterApiServer(
             req["child_access_key"] = secrets.token_hex(32)
             req["master"] = f"{self._cluster_master_ip('process')}:{self.port} {req['child_access_key']}"
         launch_mode = _normalize_launch_mode(req.get("launch_mode", "process"))
-        automatic_bind = launch_mode == "process" and (req.get("agent_role") == "super" or ws.get("project_mode"))
+        automatic_bind = launch_mode == "process" and req.get("agent_role") in {"single", "super"}
         workspace_id = str(req.get("workspace_id") or "")
         selected_module = (req.get("selected_module") or "").strip()
         # Keep operator intent separate from resolved addresses so relaunch can allocate again.
@@ -1803,6 +1782,11 @@ class MasterApiServer(
         request = task.get("cli_args_structured", {})
         public = {key: value for key, value in task.items()
                   if key not in {"cli_args_structured", "waiting_request", "child_access_key", "display_snapshot"}}
+        if task.get("observed"):
+            fields = DISPLAY_FIELDS | {"instance", "execution", "stage_index", "stage_count", "recovery",
+                                       "workflow", "stages", "status", "readonly", "historical", "connected"}
+            public["runtime_snapshot"] = redact_config({
+                key: value for key, value in task.get("runtime_snapshot", {}).items() if key in fields})
         public["cli_args_structured"] = {key: value for key, value in request.items()
                                          if key in {"workflow", "plugin", "config", "backend", "output",
                                                     "selected_module", "dut_name", "launch_mode"}}
@@ -1928,6 +1912,14 @@ class MasterApiServer(
                 "source": "config" if mode in {"literal", "reference"} else "environment",
             })
         return items
+
+    def _launch_environment(self, req):
+        """Resolve per-task substitutions for configuration preview and execution without changing Master."""
+        env = os.environ.copy()
+        env_updates = self._launch_default_env_updates()
+        env_updates.update(_resolve_launch_env_references(req.get("env") or {}, {**env, **env_updates}))
+        env.update({str(k): str(v) for k, v in env_updates.items()})
+        return env
 
     def _launch_default_env_updates(self) -> Dict[str, str]:
         configured = self.cfg.get_value("launch.default_env", []) or []

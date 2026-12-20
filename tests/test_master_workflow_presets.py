@@ -10,13 +10,13 @@ from ucagent.interfaces.cli.arguments import get_args
 from ucagent.interfaces.cli.options import parse_launch_options
 from ucagent.interfaces.server.api_master import MasterApiServer
 from ucagent.util.config import Config, load_yaml_with_env_vars
-from ucagent.util.project import allocate_task_workspace, declare_project
+from ucagent.util.workspace_identity import allocate_task_workspace, write_workspace_identity
 
 
 def task_workspace(parent, workflow="toffee-ut:ut"):
     """Declare a task before testing launch configuration against its identity."""
     task_id, root = allocate_task_workspace(parent, "DUT", workflow)
-    declare_project(root, "single", "DUT", task_id=task_id, workflow=workflow, prepared=True)
+    write_workspace_identity(root, "single", "DUT", task_id=task_id, workflow=workflow, prepared=True)
     return root
 
 

@@ -3,7 +3,7 @@
 from pathlib import Path
 import subprocess
 
-from ucagent import read_project
+from ucagent import read_workspace_identity
 from ucagent.util.functions import load_ucagent_info
 
 from .documents import require_clean_output
@@ -57,7 +57,7 @@ def check_generation_output(cfg, context, kind):
     try:
         require_clean_output(root, output)
     except FileExistsError:
-        project = read_project(root)
+        project = read_workspace_identity(root)
         if not project or project["mode"] != "single" or not project.get("prepared"):
             raise
         info = load_ucagent_info(str(root))

@@ -11,8 +11,8 @@ import sys
 import pytest
 
 from ucagent.util.persistence import DirectoryLease, directory_scope
-from ucagent.util.project import allocate_task_id, declare_project, task_directory
-from ucagent.util.workspace_cleanup import clean_project
+from ucagent.util.workspace_identity import allocate_task_id, write_workspace_identity, task_directory
+from ucagent.util.workspace_cleanup import clean_workspace
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -22,9 +22,9 @@ def project(root, mode='multi'):
     if mode == 'single':
         task_id = allocate_task_id(root.parent)
         root = task_directory(root.parent, task_id, 'Adder', 'toffee-ut:ut')
-        declare_project(root, mode, 'Adder', task_id=task_id, workflow='toffee-ut:ut')
+        write_workspace_identity(root, mode, 'Adder', task_id=task_id, workflow='toffee-ut:ut')
     else:
-        declare_project(root, mode)
+        write_workspace_identity(root, mode)
     for name in ('.ucagent/master_db/management.sqlite3', 'task-2@Adder@toffee-ut@ut/result',
                  'ut_project/results/test.fst', 'log/global/run.log', 'Adder/Adder.sv'):
         path = root / name
@@ -42,12 +42,12 @@ def test_clean_one_project_completely_and_keep_sources(tmp_path, mode):
     source.mkdir(parents=True)
     (source / 'input.dat').write_text('source')
     (a / 'source-link').symlink_to(source, target_is_directory=True)
-    assert clean_project(a)
+    assert clean_workspace(a)
     assert not a.exists()
     assert (b / 'global/.ucagent/global.json').is_file()
     assert (b / 'task-2@Adder@toffee-ut@ut/result').is_file()
     assert (source / 'input.dat').read_text() == 'source'
-    assert clean_project(a) is False
+    assert clean_workspace(a) is False
     assert not a.exists()
 
 
@@ -63,9 +63,9 @@ def test_cleanup_refuses_active_controller_master_or_child(tmp_path, lease_path)
         lease = DirectoryLease(root / lease_path)
         stack.callback(lease.close)
         with pytest.raises(RuntimeError, match='in use'):
-            clean_project(root)
+            clean_workspace(root)
         assert (root / 'task-2@Adder@toffee-ut@ut/result').is_file()
-    assert clean_project(root)
+    assert clean_workspace(root)
 
 
 def test_cleanup_honors_file_lock_and_accepts_stale_lock_file(tmp_path):
@@ -75,8 +75,8 @@ def test_cleanup_honors_file_lock_and_accepts_stale_lock_file(tmp_path):
     with lock.open('w') as stream:
         fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         with pytest.raises(RuntimeError, match='in use'):
-            clean_project(root)
-    assert clean_project(root)
+            clean_workspace(root)
+    assert clean_workspace(root)
 
 
 def test_clean_gate_blocks_new_child_process_and_releases_on_failure(tmp_path):
@@ -90,14 +90,14 @@ def test_clean_gate_blocks_new_child_process_and_releases_on_failure(tmp_path):
         assert result.returncode != 0 and 'in use' in result.stderr
         assert not child.parent.exists()
     DirectoryLease(child).close()
-    assert clean_project(root)
+    assert clean_workspace(root)
 
 
 @pytest.mark.parametrize('target', ['', '/', str(Path.home()), str(ROOT)])
 def test_dangerous_roots_are_rejected(target):
     """Validation rejects dangerous locations without modifying them."""
     with pytest.raises(ValueError):
-        clean_project(target)
+        clean_workspace(target)
 
 
 def test_unmanaged_symlink_and_relocated_project_are_rejected(tmp_path):
@@ -106,16 +106,16 @@ def test_unmanaged_symlink_and_relocated_project_are_rejected(tmp_path):
     plain.mkdir()
     (plain / 'input.sv').write_text('input')
     with pytest.raises(ValueError, match='managed workspace'):
-        clean_project(plain)
+        clean_workspace(plain)
     original = project(tmp_path / 'original')
     link = tmp_path / 'link'
     link.symlink_to(original, target_is_directory=True)
     with pytest.raises(ValueError, match='symlink'):
-        clean_project(link)
+        clean_workspace(link)
     moved = tmp_path / 'moved'
     original.rename(moved)
     with pytest.raises(ValueError, match='relocated'):
-        clean_project(moved)
+        clean_workspace(moved)
     assert (plain / 'input.sv').is_file() and moved.exists()
 
 
@@ -123,10 +123,10 @@ def test_nested_projects_are_not_implicitly_deleted(tmp_path):
     """Even an inactive nested project requires its own explicit cleanup."""
     parent = project(tmp_path / 'parent')
     nested = project(parent / 'other-project')
-    with pytest.raises(ValueError, match='Nested project'):
-        clean_project(parent)
-    assert clean_project(nested)
-    assert clean_project(parent)
+    with pytest.raises(ValueError, match='Nested workspace'):
+        clean_workspace(parent)
+    assert clean_workspace(nested)
+    assert clean_workspace(parent)
 
 
 @pytest.mark.parametrize('kind', ['empty', 'prepared', 'master'])
@@ -138,7 +138,7 @@ def test_cleanup_accepts_empty_prepared_and_master_roots(tmp_path, kind):
         runtime = root / '.ucagent'
         runtime.mkdir()
         (runtime / ('preparation.log' if kind == 'prepared' else 'master_db')).mkdir()
-    assert clean_project(root)
+    assert clean_workspace(root)
 
 
 @pytest.fixture
@@ -386,7 +386,7 @@ def test_make_clean_super_matches_only_the_complete_number(repository, suffix):
 def test_make_child_accepts_named_super_with_launch_settings(repository):
     """Valid Super launch metadata and an optional task name are safe to clean."""
     path = task_directory(repository / "workspace", "task-7", "Adder", "toffee-ut:ut", "demo")
-    declare_project(path, "super", "Adder", task_id="task-7", workflow="toffee-ut:ut", task_name="demo",
+    write_workspace_identity(path, "super", "Adder", task_id="task-7", workflow="toffee-ut:ut", task_name="demo",
                     launch={"config": "config.yaml", "applications": ["toffee-ut:ut"],
                             "override": {"multi.global.policy.workspace_roots": [str(repository)]}})
     result = run_cleanup(repository, "clean_task-7")
@@ -398,7 +398,7 @@ def test_make_child_accepts_named_super_with_launch_settings(repository):
 def test_make_child_checks_declared_task_identity(repository, invalid):
     """Invalid identity, path or launch metadata must block a task deletion."""
     target = project(repository / "workspace/Adder", "single")
-    identity = target / ".ucagent/project.json"
+    identity = target / ".ucagent/workspace.json"
     data = json.loads(identity.read_text())
     if invalid == "relocated":
         data["workspace"] = str(repository / "other")
@@ -517,13 +517,13 @@ def test_cli_cleanup_uses_same_validation_and_defaults(tmp_path, monkeypatch, ca
     root = project(tmp_path / 'workspace')
     lease = DirectoryLease(root / '.ucagent/controller.lock')
     try:
-        assert run(['clean-project']) == 1
+        assert run(['clean-workspace']) == 1
         assert 'in use' in capsys.readouterr().out
     finally:
         lease.close()
-    assert run(['clean-project']) is True
+    assert run(['clean-workspace']) is True
     assert not root.exists()
-    assert run(['clean-project']) is True
+    assert run(['clean-workspace']) is True
     assert 'already absent' in capsys.readouterr().out
 
 
@@ -536,8 +536,8 @@ def test_cleanup_failures_release_gates_and_report_errors(tmp_path, monkeypatch)
     with monkeypatch.context() as patch:
         patch.setattr('ucagent.util.workspace_cleanup.shutil.rmtree', fail_delete)
         with pytest.raises(PermissionError, match='Cannot remove'):
-            clean_project(root)
-    assert root.exists() and clean_project(root)
+            clean_workspace(root)
+    assert root.exists() and clean_workspace(root)
 
 
 @pytest.mark.parametrize('kind', ['runtime-link', 'identity-link', 'invalid-identity', 'repository', 'file'])
@@ -561,11 +561,11 @@ def test_invalid_workspace_boundaries_leave_inputs_intact(tmp_path, kind):
             elif kind == 'identity-link':
                 external = tmp_path / 'identity.json'
                 external.write_text('{}')
-                (runtime / 'project.json').symlink_to(external)
+                (runtime / 'workspace.json').symlink_to(external)
             else:
-                (runtime / 'project.json').write_text('{broken')
+                (runtime / 'workspace.json').write_text('{broken')
     with pytest.raises(ValueError):
-        clean_project(root)
+        clean_workspace(root)
     assert root.exists()
     if root.is_dir():
         assert (root / 'source.sv').read_text() == 'source'
@@ -578,19 +578,19 @@ def test_workspace_preparation_gate_prevents_deletion_and_new_input_writes(tmp_p
     with ExitStack() as cleanup:
         prepare_workspace(str(root), 'Adder', cleanup=cleanup)
         with pytest.raises(RuntimeError, match='in use'):
-            clean_project(root)
+            clean_workspace(root)
     with directory_scope(root, exclusive=True, create=False), ExitStack() as cleanup:
         with pytest.raises(RuntimeError, match='in use'):
             prepare_workspace(str(root), 'NewDUT', create_dut=True, cleanup=cleanup)
         assert not (root / 'NewDUT').exists()
-    assert clean_project(root)
+    assert clean_workspace(root)
 
 
 def test_clean_refuses_source_checkout_without_git_directory(repository):
     """Source archives without .git receive the same repository-root protection."""
     (repository / '.ucagent').mkdir()
     with pytest.raises(ValueError, match='repository root'):
-        clean_project(repository)
+        clean_workspace(repository)
     assert (repository / 'Makefile').exists()
 
 
@@ -607,11 +607,11 @@ def test_protected_directory_refuses_cleanup_before_removing_inputs(repository, 
             pytest.skip("Privileged users can remove files from a read-only directory")
         if entry == "cli":
             with pytest.raises(PermissionError, match="guide_doc"):
-                clean_project(task)
+                clean_workspace(task)
         else:
             result = run_cleanup(repository, entry)
             assert result.returncode and "guide_doc" in result.stdout
-        assert (task / ".ucagent/project.json").is_file()
+        assert (task / ".ucagent/workspace.json").is_file()
         assert (task / "Adder/Adder.sv").is_file()
         assert (guide / "guide.md").is_file()
     finally:

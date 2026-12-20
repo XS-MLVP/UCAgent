@@ -1,7 +1,7 @@
 
 # Master 模式
 
-用 Master 在浏览器中打开项目、启动任务和跟踪进度。已有项目可以从 **Projects** 打开命令行创建的工作区。需要在服务器上选择或上传输入文件时，选择 **Launch**。
+Master 可在浏览器中创建任务、操作同一工作区内的已有任务并跟踪进度。
 
 ## 1. 启动 Master
 
@@ -21,18 +21,16 @@ ucagent --as-master-persist ./web_management --as-master --export-cmd-api
 
 在本机浏览器打开启动信息或 `master_api_status` 返回的 `endpoint.url`（通常为 `http://127.0.0.1:8800`）。Master 默认监听 `0.0.0.0:8800`，默认端口被占用时会另选可用端口。可在 `--as-master` 后指定监听地址。需要保护面板时加 `--as-master-password <password>`，需要限制客户端注册时加 `--as-master-key <key>`。
 
-## 2. 选择 Projects 或 Launch
+## 2. 打开或创建任务
 
-在 **Projects** 中恢复 Single 任务或连接运行中的控制器。要从源文件创建任务，请使用 **Launch**。
+### 已有任务
 
-### Projects
-
-打开已有 Single 任务目录，或登记管理根的 Global 控制器。选择 **Attach** 查看运行中的任务。目录命名和续跑命令见[项目工作区](../02_usage/15_workspaces.md)。
+在 **Task** 选择同一管理根下的 CLI Single 或 Global 启动的 Super。用 **Open** 连接当前执行，或在详情中查看历史和恢复选项。目录命名和 CLI 命令见[任务工作区](../02_usage/15_workspaces.md)。
 
 ### Launch
 
-1. 在 **Select DUT** 中选择 `examples/Adder/` 下的 `Adder.v` 和 `README.md`，也可以通过 **Upload Files** 上传[本地输入文件](first_verification.md#adder-input)。
-2. 在 **Launch Settings** 中确认 DUT 名为 `Adder`，选择 **Single** 或 **Multi** 和工作流 `toffee-ut:ut`，核对后端和必填环境变量。
+1. 在 **Workflow** 选择 `toffee-ut:ut` 和 **Single** 或 **Multi**。
+2. 在 **Source files** 选择 `examples/Adder/` 下的 `Adder.v` 和 `README.md`，或上传[本地输入文件](first_verification.md#adder-input)。确认文件标签、DUT 名 `Adder`、后端和必填环境变量。
 3. 核对 **Resolved Command Preview**，点击 **Launch Task**，通过回执中的链接打开任务。准备失败时，修复原因后点击 **Retry preparation**。详见 [Web Master 使用指南](../02_usage/07_web_master.md)。
 
 ## 3. 监控和复盘 {#monitor-master}
