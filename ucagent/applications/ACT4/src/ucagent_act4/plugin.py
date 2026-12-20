@@ -64,6 +64,7 @@ def get_plugin() -> Plugin:
         workflows=(
             PluginWorkflow(
                 name="privileged-suite-generation",
+                manual_launch=False,
                 purpose="Generate and validate scenario-driven ACT4 assets for stateful, trap and privilege behavior.",
                 config_file=root / "workflows" / "privileged_suite_generation.yaml",
                 guide_doc_paths=(root / "guide_doc",),
@@ -71,6 +72,7 @@ def get_plugin() -> Plugin:
             ),
             PluginWorkflow(
                 name="xiangshan-v3-handoff",
+                launch_source_help="Select a resource configuration or local assets. Use external paths for Git checkouts. For an empty source, start via the CLI.",
                 purpose="Select and adapt ACT4 test sources and ELFs for a XiangShan V3 module.",
                 config_file=root / "workflows" / "xiangshan_v3_handoff.yaml",
                 guide_doc_paths=(root / "guide_doc",),
@@ -78,12 +80,13 @@ def get_plugin() -> Plugin:
             ),
             PluginWorkflow(
                 name="unprivileged-suite-generation",
+                manual_launch=False,
                 purpose="Generate and validate table-driven ACT4 instruction tests from an ISA test plan.",
                 config_file=root / "workflows" / "unprivileged_suite_generation.yaml",
                 guide_doc_paths=(root / "guide_doc",),
                 template_context_factory=validate_input_paths,
             ),
         ),
-        requires_ucagent=">=2.0.0,<4.0.0",
+        requires_ucagent=">=2.6.0,<4.0.0",
         python_requirements=("PyYAML>=6,<7", "jsonschema>=4.18,<5"),
     )

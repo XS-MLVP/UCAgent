@@ -7,13 +7,15 @@
 
 ## 启动和复用
 
+两种套件生成工作流都通过 `act4-run` 绑定编号任务和冻结配置，不在 Web Launch 中新建。续跑预检和实际启动都会拒绝与已绑定任务不一致的配置。
+
 安装或更新 ACT4 后，先预检配置和生成的启动参数：
 
 ```bash
 act4-run ucagent/applications/ACT4/examples/generation.yaml --print-command
 ```
 
-每次 `act4-run` 首先打印本轮解析后的配置（含九类策略、来源、限制、工作区）和实际启动参数，不打印 UCAgent 全局配置或认证环境。`--print-command` 打印同一份 JSON，不创建工作区、不启动模型。
+每次 `act4-run` 首先打印本轮解析后的配置（含九类策略、来源、限制、工作区）和实际启动参数，不打印 UCAgent 全局配置或认证环境。首次预检的 `--print-command` 用 `<task-directory>` 表示待分配的编号目录，不创建工作区、不启动模型。
 也可用 `python -m ucagent_act4.run_config <run.yaml> --print-command` 调用同一入口。未安装 ACT4 时，从仓库根目录运行模块命令并设置 `PYTHONPATH=ucagent/applications/ACT4/src`。请核对 `command` 与同一环境中 `ucagent --help` 的参数。
 
 检查 `command` 中的 `--application act4:<工作流名>` 是否对应运行 YAML 的 `workflow`，工作区、套件和输出目录是否正确。预检成功后执行：
@@ -24,7 +26,7 @@ act4-status /absolute/path/to/workspace
 ```
 
 启动器固定使用 Codex 后端、MCP、自动循环和完成退出；模型认证沿用 UCAgent 的设置，配置文件不放密钥。
-工作区保存解析后的 `.ucagent/act4-run.yaml`。恢复时使用同一配置；修改目标、来源、策略或限制时换新工作区，
+首次启动会在 YAML 指定的运行根目录下创建编号任务目录，例如 `task-1@Sstc@act4@privileged-suite-generation`。启动输出中的 `run_root` 是运行根目录，`configuration.workspace` 是实际任务目录。配置快照 `.ucagent/act4-run.yaml`、进度和输出均在任务目录内。恢复时使用同一配置；修改目标、来源、策略或限制时换新工作区，
 不要编辑旧运行的证据来强行续跑。配置中选择分支只代表版本选择策略，实际提交由资源阶段固定并记录；
 若要跨运行复现同一版本，请把 `act4_ref`、`manual_ref` 改为记录的提交 SHA。
 
@@ -32,7 +34,7 @@ act4-status /absolute/path/to/workspace
 
 ## 读取运行进度
 
-将含有 `.ucagent/act4-run.yaml` 的生成工作区传给只读命令，例如 `act4-status output/act4-Zicfiss`。同一入口也可用 `python -m ucagent_act4.run_status <workspace>` 调用。香山工作区不使用该命令。
+将 YAML 指定的运行根目录或实际编号任务目录传给只读命令，例如 `act4-status output/act4-Sstc`。返回的 `workspace` 指向实际任务目录。同一入口也可用 `python -m ucagent_act4.run_status <workspace>` 调用。香山工作区不使用该命令。
 
 | 想确认什么 | 查看哪些字段 |
 | --- | --- |
@@ -49,8 +51,8 @@ act4-status /absolute/path/to/workspace
 | `schema_version` | 固定整数 `1` |
 | `suite` | [目录](test-suites.md)中的精确 Test Suite 标识 |
 | `workflow` | `privileged-suite-generation` 或 `unprivileged-suite-generation`，按是否需要 trap/状态序列选择 |
-| `workspace` | 独立运行目录；相对路径以 YAML 所在目录为基准 |
-| `output` | 工作区内结果目录，默认 `act4_assets`，不能覆盖源码或配置目录 |
+| `workspace` | 独立运行根目录，相对路径以 YAML 所在目录为基准。重复运行时复用已绑定的编号任务 |
+| `output` | 编号任务目录内的结果目录，默认 `act4_assets`，不能覆盖源码或配置目录 |
 | `target_context` | 用户的范围、目标及假设；独立 ISA 计划原样保留 |
 | `upstream` | `act4_root` / `manual_root`、`act4_ref` / `manual_ref`、`cache_root`；非默认的来源或缓存相对路径以 YAML 所在目录为基准 |
 | `defaults` | suite 资产默认 `mode: improve`、`source: upstream`、`on_missing: generate`；不覆盖共享输入保护 |

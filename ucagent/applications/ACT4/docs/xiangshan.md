@@ -9,15 +9,21 @@
 
 ## 启动与输入
 
+在 Web Launch 中选择 `act4:xiangshan-v3-handoff`，勾选资源配置或本地补充资产。外部 Git 仓库使用绝对路径。只有空来源目录时请使用下面的 CLI 命令。
+
 按 [AI agent 执行指南](agent-run.md) 检查启动条件后，只需指定香山模块，不必提前知道 ACT suite 名：
 
 ```bash
 ACT4_WORKSPACE="$PWD/output/xiangshan-Vector"
-mkdir -p "$ACT4_WORKSPACE"
-ucagent "$ACT4_WORKSPACE" Vector \
+ACT4_SOURCE="$PWD/inputs/xiangshan-Vector"
+mkdir -p "$ACT4_SOURCE"
+ucagent "$ACT4_WORKSPACE" Vector --source "$ACT4_SOURCE" \
   --application act4:xiangshan-v3-handoff \
   --output act4_xiangshan --backend codex --mcp-server-no-file-tools --loop --exit-on-completion
 ```
+
+首次启动将 `--source` 目录内的文件复制到新建的编号任务目录。没有本地输入时可使用空目录。外部 Git 仓库请用下表中的绝对路径指定，无需放进输入目录。
+输出位于编号任务目录内。恢复时将命令中的 `"$ACT4_WORKSPACE"` 换成上次输出的完整任务目录，例如 `"$ACT4_WORKSPACE/task-1@Vector@act4@xiangshan-v3-handoff"`，并去掉 `--source "$ACT4_SOURCE"`。
 
 可用 `--loop-msg` 传入希望覆盖的功能和已知目标约束。向量模块不直接等同于 `Vx`：工作流应检查
 整数、浮点、访存及适用的状态/异常相关资产，并逐项说明选择、排除和未交付内容。
@@ -58,7 +64,7 @@ ucagent "$ACT4_WORKSPACE" Vector \
 原生资产及全部阶段验收，并保留原生验证收据。已有实现先用对应生成入口的 improve 策略修复，不覆盖输入。
 原生接口不支持的缺口与微架构场景列为 unavailable，不通过删改生成门槛伪装补全。
 生成子流程需要已配置的模型后端及额度。它自动创建[生成运行配置](run-configuration.md)，job 的 suite 必须是目录中的 Test Suite；
-用户不需另填生成 YAML。`synthesize` 在独立目录按缺口类型启动对应的 [ACT4 生成工作流](run-configuration.md#启动和复用)。若生成未完成，保留 `<OUT>/intermediate/<模块>/handoff/generation/<ID>/<attempt>/workflow.log` 并报告缺口。复用上游或本地资产不调用该子流程。
+用户不需另填生成 YAML。`synthesize` 在独立目录按缺口类型启动对应的 [ACT4 生成工作流](run-configuration.md#启动和复用)。若生成未完成，保留 `<OUT>/intermediate/<模块>/handoff/generation/<ID>/<attempt>/<编号任务目录>/workflow.log` 并报告缺口。复用上游或本地资产不调用该子流程。
 
 ## 报告与文件说明
 
