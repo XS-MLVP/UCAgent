@@ -65,6 +65,10 @@ In Master Launch, upload a local DUT directory or select an external directory, 
 
 Projects can reopen a prepared task. Ordinary CLI resume inherits its declared workflow. On a Single UT task, explicitly selecting `toffee-ut:adopt`, `toffee-ut:review` or `toffee-ut:fix` preserves the original workflow. A task without a successful preparation marker must be prepared again from its source. Global uses the management root. Relaunch keeps the directory and `task_id`, assigning a new execution `client_id`. Closing the browser leaves the task running. Task views expose stage progress, Message/Console, files and Xpra tool results.
 
+Projects lists declared tasks, Global controllers and retained project history. Run framework-only workspaces without a task number, such as MiniWorkflow’s `output/`, through their original CLI entry point.
+
+When you explicitly switch configurations in Projects, Single and Global use the progress file selected for that execution. Separate progress files stay independent. If multiple configurations share one progress file, Web keeps backups by full configuration path. Switching back to a previous path restores its progress, even when the filenames in different directories match.
+
 ## Cleaning projects and development caches
 
 Run these commands from the repository root. They default to `workspace/`. Set `WORKSPACE` to select a different management root.

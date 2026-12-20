@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import os
-import secrets
-import shutil
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from ucagent.util.persistence import DirectoryLease
+from ucagent.util.progress import read_progress, runtime_progress_path, switch_progress_config
+from ucagent.util.project import controller_lock, global_workspace
 from ucagent.interfaces.server.api_master.common import (
-    _config_ref_name,
     _is_pid_alive,
-    _now,
     _path_is_under,
     _safe_name,
 )
@@ -118,11 +116,15 @@ class RelaunchMixin:
         if not candidate:
             return ""
         candidate = os.path.abspath(candidate)
-        info_path = os.path.join(candidate, ".ucagent", "ucagent_info.json")
-        if not os.path.isfile(info_path):
-            return ""
         base = os.path.abspath(self.workspace)
         if not _path_is_under(base, candidate):
+            return ""
+        try:
+            info_path = self._relaunch_ucagent_info_path({"workspace_dir": candidate})
+        except (OSError, ValueError):
+            # Invalid or stale runtime snapshots are reported by the relaunch status endpoint.
+            return ""
+        if not os.path.isfile(info_path):
             return ""
         rel = os.path.relpath(candidate, base)
         return "" if rel == "." else rel
@@ -191,74 +193,11 @@ class RelaunchMixin:
         return os.path.abspath(path) if path else ""
 
     def _relaunch_ucagent_info_path(self, ws: Dict[str, Any]) -> str:
-        workspace_root = self._task_workspace_path(ws)
-        if not workspace_root:
-            return ""
-        return os.path.join(workspace_root, ".ucagent", "ucagent_info.json")
-
-    def _relaunch_ucagent_info_backup_path(self, info_path: str, config_ref: str) -> str:
-        config_name = _config_ref_name(config_ref) or "default"
-        safe_config_name = _safe_name(config_name, "config")
-        digest = hashlib.sha256(config_name.encode("utf-8")).hexdigest()[:12]
-        return os.path.join(os.path.dirname(info_path), f"ucagent_info_{safe_config_name}_{digest}.json")
-
-    def _copy_file_atomic(self, source_path: str, target_path: str) -> None:
-        os.makedirs(os.path.dirname(target_path), exist_ok=True)
-        tmp_path = f"{target_path}.tmp-{secrets.token_hex(6)}"
-        try:
-            shutil.copy2(source_path, tmp_path)
-            os.replace(tmp_path, target_path)
-        finally:
-            if os.path.exists(tmp_path):
-                try:
-                    os.remove(tmp_path)
-                except OSError:
-                    pass
-
-    def _write_empty_file_atomic(self, target_path: str) -> None:
-        os.makedirs(os.path.dirname(target_path), exist_ok=True)
-        tmp_path = f"{target_path}.tmp-{secrets.token_hex(6)}"
-        try:
-            with open(tmp_path, "w", encoding="utf-8"):
-                pass
-            os.replace(tmp_path, target_path)
-        finally:
-            if os.path.exists(tmp_path):
-                try:
-                    os.remove(tmp_path)
-                except OSError:
-                    pass
-
-    def _write_json_atomic(self, target_path: str, data: Dict[str, Any]) -> None:
-        os.makedirs(os.path.dirname(target_path), exist_ok=True)
-        tmp_path = f"{target_path}.tmp-{secrets.token_hex(6)}"
-        try:
-            with open(tmp_path, "w", encoding="utf-8") as fh:
-                json.dump(data, fh, ensure_ascii=False, indent=2)
-            os.replace(tmp_path, target_path)
-        finally:
-            if os.path.exists(tmp_path):
-                try:
-                    os.remove(tmp_path)
-                except OSError:
-                    pass
-
-    def _ucagent_info_path_for_root(self, workspace_root: str) -> str:
-        return os.path.join(os.path.abspath(workspace_root), ".ucagent", "ucagent_info.json")
-
-    def _is_ucagent_workspace_root(self, workspace_root: str) -> bool:
-        return os.path.isfile(self._ucagent_info_path_for_root(workspace_root))
-
-    def _read_json_dict_file(self, path: str) -> Dict[str, Any]:
-        path = str(path or "").strip()
-        if not path or not os.path.isfile(path) or os.path.getsize(path) == 0:
-            return {}
-        with open(path, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
-        return data if isinstance(data, dict) else {}
-
-    def _read_ucagent_info_for_root(self, workspace_root: str) -> Dict[str, Any]:
-        return self._read_json_dict_file(self._ucagent_info_path_for_root(workspace_root))
+        """Report the last execution's actual workspace and workflow-selected progress file."""
+        root = Path(ws["workspace_dir"])
+        if ws.get("project_mode") == "multi":
+            root = global_workspace(root)
+        return runtime_progress_path(root)
 
     def _relaunch_info_dut_name(self, info: Dict[str, Any]) -> str:
         if not isinstance(info, dict):
@@ -300,44 +239,17 @@ class RelaunchMixin:
                 identity[key] = value
         return identity
 
-    def _ensure_relaunch_info_identity(self, info_path: str, identity: Dict[str, Any]) -> None:
-        if not info_path or not identity or not os.path.isfile(info_path) or os.path.getsize(info_path) == 0:
-            return
-        try:
-            data = self._read_json_dict_file(info_path)
-        except Exception:
-            return
-        changed = False
-        dut_name = str(identity.get("dut_name") or identity.get("DUT") or "").strip()
-        if dut_name:
-            if not self._relaunch_info_dut_name(data):
-                data["dut_name"] = dut_name
-                data["DUT"] = dut_name
-                changed = True
-            elif not str(data.get("DUT") or "").strip():
-                data["DUT"] = self._relaunch_info_dut_name(data)
-                changed = True
-            elif not str(data.get("dut_name") or "").strip():
-                data["dut_name"] = self._relaunch_info_dut_name(data)
-                changed = True
-        for key in ("selected_module", "task_id", "workspace_id"):
-            value = str(identity.get(key) or "").strip()
-            if value and not str(data.get(key) or "").strip():
-                data[key] = value
-                changed = True
-        if changed:
-            self._write_json_atomic(info_path, data)
-
     def _load_relaunch_ucagent_info(self, ws: Dict[str, Any]) -> Dict[str, Any]:
-        info_path = self._relaunch_ucagent_info_path(ws)
+        info_path = ""
         data: Dict[str, Any] = {}
         load_error = ""
+        try:
+            info_path = self._relaunch_ucagent_info_path(ws)
+            data = read_progress(info_path)
+        except (OSError, ValueError) as exc:
+            # Status must still allow restarting a stale runtime to regenerate its snapshot.
+            load_error = str(exc)
         exists = bool(info_path and os.path.isfile(info_path))
-        if exists:
-            try:
-                data = self._read_json_dict_file(info_path)
-            except Exception as exc:
-                load_error = str(exc)
         config_file = str(data.get("config_file") or data.get("config_arg") or "").strip()
         dut_name = self._relaunch_info_dut_name(data)
         return {
@@ -357,92 +269,29 @@ class RelaunchMixin:
             "load_error": load_error,
         }
 
-    def _config_refs_match(self, left: str, right: str) -> bool:
-        left = str(left or "").strip()
-        right = str(right or "").strip()
-        if not left or not right:
-            return left == right
-        if left == right:
-            return True
-        left_base = _config_ref_name(left)
-        right_base = _config_ref_name(right)
-        return bool(left_base and right_base and left_base == right_base)
-
     def _switch_relaunch_ucagent_info_config(
         self,
         ws: Dict[str, Any],
         target_config: str = "",
     ) -> Dict[str, Any]:
-        info = self._load_relaunch_ucagent_info(ws)
-        info_path = str(info.get("path") or "")
-        if not info_path:
-            raise ValueError("Unable to determine .ucagent/ucagent_info.json path for relaunch workspace")
-
-        os.makedirs(os.path.dirname(info_path), exist_ok=True)
-        current_data: Dict[str, Any] = {}
-        if os.path.isfile(info_path) and os.path.getsize(info_path) > 0:
-            try:
-                current_data = self._read_json_dict_file(info_path)
-            except Exception:
-                current_data = {}
-        identity = self._relaunch_identity_from_workspace(ws, current_data)
-        target_config = str(target_config or "").strip()
-        current_config = str(info.get("config_file") or info.get("config_arg") or "").strip()
-        backup_path = ""
-        backed_up = False
-        restored = False
-        cleared = False
-        initialized = False
-        target_backup_path = self._relaunch_ucagent_info_backup_path(info_path, target_config) if target_config else ""
-
-        if current_config and os.path.isfile(info_path) and os.path.getsize(info_path) > 0:
-            backup_path = self._relaunch_ucagent_info_backup_path(info_path, current_config)
-            self._copy_file_atomic(info_path, backup_path)
-            backed_up = True
-
-        needs_target_switch = not target_config or not self._config_refs_match(current_config, target_config)
-        if needs_target_switch:
-            if target_backup_path and os.path.isfile(target_backup_path):
-                self._copy_file_atomic(target_backup_path, info_path)
-                restored = True
-            elif target_config:
-                initialized_info = {
-                    "config_file": target_config,
-                    "config_arg": target_config,
-                    **identity,
-                }
-                self._write_json_atomic(info_path, initialized_info)
-                initialized = True
-                cleared = True
-            else:
-                self._write_empty_file_atomic(info_path)
-                cleared = True
-        if target_config:
-            self._ensure_relaunch_info_identity(info_path, identity)
-
-        switched_info = self._load_relaunch_ucagent_info(ws)
-        switched_info.update({
-            "previous_config_file": current_config,
-            "target_config_file": target_config,
-            "backup_path": backup_path,
-            "target_backup_path": target_backup_path,
-            "backed_up": backed_up,
-            "restored": restored,
-            "cleared": cleared,
-            "initialized": initialized,
-            "switched": needs_target_switch,
-        })
-        return {
-            "cleared": cleared,
-            "deleted": False,
-            "backed_up": backed_up,
-            "restored": restored,
-            "initialized": initialized,
-            "switched": needs_target_switch,
-            "backup_path": backup_path,
-            "target_backup_path": target_backup_path,
-            "ucagent_info": switched_info,
-        }
+        """Manually switch the last execution's checkpoint only while it is offline."""
+        root = Path(self._launchable_workspace_dir(ws))
+        try:
+            lease = DirectoryLease(controller_lock(root, ws.get("project_mode")))
+        except RuntimeError as error:
+            raise ValueError(str(error)) from error
+        try:
+            info_path = self._relaunch_ucagent_info_path(ws)
+            identity = self._relaunch_identity_from_workspace(ws, read_progress(info_path))
+            result = switch_progress_config(info_path, target_config, project_root=root,
+                                             identity=identity, clear=not target_config.strip())
+            info = self._load_relaunch_ucagent_info(ws)
+            info.update(result)
+            result.pop("previous_config_file")
+            result.pop("target_config_file")
+            return {**result, "deleted": False, "ucagent_info": info}
+        finally:
+            lease.close()
 
     def _clear_relaunch_ucagent_info(
         self,

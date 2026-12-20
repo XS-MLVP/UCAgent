@@ -85,8 +85,12 @@ def register_project_routes(app, server, auth, proxy, browser):
                 if read_project(root):
                     server._open_project(str(root))
                 else:
+                    if data["role"] == "single" and data.get("task_id") == path.parent.name:
+                        # Framework-only workspaces are not numbered projects, even when still live.
+                        continue
                     runs = history(path.parent.name)
                     if runs:
+                        saved_snapshot(root, runs[0])
                         archived[path.parent.name] = {"project_id": path.parent.name, "workspace": str(root),
                             "mode": "multi" if data["role"] == "global" else "single", "history": runs,
                             "archive_only": True}

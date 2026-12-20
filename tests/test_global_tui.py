@@ -29,6 +29,13 @@ def global_session(runtime, tmp_path):
     yield frontend, runtime, seen
     host.request_shutdown(); host.wait(3)
 
+def test_global_shutdown_before_mount(global_session):
+    """A Web stop may close a Global view before its refresh timer exists."""
+    session, _, _ = global_session
+    app = GlobalApp(session)
+    app.on_unmount()
+
+
 def panel_text(panel):
     """Read rendered Messages or original Console lines without changing either renderer."""
     if isinstance(panel, RichLog):
@@ -265,11 +272,11 @@ async def test_agent_footer_returns_to_previous_screen(global_session, navigatio
         for previous in (super_page, global_page):
             deadline = asyncio.get_running_loop().time() + 3
             back = None
-            while back is None:
+            while back is None or not back.region.width:
                 footer = app.screen.query_one("#agent-footer", Footer)
                 back = next((key for key in footer.query("FooterKey") if key.key == "escape"), None)
-                if back is None:
-                    assert asyncio.get_running_loop().time() < deadline, "Agent footer did not publish its Back binding"
+                if back is None or not back.region.width:
+                    assert asyncio.get_running_loop().time() < deadline, "Agent footer did not lay out its Back binding"
                     await pilot.pause(.01)
             assert back.key == "escape" and back.key_display == "ESC"
             assert back.description == "Back"

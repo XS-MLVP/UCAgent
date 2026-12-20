@@ -375,6 +375,16 @@ def test_two_service_owners_do_not_share_listeners(services, tmp_path):
         assert other.close(3)["closed"]
 
 
+def test_heartbeat_uses_only_the_active_workflow_metadata(services):
+    """Master must not receive metadata from a different workflow in this workspace."""
+    from ucagent.util.functions import save_ucagent_info
+
+    services.agent.cfg.vmanager = Config({"progress_file": "scoped.json"})
+    save_ucagent_info(services.agent.workspace, {"meta": {"default": True}})
+    save_ucagent_info(services.agent.workspace, {"meta": {"scoped": True}}, file_name="scoped.json")
+    assert services.heartbeat_payload()["meta"] == {"scoped": True}
+
+
 def test_master_registration_acknowledges_heartbeat_with_sync_capabilities(services):
     """Registration must return HTTP success after saving the agent and building capabilities."""
     master = MasterApiServer(workspace=services.agent.workspace, cfg=services.agent.cfg,

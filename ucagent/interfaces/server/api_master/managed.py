@@ -462,9 +462,8 @@ class ManagedWorkflowMixin:
             if req.get("agent_role") == "super" and (req.get("no_history") or req.get("template_overwrite")):
                 raise ValueError("Relaunch must preserve existing history and templates")
             self._validated_launch_context(req)
-            if req.get("agent_role") != "super" and body.get("config"):
-                # Web's explicit configuration switch retains its existing progress backups.
-                self._switch_relaunch_ucagent_info_config(self._get_workspace(status["workspace_id"]), body["config"])
+            # Only the child has the resolved workflow progress file and its controller lease.
+            req["switch_config"] = req.get("agent_role") != "super" and "config" in body
             if req.get("agent_role") == "super":
                 self._charge_request(req, previous=current)
             if current:

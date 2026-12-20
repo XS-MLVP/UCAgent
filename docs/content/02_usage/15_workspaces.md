@@ -65,6 +65,10 @@ single 使用已准备的输入。multi 将原始源码与项目存储分开：�
 
 Projects 可登记并恢复准备成功的任务。CLI 恢复时默认继承任务声明的工作流。Single UT 任务可显式选择 `toffee-ut:adopt`、`toffee-ut:review` 或 `toffee-ut:fix`，原工作流保持不变。缺少准备成功标记时需重新从来源准备任务。Global 使用管理根。重新启动已有任务保留目录与 `task_id`，仅更新执行的 `client_id`。前端关闭不影响后台任务。查看任务页可访问阶段进度、Message/Console、文件系统及 Xpra 工具结果。
 
+Projects 只列出已声明的任务、Global 和保留的项目历史。没有任务编号的纯框架工作区（例如 MiniWorkflow 的 `output/`）请从原 CLI 入口运行。
+
+在 Projects 中显式更换配置文件后，Single 和 Global 使用该次执行选定的进度文件。不同进度文件相互独立。若多份配置共用同一个进度文件，Web 以配置的完整路径区分备份，切回原路径可恢复对应进度。同名但位于不同目录的配置分别保存进度。
+
 ## 清理项目与开发缓存
 
 在仓库根目录运行，下列命令默认使用 `workspace/`。可传入 `WORKSPACE` 选择其他管理根。

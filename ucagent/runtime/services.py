@@ -583,7 +583,7 @@ class ServiceManager:
         # Checkpoint writes may overlap a heartbeat; optional metadata must not
         # turn that short-lived read failure into a lost Master connection.
         try:
-            saved = load_ucagent_info(self.agent.workspace)
+            saved = load_ucagent_info(self.agent.workspace, file_name=self.agent.cfg.get_value("vmanager.progress_file"))
         except (OSError, ValueError):
             saved = {}
         saved_meta = saved.get("meta", {}) if isinstance(saved, dict) else {}

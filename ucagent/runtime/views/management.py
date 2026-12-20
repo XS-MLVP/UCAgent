@@ -239,7 +239,7 @@ class ManagementViews:
         if not re.fullmatch(ID_PATTERN, task_id) or not re.fullmatch(ID_PATTERN, client_id) or after < 0:
             raise ValueError("Invalid task/client/cursor")
         task = self.store.resolve_execution(task_id, client_id)
-        if task.get("agent_role") == "single":
+        if task.get("agent_role") in {"single", "global"}:
             from ucagent.runtime.project_runs import run_directory
             root = run_directory(task["workspace_dir"], client_id)
         else:

@@ -39,6 +39,7 @@ class LaunchRequest:
     msg_file: str | None = None
     web_console_session: dict | None = None
     applications: list[str] | None = None
+    switch_config: bool = False
 
 
 @dataclass(frozen=True)

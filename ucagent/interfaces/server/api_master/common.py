@@ -110,14 +110,6 @@ def _safe_name(name: str, fallback: str) -> str:
     return cleaned or fallback
 
 
-def _config_ref_name(config_ref: str) -> str:
-    raw = str(config_ref or "").strip().rstrip("/\\")
-    if not raw:
-        return ""
-    parts = [part for part in re.split(r"[\\/]+", raw) if part]
-    return parts[-1] if parts else raw
-
-
 def _as_bool(value: Any, default: bool = False) -> bool:
     if isinstance(value, bool):
         return value

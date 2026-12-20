@@ -99,7 +99,7 @@ class RoutesMixin:
             if task["process_status"] == "stopping" and not force:
                 return {"status": "ok", "task": self._task_public(task), "message": "Task is still draining"}
             graceful = False
-            if (not force and task.get("agent_role") in {"single", "super"}
+            if (not force and task.get("agent_role") in {"single", "super", "global"}
                     and task.get("cmd_api", {}).get("status") == "running"):
                 import requests
                 try:

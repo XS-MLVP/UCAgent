@@ -522,6 +522,7 @@ def build_argument_parser(prog="ucagent", *, discovery=False, application: Plugi
     execution.add_argument("--agent-mode", choices=["single", "multi"], default=None,
                         help="Run a single Agent or start Global/Super/Sub execution")
     parser.add_argument("--internal-super", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--internal-switch-config", action="store_true", help=argparse.SUPPRESS)
     task.add_argument("--source", help="DUT source directory for a new task")
     task.add_argument("--prepare-only", action="store_true", help="Create and prepare a Single task, then exit")
     execution.add_argument("--task-name", help="Append a custom name to a new Single or Super task directory")

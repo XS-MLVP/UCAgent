@@ -110,6 +110,7 @@ class GlobalApp(SessionApp):
         self.history_index = 0
         self.refreshing = False
         self.capture = None
+        self.global_timer = None
         self.session_output = ""
         self.previous_tool_suppression = False
         self.previous_human_suppression = False
@@ -474,8 +475,10 @@ class GlobalApp(SessionApp):
         else: self.exit()
 
     def on_unmount(self):
-        self.global_timer.stop()
-        if not self.host:
+        # A shutdown request can arrive before the first mount finishes.
+        if self.global_timer is not None:
+            self.global_timer.stop()
+        if not self.host or self.capture is None:
             return
         self.host.detach_control("global-tui")
         self.host.agent.suppress_tool_result_messages = self.previous_tool_suppression
