@@ -8,7 +8,7 @@ from ucagent.interfaces.server.api_client import ApiClient
 from ucagent.runtime.task_contracts import TaskUnavailable
 
 from ucagent.util.project import (
-    controller_lock, declare_project, project_path, read_project, task_directories, validate_task_name,
+    controller_lock, declare_project, project_path, read_project, reserve_project_tasks, validate_task_name,
 )
 from ucagent.util.persistence import DirectoryLease
 from ucagent.interfaces.server.api_master.common import StaleExecution, _now
@@ -136,8 +136,6 @@ class ProjectMixin:
                 raise ValueError("Task preparation is incomplete. Retry preparation before opening.")
             if dut and dut != data["dut"]:
                 raise ValueError("DUT must match the existing Single task directory")
-            if any(path != root for path in task_directories(management, data["task_id"])):
-                raise ValueError(f"{data['task_id']} belongs to another project. Open it in a separate Master.")
         else:
             data = declare_project(root, mode, dut)
         # A stable path identity lets Web reopen CLI projects without inventing task directories.
@@ -145,6 +143,7 @@ class ProjectMixin:
         with self._launch_lock, self._workspaces_lock:
             if mode == "single":
                 self._check_project_task(data["task_id"], key)
+                reserve_project_tasks(management, [(data["task_id"], root)])
             if key not in self._workspaces:
                 self._workspaces[key] = {
                     "workspace_id": key, "task_id": data.get("task_id", key), "workspace_dir": str(root),

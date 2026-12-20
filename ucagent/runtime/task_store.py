@@ -68,6 +68,14 @@ class TaskStore:
         self.subs = self.db.collection("subs", index=lambda row: {
             "owner": row["task_id"], "client": row["client_id"], "status": row.get("status", "unknown")})
 
+    def imported_singles(self, management):
+        """Recover imported task numbers at startup without loading full workspace records."""
+        with self.db.lock:
+            rows = self.db.connection.execute(
+                """SELECT business,workspace FROM records WHERE collection='workspaces'
+                   AND key GLOB 'project-*' AND json_extract(data,'$.project_mode')='single'""")
+            return [(task, path) for task, path in rows if Path(path).parent != management]
+
     def workspace_name_in_use(self, name):
         """Check active reservations and resumable workspaces for a custom task name."""
         self.flush()

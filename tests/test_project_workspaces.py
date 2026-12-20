@@ -753,3 +753,39 @@ def test_in_place_adoption_keeps_primary_workflow(tmp_path, monkeypatch):
             task = prepare_launch(LaunchRequest(**parse_launch_options(args)), cleanup=cleanup)[0]
             assert task.workflow_ref == f"toffee-ut:{workflow}"
         assert read_project(target)["launch"]["applications"] == ["toffee-ut:ut"]
+
+
+def test_import_reserves_number_before_local_allocation_and_after_restart(web_projects, tmp_path):
+    """A foreign project reserves only its number, even across a Master restart."""
+    server, _ = web_projects
+    external = tmp_path / "external"
+    first = single_workspace(external)
+    second = single_workspace(external)
+    local = Path(server.workspace)
+    row = server._open_project(str(second))
+    assert server._open_project(str(second)) == row
+    assert allocate_task_id(local) == "task-1"
+    with pytest.raises(ValueError, match="another project"):
+        server._open_project(str(first))
+    assert allocate_task_id(local) == "task-3"
+    # Simulate an existing database created before imports reserved sequence IDs.
+    (local / ".ucagent/task_sequence.json").write_text('{"last":1}')
+    server._load_db()
+    assert allocate_task_id(local) == "task-3"
+    assert server._open_project(str(second)) == row
+
+
+def test_concurrent_import_and_cli_reservation(web_projects, tmp_path):
+    """A CLI reservation and a foreign import cannot both claim the first ID."""
+    from concurrent.futures import ThreadPoolExecutor
+    server, _ = web_projects
+    external = single_workspace(tmp_path / "external")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        opened = pool.submit(server._open_project, str(external))
+        allocated = pool.submit(allocate_task_id, server.workspace).result()
+        if allocated == "task-1":
+            with pytest.raises(ValueError, match="another project"):
+                opened.result()
+        else:
+            assert allocated == "task-2"
+            assert opened.result()["task_id"] == "task-1"

@@ -27,7 +27,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from ucagent.runtime.agent_view import super_display_name
-from ucagent.util.project import allocate_task_id
+from ucagent.util.project import allocate_task_id, reserve_project_tasks
 from ucagent.util.config import Config, get_config
 from ucagent.util.functions import find_available_port, get_abs_path_cwd_ucagent
 from ucagent.util.log import warning
@@ -223,6 +223,9 @@ class MasterApiServer(
         """Attach lazy indexed collections and reconcile only interrupted preparations."""
         self._agents, self._tasks = self.store.agents, self.store.tasks
         self._workspaces, self._removed = self.store.workspaces, self.store.removed
+        imported = self.store.imported_singles(pathlib.Path(self.workspace))
+        if imported:
+            reserve_project_tasks(self.workspace, imported, registered=True)
         for task in self._tasks.select(status="preparing"):
             task.update(process_status="failed", finished_at=_now(), task_outcome="failed",
                         error="Master stopped during preparation; partial files were preserved. Retry preparation explicitly.")

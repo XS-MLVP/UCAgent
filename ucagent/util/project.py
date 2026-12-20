@@ -1,4 +1,5 @@
 """Canonical project paths and identities shared by CLI and Web launchers."""
+from contextlib import contextmanager
 from pathlib import Path
 import json
 import re
@@ -70,26 +71,57 @@ def allocate_task_workspace(root, dut_name, workflow, task_name=None):
     return task_id, task_directory(root, task_id, dut_name, workflow, task_name)
 
 
-def allocate_task_id(root):
-    """Allocate one monotonically increasing ID shared by every task mode in a workspace."""
-    root = project_path(root)
-    root.mkdir(parents=True, exist_ok=True)
+@contextmanager
+def _task_sequence(root):
+    """Serialize CLI allocation and imported task reservations before either becomes visible."""
     metadata = root / ".ucagent"
     lease = DirectoryLease(metadata / "task_sequence.lock", timeout=5)
     try:
-        sequence_file = metadata / "task_sequence.json"
-        sequence = json.loads(sequence_file.read_text(encoding="utf-8"))["last"] if sequence_file.exists() else 0
-        existing = []
-        for path in root.iterdir():
-            if path.is_dir() and not path.is_symlink():
-                task_id = path.name.split("@", 1)[0]
-                if is_numbered_task_id(task_id) and "@" in path.name:
-                    existing.append(int(task_id.removeprefix("task-")))
-        sequence = max(sequence, *existing, 0) + 1
-        atomic_json(sequence_file, {"last": sequence})
-        return format_task_id(sequence)
+        path = metadata / "task_sequence.json"
+        state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"last": 0}
+        yield path, state
     finally:
         lease.close()
+
+
+def allocate_task_id(root):
+    """Allocate one monotonically increasing ID shared by every task mode in a workspace."""
+    root = project_path(root)
+    with _task_sequence(root) as (path, state):
+        sequence = state["last"]
+        for child in root.iterdir():
+            task_id, separator, _ = child.name.partition("@")
+            if separator and is_numbered_task_id(task_id) and (child.is_dir() or child.is_symlink()):
+                sequence = max(sequence, int(task_id.removeprefix("task-")))
+        while format_task_id(sequence + 1) in state.get("external", {}):
+            sequence += 1
+        state["last"] = sequence + 1
+        atomic_json(path, state)
+        return format_task_id(state["last"])
+
+
+def reserve_project_tasks(root, projects, *, registered=False):
+    """Keep imported numbers out of local allocation, including before directory creation."""
+    root = project_path(root)
+    with _task_sequence(root) as (path, state):
+        external = state.setdefault("external", {})
+        changed = False
+        for task_id, directory in projects:
+            workspace = Path(directory)
+            owner = external.get(task_id)
+            local = workspace.parent == root
+            # A local CLI may already have its number but no directory yet. Only a
+            # previously registered import can predate the persisted reservations.
+            if ((owner and owner != str(workspace))
+                    or (not local and not owner and not registered
+                        and int(task_id.removeprefix("task-")) <= state["last"])
+                    or any(other != workspace for other in task_directories(root, task_id))):
+                raise ValueError(f"{task_id} belongs to another project. Open it in a separate Master.")
+            if not local and not owner:
+                external[task_id] = str(workspace)
+                changed = True
+        if changed:
+            atomic_json(path, state)
 
 
 def source_roots(workspace, configured):
