@@ -1,7 +1,7 @@
 
 # UCAgent 运行模式总览
 
-先看你想怎样分配工作。已经选好工作流，想让一个 Agent 直接执行，用 **single**。想通过对话安排任务、让多个 Agent 分工，用 **multi**。两种模式都能在终端操作，也能从 Web Master 的 **Projects** 页面启动。
+先看你想怎样分配工作。已经选好工作流，想让一个 Agent 直接执行，用 **single**。想通过对话安排任务、让多个 Agent 分工，用 **multi**。Web Master 的 **Launch** 可创建独立 Single 或由 Super 协调的 Multi 任务。
 
 继续已有任务时，沿用原项目的模式和[工作区](../02_usage/15_workspaces.md)。查看状态、暂停和恢复的步骤见[任务生命周期](../02_usage/00_lifecycle.md)。
 
@@ -57,6 +57,6 @@ ucagent workspace/task-1@Adder@toffee-ut@ut Adder --application toffee-ut:ut --b
 
 ## Master 模式
 
-Master 在浏览器中集中管理项目和任务（本机通常访问 `http://127.0.0.1:8800`）。**Projects** 可以创建或恢复 single 和 multi 项目；**Launch** 可以上传、编译电路并启动验证任务。启动 Master 时，`--as-master` 与 `--agent-mode multi` 不能写在同一条命令中。
+Master 在浏览器中管理任务（本机通常访问 `http://127.0.0.1:8800`）。用 **Launch** 创建任务，用 **Task** 查看或恢复任务。Global 控制器由终端启动。`--as-master` 与 `--agent-mode multi` 需要分开运行。
 
-第一次使用，按[图文教程](04_master_mode.md)启动 Master 并打开项目。管理运行中的任务、查看日志或配置执行环境，见 [Web Master 使用指南](../02_usage/07_web_master.md)。
+第一次使用，按[图文教程](04_master_mode.md)启动 Master 并打开任务。管理运行中的任务、查看日志或配置执行环境，见 [Web Master 使用指南](../02_usage/07_web_master.md)。

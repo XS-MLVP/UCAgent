@@ -24,7 +24,7 @@ UCAgent is a platform for AI workflows powered by large language models. Use an 
 Choose an application, run a task and inspect the results.
 
 - [Choose an application and workflow](04_case/applications.md)
-- [Prepare a project workspace](02_usage/15_workspaces.md)
+- [Prepare a task workspace](02_usage/15_workspaces.md)
 - [Check progress, pause and resume](02_usage/00_lifecycle.md)
 - [Troubleshoot a run](02_usage/14_troubleshooting.md)
 

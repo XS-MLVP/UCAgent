@@ -16,7 +16,8 @@ def register_master_xpra_routes(app, server, browser_access):
         await relay_websocket(websocket, target, headers=headers)
 
     @app.websocket("/task/{task_id}/cmd/api/xpra/sessions/{session_id}/client/")
-    async def task_client(websocket: WebSocket, task_id: str, session_id: str):
+    @app.websocket("/task/{task_id}/execution/{client_id}/cmd/api/xpra/sessions/{session_id}/client/")
+    async def task_client(websocket: WebSocket, task_id: str, session_id: str, client_id: str = ""):
         """Authorize the Master caller before resolving an owned task's CMD URL."""
         if not await authorize_websocket(websocket, server.password, browser_access):
             return
@@ -24,6 +25,9 @@ def register_master_xpra_routes(app, server, browser_access):
             task = server._get_task(task_id)
         except KeyError:
             await websocket.close(code=4404, reason="Task not found.")
+            return
+        if client_id and task["client_id"] != client_id:
+            await websocket.close(code=4409, reason="Execution changed. Reopen this task.")
             return
         cmd = task.get("cmd_api") or {}
         if cmd.get("status") not in ("running", "starting", "unavailable"):

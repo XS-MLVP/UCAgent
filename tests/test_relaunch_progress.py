@@ -6,8 +6,8 @@ import time
 
 import pytest
 
-from test_project_workspaces import single_workspace, web_projects
-from ucagent.runtime.project_runs import project_id, run_directory
+from test_workspace_discovery import single_workspace, web_master
+from ucagent.runtime.executions import workspace_key, run_directory
 from ucagent.util.persistence import atomic_json
 from ucagent.util.progress import switch_progress_config
 
@@ -22,17 +22,17 @@ def test_same_name_configs_and_default_checkpoint_are_independent(tmp_path):
         original = {"config_file": "", "stage_index": index + 1}
         atomic_json(path, original)
         for config, stage in ((first, 5), (second, 9)):
-            result = switch_progress_config(path, str(config), project_root=tmp_path)
+            result = switch_progress_config(path, str(config), launch_root=tmp_path)
             assert result["initialized"] and result["backed_up"]
             backups.add(result["backup_path"])
             assert "stage_index" not in json.loads(path.read_text())
             atomic_json(path, {"config_file": str(config), "stage_index": stage + index})
         for config, stage in (("first/config.yaml", 5), (second, 9)):
-            result = switch_progress_config(path, str(config), project_root=tmp_path)
+            result = switch_progress_config(path, str(config), launch_root=tmp_path)
             assert result["restored"]
             backups.add(result["backup_path"])
             assert json.loads(path.read_text())["stage_index"] == stage + index
-        assert switch_progress_config(path, None, project_root=tmp_path)["restored"]
+        assert switch_progress_config(path, None, launch_root=tmp_path)["restored"]
         assert json.loads(path.read_text()) == original
     assert len(backups) == 6
 
@@ -42,31 +42,31 @@ def test_switch_preserves_malformed_progress(tmp_path):
     path = tmp_path / "ucagent_info.json"
     path.write_text("{incomplete")
     with pytest.raises(ValueError):
-        switch_progress_config(path, "other.yaml", project_root=tmp_path)
+        switch_progress_config(path, "other.yaml", launch_root=tmp_path)
     assert path.read_text() == "{incomplete"
 
 
 @pytest.mark.parametrize("running", [True, False])
-def test_unmanaged_workspace_is_not_a_deleted_project(web_projects, tmp_path, monkeypatch, running):
+def test_unmanaged_workspace_is_not_a_deleted_project(web_master, tmp_path, monkeypatch, running):
     """A framework-only CLI execution cannot offer a numbered task archive."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    _, browser = web_projects
+    _, browser = web_master
     root = tmp_path / "output"
     root.mkdir()
-    task_id, client = project_id(root), "c" * 32
+    task_id, client = workspace_key(root), "c" * 32
     directory = run_directory(root, client)
     owner = {"task_id": task_id, "workspace": str(root), "client_id": client, "role": "single"}
     if running:
         owner["port"] = 12345
     atomic_json(directory.parent / "owner.json", owner)
     atomic_json(directory / "display.json", {"client_id": client, "task_id": task_id, "agent_role": "single"})
-    assert browser.get("/api/projects").json()["projects"] == []
+    assert browser.get("/api/tasks").json()["tasks"] == []
 
 
-def test_web_switch_to_scoped_workflow_preserves_default_progress(web_projects, tmp_path, monkeypatch):
+def test_web_switch_to_scoped_workflow_preserves_default_progress(web_master, tmp_path, monkeypatch):
     """Run a real Single with a workflow-selected progress filename and then return to full UT."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    server, browser = web_projects
+    server, browser = web_master
     root = single_workspace(Path(server.workspace))
     (root / "DUT").mkdir()
     (root / "DUT/DUT.v").write_text("module DUT(); endmodule\n")
@@ -76,10 +76,10 @@ def test_web_switch_to_scoped_workflow_preserves_default_progress(web_projects, 
     full = root / ".ucagent/ucagent_info.json"
     assert server.start()[0]
     try:
-        project = browser.post("/api/projects", json={"workspace": str(root)}).json()["project"]
+        task_id = server._resolve_relaunch_target(sub_workspace=root.name)["task_id"]
         client = None
         for options in ({"force_stage_index": 1}, {"config": str(scoped)}, {"config": None}):
-            response = browser.post(f"/api/projects/{project['project_id']}/start", json={
+            response = browser.post("/api/relaunch", json={"task_id": task_id,
                 "expected_client_id": client, "backend": "blank", "loop": False,
                 "no_embed_tools": True, "web_console": False, **options})
             assert response.status_code == 200, response.text

@@ -78,7 +78,7 @@ def test_global_uses_dedicated_controller_directory(tmp_path):
 
     assert Path(prepared.workspace) == tmp_path / "global"
     assert (tmp_path / "global/.ucagent/global.json").is_file()
-    assert not (tmp_path / ".ucagent/project.json").exists()
+    assert not (tmp_path / ".ucagent/workspace.json").exists()
 
 @pytest.mark.parametrize("backend", ["langchain", "codex"])
 @pytest.mark.parametrize("external", [True, False])

@@ -1,13 +1,14 @@
-"""Canonical project paths and identities shared by CLI and Web launchers."""
+"""Canonical workspace paths and identities shared by CLI and Web launchers."""
 from contextlib import contextmanager
 from pathlib import Path
 import json
 import re
+import time
 from ucagent.util.persistence import DirectoryLease, atomic_json
 
 
-def project_path(workspace=None):
-    """Resolve one project root independently of the installed package location."""
+def workspace_path(workspace=None):
+    """Resolve one workspace root independently of the installed package location."""
     return Path(workspace or Path.cwd() / "workspace").expanduser().resolve()
 
 
@@ -73,7 +74,7 @@ def allocate_task_workspace(root, dut_name, workflow, task_name=None):
 
 @contextmanager
 def _task_sequence(root):
-    """Serialize CLI allocation and imported task reservations before either becomes visible."""
+    """Serialize CLI allocation and Master reservations before either becomes visible."""
     metadata = root / ".ucagent"
     lease = DirectoryLease(metadata / "task_sequence.lock", timeout=5)
     try:
@@ -86,64 +87,40 @@ def _task_sequence(root):
 
 def allocate_task_id(root):
     """Allocate one monotonically increasing ID shared by every task mode in a workspace."""
-    root = project_path(root)
+    root = workspace_path(root)
     with _task_sequence(root) as (path, state):
         sequence = state["last"]
         for child in root.iterdir():
             task_id, separator, _ = child.name.partition("@")
             if separator and is_numbered_task_id(task_id) and (child.is_dir() or child.is_symlink()):
                 sequence = max(sequence, int(task_id.removeprefix("task-")))
-        while format_task_id(sequence + 1) in state.get("external", {}):
-            sequence += 1
         state["last"] = sequence + 1
         atomic_json(path, state)
         return format_task_id(state["last"])
 
 
-def reserve_project_tasks(root, projects, *, registered=False):
-    """Keep imported numbers out of local allocation, including before directory creation."""
-    root = project_path(root)
-    with _task_sequence(root) as (path, state):
-        external = state.setdefault("external", {})
-        changed = False
-        for task_id, directory in projects:
-            workspace = Path(directory)
-            owner = external.get(task_id)
-            local = workspace.parent == root
-            # A local CLI may already have its number but no directory yet. Only a
-            # previously registered import can predate the persisted reservations.
-            if ((owner and owner != str(workspace))
-                    or (not local and not owner and not registered
-                        and int(task_id.removeprefix("task-")) <= state["last"])
-                    or any(other != workspace for other in task_directories(root, task_id))):
-                raise ValueError(f"{task_id} belongs to another project. Open it in a separate Master.")
-            if not local and not owner:
-                external[task_id] = str(workspace)
-                changed = True
-        if changed:
-            atomic_json(path, state)
-
-
 def source_roots(workspace, configured):
     """Resolve the management root and configured DUT source roots in policy order."""
-    root = project_path(workspace)
+    root = workspace_path(workspace)
     return tuple(dict.fromkeys([root, *((root / path).resolve() for path in configured)]))
 
 
 def workspace_exclusions(root, workspaces):
-    """Keep managed state and sibling projects out of DUT source fingerprints."""
-    root = project_path(root)
+    """Keep managed state and sibling task directories out of DUT source fingerprints."""
+    root = workspace_path(root)
     paths = {global_workspace(root), root / ".ucagent", root / "log"}
-    paths.update(path for path in root.iterdir() if (path / ".ucagent/project.json").is_file()
+    paths.update(path for path in root.iterdir() if (path / ".ucagent/workspace.json").is_file()
                  and not path.is_symlink())
     paths.update(Path(row["workspace_dir"]).resolve() for row in workspaces if row.get("workspace_dir"))
     return tuple(sorted(path for path in paths if not root.is_relative_to(path)))
 
 
-def read_project(workspace):
-    """Read a declared project without guessing its mode from generated files."""
-    root = project_path(workspace)
-    path = root / ".ucagent/project.json"
+def read_workspace_identity(workspace):
+    """Read a declared workspace without guessing its mode from generated files."""
+    root = workspace_path(workspace)
+    path = root / ".ucagent/workspace.json"
+    if path.is_symlink() or path.parent.is_symlink():
+        raise ValueError(f"Workspace metadata must not be a symlink: {path}")
     if not path.exists():
         path = global_workspace(root) / ".ucagent/global.json"
         if not path.exists():
@@ -153,12 +130,15 @@ def read_project(workspace):
             or not isinstance(data.get("mode"), str) or data["mode"] not in {"single", "multi", "super"}
             or (path.name == "global.json") != (data["mode"] == "multi")
             or data.get("workspace") != str(root)):
-        raise ValueError(f"Invalid or relocated project identity: {path}. Open the original project directory.")
+        raise ValueError(f"Invalid or relocated workspace identity: {path}. Open the original workspace.")
     if data["mode"] in {"single", "super"}:
         task_id = data.get("task_id")
         workflow = data.get("workflow")
         task_name = data.get("task_name")
-        if (not isinstance(data.get("config_is_input", False), bool)
+        if (not isinstance(data.get("created_at"), (float, int))
+                or not isinstance(data.get("resume_blocker", ""), str)
+                or not isinstance(data.get("config_is_input", False), bool)
+                or not isinstance(data.get("has_source_selection", False), bool)
                 or not is_numbered_task_id(task_id) or not isinstance(workflow, str)
                 or root.name != task_directory(root.parent, task_id, data.get("dut"), workflow, task_name).name):
             raise ValueError(f"Invalid task identity or directory name: {path}. Recreate the task using the current naming rule.")
@@ -172,12 +152,12 @@ def read_project(workspace):
             or not isinstance(launch.get("override", {}).get("multi.global.policy.workspace_roots", []), list)
             or any(not isinstance(value, str) or not Path(value).is_absolute()
                    for value in launch.get("override", {}).get("multi.global.policy.workspace_roots", []))):
-        raise ValueError(f"Invalid project launch settings: {path}")
+        raise ValueError(f"Invalid workspace launch settings: {path}")
     return data
 
 
-def declare_project(workspace, mode, dut=None, *, launch=None, task_id=None, task_name=None, workflow=None, prepared=None,
-                    config_is_input=None):
+def write_workspace_identity(workspace, mode, dut=None, *, launch=None, task_id=None, task_name=None, workflow=None, prepared=None,
+                    config_is_input=None, has_source_selection=None, resume_blocker=None):
     """Validate and persist identity under a short lock, without claiming execution."""
     if not isinstance(mode, str) or mode not in {"single", "multi", "super"}:
         raise ValueError("Expected single, multi or an internal super task")
@@ -188,31 +168,35 @@ def declare_project(workspace, mode, dut=None, *, launch=None, task_id=None, tas
         if Path(workspace).name != expected.name:
             raise ValueError("A task workspace directory must match its task ID, DUT, workflow and optional task name")
     if dut is not None and (not isinstance(dut, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$-]*", dut)):
-        raise ValueError("Project DUT must be a module name")
-    root = project_path(workspace)
-    if mode == "multi" and (global_workspace(root) / ".ucagent/project.json").exists():
+        raise ValueError("Workspace DUT must be a module name")
+    root = workspace_path(workspace)
+    if mode == "multi" and (global_workspace(root) / ".ucagent/workspace.json").exists():
         raise ValueError("Global directory is already occupied by a task")
     if mode == "single" and root.name in {"global", "log", ".ucagent"}:
         raise ValueError("Select a dedicated Single task directory outside reserved management paths")
     if mode != "multi" and ((root / ".ucagent/master_db").exists() or (root / ".ucagent/global.json").exists()):
         raise ValueError("Select a dedicated task directory, not the management or Global workspace")
     path = (global_workspace(root) / ".ucagent/global.json" if mode == "multi"
-            else root / ".ucagent/project.json")
-    lease = DirectoryLease(root / ".ucagent/project.lock")
+            else root / ".ucagent/workspace.json")
+    lease = DirectoryLease(root / ".ucagent/workspace.lock")
     try:
-        data = read_project(root)
+        data = read_workspace_identity(root)
         if data is not None:
             if (data["mode"] != mode or (mode != "multi" and dut and data.get("dut") not in (None, dut))
                     or (mode in {"single", "super"} and (data["task_id"] != task_id
                         or data["workflow"] != workflow
                         or (task_name is not None and data.get("task_name") != task_name)))):
-                raise ValueError(f"Project {root} is declared as {data['mode']} with DUT {data.get('dut')!r}; use its existing identity or a different workspace.")
+                raise ValueError(f"Workspace {root} is declared as {data['mode']} with DUT {data.get('dut')!r}; use its existing identity or a different workspace.")
         else:
             data = {"version": 2, "workspace": str(root), "mode": mode}
             if mode in {"single", "super"}:
-                data.update(task_id=task_id, workflow=workflow, task_name=task_name, prepared=False)
+                data.update(task_id=task_id, workflow=workflow, task_name=task_name, prepared=False, created_at=time.time())
+        if resume_blocker:
+            data["resume_blocker"] = resume_blocker
         if config_is_input is not None:
             data["config_is_input"] = config_is_input
+        if has_source_selection is not None:
+            data["has_source_selection"] = has_source_selection
         if prepared is not None:
             data["prepared"] = prepared
         if mode != "multi" and dut:

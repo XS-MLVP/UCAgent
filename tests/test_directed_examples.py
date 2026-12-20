@@ -14,7 +14,7 @@ import pytest
 from ucagent import VerifyAgent
 from ucagent.core.tools.uctool import to_mcp_tool
 from ucagent.runtime.host import RuntimeHost
-from ucagent.util.workspace_cleanup import clean_project
+from ucagent.util.workspace_cleanup import clean_workspace
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -203,8 +203,8 @@ def test_increment_projects(tmp_path, monkeypatch, isolated_make, custom):
         assert subprocess.run([*command, action], timeout=20).returncode != 0
     assert (baseline / 'Adder/README.md').read_text() == 'local spec'
     assert (changed / 'Adder/Adder.v').read_text() == 'local edits'
-    assert clean_project(changed) and baseline.exists()
-    assert clean_project(baseline)
+    assert clean_workspace(changed) and baseline.exists()
+    assert clean_workspace(baseline)
     assert (standard / 'keep').read_text() == 'standard project'
 
 

@@ -6,22 +6,22 @@ import time
 import pytest
 
 from test_runtime_cli import ROOT, cli_command
-from test_project_workspaces import web_projects
-from ucagent.interfaces.server.project_client import ProjectClient
+from test_workspace_discovery import web_master
+from ucagent.interfaces.server.workspace_client import WorkspaceClient
 from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView
 from ucagent.runtime.events import EventBuffer
-from ucagent.runtime.project_runs import project_id, project_task_id, registration, run_directory
+from ucagent.runtime.executions import workspace_key, workspace_task_id, execution_owner, run_directory
 from ucagent.runtime.transcript import Transcript, saved_events
 from ucagent.util.output import AGENT_ACTOR
 from ucagent.util.persistence import atomic_json
-from ucagent.util.project import allocate_task_id, declare_project, task_directory
+from ucagent.util.workspace_identity import allocate_task_id, write_workspace_identity, task_directory
 
 
 def single_task(parent, name):
     """Create one declared Single using the current workspace task identity."""
     task_id = allocate_task_id(parent)
     root = task_directory(parent, task_id, "DUT", "toffee-ut:ut", name)
-    declare_project(root, "single", "DUT", task_id=task_id, workflow="toffee-ut:ut", task_name=name, prepared=True)
+    write_workspace_identity(root, "single", "DUT", task_id=task_id, workflow="toffee-ut:ut", task_name=name, prepared=True)
     return root
 
 
@@ -49,10 +49,10 @@ def test_project_transcript_rotation_and_attempt_isolation(tmp_path):
     assert not saved_events(tmp_path / "missing", "message")["available"]
 
 
-def test_cli_project_concurrent_clients_and_history(tmp_path, monkeypatch, web_projects):
+def test_cli_project_concurrent_clients_and_history(tmp_path, monkeypatch, web_master):
     """Attach to a headless review, share receipts, reject stale actions and reopen history."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    server, browser = web_projects
+    server, browser = web_master
     root = single_task(Path(server.workspace), "Adder")
     command = cli_command(root, human=True) + ["--export-cmd-api", "127.0.0.1:0", "--exit-on-completion", "--loop"]
     log = tmp_path / "execution.log"
@@ -60,10 +60,10 @@ def test_cli_project_concurrent_clients_and_history(tmp_path, monkeypatch, web_p
         process = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output, stderr=output)
         try:
             deadline = time.monotonic() + 20
-            while not registration(root):
+            while not execution_owner(root):
                 assert process.poll() is None and time.monotonic() < deadline, log.read_text()
                 time.sleep(.1)
-            client = ProjectClient(root)
+            client = WorkspaceClient(root)
             view = SuperAgentView(client, client.task_id)
             while view.snapshot()["execution"] != "waiting_human":
                 assert process.poll() is None and time.monotonic() < deadline, log.read_text()
@@ -74,11 +74,9 @@ def test_cli_project_concurrent_clients_and_history(tmp_path, monkeypatch, web_p
             assert task["runtime_snapshot"]["execution"] == "waiting_human"
             assert server._active_task_count() == 0
             assert browser.get(f"/task/{client.task_id}/cmd/api/session").json()["client_id"] == client.client_id
-            rows = browser.get("/api/projects").json()["projects"]
-            row = next(row for row in rows if row["workspace"] == str(root))
-            assert row["controller"] == client.client_id
-            assert "password" not in row
-            mount = f"/project/{project_id(root)}/{client.client_id}/cmd/"
+            row = browser.get(f"/api/task/{client.task_id}").json()["task"]
+            assert row["client_id"] == client.client_id and "password" not in row["cmd_api"]
+            mount = f"/task/{client.task_id}/execution/{client.client_id}/cmd/"
             assert 'id="console-tab-message"' in browser.get(mount).text
             assert browser.get(mount.replace(client.client_id, "old") + "api/files").status_code == 409
             assert browser.post(mount + "api/cmd", json={"cmd": "pwd"}).is_success
@@ -97,34 +95,36 @@ def test_cli_project_concurrent_clients_and_history(tmp_path, monkeypatch, web_p
             assert browser.post(mount + "api/cmd", json={"cmd": "pwd"}).status_code == 409
             server._discover_singles()
             assert server._get_task(client.task_id)["process_status"] == "stopped"
-            offline = ProjectClient(root)
+            offline = WorkspaceClient(root)
             archived = SuperAgentView(offline, offline.task_id)
             assert archived.snapshot()["readonly"]
             with pytest.raises(ValueError, match="read-only"):
                 archived.submit_input("pwd", command=True)
             assert any("ucagent> pwd" in row["text"] for row in archived.events_since(0, view="console")["data"])
-            assert "password" not in registration(root)
+            assert "password" not in execution_owner(root)
         finally:
             if process.poll() is None:
                 process.terminate()
                 process.wait(timeout=10)
 
 
-def test_history_viewer_uses_only_copies(web_projects, tmp_path, monkeypatch):
+def test_history_viewer_uses_only_copies(web_master, tmp_path, monkeypatch):
     """No renderer launch is needed to verify authentication and the independent cwd."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    server, browser = web_projects
-    root = single_task(tmp_path, "single")
-    key = server._open_project(str(root))["project_id"]
+    server, browser = web_master
+    root = single_task(Path(server.workspace), "single")
+    key = workspace_task_id(root)
     client = "a" * 32
     saved = run_directory(root, client)
-    atomic_json(saved / "display.json", {"task_id": project_task_id(root), "client_id": client,
+    server.store.archive({"task_id": key, "client_id": client, "workspace_dir": str(root),
+                          "agent_role": "single", "process_status": "stopped"})
+    atomic_json(saved / "display.json", {"task_id": workspace_task_id(root), "client_id": client,
                 "saved_files": ["out.txt"]})
     (saved / "artifacts").mkdir()
     source = saved / "artifacts/out.txt"
     source.write_text("verified copy")
     (root / "out.txt").write_text("different current data")
-    response = browser.post("/api/history/viewer", params={"project": key, "client": client})
+    response = browser.post("/api/history/viewer", params={"task": key, "client": client})
     url = response.json()["url"]
     assert browser.get(url, auth=("", "wrong")).status_code == 401
     assert browser.get(url).status_code == 200
@@ -165,26 +165,26 @@ async def test_offline_global_tree_opens_saved_actors_without_a_master(tmp_path,
     """Keep the authorized tree and output browsable after the entire project exits."""
     import hashlib
     from ucagent.interfaces.terminal.tui.global_app import GlobalApp
-    from ucagent.runtime.project_runs import project_id
+    from ucagent.runtime.executions import workspace_key
     from ucagent.runtime.views.contracts import Stream
 
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     root = tmp_path / "multi"
-    declare_project(root, "multi")
+    write_workspace_identity(root, "multi")
     execution, task, client = "b" * 32, "task-1", "c" * 32
     saved = run_directory(root, execution)
     atomic_json(saved.parent / "owner.json", {"workspace": str(root), "client_id": execution, "role": "global"})
     summary = {"task_id": task, "client_id": client, "workflow": "test:verify", "status": "succeeded",
                "process_status": "stopped"}
     child = {"client_id": client, "sub_id": "stage-001-result-sub-001", "sub_attempt": 2, "status": "verified"}
-    atomic_json(saved / "display.json", {"task_id": project_id(root), "client_id": execution, "agent_role": "global",
+    atomic_json(saved / "display.json", {"task_id": workspace_key(root), "client_id": execution, "agent_role": "global",
         "agents": [summary], "readonly": True, "inbox": {"queued": 0, "latest": None, "active_operation": None}})
     atomic_json(saved / "agents" / (hashlib.sha256(task.encode()).hexdigest() + ".json"), {
         **summary, "children": [child], "agent_role": "super", "readonly": True, "stream_id": Stream(task, client).id,
         "connected": False, "live_events": False, "historical": True})
     Transcript(saved, execution)
     Transcript(root / ".ucagent/master_db/task_history" / task / client, client)
-    project = ProjectClient(root)
+    project = WorkspaceClient(root)
     assert project.transport is None
     with pytest.raises(ValueError, match="read-only"):
         project.submit_input("new request")
@@ -202,47 +202,44 @@ async def test_offline_global_tree_opens_saved_actors_without_a_master(tmp_path,
         assert app.screen.snapshot_data["stream_id"] == Stream(task, client).id
 
 
-@pytest.mark.parametrize("opened_by_master", [False, True])
-def test_web_history_survives_workspace_removal(web_projects, tmp_path, monkeypatch, opened_by_master):
-    """Retained history remains visible and readable with no current project."""
-    from ucagent.runtime.project_runs import project_id, project_task_id, registry
-    from ucagent.util.workspace_cleanup import clean_project
+def test_web_history_survives_workspace_removal(web_master, tmp_path, monkeypatch):
+    """A discovered task retains its frozen copies when the workspace is removed."""
+    from ucagent.util.workspace_cleanup import clean_workspace
 
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    server, browser = web_projects
-    root = single_task(tmp_path, "single")
-    key = project_id(root)
-    if opened_by_master:
-        server._open_project(str(root))
+    server, browser = web_master
+    root = single_task(Path(server.workspace), "single")
+    key = workspace_task_id(root)
+    write_workspace_identity(root, "single", "DUT", task_id=key, task_name="single", workflow="toffee-ut:ut",
+                             launch={"applications": ["toffee-ut:ut"]})
     events = EventBuffer()
     client = events.generation
     directory = run_directory(root, client)
     events.transcript = Transcript(directory, client)
     events.append("Verification message")
     owner = {"workspace": str(root), "client_id": client, "role": "single"}
-    atomic_json(registry() / key / "owner.json", owner)
-    atomic_json(directory / "display.json", {"task_id": project_task_id(root), "client_id": client,
-                "agent_role": "single", "readonly": True, "saved_files": ["out.txt"]})
+    atomic_json(directory.parent / "owner.json", owner)
+    atomic_json(directory / "display.json", {"task_id": workspace_task_id(root), "client_id": client,
+                "agent_role": "single", "captured_at": time.time(), "readonly": True, "saved_files": ["out.txt"]})
     (directory / "artifacts").mkdir()
     (directory / "artifacts/out.txt").write_text("archived output")
-    assert clean_project(root)
-
-    row = next(row for row in browser.get("/api/projects").json()["projects"] if row["project_id"] == key)
-    assert row["archive_only"] and row["history"] == [client]
-    archive = f"/api/projects/{key}/history/{client}"
-    assert browser.get(archive).json()["task"]["readonly"]
-    page = browser.get(archive + "/events", params={"view": "message"}).json()
+    server._discover_singles()
+    assert clean_workspace(root)
+    assert browser.get(f"/api/task/{key}/history").json()["history"][0]["client_id"] == client
+    archive = f"/api/task/{key}/execution/{client}"
+    assert browser.get(archive).json()["task"]["runtime_snapshot"]["readonly"]
+    page = browser.get(f"/api/task/{key}/events", params={"client_id": client, "view": "message"}).json()
     assert any("Verification message" in event["text"] for event in page["data"])
     assert browser.get(archive + "/file", params={"path": "out.txt"}).text == "archived output"
     assert browser.get(archive + "/file", params={"path": "unlisted"}).status_code == 404
-    assert browser.post("/api/history/viewer", params={"project": key, "client": client}).status_code == 200
-    assert browser.get(f"/project/{key}/{client}/cmd/").status_code in {403, 404}
+    assert browser.post("/api/history/viewer", params={"task": key, "client": client}).status_code == 200
+    assert browser.get(f"/task/{key}/execution/{client}/cmd/").status_code == 503
     assert not root.exists()
 
 
 def test_global_attach_routes_single_actions_to_the_selected_client():
     """A Global transport must relay actor commands even when the actor is a Single."""
-    client = ProjectClient.__new__(ProjectClient)
+    client = WorkspaceClient.__new__(WorkspaceClient)
     client.task_id, client.client_id, client.session_id, client.role = "global", "owner", "session", "global"
     calls = []
     client.request = lambda path, **kwargs: calls.append((path, kwargs["body"]))
@@ -258,7 +255,7 @@ def test_global_attach_routes_single_actions_to_the_selected_client():
 def test_archived_single_retains_display_identity(tmp_path):
     """Keep role and human-readable names in the saved Global list."""
     from types import SimpleNamespace
-    from ucagent.runtime.project_runs import archive_agents
+    from ucagent.runtime.executions import archive_agents
     row = {"task_id": "task-1", "client_id": "run", "agent_role": "single",
            "task_name": "demo", "display_name": "task-1@DUT@formal@formal@demo"}
     session = SimpleNamespace(events=SimpleNamespace(transcript=SimpleNamespace(root=tmp_path)),

@@ -167,7 +167,7 @@
               <th>Status</th>
               <th>DUT</th>
               <th>PID</th>
-              <th>Registered</th>
+              <th>Execution</th>
               <th>CMD</th>
               <th>Terminal</th>
               <th>Actions</th>
@@ -498,10 +498,6 @@ function normalizeDirectUrl(url) {
   }
 }
 
-function hasCmd(task) {
-  return isTaskActive(task) && task.cmd_api?.status === 'running';
-}
-
 function terminalTarget(task) {
   if (task?.process_status !== 'running') return null;
   const services = [
@@ -594,12 +590,12 @@ function renderTaskRows() {
         <td>${badge(task.process_status)}</td>
         <td title="${esc(dutCell.title)}">${dutCell.html}</td>
         <td title="${esc(task.pid || '—')}"><span class="truncate">${task.pid || '—'}</span></td>
-        <td title="${esc(task.registered_agent_id || 'no')}">${task.registered_to_master ? `<span class="badge ok truncate registered-cell">${esc(task.registered_agent_id || 'yes')}</span>` : '<span class="badge warn">no</span>'}</td>
+        <td title="${esc(task.client_id)}"><span class="truncate registered-cell">${esc(task.client_id)}</span></td>
         <td>${serviceBadge(task.cmd_api?.status)}</td>
         <td>${terminal ? `<a class="btn" href="${terminal.href}" target="_blank" title="${esc(terminal.title)}">${terminal.label}</a>` : '<button class="btn" disabled title="No web terminal available">Terminal</button>'}</td>
         <td>
           <div class="actions">
-            ${hasCmd(task) ? `<a class="btn" href="/task/${encodeURIComponent(task.task_id)}/cmd/" target="_blank">CMD</a>` : ''}
+            ${task.actions.connect ? `<a class="btn" href="${esc(task.actions.connect)}" target="_blank">CMD</a>` : ''}
             ${dangerActions}
           </div>
         </td>
@@ -721,18 +717,21 @@ async function showTask(taskId, updateUrl = true) {
           <strong>Started</strong><div>${esc(formatTimestamp(task.started_at))}</div>
           <strong>Workspace</strong><div><code>${esc(task.workspace_dir)}</code></div>
           <strong>PID</strong><div>${task.pid || '—'}</div>
-          <strong>Registered Agent</strong><div>${esc(task.registered_agent_id || '—')}</div>
-          <strong>CMD Proxy</strong><div>${hasCmd(task)
-            ? `<a href="/task/${encodeURIComponent(task.task_id)}/cmd/" target="_blank">/task/${esc(task.task_id)}/cmd/</a>`
+          <strong>Execution</strong><div><code>${esc(task.client_id)}</code></div>
+          <strong>CMD Proxy</strong><div>${task.actions.connect
+            ? `<a href="${esc(task.actions.connect)}" target="_blank">Connect to execution</a>`
             : '—'}</div>
           <strong>Terminal</strong><div>${terminal ? `<a href="${terminal.href}" target="_blank">${esc(terminal.title)}</a>` : (isWaitingTask(task) ? '<span class="muted">available after the task starts</span>' : '—')}</div>
         </div>
         <div>
-          ${['stopped','failed'].includes(task.process_status) ? `<button class="btn btn-primary" onclick="resumeTask('${esc(task.task_id)}','${esc(task.client_id)}',${Boolean(task.preparation_failure)},this)">${task.preparation_failure ? 'Retry preparation' : 'Resume task'}</button>` : ''}
+          ${task.actions.progress ? `<a class="btn" href="${esc(task.actions.progress)}" target="_blank">Saved progress</a>` : ''}
+          ${task.actions.history ? `<a class="btn" href="${esc(task.actions.history)}" target="_blank">View execution</a>` : ''}
+          ${task.actions.resume || task.actions.retry_preparation ? `<button class="btn btn-primary" onclick="resumeTask('${esc(task.task_id)}','${esc(task.client_id)}',${Boolean(task.actions.retry_preparation)},this)">${task.actions.retry_preparation ? 'Retry preparation' : 'Resume task'}</button>` : ''}
+          ${task.actions.blockers?.length ? `<p class="err">${esc(task.actions.blockers.join(' '))}</p>` : ''}
           ${task.error ? `<p class="err">${esc(task.error)}</p>` : ''}
           <strong>History</strong>
           <div><button class="btn" onclick="openTaskHistory('${esc(task.task_id)}','executions')">Executions</button>
-          <button class="btn" onclick="openTaskHistory('${esc(task.task_id)}','subs')">Subs</button></div>
+          ${task.agent_role==='super'?`<button class="btn" onclick="openTaskHistory('${esc(task.task_id)}','subs')">Subs</button>`:''}</div>
           <strong>Command</strong>
           <pre class="detail-command">${esc((task.resolved_command || []).join(' '))}</pre>
         </div>

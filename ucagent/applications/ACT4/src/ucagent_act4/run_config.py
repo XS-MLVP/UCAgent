@@ -10,7 +10,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 import yaml
-from ucagent import PluginError, prepare_new_task, read_project, task_directory
+from ucagent import PluginError, prepare_new_task, read_workspace_identity, task_directory
 from ucagent.util.persistence import DirectoryLease, atomic_json
 
 from .suite_catalog import validate_suite_target
@@ -179,7 +179,7 @@ def bound_task(root: Path) -> Path | None:
     task = task_directory(root, binding.get("task_id"), binding.get("suite"), ref)
     if task.is_symlink():
         raise ValueError(f"ACT4 task cannot be a symlink: {task}")
-    identity = read_project(task)
+    identity = read_workspace_identity(task)
     if (not identity or identity["mode"] != "single" or identity.get("prepared") is not True
             or identity["task_id"] != binding["task_id"] or identity["workflow"] != ref
             or identity["dut"] != binding["suite"] or not safe_path(task, ".ucagent/act4-run.yaml").is_file()):
@@ -205,7 +205,7 @@ def generation_run(settings: dict, *, request=None):
     with closing(DirectoryLease(safe_path(root, ".ucagent/act4-launch.lock"))):
         task = bound_task(root)
         if task is None:
-            if read_project(root) or any((root / ".ucagent" / name).exists() for name in
+            if read_workspace_identity(root) or any((root / ".ucagent" / name).exists() for name in
                                          ("act4-run.yaml", "ucagent_info.json", "runtime_config.json")):
                 raise ValueError("Workspace contains a different run. Choose a dedicated ACT4 run directory.")
             workflow = next(item for item in get_plugin().workflows if item.name == settings["workflow"])
@@ -218,7 +218,7 @@ def generation_run(settings: dict, *, request=None):
             native = safe_path(task, ".ucagent/act4-run.yaml")
             with native.open("x", encoding="utf-8") as stream:
                 yaml.safe_dump(ucagent_config({**settings, "workspace": str(task)}), stream, sort_keys=False)
-            atomic_json(root / ".ucagent/act4-task.json", {"task_id": read_project(task)["task_id"],
+            atomic_json(root / ".ucagent/act4-task.json", {"task_id": read_workspace_identity(task)["task_id"],
                         "suite": settings["suite"], "workflow": workflow.name})
         native = _checked_config(task, settings)
         with closing(DirectoryLease(safe_path(task, ".ucagent/act4-run.lock"))) as lease:

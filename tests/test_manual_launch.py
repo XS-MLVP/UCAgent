@@ -12,7 +12,7 @@ from ucagent.interfaces.server.api_master.server import MasterApiServer
 from ucagent.launcher.plan import LaunchRequest
 from ucagent.launcher.preparation import prepare_launch
 from ucagent.util.config import Config
-from ucagent.util.project import read_project
+from ucagent.util.workspace_identity import read_workspace_identity
 from test_multi_launch import process_fixture
 
 
@@ -26,8 +26,7 @@ def manual(process_fixture):
     cfg = Config({'applications': ['multi-evidence:verify'], 'launch': {'file_browser_roots': [str(external)], 'default_args': {
         'launch_mode': ['process'], 'mcp_server': True, 'loop': True}},
         'multi': {'global': {'policy': {'application_selectors': [str(plugin)],
-            'allowed_workflows': ['multi-evidence:verify']}, 'launch_profiles': {'standard': {
-                'super': {'agent': {'backend': {'key_name': 'fixture_multi'}}}}}}}})
+            'allowed_workflows': ['multi-evidence:verify']}, 'launch_profiles': {'standard': {}}}}})
     server = MasterApiServer(workspace=str(root), cfg=cfg, password='operator')
     with TestClient(server._app) as client:
         client.auth = ('', 'operator')
@@ -63,7 +62,7 @@ def test_manual_source_and_identity(manual, mode):
     assert task['process_status'] == 'waiting'
     root = finish_preparation(server, task)
     assert root.name == 'task-1@DUT@multi-evidence@verify@named'
-    assert read_project(root)['mode'] == ('single' if mode == 'single' else 'super')
+    assert read_workspace_identity(root)['mode'] == ('single' if mode == 'single' else 'super')
     assert (root / 'DUT.v').is_file() and (root / 'README.md').is_file()
     assert (root / 'prepared.txt').read_text() == 'prepared'
     assert not (root / 'LocalDUT').exists()
@@ -187,7 +186,9 @@ def test_failed_preparation_retains_identity_and_error(manual):
     server._refresh_workflow_tasks()
     row = server._get_task(task['task_id'])
     assert row['process_status'] == 'failed' and 'changed' in row['error']
-    assert read_project(row['workspace_dir'])['task_id'] == task['task_id']
+    assert read_workspace_identity(row['workspace_dir'])['task_id'] == task['task_id']
+    actions = client.get(f"/api/task/{task['task_id']}").json()["task"]["actions"]
+    assert actions["retry_preparation"] and "resume" not in actions
 
 
 def test_form_keeps_advanced_options_and_secret_inheritance(manual, monkeypatch):
@@ -236,7 +237,7 @@ def test_cli_source_root_excludes_other_managed_tasks(tmp_path):
     assert not (second / first.name).exists()
     assert not (second / "log").exists()
     assert not (second / "global").exists()
-    assert read_project(second)["task_id"] == "task-2"
+    assert read_workspace_identity(second)["task_id"] == "task-2"
 
 
 def test_manual_launch_copies_only_selected_files(manual):
@@ -384,7 +385,7 @@ def test_upload_failure_retry_and_stale_delete(manual, monkeypatch):
         response = client.post("/api/relaunch", json=body)
         assert response.status_code == 409 and "active controller" in response.text
         assert server._get_task(key)["client_id"] == task["client_id"]
-        assert read_project(partial)["prepared"] is False
+        assert read_workspace_identity(partial)["prepared"] is False
     finally:
         lease.close()
     retry = server._run_relaunch(body)
@@ -476,6 +477,103 @@ def test_nested_yaml_stages_only_selected_inputs(manual, app, workflow):
         server._normalized_launch_request(req)
 
 
+@pytest.mark.parametrize("mode", ["single", "multi"])
+def test_launch_checks_the_effective_backend_before_allocation(manual, mode):
+    """Validate inherited names but let a valid explicit backend replace a broken default."""
+    server, client, source, *_ = manual
+    if mode == "single":
+        (Path(server.workspace) / "config.yaml").write_text("single: {agent: {backend: {key_name: missing}}}")
+    else:
+        server.cfg.set_value("multi.global.launch_profiles.standard.super.agent.backend.key_name", "missing")
+    fields = {"agent_mode": mode, "workflow": "multi-evidence:verify", "dut_name": "DUT",
+              "source_root": server._add_launch_root(str(source))["id"], "source_path": "",
+              "source_files": '["DUT.v","README.md"]',
+              "source_categories": '{"DUT.v":"main_verilog","README.md":"requirement"}'}
+    for response in (client.post("/api/launch/preview", json=fields), client.post("/api/launch/start", data=fields)):
+        assert response.status_code == 400 and "Unknown backend 'missing'" in response.text
+    assert not server._tasks and not server._workspaces
+    fields["backend"] = "opencode"
+    assert client.post("/api/launch/preview", json=fields).status_code == 200
+    assert client.post("/api/launch/start", data=fields).json()["task"]["task_id"] == "task-1"
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+def test_toffee_launch_checks_staged_config_before_allocation(manual, mode):
+    """Check paths against copied inputs, including misc files and excluding unselected siblings."""
+    server, client, source, *_ = manual
+    server.cfg.set_value("multi.global.policy.application_selectors", ["toffee-ut"])
+    server.cfg.set_value("multi.global.policy.allowed_workflows", ["toffee-ut:ut"])
+    (source / "src").mkdir()
+    (source / "src/DUT.v").write_text("module DUT; endmodule")
+    (source / "src/ignored.v").write_text("unselected")
+    (source / "DUT").mkdir()
+    (source / "DUT/DUT.v").write_text("unrelated")
+    (source / "needs.md").write_text("requirements")
+    categories = {"src/DUT.v": "main_verilog", "needs.md": "requirement",
+                  "DUT/DUT.v": "misc", "README.md": "misc"}
+    fields = {"source_root": server._add_launch_root(str(source))["id"], "source_path": "",
+              "agent_mode": mode, "workflow": "toffee-ut:ut", "dut_name": "DUT",
+              "source_files": json.dumps(list(categories)), "source_categories": json.dumps(categories)}
+    config = Path(server.workspace) / "config.yaml"
+    for key, value, error in (("ut_rtl_dirs", ["DUT"], "ut_rtl_dirs"),
+                              ("ut_rtl_dirs", ["."], "ut_rtl_dirs"),
+                              ("ut_documents", ["README.md"], "ut_documents"),
+                              ("ut_documents", ["needs.md", "missing.md"], "ut_documents"),
+                              ("ut_native_build_recipe", {"source_file": "DUT/DUT.v"}, "Main RTL")):
+        config.write_text(json.dumps({"runtime_options": {key: value}}))
+        preview = client.post("/api/launch/preview", json=fields)
+        start = client.post("/api/launch/start", data=fields)
+        assert preview.status_code == start.status_code == 400
+        assert preview.json()["detail"] == start.json()["detail"] and error in start.text
+    assert not server._tasks and not server._workspaces
+    (config.parent / "paths.yaml").write_text("sources: [src]\n")
+    config.write_text(json.dumps({"runtime_options": {
+        "ut_rtl_dirs": "$(ref: paths.yaml::sources)", "ut_documents": ["needs.md"],
+        "ut_native_build_recipe": {"source_file": "src/{DUT}.v"}}}))
+    assert client.post("/api/launch/preview", json=fields).status_code == 200
+    task = client.post("/api/launch/start", data=fields).json()["task"]
+    assert task["task_id"] == "task-1"
+    root = finish_preparation(server, task)
+    assert (root / "src/DUT.v").is_file() and not (root / "src/ignored.v").exists()
+
+
+@pytest.mark.parametrize("app,workflow,manifest", [
+    ("ToffeeUT", "toffee-ut:ut", "toffee_ut_launch_inputs.json"),
+    ("Formal", "formal:formal", "formal_inputs.json"),
+])
+@pytest.mark.parametrize("mode", ["single", "multi"])
+def test_missing_launch_selection_never_discovers_misc_sources(manual, app, workflow, manifest, mode):
+    """Losing Web labels before the first inspection must stop both initial load and resume."""
+    from ucagent.core.agent.configuration import resolve_task_configuration
+    from ucagent.core.plugins import load_plugin
+
+    server, client, source, *_ = manual
+    plugin = str(Path(__file__).resolve().parents[1] / "ucagent/applications" / app)
+    server.cfg.set_value("multi.global.policy.application_selectors", [plugin])
+    server.cfg.set_value("multi.global.policy.allowed_workflows", [workflow])
+    (source / "src").mkdir()
+    (source / "src/DUT.v").write_text("module DUT(input i, output o); assign o = i; endmodule")
+    (source / "needs.md").write_text("selected")
+    categories = {"src/DUT.v": "main_verilog", "needs.md": "requirement", "DUT.v": "misc", "README.md": "misc"}
+    task = submit(client, mode, workflow=workflow, source_files=json.dumps(list(categories)),
+                  source_categories=json.dumps(categories))
+    workspace = finish_preparation(server, task)
+    path = workspace / ".ucagent" / manifest
+    original = path.read_bytes()
+    settings = dict(plugins=[load_plugin(plugin)], applications=[workflow])
+    path.unlink()
+    with pytest.raises(ValueError, match=manifest):
+        resolve_task_configuration(str(workspace), "DUT", **settings)
+    path.write_bytes(original)
+    resolved = resolve_task_configuration(str(workspace), "DUT", **settings)
+    if app == "ToffeeUT":
+        assert resolved.cfg.runtime_options.ut_rtl_dirs == ["DUT/src/DUT.v"]
+        assert resolved.cfg.runtime_options.ut_documents == ["DUT/needs.md"]
+    path.unlink()
+    with pytest.raises(ValueError, match=manifest):
+        resolve_task_configuration(str(workspace), "DUT", **settings)
+
+
 def test_duplicate_submission_and_monitor_progress(manual, monkeypatch):
     """Simultaneous form submissions claim once and unrelated jobs still reach dispatch."""
     from concurrent.futures import ThreadPoolExecutor
@@ -556,12 +654,11 @@ def test_stop_after_worker_commit_keeps_ready_workspace(manual, monkeypatch):
     server._refresh_workflow_tasks()
     assert server._get_task(key)["process_status"] == "stopped"
     assert server._get_workspace(task["workspace_id"])["workflow_preparation"]["status"] == "ready"
-    assert read_project(task["workspace_dir"])["prepared"] and not source.exists()
+    assert read_workspace_identity(task["workspace_dir"])["prepared"] and not source.exists()
     saved = server._get_task(key)["cli_args_structured"]
     saved.update(web_terminal="127.0.0.1:12345", service_requests={"web_terminal": True})
-    assert client.delete(f"/api/task/{key}", params=expected).is_success
     monkeypatch.setattr(server, "_launch_validated_task", server._enqueue_waiting_task)
-    reopened = server._start_project(task["workspace_id"], {"expected_client_id": None})
+    reopened = server._run_relaunch({"task_id": key, **expected})
     assert reopened["client_id"] != task["client_id"]
     assert reopened["waiting_request"]["web_terminal"] is True
     assert reopened["workspace_dir"] == task["workspace_dir"]
@@ -597,7 +694,8 @@ def test_web_multi_dispatch_failure_shows_error_without_log_files(manual, monkey
 def test_web_multi_resume_checks_staged_configuration(manual, monkeypatch):
     """Bind business settings to the selected staged config before replacing an execution."""
     server, client, source, *_ = manual
-    settings = "runtime_options:\n  ut_workers: 7\n"
+    monkeypatch.delenv("WORKERS", raising=False)
+    settings = "runtime_options:\n  ut_workers: $(WORKERS: 7)\n"
     (source / "knobs.yaml").write_text(settings)
     task = submit(client, "multi", config="knobs.yaml", source_files='["DUT.v","README.md","knobs.yaml"]',
                   source_categories='{"DUT.v":"main_verilog","README.md":"requirement","knobs.yaml":"config"}')
@@ -616,6 +714,9 @@ def test_web_multi_resume_checks_staged_configuration(manual, monkeypatch):
     assert response.status_code == 400 and "Business configuration changed" in response.text
     assert server._get_task(key)["client_id"] == task["client_id"]
     (root / "knobs.yaml").write_text(settings)
+    response = client.post("/api/relaunch", json={**body, "env": {"WORKERS": "12"}})
+    assert response.status_code == 400 and "Business configuration changed" in response.text
+    assert server._get_task(key)["client_id"] == task["client_id"]
     replacement = server._run_relaunch(body)
     assert replacement["client_id"] != task["client_id"]
 
@@ -687,8 +788,8 @@ def test_unprepared_single_projects_and_released_name(manual):
     server, client, external, *_ = manual
     task = submit(client, "single", task_name="again")
     key = task["task_id"]
-    row, = client.get("/api/projects").json()["projects"]
-    assert row["prepared"] is False and row["preparation_status"] == "pending" and "error" not in row
+    row = client.get(f"/api/task/{key}").json()["task"]
+    assert row["process_status"] == "waiting" and "preparation_failure" not in row
     assert server.store.workspace_name_in_use("again")
     (external / "DUT.v").write_text("updated while queued")
     server._dispatch_waiting_tasks()
@@ -696,15 +797,14 @@ def test_unprepared_single_projects_and_released_name(manual):
     job.thread.join(5)
     assert job.done.is_set() and job.error
     server._refresh_workflow_tasks()
-    row, = client.get("/api/projects").json()["projects"]
-    assert row["prepared"] is False and row["preparation_status"] == "failed" and "error" not in row
-    assert row["task"]["process_status"] == "failed"
+    row = client.get(f"/api/task/{key}").json()["task"]
+    assert row["preparation_failure"] and row["process_status"] == "failed"
     assert server.store.workspace_name_in_use("again")
     directory = Path(task["workspace_dir"])
-    assert read_project(directory)["prepared"] is False
+    assert read_workspace_identity(directory)["prepared"] is False
     assert client.delete(f"/api/task/{key}", params={"expected_client_id": task["client_id"]}).status_code == 200
-    assert read_project(directory)["prepared"] is False
-    assert not client.get("/api/projects").json()["projects"]
+    assert read_workspace_identity(directory)["prepared"] is False
+    assert not client.get("/api/tasks").json()["tasks"]
     server._load_db()
     assert not server.store.workspace_name_in_use("again")
     assert any(record["task_id"] == key for record in server.store.history.values())
@@ -712,7 +812,7 @@ def test_unprepared_single_projects_and_released_name(manual):
     assert replacement["task_id"] != key
     finish_preparation(server, replacement)
     assert server.store.workspace_name_in_use("again")
-    assert read_project(directory)["prepared"] is False
+    assert read_workspace_identity(directory)["prepared"] is False
 
 
 def test_review_rejects_ordinary_rtl_before_allocation(manual):
@@ -751,12 +851,12 @@ def test_archived_failed_workspace_cannot_reserve_a_name_forever(manual):
     server._save_db()
     server._load_db()
     assert not server.store.workspace_name_in_use("orphan")
-    assert not client.get("/api/projects").json()["projects"]
+    assert not client.get("/api/tasks").json()["tasks"]
     workspace = server._workspaces[task["workspace_id"]]
     workspace["workflow_preparation"]["status"] = "ready"
     assert server.store.workspace_name_in_use("orphan")
-    row, = client.get("/api/projects").json()["projects"]
-    assert "missing" in row["error"]
+    status = server._relaunch_status(task_id=task["task_id"])
+    assert not status["can_relaunch"] and "removed" in status["message"]
 
 
 def test_master_only_backend_is_not_a_child_backend(manual):
@@ -907,6 +1007,35 @@ def test_launch_backends_match_child_scope_and_workflow(manual, mode, visible, h
         assert request["profile"]["super"]["agent"]["backend"]["key_name"] == visible
 
 
+@pytest.mark.parametrize("mode", ["single", "multi"])
+def test_launch_validates_configuration_in_selected_application_scope(manual, mode):
+    """Business sections from the workflow or user config must survive discovery and admission."""
+    server, client, source, plugin, config = manual
+    workflow = next(plugin.glob("src/*/workflow.yaml"))
+    with workflow.open("a") as stream:
+        stream.write("\nevidence: {format: text}\n")
+    server.cfg.set_value("launch.default_args.config", str(config))
+    fields = {"agent_mode": mode, "workflow": "multi-evidence:verify", "backend": "fixture_multi",
+              "source_root": server._add_launch_root(str(source))["id"], "source_path": "", "dut_name": "DUT",
+              "source_files": '["DUT.v","README.md"]',
+              "source_categories": '{"DUT.v":"main_verilog","README.md":"requirement"}'}
+    assert "fixture_multi" in {row["value"] for row in client.get("/api/launch/config").json()["backend_options"]}
+    original = config.read_text()
+    config.write_text(original + "\nundeclared: {enabled: true}\n")
+    assert client.post("/api/launch/backends", json=fields).status_code == 400
+    assert client.post("/api/launch/preview", json=fields).status_code == 400
+    assert client.post("/api/launch/start", data=fields).status_code == 400
+    assert not server._tasks and not server._workspaces
+
+    config.write_text(original + "\nevidence: {format: json}\n")
+    choices = client.post("/api/launch/backends", json=fields)
+    assert "fixture_multi" in {row["value"] for row in choices.json()["backend_options"]}
+    assert client.post("/api/launch/preview", json=fields).status_code == 200
+    response = client.post("/api/launch/start", data=fields)
+    assert response.status_code == 200, response.text
+    assert response.json()["task"]["workflow"] == fields["workflow"]
+
+
 def test_launch_backends_follow_profile_and_explicit_config_without_exposing_values(manual):
     """Use profile declarations and config precedence without requiring a prepared DUT."""
     server, client, source, _, config = manual
@@ -949,3 +1078,59 @@ def test_launch_backends_follow_profile_and_explicit_config_without_exposing_val
     directory = finish_preparation(server, task)
     request = server._normalized_launch_request(server._get_task(task["task_id"])["waiting_request"])
     assert request["config"] == request["profile"]["config"] == str(directory / "selected.yaml")
+
+
+@pytest.mark.parametrize("invalid", ["agent_mode: global", "agent_mode: single\nlaunch_profile: standard",
+                                      "workflow: other:unknown", "preparation: [wrong]", "inputs: false",
+                                      "files: {undeclared: DUT.v}"])
+def test_invalid_yaml_workflow_settings_do_not_allocate_tasks(manual, invalid):
+    server, client, source, *_ = manual
+    root = server._add_launch_root(str(source))
+    (source / "task.yaml").write_text("dut: DUT\n" + invalid)
+    response = client.post("/api/launch/apply-yaml", json={"root_id": root["id"], "path": "task.yaml"})
+    assert response.status_code == 400
+    assert not server._tasks and not server._workspaces
+
+
+def test_yaml_uses_selected_workflow_mode_and_preparation(manual):
+    server, client, source, *_ = manual
+    root = server._add_launch_root(str(source))
+    (source / "task.yaml").write_text("""
+workflow: multi-evidence:verify
+agent_mode: multi
+launch_profile: standard
+dut: DUT
+files:
+  main_verilog: DUT.v
+  requirement: README.md
+preparation: {marker: custom}
+workflow_settings: {skill.use_skill: false}
+""")
+    data = client.post("/api/launch/apply-yaml", json={"root_id": root["id"], "path": "task.yaml"}).json()
+    fields = dict(data["fields"], source_root=root["id"], source_path=data["source_path"],
+                  source_files=json.dumps(data["source_files"]), source_categories=json.dumps(data["source_categories"]))
+    assert client.post("/api/launch/preview", json=fields).status_code == 200
+    assert not server._tasks
+    task = client.post("/api/launch/start", data=fields).json()["task"]
+    assert task["agent_role"] == "super"
+    assert (finish_preparation(server, task) / "prepared.txt").read_text() == "custom"
+
+
+def test_workflow_validation_reads_only_its_own_environment(manual, monkeypatch):
+    """Per-task YAML substitutions must match launch without contaminating the next preview."""
+    server, client, source, *_ = manual
+    monkeypatch.delenv("SOURCE_PATH", raising=False)
+    plugin = Path(__file__).resolve().parents[1] / "ucagent/applications/DesignWithPPA"
+    server.cfg.set_value("multi.global.policy.application_selectors", [str(plugin)])
+    server.cfg.set_value("multi.global.policy.allowed_workflows", ["design-with-ppa:repo-module-tdd"])
+    root = server._add_launch_root(str(source))
+    fields = dict(source_root=root["id"], source_path="", workflow="design-with-ppa:repo-module-tdd",
+                  agent_mode="single", dut_name="DUT", source_files='["README.md"]',
+                  source_categories='{"README.md":"requirement"}')
+    catalog, entry, target = server._manual_launch_target(fields, require_source=True)
+    target.update(workflow=entry.ref, env={"SOURCE_PATH": str(source)})
+    server._manual_child_settings(catalog, entry, target)
+    target["env"] = {}
+    with pytest.raises(ValueError, match="SOURCE_PATH"):
+        server._manual_child_settings(catalog, entry, target)
+    assert not server._tasks

@@ -15,7 +15,7 @@ from ucagent.interfaces.cli.arguments import get_args
 from ucagent.interfaces.cli.options import parse_launch_options
 from ucagent.launcher.plan import LaunchRequest
 from ucagent.launcher.preparation import prepare_launch
-from ucagent.util.config import Config, get_config, LAUNCH_CONFIG
+from ucagent.util.config import Config, build_runtime_config, get_config, LAUNCH_CONFIG
 
 
 def config_with_scopes():
@@ -52,6 +52,19 @@ def test_scopes_inherit_by_field_without_sharing_mutable_values():
     sub.agent.openai.model_name = "changed"
     assert super_cfg.agent.openai.model_name == "super"
     assert cfg.get_value("multi.super.agent.openai.model_name") == "super"
+
+
+def test_resolved_template_values_survive_execution_scope_changes():
+    """Agent construction and sub profiles must preserve independent, usable task paths."""
+    cfg = config_with_scopes()
+    cfg._temp_cfg = {"DUT": "Block", "OUT": "design"}
+    parent = resolve_agent_config(cfg, "super")
+    child = resolve_agent_config(parent, "sub")
+    for resolved in (parent, child):
+        snapshot = build_runtime_config(resolved)
+        assert (snapshot["DUT"], snapshot["OUT"]) == ("Block", "design")
+    child.get_value("_temp_cfg")["OUT"] = "scratch"
+    assert parent.get_value("_temp_cfg") == cfg._temp_cfg == {"DUT": "Block", "OUT": "design"}
 
 
 def test_profile_and_child_process_preserve_sparse_parent_overrides(tmp_path, monkeypatch):

@@ -66,7 +66,7 @@ nav:
       - 02 运行与管理任务:
           - 任务生命周期: content/02_usage/00_lifecycle.md
           - 准备项目:
-              - 项目工作区: content/02_usage/15_workspaces.md
+              - 任务工作区: content/02_usage/15_workspaces.md
               - 运行模式总览: content/01_start/01_modes_overview.md
           - 启动任务:
               - Global Agent: content/02_usage/13_global_agent.md
@@ -215,7 +215,7 @@ plugins:
             任务生命周期: Task Lifecycle
             准备项目: Prepare a Project
             运行模式总览: Run Modes
-            项目工作区: Project Workspaces
+            任务工作区: Task Workspaces
             启动任务: Start a Task
             MCP 接入: MCP Integration
             LangChain 直连: Direct API with LangChain

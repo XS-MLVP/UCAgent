@@ -831,10 +831,10 @@ def test_relaunch_preserves_canonical_workspace():
 
 
 def test_manual_relaunch_reads_canonical_project_identity(tmp_path):
-    from ucagent.util.project import allocate_task_workspace, declare_project
+    from ucagent.util.workspace_identity import allocate_task_workspace, write_workspace_identity
     server = MasterApiServer(workspace=str(tmp_path))
     task_id, root = allocate_task_workspace(tmp_path, "Adder", "toffee-ut:ut")
-    declare_project(root, "single", "Adder", task_id=task_id, workflow="toffee-ut:ut", prepared=True)
+    write_workspace_identity(root, "single", "Adder", task_id=task_id, workflow="toffee-ut:ut", prepared=True)
     target = server._resolve_relaunch_target(sub_workspace=root.name)
     assert target["task_id"] == task_id
     assert target["workspace"]["workspace_dir"] == str(root)
@@ -846,7 +846,7 @@ def test_manual_relaunch_rejects_unregistered_directory(tmp_path):
     root = tmp_path / "unregistered/.ucagent"
     root.mkdir(parents=True)
     (root / "ucagent_info.json").write_text('{"dut_name":"Adder"}')
-    with pytest.raises(ValueError, match="existing Single task directory"):
+    with pytest.raises(ValueError, match="prepared Single task"):
         server._resolve_relaunch_target(sub_workspace="unregistered")
     server.stop()
 

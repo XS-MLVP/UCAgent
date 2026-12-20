@@ -139,7 +139,7 @@ ucagent --as-master 0.0.0.0:9900
 ucagent web_management --as-master
 ```
 
-> 通过首页 **Projects** 创建或打开 single/multi 项目；管理目录和业务项目目录可以分开。CLI/Web 共用的目录、输入与恢复规则见[项目工作区](../../docs/content/02_usage/15_workspaces.md)，Master 运行方式见[Web Master 指南](../../docs/content/02_usage/07_web_master.md)。
+> 在 **Launch** 创建 Single 或 Multi 任务。**Task** 自动展示同一管理根下已执行的编号 Single 和 Global 启动的 Super。CLI 和 Web 的目录与恢复规则见[任务工作区](../../docs/content/02_usage/15_workspaces.md)，操作步骤见[Web Master 指南](../../docs/content/02_usage/07_web_master.md)。
 
 ### Web 面板
 

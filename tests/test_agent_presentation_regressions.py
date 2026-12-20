@@ -192,7 +192,9 @@ def test_real_task_pages_match_test_transport_boundaries(managed, count):
     fake = Client()
     for index in range(count):
         key = f'page-{index:03d}'
-        row = {'task_id': key, 'client_id': 'run', 'process_status': 'stopped'}
+        status = ('stopped', 'running', 'failed', 'starting')[index % 4]
+        row = {'task_id': key, 'client_id': f'run-{index}', 'process_status': status,
+               'cmd_api': {'status': 'starting' if status == 'starting' else 'running'}}
         fake.rows[key] = row
         server._tasks[key] = row
     server._save_db()

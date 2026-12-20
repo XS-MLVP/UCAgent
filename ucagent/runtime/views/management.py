@@ -7,7 +7,6 @@ from ucagent.core.multi_agent.global_agent.session_contracts import ID_PATTERN
 from ucagent.runtime.agent_view import DISPLAY_FIELDS, freeze_display, label_sub_agents, project_sub_status, task_summary
 from ucagent.runtime.task_contracts import TaskNotFound
 from ucagent.util.log_files import read_text_log, sub_log_path
-from ucagent.util.project import read_project
 from ucagent.util.redaction import redact_config
 
 
@@ -18,34 +17,6 @@ class ManagementViews:
         """Bind the current database and queue, including after a Master restart."""
         self.store = store
         self.queue = queue
-
-    def projects(self, public_task):
-        """Isolate a missing or invalid project identity from other registered projects."""
-        projects = []
-        for ws in self.store.workspaces.values():
-            if not ws.get("project_mode"):
-                continue
-            row = {"project_id": ws["workspace_id"], "workspace": ws["workspace_dir"], "mode": ws["project_mode"]}
-            task = self.store.tasks.get(ws["task_id"])
-            status = ws.get("workflow_preparation", {}).get("status")
-            if status in {"pending", "preparing", "failed", "interrupted"}:
-                if not task:
-                    continue
-                row.update(prepared=False, preparation_status=status, dut=task.get("dut_name"))
-            else:
-                try:
-                    identity = read_project(ws["workspace_dir"])
-                    if identity is None:
-                        raise ValueError("Project identity is missing; restore the project directory before opening it")
-                    row.update(identity)
-                except (ValueError, OSError) as error:
-                    row["error"] = str(error)
-            if task and task["workspace_id"] != ws["workspace_id"]:
-                row["error"] = "Task number already used by another project. Open a separate Master."
-                task = None
-            row["task"] = public_task(task, include_logs=False) if task else None
-            projects.append(row)
-        return projects
 
     def agents(self, *, page, page_size, sort_by, sort_desc, include_offline, include_self, cutoff, q):
         """Select registered instances by indexed heartbeat facts, independent of process status."""
@@ -240,7 +211,7 @@ class ManagementViews:
             raise ValueError("Invalid task/client/cursor")
         task = self.store.resolve_execution(task_id, client_id)
         if task.get("agent_role") in {"single", "global"}:
-            from ucagent.runtime.project_runs import run_directory
+            from ucagent.runtime.executions import run_directory
             root = run_directory(task["workspace_dir"], client_id)
         else:
             root = self.store.root / "task_history" / task_id / client_id

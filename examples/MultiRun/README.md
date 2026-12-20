@@ -3,7 +3,7 @@
 
 ### API 方式
 
-在API模式下，不同workspace下的UCAgent是独立的，因此不同任务可以在多个终端同时运行。CLI 省略 workspace 时统一使用 `./workspace`，不要在多个终端重复省略路径来创建新项目。single/multi 和 Web Projects 的并行启动、日志和恢复规则见[多实例教程](../../docs/content/04_case/01_multirun.md)与[项目工作区](../../docs/content/02_usage/15_workspaces.md)。
+同一管理根下可以并行执行多个编号任务。需要独立的 Global 控制器时，给每个控制器指定不同的管理根。CLI 省略 workspace 时默认使用 `./workspace`。并行启动、日志和恢复规则见[多实例教程](../../docs/content/04_case/01_multirun.md)与[任务工作区](../../docs/content/02_usage/15_workspaces.md)。
 
 从仓库根目录运行。先在各终端按[普通模式](../../docs/content/01_start/02_normal_mode.md)配置 `OPENAI_MODEL`、`OPENAI_API_BASE` 和 `OPENAI_API_KEY`，再准备并启动各自的任务：
 

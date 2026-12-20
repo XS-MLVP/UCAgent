@@ -209,11 +209,11 @@ Visit `http://localhost:8800` to open the dashboard.
 
 ### Basic operations
 
-1. Open **Projects** and enter the project workspace. For a new project, select `multi`, set Backend to `opencode`, and click **Create / open project**. For an existing CLI project, enter its workspace path and use **Read existing project**.
-2. Click **Start / resume**, then **Open console** to enter Global and describe your verification task.
+1. Open **Launch**, choose an application workflow and select **Single** or **Multi**.
+2. Select the inputs, review the DUT, backend and command preview, then click **Launch Task**. CLI tasks in the same workspace appear in the task list automatically.
 3. Use **Task** to inspect execution status, preparation logs, and runtime logs. Use the stop action to interrupt a task when needed.
 4. In the dashboard's Agent list, click **Open** to open the Agent control page and inspect stages and artifacts. Click **Web Terminal** for an online terminal. If the button is unavailable, run `terminal_api_start` in that Agent's command input to enable the terminal service.
-5. On your next visit, open the same workspace in **Projects** and click **Start / resume** to continue the project.
+5. Restart Master with the same workspace. In **Task**, open the task details to inspect history or select **Resume task** when available.
 
 ### Upload files and review results
 

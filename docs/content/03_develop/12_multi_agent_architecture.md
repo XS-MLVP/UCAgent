@@ -32,17 +32,17 @@ Global 宿主：持久对话、目录、任务复用与结果通知
 
 启动层负责组装这些组件并注入服务端点和启动能力，核心模块不会反向导入运行层或界面层来起网络服务。multi 模式下的跨工作流选择由 Global 负责，见[工作流接力](../02_usage/12_workflow_handoff.md)。
 
-## 项目路径与所有权
+## 工作区路径与所有权
 
-`util/project.py` 定义共享目录和身份规则。`launcher/preparation.py` 持有各执行目录的控制锁，分开传递 `project_root` 和任务 workspace。Single 与 Super 在各自目录使用 `.ucagent/project.json`，Global 使用 `global/.ucagent/global.json`。Master 管理数据库和准备队列。源码发现排除同级任务、控制器状态和日志。
+`util/workspace_identity.py` 分配编号并校验身份。`launcher/preparation.py` 持有执行锁，分开传递 `launch_root` 和运行目录。Single 和 Super 使用任务目录的 `.ucagent/workspace.json`，Global 使用 `global/.ucagent/global.json`。
 
-`runtime/project_runs.py` 维护本机项目执行标识、私有连接登记和只读快照。启动层为项目控制进程装配回环监听，复用 CMD 服务和既有运行时。Web 通过 `api_master/project_routes.py` 校验允许根目录并代理访问。附加 TUI 通过 `interfaces/server/project_client.py` 读取同一组查询。Global 的 `api_cmd/session_routes.py` 校验任务可见范围，`actor_proxy.py` 将任务页面绑定到执行与尝试。离线任务树由 `SavedGlobalViews` 读取，不启动 Master。
+`runtime/executions.py` 保存本机执行快照与私有回环端点。`api_master/workspaces.py` 只发现同根编号 Single，核对目录身份与当前执行，复用任务历史和 CMD 代理。`interfaces/server/workspace_client.py` 为 TUI 提供本机连接。Global 的离线任务树由 `SavedGlobalViews` 读取。
 
-`util/project.py` 统一分配任务序号并生成目录名，`runtime/task_workspaces.py` 为 Single 和 Super 构造同一种准备作业。CLI 在启动流程中等待准备完成，Make 转发 CLI 参数，Master 将准备作业放入现有任务队列。Web 的 `api_master/manual_launch.py` 负责表单与 DUT 来源适配，任务分配、准备、进程执行及恢复继续复用共享实现。
+`runtime/task_workspaces.py` 为 Single 和 Super 构造同一种准备作业。CLI 在启动流程中等待准备完成，Make 转发 CLI 参数，Master 将准备作业放入现有任务队列。Web 的 `api_master/manual_launch.py` 负责表单与 DUT 来源适配，任务分配、准备、进程执行及恢复继续复用共享实现。
 
-`api_master/projects.py` 将项目根登记到现有工作区存储，复用 launch/relaunch 和任务执行器，校验相同的项目身份和控制锁，不另建调度器。独立 Web Master 将管理记录写入 `.ucagent/master_db/`，自己的控制状态写入 `.ucagent/master/`，避免覆盖业务项目的阶段检查点。目录、配置和使用限制以[项目工作区](../02_usage/15_workspaces.md)为准。
+Master 将管理记录写入 `.ucagent/master_db/`，将自身控制状态写入 `.ucagent/master/`。任务详情返回当前可用操作，连接和控制请求须核对执行标识。详见[任务工作区](../02_usage/15_workspaces.md)。
 
-`tests/test_project_workspaces.py` 覆盖默认路径、独占锁、CLI/Web 互开、single/single、multi/multi 及混合项目的独立生命周期、本地插件发现和 Global→Super→Sub 完成链；`tests/test_project_page.js` 覆盖页面登记与执行控制。
+`tests/test_workspace_discovery.py` 和 `tests/test_workspace_attachment.py` 覆盖发现、锁、跨入口恢复、历史和管理根隔离。`tests/test_manual_launch.py` 覆盖 Web 表单、准备与队列。
 
 ## Master 与 runtime 的边界
 

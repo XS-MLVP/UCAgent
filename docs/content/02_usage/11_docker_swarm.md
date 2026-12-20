@@ -175,7 +175,7 @@ HTTP 200 或 401 均表示服务已响应；如果失败，使用 `docker servic
 | `UCAGENT_MASTER_SOURCE` | 空 | 可选的宿主机源码目录，挂载到 Master 和子任务的 `/UCAgent` |
 | `ARGS` | 空 | 追加到 Master CLI 的 UCAgent 参数 |
 
-该目标显式传入 `SWARM_MASTER_PERSIST`（默认是 manager 上的 `/tmp/ucagent_master`），用来覆盖裸 CLI 的 `./workspace` 默认值。需要注意的是，Web Projects 在本地进程中运行，Swarm 任务则通过 Launch 页面发起。长期运行时，建议为 Master 指定专用目录，例如：
+该目标显式传入 `SWARM_MASTER_PERSIST`（默认是 manager 上的 `/tmp/ucagent_master`），用来覆盖裸 CLI 的 `./workspace` 默认值。通过 **Launch** 选择 Single 和 `docker_swarm` 发起任务。长期运行时，建议为 Master 指定专用目录，例如：
 
 ```bash
 sudo mkdir -p /srv/ucagent/master

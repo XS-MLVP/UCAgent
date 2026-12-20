@@ -314,7 +314,11 @@ def resolve_agent_config(cfg, scope=None, *, profile_agent=None):
         raise ValueError("Sub agent settings do not support loop_settings or embed")
     data = cfg.as_dict()
     data.pop("agent", None)
+    # Resolved template values are a plain mapping consumed by checkers and runtime snapshots.
+    templates = data.pop("_temp_cfg", None)
     result = Config(deepcopy(data))
+    if templates is not None:
+        result._temp_cfg = deepcopy(templates)
     paths = ["common.agent"]
     if scope == "single":
         paths.append("single.agent")

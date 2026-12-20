@@ -6,7 +6,7 @@ from ucagent.launcher.workspace import prepare_workspace
 from ucagent.util.log import init_log_logger, init_msg_logger
 from ucagent.util.config import resolve_user_config_file, get_config, discovery_overrides
 from ucagent.core.multi_agent.mode import agent_role
-from ucagent.util.project import project_path, declare_project, read_project, controller_lock, global_workspace, source_roots
+from ucagent.util.workspace_identity import workspace_path, write_workspace_identity, read_workspace_identity, controller_lock, global_workspace, source_roots
 from pathlib import Path
 import os
 
@@ -15,21 +15,21 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
     """Resolve workspace, workflow, configuration and launch plan once for application assembly."""
     options = dict(request.task_options)
     options["workspace"] = prepare_workspace(
-        options.get("workspace") or str(project_path()), options["dut_name"], request.workspace_base,
+        options.get("workspace") or str(workspace_path()), options["dut_name"], request.workspace_base,
         temporary_prefix=request.temporary_prefix, create_workspace=request.create_workspace,
         create_dut=request.create_dut, cleanup=cleanup,
     )
-    configuration_workspace = str(project_path(options["workspace"]))
+    configuration_workspace = str(workspace_path(options["workspace"]))
     options["workspace"] = configuration_workspace
     discovery = get_config(options.get("config_file"), discovery_overrides(options.get("cfg_override")),
                            configuration_workspace, discovery=True)
     discovery.update_template({"WORKSPACE": configuration_workspace, "DUT": options["dut_name"],
                                "OUT": options.get("output") or ""})
-    project = Path(configuration_workspace)
+    root = Path(configuration_workspace)
     role = agent_role(discovery)
     internal_super = discovery.get_value("agent_run.agent_role") == "super"
     mode = "multi" if role == "global" else "super" if internal_super else "single"
-    identity = read_project(project)
+    identity = read_workspace_identity(root)
     application_selectors = None
     auxiliary = False
     if not request.master and not request.emulate_config:
@@ -73,17 +73,17 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
                     raise ValueError("Selected application workflow does not match the task directory")
         if mode == "single" and not (identity and identity["mode"] == "single") and workflow_task:
             source = request.source
-            if source is None and (request.create_dut or (project / options["dut_name"]).is_dir()):
-                source = str(project / options["dut_name"])
+            if source is None and (request.create_dut or (root / options["dut_name"]).is_dir()):
+                source = str(root / options["dut_name"])
             if source is None:
                 raise ValueError("Creating a Single task requires --source DUT_DIRECTORY; resume by passing its task directory")
             from ucagent.runtime.task_workspaces import prepare_new_task
             loaded, workflow = selected
-            project = prepare_new_task(workspace_root=project, source=source,
+            root = prepare_new_task(workspace_root=root, source=source,
                 dut=options["dut_name"], workflow_ref=f"{loaded.plugin.name}:{workflow.name}",
                 workflow=workflow, task_name=request.task_name, options=request.preparation)
-            identity = read_project(project)
-            configuration_workspace = options["workspace"] = str(project)
+            identity = read_workspace_identity(root)
+            configuration_workspace = options["workspace"] = str(root)
         elif mode in {"single", "super"} and workflow_task:
             if identity is None or identity["mode"] != mode:
                 raise ValueError("Internal Super requires its allocated task directory")
@@ -93,29 +93,29 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
                 raise ValueError("Task name must match the existing task directory")
         if cleanup is not None:
             from ucagent.util.persistence import DirectoryLease
-            lease = DirectoryLease(controller_lock(project, mode))
+            lease = DirectoryLease(controller_lock(root, mode))
             cleanup.callback(lease.close)
         if mode in {"single", "super"} and workflow_task:
-            declare_project(project, mode, options["dut_name"], task_id=identity["task_id"],
+            write_workspace_identity(root, mode, options["dut_name"], task_id=identity["task_id"],
                             workflow=identity["workflow"], task_name=identity.get("task_name"))
         elif mode == "multi":
-            declare_project(project, mode, options["dut_name"])
+            write_workspace_identity(root, mode, options["dut_name"])
     if role == "global" or request.master:
         roots = discovery.get_value("multi.global.policy.workspace_roots", [])
         manager = None
         if role == "global" and not request.emulate_config:
             from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
-            manager = MasterTaskClient.discover(project)
+            manager = MasterTaskClient.discover(root)
         if roots == []:
             if manager:
                 roots = manager.source_roots[1:]
             else:
-                saved = read_project(project) or {}
+                saved = read_workspace_identity(root) or {}
                 roots = saved.get("launch", {}).get("override", {}).get("multi.global.policy.workspace_roots")
                 roots = roots or [Path.cwd()]
         if request.source is not None:
             roots = [*roots, str(Path(request.source).resolve())]
-        resolved = source_roots(project, roots)[1:]
+        resolved = source_roots(root, roots)[1:]
         if manager:
             outside = [str(path) for path in resolved
                        if not any(path.is_relative_to(allowed) for allowed in manager.source_roots)]
@@ -127,24 +127,24 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
         overrides.append({"multi.global.policy.workspace_roots": [str(path) for path in resolved]})
         options["cfg_override"] = overrides
     if request.master:
-        options["workspace"] = str(project / ".ucagent/master")
+        options["workspace"] = str(root / ".ucagent/master")
         Path(options["workspace"]).mkdir(parents=True, exist_ok=True)
     if role == "global":
-        execution_root = global_workspace(project)
+        execution_root = global_workspace(root)
         execution_root.mkdir(parents=True, exist_ok=True)
         overrides = options.get("cfg_override")
         overrides = list(overrides) if isinstance(overrides, list) else [overrides or {}]
-        overrides.append({"multi.global.policy.project_root": str(project)})
+        overrides.append({"multi.global.policy.launch_root": str(root)})
         options.update(workspace=str(execution_root), cfg_override=overrides)
     # Resolve the workspace before opening log files inside it.
     if request.log_file or request.msg_file or request.log:
-        log_dir = project / "log"
+        log_dir = root / "log"
         if request.master:
             log_dir /= "master"
         elif role == "global":
             log_dir /= "global"
-        log_file = str((project / request.log_file).resolve() if request.log_file else log_dir / "ucagent-log.log")
-        msg_file = str((project / request.msg_file).resolve() if request.msg_file else log_dir / "ucagent-msg.log")
+        log_file = str((root / request.log_file).resolve() if request.log_file else log_dir / "ucagent-log.log")
+        msg_file = str((root / request.msg_file).resolve() if request.msg_file else log_dir / "ucagent-msg.log")
         if log_file == msg_file:
             raise ValueError("System and message logs must use different files")
         multi = discovery.get_value("runtime_options.agent_mode", "single") == "multi"
@@ -183,26 +183,26 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
             options.get("config_file"), os.path.expanduser("~"), prepared.cfg.get_value("lang", "zh"))
         # A startup Super belongs to its own task. Reopening Global must not resubmit it.
         selected = () if role == "global" else prepared.applications
-        project_launch = {"backend": prepared.cfg.get_value("agent.backend.key_name"),
+        workspace_launch = {"backend": prepared.cfg.get_value("agent.backend.key_name"),
                           "applications": list(selected)}
         if config_path:
-            project_launch["config"] = str(Path(config_path).resolve())
+            workspace_launch["config"] = str(Path(config_path).resolve())
             if options.get("config_file"):
                 # A later Web process resolves relative paths from a different working directory.
-                options["config_file"] = project_launch["config"]
+                options["config_file"] = workspace_launch["config"]
         if role == "global":
-            project_launch["override"] = {
-                "multi.global.policy.workspace_roots": [str((project / path).resolve())
+            workspace_launch["override"] = {
+                "multi.global.policy.workspace_roots": [str((root / path).resolve())
                     for path in prepared.cfg.get_value("multi.global.policy.workspace_roots", [])],
             }
-            options["config_file"] = project_launch.get("config")
+            options["config_file"] = workspace_launch.get("config")
         elif options.get("output") is not None:
-            project_launch["output"] = options["output"]
-        declare_project(project, mode, options["dut_name"],
+            workspace_launch["output"] = options["output"]
+        write_workspace_identity(root, mode, options["dut_name"],
                         task_id=identity["task_id"] if mode == "single" else None,
                         workflow=identity["workflow"] if mode == "single" else None,
                         task_name=identity.get("task_name") if mode == "single" else None,
-                        launch=project_launch)
+                        launch=workspace_launch)
     from ucagent.core.agent.settings import launch_settings
     from ucagent.core.backends import get_backend_class
     launch = launch_settings(prepared.cfg)
@@ -212,18 +212,18 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
         options["no_embed_tools"] = (prepared.cfg.get_value("runtime_options.agent_mode") == "single"
                                       or not get_backend_class(prepared.cfg).capabilities.model_rounds)
     from dataclasses import replace
-    prepared = replace(prepared, project_root=str(project))
+    prepared = replace(prepared, launch_root=str(root))
     options["initial_workflow"] = prepared.initial_workflow
     request = replace(request, task_options=options)
     plan = build_launch_plan(request, prepared.cfg)
     if request.switch_config:
         if (request.master or request.emulate_config or request.prepare_only or internal_super
                 or cleanup is None or not identity):
-            raise ValueError("A configuration switch requires a registered project and its controller lease")
+            raise ValueError("A configuration switch requires a task workspace and its controller lease")
         from ucagent.util.functions import ucagent_info_path
         from ucagent.util.progress import switch_progress_config
         info = ucagent_info_path(prepared.workspace, prepared.cfg.get_value("vmanager.progress_file"))
-        switch_progress_config(info, options.get("config_file"), project_root=project)
+        switch_progress_config(info, options.get("config_file"), launch_root=root)
 
     options.update(
         template_dir=prepared.template_dir, plugins=list(prepared.plugins),

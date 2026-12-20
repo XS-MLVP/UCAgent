@@ -144,7 +144,7 @@ def build_argument_parser(prog="ucagent", *, discovery=False, application: Plugi
                 "  %(prog)s workspace Adder --mcp-server")
     if prog == "ucagent":
         examples = ("The default workflow for a new direct task is toffee-ut:ut.\n"
-                    "Subcommands: attach, prepare-workspace, clean-project. Use --list-apps to list applications.\n\n"
+                    "Subcommands: attach, prepare-workspace, clean-workspace. Use --list-apps to list applications.\n\n"
                     + examples + "\n  %(prog)s toffee-ut workspace Adder"
                     "\n  %(prog)s --as-master\n  %(prog)s --list-apps")
     parser = _TaskArgumentParser(
@@ -716,16 +716,16 @@ def get_args(argv=None) -> argparse.Namespace:
     selector.add_argument("arguments", nargs=argparse.REMAINDER)
     parsed, leading_options = selector.parse_known_args(arguments)
     name, *remaining = parsed.arguments or [""]
-    if not leading_options and name in {"attach", "prepare-workspace", "clean-project"}:
+    if not leading_options and name in {"attach", "prepare-workspace", "clean-workspace"}:
         from .attach import add_attach_arguments
         from .workspace_preparation import add_preparation_arguments
 
         commands = argparse.ArgumentParser(prog="ucagent")
         subparsers = commands.add_subparsers(dest="subcommand", required=True)
-        add_attach_arguments(subparsers.add_parser("attach", description="Open a running project or its saved execution in the TUI", allow_abbrev=False))
+        add_attach_arguments(subparsers.add_parser("attach", description="Open a running workspace or its saved execution in the TUI", allow_abbrev=False))
         add_preparation_arguments(subparsers.add_parser("prepare-workspace", description="Prepare a workspace for a workflow", allow_abbrev=False))
-        clean = subparsers.add_parser("clean-project", description="Delete one stopped project, including its inputs and history", allow_abbrev=False)
-        clean.add_argument("--workspace", default="workspace", help="Project directory to delete (default: ./workspace)")
+        clean = subparsers.add_parser("clean-workspace", description="Delete one stopped workspace, including its inputs and history", allow_abbrev=False)
+        clean.add_argument("--workspace", default="workspace", help="Workspace directory to delete (default: ./workspace)")
         args = commands.parse_args(arguments)
         if args.subcommand == "attach" and args.sub and not args.agent:
             commands.error("--sub requires --agent")

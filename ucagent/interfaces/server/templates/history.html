@@ -28,33 +28,25 @@ function element(tag, text) { const node = document.createElement(tag); node.tex
 async function load() {
   const params = new URLSearchParams(location.search);
   const task = params.get('task'), client = params.get('client'), sub_id = params.get('sub');
-  const project=params.get('project'),agent=params.get('agent');
-  if ((!project&&!task) || !client) throw new Error('Task and execution identities are required.');
+  if (!task || !client) throw new Error('Task and execution identities are required.');
   const scoped=location.pathname?.endsWith('/'+'api/session/history/');
   const root=scoped?location.pathname.slice(0,-'api/session/history/'.length):'';
   if(scoped){
     document.getElementById('back').textContent='Back to Global';
     document.getElementById('back').href=root;
-  }else if(project){
-    document.getElementById('back').textContent='Back to projects';
-    document.getElementById('back').href='/projects/';
   }else document.getElementById('back').href = `/task/#task-${encodeURIComponent(task)}`;
-  const path = project?`/api/projects/${encodeURIComponent(project)}/history/${encodeURIComponent(client)}`:`/api/task/${encodeURIComponent(task)}/` + (sub_id
+  const path = `/api/task/${encodeURIComponent(task)}/` + (sub_id
     ? `sub/${encodeURIComponent(client)}/${encodeURIComponent(sub_id)}` : `execution/${encodeURIComponent(client)}`);
-  const selection=new URLSearchParams();
-  if(agent)selection.set('agent',agent);
-  if(sub_id)selection.set('sub',sub_id);
   const actor=new URLSearchParams({task_id:task,client_id:client,sub_id:sub_id||'',live:'false'});
-  const response = await fetch(scoped?root+'api/session/actor?'+actor:path+(project?'?'+selection:''));
+  const response = await fetch(scoped?root+'api/session/actor?'+actor:path);
   if (!response.ok) throw new Error(`Unable to read execution: HTTP ${response.status}`);
   const data = await response.json();
   const base = scoped?data:data.sub || data.task;
-  const row = base.display_snapshot ?? base;
+  const row = base.display_snapshot ?? base.runtime_snapshot ?? base;
   const byId=id=>document.getElementById(id);
   for(const row of [...(base.agents||[]),...(base.children||[])]){
     const link=element('a',row.display_name||row.sub_id||row.task_id);
     const next=new URLSearchParams(params);
-    if(project)next.set('agent',agent||row.task_id);
     if(row.sub_id)next.set('sub',row.sub_id);
     link.href='?'+next;
     byId('actors').append(link,' · ');
@@ -63,23 +55,23 @@ async function load() {
     tabs:{message:byId('message'),console:byId('console')},request:async url=>{
       const query=new URL(url,location.href).searchParams;
       query.set('client_id',client);
-      for(const [key,value] of selection)query.set(key,value);
       if(!query.has('after'))query.set('recent','true');
       if(sub_id){query.set('sub_id',sub_id);query.set('sub_attempt',base.sub_attempt);}
       if(scoped)query.set('task_id',task);
-      const endpoint=scoped?root+'api/session/events':project?path+'/events':`/api/task/${encodeURIComponent(task)}/events`;
+      const endpoint=scoped?root+'api/session/events':`/api/task/${encodeURIComponent(task)}/events`;
       const response=await fetch(endpoint+'?'+query);
       if(!response.ok)throw Error('Execution transcript unavailable');
       return response.json();
     }});
-  const files=project&&!agent?row.saved_files||[]:Object.keys(base.artifacts||{});
+  const copies=!scoped&&Array.isArray(base.saved_files);
+  const files=copies?base.saved_files:Object.keys(base.artifacts||{});
   for(const name of files){
     const entry=element('div','');
-    const file=element(project&&!agent?'a':'span',name);
-    if(project&&!agent)file.href=path+'/file?'+new URLSearchParams({path:name});
+    const file=element(copies?'a':'span',name);
+    if(copies)file.href=path+'/file?'+new URLSearchParams({path:name});
     entry.append(file);byId('artifacts').append(entry);
   }
-  if(!files.length)byId('artifacts').textContent='No saved artifacts available.';
+  if(!files.length)byId('artifacts').textContent=base.archive_error||'No saved artifacts available.';
   byId('viewer').disabled=!files.length;
   byId('viewer').onclick=async()=>{
     const response=await fetch((scoped?root+'api/session/viewer?':'/api/history/viewer?')+params,{method:'POST'});
@@ -87,11 +79,11 @@ async function load() {
     if(response.ok)location.assign(scoped?root+data.url.slice(1):data.url);
     else byId('viewer-status').textContent=data.detail;
   };
-  document.getElementById('title').textContent = base.display_name || `${project||task} · ${sub_id || client}`;
+  document.getElementById('title').textContent = base.display_name || `${task} · ${sub_id || client}`;
   document.getElementById('status').textContent = `${base.task_outcome || base.status || base.process_status} · Read-only`
     + (row.captured_at ? ` · Saved ${new Date(row.captured_at * 1000).toLocaleString()}` : '')
     + (row.partial ? ' · Some historical fields are unavailable' : '');
-  const stages = row.mission?.stages || base.stages || [];
+  const stages = row.mission?.stages || row.stages || base.stages || [];
   for (const stage of stages) {
     const tr = document.createElement('tr');
     for (const text of [stage.title || stage.name, stage.is_skipped ? 'Skipped' : (stage.is_completed || stage.completed) ? 'Completed' : 'Unfinished', stage.fail_count ?? 'Unavailable', stage.time_cost ?? 'Unavailable']) tr.append(element('td', text));

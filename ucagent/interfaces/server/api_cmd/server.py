@@ -218,7 +218,7 @@ class ControlApiServer:
                 )
 
         app.add_middleware(_AuthMiddleware)
-        if hasattr(self.host_control, "project_root"):
+        if hasattr(self.host_control, "execution_root"):
             from ucagent.interfaces.server.api_cmd.session_routes import register_session_routes
             register_session_routes(app, self)
             if hasattr(self.host_control, "agent_sessions"):

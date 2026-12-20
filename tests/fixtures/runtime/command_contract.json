@@ -3759,7 +3759,7 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
-      "path": "tests/test_project_attachment.py",
+      "path": "tests/test_workspace_attachment.py",
       "markers": [
         "business_command"
       ],
@@ -3944,6 +3944,14 @@
       ],
       "kind": "test",
       "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
+      "path": "tests/test_workspace_access.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage"
     },
     {
       "path": "tests/test_workspace_history.py",
@@ -4466,7 +4474,7 @@
       "review_scope": "inspect_command_usage"
     },
     {
-      "path": "ucagent/runtime/project_runs.py",
+      "path": "ucagent/runtime/executions.py",
       "markers": [
         "business_command"
       ],

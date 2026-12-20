@@ -1,4 +1,4 @@
-"""Safely remove one stopped project for the clean-project CLI."""
+"""Safely remove one stopped workspace for the clean-workspace CLI."""
 from contextlib import ExitStack
 import fcntl
 import os
@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 
 from ucagent.util.persistence import directory_scope
-from ucagent.util.project import read_project
+from ucagent.util.workspace_identity import read_workspace_identity
 
 
 def _workspace_path(workspace):
@@ -27,8 +27,8 @@ def _workspace_path(workspace):
     return root
 
 
-def clean_project(workspace):
-    """Delete one stopped project without deleting nested independent projects."""
+def clean_workspace(workspace):
+    """Delete one stopped workspace without deleting nested independent workspaces."""
     root = _workspace_path(workspace)
     if not root.exists():
         return False
@@ -36,9 +36,9 @@ def clean_project(workspace):
         runtime = root / '.ucagent'
         if runtime.is_symlink() or (any(root.iterdir()) and not runtime.is_dir()):
             raise ValueError(f"Not a managed workspace: {root}; expected a real .ucagent directory")
-        if (runtime / 'project.json').is_symlink():
-            raise ValueError(f"Project identity must not be a symlink: {runtime / 'project.json'}")
-        read_project(root)  # Validate an existing identity; preparation/Master roots have none.
+        if (runtime / 'workspace.json').is_symlink():
+            raise ValueError(f"Workspace identity must not be a symlink: {runtime / 'workspace.json'}")
+        read_workspace_identity(root)  # Validate an existing identity; preparation/Master roots have none.
         # Honor runtime file leases as well as the directory gate. Hold every
         # lease until deletion finishes; never unlink a live lock inode.
         if not os.access(root.parent, os.W_OK | os.X_OK):
@@ -49,13 +49,13 @@ def clean_project(workspace):
             if (directories or files) and not os.access(current, os.W_OK | os.X_OK):
                 raise PermissionError(f"Cannot clean protected directory: {current}. Restore its original permissions first.")
             if current != root and '.ucagent' in directories:
-                identity = current / '.ucagent/project.json'
+                identity = current / '.ucagent/workspace.json'
                 if (current / "global/.ucagent/global.json").exists():
-                    raise ValueError(f"Nested project must be cleaned separately first: {current}")
-                if identity.is_symlink() or (identity.exists() and read_project(current)["mode"] != "super"):
-                    raise ValueError(f"Nested project must be cleaned separately first: {current}")
+                    raise ValueError(f"Nested workspace must be cleaned separately first: {current}")
+                if identity.is_symlink() or (identity.exists() and read_workspace_identity(current)["mode"] != "super"):
+                    raise ValueError(f"Nested workspace must be cleaned separately first: {current}")
             for name in files:
-                if name not in {'controller.lock', 'writer.lock', 'project.lock'} and not name.endswith('.import.lock'):
+                if name not in {'controller.lock', 'writer.lock', 'workspace.lock'} and not name.endswith('.import.lock'):
                     continue
                 lock = current / name
                 if lock.is_symlink():

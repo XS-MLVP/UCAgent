@@ -1,5 +1,6 @@
 """Declare the RTL2Spec UCAgent plugin."""
 
+from functools import partial
 from pathlib import Path
 
 from ucagent import CommandRequirement, Plugin, PluginWorkflow
@@ -23,11 +24,16 @@ def prepare_generation(cfg, context: dict) -> dict:
     return {}
 
 
-def validate_fmagent_selection(cfg, context: dict, kind: str, enabled: bool) -> None:
-    """Enforce explicit workflow selection and protect native outputs only when enabled."""
+def validate_fmagent_settings(cfg, *, enabled):
+    """Check the selected variant before staging files or initializing the workflow."""
     settings = settings_from_cfg(cfg)
     if settings.enabled != enabled:
         raise ValueError("fmagent.enabled must match the selected -fmagent workflow; use the original workflow when disabled")
+
+
+def validate_fmagent_selection(cfg, context: dict, kind: str, enabled: bool) -> None:
+    """Enforce explicit workflow selection and protect native outputs only when enabled."""
+    validate_fmagent_settings(cfg, enabled=enabled)
     if enabled:
         workflow_paths(Path(context["WORKSPACE"]), context["DUT"], context["OUT"], kind)
 
@@ -108,6 +114,9 @@ def get_plugin() -> Plugin:
                 name="generic-design-document",
                 prepare_workspace=prepare_generic_workspace,
                 validate_launch_source=validate_generic_source,
+                source_categories={"main_verilog": "Main RTL", "rtl_extra": "HDL dependency", "spec": "Reference"},
+                source_suffixes={"rtl_extra": (".v", ".sv", ".vh", ".svh"), "spec": (".md",)},
+                validate_launch_settings=partial(validate_fmagent_settings, enabled=False),
                 launch_source_help="Select a module directory or inputs/<DUT>/, including rtl2spec.json and dependencies "
                                    "when present. Main RTL must declare the requested top module.",
                 config_file=root / "workflows" / "generic_design_document.yaml",
@@ -118,6 +127,8 @@ def get_plugin() -> Plugin:
         ),
     )
     enabled = tuple(replace(workflow, name=workflow.name + "-fmagent",
+                            validate_launch_settings=partial(validate_fmagent_settings, enabled=True),
+                            resume_blocker="FM-Agent requires a new task with empty outputs. Preserve the existing artifacts.",
                             launch_source_help=(workflow.launch_source_help +
                                 " Set fmagent.enabled: true in Config Path. Bind FM-Agent or provide fm_agent/ for reuse."
                                 if workflow.manual_launch else ""),

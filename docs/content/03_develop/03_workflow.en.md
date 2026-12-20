@@ -79,7 +79,7 @@ Later configuration layers replace each list as a whole, including `stage`, `che
 
 `workflow_config_file` is a configuration key or API argument for selecting a file baseline. Prefer an absolute path and avoid selecting a conflicting application workflow. The task launcher and `resolve_task_configuration` search for relative paths under `ucagent/core/locales/` and then the parent of the `ucagent` package. They also support the cross-application references below. Direct calls to `get_config(workflow_config_file=...)` resolve relative paths against the current working directory.
 
-The project root is resolved before workspace configuration discovery; its default is `<launch cwd>/workspace`. Explicit `--config` paths retain the search rules above. `{WORKSPACE}` in an executing workflow remains its actual execution directory: the project root for single and the Super workspace for multi. Changing the project root does not rename `{OUT}`. See [Project Workspaces](../02_usage/15_workspaces.md).
+The management root defaults to `<launch-directory>/workspace`. Explicit `--config` paths follow the search rules above. In a numbered Single or Super workflow, `{WORKSPACE}` is the task directory. Changing the management root does not rename `{OUT}`. See [Task Workspaces](../02_usage/15_workspaces.md).
 
 Common template variables:
 

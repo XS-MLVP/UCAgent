@@ -49,9 +49,9 @@ Framework internals import their own modules directly, while plugins should rely
 
 The package root exports:
 
-`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `prepare_new_task`, `read_project`, `task_directory`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`.
+`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `prepare_new_task`, `read_workspace_identity`, `task_directory`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`.
 
-A dedicated application launcher can call `prepare_new_task(workspace_root=..., source=..., dut=..., workflow_ref=..., workflow=...)` once to prepare a numbered Single. Keep the returned path. For a restart, resolve the saved identity with `task_directory(root, task_id, dut_name, workflow, task_name=None)` and check the mode, DUT, workflow and prepared state with `read_project(path)`. Use `atomic_json(path, value)` for an application-owned binding and close each `DirectoryLease(lock_path)` after use.
+A dedicated application launcher can call `prepare_new_task(workspace_root=..., source=..., dut=..., workflow_ref=..., workflow=...)` once to prepare a numbered Single. Keep the returned path. For a restart, resolve the saved identity with `task_directory(root, task_id, dut_name, workflow, task_name=None)` and check the mode, DUT, workflow and prepared state with `read_workspace_identity(path)`. Use `atomic_json(path, value)` for an application-owned binding and close each `DirectoryLease(lock_path)` after use.
 
 Version and package information retains `__version__`, `__author__`, `__email__`,
 `__description__`, `banner`, and `SOURCE_TREE_RUNTIME`. Package-location discovery
@@ -663,8 +663,11 @@ Declare top-level business configuration sections with `Plugin(config_sections=(
 | `in_place_for` | Tuple of workflow names in this application whose prepared Single tasks can run this workflow explicitly without replacing their declared workflow. |
 | `prepare_workspace` / `preparation_schema` | Callback for preparing a new workspace and the type of its options. A schema requires the callback and must subclass `PreparationOptions`. |
 | `manual_launch` | Defaults to `True`. Set it to `False` for workflows that must open an existing project. Web Launch omits them and rejects direct preview and start requests. This flag applies only to creating tasks through Web Launch. |
-| `required_source_categories` | A tuple of distinct file roles. Each listed role requires exactly one selection in Web Launch. Use `"main_verilog"` for Main RTL and `"requirement"` for Verification Needs. The default `()` imposes no role requirements. |
-| `validate_launch_source` / `launch_source_help` | After checking the required roles, Web preview and submission call the optional read-only validator with keyword arguments `source`, `dut_name`, `categories` (relative path to file category) and `output`. Raise `ValueError` for invalid selections. Help text only provides instructions. |
+| `source_categories` / `source_suffixes` | Map role IDs to labels and roles to tuples of suffixes. The browser matches suffixes case-sensitively in declaration order. Web supplies `config` and `misc`. |
+| `required_source_categories` | Tuple of distinct declared roles, each requiring exactly one file. Defaults to `()`. |
+| `validate_launch_settings` | Preview and submission call the read-only `validate_launch_settings(cfg)` with the resolved child configuration. Raise `ValueError` for invalid settings. |
+| `resume_blocker` | For workflows that require a new task, explain why and give the next action. Empty by default. |
+| `validate_launch_source` / `launch_source_help` | After checking the required roles, Web preview and submission call the optional read-only validator with keyword arguments `source`, `dut_name`, `categories` (relative path to file category), `output` and `cfg` (the resolved child configuration). Raise `ValueError` for invalid selections. Help text only provides instructions. |
 | `guide_doc_paths` | Appends this workflow's exclusive runtime guide_doc |
 | `template_dir` | The specific template directory, e.g., `root / "templates" / "unit_design"`. Rendering looks under its parent for the workflow YAML's `template: unit_design` |
 | `template_target` | Workspace-relative target template, e.g., `{OUT}`; must stay inside the workspace and must not be its root or overlap a read-only directory |

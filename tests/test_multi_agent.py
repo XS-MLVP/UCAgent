@@ -79,6 +79,19 @@ def submit_ready(sub, **arguments):
     return tool(sub, "SubmitTaskResult", **arguments)
 
 
+def test_super_startup_cleanup_preserves_stage_loading_error(tmp_path, monkeypatch):
+    """A failed first load must not be reported as an operator pause during cleanup."""
+    from ucagent.core.stage.vmanager import StageManager
+
+    def fail_load(manager):
+        """Fail before the stage index and recovery state exist."""
+        raise ValueError("invalid workflow declaration")
+
+    monkeypatch.setattr(StageManager, "load_stages", fail_load)
+    with pytest.raises(ValueError, match="invalid workflow declaration"):
+        make_agent(tmp_path, config_overrides={"multi.super.launch.loop_msg": "Verify this design"})
+
+
 def test_single_mode_and_configuration_validation(tmp_path):
     """Default/single construction never reads unused role files or creates subs."""
     cfg = Config({'runtime_options': {'agent_mode': 'single'}, 'multi': {'sub': {'profiles': {'bad': {'system_file': 'missing'}}}}})

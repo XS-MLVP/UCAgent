@@ -13,7 +13,7 @@ Global 根据你的要求选择工作流。每个工作流任务由一个 Super 
 ucagent --agent-mode multi --backend opencode --tui --log
 ```
 
-默认创建或打开 `./workspace` 下的[项目工作区](15_workspaces.md)。在对话框里可以先问：
+默认创建或打开 `./workspace` 下的[任务工作区](15_workspaces.md)。在对话框里可以先问：
 
 > 当前项目有哪些可用的工作流？请列出各自需要的输入和能交付的文件，先不要启动任务。
 
@@ -28,7 +28,7 @@ Global 会自动准备任务工作区并启动 Super，你可以在右侧边栏�
 工作流匹配和启动入口遵循以下规则：
 
 - 发起新的单元验证且未指定工作流时，Global 优先选用可用的 `toffee-ut:ut`；继续已有任务则沿用原工作流。只要未要求另开独立任务，Global 会优先复用唯一的兼容任务（有多个候选时会提示选择）。指定的源码目录须位于项目目录或已配置的来源根目录内。
-- `--agent-mode multi` 与 `--as-master` 是两种不同的启动入口，不能混在同一条启动命令中。Multi 模式会自动连接同一项目正在运行的 Master，或按需拉起同一个 Master 服务，因此 Web 与 Multi 共享任务、工作区、队列和控制接口。职责上，Global 负责跨工作流选型，Super 只负责当前选定工作流。
+- `--agent-mode multi` 与 `--as-master` 是两种不同的启动入口，不能混在同一条启动命令中。Multi 模式会自动连接同一管理根下运行的 Master，或按需拉起同一个 Master 服务，因此 Web 与 Multi 共享任务、工作区、队列和控制接口。职责上，Global 负责跨工作流选型，Super 只负责当前选定工作流。
 
 ## 提交后怎么跟进？
 
@@ -73,16 +73,16 @@ multi:
 - `max_parallel_supers` 限制同时准备或执行的 Super；profile 的 `super.delegation.max_parallel_subs` 限制该 Super 的 Sub 数量。
 - profile 的 `resources` 消耗同名容量。例如 simulator 容量为 1 时，相关 Super 串行执行。
 - `max_runs_per_request` 限制一个用户请求及其结果触发的后续启动，重试也消耗预算。`max_attempts` 限制失败序列中初次执行与重试的总次数；主动取消不作为失败计数，重连不消耗启动预算，原地续跑不会清零失败消耗。
-- 项目目录默认为启动目录下的 `workspace/`，可用位置参数或 `WORKSPACE` 指定；它保存项目状态，与 DUT 源码位置分开。默认搜索项目根和首次启动目录；非空 `workspace_roots` 可替换额外来源根列表，配置中的相对根按项目目录解析。
+- 管理根默认为启动目录下的 `workspace/`，可用位置参数或 `WORKSPACE` 指定。管理根保存运行状态，与 DUT 源码位置分开。默认搜索管理根和首次启动目录。非空 `workspace_roots` 可替换额外来源根列表，配置中的相对路径按管理根解析。
 - Global 在 `global/.ucagent/` 恢复会话。Master 持久保存任务身份及已验收的证据。
 
 ### 默认会话、续跑与自动退出
 
-关闭后重开 Global 会恢复任务关联、请求状态以及最近的用户/助手消息。之前被中断的模型调用会标为 `interrupted`（不会自动重放工具调用，且底层模型客户端的私有上下文不保证恢复）。同一管理根只允许一个 Master 写入数据库，同一项目只允许一个 Global 控制器。
+关闭后重开 Global 会恢复任务关联、请求状态以及最近的用户/助手消息。之前被中断的模型调用会标为 `interrupted`（不会自动重放工具调用，且底层模型客户端的私有上下文不保证恢复）。同一管理根只允许一个 Master 写入数据库，同一管理根只允许一个 Global 控制器。
 
-用 `--task-name Adder`、`MULTI_TASK_NAME=Adder` 或 `StartSuper(task_name="Adder", …)` 指定自定义任务名。新名称创建独立任务，重复名称只复用业务身份一致的任务。名称已被不兼容的任务占用时会报错。未指定名称时按默认规则匹配。控制任务时使用 `ListAgents` 返回的 ID。目录命名见[项目工作区](15_workspaces.md)。
+用 `--task-name Adder`、`MULTI_TASK_NAME=Adder` 或 `StartSuper(task_name="Adder", …)` 指定自定义任务名。新名称创建独立任务，重复名称只复用业务身份一致的任务。名称已被不兼容的任务占用时会报错。未指定名称时按默认规则匹配。控制任务时使用 `ListAgents` 返回的 ID。目录命名见[任务工作区](15_workspaces.md)。
 
-同根 Single 与 Super 一起展示。可用 `AgentStatus(task_id, view="message")` 或 `view="console"` 获取最近最多 8192 个字符的输出。只有用户明确要求时才能暂停、继续、指导或结束 Single。Single 不占用 Global 的执行预算，不触发自动后续任务，也不影响 Global 退出。路径和示例见[项目工作区](15_workspaces.md)。
+同根 Single 与 Super 一起展示。可用 `AgentStatus(task_id, view="message")` 或 `view="console"` 获取最近最多 8192 个字符的输出。只有用户明确要求时才能暂停、继续、指导或结束 Single。Single 不占用 Global 的执行预算，不触发自动后续任务，也不影响 Global 退出。路径和示例见[任务工作区](15_workspaces.md)。
 
 - **服务端口**：本地 Super 的自动服务端口在监听时由操作系统分配并上报给 Master（重启会重新分配）；显式指定的端口按指定值绑定，冲突时直接报错。
 
@@ -93,7 +93,7 @@ multi:
 - **请求预算与去重**：一条用户请求可关联多个 Super（由 `request_id` 归属并扣减启动预算），续跑、暂停与取消按消息、任务和操作去重（重放仅返回已有结果；取消后仍可用新的明确用户指令继续原任务，且不重置请求预算或失败计数）。若旧执行仍在关闭，新的续跑会等待旧进程退出（再次取消可撤回等待）；已完成的续跑记录不会因后续结束任务而被改写。
 - **自动通知边界**：状态通知可以推进用户预先交代的后续新任务，但不会自行继续、暂停或取消现有任务（包括不能借 `StartSuper` 绕过），遇到新中断时需由用户下达新指令。Global 重启后，未完成的控制操作标为 `blocked` 不再自动重放；在界面直接输入 `/continue TASK_ID`、`/pause TASK_ID` 或 `/cancel TASK_ID` 每次均算作一次新操作。
 
-控制记录保存在会话的 `session.sqlite3` 中。如果启动时提示需要导入控制记录，请先停止 Global，再对 `<project>/global/.ucagent/`执行 `python -m ucagent.runtime.task_store import-controls <session_directory>`：命令会先备份 `session.before-controls.sqlite3`，再原子转换记录（任务、工作区和预算保持不变，也不会自动启动任务），完成后重启 Global 核对状态再手动续跑。如果报控制记录缺失，请从已验证的备份恢复会话，不要删库绕过去重。
+控制记录保存在会话的 `session.sqlite3` 中。如果启动时提示需要导入控制记录，请先停止 Global，再对 `<workspace>/global/.ucagent/`执行 `python -m ucagent.runtime.task_store import-controls <session_directory>`：命令会先备份 `session.before-controls.sqlite3`，再原子转换记录（任务、工作区和预算保持不变，也不会自动启动任务），完成后重启 Global 核对状态再手动续跑。如果报控制记录缺失，请从已验证的备份恢复会话，不要删库绕过去重。
 
 Single 始终保留原身份。只有 DUT、工作流、源指纹、准备参数和业务配置一致的 Super 才能复用验收证据。普通隐藏输入（如 `.include/defs.vh`）也参与指纹。入队后输入发生变化，需针对更新后的源文件重新提交。
 
@@ -105,7 +105,7 @@ Single 始终保留原身份。只有 DUT、工作流、源指纹、准备参数
 
 ## DUT 选择与工作区准备
 
-`ListDUTs` 会对项目根和额外来源根目录执行有界扫描（最多 3 层子目录、2000 个目录，返回最多 200 个候选），识别原始 RTL 和 `<DUT>_RTL` 工作区并跳过隐藏运行目录。如果源码位于更深层目录或属于非 RTL 任务，请显式指定 `dut_name` 和 `source_workspace`（路径须在允许的根范围内，不可把 Global 运行状态目录当成输入）。
+`ListDUTs` 会对管理根和额外来源根目录执行有界扫描（最多 3 层子目录、2000 个目录，返回最多 200 个候选），识别原始 RTL 和 `<DUT>_RTL` 工作区并跳过隐藏运行目录。如果源码位于更深层目录或属于非 RTL 任务，请显式指定 `dut_name` 和 `source_workspace`（路径须在允许的根范围内，不可把 Global 运行状态目录当成输入）。
 
 `StartSuper` 会按任务解析 DUT、工作流和准备参数：
 
@@ -115,7 +115,7 @@ Single 始终保留原身份。只有 DUT、工作流、源指纹、准备参数
 
 ## 两种界面与导航
 
-Web 的 **Projects → Attach** 与本机 TUI 连接同一执行。Global 正常退出后，**History** 和 `ucagent attach` 都可以从该次执行最后保存的任务树进入 Single、Super 和 Sub。强制结束进程时可能只保留启动快照和已写入的输出。
+Global 控制器通过 CLI 或 TUI 操作。`ucagent attach` 可以连接本机控制器，正常退出后可浏览保存的任务树。强制退出时可能只保留初始快照和部分输出。Web Master 展示同根 Single 和 Super，可从 Super 进入 Sub。
 
 Global TUI 主体是对话，侧栏显示 Single、Super、Sub、工作流和执行状态。主对话只显示用户输入、模型消息及后端已公开输出的 thinking/reasoning；工具和框架日志、准备输出、`global_message: succeeded` 等操作结果与投递通知不进入 Messages。Global 请求失败显示在独立提示栏，实时事件仍可在 Console/API 查看；显式输入 `/help` 等界面命令时仍显示其响应。选择 Agent 打开详细消息，避免所有子级工具输出混在主对话里。
 
@@ -159,7 +159,7 @@ Console 保留滚动位置和自动跟随状态。`clear` / Shift-Right 只清�
 
 ## 从另一终端查看
 
-参数使用项目根目录。以下示例依次连接 single、Global、Super 和 Sub，任务与 Sub 标识请按实际 Agent 树填写。
+连接 Single 时传任务目录。连接 Global 或选择其 Super、Sub 时传管理根。以下示例中的任务与 Sub 标识请按实际 Agent 树填写。
 
 ```bash
 ucagent attach workspace/task-1@Adder@toffee-ut@ut
@@ -168,7 +168,7 @@ ucagent attach workspace --agent task-1
 ucagent attach workspace --agent task-1 --sub stage-001-prepare-sub-001
 ```
 
-attach 复用已有控制进程，不启动工作流。关闭查看窗口不停止执行。进程结束后可只读查看已保存的执行。用 `--execution <execution_id>` 指定以前的项目执行，完整标识是 History 链接中的 `client` 参数。受管任务另有各自的执行与尝试标识。Global 按工作流目录和源目录范围限制可见任务。
+`attach` 复用已有控制进程，关闭查看窗口不停止执行。进程结束后可只读查看已保存的执行。用 `--execution <execution_id>` 指定以前的本机执行。受管任务另有各自的执行与尝试标识。Global 按工作流目录和源目录范围限制可见任务。
 
 目前支持同根本地 Master 自动发现以及本地受管进程执行：连接外部已运行的 Master 时，关闭 Global 只是脱离视图；如果 Master 由当前 Global 拉起，关闭 Global 前会结束所引用任务的执行并保存进度（重开继续复用同一管理空间）。远程自动发现和受管工作流的容器执行暂未开放；另请注意，工作区和进程隔离不等同于操作系统级安全沙箱。
 
@@ -201,7 +201,7 @@ attach 复用已有控制进程，不启动工作流。关闭查看窗口不停�
 
 ### 状态与证据索引
 
-| 位置（相对项目目录） | 用途与边界 |
+| 位置（相对管理根） | 用途与边界 |
 | --- | --- |
 | `.ucagent/master_db/management.sqlite3` | 共享任务、工作区、执行/Sub 历史、请求预算与变更游标；进程事实另行探测 |
 | `global/.ucagent/session.json` / `session.sqlite3` | 身份清单，以及按需读取的任务引用、请求关联与通知位置；不拥有任务调度 |
@@ -233,7 +233,7 @@ task-1@Adder@toffee-ut@ut@Adder/log/<run_id>/<client_id>/
 
 日志收集、轮转和查询规则如下：
 
-每个实时视图最多保留 10000 个片段、约 1 MiB 文本。`GET /api/events?view=message` 和 `view=console` 独立分页。两路默认落盘，与 `--log` 无关。每次执行的各路记录按序列化大小在 1 MiB 轮转，保留一个上一段，单条大记录可能越过轮转阈值。single 和 Global 保存在当前用户的 `~/.ucagent/projects/` 下。受管任务保存在 Master 的 `task_history/<task_id>/<client_id>/` 下，Sub 按标识与尝试次数筛选。仅覆盖框架捕获或后端公开的内容。
+每个实时视图最多保留 10000 个片段、约 1 MiB 文本。`GET /api/events?view=message` 和 `view=console` 独立分页。两路默认落盘，与 `--log` 无关。每次执行的各路记录按序列化大小在 1 MiB 轮转，保留一个上一段，单条大记录可能越过轮转阈值。single 和 Global 保存在当前用户的 `~/.ucagent/executions/` 下。受管任务保存在 Master 的 `task_history/<task_id>/<client_id>/` 下，Sub 按标识与尝试次数筛选。仅覆盖框架捕获或后端公开的内容。
 
 使用 Master `GET /api/task/{task_id}/logs?client_id=...&channel=messages` 查看消息文本尾部，`channel=system` 查看系统日志；可指定 `sub_id`、`sub_attempt` 选择 Sub，`backup=0..5` 选择当前或备份文件，`download=true` 下载该文件。Task 日志默认展示对应 Super 的两类文本日志及独立的准备日志。准备阶段尚无执行记录时，Console 展示可用的准备日志。
 

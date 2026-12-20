@@ -40,7 +40,7 @@ class TaskConfiguration:
     template_context: dict
     runtime_config_keys: tuple[str, ...]
     initial_workflow: str | None = None
-    project_root: str | None = None
+    launch_root: str | None = None
     global_catalog: object | None = None
     applications: tuple[str, ...] = ()
     initial_applications: tuple[str, ...] = ()
@@ -51,12 +51,13 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
         *, plugin_selectors=None, plugins=None, workflow_config_file=None, applications=None,
         plugin_guide_doc_paths=(), plugin_skill_paths=(), template_dir=None, template_target=None,
         template_context_factory=None, plugin_runtime_config_keys=(), seed=None,
-        configuration_workspace=None, config_applications=(), config_cwd=None):
+        configuration_workspace=None, config_applications=(), config_cwd=None, environment=None):
     """Select a workflow once, then resolve configuration and the resource manifest."""
     workspace = os.path.abspath(workspace)
     configuration_workspace = configuration_workspace or workspace
     read_config = partial(get_config, config_file, workspace=configuration_workspace, config_cwd=config_cwd)
-    discovery = read_config(discovery_overrides(cfg_override), discovery=True)
+    new_renderer = partial(ConfigFileRender, environment=environment)
+    discovery = read_config(discovery_overrides(cfg_override), renderer=new_renderer(discover=True))
     from ucagent.core.multi_agent.mode import agent_role
     role = agent_role(discovery)
     discovery.update_template({"WORKSPACE": configuration_workspace, "DUT": dut_name, "OUT": output or ""})
@@ -137,7 +138,7 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
         template_context_factory = workflow.template_context_factory
     # Catalog providers supply configuration data without activating runtime contributions.
     sources = {item.plugin.name: item for item in [*config_applications, *loaded]}
-    pinned_sources = pinned_application_sources()
+    pinned_sources = pinned_application_sources(environment)
 
     def application_root(name):
         """Resolve data providers without activating their runtime contributions."""
@@ -154,7 +155,7 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
     cfg_override.append({"applications": list(canonical_applications),
                          "plugin.selectors": [item.selector for item in loaded if item.plugin.kind == "plugin"]})
     # Read selection data without expanding fragments before their task context exists.
-    bootstrap = ConfigFileRender(discover=True)
+    bootstrap = new_renderer(discover=True)
     overrides = cfg_override if isinstance(cfg_override, list) else [cfg_override or {}]
     template_inputs = [{key: val for key, val in item.items() if key == "output" or key.startswith("template_overwrite")}
                        for item in overrides]
@@ -167,14 +168,14 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
             output_context = {**render_config_value(cfg.template_overwrite.as_dict(), values), **values}
             values["OUT"] = render_config_value(output, output_context) or "output"
         templates = {**render_config_value(cfg.template_overwrite.as_dict(), values), **values}
-        preview = ConfigFileRender(templates, application_root=application_root, preview=True)
+        preview = new_renderer(templates, application_root=application_root, preview=True)
         # Resolve references that the workflow's template factory may consume.
         cfg = read_config(cfg_override, workflow_config_file=workflow_config_file, renderer=preview)
         output = render_config_value(explicit_output, templates) if explicit_output is not None else cfg.get_value("output") or "output"
         if not isinstance(output, str) or is_reference(output) or "{" in output or "}" in output:
             raise ConfigReferenceError("output must resolve to a path before workflow template values are computed. Check for a dependency on {OUT} or a workflow template variable")
         if template_context_factory is not None and values.get("OUT") != output:
-            preview = ConfigFileRender({**templates, "OUT": output}, application_root=application_root, preview=True)
+            preview = new_renderer({**templates, "OUT": output}, application_root=application_root, preview=True)
             cfg = read_config(cfg_override, workflow_config_file=workflow_config_file, renderer=preview)
         values["OUT"] = output
         cfg.update_template(values)
@@ -184,12 +185,12 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
             if preview.pending:
                 raise ConfigReferenceError("Workflow template values depend on unresolved references: " + "; ".join(preview.pending)) from error
             raise
-        renderer = ConfigFileRender({**render_config_value(cfg.template_overwrite.as_dict(), {**context, **values}),
+        renderer = new_renderer({**render_config_value(cfg.template_overwrite.as_dict(), {**context, **values}),
                                      **context, **values},
                                     application_root=application_root)
         cfg = read_config(cfg_override, workflow_config_file=workflow_config_file, renderer=renderer)
     else:
-        cfg = read_config(cfg_override, workflow_config_file=workflow_config_file)
+        cfg = read_config(cfg_override, workflow_config_file=workflow_config_file, renderer=new_renderer())
         output = output if output is not None else cfg.get_value("output") or "output"
         values = {"OUT": output, "DUT": dut_name, "Version": __version__, "WORKSPACE": workspace}
         cfg.update_template(values)
@@ -221,5 +222,5 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
     return TaskConfiguration(cfg, workspace, dut_name, output, tuple(loaded), workflow_config_file,
         workflow_ref, docs, skills, template_dir, template_target, template_context_factory,
         context, tuple(dict.fromkeys(keys)), initial_workflow,
-        cfg.get_value("multi.global.policy.project_root") if agent_role(cfg) == "global" else None, global_catalog, canonical_applications, initial_applications, initial_plugins)
+        cfg.get_value("multi.global.policy.launch_root") if agent_role(cfg) == "global" else None, global_catalog, canonical_applications, initial_applications, initial_plugins)
 

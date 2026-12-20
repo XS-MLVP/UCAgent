@@ -66,7 +66,7 @@ lock_workspace() { \
 	local lock; \
 	shopt -s lastpipe; \
 	lock_tree "$$1" -x; \
-	find "$$1" ! -type d \( -name controller.lock -o -name writer.lock -o -name project.lock -o -name '*.import.lock' \) \
+	find "$$1" ! -type d \( -name controller.lock -o -name writer.lock -o -name workspace.lock -o -name '*.import.lock' \) \
 		-print0 | while IFS= read -r -d '' lock; do \
 			[[ -f $$lock && ! -L $$lock ]] || refuse "Invalid runtime lease: $$lock"; \
 			hold_lock "$$lock" -x; \
@@ -117,7 +117,7 @@ clean_cache: ## Remove development caches/build outputs, preserving projects and
 
 # Check a declared task's identity and launch data before deleting its directory.
 define check_task_identity
-identity="$$target/.ucagent/project.json"; \
+identity="$$target/.ucagent/workspace.json"; \
 if [[ -e $$identity || -L $$identity ]]; then \
 	[[ -f $$identity && ! -L $$identity && ! -L $$target/.ucagent ]] || refuse "Invalid project identity: $$identity"; \
 	command -v jq >/dev/null || refuse "Install jq to verify $$identity"; \

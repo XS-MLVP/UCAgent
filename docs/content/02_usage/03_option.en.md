@@ -10,17 +10,17 @@ ucagent [application] <workspace> <dut> [options]
 ucagent [workspace] --agent-mode multi [options]
 ucagent [workspace] --as-master [options]
 ucagent attach <workspace> [--agent <task_id> [--sub <sub_id>]] [--execution <execution_id>]
-ucagent clean-project [--workspace <project-dir>]
+ucagent clean-workspace [--workspace <workspace-dir>]
 ucagent prepare-workspace --application <app[:workflow]> --source <dir> --workspace <dir> --dut <name>
 ```
 
 New direct tasks default to `toffee-ut:ut`, or you can select it explicitly with `ucagent toffee-ut <workspace> <dut>`. Run `ucagent --list-apps` to list available applications. If a workspace directory shares its name with an application or subcommand, prefix it with `./` to avoid ambiguity.
 
-`prepare-workspace` requires the selected workflow to define a workspace preparation hook. `clean-project` removes a stopped project completely (defaulting to `workspace/`); see [Project cleanup](15_workspaces.md#cleaning-projects-and-development-caches).
+`prepare-workspace` requires the selected workflow to define a workspace preparation hook. `clean-workspace` removes a stopped workspace completely (defaulting to `workspace/`); see [Workspace cleanup](15_workspaces.md#cleaning-workspaces-and-development-caches).
 
 ### Input
 
-`workspace` is the project directory. `dut` names the target for a direct launch. The [workflow](../04_case/applications.md) determines which files the target directory needs. For instance, the [documentation example](../03_develop/08_mini_example.md) reads a project's `README.md`, while [ToffeeUT](../01_start/02_normal_mode.md) uses circuit source files, dependencies and specifications.
+`workspace` selects the working directory. `dut` names the target for a direct launch. The [workflow](../04_case/applications.md) determines which files the target directory needs. For instance, the [documentation example](../03_develop/08_mini_example.md) reads a project's `README.md`, while [ToffeeUT](../01_start/02_normal_mode.md) uses circuit source files, dependencies and specifications.
 
 ### Output
 
@@ -30,7 +30,7 @@ New direct tasks default to `toffee-ut:ut`, or you can select it explicitly with
 
 | Parameter | Required | Description | Example |
 | :-------- | :--: | :----------------------------------------------------------- | :------- |
-| workspace | Positional; optional for idle multi/Master | Project workspace or local `.tar.gz` / HTTP(S) archive URL; defaults to `workspace/` under the launch directory | ./workspace |
+| workspace | Positional; optional for idle multi/Master | Task workspace or local `.tar.gz` / HTTP(S) archive URL; defaults to `workspace/` under the launch directory | ./workspace |
 | dut | Required for direct tasks; optional for interactive multi | Target name, typically the design under test in hardware workflows | Adder |
 
 | Option | Short | Value/Type | Default | Description |
@@ -148,8 +148,8 @@ The ToDo tool is used to record plans and does not replace stage verification. S
 | Option | Short | Value/Type | Default | Description |
 | --- | --- | --- | --- | --- |
 | --log      |      | flag      | No     | Enables logging                         |
-| --log-file |      | path      | Auto   | Log file; relative paths resolve against the project root |
-| --msg-file |      | path      | Auto   | Message log file; relative paths resolve against the project root |
+| --log-file |      | path      | Auto   | Log file; relative paths resolve against the launch workspace |
+| --msg-file |      | path      | Auto   | Message log file; relative paths resolve against the launch workspace |
 
 ### Checks and management
 

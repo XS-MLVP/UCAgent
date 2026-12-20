@@ -1,7 +1,7 @@
 
-# 项目工作区
+# 任务工作区
 
-同一管理根同时保存 Global、Single 和 Multi 任务。Master 和 Global 的 workspace 参数指向管理根，Single 与 Super 的 workspace 参数指向各自任务目录。相对路径默认按启动目录解析。
+Master 和 Global 使用同一管理根。创建 Single 时传管理根和 `--source`，恢复时传具体的任务目录。Super 在 Master 分配的任务目录执行。相对路径默认按启动目录解析。
 
 ```text
 workspace/
@@ -16,7 +16,7 @@ workspace/
     ut_project/
 ```
 
-每个任务独立持有执行锁，分别保存输入、检查点和工作流产物。Global 在 `global/.ucagent/global.json` 保存身份，会话也在该目录。Single 和 Super 在各自的 `.ucagent/project.json` 保存身份。同根仅一个 Master 写库。先启动 Master，Global 退出后仍可使用 Web。先启动 Global 时按需创建本地 Master，随后执行 `make as_master` 会显示已有服务地址。请使用新工作区开始运行。
+每个任务独立持有执行锁，分别保存输入、检查点和工作流产物。Global 在 `global/.ucagent/global.json` 保存身份，会话也在该目录。Single 和 Super 在各自的 `.ucagent/workspace.json` 保存身份。同根仅一个 Master 写库。先启动 Master，Global 退出后仍可使用 Web。先启动 Global 时按需创建本地 Master，随后执行 `make as_master` 会显示已有服务地址。请使用新工作区开始运行。
 
 Single 和 Super 共用管理根下的任务编号序列。默认从 `task-1` 开始，不补零，之后依次为 `task-2`、`task-20`、`task-1020` 等。目录格式为 `task-<序号>@<DUT>@<应用ID>@<工作流>[@<任务名>]`，`@` 分隔字段，因此 `toffee-ut` 等名称中的连字符保持原样。Web、TUI 和文件系统均显示同一个完整目录名，API 和 Global 命令使用 `task-N`。
 
@@ -49,27 +49,27 @@ ucagent workspace/task-1@Adder@toffee-ut@ut@smoke Adder --application toffee-ut:
 
 ## 配置、输入与日志
 
-Single 和 Super 先读取管理根的 `.ucagent/setting.yaml`，再依次应用任务目录的 `.ucagent/setting.yaml`、显式 `--config` 和 CLI 覆盖。工作区设置中的相对 `plugin.search_paths` 以声明它的管理根或任务目录为基准。默认工作区在配置发现前确定，因此不再意外读取启动目录中另一个项目的 `.ucagent/setting.yaml`。工作流中的 `{WORKSPACE}` 始终指向实际执行目录，`{OUT}` 指向该工作流的产物目录。
+Single 和 Super 先读取管理根的 `.ucagent/setting.yaml`，再依次应用任务目录的 `.ucagent/setting.yaml`、显式 `--config` 和 CLI 覆盖。工作区设置中的相对 `plugin.search_paths` 以声明它的管理根或任务目录为基准。默认工作区在配置发现前确定，因此不再意外读取启动目录中另一个工作区的 `.ucagent/setting.yaml`。工作流中的 `{WORKSPACE}` 始终指向实际执行目录，`{OUT}` 指向该工作流的产物目录。
 
-single 使用已准备的输入。multi 将原始源码与项目存储分开：执行 `make multi MULTI_BACKEND=opencode`，再输入“对 examples/Adder 进行 ToffeeUT 验证”；项目自动创建，StartSuper 自动从源码准备每个任务，无需手动复制 DUT。默认搜索项目根和首次启动目录，非空 `multi.global.policy.workspace_roots` 可替换额外来源根。相对源码路径在这些根下查找，有多个匹配时需指定绝对路径。解析后的来源根会保存，供 CLI/Web 再次打开使用。同根 Master 先启动时，未设置额外来源根的 Global 沿用它的配置。Global 可显式缩小范围。需要扩大范围时，在管理根的 `.ucagent/setting.yaml` 配置 `multi.global.policy.workspace_roots` 并重启 Master。先检查该配置是否覆盖 `make test_multi_Adder` 使用的 `SRC/Adder`。
+single 使用已准备的输入。multi 将原始源码与工作区存储分开：执行 `make multi MULTI_BACKEND=opencode`，再输入“对 examples/Adder 进行 ToffeeUT 验证”；管理根自动创建，StartSuper 自动从源码准备每个任务，无需手动复制 DUT。默认搜索管理根和首次启动目录，非空 `multi.global.policy.workspace_roots` 可替换额外来源根。相对源码路径在这些根下查找，有多个匹配时需指定绝对路径。解析后的来源根会保存，供 CLI/Web 再次打开使用。同根 Master 先启动时，未设置额外来源根的 Global 沿用它的配置。Global 可显式缩小范围。需要扩大范围时，在管理根的 `.ucagent/setting.yaml` 配置 `multi.global.policy.workspace_roots` 并重启 Master。先检查该配置是否覆盖 `make test_multi_Adder` 使用的 `SRC/Adder`。
 
 `make test_multi_Adder PREPARE_OPTIONS='{"key":"value"}'` 将 JSON 对象传入首个 Super 的准备流程。请使用所选工作流支持的键和值。直接使用 CLI 时可传 `--prepare-options`。
 
-自动发现跳过其他已声明项目。准备输入时默认排除项目日志和已登记的受管输出树，但显式选择已有业务工作区作为来源时，会保留该来源中的业务产物。例如已有 Toffee 工程中的 `results/` 和 `dut/` 会一起复制。要从头验证，请选择原始 DUT 目录或不含旧运行与编译包的输入副本。
+自动发现跳过其他任务工作区。准备输入时默认排除工作区日志和受管输出树，但显式选择已有业务工作区作为来源时，会保留该来源中的业务产物。例如已有 Toffee 工程中的 `results/` 和 `dut/` 会一起复制。要从头验证，请选择原始 DUT 目录或不含旧运行与编译包的输入副本。
 
-日志开关不变：`--log`、`--log-file` 或 `--msg-file` 启用文本日志。single 默认使用项目 `log/ucagent-log.log` 和 `log/ucagent-msg.log`；Global 使用 `log/global/`，Web Master 控制进程使用 `log/master/`。显式相对日志路径按项目根解析，绝对路径按原值使用。启用日志不会在启动命令所在目录另建日志树。
+`--log`、`--log-file` 或 `--msg-file` 启用文本日志。Single 默认写入任务目录下的 `log/ucagent-log.log` 和 `log/ucagent-msg.log`。Global 和 Web Master 分别使用管理根下的 `log/global/` 和 `log/master/`。显式指定的相对日志路径按启动工作区解析，绝对路径按原值使用。
 
 ## 从 Web 创建、打开和恢复
 
-在 Master 的 Launch 页面上传本机 DUT 目录或选择外部目录，配置 Single/Multi 和应用工作流后提交。每次提交创建一个新任务，Single 与 Super 共用管理根下的编号序列。详细参数见 [Web Master 使用指南](07_web_master.md)。
+用同一系统用户从同一管理根启动 Master 和任务。未指定路径时，`make as_master` 默认使用启动目录下的 `workspace/`。Master 自动发现直接子目录中已执行的编号 Single。Global 创建的 Super 由同一 Master 管理。**Launch** 选择的是输入来源，提交后分配新的任务目录。详见 [Web Master](07_web_master.md)。
 
-Projects 可登记并恢复准备成功的任务。CLI 恢复时默认继承任务声明的工作流。Single UT 任务可显式选择 `toffee-ut:adopt`、`toffee-ut:review` 或 `toffee-ut:fix`，原工作流保持不变。缺少准备成功标记时需重新从来源准备任务。Global 使用管理根。重新启动已有任务保留目录与 `task_id`，仅更新执行的 `client_id`。前端关闭不影响后台任务。查看任务页可访问阶段进度、Message/Console、文件系统及 Xpra 工具结果。
+在 **Task** 查看或连接已有执行。恢复时保留目录和编号（`workspace_id` 与 `task_id` 相同），每次执行使用独立的 `client_id`。关闭浏览器不影响任务。重启 Master 后可查看之前的进度和历史，支持续跑的工作流可从详情恢复。原生 CLI 执行的本机连接和历史保存在当前用户的 `~/.ucagent/executions/`。
 
-Projects 只列出已声明的任务、Global 和保留的项目历史。没有任务编号的纯框架工作区（例如 MiniWorkflow 的 `output/`）请从原 CLI 入口运行。
+CLI 恢复时默认继承原工作流。Single UT 任务可显式选择 `toffee-ut:adopt`、`toffee-ut:review` 或 `toffee-ut:fix`，原工作流保持不变。缺少准备成功标记时需重新准备。无任务编号的纯框架工作区仍从原 CLI 入口启动。Global 控制器使用 CLI 或 TUI。
 
-在 Projects 中显式更换配置文件后，Single 和 Global 使用该次执行选定的进度文件。不同进度文件相互独立。若多份配置共用同一个进度文件，Web 以配置的完整路径区分备份，切回原路径可恢复对应进度。同名但位于不同目录的配置分别保存进度。
+不同管理根独立编号。需要保留旧格式数据时，先备份整个管理根，再用新目录启动。当前版本不导入旧格式的管理记录。
 
-## 清理项目与开发缓存
+## 清理工作区与开发缓存
 
 在仓库根目录运行，下列命令默认使用 `workspace/`。可传入 `WORKSPACE` 选择其他管理根。
 
@@ -81,7 +81,7 @@ Projects 只列出已声明的任务、Global 和保留的项目历史。没有�
 | `make clean_task-2@AAA@toffee-ut@ut@CCC` | 仅在完整目录名匹配时删除。 |
 | `make clean_cache` | 仅清理仓库开发缓存和构建产物。 |
 
-这些 Make 目标在 Linux 或 WSL 下直接运行 Bash 命令，无需 Python。请确保系统提供 GNU Make、GNU Coreutils、GNU find 和 `flock`。单独清理带有 `.ucagent/project.json` 的任务还需要 `jq` 校验任务身份。可以用 `make -n clean` 或 `make -n clean_task-2` 预览命令。
+这些 Make 目标在 Linux 或 WSL 下直接运行 Bash 命令，无需 Python。请确保系统提供 GNU Make、GNU Coreutils、GNU find 和 `flock`。单独清理带有 `.ucagent/workspace.json` 的任务还需要 `jq` 校验任务身份。可以用 `make -n clean` 或 `make -n clean_task-2` 预览命令。
 
 `make clean` 无需确认，会删除管理根内的 Master 数据、Global、全部任务、输入和日志。请先停止所有控制器。工作区被占用时默认拒绝清理。在 Make 命令行显式传入 `FORCE=1` 会跳过整根清理的锁检查，可能导致运行中任务丢失数据。工作区删除失败时不会清理缓存。
 
@@ -89,8 +89,8 @@ Projects 只列出已声明的任务、Global 和保留的项目历史。没有�
 
 两种工作区删除都把目录本身一并移除，目标不存在时正常返回。命令拒绝文件系统根、用户主目录、仓库根以及包含符号链接的目标路径。目标内部的符号链接随目录删除，其指向的位置不受影响。工作区外的 DUT 源码（例如 `examples/Adder`）会保留。
 
-缓存清理涵盖仓库根的 `.pytest_cache`、`__pycache__`、`UCAgent.egg-info`、`build`、`dist`、`site`，以及 `ucagent/`、`tests/` 源码树内的 Python 缓存。其中的项目和虚拟环境会跳过。仓库根的 `output/` 和 `log/` 会保留。
+缓存清理涵盖仓库根的 `.pytest_cache`、`__pycache__`、`UCAgent.egg-info`、`build`、`dist`、`site`，以及 `ucagent/`、`tests/` 源码树内的 Python 缓存。其中的工作区和虚拟环境会跳过。仓库根的 `output/` 和 `log/` 会保留。
 
-如果任务通过 `CWD` 或 `FORMAL_CWD` 放在管理根之外，用 `ucagent clean-project --workspace <目录>` 清理。该 CLI 路径相对当前目录解析，并保留运行锁、项目身份和嵌套独立项目检查。
+如果任务通过 `CWD` 或 `FORMAL_CWD` 放在管理根之外，用 `ucagent clean-workspace --workspace <目录>` 清理。该 CLI 路径相对当前目录解析，并保留运行锁、工作区身份和嵌套的独立工作区检查。
 
-Make 和 `clean-project` 删除文件前会检查目录权限。若提示目录受保护，请确认任务已退出，恢复提示路径原有的权限后重试。`FORCE=1` 不会跳过这项检查。
+Make 和 `clean-workspace` 删除文件前会检查目录权限。若提示目录受保护，请确认任务已退出，恢复提示路径原有的权限后重试。`FORCE=1` 不会跳过这项检查。

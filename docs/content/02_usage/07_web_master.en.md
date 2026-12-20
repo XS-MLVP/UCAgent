@@ -1,7 +1,7 @@
 
 # Web Master User Guide
 
-See [Project Workspaces](15_workspaces.md) for shared CLI, single/multi and Web project rules.
+See [Task Workspaces](15_workspaces.md) for the shared CLI and Web layout.
 
 This document provides the complete operational workflow for UCAgent Web Master:
 
@@ -65,13 +65,13 @@ In Master mode, `--backend` sets the default backend for child Agents started fr
 
 To run Master and child Agents in Docker Swarm, set up a 2- or 3-node cluster following the [Docker Swarm deployment guide](11_docker_swarm.md), then run `make swarm_master` on a manager node. This starts Master Web and sets `docker_swarm` as the Launch page's default mode.
 
-### Projects and Launch
+### Tasks in the same workspace
 
 Use **Launch** to select a DUT directory and workflow, enter the module name, and choose **Single** or **Multi**. Single creates an independent verification task. Multi creates a Super that delegates to Subs according to its workflow. Every submission allocates a task directory under the Master management root.
 
-Use **Projects** to open and resume a Single task directory or register the root's Global controller. Use **Task** for Super tasks. **Attach** connects to a running instance. See [Project Workspaces](15_workspaces.md) for directory identity and resume commands.
+Start CLI and Master as the same user with the same management root. Master automatically discovers numbered local Single executions. **Task** also lists Supers started by Global. Adding a file source only changes what Launch can browse. Control Global from the CLI or TUI. See [Task Workspaces](15_workspaces.md).
 
-Registering a Single task from another root reserves its task number here. New CLI and Web tasks skip that number. If the number has already been allocated here, use a separate Master for the other root, even if the local directory has yet to appear.
+Use **Open** to connect to the current execution. After it ends, Open shows saved progress when available and otherwise opens history. Restart Master with the same root. For eligible tasks, use **Resume task** in the task details and open a new connection. Remote Agents can send heartbeats with `--master`. A heartbeat alone leaves the remote workspace outside local task management.
 
 ### Sharing Management with Multi
 
@@ -100,10 +100,10 @@ ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --master 127.0.0.1:8
 
 ### 2.3 Single-host container startup
 
-Run on a host with Docker installed. These commands publish the management port only on localhost and persist projects in the host's `web_management/` directory, which remains after the container exits:
+Run on a host with Docker installed. These commands publish the management port only on localhost and persist tasks in the host's `web_management/` directory, which remains after the container exits:
 
 ```bash
-mkdir -p web_management  # Create host storage for projects and execution records
+mkdir -p web_management  # Create host storage for tasks and execution records
 docker run --init -it --rm -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800  # Start Master inside the container
 ```
 
@@ -139,7 +139,7 @@ Choose either `-e` or `--env-file`. Keep credential files private and out of ver
 The dashboard shows one row per task. This includes Single tasks that Master discovers in the same workspace, even if they ran from the CLI and exited without registering. The current execution’s client appears on the same row when registered. Independent clients have their own rows.
 
 1. Click **Task ID** to view the task and its execution history.
-2. Read **Task status** and **Client status** separately. Select **No registered client** to find tasks without a registration. Clearing **Show offline** keeps these tasks visible.
+2. Check **Task status** and **Client status** separately. **No heartbeat** finds tasks without a heartbeat record. They remain visible when **Show offline** is cleared. Local CLI Singles can connect without a heartbeat.
 3. Search by task ID, DUT, workflow, client ID, host, or mission. Sort and page through the results.
 4. Unregistering clients or deleting offline registrations preserves the tasks. Tasks without registrations cannot be selected for batch cleanup.
 
@@ -170,9 +170,9 @@ Recommendations:
 
 ### 4.1 Standard Workflow
 
-1. Browse `UCAgent/examples/` in **Select DUT**, enter the DUT directory in the same browser, then check the files to use. The first selection sets the current directory as the DUT source. To select files across subdirectories, first click **Select DUT Directory** in their common parent directory. Selected files appear in a table where their tags can be changed or rows removed. To add another location, enter it in **Add source path** and click **Add Path**.
-2. Confirm the DUT name in **Launch Settings**, choose **Single** or **Multi**. Launch selects the configured workflow if available, then tries `toffee-ut:ut`. You can change the selection.
-3. Set the optional task name, backend, configuration file, output directory, execution mode and CLI flags.
+1. In **Workflow**, select **Application / Workflow** and **Single** or **Multi**. Choose a profile for Multi. Review the source requirements and fill in any preparation options and upstream artifacts.
+2. Browse `UCAgent/examples/` in **Source files**, enter the DUT directory in the same browser, then check the files to use. The first selection sets the current directory as the DUT source. To select files across subdirectories, first click **Select DUT Directory** in their common parent directory. Selected files appear in a table where their tags can be changed or rows removed. To add another location, enter it in **Add source path** and click **Add Path**.
+3. Recheck the suggested file roles after switching workflows. Workflow settings, preparation options and input references reset. Confirm the DUT name in **Launch Settings** and choose the task name, backend, configuration, output directory, executor and CLI flags as needed.
 4. Edit values in **Environment Variables**. The table initially shows three rows, with controls to adjust the visible count, expand all rows, add variables and delete rows. Inherited credentials stay masked. Only explicitly edited values are submitted as overrides. Only environment variables configured as required block launch. Literal values and references continue to use inherited values.
 5. A yellow reminder lists missing requirements such as the DUT directory, required file categories for the workflow, workflow or environment variables. Complete them, review **Resolved Command Preview** and click **Launch Task**. Successful submissions display the task ID and a task link. Failed submissions show the reason. **Latest Response** is initially collapsed and can be expanded to inspect the receipt.
 
@@ -181,8 +181,13 @@ The browser starts in the `examples/` directory beside the source installation. 
 Follow the selected workflow's input requirements.
 
 - For `toffee-ut:ut`, select one **Main RTL** and one **Verification Needs** file. Main RTL and **Extra RTL** supply `ut_rtl_dirs`. Verification Needs and **Spec** supply `ut_documents`. **Other Source** files are copied but excluded from automatic inventory. Select the actual RTL files individually because Launch does not expand `.f` lists.
-- ToffeeUT places raw files under `<DUT>/` and preserves existing project layouts. Use the staged workspace paths in explicit file lists and point `runtime_options.ut_native_build_recipe.source_file` to the selected main file.
+- ToffeeUT places raw files under `<DUT>/` and preserves existing project layouts. Use the staged workspace paths in explicit file lists and point `runtime_options.ut_native_build_recipe.source_file` to the selected main file. Preview and submission check explicit file and directory selectors against the files that Launch will copy.
 - For `formal:formal`, only **Main RTL** is mandatory. For `toffee-ut:bug_review`, select the complete handoff from `prepare-review`. Use the CLI on an existing project for `review`, `adopt` and `fix`.
+- Both DesignWithPPA workflows use the case README and specification. Set `design_with_ppa.repo.source_path` to the Git repository for `repo-module-tdd`.
+- Generic RTL2Spec needs the module and its dependencies. For the `-fmagent` variant enable `fmagent.enabled` and supply an FM-Agent installation or reusable inputs. This variant requires empty outputs. Inspect history after exit and create a fresh task to run it again.
+- `act4:xiangshan-v3-handoff` uses application-specific resource settings. Select the handoff inputs and set **Config Path** as needed.
+
+For ToffeeUT and Formal tasks created with file labels, keep the input selection record in `.ucagent/`. If it is missing, restore the original record or create a new task. This prevents a different set of files from being used on restart.
 
 **Upload Files** stages local files on Master. Each upload can supply one accepted task. Preparation failures retain the upload for **Retry preparation**. Successful preparation or explicit task deletion releases it. To launch another task, upload again. A normal Master shutdown removes unclaimed uploads.
 
@@ -190,17 +195,17 @@ Select **Apply YAML Config** to load launch settings and file categories. File r
 
 Leave **Config Path** blank to use the Multi profile configuration, then `launch.default_args.config`, then the default `config.yaml` search. Relative defaults are resolved from the Master management root before starting the child. A file named `config.yaml` selected as **Other Source** stays a data file. Set **Config Path** explicitly to override the default.
 
-The **Backend** list follows the selected mode, workflow, Multi launch profile and **Config Path**. A valid selection is retained when these change. Multi excludes `blank`. If a manifest names an unavailable backend, correct the selection or the configuration before launching.
+The **Backend** list follows the selected mode, workflow, Multi launch profile and **Config Path**. A valid selection is retained when these change. Multi excludes `blank`. Preview and submission also check the configured default when the backend field is empty. If the backend is unavailable, choose a valid one or correct the configuration.
 
 Enable **Batch** and use **Add YAML Tasks** for server-side YAML files. **Launch Batch** submits them in order with shared mode, workflow, configuration, output, execution settings and environment. Each item uses its own source and task name. YAML launch fields such as `backend` take precedence over form defaults. A file that fails to parse or submit stays in the queue with its error. Other files continue. Correct the file and click **Launch Batch** again to reread failed entries and skip accepted tasks. **Clear Batch** empties the page queue for another batch, including previously used paths. Submitted tasks remain in Master.
 
-The DUT browser occupies the top of the page. Full-width launch settings follow, with compact Single/Multi choices beside the section heading. Environment variables and the command preview sit side by side on desktop and stack on narrow screens. Launch shares the Master Dark, Light and Graphite themes and retains the saved theme choice.
+Each YAML file can set `workflow`, `agent_mode` (`single` or `multi`), `launch_profile` (Multi), `workflow_settings`, `preparation` and `inputs`. Use the selected workflow’s roles in `files`. In mixed batches, entries that switch workflows use their own workflow settings, preparation options and input references.
 
 ### 4.2 Settings and Execution
 
 CLI controls are generated from `launch.default_args`. The command preview reuses the executor's command builder. Task paths, client identities and service ports use placeholders until launch. Previewing does not allocate a task ID or create a task directory, and credentials are masked.
 
-**Advanced task options** starts collapsed and contains workflow settings, preparation options and the Multi launch profile. Workflows with required artifacts list their input paths. Each input reference supplies `task_id`, `client_id` and `path` from an accepted execution.
+Fill in simple preparation fields and required artifacts under **Workflow**. Each artifact needs `task_id`, `client_id` and `path` from an accepted execution. **Advanced task options** accepts workflow settings and complex preparation options as JSON objects.
 
 Single supports configured processes and containers. Container nodes need the task directory mounted at the same absolute path. Multi runs local Super processes using `multi.global.launch_profiles`, `multi.global.policy.max_parallel_supers` and named resource capacities in `multi.global.policy.resources`. Preview and submission validate preparation options. For later preparation failures, inspect the preparation log and use **Retry preparation** after correcting the cause. Use **Resume task** for finished tasks with a prepared directory. Both actions keep the task ID. Web Multi checks the business configuration against the first dispatch. Restore the original settings or create a new task if they changed.
 
@@ -214,7 +219,7 @@ Single supports configured processes and containers. Container nodes need the ta
 4. The Launch Queue panel supports drag-and-drop or ▲▼ buttons to adjust the launch order of waiting tasks; resubmitted tasks are placed at the end of the queue
 5. The Waiting statistic on the Master page is displayed at the same level as TOTAL/ONLINE/OFFLINE to show the current number of waiting tasks
 6. The Task page summary bar persistently displays the current maximum concurrency (`master_api.max_task_count`)
-7. Cancel in the Launch Queue panel removes the queue record and uploaded sources awaiting preparation. Prepared and existing project workspaces are retained.
+7. Cancel in the Launch Queue panel removes the queue record and uploaded sources awaiting preparation. Prepared and existing task workspaces are retained.
 
 ### 4.4 Migrating Launch API clients
 
@@ -223,7 +228,7 @@ Stop creating a temporary workspace with `POST /api/workspace`. Launch clients n
 1. Read `GET /api/launch/workflows`. Browse with `GET /api/launch/file-roots` and `GET /api/launch/files`, add a root with `POST /api/launch/file-roots`, or upload with `POST /api/launch/upload`. Use `POST /api/launch/apply-yaml` to parse a manifest.
 2. The backend list in `GET /api/launch/config` applies to the initial Single selection. For other selections, send `agent_mode`, `workflow` and the Multi `launch_profile` to `POST /api/launch/backends` as JSON. When specifying `config`, include the same source and file fields as in the preview.
 3. Send JSON to `POST /api/launch/preview` and submit form fields to `POST /api/launch/start`. Encode `source_files` and `source_categories` as JSON strings. The workflow handles compilation and simulator selection. The old workspace editing, heartbeat, compile, Picker and archive endpoints and `GET /api/launch/simulators` have been removed.
-4. Query `GET /api/dashboard`, `GET /api/tasks` or `GET /api/task/{task_id}`. The retained `GET /api/workspace/{workspace_id}/files` lists task artifacts. Use `GET /api/projects` to list projects and `POST /api/projects` to register one. For a previous run, read `GET /api/projects/{key}/history/{client}` and its `/events` or `/file` endpoints. Open the viewer with `POST /api/history/viewer`.
+4. Query `GET /api/dashboard`, `GET /api/tasks` and `GET /api/task/{task_id}`. The detail response lists available `actions` and blockers. Use `GET /api/task/{task_id}/history` for history and `GET /api/task/{task_id}/execution/{client_id}` for one execution. Its `/file` endpoint reads retained files. `POST /api/history/viewer` opens a viewer.
 
 ---
 
@@ -233,9 +238,9 @@ Stop creating a temporary workspace with `POST /api/workspace`. Launch clients n
 
 1. Filter by status, keyword, and DUT (waiting tasks are only displayed in the Launch Queue panel, see 4.3)
 2. Paginate through tasks
-3. View task details (command, registration status, PID)
+3. Inspect the task command, current execution and PID
 4. View stdout/stderr logs
-5. Enable **Show delete** for **Stop** and **Delete**. Stopping retains the record. Delete a finished execution separately to archive it and remove it from the current list. Clients must include `expected_client_id` in the JSON body of `POST /api/task/{task_id}/stop` or the query string of `DELETE /api/task/{task_id}`. When relaunching an existing execution, include `expected_client_id` in the JSON body of `POST /api/relaunch` as well. Refresh after a conflict. Open projects with the same task number from different roots in separate Masters.
+5. Enable **Show delete** for **Stop** and **Delete**. Stopping retains the record. Delete a finished execution separately to archive it and remove it from the current list. Clients must include `expected_client_id` in the JSON body of `POST /api/task/{task_id}/stop` or the query string of `DELETE /api/task/{task_id}`. When relaunching an existing execution, include `expected_client_id` in the JSON body of `POST /api/relaunch` as well. Refresh after a conflict. Open tasks with the same task number from different roots in separate Masters.
 
 For running managed tasks, **Stop** requests a clean shutdown through the child command service. If the service is unavailable or rejects shutdown, Master can terminate the executor. After acceptance it allows 30 seconds for cleanup. An identity conflict requires a refresh. Deleting a failed preparation releases the task name and preserves the partial directory and history. To retry under the same task ID, keep the record and use **Retry preparation**.
 6. Adjust the launch order of waiting tasks and cancel waiting tasks in the Launch Queue panel (see 4.3)
@@ -297,9 +302,9 @@ Standalone directory and file previews use the theme saved by Master in the curr
 
 ### 6.4 Message and Console
 
-**Projects → Attach** opens the running controller. Global shows the conversation, a count of tasks waiting for a person, task summaries and explicit pause, continue and cancel actions. **Agents** opens a floating tree shared by Global, Super and Sub. Search filters the current page. Expand a Super to page through its children. Use the breadcrumb to return or Ctrl-click a link to open a second tab.
+Open a running Single or Super from **Task**. Use **Agents** to inspect children and check the execution and attempt when selecting a Sub.
 
-Single, Super and Sub share the stage, tools, statistics, file and output layout. The two buttons switch one output panel. **Message** opens first and shows user input, model replies, published reasoning and tool exchanges. Global limits this channel to the conversation. **Console** shows stage and service diagnostics, standard output and errors, commands and their results. HTTP access records and duplicate terminal echoes stay out of both views. Each channel keeps its cursor, unread count, scroll position and draft. **Clear** affects only the selected channel in this tab. Multiple dashboards can remain open alongside TUI.
+Single, Super and Sub share the stage, tools, statistics, file and output layout. The two buttons switch one output panel. **Message** opens first and shows user input, model replies, published reasoning and tool exchanges. **Console** shows stage and service diagnostics, standard output and errors, commands and their results. HTTP access records and duplicate terminal echoes stay out of both views. Each channel keeps its cursor, unread count, scroll position and draft. **Clear** affects only the selected channel in this tab. Multiple dashboards can remain open alongside TUI.
 
 When intervention is needed, the strip above the buttons shows **Details** and the actions allowed by the current issue. Details is read-only. Confirm a reply, budget addition, review or resume in its dialog. If the issue or revision has changed, refresh before acting. Sub guidance goes to the parent Super. A shared Sub edits the Super workspace directly. An isolated Sub uses its own attempt directory. File operations and Xpra use the selected workspace.
 

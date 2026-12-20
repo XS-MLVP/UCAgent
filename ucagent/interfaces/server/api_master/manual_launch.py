@@ -36,8 +36,12 @@ class ManualLaunchMixin:
         profiles = configured.as_dict() if hasattr(configured, "as_dict") else dict(configured)
         workflows = [{"workflow": entry.ref, "purpose": entry.workflow.purpose,
                       "inputs": dict(entry.workflow.inputs), "unavailable": entry.unavailable,
+                      "source_categories": {**entry.workflow.source_categories, "config": "Config", "misc": "Other Source"},
+                      "source_suffixes": entry.workflow.source_suffixes,
                       "required_source_categories": entry.workflow.required_source_categories,
-                      "launch_source_help": entry.workflow.launch_source_help}
+                      "preparation_schema": (entry.workflow.preparation_schema.model_json_schema()
+                                             if entry.workflow.preparation_schema else None),
+                      "launch_source_help": entry.workflow.launch_source_help, "resume_blocker": entry.workflow.resume_blocker}
                      for entry in catalog.entries.values() if entry.workflow.manual_launch]
         return catalog, workflows, profiles
 
@@ -68,7 +72,7 @@ class ManualLaunchMixin:
                 raise ValueError("Upload and source do not match. Select the original upload again.")
         return source
 
-    def _manual_source_files(self, fields, source):
+    def _manual_source_files(self, fields, source, workflow):
         """Validate every selected file against the chosen DUT directory."""
         files = json.loads(fields.get("source_files", "[]"))
         if not isinstance(files, list) or not files or any(not isinstance(item, str) for item in files):
@@ -88,9 +92,9 @@ class ManualLaunchMixin:
         categories = json.loads(fields.get("source_categories", "{}"))
         if not isinstance(categories, dict) or set(categories) != set(selected):
             raise ValueError("Every selected DUT file must have a category")
-        if any(not isinstance(value, str) or value not in {"main_verilog", "rtl_extra", "requirement", "spec", "config", "misc"}
+        if any(not isinstance(value, str) or value not in {*workflow.source_categories, "config", "misc"}
                for value in categories.values()):
-            raise ValueError("Selected DUT file has an invalid category")
+            raise ValueError(f"Invalid file category for {workflow.name}. {workflow.launch_source_help}")
         return selected, categories
 
     def _cleanup_manual_upload(self, workspace):
@@ -167,12 +171,34 @@ class ManualLaunchMixin:
                 if isinstance(value, (str, int, float)) and str(value).strip():
                     fields[target] = str(value)
                     break
+        for name in ("workflow", "agent_mode", "launch_profile"):
+            if name in data:
+                if not isinstance(data[name], str) or not data[name].strip():
+                    raise ValueError(f"Launch YAML {name} must be a non-empty name")
+                fields[name] = data[name].strip()
+        for name in ("workflow_settings", "preparation", "inputs"):
+            if name in data:
+                if not isinstance(data[name], dict):
+                    raise ValueError(f"Launch YAML {name} must be a mapping")
+                fields[name] = json.dumps(data[name])
+        if fields.get("agent_mode", "single") not in {"single", "multi"}:
+            raise ValueError("Launch YAML agent_mode must be single or multi")
+        if fields.get("agent_mode") == "single" and "launch_profile" in fields:
+            raise ValueError("A launch_profile requires Multi mode")
         if "launch_mode" in fields:
             from ucagent.interfaces.server.api_master.common import _normalize_launch_mode
             fields["launch_mode"] = _normalize_launch_mode(fields["launch_mode"])
             if fields["launch_mode"] not in self._enabled_launch_modes():
                 raise ValueError(f"Launch mode {fields['launch_mode']!r} is not enabled")
-        buckets = {"main_verilog": [], "rtl_extra": [], "requirement": [], "spec": [], "config": [], "misc": []}
+        if fields.get("agent_mode") == "multi" and fields.get("launch_mode", "process") != "process":
+            raise ValueError("Multi requires the process executor")
+        _, workflows, profiles = self._manual_launch_definitions()
+        if "launch_profile" in fields and fields["launch_profile"] not in profiles:
+            raise ValueError(f"Unknown Multi launch profile: {fields['launch_profile']}")
+        choices = [item for item in workflows if not fields.get("workflow") or item["workflow"] == fields["workflow"]]
+        if "workflow" in fields and (not choices or choices[0]["unavailable"]):
+            raise ValueError(f"Workflow unavailable in Launch: {fields['workflow']}")
+        buckets = {key: [] for item in choices for key in item["source_categories"]}
         file_map = data.get("files", {})
         if isinstance(file_map, dict):
             for category, values in file_map.items():
@@ -181,7 +207,7 @@ class ManualLaunchMixin:
                           "extra_rtl": "rtl_extra", "requirements": "requirement", "verification_needs": "requirement",
                           "docs": "spec"}.get(normalized, normalized)
                 if target not in buckets:
-                    target = "misc"
+                    raise ValueError(f"Unknown Launch file category: {category}")
                 buckets[target].extend(values if isinstance(values, list) else [values])
         elif isinstance(file_map, list):
             for entry in file_map:
@@ -191,7 +217,9 @@ class ManualLaunchMixin:
                     target = {"main": "main_verilog", "main_rtl": "main_verilog", "rtl": "rtl_extra",
                               "extra_rtl": "rtl_extra", "requirements": "requirement", "verification_needs": "requirement",
                               "docs": "spec"}.get(category, category)
-                    buckets[target if target in buckets else "misc"].extend(values if isinstance(values, list) else [values])
+                    if target not in buckets:
+                        raise ValueError(f"Unknown Launch file category: {category}")
+                    buckets[target].extend(values if isinstance(values, list) else [values])
                 else:
                     buckets["misc"].append(entry)
         elif file_map:
@@ -202,6 +230,8 @@ class ManualLaunchMixin:
                               ("config_files", "config"), ("misc", "misc")):
             value = data.get(key)
             if value:
+                if category not in buckets:
+                    raise ValueError(f"Unknown Launch file category: {category}")
                 buckets[category].extend(value if isinstance(value, list) else [value])
         root_path = Path(root["path"]).resolve()
         yaml_dir = yaml_file.parent
@@ -251,7 +281,7 @@ class ManualLaunchMixin:
             req["source_workspace"] = str(source)
             if fields.get("upload_id"):
                 req["upload_root"] = fields["source_root"]
-            req["source_files"], req["source_categories"] = self._manual_source_files(fields, source)
+            req["source_files"], req["source_categories"] = self._manual_source_files(fields, source, entry.workflow)
         if config:
             path = Path(config)
             candidate = (source / path).resolve(strict=True)
@@ -269,25 +299,42 @@ class ManualLaunchMixin:
             req["profile"]["config"] = req["config"]
         return catalog, entry, req
 
-    def _manual_child_settings(self, entry, req):
-        """Resolve backend choices and the output seen by the workflow's source validator."""
+    def _manual_child_settings(self, catalog, entry, req):
+        """Resolve backend choices and the child settings used by the workflow validators."""
         from ucagent.core.agent.settings import resolve_agent_config
+        from ucagent.util.config_references import ConfigFileRender
         try:
             task = req["profile"].get("task", {}) if "profile" in req else req.get("override", {})
-            cfg = get_config(config_file=req["config"], workspace=self.workspace,
-                             cfg_override={"output": task["output"]} if "output" in task else None,
-                             workflow_config_file=entry.workflow.config_file if entry else None,
-                             discovery=True, config_cwd=self.workspace)
+            output = req.get("output") or self.cfg.get_value("launch.default_args.output")
+            if output:
+                task = {**task, "output": output}
+            options = dict(config_file=req["config"], workspace=self.workspace, config_cwd=self.workspace,
+                           cfg_override=task or None, workflow_config_file=entry.workflow.config_file if entry else None)
+            environment = self._launch_environment(req)
+            discovery = ConfigFileRender(discover=True, environment=environment)
+            cfg = get_config(**options, renderer=discovery)
+            context = {"DUT": req["dut_name"]} if req.get("dut_name") else {}
+            context["OUT"] = cfg.get_value("output") or "output"
+            if discovery.has_references:
+                # Typed file lists and backend declarations can come from YAML fragments.
+                preview = ConfigFileRender(context, preview=True, environment=environment,
+                                           application_root=lambda name: catalog.plugins[name].plugin.root)
+                cfg = get_config(**options, renderer=preview)
+            cfg.update_template(context)
+            # Match the child's scope validation without running workspace-dependent template factories.
+            if entry:
+                object.__setattr__(cfg, "_plugin_config_sections", entry.owner.plugin.config_sections)
             agent = req.get("profile", {}).get("super", {}).get("agent")
             resolved = resolve_agent_config(cfg, req["agent_role"], profile_agent=agent)
         except (AssertionError, TypeError, ValueError, OSError, yaml.YAMLError) as error:
             raise ValueError("Cannot resolve child settings. Check the task configuration and profile.") from error
+        if entry and entry.workflow.validate_launch_settings and "workflow" in req:
+            entry.workflow.validate_launch_settings(resolved)
         declarations = _plain_config_value(resolved.get_value("agent.backend", {}))
         names = [name for name, spec in declarations.items()
                  if isinstance(spec, dict) and spec.get("clss")
                  and not (req["agent_role"] == "super" and name == "blank")]
-        output = req.get("output") or self.cfg.get_value("launch.default_args.output") or cfg.get_value("output")
-        return names, output
+        return names, resolved
 
     def _manual_launch_request(self, fields):
         """Adapt form choices for both command preview and task submission."""
@@ -331,7 +378,7 @@ class ManualLaunchMixin:
         req["env"][CONFIG_APPLICATION_SOURCES_ENV] = json.dumps({
             name: item.source if item.python_import_root is not None else item.selector
             for name, item in catalog.plugins.items() if item.plugin.kind == "application"})
-        labels = {"main_verilog": "Main RTL", "requirement": "Verification Needs"}
+        labels = entry.workflow.source_categories
         for category in entry.workflow.required_source_categories:
             if list(req["source_categories"].values()).count(category) != 1:
                 raise ValueError(f"Tag exactly one selected DUT file as {labels[category]}")
@@ -339,15 +386,17 @@ class ManualLaunchMixin:
         if not backend and req["agent_role"] == "single":
             # Single inherits this flag during normalization. Super uses its profile.
             backend = self.cfg.get_value("launch.default_args.backend")
-        if backend or entry.workflow.validate_launch_source:
-            names, output = self._manual_child_settings(entry, req)
-            if entry.workflow.validate_launch_source:
-                if output is not None and not isinstance(output, str):
-                    raise ValueError("The task output must be a directory path.")
-                entry.workflow.validate_launch_source(
-                    source=Path(req["source_workspace"]), dut_name=dut, categories=req["source_categories"], output=output)
-            if backend and backend not in names:
-                raise ValueError(f"Unknown backend {backend!r}. Select a backend declared in the task configuration.")
+        names, resolved = self._manual_child_settings(catalog, entry, req)
+        backend = backend or resolved.get_value("agent.backend.key_name")
+        if entry.workflow.validate_launch_source:
+            output = resolved.get_value("output")
+            if output is not None and not isinstance(output, str):
+                raise ValueError("The task output must be a directory path.")
+            entry.workflow.validate_launch_source(
+                source=Path(req["source_workspace"]), dut_name=dut, categories=req["source_categories"],
+                output=output, cfg=resolved)
+        if backend and backend not in names:
+            raise ValueError(f"Unknown backend {backend!r}. Select a backend declared in the task configuration.")
         return req
 
     def _start_manual_launch(self, fields):

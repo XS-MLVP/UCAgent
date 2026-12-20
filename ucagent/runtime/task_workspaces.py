@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from ucagent.runtime.workspace_preparation import PreparationJob, preparation_options
-from ucagent.util.project import allocate_task_workspace, declare_project, workspace_exclusions
+from ucagent.util.workspace_identity import allocate_task_workspace, write_workspace_identity, workspace_exclusions
 from ucagent.util.persistence import DirectoryLease
 
 
@@ -16,7 +16,7 @@ def task_preparation(*, task_id, workspace, mode, workflow_ref, workflow, source
         """Hold execution ownership while declaring and preparing the allocated task."""
         lease = DirectoryLease(directory / ".ucagent/controller.lock")
         try:
-            declare_project(directory, mode, dut, task_id=task_id,
+            write_workspace_identity(directory, mode, dut, task_id=task_id,
                             workflow=workflow_ref, task_name=task_name, prepared=False)
         except BaseException:
             lease.close()
@@ -27,8 +27,10 @@ def task_preparation(*, task_id, workspace, mode, workflow_ref, workflow, source
         """Commit readiness under the same controller lease as the validated inputs."""
         # A selected DUT file copied to config.yaml is data unless explicitly passed as --config.
         config_is_input = selected_paths is not None and directory / "config.yaml" in job.context.copied.values()
-        declare_project(directory, mode, dut, task_id=task_id, workflow=workflow_ref,
-                        task_name=task_name, prepared=True, config_is_input=config_is_input)
+        write_workspace_identity(directory, mode, dut, task_id=task_id, workflow=workflow_ref,
+                        task_name=task_name, prepared=True, config_is_input=config_is_input,
+                        has_source_selection=bool(job.context.source_categories),
+                        resume_blocker=getattr(workflow, "resume_blocker", ""))
 
     source = Path(source).resolve()
     owned_paths = workspace_exclusions(Path(workspace).parent, ())

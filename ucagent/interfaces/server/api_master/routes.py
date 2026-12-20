@@ -98,7 +98,7 @@ class RoutesMixin:
             if task["process_status"] == "stopping" and not force:
                 return {"status": "ok", "task": self._task_public(task), "message": "Task is still draining"}
             graceful = False
-            if (not force and task.get("agent_role") in {"single", "super", "global"}
+            if (not force and task.get("agent_role") in {"single", "super"}
                     and task.get("cmd_api", {}).get("status") == "running"):
                 import requests
                 try:
@@ -356,12 +356,6 @@ class RoutesMixin:
                     return HTMLResponse(content=fh.read())
             except FileNotFoundError:
                 return HTMLResponse("<h2>UCAgent Master API</h2><p><a href='/docs'>Swagger UI</a></p>")
-
-        @app.get("/projects/", response_class=HTMLResponse, dependencies=[Depends(_check_password)])
-        def projects_page():
-            """Serve the shared single/multi project launcher."""
-            with open(os.path.join(self._TEMPLATE_DIR, "projects.html"), encoding="utf-8") as stream:
-                return HTMLResponse(stream.read())
 
         launch_dependencies = [Depends(_check_password), Depends(validate_workspace_query)]
 
@@ -734,6 +728,33 @@ class RoutesMixin:
             data["cmd_api_proxy"] = f"/task/{task_id}/cmd/" if task else f"/agent/{agent['id']}/cmd/"
             return data
 
+        def task_actions(task, *, detail=False):
+            """Expose execution-specific links and check recovery eligibility only for the selected task."""
+            key, client = task["task_id"], task["client_id"]
+            finished = self._task_is_finished(task)
+            actions = {}
+            if not finished and task.get("cmd_api", {}).get("status") == "running":
+                actions["connect"] = f"/task/{quote(key, safe='')}/execution/{quote(client, safe='')}/cmd/"
+            if not finished:
+                return actions
+            actions["history"] = "/task/history/?" + urlencode({"task": key, "client": client})
+            progress = self._task_completed_sub_workspace(task) if detail else task.get("completed_sub_workspace")
+            controller = self._agents.get("self")
+            if progress and controller and controller.get("cmd_api_tcp") and self._agent_status(controller) == "online":
+                actions["progress"] = "/agent/self/cmd/?" + urlencode({"sub_workspace": progress, "task_id": key})
+            if detail:
+                try:
+                    status = self._relaunch_status(task_id=key, refresh=False)
+                    if status["can_relaunch"]:
+                        actions["resume"] = True
+                    elif status["can_retry_preparation"]:
+                        actions["retry_preparation"] = True
+                    else:
+                        actions["blockers"] = status["blockers"]
+                except (KeyError, ValueError, OSError) as error:
+                    actions["blockers"] = [str(error)]
+            return actions
+
         @app.get("/api/dashboard", summary="List tasks and independent clients", dependencies=[Depends(_check_password)])
         def dashboard(
             page: int = Query(default=1, ge=1), page_size: int = Query(default=20, ge=1, le=100),
@@ -752,6 +773,8 @@ class RoutesMixin:
                     if self._task_is_finished(task):
                         task["completed_sub_workspace"] = (row["agent"]["completed_sub_workspace"]
                                                            if row["agent"] else self._task_completed_sub_workspace(task))
+                    if task:
+                        task["actions"] = task_actions(task)
                 return result
 
         @app.get("/api/agents", summary="List all agents", dependencies=[Depends(_check_password)])
@@ -845,8 +868,8 @@ class RoutesMixin:
         @app.post("/api/launch/backends", summary="List child backends for the Launch form", dependencies=[Depends(_check_password)])
         def launch_backends(body: Dict[str, str] = Body(...)):
             try:
-                _, entry, target = self._manual_launch_target(body, require_source=False)
-                names, _ = self._manual_child_settings(entry, target)
+                catalog, entry, target = self._manual_launch_target(body, require_source=False)
+                names, _ = self._manual_child_settings(catalog, entry, target)
             except (KeyError, ValueError, OSError, RuntimeError) as error:
                 raise HTTPException(status_code=400, detail=str(error)) from error
             return {"status": "ok", "backend_options": [{"name": name, "value": name} for name in names]}
@@ -878,7 +901,7 @@ class RoutesMixin:
             try:
                 catalog, _, _, workflow = launch_catalog()
                 target = {"agent_role": "single", "config": self._manual_default_config()}
-                names, _ = self._manual_child_settings(catalog.entries.get(workflow), target)
+                names, _ = self._manual_child_settings(catalog, catalog.entries.get(workflow), target)
             except (KeyError, ValueError, OSError, RuntimeError):
                 # Keep the form usable so the operator can select a different configuration.
                 warning("Cannot list child backends from the default configuration. Check the Launch configuration.")
@@ -982,31 +1005,60 @@ class RoutesMixin:
                 "files": files,
             }
 
-        from ucagent.interfaces.server.api_master.project_routes import cmd_mount, register_project_routes
-        register_project_routes(app, self, _check_password, _proxy_http_request, xpra_browser_access)
+        from fastapi.responses import FileResponse
+        from ucagent.interfaces.server.history_viewer import HistoryViewers, accepted_files
+        from ucagent.runtime.executions import run_directory, saved_snapshot
 
-        @app.post("/api/projects", dependencies=[Depends(_check_password)])
-        def open_project(body: Dict[str, Any] = Body(...)):
-            """Create or open a project with the same layout used by the CLI."""
-            try:
-                project = self._open_project(body.get("workspace"), body.get("mode"), body.get("dut"),
-                                             body.get("application"), body.get("task_name"))
-                return {"project": project}
-            except (ValueError, RuntimeError, OSError) as error:
-                raise HTTPException(400, str(error)) from error
+        self.history_viewers = HistoryViewers(self.password, self.cfg)
+        app.mount("/history-viewer/{ticket}", self.history_viewers)
 
-        @app.post("/api/projects/{project_id}/start", dependencies=[Depends(_check_password)])
-        def start_project(project_id: str, body: Dict[str, Any] = Body(default_factory=dict)):
-            """Start or resume a project without allocating a nested task workspace."""
+        def archived_files(row):
+            """Resolve only immutable copies authorized by the exact task execution."""
+            task, client = row["task_id"], row["client_id"]
+            if row.get("agent_role") != "single":
+                return accepted_files(self.evidence, task, client, row)
+            root = pathlib.Path(row["workspace_dir"])
+            if root.parent != pathlib.Path(self.workspace) or root.is_symlink():
+                raise HTTPException(403, "Execution workspace outside the management root")
+            directory = run_directory(root, client)
+            if not (directory / "display.json").is_file():
+                return {}
+            saved = saved_snapshot(root, client)
+            if saved["task_id"] != task:
+                raise HTTPException(409, "Saved execution identity changed")
+            base = directory / "artifacts"
+            return {name: str(path) for name in saved.get("saved_files", [])
+                    if (path := (base / name).resolve()).is_relative_to(base) and path.is_file()}
+
+        @app.get("/api/task/{task_id}/execution/{client_id}/file", dependencies=[Depends(_check_password)])
+        def execution_file(task_id: str, client_id: str, path: str):
+            """Download a selected execution's archived file without exposing current inputs."""
             try:
-                task = self._start_project(project_id, body)
-                return {"task": self._task_public(task, include_logs=False)}
-            except StaleExecution as error:
-                raise HTTPException(409, str(error)) from error
-            except KeyError as error:
-                raise HTTPException(404, str(error)) from error
-            except (ValueError, RuntimeError, OSError) as error:
-                raise HTTPException(400, str(error)) from error
+                row = self.store.resolve_execution(task_id, client_id)
+                file = archived_files(row).get(path)
+            except (TaskNotFound, ValueError, OSError) as error:
+                raise HTTPException(404, "Saved artifact unavailable") from error
+            if not file:
+                raise HTTPException(404, "Saved artifact unavailable")
+            return FileResponse(file, filename=pathlib.Path(file).name)
+
+        @app.post("/api/history/viewer", dependencies=[Depends(_check_password)])
+        def viewer(task: str, client: str, sub: str = ""):
+            """Launch a viewer using copies from this execution or Sub only."""
+            try:
+                if sub:
+                    row = self.views.sub_detail(task, client, sub)
+                    sources = accepted_files(self.evidence, task, client, row)
+                else:
+                    sources = archived_files(self.store.resolve_execution(task, client))
+            except (TaskNotFound, ValueError, OSError) as error:
+                raise HTTPException(404, "Saved execution unavailable") from error
+            return self.history_viewers.open(sources)
+
+        def cmd_mount(prefix):
+            """Scope dashboard assets and service calls to the selected controller."""
+            return {mark + "/" + name: mark + prefix + "/" + name
+                    for mark in ('"', "'") for name in ("api/", "workspace", "view/", "complete", "static/", "wave", "surfer")}
 
         @app.post("/api/tasks", summary="Create and start a managed task", dependencies=[Depends(_check_password)])
         def create_task(body: Dict[str, Any] = Body(default_factory=dict)):
@@ -1112,10 +1164,8 @@ class RoutesMixin:
         @app.get("/api/workspaces", dependencies=[Depends(_check_password)])
         def list_workspaces(source_workspace: str = "", workspace_id: str = "", after: str = "",
                             limit: int = Query(default=50, ge=1, le=100)):
-            """Read one indexed workspace page, optionally discovering an explicit source."""
+            """Filter indexed workspaces without importing arbitrary source directories."""
             with self._launch_lock:
-                if source_workspace and not after:
-                    self._register_relaunch_workspace_from_path(source_workspace)
                 if workspace_id:
                     row = self._workspaces.get(workspace_id)
                     rows = [row] if row is not None else []
@@ -1126,8 +1176,6 @@ class RoutesMixin:
                     more, rows = len(rows) > limit, rows[:limit]
                 result = [{**self._workspace_public(row), "ucagent_info": self._load_relaunch_ucagent_info(row)}
                           for row in rows]
-                if source_workspace:
-                    self._save_db()
                 return {"workspaces": result, "cursor": rows[-1]["workspace_id"] if rows else after, "has_more": more}
 
         @app.get("/api/task/{task_id}/history", dependencies=[Depends(_check_password)])
@@ -1139,7 +1187,13 @@ class RoutesMixin:
         def execution_detail(task_id: str, client_id: str):
             """Read one exact archived execution for a historical detail page."""
             try:
-                return {"task": self.views.execution(task_id, client_id, self._task_public)}
+                row = self.views.execution(task_id, client_id, self._task_public)
+                if row.get("agent_role") == "single" and self._task_is_finished(row):
+                    try:
+                        row["saved_files"] = list(archived_files(row))
+                    except (ValueError, OSError) as error:
+                        row["archive_error"] = str(error)
+                return {"task": row}
             except TaskNotFound as error:
                 raise HTTPException(404, str(error)) from error
 
@@ -1211,6 +1265,8 @@ class RoutesMixin:
                                         workflow=workflow, source=source, business=business, owner=owner, client=client)
             except ValueError as error:
                 raise HTTPException(400, str(error)) from error
+            for task in page["tasks"]:
+                task["actions"] = task_actions(task)
             return {"status": "ok", **page, "max_task_count": self._max_task_count()}
 
         @app.get("/api/task-counts", dependencies=[Depends(_check_password)])
@@ -1279,6 +1335,7 @@ class RoutesMixin:
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             data = self._task_public(task, include_logs=include_logs)
+            data["actions"] = task_actions(data, detail=True)
             if str(data.get("process_status") or "") == WAITING_TASK_STATUS:
                 data["queue_position"] = self.store.queue_position(task)
             return {"status": "ok", "task": data}
@@ -1290,7 +1347,7 @@ class RoutesMixin:
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             public = self._task_public(task)
-            return {"status": "ok", "command": public["resolved_command"], "env": public["env"]}
+            return {"status": "ok", "command": public.get("resolved_command", []), "env": public["env"]}
 
         @app.get("/api/task/{task_id}/logs", summary="Managed task logs", dependencies=[Depends(_check_password)])
         def get_task_logs(task_id: str, client_id: Optional[str] = None, channel: Optional[str] = None,
@@ -1342,7 +1399,7 @@ class RoutesMixin:
                     self.store.archive(task_snapshot)
                     del self._tasks[task_id]
                 workspace = self._workspaces.get(task_snapshot["workspace_id"], {})
-                if workspace.get("project_mode") == "single":
+                if workspace.get("agent_role") == "single":
                     workspace["removed_client_id"] = task_snapshot["client_id"]
                 self._save_db()
                 self._cleanup_manual_upload(workspace)
@@ -1360,11 +1417,15 @@ class RoutesMixin:
 
         @app.api_route("/task/{task_id}/cmd", methods=_PROXY_METHODS, dependencies=[Depends(_check_password)], include_in_schema=False)
         @app.api_route("/task/{task_id}/cmd/{subpath:path}", methods=_PROXY_METHODS, dependencies=[Depends(_check_password)], include_in_schema=False)
-        async def proxy_cmd(task_id: str, request: Request, subpath: str = ""):
+        @app.api_route("/task/{task_id}/execution/{client_id}/cmd/{subpath:path}", methods=_PROXY_METHODS,
+                       dependencies=[Depends(_check_password)], include_in_schema=False)
+        async def proxy_cmd(task_id: str, request: Request, subpath: str = "", client_id: str = ""):
             try:
                 task = self._get_task(task_id)
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
+            if client_id and task["client_id"] != client_id:
+                raise HTTPException(409, "Execution changed. Reopen this task.")
             if task["cmd_api"].get("status") not in {"running", "starting", "unavailable"}:
                 raise HTTPException(status_code=503, detail="CMD API service is not available")
 
@@ -1379,7 +1440,7 @@ class RoutesMixin:
                 request,
                 target_url,
                 headers,
-                cmd_mount(f"/task/{task_id}/cmd"),
+                cmd_mount(f"/task/{task_id}/execution/{client_id}/cmd" if client_id else f"/task/{task_id}/cmd"),
                 "CMD API",
                 f"/task/{task_id}/cmd",
             )

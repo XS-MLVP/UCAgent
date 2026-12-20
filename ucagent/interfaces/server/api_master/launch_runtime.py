@@ -598,10 +598,10 @@ class LaunchRuntimeMixin:
 
         if not (prepared.get("use_zip_workspace") is True):
             add_mount(prepared.get("workspace_dir"))
-            from ucagent.util.project import read_project
+            from ucagent.util.workspace_identity import read_workspace_identity
             workspace = Path(prepared["workspace_dir"]).resolve()
             settings = workspace.parent / ".ucagent/setting.yaml"
-            if (settings.exists() or settings.is_symlink()) and (read_project(workspace) or {}).get("mode") in {"single", "super"}:
+            if (settings.exists() or settings.is_symlink()) and (read_workspace_identity(workspace) or {}).get("mode") in {"single", "super"}:
                 if settings.resolve() != settings or not settings.is_file():
                     raise ValueError(f"Management settings must be a regular, non-symlink file: {settings}")
                 add_mount(settings)

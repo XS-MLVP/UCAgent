@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from ucagent.runtime.workspace.access import saved_task
 from ucagent.util.persistence import DirectoryLease
 from ucagent.util.progress import read_progress, runtime_progress_path, switch_progress_config
-from ucagent.util.project import controller_lock, global_workspace
+from ucagent.util.workspace_identity import controller_lock, read_workspace_identity
 from ucagent.interfaces.server.api_master.common import (
     _is_pid_alive,
     _path_is_under,
@@ -200,8 +200,6 @@ class RelaunchMixin:
     def _relaunch_ucagent_info_path(self, ws: Dict[str, Any]) -> str:
         """Report the last execution's actual workspace and workflow-selected progress file."""
         root = Path(ws["workspace_dir"])
-        if ws.get("project_mode") == "multi":
-            root = global_workspace(root)
         return runtime_progress_path(root)
 
     def _relaunch_info_dut_name(self, info: Dict[str, Any]) -> str:
@@ -234,10 +232,9 @@ class RelaunchMixin:
 
     def _relaunch_identity_from_workspace(self, ws: Dict[str, Any], base_info: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         identity = self._relaunch_identity_from_info(base_info or {})
-        from ucagent.util.project import read_project
-        project = read_project(ws["workspace_dir"])
-        if project and project.get("dut"):
-            identity.update(dut_name=project["dut"], DUT=project["dut"], selected_module=project["dut"])
+        metadata = read_workspace_identity(ws["workspace_dir"])
+        if metadata and metadata.get("dut"):
+            identity.update(dut_name=metadata["dut"], DUT=metadata["dut"], selected_module=metadata["dut"])
         for key in ("task_id", "workspace_id"):
             value = str(ws.get(key) or "").strip()
             if value and key not in identity:
@@ -282,13 +279,13 @@ class RelaunchMixin:
         """Manually switch the last execution's checkpoint only while it is offline."""
         root = Path(self._launchable_workspace_dir(ws))
         try:
-            lease = DirectoryLease(controller_lock(root, ws.get("project_mode")))
+            lease = DirectoryLease(controller_lock(root, ws.get("agent_role")))
         except RuntimeError as error:
             raise ValueError(str(error)) from error
         try:
             info_path = self._relaunch_ucagent_info_path(ws)
             identity = self._relaunch_identity_from_workspace(ws, read_progress(info_path))
-            result = switch_progress_config(info_path, target_config, project_root=root,
+            result = switch_progress_config(info_path, target_config, launch_root=root,
                                              identity=identity, clear=not target_config.strip())
             info = self._load_relaunch_ucagent_info(ws)
             info.update(result)
@@ -321,21 +318,13 @@ class RelaunchMixin:
             "workspace_id": target["workspace_id"],
         }
 
-    def _register_relaunch_workspace_from_path(self, workspace_root):
-        """Reopen an existing canonical Single without guessing its identity."""
-        from ucagent.util.project import read_project
-        identity = read_project(workspace_root)
-        if identity is None or identity["mode"] != "single":
-            raise ValueError("Select a registered task or an existing Single task directory")
-        project = self._open_project(workspace_root)
-        return self._get_workspace(project["project_id"])
-
     def _resolve_relaunch_target(
         self,
         *,
         task_id: str = "",
         workspace_id: str = "",
         sub_workspace: str = "",
+        persist: bool = True,
     ) -> Dict[str, Any]:
         task_id = str(task_id or "").strip()
         workspace_id = str(workspace_id or "").strip()
@@ -371,16 +360,18 @@ class RelaunchMixin:
                    and (not task_id or ws.get("task_id") == task_id)
                    and (not candidate_abs or os.path.realpath(ws["workspace_dir"]) == os.path.realpath(candidate_abs))]
         if not (task_id or workspace_id or candidate_abs) or len(matches) > 1:
-            raise ValueError("Select exactly one project for relaunch")
+            raise ValueError("Select exactly one task for relaunch")
         if not matches and candidate_abs and not (task_id or workspace_id):
-            matches.append(self._register_relaunch_workspace_from_path(candidate_abs))
+            root = Path(candidate_abs)
+            if root.parent != Path(self.workspace) or root.is_symlink():
+                raise ValueError("Select a direct task directory under the management root")
+            matches.append(self._local_single(root, read_workspace_identity(root), persist=persist))
         if not matches:
             if sum(bool(value) for value in (task_id, workspace_id, candidate_abs)) > 1:
                 raise ValueError("Relaunch selectors must identify the same task directory")
             raise KeyError(f"Relaunch workspace for '{task_id or workspace_id or sub_workspace}' not found")
         matched = matches[0]
         task_id = matched["task_id"]
-        self._check_project_task(task_id, matched["workspace_id"])
 
         with self._tasks_lock:
             latest_task = self._tasks.get(task_id)
@@ -394,10 +385,11 @@ class RelaunchMixin:
             "sub_workspace": sub_workspace,
         }
 
-    def _relaunch_blockers(self, task_id: str, ws: Dict[str, Any]) -> List[str]:
+    def _relaunch_blockers(self, task_id: str, ws: Dict[str, Any], *, refresh=True) -> List[str]:
         task_id = str(task_id or "").strip()
         blockers: List[str] = []
-        self._refresh_task_states()
+        if refresh:
+            self._refresh_task_states()
         with self._tasks_lock:
             existing_task = self._tasks.get(task_id)
             if existing_task is not None:
@@ -451,27 +443,38 @@ class RelaunchMixin:
         task_id: str = "",
         workspace_id: str = "",
         sub_workspace: str = "",
+        refresh: bool = True,
     ) -> Dict[str, Any]:
         target = self._resolve_relaunch_target(
             task_id=task_id,
             workspace_id=workspace_id,
-            sub_workspace=sub_workspace,
+            sub_workspace=sub_workspace, persist=False,
         )
         ws = target["workspace"]
-        blockers = self._relaunch_blockers(target["task_id"], ws)
+        blockers = self._relaunch_blockers(target["task_id"], ws, refresh=refresh)
         ucagent_info = self._load_relaunch_ucagent_info(ws)
         preparation = ws.get("workflow_preparation")
-        ready = preparation.get("status") == "ready" if preparation else bool(ws.get("project_mode"))
+        ready = preparation.get("status") == "ready" if preparation else ws.get("agent_role") == "single"
+        retry = bool(not ready and preparation and not blockers and target["task"]
+                     and target["task"].get("preparation_failure"))
         if not ready:
             blockers.append("Task preparation is incomplete. Retry preparation before resuming.")
-        elif preparation and not target["task"]:
-            if ws.get("project_mode") == "single":
-                blockers.append("This task record was removed. Use Start / resume in Projects to reopen the Single.")
-            else:
-                blockers.append("This Super task record was removed. Its saved files and execution history remain available.")
+        elif not target["task"] and (preparation or ws.get("removed_client_id")):
+            blockers.append(f"This {ws['agent_role'].title()} task record was removed. Saved files and execution history remain available.")
+        else:
+            root = Path(ws["workspace_dir"])
+            try:
+                identity = read_workspace_identity(root) if root.parent == Path(self.workspace) and not root.is_symlink() else None
+                if not identity or identity.get("task_id") != target["task_id"] or not identity.get("prepared"):
+                    blockers.append("Workspace identity is missing or incomplete. Restore the original task directory.")
+                elif target["task"] and identity.get("resume_blocker"):
+                    blockers.append(identity["resume_blocker"])
+            except (OSError, ValueError) as error:
+                blockers.append(str(error))
         can_relaunch = not blockers
         return {
             "can_relaunch": can_relaunch,
+            "can_retry_preparation": retry,
             "message": "" if can_relaunch else " ".join(blockers),
             "blockers": blockers,
             "task_id": target["task_id"],

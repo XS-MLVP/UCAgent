@@ -10,9 +10,9 @@ For a new task, [choose an application and workflow](../04_case/applications.md)
 | Submit a request in plain language | [Start Global](13_global_agent.md) and specify the input location, goal and application | Select the Super responsible for the task in the Agents tree |
 | A selected workflow and a prepared workspace | Use [single mode](../01_start/01_modes_overview.md#normal-mode) with the application's launch instructions | Local [TUI](04_tui.md) or Console |
 | An external coding agent | [Connect over MCP](../01_start/03_mcp_mode.md) and check that the client sees the workflow tools | Client conversation and task Console |
-| Browser-based project management | [Create or open a project in Master](../01_start/04_master_mode.md) | Projects, Task and Agent pages |
+| Manage tasks in a browser | [Create or open a task in Master](../01_start/04_master_mode.md) | Launch, Task and Agent pages |
 
-Record the launch directory, absolute workspace path, target name (`dut` on the CLI), workflow and configuration. To resume, reuse the [original project identity](15_workspaces.md) without copying inputs again.
+Record the launch directory, absolute workspace path, target name (`dut` on the CLI), workflow and configuration. To resume, reuse the [original task identity](15_workspaces.md) without copying inputs again.
 
 ## 2. Interpret progress
 

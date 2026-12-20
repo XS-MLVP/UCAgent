@@ -7,7 +7,7 @@ from typing import NamedTuple
 
 from ucagent.core.workspace.files import WorkspaceAccessError, WorkspaceFiles
 from ucagent.util.progress import runtime_progress_path
-from ucagent.util.project import is_numbered_task_id, read_project
+from ucagent.util.workspace_identity import is_numbered_task_id, read_workspace_identity
 
 
 class WorkspaceTarget(NamedTuple):
@@ -55,13 +55,13 @@ def load_info(workspace):
 def saved_task(root, path, *, task_id="", workspace_id=""):
     """Recognize only prepared, local task directories with a usable progress path."""
     path = Path(path)
-    project = path / ".ucagent/project.json"
+    marker = path / ".ucagent/workspace.json"
     if (path.parent != Path(root) or not is_numbered_task_id(path.name.partition("@")[0])
-            or path.is_symlink() or project.parent.is_symlink() or project.is_symlink()
-            or not project.is_file() or not is_workspace(path)):
+            or path.is_symlink() or marker.parent.is_symlink() or marker.is_symlink()
+            or not marker.is_file() or not is_workspace(path)):
         return False
     try:
-        identity = read_project(path)
+        identity = read_workspace_identity(path)
     except (ValueError, OSError):
         return False
     if not identity or identity["mode"] not in {"single", "super"} or identity.get("prepared") is not True:
@@ -69,9 +69,7 @@ def saved_task(root, path, *, task_id="", workspace_id=""):
     if task_id and task_id != identity["task_id"]:
         return False
     if workspace_id:
-        from ucagent.runtime.project_runs import project_id
-        key = identity["task_id"] if identity["mode"] == "super" else project_id(path)
-        return workspace_id == key
+        return workspace_id == identity["task_id"]
     return True
 
 

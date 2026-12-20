@@ -1,4 +1,4 @@
-"""Per-user discovery and read-only presentation storage for project controllers."""
+"""Per-user discovery and read-only presentation storage for workspace controllers."""
 import hashlib
 import json
 import os
@@ -8,40 +8,40 @@ import shutil
 import time
 
 from ucagent.util.persistence import atomic_json
-from ucagent.util.project import is_numbered_task_id, project_path, read_project
+from ucagent.util.workspace_identity import is_numbered_task_id, workspace_path, read_workspace_identity
 from ucagent.util.redaction import redact_config
 from ucagent.runtime.agent_view import freeze_display, task_status
 from ucagent.runtime.transcript import Transcript, saved_events
 from ucagent.runtime.views.contracts import Stream
 
 
-def project_id(workspace):
-    """Use the same resolved path identity for Web registration and local discovery."""
-    return "project-" + hashlib.sha256(str(project_path(workspace)).encode()).hexdigest()[:16]
+def workspace_key(workspace):
+    """Use the same resolved path identity for local archives and local discovery."""
+    return "workspace-" + hashlib.sha256(str(workspace_path(workspace)).encode()).hexdigest()[:16]
 
 
-def project_task_id(workspace):
+def workspace_task_id(workspace):
     """Return the stable task ID declared by a Single workspace."""
-    identity = read_project(workspace)
+    identity = read_workspace_identity(workspace)
     if identity is None or identity["mode"] != "single":
         raise ValueError(f"Not a declared Single task workspace: {workspace}")
     return identity["task_id"]
 
 
-def registry():
-    """Keep endpoint credentials outside downloadable project directories."""
-    return Path.home() / ".ucagent" / "projects"
+def execution_storage():
+    """Keep endpoint credentials outside downloadable workspace directories."""
+    return Path.home() / ".ucagent" / "executions"
 
 
-def registration(workspace):
-    """Reject a registration copied from another project."""
-    root = project_path(workspace)
-    path = registry() / project_id(root) / "owner.json"
+def execution_owner(workspace):
+    """Verify the owner file belongs to this workspace and check process liveness."""
+    root = workspace_path(workspace)
+    path = execution_storage() / workspace_key(root) / "owner.json"
     if not path.is_file():
         return None
     data = json.loads(path.read_text(encoding="utf-8"))
     if data["workspace"] != str(root):
-        raise ValueError("Project owner identity mismatch")
+        raise ValueError("Workspace owner identity mismatch")
     if "pid" in data:
         try:
             os.kill(data["pid"], 0)
@@ -51,10 +51,10 @@ def registration(workspace):
 
 
 def run_directory(workspace, client_id):
-    """Constrain run lookup to the selected project's generated execution IDs."""
+    """Constrain run lookup to the selected workspace's generated execution IDs."""
     if not re.fullmatch("[0-9a-f]{32}", client_id):
-        raise ValueError("Invalid project execution ID")
-    return registry() / project_id(workspace) / client_id
+        raise ValueError("Invalid workspace execution ID")
+    return execution_storage() / workspace_key(workspace) / client_id
 
 
 def saved_snapshot(workspace, client_id):
@@ -64,9 +64,9 @@ def saved_snapshot(workspace, client_id):
         raise ValueError("Execution snapshot unavailable")
     row = json.loads(path.read_text(encoding="utf-8"))
     if row.get("agent_role") == "global":
-        task_id = project_id(workspace)
+        task_id = workspace_key(workspace)
     else:
-        identity = read_project(workspace)
+        identity = read_workspace_identity(workspace)
         task_id = identity["task_id"] if identity else row["task_id"]
         if not is_numbered_task_id(task_id):
             raise ValueError("Execution snapshot has an invalid task identity")
@@ -75,7 +75,7 @@ def saved_snapshot(workspace, client_id):
     return row
 
 
-def project_snapshot(host):
+def execution_snapshot(host):
     """Expose the local execution through the same identified view used by managed tasks."""
     identity = host.events.identity
     if identity.get("agent_role") == "global":
@@ -83,9 +83,9 @@ def project_snapshot(host):
         state["inbox"] = host.agent_sessions.views.inbox_state()
     else:
         state = host.views.snapshot(host.controller.workspace_access.select(), details=False)
-    stream = Stream(host.project_id, identity["client_id"])
+    stream = Stream(host.controller_id, identity["client_id"])
     return {**state, "task_id": stream.task_id, "client_id": stream.client_id, "stream_id": stream.id,
-            "agent_role": identity["agent_role"], "workspace_dir": str(host.project_root),
+            "agent_role": identity["agent_role"], "workspace_dir": str(host.execution_root),
             "readonly": False, "connected": True, "live_events": True}
 
 
@@ -116,15 +116,14 @@ def prepare_run(host, workspace):
         host.events.identity["agent_role"] = "super"
         host.events.transcript = Transcript(Path(result).parent, host.events.generation)
         return False
-    host.project_root = project_path(workspace)
-    host.project_key = project_id(workspace)
+    host.execution_root = workspace_path(workspace)
     role = "global" if hasattr(host, "agent_sessions") else "single"
-    identity = read_project(workspace)
-    host.project_id = host.project_key if role == "global" or identity is None else project_task_id(workspace)
+    identity = read_workspace_identity(workspace)
+    host.controller_id = workspace_key(workspace) if role == "global" or identity is None else workspace_task_id(workspace)
     client = host.agent.cfg.get_value("agent_run.client_id", None) or host.events.generation
     host.events.identity.update(client_id=client, agent_role=role)
     if role == "single" and identity is not None:
-        host.events.identity["task_id"] = host.project_id
+        host.events.identity["task_id"] = host.controller_id
     root = run_directory(workspace, client)
     root.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     host.events.transcript = Transcript(root, client)
@@ -132,17 +131,17 @@ def prepare_run(host, workspace):
 
 
 def publish_owner(host, server):
-    """Remove the loopback endpoint before the project controller lease is released."""
+    """Remove the loopback endpoint before the workspace controller lease is released."""
     client = host.events.identity["client_id"]
-    root = run_directory(host.project_root, client)
+    root = run_directory(host.execution_root, client)
     path = root.parent / "owner.json"
-    identity = {"workspace": str(host.project_root), "client_id": client,
-                "role": host.events.identity["agent_role"], "task_id": host.project_id}
+    identity = {"workspace": str(host.execution_root), "client_id": client,
+                "role": host.events.identity["agent_role"], "task_id": host.controller_id}
 
     def finish():
         """Archive a frozen projection and revoke discovery even if capture fails."""
         atomic_json(path, identity, private=True)
-        row = project_snapshot(host)
+        row = execution_snapshot(host)
         row.update(connected=False, readonly=True, historical=True, live_events=False, final=True,
                    captured_at=time.time(), process_status="stopped", instance="closed")
         row["status"] = task_status(row)
@@ -156,7 +155,7 @@ def publish_owner(host, server):
             atomic_json(root / "display.json", redact_config(row), private=True)
 
     host.add_cleanup(finish)
-    initial = project_snapshot(host)
+    initial = execution_snapshot(host)
     if identity["role"] == "global":
         initial["agents"] = []
     initial.update(connected=False, readonly=True, historical=True, live_events=False, partial=True,
@@ -213,10 +212,10 @@ def archived_actor(workspace, execution, task, sub=""):
 
 def actor_transcript(workspace, row, view, **params):
     """Use only the owning Master's registered run directory and exact attempt."""
-    root = project_path(workspace) / ".ucagent/master_db/task_history"
+    root = workspace_path(workspace) / ".ucagent/master_db/task_history"
     if row.get("agent_role") == "single":
-        task_root = project_path(row["workspace_dir"])
-        if (task_root.parent != project_path(workspace)
+        task_root = workspace_path(row["workspace_dir"])
+        if (task_root.parent != workspace_path(workspace)
                 or saved_snapshot(task_root, row["client_id"])["task_id"] != row["task_id"]):
             raise ValueError("Single history is outside the workspace")
         return saved_events(run_directory(task_root, row["client_id"]), view, sub_id="", **params)

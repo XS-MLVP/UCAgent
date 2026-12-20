@@ -26,10 +26,10 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
     """Dispatch management requests and task launches."""
     args = get_args(argv)
     subcommand = getattr(args, "subcommand", None)
-    if subcommand == "clean-project":
-        from ucagent.util.workspace_cleanup import clean_project
+    if subcommand == "clean-workspace":
+        from ucagent.util.workspace_cleanup import clean_workspace
         try:
-            removed = clean_project(args.workspace)
+            removed = clean_workspace(args.workspace)
         except (OSError, ValueError, RuntimeError) as error:
             info(f"Cleanup refused or failed: {error}")
             return 1

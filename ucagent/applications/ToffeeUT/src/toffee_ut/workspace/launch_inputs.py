@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+from ucagent import read_workspace_identity
+
 from .layout import preserve_source_layout, project_registration, validate_dut_name
 from .paths import direct_path, has_content, local_path, write_json
 
@@ -43,7 +45,24 @@ def _selected_paths(root, categories, *, check_content=False):
             "document_paths": roles["requirement"] + roles["spec"]}
 
 
-def validate_launch_source(*, source, dut_name, categories, output):
+def configured_inputs(cfg):
+    """Read the same optional path lists during Web validation and task initialization."""
+    documents = cfg.get_value("runtime_options.ut_documents", None)
+    rtl_dirs = cfg.get_value("runtime_options.ut_rtl_dirs", None)
+    for key, value in (("ut_documents", documents), ("ut_rtl_dirs", rtl_dirs)):
+        if value is not None and (not isinstance(value, list) or any(not isinstance(item, str) for item in value)):
+            raise ValueError(f"runtime_options.{key} must be null or a list of workspace-relative paths")
+    return documents, rtl_dirs
+
+
+def check_selection(option, observed, expected):
+    """Allow equivalent file and directory selectors only when their file sets agree."""
+    if set(observed) != set(expected):
+        raise ValueError(f"runtime_options.{option} 与 Web Launch 输入标签冲突，"
+                         f"选定 {expected[:10]}，实际盘点 {sorted(observed)[:10]}。请核对配置和输入路径。")
+
+
+def validate_launch_source(*, source, dut_name, categories, output, cfg=None):
     """Reject invalid Web selections during preview without preparing the task."""
     validate_dut_name(dut_name)
     # Only metadata copied to the active project can override the default testbench.
@@ -58,7 +77,37 @@ def validate_launch_source(*, source, dut_name, categories, output):
         if name in categories:
             registration = direct_path(local_path(source, name))
     project_registration(dut_name, registration)
-    _selected_paths(source, categories, check_content=True)
+    selected_paths = _selected_paths(source, categories, check_content=True)
+    if cfg is None:
+        return
+    documents, rtl_dirs = configured_inputs(cfg)
+    # Only selected files will exist in the task. Directory selectors must include
+    # copied extras but must never discover unselected siblings in the source tree.
+    staged = {prefix / name for name in categories}
+    for option, selectors, key, suffixes in (
+            ("ut_rtl_dirs", rtl_dirs, "rtl_paths", RTL_SUFFIXES),
+            ("ut_documents", documents, "document_paths", DOCUMENT_SUFFIXES)):
+        if selectors is None:
+            continue
+        observed = set()
+        for value in selectors:
+            path = Path(value)
+            if (not value.strip() or path.is_absolute() or ".." in path.parts or "\x00" in value
+                    or "\\" in value or (not path.parts and option == "ut_documents")):
+                raise ValueError(f"runtime_options.{option} 需要工作区相对路径，请核对 {value!r}。")
+            matches = [item for item in staged if item.is_relative_to(path)]
+            if not matches:
+                raise ValueError(f"runtime_options.{option} 的路径 {value!r} 不在选定文件中，请核对复制后的工作区路径。")
+            for item in matches:
+                suffix = item.suffix.lower() if option == "ut_documents" else item.suffix
+                if suffix in suffixes:
+                    observed.add(item.as_posix())
+                elif item == path:
+                    raise ValueError(f"runtime_options.{option} 不支持文件 {value!r}，请核对输入类型。")
+        check_selection(option, observed, [(prefix / name).as_posix() for name in selected_paths[key]])
+    if cfg.get_value("runtime_options.ut_native_build_recipe", None) is not None:
+        _check_main_source((prefix / selected_paths["main_verilog"]).as_posix(),
+                           cfg.get_value("runtime_options.ut_native_build_recipe.source_file", None))
 
 
 def save_launch_inputs(ctx):
@@ -80,6 +129,8 @@ def launch_inputs(workspace, dut):
     """Load the task's explicit selection on every entry, including CLI inspection and resume."""
     path = direct_path(local_path(workspace, _SELECTION))
     if not path.exists():
+        if (read_workspace_identity(workspace) or {}).get("has_source_selection"):
+            raise ValueError(f"缺少 Web Launch 输入清单 {_SELECTION}，请恢复原始清单或重新创建任务。")
         return None
     data = json.loads(path.read_bytes())
     if not isinstance(data, dict) or data.get("dut") != dut or not isinstance(data.get("files"), dict):
@@ -90,6 +141,12 @@ def launch_inputs(workspace, dut):
 def check_main_source(workspace, dut, source_file):
     """Do not let a recipe or a tool call replace the operator-selected top source."""
     selection = launch_inputs(workspace, dut)
-    if selection and source_file != selection["main_verilog"]:
+    if selection:
+        _check_main_source(selection["main_verilog"], source_file)
+
+
+def _check_main_source(main, source_file):
+    """Compare the recipe against the staged main file, including its directory."""
+    if source_file != main:
         raise ValueError(f"构建参数 source_file={source_file!r} 与 Web Launch 选择的 Main RTL "
-                         f"{selection['main_verilog']!r} 冲突，请核对任务的构建配方。")
+                         f"{main!r} 冲突，请核对任务的构建配方。")

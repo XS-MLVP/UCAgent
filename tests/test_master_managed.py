@@ -213,8 +213,8 @@ def test_interrupted_preparation_preserves_partial_assets(managed):
     task["process_status"] = "preparing"
     ws["workflow_preparation"]["status"] = "preparing"
     partial = Path(ws["workspace_dir"])
-    from ucagent.util.project import declare_project
-    declare_project(partial, "super", task["dut_name"], task_id=task["task_id"],
+    from ucagent.util.workspace_identity import write_workspace_identity
+    write_workspace_identity(partial, "super", task["dut_name"], task_id=task["task_id"],
                     task_name=task["task_name"], workflow=task["workflow"])
     (partial / "partial.txt").write_text("preserve me")
     server._save_db()
@@ -260,14 +260,14 @@ def test_scoped_credentials_and_late_heartbeat_cannot_release_new_capacity(manag
 def test_single_cannot_be_relaunched_as_super(managed):
     """A Single retains its own workflow and progress when a Super launch targets it."""
     server, request = managed
-    from ucagent.util.project import allocate_task_workspace, declare_project
+    from ucagent.util.workspace_identity import allocate_task_workspace, write_workspace_identity
     task_id, original = allocate_task_workspace(server.workspace, "DUT", request["workflow"])
-    declare_project(original, "single", "DUT", task_id=task_id, workflow=request["workflow"], prepared=True)
+    write_workspace_identity(original, "single", "DUT", task_id=task_id, workflow=request["workflow"], prepared=True)
     progress = {"dut_name": "DUT", "workflow_ref": request["workflow"], "config_file": request["config"],
                 "stage_index": 1, "all_completed": False}
     (original / ".ucagent/ucagent_info.json").write_text(json.dumps(progress))
     (original / "partial-ut.py").write_text("# existing tests")
-    ws = server._register_relaunch_workspace_from_path(str(original))
+    ws = server._resolve_relaunch_target(sub_workspace=original.name)["workspace"]
     with pytest.raises(ValueError, match="Single task"):
         server._run_relaunch({**request, "task_id": ws["task_id"], "workspace_id": ws["workspace_id"]})
     assert json.loads((original / ".ucagent/ucagent_info.json").read_text())["stage_index"] == 1

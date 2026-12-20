@@ -24,7 +24,7 @@ UCAgent 是一个由大语言模型驱动的 AI 工作流平台。你可以直�
 选择适合项目的应用，运行任务，查看交付结果。
 
 - [选择应用与工作流](04_case/applications.md)
-- [准备项目工作区](02_usage/15_workspaces.md)
+- [准备任务工作区](02_usage/15_workspaces.md)
 - [查看进度、暂停与恢复](02_usage/00_lifecycle.md)
 - [排查运行问题](02_usage/14_troubleshooting.md)
 

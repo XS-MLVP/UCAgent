@@ -516,7 +516,7 @@ def test_incremental_and_multirun_use_current_entrypoints():
 
 def test_relative_sources_search_roots_and_reject_ambiguity(tmp_path):
     """A user-named source resolves outside project storage while keeping path boundaries."""
-    from ucagent.util.project import declare_project
+    from ucagent.util.workspace_identity import write_workspace_identity
     project = tmp_path / 'workspace'
     project.mkdir()
     source = raw_dut(tmp_path / 'examples/Adder')
@@ -530,7 +530,7 @@ def test_relative_sources_search_roots_and_reject_ambiguity(tmp_path):
     assert catalog.source(str(source)) == source
     assert catalog.source(str(duplicate)) == duplicate
     other = tmp_path / 'workspace_B'
-    declare_project(other, 'multi')
+    write_workspace_identity(other, 'multi')
     raw_dut(other / 'task-1')
     assert all(not Path(row['source_workspace']).is_relative_to(other) for row in catalog.list()['duts'])
 
@@ -540,7 +540,7 @@ def test_selected_file_must_reach_the_workspace_intact(tmp_path, rewrite):
     """A hook that skips or alters selected inputs cannot publish a prepared task."""
     from ucagent.core.workspace.preparation import preparation_manifest
     from ucagent.runtime.task_workspaces import task_preparation
-    from ucagent.util.project import read_project
+    from ucagent.util.workspace_identity import read_workspace_identity
 
     def stage(ctx):
         """Exercise both an omitted and a corrupted main RTL file."""
@@ -557,7 +557,7 @@ def test_selected_file_must_reach_the_workspace_intact(tmp_path, rewrite):
         source_manifest=preparation_manifest(source, selected_paths=selected), source_categories={"Adder.v": "main_verilog"})
     job.execute()
     assert isinstance(job.error, ValueError) and "not staged intact" in str(job.error)
-    assert read_project(path)["prepared"] is False
+    assert read_workspace_identity(path)["prepared"] is False
 
 
 @pytest.mark.parametrize("nested", [None, ".ucagent/state", ".git/HEAD", "Adder/empty/.ucagent/state"])

@@ -62,23 +62,47 @@ def test_master_commit_recovers_one_complete_generation(tmp_path, collection):
     """A failed indexed write rolls back every public record while retaining private input integrity."""
     import sqlite3
     store = TaskStore(tmp_path)
-    for name in ("agents", "workspaces", "tasks"):
-        getattr(store, name)["item"] = {"version": 1}
+    identity = {"task_id": "task-1", "workspace_id": "task-1", "agent_role": "super"}
+    store.agents["run"] = {"id": "run", "version": 1}
+    store.workspaces["task-1"] = {**identity, "version": 1}
+    store.tasks["task-1"] = {**identity, "client_id": "run", "version": 1}
+    keys = {"agents": "run", "workspaces": "task-1", "tasks": "task-1"}
     store.flush()
     store.db.connection.execute(f"CREATE TRIGGER fail_commit BEFORE UPDATE ON records WHEN new.collection='{collection}' BEGIN SELECT RAISE(ABORT,'injected'); END")
-    for name in ("agents", "workspaces", "tasks"):
-        getattr(store, name)["item"]["version"] = 2
+    for name, key in keys.items():
+        getattr(store, name)[key]["version"] = 2
     with pytest.raises(sqlite3.IntegrityError, match="injected"):
         store.flush()
     reopened = TaskStore(tmp_path)
-    assert [getattr(reopened, name)["item"]["version"] for name in ("agents", "workspaces", "tasks")] == [1, 1, 1]
+    assert [getattr(reopened, name)[key]["version"] for name, key in keys.items()] == [1, 1, 1]
     reopened.db.close()
     store.db.connection.execute("DROP TRIGGER fail_commit")
     store.flush()
     store.db.close()
     reopened = TaskStore(tmp_path)
-    assert [getattr(reopened, name)["item"]["version"] for name in ("agents", "workspaces", "tasks")] == [2, 2, 2]
+    assert [getattr(reopened, name)[key]["version"] for name, key in keys.items()] == [2, 2, 2]
     reopened.db.close()
+
+
+@pytest.mark.parametrize("task_id,role", [("task-2", "super"), ("task-1", "global"), ("task-1", None)])
+def test_master_rejects_incompatible_workspace_without_rewriting_it(tmp_path, task_id, role):
+    """Reopening must preserve a mismatched task or unsupported workspace for inspection."""
+    from ucagent.util.record_store import RecordDatabase
+
+    store = TaskStore(tmp_path)
+    workspace = {"workspace_id": "task-1", "task_id": task_id}
+    if role is not None:
+        workspace["agent_role"] = role
+    store.workspaces["task-1"] = workspace
+    store.flush()
+    store.db.close()
+    with pytest.raises(ValueError, match="Incompatible workspace records"):
+        TaskStore(tmp_path)
+    database = RecordDatabase(tmp_path / "management.sqlite3")
+    try:
+        assert database.collection("workspaces")["task-1"] == workspace
+    finally:
+        database.close()
 
 
 def test_corrupt_master_commit_is_preserved(tmp_path):

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ucagent import PluginWorkflow
 
-from ..workspace.launch_inputs import check_main_source, validate_launch_source
+from ..workspace.launch_inputs import check_main_source, configured_inputs, validate_launch_source
 from ..workspace.layout import project_layout
 from ..workspace.paths import local_path
 from ..workspace.project_setup import check_layout, has_layout, inspect_inputs
@@ -24,11 +24,17 @@ from ._project_failure_review import CASE_TOOLS, supports_case_tools
 def get_workflow(root):
     """Register the UT stages, optional skills and raw-input preparation hook."""
     return PluginWorkflow(
+        source_categories={"main_verilog": "Main RTL", "rtl_extra": "Extra RTL",
+                           "requirement": "Verification Needs", "spec": "Spec"},
+        source_suffixes={"main_verilog": (".v", ".sv", ".fir"),
+                         "rtl_extra": (".v", ".sv", ".fir", ".vh", ".svh", ".scala"),
+                         "requirement": (".md", ".txt", ".rst", ".pdf"), "spec": (".md", ".txt", ".rst", ".pdf")},
         required_source_categories=("main_verilog", "requirement"),
         name="ut", config_file=root / "workflows/ut.yaml",
         purpose="Verify a digital DUT from RTL and specifications using Toffee and native simulation.",
         prepare_workspace=prepare_toffee_workspace, template_context_factory=prepare_context,
         validate_launch_source=validate_launch_source,
+        launch_source_help="Select the top RTL and one verification requirements document. Add RTL dependencies and supporting specifications as needed.",
         guide_doc_paths=(root / "guide_doc",), skill_paths=(root / "skills",),
         skill_packages={"uc-toffee": "toffee"},
     )
@@ -38,11 +44,7 @@ def prepare_context(cfg, context):
     """Resolve input routing before stage construction without writing any project files."""
     configured_readers(cfg)
     mode = cfg.get_value("runtime_options.ut_document_mode", "auto")
-    documents = cfg.get_value("runtime_options.ut_documents", None)
-    rtl_dirs = cfg.get_value("runtime_options.ut_rtl_dirs", None)
-    for key, value in (("ut_documents", documents), ("ut_rtl_dirs", rtl_dirs)):
-        if value is not None and (not isinstance(value, list) or any(not isinstance(item, str) for item in value)):
-            raise ValueError(f"runtime_options.{key} must be null or a list of workspace-relative paths")
+    documents, rtl_dirs = configured_inputs(cfg)
     for key, default in (("ut_workers", 1), ("ut_timeout", 1200)):
         value = cfg.get_value(f"runtime_options.{key}", default)
         if type(value) is not int or value < 1:

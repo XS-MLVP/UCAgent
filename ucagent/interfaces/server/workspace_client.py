@@ -1,27 +1,27 @@
-"""Access a project's existing CMD service without loading its workflow or acquiring its lease."""
+"""Access a workspace's existing CMD service without loading its workflow or acquiring its lease."""
 from pathlib import Path
 import shlex
 from uuid import uuid4
 
 from ucagent.interfaces.server.api_client import ApiClient
-from ucagent.runtime.project_runs import (actor_transcript, archived_actor, project_id, project_task_id,
-                                          registration, run_directory, saved_snapshot)
+from ucagent.runtime.executions import (actor_transcript, archived_actor, workspace_key, workspace_task_id,
+                                          execution_owner, run_directory, saved_snapshot)
 from ucagent.runtime.transcript import saved_events
 from ucagent.runtime.views.saved_global import SavedGlobalViews
 
 
-class ProjectClient:
+class WorkspaceClient:
     """Expose the Global and actor view contracts over the scoped session routes."""
 
     def __init__(self, workspace, *, client_id=None):
-        """Verify both the resolved project and its execution before attaching."""
+        """Verify both the resolved workspace and its execution before attaching."""
         self.workspace = self.root = Path(workspace).resolve()
-        owner = registration(self.workspace)
+        owner = execution_owner(self.workspace)
         if not owner:
-            raise ValueError("No registered controller or execution history for this project")
+            raise ValueError("No active controller or execution history for this workspace")
         self.client_id = client_id or owner["client_id"]
         self.session_id = uuid4().hex
-        self.task_id = project_task_id(self.workspace) if owner["role"] == "single" else project_id(self.workspace)
+        self.task_id = workspace_task_id(self.workspace) if owner["role"] == "single" else workspace_key(self.workspace)
         self.transport = None
         if self.client_id == owner["client_id"] and "port" in owner:
             self.transport = ApiClient(f"http://127.0.0.1:{owner['port']}", owner["password"])
@@ -30,7 +30,7 @@ class ProjectClient:
             raise ValueError("Controller identity mismatch")
         self.role = self.state["agent_role"]
         if self.role == "global":
-            self.views = ProjectGlobalViews(self) if self.transport else SavedGlobalViews(self.workspace, self.state)
+            self.views = WorkspaceGlobalViews(self) if self.transport else SavedGlobalViews(self.workspace, self.state)
 
     def request(self, path, *, body=None, **params):
         """Keep the controller ID on every read and mutation, including a stale browser tab."""
@@ -40,7 +40,7 @@ class ProjectClient:
                                       params={**params, "expected_client_id": self.client_id})
 
     def snapshot(self):
-        """Read the project controller or a frozen execution."""
+        """Read the workspace controller or a frozen execution."""
         if not self.transport:
             return saved_snapshot(self.workspace, self.client_id)
         return self.request("session")
@@ -126,7 +126,7 @@ class ProjectClient:
         return self.control("pause", row["task_id"], row["client_id"])
 
 
-class ProjectGlobalViews:
+class WorkspaceGlobalViews:
     """Adapt Global tree queries independently of actor commands and navigation state."""
 
     def __init__(self, client):

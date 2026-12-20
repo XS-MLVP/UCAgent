@@ -508,8 +508,8 @@ multi:
       max_parallel_supers: 5
       max_runs_per_request: 30
       resources: {}
-      workspace_roots: []  # empty: saved source roots or initial launch cwd; project root is always included
-      project_root: null  # resolved launch directory; independent of task workspaces
+      workspace_roots: []  # empty: saved source roots or initial launch cwd; management root is always included
+      launch_root: null  # resolved launch directory; independent of task workspaces
     launch_profiles:
       standard:
         max_attempts: 10

@@ -221,7 +221,6 @@ const dashboardSignal = (() => {
   <div class="logo uc-shell-brand"><span class="uc-shell-brand-mark">UC</span><span>UC<span>Agent</span> Master</span></div>
   <div class="refresh-info">Auto-refresh in <span id="countdown">5</span>s</div>
   <div class="header-actions" id="uc-shell-header-actions">
-    <a class="btn btn-primary btn-sm" href="/projects/">Projects</a>
     <a class="btn btn-secondary btn-sm" href="/task/">Tasks</a>
     <a href="/launch/" class="btn btn-secondary btn-sm">Launch</a>
     <a id="completed-task-btn" href="/agent/self/cmd/complete/" class="btn btn-secondary btn-sm" style="display:none">Saved Workspaces</a>
@@ -251,7 +250,7 @@ const dashboardSignal = (() => {
     <div class="stat-card"><div class="stat-label">Total</div><div class="stat-value stat-total" id="stat-total">—</div></div>
     <div class="stat-card"><div class="stat-label">Online</div><div class="stat-value stat-online" id="stat-online">—</div></div>
     <div class="stat-card"><div class="stat-label">Offline</div><div class="stat-value stat-offline" id="stat-offline">—</div></div>
-    <div class="stat-card"><div class="stat-label">No client</div><div class="stat-value" id="stat-unregistered">—</div></div>
+    <div class="stat-card"><div class="stat-label">No heartbeat</div><div class="stat-value" id="stat-unregistered">—</div></div>
     <div class="stat-card" title="Tasks queued because the parallel task limit (master_api.max_task_count) is reached"><div class="stat-label">Waiting</div><div class="stat-value stat-waiting" id="stat-waiting">—</div></div>
   </div>
   <div class="toolbar">
@@ -260,7 +259,7 @@ const dashboardSignal = (() => {
       <option value="all">All client states</option>
       <option value="online">Online only</option>
       <option value="offline">Offline / exit only</option>
-      <option value="unregistered">No registered client</option>
+      <option value="unregistered">No heartbeat</option>
     </select>
     <select class="filter-select" id="sort-by" onchange="onSortChange()" title="Sort tasks and clients">
       <option value="id">Sort by: Client ID</option>
@@ -574,14 +573,7 @@ function batchRemovalLabel(ids) {
 }
 /** Open the current execution or its saved workspace, independently of client registration. */
 function openTarget(task, agent) {
-  if (task) {
-    if (['stopped', 'failed'].includes(task.process_status)) {
-      const path = task.completed_sub_workspace;
-      if (!path || !selfCmdApiAvailable()) return '';
-      return '/agent/self/cmd/?' + new URLSearchParams({sub_workspace: path, task_id: task.task_id});
-    }
-    return task.cmd_api?.status === 'running' ? `/task/${encodeURIComponent(task.task_id)}/cmd/` : '';
-  }
+  if (task) return task.actions.connect || task.actions.progress || task.actions.history || '';
   if (agent?.completed_sub_workspace && !isOnlineAgent(agent) && selfCmdApiAvailable()) {
     return '/agent/self/cmd/?' + new URLSearchParams({sub_workspace: agent.completed_sub_workspace});
   }
@@ -737,7 +729,7 @@ function renderTable() {
       <td>${task ? `<a class="id-cell" href="${taskUrl}" title="${esc(task.task_name || taskId)}">${esc(taskId)}</a>` : '—'}</td>
       <td><span class="id-cell" title="${esc(a.id || task?.client_id)}">${esc(a.id || task?.client_id || '—')}</span></td>
       <td><span class="host-cell" title="${esc(a.host)}">${esc(a.host || '—')}</span></td>
-      <td><span class="badge ${agent ? agentBadgeClass(a) : 'badge-exit'}">${esc(a.status || 'unregistered')}</span></td>
+      <td><span class="badge ${agent ? agentBadgeClass(a) : 'badge-exit'}">${esc(a.status || (task?.actions.connect ? 'local' : '—'))}</span></td>
       <td>${task ? `<span class="badge badge-yes" title="Process: ${esc(task.process_status)}">${esc(taskStatus)}</span>` : '—'}</td>
       <td><span class="version-cell" title="${esc(a.version || '—')}">${esc(a.version || '—')}</span></td>
       <td>

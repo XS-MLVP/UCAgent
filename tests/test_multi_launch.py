@@ -19,7 +19,7 @@ from ucagent.core.multi_agent.super_agent.contracts import load_settings
 from ucagent.core.multi_agent.global_agent.session_contracts import load_global_settings, SuperSpec
 from ucagent.interfaces.server.api_master.server import MasterApiServer
 from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
-from ucagent.util.project import allocate_task_workspace, declare_project
+from ucagent.util.workspace_identity import allocate_task_workspace, write_workspace_identity
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -78,7 +78,7 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path, continua
     server = MasterApiServer(workspace=str(tmp_path), cfg=prepared.cfg)
     task_id, child = allocate_task_workspace(tmp_path, "Adder", "toffee-ut:ut")
     child.mkdir()
-    declare_project(child, "super", "Adder", task_id=task_id, workflow="toffee-ut:ut", prepared=True)
+    write_workspace_identity(child, "super", "Adder", task_id=task_id, workflow="toffee-ut:ut", prepared=True)
     ws = {"workspace_id": task_id, "task_id": task_id}
     profile = settings.launch_profiles["standard"]
     req = {"agent_role": "super", "task_id": ws["task_id"], "workspace_id": ws["workspace_id"], "client_id": "test-client",
@@ -196,7 +196,10 @@ class EvidenceChecker(Checker):
 def get_plugin():
     root = Path(__file__).parent
     return Plugin(name="multi-evidence", version="1.0", description="Startup evidence", root=root,
+        config_sections=("evidence",),
         checkers=(EvidenceChecker,), workflows=(PluginWorkflow(name="verify", config_file=root / "workflow.yaml",
+        source_categories={"main_verilog": "Main RTL", "rtl_extra": "Extra RTL",
+                           "requirement": "Verification Needs", "spec": "Spec"},
         required_source_categories=("main_verilog", "requirement"),
         purpose="Verify launch evidence", prepare_workspace=prepare, preparation_schema=FixturePreparation, outputs={"out/result.txt": "Checked evidence"}),))
 ''')
@@ -233,9 +236,9 @@ def test_real_cli_global_super_sub_completion(process_fixture, direct, max_paral
     rows = stored_records(workspace / ".ucagent/master_db/management.sqlite3", "tasks")
     run = next(iter(rows.values()))
     assert run["agent_role"] == "super" and run["task_outcome"] == "succeeded" and run["workflow"] == "multi-evidence:verify"
-    from ucagent.interfaces.server.project_client import ProjectClient
+    from ucagent.interfaces.server.workspace_client import WorkspaceClient
     from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView, SubAgentView
-    archive = ProjectClient(workspace)
+    archive = WorkspaceClient(workspace)
     parent = SuperAgentView(archive, run["task_id"])
     saved = parent.snapshot()
     assert saved["readonly"] and saved["client_id"] == run["client_id"]
@@ -245,7 +248,7 @@ def test_real_cli_global_super_sub_completion(process_fixture, direct, max_paral
     assert child == workspace / ("task-1@DUT@multi-evidence@verify" + ("@DUT-UT" if logged else ""))
     assert saved["display_name"] == child.name
     assert run["task_id"] == "task-1"
-    assert json.loads((child / ".ucagent/project.json").read_text())["task_id"] == run["task_id"]
+    assert json.loads((child / ".ucagent/workspace.json").read_text())["task_id"] == run["task_id"]
     assert (child / "out/result.txt").read_text() == "evidence"
     assert len(list(child.glob(".ucagent/multi_agent/**/invocations.jsonl"))) == 2
     accepted = workspace / ".ucagent/master_db/task_history" / run["task_id"] / run["client_id"] / "accepted"
@@ -274,9 +277,9 @@ def test_global_without_positionals_separates_project_and_session(tmp_path, monk
     (tmp_path / "workspace/.ucagent/setting.yaml").write_text('multi:\n  global:\n    policy:\n      max_parallel_supers: 3\n')
     request = LaunchRequest(**parse_launch_options(get_args(["--agent-mode", "multi"])))
     prepared, plan, options = prepare_launch(request)
-    assert prepared.project_root == str(tmp_path / "workspace")
+    assert prepared.launch_root == str(tmp_path / "workspace")
     assert Path(prepared.workspace) == tmp_path / "workspace/global"
-    assert Path(prepared.workspace).name == "global" and prepared.workspace != prepared.project_root
+    assert Path(prepared.workspace).name == "global" and prepared.workspace != prepared.launch_root
     assert options["workspace"] == prepared.workspace
     assert prepared.cfg.get_value("multi.global.policy.max_parallel_supers") == 3
     assert prepared.initial_workflow is None and not plan.model_requested
@@ -348,7 +351,7 @@ def test_real_process_session_switches_workflow_and_dut(process_fixture):
 def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
     """Real MCP/Sub failure, live Super transport, preflight and final accepted receipt."""
     import time
-    from ucagent.interfaces.server.project_client import ProjectClient
+    from ucagent.interfaces.server.workspace_client import WorkspaceClient
     from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView
     workspace, plugin, config = process_fixture
     cfg = yaml.safe_load(config.read_text())
@@ -381,7 +384,7 @@ def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
                 assert process.poll() is None, log.read_text()[-10000:]
                 time.sleep(.05)
             assert run and run.get("status") == "waiting_human", log.read_text()[-10000:]
-            project = ProjectClient(workspace)
+            project = WorkspaceClient(workspace)
             view = SuperAgentView(project, run["task_id"])
             mount = f"session/actors/{run['task_id']}/{run['client_id']}/-/0/"
             assert project.request(mount + "api/runtime/status")["data"]["client_id"] == run["client_id"]

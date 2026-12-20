@@ -60,7 +60,7 @@ class SuperRequest(StrictContract):
     @field_validator("task_name")
     @classmethod
     def check_name(cls, value):
-        from ucagent.util.project import validate_task_name
+        from ucagent.util.workspace_identity import validate_task_name
         return validate_task_name(value) if value is not None else None
 
     @field_validator("inputs")
@@ -130,7 +130,7 @@ class GlobalSettings(StrictContract):
     launch_profiles: dict[str, SuperProfile] = Field(min_length=1)
     resources: dict[str, int] = Field(default_factory=dict)
     workspace_roots: list[str] = Field(default_factory=list)
-    project_root: str | None = None
+    launch_root: str | None = None
     max_parallel_supers: int = Field(default=2, ge=1, le=32)
     max_runs_per_request: int = Field(default=12, ge=1, le=1000)
 

@@ -26,6 +26,7 @@ button,.button{display:inline-flex;align-items:center;justify-content:center;gap
 button:hover,.button:hover{border-color:var(--accent);color:var(--accent)}
 button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 button.primary:hover{background:var(--accent-hover);color:#fff}
+[hidden]{display:none!important}
 button.danger{color:var(--err)}
 button:disabled{opacity:.5;cursor:not-allowed}
 .actions,.inline,.mode-picker{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -96,8 +97,22 @@ footer.uc-shell-footer{margin-top:0}
   </div>
 </header>
 <main>
+  <section class="section" aria-labelledby="workflow-title">
+    <div class="section-head"><h2 id="workflow-title">Workflow</h2><div class="mode-picker" role="radiogroup" aria-label="Run mode">
+        <span class="caption">Run mode</span>
+        <label><input id="agent-mode" type="radio" name="agent-mode" value="single" checked> Single</label>
+        <label><input id="agent-mode-multi" type="radio" name="agent-mode" value="multi"> Multi</label>
+      </div></div>
+    <div class="fields">
+      <label class="span2">Application / Workflow<select id="workflow" required></select></label>
+      <label>Multi launch profile<select id="launch-profile"></select></label>
+    </div>
+    <div id="workflow-purpose" class="muted"></div>
+    <div id="source-help" aria-live="polite"></div>
+    <div id="workflow-fields" class="fields"></div>
+  </section>
   <section class="section" aria-labelledby="source-title">
-    <div class="section-head"><h2 id="source-title">Select DUT</h2><div class="actions"><button type="button" id="upload-files">Upload Files</button><input id="upload-files-input" type="file" multiple hidden><label class="pill"><input id="batch-mode" type="checkbox"> Batch</label></div></div>
+    <div class="section-head"><h2 id="source-title">Source files</h2><div class="actions"><button type="button" id="upload-files">Upload Files</button><input id="upload-files-input" type="file" multiple hidden><label class="pill"><input id="batch-mode" type="checkbox"> Batch</label></div></div>
     <label>DUT source path<select id="source-root"></select></label>
     <div class="source-path-actions">
       <label>Add source path<input id="new-source-path" placeholder="/path/to/DUTs"></label>
@@ -110,22 +125,16 @@ footer.uc-shell-footer{margin-top:0}
     <div id="yaml-status" class="muted small">Upload files, apply a YAML launch config, or queue YAML files for Batch.</div><div class="actions"><div id="batch-queue" class="muted small"></div><button type="button" id="clear-batch">Clear Batch</button></div>
     <div id="selected-directory" class="muted small" aria-live="polite">Choose a DUT directory under examples or an added path.</div>
     <div class="file-table-wrap"><table class="file-table"><thead><tr><th>Select</th><th>File Name</th><th>Type</th><th>Tag</th><th>Source</th><th>Size</th><th>Actions</th></tr></thead><tbody id="selected-files-table"><tr><td colspan="7" class="muted">Select a DUT directory, then choose files from its file list.</td></tr></tbody></table></div>
-    <div id="source-help" class="muted" aria-live="polite"></div>
-    <div id="file-gate-status" class="readiness" aria-live="polite">Missing: DUT directory, RTL source file, verification needs file.</div>
+    <div id="file-gate-status" class="readiness" aria-live="polite">Select a workflow to see its required inputs.</div>
   </section>
 
   <section class="section" aria-labelledby="settings-title">
-    <div class="section-head"><h2 id="settings-title">Launch Settings</h2><div class="mode-picker" role="radiogroup" aria-label="Run mode">
-        <span class="caption">Run mode</span>
-        <label><input id="agent-mode" type="radio" name="agent-mode" value="single" checked> Single</label>
-        <label><input id="agent-mode-multi" type="radio" name="agent-mode" value="multi"> Multi</label>
-      </div></div>
+    <div class="section-head"><h2 id="settings-title">Launch Settings</h2></div>
     <div class="fields">
       <label>Task Name<input id="task-name" placeholder="Auto-generated if empty"></label>
       <label>DUT Name<input id="dut-name" required placeholder="Select or type module name"></label>
       <label>Config Path<input id="config" list="config-options" placeholder="Default"><datalist id="config-options"></datalist></label>
       <label>Backend<select id="backend"></select></label>
-      <label>Application / Workflow<select id="workflow" required></select></label>
       <label>Launch Mode<select id="launch-mode"></select></label>
       <label>Output Directory<input id="output" placeholder="Workflow default"></label>
       <label>Workspace Base<input id="workspace-base" placeholder="Use configured default"></label>
@@ -140,10 +149,9 @@ footer.uc-shell-footer{margin-top:0}
           <label>Workflow settings, JSON object<textarea id="workflow-settings">{}</textarea></label>
         </div>
         <div class="stack">
-          <label>Workflow preparation options, JSON object<textarea id="preparation">{}</textarea></label>
-          <label>Workflow input references, JSON object<textarea id="inputs">{}</textarea></label>
+          <label hidden>Preparation options, JSON object<textarea id="preparation">{}</textarea></label>
+          <input type="hidden" id="inputs" value="{}">
           <p id="input-help" class="muted small"></p>
-          <label>Multi launch profile<select id="launch-profile"></select></label>
         </div>
       </div>
     </details>

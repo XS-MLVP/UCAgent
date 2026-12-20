@@ -20,13 +20,13 @@
 | single TUI | `VerifyApp`、`TaskPanel`、`StatusBar` 分别读取会话、控制器、Agent 配置和统计 | 同一刷新周期共享一份面板数据。轻量操作查询和文件扫描相互独立 |
 | single Web 及代理下的 CMD 页面 | `agent.html` 通过 CMD API 查当前实例，也能选择已保存工作区。`complete.html` 浏览工作区摘要 | 统一目标选择、阶段和统计取数。保留 Web 的命令会话、文件权限与响应格式 |
 | multi TUI 和独立 attach | `GlobalApp` 读会话和 Master 增量，`AgentScreen` 通过两个 TUI View 合并实时与历史数据 | 任务范围、Sub 合并、执行身份和事件选择移到运行视图层。attach 无需启动 Global |
-| Web Master 管理 single / multi 项目 | `projects.html`、`master.html`、`task.html`、`history.html` 读管理记录，经代理访问 CMD 或 Web Console | 复用项目、注册实例、受管任务与执行历史的查询和投影。保留现有管理权限和代理路径 |
+| Web Master 管理 Single / Super 任务 | `master.html`、`task.html`、`history.html` 读管理记录，经代理访问 CMD 或 Web Console | 复用本机执行、心跳客户端、受管任务与执行历史的查询和投影。按当前执行标识绑定连接 |
 
 需要特别区分三个概念。
 
 - **已保存工作区**由 `WorkspaceAccess.select()` 解析。它来自磁盘上的工作区记录，可用的文件管理能力遵循现有规则。
 - **Sub** 是某次 Super 执行中的委派对象。它的统计、重试、事件和控制权限属于这次执行，不能用目录路径代替其身份。
-- **Web Master 的项目任务**可以启动一个 Global。Global 还会连接项目自己的 Master。外层项目进程与项目内的 Super 列表可能来自不同管理实例。查询对象绑定具体实例，禁止用进程级全局单例按 `task_id` 跨项目查找。
+- **Web Master** 只管理本管理根下的任务。Global 通过同根 Master 管理 Super。查询对象绑定具体实例，禁止用进程级全局单例按 `task_id` 跨管理根查找。
 
 现有 Web 没有与 Global TUI 完全对等的原生对话页。Web Console 中承载的终端继续走原终端路径。迁移覆盖现有 Web 能力，不把补做全新页面作为完成条件。
 
@@ -176,7 +176,7 @@ status_bar.update_snapshot(panel)
 
 | 页面与入口 | 计划提取的逻辑 | 留在接口和管理服务的工作 |
 | --- | --- | --- |
-| `projects.html`、`/api/projects` | 读取项目身份、已登记任务与错误摘要。一个项目损坏不隐藏其他项目 | 允许目录、注册、启动、重启、控制锁及进程所有权 |
+| `master.html`、`/api/dashboard` | 读取同根任务和心跳客户端摘要。单个目录损坏时其余任务仍然可见 | 管理根、执行身份、控制锁与进程所有权 |
 | `master.html`、`/api/agents` | 注册实例分页结果和关联任务的结构化字段。在线状态与任务执行状态分别返回 | 代理链接、ANSI 输出、网络地址、心跳接收与存活判定 |
 | `task.html`、`/api/tasks`、`/api/task-changes` | 索引筛选、等待队列顺序、正反向分页、边界探测、摘要、计数和水位 | 路由参数、认证、管理操作与现有发布锁 |
 | `history.html`、`/history`、`/execution/{client_id}`、`/subs`、`/sub/{client_id}/{sub_id}` | 精确身份查询、展示记录校验、只读状态和 Sub 归属 | 原有外层 `task`、`sub`、`history`、`subs` 响应结构与 HTML 渲染 |
@@ -222,7 +222,7 @@ Master 的 `_save_db()`、`TaskStore.sub_page()` 中已有发布或刷新步骤�
 | 3　实现管理视图 | 从 `api_master/routes.py` 提取任务列表、历史分页和子项选择，复用 `TaskStore`。管理服务保留发布时序和敏感数据处理 | 真实存储的首尾页、搜索、队列重排和反向翻页与当前行为一致。读取列表不轮询所有子进程 |
 | 4　迁移 single TUI 和 CMD Web | 改 `tui/app.py`、两个面板组件、`api_cmd/server.py`、`stage_routes.py` 及对应页面请求。文件路由复用既有访问服务 | 相同来源的统计、阶段和工具数据一致。面板每轮只查一次统计。保存工作区与宿主隔离，终端脱离重连无重复消息 |
 | 5　迁移 multi TUI 与 attach | 改 `global_app.py`、`agent_view.py`、`agent_screen.py`、`cli/attach.py`。移除页面直连 Master、私有范围判断和直接遍历收件箱 | 页面仅选择目标、保存局部状态和渲染。慢状态请求不阻塞事件。切页、重启、审核、恢复和旧执行只读用例通过 |
-| 6　迁移 Web Master 并收尾 | 切换项目、注册实例、任务、历史和日志读取。检查 `history.html`、`task.html`、`projects.html`、`master.html` 和 CMD 代理路径 | HTTP 与 JS 契约测试通过，真实 single/multi 项目独立启动、停止与重开。清除重复算法，更新权威开发架构文档 |
+| 6　迁移 Web Master 并收尾 | 切换本机执行、心跳客户端、任务、历史和日志读取。检查 `history.html`、`task.html`、`master.html` 和 CMD 代理路径 | HTTP 与 JS 契约测试通过，真实 Single/Super 任务独立启动、停止与重开。清除重复算法，更新权威开发架构文档 |
 
 **首个可评审改动**只需做步骤 0 中的面板用例与步骤 1 中的 `panel()`、`activity()`、`changed_files()`。用同一个 Host 对照现有控制器和查询返回值，再让已有快照构造使用共享字段。此时无需改页面、公开路由、多 Agent 控制或持久化格式。之后补齐本地查询，再推进多 Agent 和管理视图。
 
@@ -236,7 +236,7 @@ Master 的 `_save_db()`、`TaskStore.sub_page()` 中已有发布或刷新步骤�
 | Global 与 attach | `test_global_tui.py`、`test_global_agent.py`、`test_global_controls.py` | 初始页和增量范围一致。仅含隐藏任务的变更页仍推进游标。中断不波及下一回合 |
 | 实时与历史 | `test_agent_session_transport.py`、`test_agent_presentation_regressions.py`、`test_agent_states.py`、`test_runtime_events.py` | 重启、空事件页、同名 Sub、重试和晚到历史均隔离。日志不可用与空输出可区分 |
 | Master 和规模 | `test_master_managed.py`、`test_runtime_scaling.py`、`test_project_workspaces.py` | 万条历史下只读取当前页摘要。列表无逐任务 CMD 探测，事件轮询无额外详情调用，项目之间无串读 |
-| 浏览器端 | `test_agent_requests.js`、`test_console_view.js`、`test_history_pagination.js`、`test_project_page.js` | 旧响应不覆盖新页，代理下请求正确，历史展示字段不能覆盖身份和验收结果。跨标签清屏不删除共享事件 |
+| 浏览器端 | `test_agent_requests.js`、`test_console_view.js`、`test_history_pagination.js`、`test_dashboard_stage_view.js` | 旧响应不覆盖新页，代理下请求正确，历史展示字段不能覆盖身份和验收结果。跨标签清屏不删除共享事件 |
 
 建议新增 `tests/test_runtime_views.py` 覆盖查询契约和无副作用检查。多 Agent 情形复杂时拆到 `tests/test_task_views.py`。对照测试使用同一份固定输入，显式写出期望的身份、阶段、权限和错误值。只在时间戳等自然变化字段上固定时钟，不做大段易漂移的页面字符串比对。
 

@@ -61,10 +61,10 @@ def generation_command(config_file: Path, *, prepare: bool) -> tuple[Path, str, 
         workspace = config_file.parent / workspace
     workspace = workspace.resolve()
     output_root(workspace, settings.output)
-    from ucagent import prepare_new_task, read_project
+    from ucagent import prepare_new_task, read_workspace_identity
 
     selected = f"rtl2spec:{workflow}"
-    identity = read_project(workspace)
+    identity = read_workspace_identity(workspace)
     flags = ["--no-history"]
     if identity and identity["mode"] == "super":
         raise ValueError("A Super task cannot be used as a Single task workspace")

@@ -20,7 +20,7 @@ def runtime_progress_path(workspace):
 
 
 def _config_path(root, config):
-    """Use the project working directory for relative Web configuration paths."""
+    """Use the task working directory for relative Web configuration paths."""
     return str((Path(root) / Path(config).expanduser()).resolve()) if config else ""
 
 
@@ -44,14 +44,14 @@ def read_progress(path):
     return data
 
 
-def switch_progress_config(info_path, target_config, *, project_root, identity=None, clear=False):
+def switch_progress_config(info_path, target_config, *, launch_root, identity=None, clear=False):
     """Switch only the resolved checkpoint, under the caller's controller lease."""
     info = Path(info_path)
     current = read_progress(info)
     previous = str(current.get("config_file") or current.get("config_arg") or "").strip()
     target = str(target_config or "").strip()
-    source_key = _config_path(project_root, previous)
-    target_key = _config_path(project_root, target)
+    source_key = _config_path(launch_root, previous)
+    target_key = _config_path(launch_root, target)
     switched = clear or source_key != target_key
     backup = _backup_path(info, source_key) if switched and current else None
     restore = None if clear else _backup_path(info, target_key)
@@ -61,7 +61,7 @@ def switch_progress_config(info_path, target_config, *, project_root, identity=N
         if saved:
             restored = True
             saved_config = saved.get("config_file") or saved.get("config_arg") or ""
-            if _config_path(project_root, saved_config) != target_key:
+            if _config_path(launch_root, saved_config) != target_key:
                 raise ValueError(f"Configuration mismatch in progress backup: {restore}")
         if backup:
             atomic_json(backup, current)

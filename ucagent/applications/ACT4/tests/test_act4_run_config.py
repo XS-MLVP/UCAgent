@@ -129,7 +129,7 @@ def test_launcher_dry_run_and_immutable_configuration(tmp_path, monkeypatch, cap
 
 def test_run_uses_allocated_task_and_rejects_lost_binding(tmp_path):
     """Do not guess a task number or start over if the previous task is missing."""
-    from ucagent.util.project import allocate_task_id
+    from ucagent.util.workspace_identity import allocate_task_id
     from ucagent_act4.run_status import read_status
 
     settings = run_config.resolve_run_config(request_data(), tmp_path)
