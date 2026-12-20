@@ -7,7 +7,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from .launch_inputs import DOCUMENT_SUFFIXES, RTL_SUFFIXES, TEXT_SPEC_SUFFIXES, launch_inputs
-from .layout import project_layout
+from .layout import has_layout, project_layout
 from .paths import cached_digest, direct_path, file_revision, has_content, local_path, write_once
 
 
@@ -52,13 +52,6 @@ def check_layout(root):
             "不要删除或跳过工程检查：\n- "
             + "\n- ".join(diagnostics))
     return report
-
-
-def has_layout(root, *, includes=None):
-    """Distinguish existing source/configuration from inputs staged for a new project."""
-    return any((includes is None or includes(root / name)) and
-               ((root / name).exists() or (root / name).is_symlink()) for name in
-               ('workspace.json', 'toffee.toml', 'testbenches', 'env', 'env.py', 'tests', 'conftest.py', 'pytest.ini'))
 
 
 def original_documents(workspace, layout, documents):

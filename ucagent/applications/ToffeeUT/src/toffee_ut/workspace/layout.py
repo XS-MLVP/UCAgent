@@ -8,18 +8,38 @@ import tomllib
 from .paths import local_path
 
 
-def project_layout(workspace, dut, project="ut_project"):
-    """Use declared testbench, environment, specifications and export names when present."""
+def has_layout(root, *, includes=None):
+    """Distinguish existing source/configuration from inputs staged for a new project."""
+    return any((includes is None or includes(root / name)) and
+               ((root / name).exists() or (root / name).is_symlink()) for name in
+               ('workspace.json', 'toffee.toml', 'testbenches', 'env', 'env.py', 'tests', 'conftest.py', 'pytest.ini'))
+
+
+def preserve_source_layout(source, dut_name, includes):
+    """Choose the same input root for Launch validation and workspace staging."""
+    return (has_layout(source, includes=includes)
+            or any(includes(path) and path.is_dir()
+                   for path in (source / dut_name, source / f"{dut_name}_RTL"))
+            or (includes(source / ".ucagent/runtime_config.json")
+                and (source / ".ucagent/runtime_config.json").is_file())
+            or any(includes(child / marker) and (child / marker).is_file()
+                   for child in source.iterdir() if includes(child) and child.is_dir()
+                   for marker in ("workspace.json", "toffee.toml", "ucv.json")))
+
+
+def validate_dut_name(dut):
+    """Require a ToffeeUT project identifier before selecting any project paths."""
     if not isinstance(dut, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", dut) or dut == "shared":
         raise ValueError(
             f"DUT 名称 {dut!r} 不能用于建立工程：必须是以字母或下划线开头、仅含字母/数字/下划线的标识符，"
             "且不能使用保留名 shared。名称非法时无法解析测试台和源码目录，后续检查会找不到本设计。"
             "请改用本次模块的合法标识符后重试。")
-    root = local_path(workspace, project, allow_root=True)
-    metadata = local_path(workspace, (Path(project) / "workspace.json").as_posix())
-    registered = metadata.is_file()
+
+
+def project_registration(dut, metadata):
+    """Select the testbench from the active project's metadata or the DUT name."""
     row = {}
-    if registered:
+    if metadata is not None:
         value = json.loads(metadata.read_text())
         if not isinstance(value, dict) or value.get("schema") != 2 or not isinstance(value.get("duts"), dict):
             schema = value.get("schema") if isinstance(value, dict) else type(value).__name__
@@ -54,6 +74,16 @@ def project_layout(workspace, dut, project="ut_project"):
             f"DUT {dut!r} 的 testbench 标识 {bench!r} 不合法：必须是标识符且不能为 shared。"
             "测试台名称决定验证源码目录，非法名称会让后续路径无法解析。"
             "请在 workspace.json 中修正 testbench，或让默认名称可用。")
+    return row, bench
+
+
+def project_layout(workspace, dut, project="ut_project"):
+    """Use declared testbench, environment, specifications and export names when present."""
+    validate_dut_name(dut)
+    root = local_path(workspace, project, allow_root=True)
+    metadata = local_path(workspace, (Path(project) / "workspace.json").as_posix())
+    registered = metadata.is_file()
+    row, bench = project_registration(dut, metadata if registered else None)
     grouped = (root / 'testbenches').exists() or any(
         isinstance(path, str) and Path(path).is_relative_to('testbenches')
         for path in (row.get('environment'),))
