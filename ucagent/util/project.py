@@ -158,7 +158,8 @@ def read_project(workspace):
         task_id = data.get("task_id")
         workflow = data.get("workflow")
         task_name = data.get("task_name")
-        if (not is_numbered_task_id(task_id) or not isinstance(workflow, str)
+        if (not isinstance(data.get("config_is_input", False), bool)
+                or not is_numbered_task_id(task_id) or not isinstance(workflow, str)
                 or root.name != task_directory(root.parent, task_id, data.get("dut"), workflow, task_name).name):
             raise ValueError(f"Invalid task identity or directory name: {path}. Recreate the task using the current naming rule.")
     launch = data.get("launch", {})
@@ -175,7 +176,8 @@ def read_project(workspace):
     return data
 
 
-def declare_project(workspace, mode, dut=None, *, launch=None, task_id=None, task_name=None, workflow=None, prepared=None):
+def declare_project(workspace, mode, dut=None, *, launch=None, task_id=None, task_name=None, workflow=None, prepared=None,
+                    config_is_input=None):
     """Validate and persist identity under a short lock, without claiming execution."""
     if not isinstance(mode, str) or mode not in {"single", "multi", "super"}:
         raise ValueError("Expected single, multi or an internal super task")
@@ -209,6 +211,8 @@ def declare_project(workspace, mode, dut=None, *, launch=None, task_id=None, tas
             data = {"version": 2, "workspace": str(root), "mode": mode}
             if mode in {"single", "super"}:
                 data.update(task_id=task_id, workflow=workflow, task_name=task_name, prepared=False)
+        if config_is_input is not None:
+            data["config_is_input"] = config_is_input
         if prepared is not None:
             data["prepared"] = prepared
         if mode != "multi" and dut:

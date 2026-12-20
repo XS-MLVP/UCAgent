@@ -23,6 +23,7 @@ from ._project_failure_review import CASE_TOOLS, supports_case_tools
 def get_workflow(root):
     """Register the UT stages, optional skills and raw-input preparation hook."""
     return PluginWorkflow(
+        required_source_categories=("main_verilog", "requirement"),
         name="ut", config_file=root / "workflows/ut.yaml",
         purpose="Verify a digital DUT from RTL and specifications using Toffee and native simulation.",
         prepare_workspace=prepare_toffee_workspace, template_context_factory=prepare_context,

@@ -15,6 +15,7 @@ import yaml
 from ucagent.core.multi_agent.global_agent.catalog import GlobalWorkflowCatalog
 from ucagent.core.multi_agent.global_agent.session_contracts import SuperProfile, global_policy
 from ucagent.interfaces.server.api_master.common import _plain_config_value
+from ucagent.util.config import get_config, resolve_user_config_file
 
 
 def object_field(fields, name):
@@ -35,9 +36,21 @@ class ManualLaunchMixin:
         profiles = configured.as_dict() if hasattr(configured, "as_dict") else dict(configured)
         workflows = [{"workflow": entry.ref, "purpose": entry.workflow.purpose,
                       "inputs": dict(entry.workflow.inputs), "unavailable": entry.unavailable,
+                      "required_source_categories": entry.workflow.required_source_categories,
                       "launch_source_help": entry.workflow.launch_source_help}
-                     for entry in catalog.entries.values()]
+                     for entry in catalog.entries.values() if entry.workflow.manual_launch]
         return catalog, workflows, profiles
+
+    def _manual_default_config(self, profile_config=None):
+        """Resolve a child configuration before the executor changes to the task directory."""
+        configured = profile_config or self.cfg.get_value("launch.default_args.config") or None
+        candidate = resolve_user_config_file(configured, str(Path.home()), self.cfg.get_value("lang", "zh"),
+                                             cwd=self.workspace)
+        if candidate:
+            return str(Path(candidate).resolve())
+        if configured:
+            raise ValueError(f"Launch configuration not found: {configured}")
+        return None
 
     def _manual_launch_source(self, fields):
         """Resolve a selected DUT directory from an allowed source root."""
@@ -224,6 +237,8 @@ class ManualLaunchMixin:
             raise ValueError("Select Single or Multi mode")
         catalog, _, profiles = self._manual_launch_definitions()
         entry = catalog.resolve(fields.get("workflow", ""))
+        if not entry.workflow.manual_launch:
+            raise ValueError(f"{entry.ref} cannot create a task in Launch. Open an existing project with the CLI.")
         dut = fields.get("dut_name", "").strip() or fields.get("selected_module", "").strip()
         task_name = fields.get("task_name", "").strip() or None
         advanced = object_field(fields, "launch_options")
@@ -285,18 +300,20 @@ class ManualLaunchMixin:
             elif not config.is_absolute() or not candidate.is_file():
                 raise ValueError("Select a valid configuration within the DUT directory")
             req["config"] = str(candidate)
-        if not entry.workflow.launch_source_help:
-            if list(req["source_categories"].values()).count("main_verilog") != 1:
-                raise ValueError("Tag exactly one selected DUT file as Main RTL")
-            if list(req["source_categories"].values()).count("requirement") != 1:
-                raise ValueError("Tag exactly one selected DUT file as Verification Needs")
+        else:
+            req["config"] = self._manual_default_config(req.get("config"))
+        if req.get("config") and "profile" in req:
+            req["profile"]["config"] = req["config"]
+        labels = {"main_verilog": "Main RTL", "requirement": "Verification Needs"}
+        for category in entry.workflow.required_source_categories:
+            if list(req["source_categories"].values()).count(category) != 1:
+                raise ValueError(f"Tag exactly one selected DUT file as {labels[category]}")
         if entry.workflow.validate_launch_source:
             entry.workflow.validate_launch_source(source=source, dut_name=dut, categories=req["source_categories"],
                                                   output=req.get("output") or self.cfg.get_value("launch.default_args.output"))
         backend = fields.get("backend", "").strip()
         if backend:
             from ucagent.core.agent.settings import resolve_agent_config
-            from ucagent.util.config import get_config
             # Resolve the child's scope. Master's own backend declarations may be different.
             try:
                 cfg = get_config(config_file=req.get("config"), workspace=self.workspace,

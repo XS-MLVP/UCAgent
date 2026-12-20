@@ -666,7 +666,7 @@ def test_formal_manual_source_preserves_relative_includes(manual):
     (source / "rtl/defs.vh").write_text("// unrelated file\n")
     (source / "defs.vh").write_text("// at root\n")
     categories = {"rtl/Gate.v": "main_verilog", "include/defs.vh": "rtl_extra", "rtl/defs.vh": "rtl_extra",
-                  "defs.vh": "rtl_extra", "README.md": "requirement"}
+                  "defs.vh": "rtl_extra"}
     fields = {"source_root": root["id"], "source_path": "", "agent_mode": "single", "workflow": "formal:formal",
               "dut_name": "Wrong", "source_files": json.dumps(list(categories)), "source_categories": json.dumps(categories)}
     for response in (client.post("/api/launch/preview", json=fields), client.post("/api/launch/start", data=fields)):
@@ -777,3 +777,66 @@ def test_master_only_backend_is_not_a_child_backend(manual):
     assert response.status_code == 200, response.text
     task = server._get_task(response.json()["task"]["task_id"])
     assert task["waiting_request"]["backend"] == "fixture_multi"
+
+
+def test_manual_launch_excludes_in_place_only_workflows(manual):
+    """Reject attempts to create new tasks for workflows that require an existing project."""
+    server, client, source, *_ = manual
+    workflows = ["toffee-ut:" + name for name in ("ut", "bug_review", "adopt", "review", "fix")]
+    server.cfg.set_value("applications", ["toffee-ut:review"])
+    server.cfg.set_value("multi.global.policy.application_selectors", ["toffee-ut"])
+    server.cfg.set_value("multi.global.policy.allowed_workflows", workflows)
+    catalog = client.get("/api/launch/workflows").json()
+    assert catalog["default_workflow"] == "toffee-ut:ut"
+    assert {row["workflow"]: row["required_source_categories"] for row in catalog["workflows"]} == {
+        "toffee-ut:ut": ["main_verilog", "requirement"], "toffee-ut:bug_review": []}
+    for workflow in workflows[2:]:
+        fields = {"source_root": server._add_launch_root(str(source))["id"], "source_path": "",
+                  "agent_mode": "single", "workflow": workflow, "dut_name": "DUT",
+                  "source_files": '["DUT.v"]', "source_categories": '{"DUT.v":"main_verilog"}'}
+        for response in (client.post("/api/launch/preview", json=fields), client.post("/api/launch/start", data=fields)):
+            assert response.status_code == 400 and "cannot create a task" in response.text
+    assert not server._tasks and not server._workspaces
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+@pytest.mark.parametrize("config_name", ["config.yaml", "profile.yaml"])
+def test_manual_default_config_matches_child(manual, mode, config_name):
+    """Use the same absolute configuration during backend validation, preview and dispatch."""
+    server, client, source, _, config = manual
+    file = Path(server.workspace) / config_name
+    file.write_bytes(config.read_bytes())
+    if config_name != "config.yaml":
+        server.cfg.set_value("multi.global.launch_profiles.standard.config" if mode == "multi" else
+                             "launch.default_args.config", config_name)
+    fields = {"source_root": server._add_launch_root(str(source))["id"], "source_path": "", "agent_mode": mode,
+              "workflow": "multi-evidence:verify", "dut_name": "DUT", "backend": "fixture_multi",
+              "source_files": '["DUT.v","README.md"]',
+              "source_categories": '{"DUT.v":"main_verilog","README.md":"requirement"}'}
+    if mode == "single" or config_name == "config.yaml":
+        options = client.get("/api/launch/config").json()["backend_options"]
+        assert "fixture_multi" in {item["value"] for item in options}
+    preview = client.post("/api/launch/preview", json=fields)
+    assert preview.status_code == 200 and str(file) in preview.json()["command"], preview.text
+    task = submit(client, mode, backend="fixture_multi")
+    finish_preparation(server, task)
+    request = server._normalized_launch_request(server._get_task(task["task_id"])["waiting_request"])
+    assert request["config"] == str(file)
+    if mode == "multi":
+        assert request["profile"]["config"] == str(file)
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+def test_dut_data_does_not_become_implicit_config(manual, mode, monkeypatch):
+    """Allow a selected config.yaml as data without interpreting it as child settings."""
+    from ucagent.util.config import get_config
+    server, client, source, *_ = manual
+    (source / "config.yaml").write_text("runtime_options: {ut_workers: 753}\n")
+    task = submit(client, mode, source_files='["DUT.v","README.md","config.yaml"]',
+                  source_categories='{"DUT.v":"main_verilog","README.md":"requirement","config.yaml":"misc"}')
+    root = finish_preparation(server, task)
+    request = server._normalized_launch_request(server._get_task(task["task_id"])["waiting_request"])
+    assert request.get("config") != str(root / "config.yaml")
+    monkeypatch.chdir(root)
+    assert get_config(workspace=root).get_value("runtime_options.ut_workers") != 753
+    assert get_config("config.yaml", workspace=root).get_value("runtime_options.ut_workers") == 753

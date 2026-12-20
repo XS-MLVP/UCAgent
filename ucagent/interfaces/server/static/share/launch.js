@@ -1,6 +1,7 @@
 /** Configure DUT sources and submit new Single or Multi tasks to Master. */
 
 'use strict';
+const tags={main_verilog:'Main RTL',rtl_extra:'Extra RTL',requirement:'Verification Needs',spec:'Spec',config:'Config',misc:'Other Source'};
 const byId = id => document.getElementById(id);
 const state = {path:'', search:'', selectedPath:null, selectedRoot:null, roots:[], workflows:[], environments:[], envMax:3, envExpanded:false, previewTimer:null, previewVersion:0, previewFields:null, yamlDefaults:new Map(), addingBatch:false, browseVersion:0, submitting:false, workspaceBaseDefault:'', manualWorkspaceBase:false, selectedFiles:new Map(),batchItems:[],uploadId:''};
 
@@ -32,7 +33,9 @@ async function loadDefinitions(){
   state.environments=env.items.map(item=>({...item, value:item.masked?'':item.mode==='reference'?item.raw_value:item.value, edited:false}));
   state.roots=roots.roots;
   state.workspaceBaseDefault=config.default_args.workspace_base;
-  for(const key of ['config','output','master']) byId(key).value=config.default_args[key]||'';
+  for(const key of ['output','master']) byId(key).value=config.default_args[key]||'';
+  // An untouched default belongs to the management root, not the selected DUT directory.
+  byId('config').placeholder=config.default_args.config||'Default';
   fillSelect(byId('workflow'),[{value:''},...state.workflows.map(item=>({value:item.workflow}))], definitions.default_workflow, item=>item.value||'Select application / workflow');
   fillSelect(byId('backend'),[{value:''},...config.backend_options],config.default_args.backend,
     item=>item.value||'Use configured backend');
@@ -123,7 +126,6 @@ function dutRelativePath(rootRelative){
 function renderSelectedFiles(){
   const table=byId('selected-files-table');
   if(!state.selectedFiles.size){table.innerHTML='<tr><td colspan="7" class="muted">Select files from the DUT directory above.</td></tr>';updatePreview();return;}
-  const tags={main_verilog:'Main RTL',rtl_extra:'Extra RTL',requirement:'Verification Needs',spec:'Spec',config:'Config',misc:'Other Source'};
   table.innerHTML=[...state.selectedFiles.values()].map(file=>`<tr>
     <td><input type="checkbox" data-selected-file="${esc(file.path)}" checked aria-label="Select ${esc(file.name)}"></td>
     <td>${esc(file.name)}</td><td>${esc(file.name.split('.').pop().toUpperCase())}</td>
@@ -146,9 +148,10 @@ function missingRequirements(){
   }else{
     if(state.selectedPath===null)missing.push('select a DUT directory');
     if(!state.selectedFiles.size)missing.push('select DUT files');
-    if(!state.workflows.find(item=>item.workflow===byId('workflow').value)?.launch_source_help){
-      if(![...state.selectedFiles.values()].some(file=>file.category==='main_verilog'))missing.push('tag one selected file as Main RTL');
-      if(![...state.selectedFiles.values()].some(file=>file.category==='requirement'))missing.push('tag one selected file as Verification Needs');
+    const workflow=state.workflows.find(item=>item.workflow===byId('workflow').value);
+    for(const category of workflow?.required_source_categories||[]){
+      if([...state.selectedFiles.values()].filter(file=>file.category===category).length!==1)
+        missing.push(`tag exactly one selected file as ${tags[category]}`);
     }
     if(!byId('dut-name').value.trim())missing.push('enter the DUT module name');
   }
@@ -309,25 +312,20 @@ function addEnvironmentOverride(){
   state.envExpanded=true;renderEnvironmentTable();updatePreview();
 }
 
-/** Collect the explicit source and task configuration from the form. */
-function collectLaunchRequest(){
-  const source={type:'dut-directory',root_id:state.selectedRoot?.id||byId('source-root').value,path:state.selectedPath};
-  return {source,dut_name:byId('dut-name').value.trim(),agent_mode:selectedAgentMode(),
-    workflow:byId('workflow').value,task_name:byId('task-name').value.trim()||null,backend:byId('backend').value,
-    launch_mode:byId('launch-mode').value,config:byId('config').value.trim()||null,output:byId('output').value.trim()||null,
-    workspace_base:byId('workspace-base').value.trim()||null,workflow_settings:objectField('workflow-settings'),preparation:objectField('preparation'),
-    inputs:objectField('inputs'),launch_options:collectLaunchSettings(),launch_profile:byId('launch-profile').value};
+/** Snapshot settings shared by the preview, individual launch and Batch queue. */
+function sharedLaunchFields(){
+  return {agent_mode:selectedAgentMode(),workflow:byId('workflow').value,launch_profile:byId('launch-profile').value,
+    backend:byId('backend').value,launch_mode:byId('launch-mode').value,config:byId('config').value.trim(),
+    output:byId('output').value.trim(),workspace_base:byId('workspace-base').value.trim(),master:byId('master').value.trim(),
+    env:JSON.stringify(collectEnvironmentOverrides()),workflow_settings:JSON.stringify(objectField('workflow-settings')),
+    preparation:JSON.stringify(objectField('preparation')),inputs:JSON.stringify(objectField('inputs')),
+    launch_options:JSON.stringify(collectLaunchSettings())};
 }
 
-/** Serialize form fields identically for the command preview and submission. */
+/** Keep the current source, upload and names private to the individual form. */
 function launchFields(){
-  const request=collectLaunchRequest();
-  return {source_root:request.source.root_id,source_path:state.selectedPath,
-    agent_mode:request.agent_mode,workflow:request.workflow,dut_name:request.dut_name,task_name:request.task_name||'',
-    backend:request.backend,launch_mode:request.launch_mode,config:request.config||'',output:request.output||'',
-    workspace_base:request.workspace_base||'',master:byId('master').value.trim(),env:JSON.stringify(collectEnvironmentOverrides()),
-    workflow_settings:JSON.stringify(request.workflow_settings),preparation:JSON.stringify(request.preparation),
-    inputs:JSON.stringify(request.inputs),launch_options:JSON.stringify(request.launch_options),launch_profile:request.launch_profile,
+  return {...sharedLaunchFields(),source_root:state.selectedRoot?.id||byId('source-root').value,source_path:state.selectedPath,
+    dut_name:byId('dut-name').value.trim(),task_name:byId('task-name').value.trim(),
     source_files:JSON.stringify([...state.selectedFiles.keys()]),source_categories:JSON.stringify(Object.fromEntries([...state.selectedFiles].map(([path,file])=>[path,file.category]))),upload_id:state.uploadId};
 }
 
@@ -446,10 +444,7 @@ async function launchTask(){
       if(!state.batchItems.length)throw new Error('Add YAML files to the Batch queue first');
       state.submitting=true;
       // Use one snapshot for the entire batch, even if the form changes during a request.
-      const shared={agent_mode:selectedAgentMode(),workflow:byId('workflow').value,launch_profile:byId('launch-profile').value,
-        backend:byId('backend').value,launch_mode:byId('launch-mode').value,env:JSON.stringify(collectEnvironmentOverrides()),
-        workflow_settings:JSON.stringify(objectField('workflow-settings')),preparation:JSON.stringify(objectField('preparation')),
-        inputs:JSON.stringify(objectField('inputs')),launch_options:JSON.stringify(collectLaunchSettings())};
+      const shared=sharedLaunchFields();
       const failures=[];
       for(let index=0;index<state.batchItems.length;index++){
         const item=state.batchItems[index];if(item.status==='success')continue;

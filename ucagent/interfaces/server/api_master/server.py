@@ -28,7 +28,7 @@ from urllib.parse import urlsplit
 
 from ucagent.runtime.agent_view import super_display_name
 from ucagent.util.project import allocate_task_id, reserve_project_tasks
-from ucagent.util.config import Config, get_config
+from ucagent.util.config import Config, get_config, resolve_user_config_file
 from ucagent.util.functions import find_available_port, get_abs_path_cwd_ucagent
 from ucagent.util.log import warning
 from ucagent.util.workspace_archive import create_workspace_archive, extract_workspace_root_archive
@@ -1294,9 +1294,10 @@ class MasterApiServer(
             application_cfg = self.cfg
             if project.get("project_mode"):
                 root = pathlib.Path(project["workspace_dir"])
-                config_path = root / (req.get("config") or "config.yaml")
-                if config_path.is_file():
-                    req["config"] = str(config_path.resolve())
+                config_path = resolve_user_config_file(req.get("config"), str(pathlib.Path.home()),
+                                                       self.cfg.get_value("lang", "zh"), cwd=root)
+                if config_path:
+                    req["config"] = str(pathlib.Path(config_path).resolve())
                 application_cfg = get_config(req.get("config"), req.get("override"), str(root), discovery=True, config_cwd=root)
                 application_cfg.update_template({"WORKSPACE": str(root), "DUT": req.get("dut_name") or "",
                                                  "OUT": req.get("output") or ""})
