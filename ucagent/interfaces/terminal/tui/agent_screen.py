@@ -389,7 +389,8 @@ class AgentScreen(Screen):
 
     def _is_current_page(self):
         """Only the visible, attached page may fetch or paint a snapshot."""
-        return (self.is_mounted and self.messages_panel.is_attached and bool(self.app.screen_stack)
+        return (self.is_mounted and self.app.is_running and self.messages_panel.is_attached
+                and bool(self.app.screen_stack)
                 and self.app.screen_stack[-1] is self)
 
     async def refresh_view(self, *, poll=False):
@@ -433,9 +434,8 @@ class AgentScreen(Screen):
 
     async def refresh_events(self):
         """Load recent actor-scoped events and drain subsequent pages without a status-query barrier."""
-        if (self.events_refreshing or not self.is_mounted or not self.snapshot_data
+        if (self.events_refreshing or not self._is_current_page() or not self.snapshot_data
                 or self.snapshot_data.get("connection_error")
-                or not self.app.screen_stack or self.app.screen_stack[-1] is not self
                 or (self.history_loaded_stream is not None and self.history_loaded_stream == self.stream_id)):
             return
         self.events_refreshing = True

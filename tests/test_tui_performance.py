@@ -325,7 +325,7 @@ async def test_console_title_stays_fixed_when_continuous_output_is_evicted(conso
 @pytest.mark.asyncio
 @pytest.mark.parametrize("sub", [False, True])
 @pytest.mark.parametrize("seeded", [False, True])
-async def test_initial_state_messages_and_input_do_not_wait_for_live_status(sub, seeded):
+async def test_initial_state_messages_and_input_do_not_wait_for_live_status(sub, seeded, monkeypatch):
     """A blocked live query cannot hold the Screen pump, first messages or later streaming."""
     import asyncio
     from textual.widgets import Input, Static
@@ -397,6 +397,11 @@ async def test_initial_state_messages_and_input_do_not_wait_for_live_status(sub,
                 assert asyncio.get_running_loop().time() < deadline
                 await pilot.pause(.01)
             assert not release.is_set()
+            # A pending poll can finish after shutdown starts, while the screen is still attached.
+            assert screen._is_current_page()
+            with monkeypatch.context() as patch:
+                patch.setattr(type(pilot.app), "is_running", property(lambda app: False))
+                assert not screen._is_current_page()
             release.set()
     finally:
         release.set()
