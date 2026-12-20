@@ -230,8 +230,8 @@ class ManualLaunchMixin:
         return {"source_path": "" if relative == "." else relative, "fields": fields,
                 "source_files": list(categories), "source_categories": categories}
 
-    def _manual_launch_request(self, fields):
-        """Adapt form choices for both command preview and task submission."""
+    def _manual_launch_target(self, fields, *, require_source):
+        """Bind the child workflow, execution scope and configuration for the current form."""
         mode = fields.get("agent_mode")
         if mode not in {"single", "multi"}:
             raise ValueError("Select Single or Multi mode")
@@ -239,6 +239,59 @@ class ManualLaunchMixin:
         entry = catalog.resolve(fields.get("workflow", ""))
         if not entry.workflow.manual_launch:
             raise ValueError(f"{entry.ref} cannot create a task in Launch. Use the workflow's dedicated CLI entry point.")
+        req = {"agent_role": "super" if mode == "multi" else "single"}
+        if mode == "multi":
+            name = fields.get("launch_profile", "standard")
+            if name not in profiles:
+                raise ValueError(f"Unknown Multi launch profile: {name}")
+            req.update(launch_profile=name, profile=copy.deepcopy(profiles[name]))
+        config = fields.get("config", "").strip()
+        if require_source or config:
+            source = self._manual_launch_source(fields)
+            req["source_workspace"] = str(source)
+            if fields.get("upload_id"):
+                req["upload_root"] = fields["source_root"]
+            req["source_files"], req["source_categories"] = self._manual_source_files(fields, source)
+        if config:
+            path = Path(config)
+            candidate = (source / path).resolve(strict=True)
+            if candidate.is_relative_to(source):
+                relative = candidate.relative_to(source).as_posix()
+                if req["source_categories"].get(relative) != "config":
+                    raise ValueError("Select the launch configuration as a Config file")
+                req["source_config"] = relative
+            elif not path.is_absolute() or not candidate.is_file():
+                raise ValueError("Select a valid configuration within the DUT directory")
+            req["config"] = str(candidate)
+        else:
+            req["config"] = self._manual_default_config(req.get("profile", {}).get("config"))
+        if req["config"] and "profile" in req:
+            req["profile"]["config"] = req["config"]
+        return catalog, entry, req
+
+    def _manual_child_settings(self, entry, req):
+        """Resolve backend choices and the output seen by the workflow's source validator."""
+        from ucagent.core.agent.settings import resolve_agent_config
+        try:
+            task = req["profile"].get("task", {}) if "profile" in req else req.get("override", {})
+            cfg = get_config(config_file=req["config"], workspace=self.workspace,
+                             cfg_override={"output": task["output"]} if "output" in task else None,
+                             workflow_config_file=entry.workflow.config_file if entry else None,
+                             discovery=True, config_cwd=self.workspace)
+            agent = req.get("profile", {}).get("super", {}).get("agent")
+            resolved = resolve_agent_config(cfg, req["agent_role"], profile_agent=agent)
+        except (AssertionError, TypeError, ValueError, OSError, yaml.YAMLError) as error:
+            raise ValueError("Cannot resolve child settings. Check the task configuration and profile.") from error
+        declarations = _plain_config_value(resolved.get_value("agent.backend", {}))
+        names = [name for name, spec in declarations.items()
+                 if isinstance(spec, dict) and spec.get("clss")
+                 and not (req["agent_role"] == "super" and name == "blank")]
+        output = req.get("output") or self.cfg.get_value("launch.default_args.output") or cfg.get_value("output")
+        return names, output
+
+    def _manual_launch_request(self, fields):
+        """Adapt form choices for both command preview and task submission."""
+        catalog, entry, target = self._manual_launch_target(fields, require_source=True)
         dut = fields.get("dut_name", "").strip() or fields.get("selected_module", "").strip()
         task_name = fields.get("task_name", "").strip() or None
         advanced = object_field(fields, "launch_options")
@@ -248,24 +301,19 @@ class ManualLaunchMixin:
         if set(advanced) - allowed:
             raise ValueError(f"Unknown launch options: {sorted(set(advanced) - allowed)}")
         submission = uuid.uuid4().hex
-        req = {**advanced, "agent_role": "super" if mode == "multi" else "single",
+        req = {**advanced, **target,
             "workflow": entry.ref, "applications": [entry.ref], "application_sources": [entry.owner.selector],
             "dut_name": dut, "task_name": task_name, "instruction": f"{entry.workflow.purpose} DUT {dut}.",
             "inputs": object_field(fields, "inputs"), "preparation": object_field(fields, "preparation"),
             "env": object_field(fields, "env"), "submission_key": submission,
             "launch_mode": fields.get("launch_mode", "process"), "use_zip_workspace": False}
-        for name in ("config", "backend", "output", "master", "workspace_base"):
+        for name in ("backend", "output", "master", "workspace_base"):
             if fields.get(name, "").strip():
                 req[name] = fields[name].strip()
         settings = SuperProfile(task=object_field(fields, "workflow_settings")).task
-        if mode == "multi":
-            profile_name = fields.get("launch_profile", "standard")
-            if profile_name not in profiles:
-                raise ValueError(f"Unknown Multi launch profile: {profile_name}")
-            profile = copy.deepcopy(profiles[profile_name])
+        if req["agent_role"] == "super":
+            profile = req["profile"]
             profile["task"] = {**profile.get("task", {}), **settings}
-            if "config" in req:
-                profile["config"] = req["config"]
             if "backend" in req:
                 profile.setdefault("super", {}).setdefault("agent", {}).setdefault("backend", {})["key_name"] = req.pop("backend")
             launch_keys = {"loop", "loop_msg", "no_embed_tools", "exit_on_completion"}
@@ -273,8 +321,7 @@ class ManualLaunchMixin:
             if launch:
                 profile.setdefault("super", {}).setdefault("launch", {}).update(launch)
             profile = SuperProfile.model_validate(profile)
-            req.update(profile=profile.model_dump(exclude_unset=True), launch_profile=profile_name,
-                config=profile.config, preparation_timeout=profile.preparation_timeout,
+            req.update(profile=profile.model_dump(exclude_unset=True), preparation_timeout=profile.preparation_timeout,
                 resources=profile.resources, owner_session_id="web", request_id=submission,
                 execution_policy=global_policy(self.cfg).execution_policy(),
                 execution_config={"layers": [], "overrides": []})
@@ -284,47 +331,22 @@ class ManualLaunchMixin:
         req["env"][CONFIG_APPLICATION_SOURCES_ENV] = json.dumps({
             name: item.source if item.python_import_root is not None else item.selector
             for name, item in catalog.plugins.items() if item.plugin.kind == "application"})
-        source = self._manual_launch_source(fields)
-        req["source_workspace"] = str(source)
-        if fields.get("upload_id"):
-            req["upload_root"] = fields["source_root"]
-        req["source_files"], req["source_categories"] = self._manual_source_files(fields, source)
-        if fields.get("config", "").strip():
-            config = Path(req["config"])
-            candidate = (source / config).resolve(strict=True)
-            if candidate.is_relative_to(source):
-                relative = candidate.relative_to(source).as_posix()
-                if req["source_categories"].get(relative) != "config":
-                    raise ValueError("Select the launch configuration as a Config file")
-                req["source_config"] = relative
-            elif not config.is_absolute() or not candidate.is_file():
-                raise ValueError("Select a valid configuration within the DUT directory")
-            req["config"] = str(candidate)
-        else:
-            req["config"] = self._manual_default_config(req.get("config"))
-        if req.get("config") and "profile" in req:
-            req["profile"]["config"] = req["config"]
         labels = {"main_verilog": "Main RTL", "requirement": "Verification Needs"}
         for category in entry.workflow.required_source_categories:
             if list(req["source_categories"].values()).count(category) != 1:
                 raise ValueError(f"Tag exactly one selected DUT file as {labels[category]}")
-        if entry.workflow.validate_launch_source:
-            entry.workflow.validate_launch_source(source=source, dut_name=dut, categories=req["source_categories"],
-                                                  output=req.get("output") or self.cfg.get_value("launch.default_args.output"))
         backend = fields.get("backend", "").strip()
-        if backend:
-            from ucagent.core.agent.settings import resolve_agent_config
-            # Resolve the child's scope. Master's own backend declarations may be different.
-            try:
-                cfg = get_config(config_file=req.get("config"), workspace=self.workspace,
-                                 workflow_config_file=entry.workflow.config_file, discovery=True,
-                                 config_cwd=self.workspace)
-                agent = req.get("profile", {}).get("super", {}).get("agent")
-                resolved = resolve_agent_config(cfg, req["agent_role"], profile_agent=agent)
-            except (AssertionError, TypeError, ValueError, OSError, yaml.YAMLError) as error:
-                raise ValueError(f"Cannot resolve backend {backend!r}. Check the task configuration and profile.") from error
-            choices = _plain_config_value(resolved.get_value("agent.backend", {}))
-            if not isinstance(choices.get(backend), dict) or not choices[backend].get("clss"):
+        if not backend and req["agent_role"] == "single":
+            # Single inherits this flag during normalization. Super uses its profile.
+            backend = self.cfg.get_value("launch.default_args.backend")
+        if backend or entry.workflow.validate_launch_source:
+            names, output = self._manual_child_settings(entry, req)
+            if entry.workflow.validate_launch_source:
+                if output is not None and not isinstance(output, str):
+                    raise ValueError("The task output must be a directory path.")
+                entry.workflow.validate_launch_source(
+                    source=Path(req["source_workspace"]), dut_name=dut, categories=req["source_categories"], output=output)
+            if backend and backend not in names:
                 raise ValueError(f"Unknown backend {backend!r}. Select a backend declared in the task configuration.")
         return req
 

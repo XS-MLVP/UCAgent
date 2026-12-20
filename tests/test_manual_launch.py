@@ -863,3 +863,89 @@ def test_dut_data_does_not_become_implicit_config(manual, mode, monkeypatch):
     monkeypatch.chdir(root)
     assert get_config(workspace=root).get_value("runtime_options.ut_workers") != 753
     assert get_config("config.yaml", workspace=root).get_value("runtime_options.ut_workers") == 753
+
+
+@pytest.mark.parametrize("mode,visible,hidden", [
+    ("single", "single_local", "super_local"),
+    ("multi", "super_local", "single_local"),
+])
+def test_launch_backends_match_child_scope_and_workflow(manual, mode, visible, hidden):
+    """Only offer the selected role's declarations, including those from the workflow."""
+    server, client, source, plugin, _ = manual
+    backend = "clss: ucagent.core.backends.UCAgentCmdLineBackend"
+    workflow = next(plugin.glob("src/*/workflow.yaml"))
+    with workflow.open("a") as stream:
+        stream.write(f"\ncommon:\n  agent:\n    backend:\n      from_workflow: {{{backend}}}\n")
+    (Path(server.workspace) / "config.yaml").write_text(
+        f"single:\n  agent:\n    backend:\n      single_local: {{{backend}}}\n"
+        f"multi:\n  super:\n    agent:\n      backend:\n        super_local: {{{backend}}}\n")
+    defaults = {item["value"] for item in client.get("/api/launch/config").json()["backend_options"]}
+    assert {"single_local", "from_workflow", "blank"} <= defaults and "super_local" not in defaults
+    fields = {"agent_mode": mode, "workflow": "multi-evidence:verify"}
+    response = client.post("/api/launch/backends", json=fields)
+    assert response.status_code == 200, response.text
+    options = {item["value"] for item in response.json()["backend_options"]}
+    assert {"from_workflow", visible} <= options and hidden not in options
+    assert ("blank" in options) == (mode == "single")
+    fields.update(source_root=server._add_launch_root(str(source))["id"], source_path="", dut_name="DUT",
+                  source_files='["DUT.v","README.md"]',
+                  source_categories='{"DUT.v":"main_verilog","README.md":"requirement"}')
+    assert client.post("/api/launch/preview", json={**fields, "backend": visible}).status_code == 200
+    for name in [hidden] + (["blank"] if mode == "multi" else []):
+        invalid = {**fields, "backend": name}
+        assert client.post("/api/launch/preview", json=invalid).status_code == 400
+        assert client.post("/api/launch/start", data=invalid).status_code == 400
+    server.cfg.set_value("launch.default_args.backend", hidden)
+    inherited = client.post("/api/launch/preview", json=fields)
+    assert inherited.status_code == (400 if mode == "single" else 200)
+    assert not server._tasks and not server._workspaces
+    task = submit(client, mode, backend=visible)
+    request = server._get_task(task["task_id"])["waiting_request"]
+    if mode == "single":
+        assert request["backend"] == visible
+    else:
+        assert request["profile"]["super"]["agent"]["backend"]["key_name"] == visible
+
+
+def test_launch_backends_follow_profile_and_explicit_config_without_exposing_values(manual):
+    """Use profile declarations and config precedence without requiring a prepared DUT."""
+    server, client, source, _, config = manual
+    (Path(server.workspace) / "profile.yaml").write_bytes(config.read_bytes())
+    server.cfg.set_value("multi.global.launch_profiles.custom", {
+        "config": "profile.yaml", "super": {"agent": {"backend": {
+            "from_profile": {"clss": "ucagent.core.backends.UCAgentCmdLineBackend",
+                             "args": {"name": "private-profile-value"}}}}}})
+    fields = {"agent_mode": "multi", "workflow": "multi-evidence:verify"}
+
+    def options(**extra):
+        response = client.post("/api/launch/backends", json={**fields, **extra})
+        assert response.status_code == 200, response.text
+        assert "private-profile-value" not in response.text and "clss" not in response.text
+        return {item["value"] for item in response.json()["backend_options"]}
+
+    assert not {"from_profile", "fixture_multi"} & options()
+    fields["launch_profile"] = "custom"
+    assert {"from_profile", "fixture_multi"} <= options()
+    explicit = options(agent_mode="single", config=str(config), source_root=server._add_launch_root(str(source))["id"],
+                       source_files='["DUT.v"]', source_categories='{"DUT.v":"main_verilog"}')
+    assert explicit - options(agent_mode="single") == {"fixture_multi"}
+    (source / "selected.yaml").write_text(
+        "common:\n  agent:\n    backend:\n      from_file: {clss: ucagent.core.backends.UCAgentCmdLineBackend}\n")
+    fields.update(config="selected.yaml", source_root=server._add_launch_root(str(source))["id"], source_path="",
+                  source_files='["DUT.v","README.md","selected.yaml"]',
+                  source_categories='{"DUT.v":"main_verilog","README.md":"requirement","selected.yaml":"config"}')
+    selected = options()
+    assert {"from_profile", "from_file"} <= selected and "fixture_multi" not in selected
+    for invalid in ({"workflow": "missing:app"}, {"launch_profile": "missing"},
+                    {"source_categories": fields["source_categories"].replace('"config"', '"misc"')},
+                    {"config": "../config.yaml"}):
+        assert client.post("/api/launch/backends", json={**fields, **invalid}).status_code == 400
+    assert not server._tasks and not server._workspaces
+    fields.update(dut_name="DUT", backend="from_file")
+    assert client.post("/api/launch/preview", json=fields).status_code == 200
+    accepted = client.post("/api/launch/start", data=fields)
+    assert accepted.status_code == 200, accepted.text
+    task = accepted.json()["task"]
+    directory = finish_preparation(server, task)
+    request = server._normalized_launch_request(server._get_task(task["task_id"])["waiting_request"])
+    assert request["config"] == request["profile"]["config"] == str(directory / "selected.yaml")

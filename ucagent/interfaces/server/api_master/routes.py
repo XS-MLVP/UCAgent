@@ -814,8 +814,8 @@ class RoutesMixin:
                 raise HTTPException(status_code=400, detail=str(error)) from error
             return {"status": "ok", "root": root, "roots": self._launch_roots}
 
-        @app.get("/api/launch/workflows", summary="List launchable application workflows", dependencies=[Depends(_check_password)])
-        def launch_workflows():
+        def launch_catalog():
+            """Use the same initial workflow on the form and in its default backend list."""
             from ucagent.core.plugins import PluginError, resolve_application_selection
             catalog, workflows, profiles = self._manual_launch_definitions()
             selectors = self.cfg.get_value("launch.default_args.applications", self.cfg.get_value("applications", []))
@@ -829,8 +829,22 @@ class RoutesMixin:
             available_workflows = {item["workflow"] for item in workflows if not item["unavailable"]}
             if default_workflow not in available_workflows:
                 default_workflow = "toffee-ut:ut" if "toffee-ut:ut" in available_workflows else ""
+            return catalog, workflows, profiles, default_workflow
+
+        @app.get("/api/launch/workflows", summary="List launchable application workflows", dependencies=[Depends(_check_password)])
+        def launch_workflows():
+            _, workflows, profiles, default_workflow = launch_catalog()
             return {"status": "ok", "workflows": workflows, "profiles": sorted(profiles),
                     "default_workflow": default_workflow}
+
+        @app.post("/api/launch/backends", summary="List child backends for the Launch form", dependencies=[Depends(_check_password)])
+        def launch_backends(body: Dict[str, str] = Body(...)):
+            try:
+                _, entry, target = self._manual_launch_target(body, require_source=False)
+                names, _ = self._manual_child_settings(entry, target)
+            except (KeyError, ValueError, OSError, RuntimeError) as error:
+                raise HTTPException(status_code=400, detail=str(error)) from error
+            return {"status": "ok", "backend_options": [{"name": name, "value": name} for name in names]}
 
         @app.post("/api/launch/preview", summary="Preview the task command", dependencies=[Depends(_check_password)])
         def launch_preview(body: Dict[str, Any] = Body(...)):
@@ -856,26 +870,14 @@ class RoutesMixin:
         def launch_config():
             """Expose launch defaults and configured executor availability."""
             default_args = _plain_config_value(self.cfg.get_value("launch.default_args", {}) or {})
-            from ucagent.core.agent.settings import resolve_agent_config
-            from ucagent.util.config import get_config
-            import yaml
-            backend_cfg = {}
             try:
-                config = self._manual_default_config()
-                cfg = get_config(config, workspace=self.workspace, config_cwd=self.workspace, discovery=True)
-                for role in ("single", "super"):
-                    resolved = resolve_agent_config(cfg, role)
-                    backend_cfg.update(_plain_config_value(resolved.get_value("agent.backend", {})))
-            except (AssertionError, TypeError, ValueError, OSError, yaml.YAMLError):
+                catalog, _, _, workflow = launch_catalog()
+                target = {"agent_role": "single", "config": self._manual_default_config()}
+                names, _ = self._manual_child_settings(catalog.entries.get(workflow), target)
+            except (KeyError, ValueError, OSError, RuntimeError):
                 # Keep the form usable so the operator can select a different configuration.
                 warning("Cannot list child backends from the default configuration. Check the Launch configuration.")
-            backend_options = []
-            if isinstance(backend_cfg, dict):
-                for key in backend_cfg.keys():
-                    if key.startswith("_") or key == "key_name":
-                        continue
-                    if isinstance(backend_cfg.get(key), dict) and backend_cfg[key].get("clss"):
-                        backend_options.append({"name": key, "value": key})
+                names = []
             launch_modes = self._launch_mode_options()
             enabled_launch_modes = self._enabled_launch_modes()
             default_launch_mode = enabled_launch_modes[0] if enabled_launch_modes else "process"
@@ -896,7 +898,7 @@ class RoutesMixin:
             return {
                 "status": "ok",
                 "default_args": default_args,
-                "backend_options": backend_options,
+                "backend_options": [{"name": name, "value": name} for name in names],
                 "launch_modes": launch_modes,
                 "default_launch_mode": default_launch_mode,
                 "cluster": self._launch_cluster_config(),
