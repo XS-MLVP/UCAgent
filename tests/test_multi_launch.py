@@ -666,7 +666,8 @@ def test_real_stop_running_sub_preserves_final_presentation(process_fixture, pau
             row = client.task(task['task_id'])
             saved = row.get('display_snapshot', {})
             child = next((item for item in saved.get('children', [])
-                          if item.get('status') == 'running' and item.get('statistics', {}).get('Tool Calls', 0) >= 2), None)
+                          if item.get('status') == 'running' and item.get('statistics', {}).get('Tool Calls', 0) >= 2
+                          and item.get('tools') and not any(tool['is_hot'] for tool in item['tools'])), None)
             if child:
                 break
             time.sleep(.1)
@@ -687,6 +688,9 @@ def test_real_stop_running_sub_preserves_final_presentation(process_fixture, pau
             return client.cmd(task["task_id"], path, params=params, **options)
         assert sub_request("runtime/status")["data"]["workspace_mode"] in {"shared", "isolated"}
         assert sub_request("mission")["data"]["readonly"]
+        # The fixture waits after its second tool call. Compare two settled snapshots
+        # so the one-second live activity indicator cannot expire between requests.
+        assert not any(tool["is_hot"] for tool in selected["tools"])
         assert sub_request("tools")["data"] == selected["tools"]
         assert sub_request("file/new", method="POST", body={"path": "operator.txt", "content": "sample"})["status"] == "ok"
         assert client.cmd(task["task_id"], "file", params={**params, "path": "operator.txt"})["content"] == "sample"

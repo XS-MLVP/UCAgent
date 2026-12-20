@@ -586,6 +586,18 @@
     "required": false,
     "hidden": true
   },
+  "internal_switch_config": {
+    "options": [
+      "--internal-switch-config"
+    ],
+    "default": false,
+    "const": true,
+    "nargs": 0,
+    "type": null,
+    "choices": null,
+    "required": false,
+    "hidden": true
+  },
   "source": {
     "options": [
       "--source"
