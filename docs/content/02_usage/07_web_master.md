@@ -40,7 +40,7 @@ make as_master
 make as_master WORKSPACE=workspace_B
 
 # 安装后的命令
-ucagent --as-master-persist --as-master
+ucagent --as-master-persist --as-master --export-cmd-api
 ```
 
 默认访问地址：
@@ -52,7 +52,7 @@ http://localhost:8800
 如需密码保护：
 
 ```bash
-ucagent --as-master-persist --as-master --as-master-password "your_password"
+ucagent --as-master-persist --as-master --export-cmd-api --as-master-password "your_password"
 ```
 
 该密码同时保护 HTTP 页面以及四个 task/agent 的终端和 Web Console WebSocket 代理（代理会先验证 Master 凭据，再使用子 Agent 凭据连接上游）。未设置密码时，页面和代理均不校验登录，切勿把无密码的 Master 暴露到不可信网络。如需为心跳注册设置密钥，在 Master 端加 `--as-master-key <key>`，各 Agent 启动时传入 `--master <host:port> <key>`。
@@ -67,7 +67,7 @@ Master 模式下的 `--backend` 仅用于设置 Launch 页启动子 Agent 时的
 
 在 **Launch** 选择 DUT 来源和应用工作流，填写模块名，选择 **Single** 或 **Multi**。Single 创建独立验证任务，Multi 创建 Super 并按工作流委派 Sub。每次提交都会在 Master 管理根下分配新的任务目录。
 
-**Projects** 用于打开和恢复已有任务目录，或登记管理根的 Global 控制器。已有运行实例可以通过 **Attach** 连接。任务目录、身份和恢复命令见[项目工作区](15_workspaces.md)。
+**Projects** 用于打开和恢复 Single 任务目录，或登记管理根的 Global 控制器。Super 任务从 **Task** 页恢复。已有运行实例可以通过 **Attach** 连接。任务目录、身份和恢复命令见[项目工作区](15_workspaces.md)。
 
 登记其他管理根的 Single 任务时，当前管理根会预留它的编号。此后 CLI 和 Web 新建任务都会跳过该编号。如果本地已分配同一编号，即使任务目录尚未创建，也请用独立的 Master 打开另一管理根。
 
@@ -141,7 +141,13 @@ docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8
 3. 按任务编号、DUT、工作流、客户端 ID、主机或任务描述搜索，再按最近活跃时间等字段排序和翻页。
 4. 注销客户端或清理离线记录会保留任务。没有注册记录的任务不能勾选或批量清理。
 
-状态筛选只检查当前页，搜索结果也可能受当前加载页限制。找不到某个 Agent 时，清除筛选后翻页，或去 Task 页按任务 ID 查找。不要从筛选后的空页面推断所有任务都已停止。
+Master 先搜索和筛选状态，再对结果分页。找不到任务时，先清除筛选，确认 Master 使用的是原来的管理根。
+
+重启 Master 时沿用原来的 `WORKSPACE`，打开本次启动打印的地址。**Task status** 中的任务状态和进程状态不同时，页面会同时显示两者，例如 `cancelled · stopped`。根据进程状态选择操作。
+
+- **Running** 时，等 CMD 服务就绪后，点击 **Open** 连接当前执行。
+- **Stopped** 或 **Failed** 时，点击 **Open** 查看已保存的阶段和文件，任务仍保持停止。**Saved Workspaces** 汇总管理根下已准备好且有进度文件的直属任务目录。两个入口都需要 Master 自身的 CMD 服务，`make as_master` 已启用，直接运行时加 `--export-cmd-api`。
+- 续跑时保留任务记录，点击 **Task ID → Resume task**，或通过 **Open → Relaunch → Resume task** 进入，将 **Stage index** 留空。若准备失败，先修复报错，再到任务详情点击 **Retry preparation**。
 
 在同一浏览器中打开另一个 Dashboard 标签页时，旧标签页会显示 **Dashboard opened in another tab**，停止访问 Master，并取消仍在等待的请求。点击 **Reactivate this tab** 会重新加载当前页并恢复刷新。
 

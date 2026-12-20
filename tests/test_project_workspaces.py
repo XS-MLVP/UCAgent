@@ -345,12 +345,16 @@ def test_dashboard_discovers_stopped_single_before_another_launch(tmp_path, monk
             ws = reserve_workspace(previous)
             task = previous._create_task_record({"task_id": ws["task_id"], "client_id": "super",
                                                  "workspace_id": ws["workspace_id"]})
-            task.update(agent_role="super", process_status="stopped")
+            super_root = Path(ws["workspace_dir"])
+            declare_project(super_root, "super", "Adder", task_id=ws["task_id"], workflow="toffee-ut:ut", prepared=True)
+            (super_root / ".ucagent/ucagent_info.json").write_text('{"stage_index": 0}')
+            task.update(agent_role="super", process_status="stopped", workspace_dir=str(super_root))
             assert client.post("/api/register", json={"id": "super", "client_exit": True}).is_success
     finally:
         previous.stop()
 
-    _, client_id = stopped_cli_single(root)
+    single, client_id = stopped_cli_single(root)
+    (single / ".ucagent/ucagent_info.json").write_text('{"stage_index": 1}')
 
     server = MasterApiServer(workspace=str(root), cfg=Config({}))
     try:
@@ -359,6 +363,12 @@ def test_dashboard_discovers_stopped_single_before_another_launch(tmp_path, monk
             assert page["count"] == 2 and page["unregistered_count"] == 1 and page["offline_count"] == 1
             rows = {row["task"]["task_id"]: row for row in page["rows"]}
             assert rows["task-1"]["agent"]["status"] == "exit"
+            assert rows["task-1"]["task"]["completed_sub_workspace"] == super_root.name
+            assert rows["task-2"]["task"]["completed_sub_workspace"] == single.name
+            assert server.saved_task_status(str(single))[0] == "stopped"
+            assert server.saved_task_status(str(root / "task-2@Other@toffee-ut@ut")) == (None, None)
+            rejected = client.post("/api/projects", json={"workspace": str(super_root)})
+            assert rejected.status_code == 400 and "Task page" in rejected.json()["detail"]
             visible = client.get("/api/dashboard?include_offline=false").json()
             assert [row["task"]["task_id"] for row in visible["rows"]] == ["task-2"]
             assert rows["task-2"]["agent"] is None
@@ -802,3 +812,22 @@ def test_concurrent_import_and_cli_reservation(web_projects, tmp_path):
         else:
             assert allocated == "task-2"
             assert opened.result()["task_id"] == "task-1"
+
+
+def test_relaunch_rejects_busy_or_missing_project_before_replacing_execution(web_projects, monkeypatch, tmp_path):
+    """A stale Task page cannot replace a busy or missing project with a new execution."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    server, client = web_projects
+    single, owner = stopped_cli_single(Path(server.workspace))
+    server._discover_singles()
+    body = {"task_id": read_project(single)["task_id"], "expected_client_id": owner}
+    lease = DirectoryLease(single / ".ucagent/controller.lock")
+    try:
+        response = client.post("/api/relaunch", json=body)
+        assert response.status_code == 409 and "active controller" in response.json()["detail"]
+    finally:
+        lease.close()
+    (single / ".ucagent/project.json").unlink()
+    response = client.post("/api/relaunch", json=body)
+    assert response.status_code == 400 and "identity is missing" in response.json()["detail"]
+    assert server._get_task(body["task_id"])["client_id"] == owner

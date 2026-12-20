@@ -64,6 +64,7 @@ def test_single_writer_sequence_and_restart(managed):
     with pytest.raises(RuntimeError, match="active controller"):
         MasterApiServer(workspace=server.workspace, cfg=server.cfg)
     server.stop()
+    assert server.saved_task_status(first["workspace_dir"]) == (None, None)
     restored = MasterApiServer(workspace=server.workspace, cfg=server.cfg)
     try:
         second = reserve_workspace(restored)
@@ -547,6 +548,8 @@ def test_deleted_task_keeps_history_and_publishes_removal(managed):
         history = client.get(f"/api/task/{task_id}/history")
         assert history.status_code == 200
         assert history.json()["history"][0]["evidence_status"] == "accepted"
+        status = client.get("/api/relaunch/status", params={"task_id": task_id}).json()["data"]
+        assert not status["can_relaunch"] and "Super task record was removed" in status["message"]
     assert server.store.db.connection.execute("SELECT 1 FROM records WHERE collection='tasks' AND key=?", (task_id,)).fetchone() is None
 
 
@@ -763,8 +766,20 @@ def test_managed_automatic_services_bind_in_child(managed, monkeypatch):
         assert task[name]["port"] == 0 and not task[name]["base_url_internal"]
     args = task["cli_args_structured"]
     assert args["export_cmd_api"].split()[0].endswith(":0")
-    assert args["web_console"].split()[0].endswith(":-1")
+    assert args["web_console"].split()[0] == "127.0.0.1:-1"
     assert args["web_terminal"].split()[0].endswith(":0")
+
+
+def test_master_web_console_uses_one_loopback_address_and_keeps_explicit_auth():
+    """The automatically reported port must identify one listener without losing its password."""
+    from ucagent.interfaces.server.api_master.common import _resolve_web_console_spec
+
+    assert _resolve_web_console_spec("localhost:-1 test-only", bind_automatically=True) == (
+        "127.0.0.1", 0, "test-only")
+    assert _resolve_web_console_spec("0.0.0.0:-1", bind_automatically=True) == ("0.0.0.0", 0, "")
+    with pytest.raises(ValueError, match="Port must be an integer") as exc:
+        _resolve_web_console_spec("localhost:invalid test-only", bind_automatically=True)
+    assert "test-only" not in str(exc.value)
 
 
 def test_stop_rejects_stale_execution_before_mutating_task(managed):

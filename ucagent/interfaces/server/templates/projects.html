@@ -10,7 +10,7 @@ body{font:15px system-ui,sans-serif;background:#10151f;color:#e3e9f4;margin:0}ma
 <body><main>
 <a href="/">← Dashboard</a>
 <h1>Projects</h1>
-<p>Open an existing task directory or register the Global controller with . as its directory. Create new verification tasks from <a href="/launch/">Launch</a>. Closing this page leaves execution running.</p>
+<p>Open a Single task directory or enter <code>.</code> for the Global controller. View or resume Super tasks on the <a href="/task/">Task</a> page. Create new verification tasks from <a href="/launch/">Launch</a>. Closing this page leaves execution running.</p>
 <form id="project-form">
 <label class="wide">Project directory<input name="workspace" required placeholder=". or task-1@Adder@toffee-ut@ut"></label>
 <label>Mode<select name="mode"><option value="">Read existing project</option><option value="multi">Global controller</option></select></label>
@@ -86,13 +86,17 @@ async function refreshProjects() {
       }
       if (project.task && !project.archive_only) {
         const taskId = project.task.task_id;
-        const stop = document.createElement('button');
-        stop.textContent = 'Stop project';
-        stop.onclick = () => action(stop, () => api(`/api/task/${encodeURIComponent(taskId)}/stop`, {expected_client_id: project.task.client_id}));
+        if (['preparing', 'starting', 'running'].includes(project.task.process_status)) {
+          const stop = document.createElement('button');
+          stop.textContent = 'Stop project';
+          stop.onclick = () => action(stop, () => api(`/api/task/${encodeURIComponent(taskId)}/stop`, {expected_client_id: project.task.client_id}));
+          nav.append(stop);
+        }
         const details = document.createElement('a');
         details.textContent = 'Execution and logs'; details.href = `/task/?task_id=${encodeURIComponent(taskId)}`;
-        nav.append(stop, details);
-        if (project.task.web_console?.enabled) {
+        nav.append(details);
+        if (project.task.process_status === 'running' && project.task.web_console?.enabled &&
+            project.task.web_console.status === 'running') {
           const consoleLink = document.createElement('a');
           consoleLink.textContent = 'Open console'; consoleLink.href = `/task/${encodeURIComponent(taskId)}/web-console/`;
           nav.append(consoleLink);

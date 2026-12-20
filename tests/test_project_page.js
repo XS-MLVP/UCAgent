@@ -25,7 +25,7 @@ async function page(project = {}) {
     fetch: async (url, options) => {
       requests.push({url, body: options?.body ? JSON.parse(options.body) : null});
       return {ok: true, json: async () => ({projects: [{workspace: '<project A>', mode: 'single',
-        project_id: 'project-a', dut: 'DUT', task: {task_id: 'project-a', client_id: 'run-a', process_status: 'running', web_console: {enabled: true}}, ...project}]})};
+        project_id: 'project-a', dut: 'DUT', task: {task_id: 'project-a', client_id: 'run-a', process_status: 'running', web_console: {enabled: true, status: 'running'}}, ...project}]})};
     }
   });
   vm.runInContext(script, context);
@@ -69,5 +69,20 @@ test('unprepared projects never offer Start or report Ready', async () => {
     assert.equal(article.children[2].children[0].disabled,true);
     assert.match(article.children[1].textContent,status==='pending'?/waiting/:new RegExp(status));
     assert.doesNotMatch(article.children[1].textContent,/Ready/);
+  }
+});
+
+test('running projects hide unreachable console links', async () => {
+  const p = await page({task:{task_id:'task-1', process_status:'running', web_console:{enabled:true, status:'unavailable'}}});
+  const nav = p.elements.get('projects').children[0].children[2];
+  assert.deepEqual(nav.children.map(item => item.textContent), ['Start / resume', 'Stop project', 'Execution and logs']);
+});
+
+test('finished projects keep execution details without stale Stop and console controls', async () => {
+  for (const process_status of ['stopped', 'failed']) {
+    const p = await page({task:{task_id:'task-1', process_status, web_console:{enabled:true}}});
+    const nav = p.elements.get('projects').children[0].children[2];
+    assert.deepEqual(nav.children.map(item => item.textContent), ['Start / resume', 'Execution and logs']);
+    assert.equal(nav.children[1].href, '/task/?task_id=task-1');
   }
 });

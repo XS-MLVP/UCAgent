@@ -279,7 +279,7 @@ class ControlApiServer:
         from ucagent.interfaces.server.api_cmd.file_routes import register_file_routes
         from ucagent.interfaces.server.api_cmd.stage_routes import register_stage_routes
         from ucagent.interfaces.server.workspace_view import register_workspace_view_routes
-        register_workspace_view_routes(app, _request_workspace)
+        register_workspace_view_routes(app, _request_workspace, cmd_access=access)
         register_file_routes(app, access, queries, _request_workspace,
                              dut_name=getattr(self.agent, "dut_name", "") or "workspace")
         def actor_snapshot(request):

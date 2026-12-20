@@ -229,6 +229,7 @@ class MasterApiServer(
         for task in self._tasks.select(status="preparing"):
             task.update(process_status="failed", finished_at=_now(), task_outcome="failed",
                         error="Master stopped during preparation; partial files were preserved. Retry preparation explicitly.")
+            self._mark_task_services_stopped(task)
             task["preparation_failure"] = {"phase": "interrupted", "next_action": "Retry preparation explicitly."}
             ws = self._workspaces.get(task.get("workspace_id"), {})
             if ws.get("workflow_preparation"):
@@ -828,6 +829,8 @@ class MasterApiServer(
                                         + runtime["stderr_log"].snapshot())[-32768:]
         for key in ("stdout_log", "stderr_log"):
             fh = runtime.get(key)
+            if fh is None:
+                continue
             try:
                 fh.flush()
             except Exception:
@@ -947,10 +950,19 @@ class MasterApiServer(
                                         + runtime["stderr_log"].snapshot())[-32768:]
         for key in ("stdout_log", "stderr_log"):
             fh = runtime.get(key)
+            if fh is None:
+                continue
             try:
                 fh.flush()
             except Exception:
                 pass
+
+    @staticmethod
+    def _mark_task_services_stopped(task: Dict[str, Any]) -> None:
+        """Retire all service endpoints together when the execution ends."""
+        for name in ("cmd_api", "terminal_api", "web_console"):
+            if task.get(name):
+                task[name]["status"] = "stopped"
 
     def _drain_finished_task_runtime(self, task: Dict[str, Any]) -> None:
         runtime = self._task_runtime.get(task.get("task_id"))
@@ -966,8 +978,7 @@ class MasterApiServer(
                 if task.get("process_status") == "stopping" or proc.returncode == 0
                 else "failed"
             )
-            task["cmd_api"]["status"] = "stopped"
-            task["terminal_api"]["status"] = "stopped"
+            self._mark_task_services_stopped(task)
             self._mark_dirty()
         else:
             self._flush_task_runtime_logs(task["task_id"])
@@ -1216,8 +1227,7 @@ class MasterApiServer(
                                     f"Docker Swarm task detail for {cluster_name}:\n{detail}",
                                 )
                             task["cluster_debug_logged"] = True
-                        task["cmd_api"]["status"] = "stopped"
-                        task["terminal_api"]["status"] = "stopped"
+                        self._mark_task_services_stopped(task)
                         self._close_task_runtime(task_id)
                         self._mark_dirty()
                     else:
@@ -1238,6 +1248,12 @@ class MasterApiServer(
                         if task["terminal_api"].get("status") != new_term_status:
                             task["terminal_api"]["status"] = new_term_status
                             self._mark_dirty()
+                        console = task.get("web_console")
+                        if console and console.get("enabled") and console.get("port"):
+                            status = "running" if self._probe_child_service(console, task) else "unavailable"
+                            if console.get("status") != status:
+                                console["status"] = status
+                                self._mark_dirty()
                         if task["process_status"] in {"starting", "unknown"} and cmd_ok and (term_ok or not term_enabled):
                             task["process_status"] = "running"
                             self._mark_dirty()
@@ -1697,8 +1713,7 @@ class MasterApiServer(
             task["process_status"] = "failed"
             task["exit_code"] = task.get("exit_code")
             task["finished_at"] = _now()
-            task["cmd_api"]["status"] = "stopped"
-            task["terminal_api"]["status"] = "stopped"
+            self._mark_task_services_stopped(task)
             if task.get("agent_role") == "super":
                 task["launch_error"] = str(exc)[-16384:]
             else:
@@ -1712,8 +1727,7 @@ class MasterApiServer(
             task["process_status"] = "failed" if code != 0 else "stopped"
             task["exit_code"] = code
             task["finished_at"] = _now()
-            task["cmd_api"]["status"] = "stopped"
-            task["terminal_api"]["status"] = "stopped"
+            self._mark_task_services_stopped(task)
         else:
             task["cmd_api"]["status"] = "starting"
             if not task["terminal_api"].get("enabled"):

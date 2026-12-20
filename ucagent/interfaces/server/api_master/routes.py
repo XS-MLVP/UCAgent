@@ -91,8 +91,7 @@ class RoutesMixin:
                 if workspace.get("workflow_preparation", {}).get("status") == "pending":
                     task["preparation_failure"] = {"phase": "queued", "next_action": "Retry preparation to start the task."}
                 task["finished_at"] = _now()
-                task["cmd_api"]["status"] = "stopped"
-                task["terminal_api"]["status"] = "stopped"
+                self._mark_task_services_stopped(task)
                 self._append_task_log(task["stderr_log_path"], "Task removed from the waiting queue before it started.")
                 self._save_db()
                 return {"status": "ok", "task": self._task_public(task), "message": "Task removed from waiting queue"}
@@ -745,9 +744,15 @@ class RoutesMixin:
             """Publish a single page without registering discovered tasks or modifying client records."""
             with self._launch_lock, self._agents_lock:
                 self._save_db()
-                return self.views.dashboard(page=page, page_size=page_size, sort_by=sort_by, sort_desc=sort_desc,
+                result = self.views.dashboard(page=page, page_size=page_size, sort_by=sort_by, sort_desc=sort_desc,
                     include_self=include_self, include_offline=include_offline, client_status=client_status,
                     cutoff=_now() - self.offline_timeout, q=q.strip(), registered_agent=registered_agent)
+                for row in result["rows"]:
+                    task = row["task"]
+                    if self._task_is_finished(task):
+                        task["completed_sub_workspace"] = (row["agent"]["completed_sub_workspace"]
+                                                           if row["agent"] else self._task_completed_sub_workspace(task))
+                return result
 
         @app.get("/api/agents", summary="List all agents", dependencies=[Depends(_check_password)])
         def list_agents(
@@ -1517,13 +1522,14 @@ class RoutesMixin:
                 task = self._get_task(task_id)
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
-            if not (task.get("web_console") or {}).get("enabled"):
-                raise HTTPException(status_code=503, detail="Web console service is not enabled")
+            web_console = task.get("web_console") or {}
+            if self._task_is_finished(task) or not web_console.get("enabled") or web_console.get("status") != "running":
+                raise HTTPException(status_code=503, detail="Web console is unavailable. Check the current task status.")
 
             target_url = self._web_console_proxy_url(task, subpath)
             if request.url.query:
                 target_url += "?" + request.url.query
-            headers = self._build_proxy_headers((task.get("web_console") or {}).get("password", ""), dict(request.headers))
+            headers = self._build_proxy_headers(web_console.get("password", ""), dict(request.headers))
             body = await request.body()
             async with aiohttp.ClientSession() as session:
                 try:
@@ -1937,7 +1943,7 @@ class RoutesMixin:
                 await websocket.close(code=4404)
                 return
             web_console = task.get("web_console") or {}
-            if not web_console.get("enabled"):
+            if self._task_is_finished(task) or not web_console.get("enabled") or web_console.get("status") != "running":
                 await websocket.close(code=4503)
                 return
 

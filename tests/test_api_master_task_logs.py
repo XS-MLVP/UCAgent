@@ -518,6 +518,57 @@ def test_swarm_task_cmd_proxy_uses_service_dns_over_agent_task_ip():
         assert server._cmd_proxy_url(task, "api/status") == "http://ucagent-test-task:8765/api/status"
 
 
+def test_console_readiness_tracks_the_listener_without_blocking_task_start(tmp_path, monkeypatch):
+    """An optional console can come online late or become unavailable before process exit."""
+    server = MasterApiServer(workspace=str(tmp_path))
+    try:
+        task = server._create_task_record({
+            "task_id": "task-1", "launch_mode": "process",
+            "cmd_api": {"enabled": True, "port": 8765, "status": "starting"},
+            "terminal_api": {"enabled": False, "status": "stopped"},
+            "web_console": {"enabled": True, "port": 0, "status": "starting"},
+        })
+        task.update(process_status="starting", pid=os.getpid())
+        available = {8765}
+        monkeypatch.setattr(server, "_probe_child_service", lambda svc, task: svc.get("port") in available)
+        server._refresh_task_states()
+        assert task["process_status"] == "running" and task["web_console"]["status"] == "starting"
+        task["web_console"]["port"] = 8012
+        available.add(8012)
+        server._refresh_task_states()
+        assert task["web_console"]["status"] == "running"
+        available.remove(8012)
+        server._refresh_task_states()
+        assert task["process_status"] == "running" and task["web_console"]["status"] == "unavailable"
+        task.update(pid=None, process_status="stopping")
+        available.clear()
+        server._refresh_task_states()
+        assert task["process_status"] == "stopped" and task["web_console"]["status"] == "stopped"
+    finally:
+        server.stop()
+
+
+@pytest.mark.parametrize("process,console", [("stopped", "running"), ("running", "unavailable")])
+def test_stale_console_links_never_reach_the_old_port(tmp_path, process, console):
+    """An old browser tab cannot reconnect to the former listener after shutdown."""
+    from starlette.websockets import WebSocketDisconnect
+
+    server = MasterApiServer(workspace=str(tmp_path))
+    try:
+        task = server._create_task_record({"task_id": "task-1", "web_console": {
+            "enabled": True, "port": 8012, "status": console}})
+        task["process_status"] = process
+        with TestClient(server._app) as client, patch.object(server, "_web_console_proxy_url") as upstream:
+            assert client.get("/task/task-1/web-console/").status_code == 503
+            with pytest.raises(WebSocketDisconnect) as closed:
+                with client.websocket_connect("/task/task-1/web-console/ws"):
+                    pytest.fail("Stale console accepted")
+            assert closed.value.code == 4503
+            upstream.assert_not_called()
+    finally:
+        server.stop()
+
+
 def test_swarm_task_finish_keeps_service_for_debug_logs():
     with tempfile.TemporaryDirectory() as master_ws:
         server = MasterApiServer(workspace=master_ws)
@@ -823,6 +874,50 @@ def test_process_task_cmd_proxy_can_use_agent_reported_tcp_url():
 
         assert task["cmd_api"]["base_url_internal"] == "http://10.0.1.109:8765"
         assert server._cmd_proxy_url(task, "api/status") == "http://10.0.1.109:8765/api/status"
+
+
+def test_process_logs_remain_writable_without_master_readers(tmp_path):
+    """A local Single inherits append-only log files and can write without a Master reader."""
+    server = MasterApiServer(workspace=str(tmp_path))
+    try:
+        task = server._create_task_record({"workspace_dir": str(tmp_path), "cli_args_structured": {"agent_role": "single"},
+            "resolved_command": [sys.executable, "-c", "import sys; print('after restart'); print('err', file=sys.stderr)"]})
+        proc = server._start_task_process(task, os.environ.copy())
+        assert proc.wait(timeout=5) == 0
+        assert proc.stdout is None and proc.stderr is None
+        assert "after restart" in _tail_file(task["stdout_log_path"])
+        assert "err" in _tail_file(task["stderr_log_path"])
+    finally:
+        server.stop()
+
+
+def test_super_survives_disconnected_master_diagnostic_pipes():
+    """Simulate a vanished Master while a managed CLI is emitting commands and shutdown messages."""
+    import subprocess
+    import textwrap
+
+    program = textwrap.dedent("""
+        import sys
+        from ucagent.launcher import entry
+
+        def run():
+            "Emit diagnostic echoes after the parent has closed both read ends."
+            for stream in (sys.stdout, sys.stderr):
+                print('command', file=stream, flush=True)
+                print('shutdown', file=stream, flush=True)
+            return True
+
+        entry.run = run
+        entry.main()
+    """)
+    reader, writer = os.pipe()
+    os.close(reader)
+    with os.fdopen(writer, "wb") as sink, tempfile.TemporaryFile() as configuration:
+        fd = configuration.fileno()
+        result = subprocess.run([sys.executable, "-c", program],
+            env={**os.environ, "UCAGENT_LAUNCH_CONFIG_FD": str(fd)}, pass_fds=(fd,),
+            stdout=sink, stderr=sink, timeout=15, cwd=os.path.dirname(current_dir))
+    assert result.returncode == 0
 
 
 def test_master_task_log_capture_drains_fast_failed_process():

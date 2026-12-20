@@ -23,11 +23,11 @@ ucagent --as-master-persist ./web_management --as-master --export-cmd-api
 
 ## 2. 选择 Projects 或 Launch
 
-在 **Projects** 中恢复已有任务或连接运行中的实例。要从源文件创建任务，请使用 **Launch**。
+在 **Projects** 中恢复 Single 任务或连接运行中的控制器。要从源文件创建任务，请使用 **Launch**。
 
 ### Projects
 
-打开已有任务目录，或登记管理根的 Global 控制器。选择 **Attach** 查看运行中的任务。目录命名和续跑命令见[项目工作区](../02_usage/15_workspaces.md)。
+打开已有 Single 任务目录，或登记管理根的 Global 控制器。选择 **Attach** 查看运行中的任务。目录命名和续跑命令见[项目工作区](../02_usage/15_workspaces.md)。
 
 ### Launch
 
@@ -38,7 +38,7 @@ ucagent --as-master-persist ./web_management --as-master --export-cmd-api
 ## 3. 监控和复盘 {#monitor-master}
 
 - **Dashboard**：查看 Agent 在线状态、进度和离线任务。
-- **Task**：查看启动命令、stdout/stderr 和任务状态。这里的 **Stop** 会触发自动删除记录。要保留记录，在 Dashboard 勾选 **Show stop**，再点对应实例的 **Stop**。
+- **Task**：查看启动命令、stdout/stderr 和任务状态。**Stop** 会保留记录。要继续已停止的 Single 或 Super，点击任务编号，再选 **Resume task**。**Delete** 会归档该次执行并从列表移除。
 - **Agent**：查看阶段、文件和 Diff，可批量切换 HM、Skip、LFail、LPass。
 - **Web Terminal**：进入子 Agent 的终端；是否可与本地终端并行取决于子 Agent 启动参数。
 

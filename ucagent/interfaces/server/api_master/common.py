@@ -560,25 +560,24 @@ def _resolve_web_console_spec(spec: Any, *, bind_automatically: bool = False) ->
         parts = addr_part.split(":", 1)
         if len(parts) < 2:
             raise ValueError(
-                f"Invalid --web-console value '{raw}'. Expected format: [host[:port]] [password]"
+                "Invalid --web-console value. Expected format: [host[:port]] [password]"
             )
         host = parts[0].strip()
         if not host:
             raise ValueError(
-                f"Invalid --web-console value '{raw}'. host cannot be empty."
+                "Invalid --web-console value. host cannot be empty."
             )
         try:
             port = int(parts[1].strip())
         except ValueError as exc:
             raise ValueError(
-                f"Invalid --web-console value '{raw}'. Port must be an integer."
+                "Invalid --web-console value. Port must be an integer."
             ) from exc
-        password = parts[2] if len(parts) == 3 else ""
         if port == -1:
             port = 0 if bind_automatically else find_available_port(start_port=8000, end_port=65535)
         elif port < 1 or port > 65535:
             raise ValueError(
-                f"Invalid --web-console value '{raw}'. Port must be in range 1..65535."
+                "Invalid --web-console value. Port must be in range 1..65535."
             )
         elif not is_port_free(host, port):
             raise ValueError(f"Port {port} on host '{host}' is unavailable for --web-console.")
@@ -587,6 +586,9 @@ def _resolve_web_console_spec(spec: Any, *, bind_automatically: bool = False) ->
             port = 0
         elif not is_port_free(host, port):
             port = find_available_port(start_port=port, end_port=65535)
+    if bind_automatically and not port and host.lower() == "localhost":
+        # Multiple localhost addresses can each receive a different ephemeral port.
+        host = "127.0.0.1"
     return host, port, password
 
 
