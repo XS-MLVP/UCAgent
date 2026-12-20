@@ -238,7 +238,7 @@ class ManualLaunchMixin:
         catalog, _, profiles = self._manual_launch_definitions()
         entry = catalog.resolve(fields.get("workflow", ""))
         if not entry.workflow.manual_launch:
-            raise ValueError(f"{entry.ref} cannot create a task in Launch. Open an existing project with the CLI.")
+            raise ValueError(f"{entry.ref} cannot create a task in Launch. Use the workflow's dedicated CLI entry point.")
         dut = fields.get("dut_name", "").strip() or fields.get("selected_module", "").strip()
         task_name = fields.get("task_name", "").strip() or None
         advanced = object_field(fields, "launch_options")

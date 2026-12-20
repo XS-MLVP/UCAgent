@@ -816,10 +816,15 @@ class RoutesMixin:
 
         @app.get("/api/launch/workflows", summary="List launchable application workflows", dependencies=[Depends(_check_password)])
         def launch_workflows():
-            from ucagent.core.plugins import resolve_application_selection
+            from ucagent.core.plugins import PluginError, resolve_application_selection
             catalog, workflows, profiles = self._manual_launch_definitions()
             selectors = self.cfg.get_value("launch.default_args.applications", self.cfg.get_value("applications", []))
-            _, selected = resolve_application_selection(selectors, list(catalog.plugins.values()), check_dependencies=False)
+            try:
+                _, selected = resolve_application_selection(
+                    selectors, list(catalog.plugins.values()), check_dependencies=False)
+            except PluginError:
+                warning("Cannot resolve launch.default_args.applications. Check the configured Launch workflow.")
+                selected = None
             default_workflow = f"{selected[0].plugin.name}:{selected[1].name}" if selected else ""
             available_workflows = {item["workflow"] for item in workflows if not item["unavailable"]}
             if default_workflow not in available_workflows:
