@@ -1,15 +1,17 @@
 """Resolve one reusable, strict configuration for either ACT generation workflow."""
 
 import argparse
-import fcntl
+from contextlib import contextmanager, closing
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+from tempfile import TemporaryDirectory
 
 import yaml
-from ucagent import PluginError
+from ucagent import PluginError, prepare_new_task, read_project, task_directory
+from ucagent.util.persistence import DirectoryLease, atomic_json
 
 from .suite_catalog import validate_suite_target
 from .xiangshan_bundle import safe_path
@@ -165,6 +167,64 @@ def ucagent_config(settings: dict) -> dict:
             "skill": {"use_skill": settings["runtime"]["use_skill"]}}
 
 
+def bound_task(root: Path) -> Path | None:
+    """Resolve the exact numbered task owned by this dedicated run root."""
+    marker = safe_path(root, ".ucagent/act4-task.json")
+    if not marker.exists():
+        return None
+    binding = json.loads(marker.read_text(encoding="utf-8"))
+    if not isinstance(binding, dict) or binding.get("workflow") not in WORKFLOWS:
+        raise ValueError(f"Invalid ACT4 task binding: {marker}")
+    ref = f"act4:{binding['workflow']}"
+    task = task_directory(root, binding.get("task_id"), binding.get("suite"), ref)
+    if task.is_symlink():
+        raise ValueError(f"ACT4 task cannot be a symlink: {task}")
+    identity = read_project(task)
+    if (not identity or identity["mode"] != "single" or identity.get("prepared") is not True
+            or identity["task_id"] != binding["task_id"] or identity["workflow"] != ref
+            or identity["dut"] != binding["suite"] or not safe_path(task, ".ucagent/act4-run.yaml").is_file()):
+        raise ValueError(f"Missing or mismatched ACT4 task: {task}. Use a new run directory.")
+    return task
+
+
+def _checked_config(task, settings):
+    """Verify the frozen configuration for both a preview and an actual restart."""
+    native = safe_path(task, ".ucagent/act4-run.yaml")
+    resolved = {**settings, "workspace": str(task)}
+    if yaml.load(native.read_text(encoding="utf-8"), Loader=RunConfigLoader) != ucagent_config(resolved):
+        raise ValueError("Run configuration changed in an existing workspace. Choose a new workspace.")
+    return native
+
+
+@contextmanager
+def generation_run(settings: dict, *, request=None):
+    """Prepare one Single, freeze the resolved configuration and lock the actual execution."""
+    from .plugin import get_plugin
+
+    root = Path(settings["workspace"])
+    with closing(DirectoryLease(safe_path(root, ".ucagent/act4-launch.lock"))):
+        task = bound_task(root)
+        if task is None:
+            if read_project(root) or any((root / ".ucagent" / name).exists() for name in
+                                         ("act4-run.yaml", "ucagent_info.json", "runtime_config.json")):
+                raise ValueError("Workspace contains a different run. Choose a dedicated ACT4 run directory.")
+            workflow = next(item for item in get_plugin().workflows if item.name == settings["workflow"])
+            # Generation acquires upstream data in its own stages. Never copy the YAML's parent directory.
+            with TemporaryDirectory() as source:
+                if request is not None:
+                    atomic_json(Path(source) / "handoff-request.json", request)
+                task = prepare_new_task(workspace_root=root, source=source, dut=settings["suite"],
+                                        workflow_ref=f"act4:{workflow.name}", workflow=workflow)
+            native = safe_path(task, ".ucagent/act4-run.yaml")
+            with native.open("x", encoding="utf-8") as stream:
+                yaml.safe_dump(ucagent_config({**settings, "workspace": str(task)}), stream, sort_keys=False)
+            atomic_json(root / ".ucagent/act4-task.json", {"task_id": read_project(task)["task_id"],
+                        "suite": settings["suite"], "workflow": workflow.name})
+        native = _checked_config(task, settings)
+        with closing(DirectoryLease(safe_path(task, ".ucagent/act4-run.lock"))) as lease:
+            yield task, native, lease.stream.fileno()
+
+
 def main(argv=None) -> int:
     """Launch UCAgent with all generation choices taken from one reusable YAML file."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -174,31 +234,27 @@ def main(argv=None) -> int:
     try:
         source = args.config.expanduser().resolve()
         settings = resolve_run_config(yaml.load(source.read_text(encoding="utf-8"), Loader=RunConfigLoader), source.parent)
-        workspace = Path(settings["workspace"])
-        native = workspace / ".ucagent" / "act4-run.yaml"
-        if native.is_symlink() or native.parent.is_symlink():
-            raise ValueError("Run configuration must not be written through symlinks")
-        if not native.exists() and any((native.parent / name).exists() for name in ("ucagent_info.json", "runtime_config.json")):
-            raise ValueError("Workspace contains a run without this generation configuration; use a new workspace")
-        command = ["ucagent", str(workspace), settings["suite"], "--application", f"act4:{settings['workflow']}",
-                   "--config", str(native), "--output", settings["output"], "--backend", "codex",
-                   "--mcp-server-no-file-tools", "--mcp-server-port", str(settings["runtime"]["mcp_port"]), "--loop", "--exit-on-completion"]
-        print(json.dumps({"configuration": settings, "command": command, "input_file": str(source)}, ensure_ascii=False, indent=2), flush=True)
+        root = Path(settings["workspace"])
+
+        def announce(task):
+            """Keep previews free of allocation side effects and report the actual directory on launch."""
+            command = ["ucagent", str(task), settings["suite"], "--application", f"act4:{settings['workflow']}",
+                       "--config", str(task / ".ucagent/act4-run.yaml"), "--output", settings["output"], "--backend", "codex",
+                       "--mcp-server-no-file-tools", "--mcp-server-port", str(settings["runtime"]["mcp_port"]), "--loop", "--exit-on-completion"]
+            print(json.dumps({"configuration": {**settings, "workspace": str(task)}, "command": command,
+                              "input_file": str(source), "run_root": str(root)}, ensure_ascii=False, indent=2), flush=True)
+            return command
+
         if args.print_command:
+            task = bound_task(root)
+            if task is not None:
+                _checked_config(task, settings)
+            announce(task or root / "<task-directory>")
             return 0
-        native.parent.mkdir(parents=True, exist_ok=True)
-        content = yaml.safe_dump(ucagent_config(settings), sort_keys=False)
-        lock = safe_path(workspace, ".ucagent/act4-run.lock")
-        with lock.open("a+") as stream:
-            try:
-                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as error:
-                raise ValueError("A generation run already owns this workspace; use act4-status") from error
-            if native.exists() and native.read_text(encoding="utf-8") != content:
-                raise ValueError("Run configuration changed in an existing workspace; choose a new workspace")
-            native.write_text(content, encoding="utf-8")
-            return subprocess.call(command, env={**os.environ, "ACT4_ANNOUNCED_CONFIG": str(native)}, pass_fds=(stream.fileno(),))
-    except (OSError, ValueError, TypeError, PluginError, yaml.YAMLError) as error:
+        with generation_run(settings) as (task, native, lock_fd):
+            command = announce(task)
+            return subprocess.call(command, env={**os.environ, "ACT4_ANNOUNCED_CONFIG": str(native)}, pass_fds=(lock_fd,))
+    except (OSError, RuntimeError, ValueError, TypeError, PluginError, yaml.YAMLError) as error:
         parser.error(str(error))
 
 

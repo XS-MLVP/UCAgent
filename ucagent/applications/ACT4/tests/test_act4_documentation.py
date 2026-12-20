@@ -50,6 +50,8 @@ def test_workflow_launch_examples_start_codex_and_exit_after_completion(document
         monkeypatch.setattr("sys.argv", arguments[arguments.index("ucagent"):])
         parsed = get_args()
         assert parsed.backend == "codex"
+        if document == "docs/xiangshan.md":
+            assert parsed.source == "$ACT4_SOURCE"
         assert parsed.mcp_server_no_file_tools and parsed.loop and parsed.exit_on_completion
 
 

@@ -81,12 +81,18 @@ def test_launcher_dry_run_and_immutable_configuration(tmp_path, monkeypatch, cap
     command = banner["command"]
     assert banner["input_file"] == str(source) and len(banner["configuration"]["assets"]) == 9
     assert not (tmp_path / "run").exists()
+    assert command[1] == str(tmp_path / "run/<task-directory>")
     calls = []
     def child(argv, **kwargs):
         """The full public configuration is visible before starting or resuming the child."""
         output = capsys.readouterr().out
-        assert json.loads(output) == banner and "must-not-appear-in-banner" not in output
-        assert argv == command
+        launched = json.loads(output)
+        assert "must-not-appear-in-banner" not in output
+        task = Path(argv[1])
+        assert task == tmp_path / f"run/task-1@Sstc@act4@{workflow}"
+        assert argv == launched["command"] == [part.replace("<task-directory>", task.name) for part in command]
+        assert launched["configuration"] == {**banner["configuration"], "workspace": str(task)}
+        assert not (task / "run.yaml").exists()
         parsed = get_args(argv[1:])
         assert parsed.applications == [f"act4:{workflow}"]
         assert parsed.backend == "codex" and parsed.loop and parsed.exit_on_completion
@@ -96,19 +102,50 @@ def test_launcher_dry_run_and_immutable_configuration(tmp_path, monkeypatch, cap
 
     monkeypatch.setattr(run_config.subprocess, "call", child)
     assert run_config.main([str(source)]) == 0
-    snapshot = yaml.safe_load((tmp_path / "run/.ucagent/act4-run.yaml").read_text())
+    task = Path(calls[0][1])
+    snapshot = yaml.safe_load((task / ".ucagent/act4-run.yaml").read_text())
+    assert snapshot["act4_run"]["workspace"] == str(task)
     assert snapshot["act4_run"]["assets"]["tests"]["mode"] == "improve"
     assert snapshot["skill"]["use_skill"] is False
     assert run_config.main([str(source)]) == 0
     source.write_text(yaml.safe_dump({**request_data(), "assets": {"tests": {"mode": "regenerate"}}}))
-    with pytest.raises(SystemExit):
-        run_config.main([str(source)])
+    for options in (["--print-command"], []):
+        with pytest.raises(SystemExit):
+            run_config.main([str(source), *options])
+        assert "Run configuration changed" in capsys.readouterr().err
     assert len(calls) == 2
-    from ucagent.core.agent.configuration import resolve_task_configuration
-    parsed = get_args(command[1:])
-    resolved = resolve_task_configuration(parsed.workspace, parsed.dut, config_file=parsed.config,
-                                          applications=parsed.applications, output=parsed.output)
-    assert resolved.cfg.get_value("act4_run.workflow") == workflow
+    from contextlib import ExitStack
+    from ucagent.interfaces.cli.options import parse_launch_options
+    from ucagent.launcher.plan import LaunchRequest
+    from ucagent.launcher.preparation import prepare_launch
+
+    assert calls[0] == calls[1]
+    parsed = get_args(calls[0][1:])
+    with ExitStack() as cleanup:
+        resolved, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(parsed)), cleanup=cleanup)
+        assert Path(resolved.workspace) == task
+        assert resolved.cfg.get_value("act4_run.workflow") == workflow
+
+
+def test_run_uses_allocated_task_and_rejects_lost_binding(tmp_path):
+    """Do not guess a task number or start over if the previous task is missing."""
+    from ucagent.util.project import allocate_task_id
+    from ucagent_act4.run_status import read_status
+
+    settings = run_config.resolve_run_config(request_data(), tmp_path)
+    root = Path(settings["workspace"])
+    assert allocate_task_id(root) == "task-1"
+    with run_config.generation_run(settings) as (task, native, _):
+        assert task.name == "task-2@Sstc@act4@privileged-suite-generation"
+        assert read_status(root)["workspace"] == str(task)
+        assert native == task / ".ucagent/act4-run.yaml"
+    task.rename(root / "moved")
+    with pytest.raises(ValueError, match="Missing or mismatched ACT4 task"):
+        read_status(root)
+    with pytest.raises(ValueError, match="Missing or mismatched ACT4 task"):
+        with run_config.generation_run(settings):
+            pytest.fail("A broken task binding must not allocate another task")
+    assert not list(root.glob("task-*"))
 
 
 def test_workflow_mismatch_and_missing_config_fail(tmp_path):

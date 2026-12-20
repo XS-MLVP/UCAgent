@@ -30,6 +30,7 @@ def test_plugin_descriptor_and_resources_validate() -> None:
     plugin = validate_plugin(get_plugin(), check_dependencies=False)
     assert plugin.name == "act4"
     assert plugin.workflows[0].name == "privileged-suite-generation"
+    assert [w.name for w in plugin.workflows if w.manual_launch] == ["xiangshan-v3-handoff"]
     assert plugin.workflows[0].config_file.is_file()
     assert plugin.workflows[0].guide_doc_paths[0].is_dir()
     assert (plugin.workflows[0].guide_doc_paths[0] / "act4_privileged_suite_workflow_guide.md").is_file()
@@ -152,7 +153,7 @@ def test_registry_rejects_conflicts_without_global_mutation(monkeypatch, checker
 
 @pytest.mark.parametrize(
     "version,compatible",
-    [("0.9.1", False), ("3.0.0", True), ("4.0.0", False), ("2.0.0", True)],
+    [("0.9.1", False), ("3.0.0", True), ("4.0.0", False), ("2.0.0", False), ("2.5.0", False), ("2.6.0", True)],
 )
 def test_ucagent_compatibility_matches_verified_baseline(monkeypatch, version, compatible) -> None:
     """Require the core release exercised by the plugin's lifecycle tests."""

@@ -58,6 +58,9 @@ def test_launch_lock_and_last_formal_validation(tmp_path, monkeypatch):
 
     monkeypatch.setattr("ucagent_act4.run_config.subprocess.call", active)
     assert launch([str(source)]) == 0
+    run_root = workspace
+    workspace = run_root / "task-1@H@act4@privileged-suite-generation"
+    assert read_status(run_root) == read_status(workspace)
     runtime = workspace / ".ucagent"
     (runtime / "ucagent_info.json").write_text(json.dumps({"stage_index": 1, "stages_info": {"1": {"task": {"title": "build"}, "is_completed": False}}}))
     (runtime / "last_validation.json").write_text(json.dumps({"operation": "Complete", "stage_index": 1, "passed": False, "diagnostic": {"owner": "assets"}}))
@@ -71,6 +74,7 @@ def test_launch_lock_and_last_formal_validation(tmp_path, monkeypatch):
         (reports / directory / "test-assets.json").write_text(json.dumps({"configs": {"rv32": {"status": "complete", "checks": checks}}}))
     status = read_status(workspace)
     assert status["process"] == "stopped" and not status["all_completed"]
+    assert read_status(run_root) == status and status["workspace"] == str(workspace)
     assert status["last_validation"]["operation"] == "Complete" and status["current_blocker"]["owner"] == "assets"
     assert status["configs"]["rv32"]["runner_pass_summaries"] == 1
     assert status["reported_sail_coverage"] is None
