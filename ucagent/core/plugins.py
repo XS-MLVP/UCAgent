@@ -117,6 +117,8 @@ class PluginWorkflow:
     in_place_for: tuple[str, ...] = ()
     validate_launch_source: Callable | None = None
     launch_source_help: str = ""
+    required_source_categories: tuple[str, ...] = ()
+    manual_launch: bool = True
 
     def __post_init__(self):
         """Normalize optional catalog metadata without registering any business tools."""
@@ -137,8 +139,14 @@ class PluginWorkflow:
         from ucagent.core.workspace.preparation import PreparationOptions
         if self.validate_launch_source is not None and not callable(self.validate_launch_source):
             raise PluginError("Workflow validate_launch_source must be callable")
-        if not isinstance(self.launch_source_help, str) or (self.launch_source_help and not self.validate_launch_source):
-            raise PluginError("Custom launch_source_help requires a launch source validator")
+        if not isinstance(self.launch_source_help, str):
+            raise PluginError("Workflow launch_source_help must be a string")
+        if type(self.manual_launch) is not bool:
+            raise PluginError("Workflow manual_launch must be a boolean")
+        if (not isinstance(self.required_source_categories, tuple)
+                or any(name not in ("main_verilog", "requirement") for name in self.required_source_categories)
+                or len(set(self.required_source_categories)) != len(self.required_source_categories)):
+            raise PluginError("Workflow required_source_categories must be a tuple of unique main_verilog or requirement tags")
         if self.prepare_workspace is not None and not callable(self.prepare_workspace):
             raise PluginError("Workflow prepare_workspace must be callable")
         if self.preparation_schema is not None and (not isinstance(self.preparation_schema, type) or
@@ -883,6 +891,7 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
                 purpose=workflow.purpose, inputs=dict(workflow.inputs), outputs=dict(workflow.outputs),
                 prepare_workspace=workflow.prepare_workspace, preparation_schema=workflow.preparation_schema,
                 validate_launch_source=workflow.validate_launch_source, launch_source_help=workflow.launch_source_help,
+                required_source_categories=workflow.required_source_categories, manual_launch=workflow.manual_launch,
             )
         )
     for workflow in plugin.workflows:

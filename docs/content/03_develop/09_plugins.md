@@ -663,7 +663,9 @@ ucagent ./workspace LowPrecisionMatMul2x2 \
 | `outputs` | 可供交接的工作区相对文件路径到说明的映射，如 `{"output/review.md": "复核报告"}` |
 | `in_place_for` | 同一应用内的工作流名元组。对应的已准备 Single 任务可以显式运行当前工作流并保留原工作流声明。 |
 | `prepare_workspace` / `preparation_schema` | 准备新工作区的回调及其选项类型；指定选项类型时必须同时提供回调并继承 `PreparationOptions` |
-| `validate_launch_source` / `launch_source_help` | Web 预览和提交时，以关键字参数 `source`、`dut_name`、`categories`（相对路径到文件类别的映射）和 `output` 调用可选的只读校验函数。输入无效时抛出 `ValueError`。提供非空说明时必须同时声明校验函数，由工作流的提示和校验替代默认的主 RTL 和需求标签要求。 |
+| `manual_launch` | 默认为 `True`。只能打开已有工程的工作流可设为 `False`。Web Launch 会隐藏该工作流，并拒绝直接预览或提交。此字段只控制通过 Web Launch 新建任务。 |
+| `required_source_categories` | 文件类别组成的元组，类别不可重复。Web Launch 要求每个列出的类别恰好选择一个文件。`"main_verilog"` 表示 Main RTL，`"requirement"` 表示 Verification Needs。默认值 `()` 表示不要求特定标签。 |
+| `validate_launch_source` / `launch_source_help` | Web 预览和提交在检查必选标签后，以关键字参数 `source`、`dut_name`、`categories`（相对路径到文件类别的映射）和 `output` 调用可选的只读校验函数。输入无效时抛出 `ValueError`。帮助文字只用于展示。 |
 | `guide_doc_paths` | 追加该工作流专属 runtime guide_doc |
 | `template_dir` | 指向具体模板目录，例如 `root / "templates" / "unit_design"`。渲染时在其父目录下按工作流 YAML 的 `template: unit_design` 查找 |
 | `template_target` | workspace 相对目标模板，例如 `{OUT}`；不得解析为 workspace 根、逃逸路径或与只读目录重叠 |

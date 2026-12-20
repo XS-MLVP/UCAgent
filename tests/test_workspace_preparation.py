@@ -175,6 +175,11 @@ def test_invalid_preparation_registration(tmp_path):
         validate_plugin(replace(plugin, workflows=(invalid, *plugin.workflows[1:])), check_dependencies=False)
     with pytest.raises(PluginError, match="callable"):
         PluginWorkflow(name="task", config_file=tmp_path / "task.yaml", prepare_workspace="shell string")
+    for categories in (["requirement"], ("unknown",), ("main_verilog", "main_verilog")):
+        with pytest.raises(PluginError, match="required_source_categories"):
+            replace(plugin.workflows[0], required_source_categories=categories)
+    with pytest.raises(PluginError, match="manual_launch"):
+        replace(plugin.workflows[0], manual_launch="false")
     with pytest.raises(PluginError, match="requires a hook"):
         PluginWorkflow(name="task", config_file=tmp_path / "task.yaml", preparation_schema=PreparationOptions)
 

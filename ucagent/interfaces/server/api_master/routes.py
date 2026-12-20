@@ -822,8 +822,8 @@ class RoutesMixin:
             _, selected = resolve_application_selection(selectors, list(catalog.plugins.values()), check_dependencies=False)
             default_workflow = f"{selected[0].plugin.name}:{selected[1].name}" if selected else ""
             available_workflows = {item["workflow"] for item in workflows if not item["unavailable"]}
-            if not default_workflow and "toffee-ut:ut" in available_workflows:
-                default_workflow = "toffee-ut:ut"
+            if default_workflow not in available_workflows:
+                default_workflow = "toffee-ut:ut" if "toffee-ut:ut" in available_workflows else ""
             return {"status": "ok", "workflows": workflows, "profiles": sorted(profiles),
                     "default_workflow": default_workflow}
 
@@ -851,13 +851,25 @@ class RoutesMixin:
         def launch_config():
             """Expose launch defaults and configured executor availability."""
             default_args = _plain_config_value(self.cfg.get_value("launch.default_args", {}) or {})
-            backend_cfg = _plain_config_value(self.cfg.get_value("agent.backend", {}) or {})
+            from ucagent.core.agent.settings import resolve_agent_config
+            from ucagent.util.config import get_config
+            import yaml
+            backend_cfg = {}
+            try:
+                config = self._manual_default_config()
+                cfg = get_config(config, workspace=self.workspace, config_cwd=self.workspace, discovery=True)
+                for role in ("single", "super"):
+                    resolved = resolve_agent_config(cfg, role)
+                    backend_cfg.update(_plain_config_value(resolved.get_value("agent.backend", {})))
+            except (AssertionError, TypeError, ValueError, OSError, yaml.YAMLError):
+                # Keep the form usable so the operator can select a different configuration.
+                warning("Cannot list child backends from the default configuration. Check the Launch configuration.")
             backend_options = []
             if isinstance(backend_cfg, dict):
                 for key in backend_cfg.keys():
                     if key.startswith("_") or key == "key_name":
                         continue
-                    if isinstance(backend_cfg.get(key), dict):
+                    if isinstance(backend_cfg.get(key), dict) and backend_cfg[key].get("clss"):
                         backend_options.append({"name": key, "value": key})
             launch_modes = self._launch_mode_options()
             enabled_launch_modes = self._enabled_launch_modes()

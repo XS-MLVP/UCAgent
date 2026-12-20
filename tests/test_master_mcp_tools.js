@@ -61,7 +61,7 @@ function launchPage(backend = 'blank', disabled = false) {
   for (const [key, value] of Object.entries({'backend': backend, 'source-root': 'root-1',
     'agent-mode': 'single', 'workflow': 'toffee-ut:ut', 'dut-name': 'Adder', 'launch-mode': 'process', 'launch-profile':'standard'})) getElementById(key).value = value;
   getElementById('agent-mode-multi').value='multi';getElementById('agent-mode-multi').checked=false;
-  evaluate(`state.selectedPath = ''; state.currentRoot={id:'root-1',name:'examples',path:'/repo/examples'}; state.selectedRoot=state.currentRoot; state.selectedFiles=new Map([['DUT.v',{path:'DUT.v',name:'DUT.v',size:20,category:'main_verilog'}],['README.md',{path:'README.md',name:'README.md',size:30,category:'requirement'}]]); state.environments=[]; renderDynamicLaunchSettings({mcp_server:true,mcp_server_no_file_tools:${disabled}});`);
+  evaluate(`state.workflows=[{workflow:'toffee-ut:ut',required_source_categories:['main_verilog','requirement']}];state.selectedPath = ''; state.currentRoot={id:'root-1',name:'examples',path:'/repo/examples'}; state.selectedRoot=state.currentRoot; state.selectedFiles=new Map([['DUT.v',{path:'DUT.v',name:'DUT.v',size:20,category:'main_verilog'}],['README.md',{path:'README.md',name:'README.md',size:30,category:'requirement'}]]); state.environments=[]; renderDynamicLaunchSettings({mcp_server:true,mcp_server_no_file_tools:${disabled}});`);
   const checkPreview = async () => {
     assert.equal(getElementById('launch').disabled,true);
     await preview();
@@ -273,14 +273,21 @@ test('Batch submits one task for each YAML entry and preserves per-YAML fields',
     page.getElementById('workflow').value='formal:formal';
     return {status: 'ok', task: {task_id: `task-${submitted.length}`, process_status: 'waiting'}};
   };
-  page.evaluate(`byId('batch-mode').checked=true;state.batchItems=[
+  page.evaluate(`byId('config').value='/operator/shared.yaml';byId('output').value='shared';
+    byId('master').value='localhost:8700';byId('workspace-base').value='/scratch';state.uploadId='old';
+    byId('batch-mode').checked=true;state.batchItems=[
     {root_id:'root-1',source_path:'',path:'a.yaml',source_files:['A.v','A.md'],source_categories:{'A.v':'main_verilog','A.md':'requirement'},fields:{dut_name:'A',task_name:'alpha'}},
-    {root_id:'root-1',source_path:'B',path:'b.yaml',source_files:['B.v','B.md'],source_categories:{'B.v':'main_verilog','B.md':'requirement'},fields:{dut_name:'B',task_name:'beta'}}
+    {root_id:'root-1',source_path:'B',path:'b.yaml',source_files:['B.v','B.md'],source_categories:{'B.v':'main_verilog','B.md':'requirement'},fields:{dut_name:'B',task_name:'beta',output:'item',config:'own.yaml',workspace_base:'/b',master:'localhost:8701'}}
   ];`);
   await page.evaluate('launchTask()');
   assert.equal(submitted.length, 2);
   assert.equal(submitted[0].body.get('dut_name'), 'A');
   assert.equal(submitted[0].body.get('task_name'), 'alpha');
+  for(const [key, shared, own] of [['output','shared','item'],['config','/operator/shared.yaml','own.yaml'],
+    ['workspace_base','/scratch','/b'],['master','localhost:8700','localhost:8701'],['upload_id','','']]){
+    assert.equal(submitted[0].body.get(key),shared);
+    assert.equal(submitted[1].body.get(key),own);
+  }
   assert.equal(submitted[0].body.get('source_files'), '["A.v","A.md"]');
   assert.equal(submitted[1].body.get('dut_name'), 'B');
   assert.equal(submitted[1].body.get('workflow'), 'toffee-ut:ut');
@@ -441,4 +448,15 @@ test('a selected business configuration is not counted as a launch manifest', ()
     page.getElementById('config').value=config;
     assert.equal(page.evaluate('selectedYamlPaths().join()'),'task.yaml');
   }
+});
+
+
+test('the workflow declares file requirements independently of its help text', async () => {
+  const page = launchPage();
+  page.evaluate(`state.selectedFiles=new Map([['notes.txt',{category:'misc'}]]);
+    state.workflows.push({workflow:'notes:read',required_source_categories:[]});
+    byId('workflow').value='notes:read';updatePreview()`);
+  await page.checkPreview();
+  page.evaluate(`state.workflows[0].launch_source_help='Tag inputs';byId('workflow').value='toffee-ut:ut';updatePreview()`);
+  assert.match(page.getElementById('file-gate-status').textContent,/Main RTL.*Verification Needs/);
 });

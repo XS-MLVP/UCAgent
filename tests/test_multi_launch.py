@@ -197,6 +197,7 @@ def get_plugin():
     root = Path(__file__).parent
     return Plugin(name="multi-evidence", version="1.0", description="Startup evidence", root=root,
         checkers=(EvidenceChecker,), workflows=(PluginWorkflow(name="verify", config_file=root / "workflow.yaml",
+        required_source_categories=("main_verilog", "requirement"),
         purpose="Verify launch evidence", prepare_workspace=prepare, preparation_schema=FixturePreparation, outputs={"out/result.txt": "Checked evidence"}),))
 ''')
     (plugin / "ucagent-plugin.toml").write_text(f'schema_version = 1\nname = "multi-evidence"\nentry = "{module}:get_plugin"\npython_path = "src"\n')

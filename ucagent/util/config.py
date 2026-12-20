@@ -1059,8 +1059,14 @@ def resolve_workflow_pointer_path(workflow_selector, lang):
 def resolve_user_config_file(config_file, user_home, lang, *, cwd=None):
     """Resolve user YAML from the execution directory, user directory, or packaged presets."""
     target_file = 'config.yaml' if config_file is None else os.fspath(config_file)
+    directory = Path(cwd or os.getcwd())
+    search = [str(directory)]
+    if config_file is None and (directory / ".ucagent/project.json").is_file():
+        from .project import read_project
+        if read_project(directory).get("config_is_input"):
+            search.clear()
     return find_file_in_paths(target_file, [
-        cwd or os.getcwd(),
+        *search,
         os.path.join(user_home, '.ucagent'),
         os.path.join(os.path.dirname(__file__), f"../launcher/presets/{lang}"),
     ])

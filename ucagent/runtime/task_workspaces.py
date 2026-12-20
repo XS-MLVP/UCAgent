@@ -25,15 +25,19 @@ def task_preparation(*, task_id, workspace, mode, workflow_ref, workflow, source
 
     def publish(directory):
         """Commit readiness under the same controller lease as the validated inputs."""
+        # A selected DUT file copied to config.yaml is data unless explicitly passed as --config.
+        config_is_input = selected_paths is not None and directory / "config.yaml" in job.context.copied.values()
         declare_project(directory, mode, dut, task_id=task_id, workflow=workflow_ref,
-                        task_name=task_name, prepared=True)
+                        task_name=task_name, prepared=True, config_is_input=config_is_input)
 
     source = Path(source).resolve()
     owned_paths = workspace_exclusions(Path(workspace).parent, ())
     excluded_paths = tuple(dict.fromkeys((*excluded_paths,
         *(path for path in owned_paths if not source.is_relative_to(path)))))
-    return PreparationJob(workflow, source, workspace, dut, options or {},
-                          on_created=claim, on_ready=publish, managed=True, excluded_paths=excluded_paths, selected_paths=selected_paths, **job_options)
+    job = PreparationJob(workflow, source, workspace, dut, options or {},
+                         on_created=claim, on_ready=publish, managed=True, excluded_paths=excluded_paths,
+                         selected_paths=selected_paths, **job_options)
+    return job
 
 
 def prepare_new_task(*, workspace_root, source, dut, workflow_ref, workflow,

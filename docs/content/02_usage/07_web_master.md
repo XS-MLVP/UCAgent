@@ -69,6 +69,8 @@ Master 模式下的 `--backend` 仅用于设置 Launch 页启动子 Agent 时的
 
 **Projects** 用于打开和恢复已有任务目录，或登记管理根的 Global 控制器。已有运行实例可以通过 **Attach** 连接。任务目录、身份和恢复命令见[项目工作区](15_workspaces.md)。
 
+登记其他管理根的 Single 任务时，当前管理根会预留它的编号。此后 CLI 和 Web 新建任务都会跳过该编号。如果本地已分配同一编号，即使任务目录尚未创建，也请用独立的 Master 打开另一管理根。
+
 ### 与 Multi 共用管理空间
 
 同一管理根只有一个 Master 写入数据库。Multi 连接该 Master，复用 `/api/tasks`、`/api/relaunch`、停止、CMD 控制和事件接口；Web 页面能看到相同任务。新任务默认使用 `task-1` 等持久递增编号，已结束记录保留。原工作区 relaunch 保持 `task_id/workspace_id`，新进程使用新的 `client_id`，准备日志和已验收产物保存在 `.ucagent/master_db/task_history/`；Global/Super/Sub 文本日志位置见[日志说明](13_global_agent.md#消息与日志的本地保存)。
@@ -161,18 +163,26 @@ docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8
 ### 4.1 标准流程
 
 1. 在顶部 **Select DUT** 浏览默认的 `UCAgent/examples/`，在同一浏览框中逐级进入 DUT 目录并勾选所需文件。首次勾选会将当前目录设为 DUT 来源。需要从多个子目录选择文件时，可先在共同父目录点击 **Select DUT Directory**。所选文件会列在下方表格中，可调整标签或移除。需要其他路径时，在 **Add source path** 填写路径并点击 **Add Path**。
-2. 在 **Launch Settings** 确认 DUT 名称，选择 **Single** 或 **Multi**，应用工作流默认选中 `toffee-ut:ut`（该工作流可用时），也可手动切换。
+2. 在 **Launch Settings** 确认 DUT 名称，选择 **Single** 或 **Multi**，优先选中配置的工作流，不可用时尝试 `toffee-ut:ut`，也可手动切换。
 3. 按需填写任务名、Backend、配置文件、输出目录和执行方式，调整 CLI 参数。
 4. 在底部 **Environment Variables** 表格编辑环境变量。默认显示三行，可增加显示数量、展开全部、添加或删除行。继承的密钥保持遮蔽显示，只有显式编辑的值才会提交为覆盖。仅配置为必填的环境变量会阻止启动；固定值和变量引用继续使用继承值。
-5. 黄色提示会列出当前缺少的 DUT 目录、RTL、Verification Needs、工作流或环境变量。补齐后核对 **Resolved Command Preview** 并点击 **Launch Task**。成功回执提供任务编号和任务页链接，失败回执显示原因。**Latest Response** 默认折叠，可展开查看回执。
+5. 黄色提示会列出当前缺少的 DUT 目录、工作流必需的文件标签、工作流或环境变量。补齐后核对 **Resolved Command Preview** 并点击 **Launch Task**。成功回执提供任务编号和任务页链接，失败回执显示原因。**Latest Response** 默认折叠，可展开查看回执。
 
 文件浏览默认使用安装源码旁的 `examples/`，`launch.file_browser_roots` 中的目录作为附加来源。如果这些目录都不存在，浏览器会显示 Master 工作区。通过 **Add Path** 添加的目录在当前 Master 进程内有效，需重启后保留的路径可写入该配置。启动时仅复制勾选的文件，保留它们在 DUT 来源目录下的相对路径，准备结果写入新任务目录。
+
+按所选工作流的要求标记文件。
+
+- `toffee-ut:ut` 需要一份 **Main RTL** 和一份 **Verification Needs**。主文件和 **Extra RTL** 组成 `ut_rtl_dirs`，需求文件和 **Spec** 组成 `ut_documents`。**Other Source** 只复制，不参与自动盘点。启动时不展开 `.f` 列表，请逐个选择实际源码。
+- ToffeeUT 将原始输入放到 `<DUT>/` 下，已有工程保留原目录结构。显式文件列表须使用复制后的工作区相对路径，`runtime_options.ut_native_build_recipe.source_file` 须指向选中的主文件。
+- `formal:formal` 只要求 **Main RTL**。`toffee-ut:bug_review` 需要 `prepare-review` 生成的完整交接目录。`review`、`adopt` 和 `fix` 请在已有工程上使用 CLI 启动。
 
 **Upload Files** 将本地文件暂存到 Master。每次上传只允许一个任务成功领取。准备失败时保留来源供 **Retry preparation** 使用，准备成功或显式删除记录后清理。另一个任务需要重新上传。正常关闭 Master 时会清理尚未领取的上传。
 
 选择 YAML 后点击 **Apply YAML Config** 应用启动字段和文件分类。文件引用（含 `config`）相对 YAML 所在目录解析，必须留在浏览根内。手工指定来源目录内的配置时，需勾选该文件并标记为 **Config**。启动时使用工作流准备好的副本。切换清单时，上份清单独有的字段恢复到导入前的值，导入后手动修改的值会保留。YAML 可指定业务配置中声明的后端。请等当前预览更新后再提交。
 
-启用 **Batch** 后，从服务器文件浏览器选择 YAML 并点击 **Add YAML Tasks**。**Launch Batch** 按队列顺序提交，复用当前模式、工作流和环境设置。YAML 中的 `backend` 等启动字段优先于表单默认值。解析或提交失败的条目显示错误，其他条目继续。修正原文件后再次点击 **Launch Batch**，会重读失败项并跳过已受理任务。**Clear Batch** 仅清空页面队列，可在下一批复用相同路径，已提交的任务仍保留在 Master 中。
+**Config Path** 留空时，依次使用 Multi 配置档中的配置、`launch.default_args.config`、默认的 `config.yaml` 查找规则。相对默认路径从 Master 管理根开始解析，子进程沿用解析结果。标记为 **Other Source** 的同名 `config.yaml` 仅作为数据。填写 **Config Path** 可覆盖默认配置。
+
+启用 **Batch** 后，从服务器文件浏览器选择 YAML 并点击 **Add YAML Tasks**。**Launch Batch** 按队列顺序提交，复用当前模式、工作流、配置路径、输出、执行参数和环境设置。每项独立使用自己的来源和任务名。YAML 中的 `backend` 等启动字段优先于表单默认值。解析或提交失败的条目显示错误，其他条目继续。修正原文件后再次点击 **Launch Batch**，会重读失败项并跳过已受理任务。**Clear Batch** 仅清空页面队列，可在下一批复用相同路径，已提交的任务仍保留在 Master 中。
 
 页面顶部是 DUT 浏览区，中间启动配置占据整行，Single/Multi 以紧凑选项显示在配置区标题旁。底部环境变量和命令预览在桌面端并排，窄屏自动纵向排列。主题复用 Master 的 Dark、Light、Graphite 设置，并保持已保存的选择。
 
@@ -195,6 +205,14 @@ Single 使用已配置的进程或容器执行器，容器节点必须以相同�
 5. Master 页的 Waiting 统计与 TOTAL/ONLINE/OFFLINE 同级展示当前等待任务数
 6. Task 页摘要栏常驻显示当前最大并发数（`master_api.max_task_count`）
 7. 等待任务可在 Launch Queue 面板撤销（Cancel），撤销会删除队列记录和未开始准备的上传来源，已准备或已有项目的工作区保留
+
+### 4.4 Launch API 迁移
+
+客户端无需再调用 `POST /api/workspace` 创建临时工作区。每次请求直接带上选中的来源与文件。
+
+1. 用 `GET /api/launch/workflows` 查询工作流。用 `GET /api/launch/file-roots` 和 `GET /api/launch/files` 浏览文件，`POST /api/launch/file-roots` 添加来源，或用 `POST /api/launch/upload` 上传。`POST /api/launch/apply-yaml` 解析清单。
+2. 向 `POST /api/launch/preview` 发送 JSON，向 `POST /api/launch/start` 提交表单。`source_files` 和 `source_categories` 均编码为 JSON 字符串。编译和模拟器选择由工作流处理。原工作区编辑、心跳、编译、Picker、归档接口及 `GET /api/launch/simulators` 已移除。
+3. 用 `GET /api/dashboard`、`GET /api/tasks` 或 `GET /api/task/{task_id}` 查看任务。保留的 `GET /api/workspace/{workspace_id}/files` 用于列出任务产物。用 `GET /api/projects` 列出项目，`POST /api/projects` 登记项目。查看历史运行时读取 `GET /api/projects/{key}/history/{client}` 及其 `/events`、`/file` 子路径，通过 `POST /api/history/viewer` 打开查看器。
 
 ---
 

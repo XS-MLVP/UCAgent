@@ -45,7 +45,7 @@ def get_plugin() -> Plugin:
         ),
         workflows=(
             PluginWorkflow(
-                name="formal",
+                name="formal", required_source_categories=("main_verilog",),
                 prepare_workspace=prepare_formal, validate_launch_source=validate_formal_source,
                 config_file=root / "workflows" / "formal.yaml",
                 purpose="Generate formal properties, scripts, coverage evidence and bug reports for RTL.",
