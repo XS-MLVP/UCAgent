@@ -187,12 +187,15 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
                           "applications": list(selected)}
         if config_path:
             project_launch["config"] = str(Path(config_path).resolve())
+            if options.get("config_file"):
+                # A later Web process resolves relative paths from a different working directory.
+                options["config_file"] = project_launch["config"]
         if role == "global":
             project_launch["override"] = {
                 "multi.global.policy.workspace_roots": [str((project / path).resolve())
                     for path in prepared.cfg.get_value("multi.global.policy.workspace_roots", [])],
             }
-            options["config_file"] = config_path
+            options["config_file"] = project_launch.get("config")
         elif options.get("output") is not None:
             project_launch["output"] = options["output"]
         declare_project(project, mode, options["dut_name"],
@@ -213,6 +216,15 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
     options["initial_workflow"] = prepared.initial_workflow
     request = replace(request, task_options=options)
     plan = build_launch_plan(request, prepared.cfg)
+    if request.switch_config:
+        if (request.master or request.emulate_config or request.prepare_only or internal_super
+                or cleanup is None or not identity):
+            raise ValueError("A configuration switch requires a registered project and its controller lease")
+        from ucagent.util.functions import ucagent_info_path
+        from ucagent.util.progress import switch_progress_config
+        info = ucagent_info_path(prepared.workspace, prepared.cfg.get_value("vmanager.progress_file"))
+        switch_progress_config(info, options.get("config_file"), project_root=project)
+
     options.update(
         template_dir=prepared.template_dir, plugins=list(prepared.plugins),
         plugin_guide_doc_paths=list(prepared.guide_doc_paths),

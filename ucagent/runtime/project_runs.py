@@ -136,7 +136,8 @@ def publish_owner(host, server):
     client = host.events.identity["client_id"]
     root = run_directory(host.project_root, client)
     path = root.parent / "owner.json"
-    identity = {"workspace": str(host.project_root), "client_id": client, "role": host.events.identity["agent_role"]}
+    identity = {"workspace": str(host.project_root), "client_id": client,
+                "role": host.events.identity["agent_role"], "task_id": host.project_id}
 
     def finish():
         """Archive a frozen projection and revoke discovery even if capture fails."""

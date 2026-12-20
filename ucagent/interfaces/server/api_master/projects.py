@@ -234,6 +234,7 @@ class ProjectMixin:
                        "submission_key": uuid.uuid4().hex}
             if not current:
                 req.pop("expected_client_id", None)
+                req["switch_config"] = "config" in options
             req.update(workspace_id=project_id, task_id=task_id)
             if current:
                 return self._run_relaunch(req)

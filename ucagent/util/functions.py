@@ -210,17 +210,21 @@ def get_abs_path_cwd_ucagent(workspace, path):
     return os.path.abspath(ucagent_path + os.sep + path)
 
 
-def _ucagent_info_path(workspace, file_name):
-    """Resolve a workflow's optional progress filename, never an arbitrary path."""
-    if file_name is None:
-        return get_abs_path_cwd_ucagent(workspace, 'ucagent_info.json')
+def validate_progress_file(file_name):
+    """The checkpoint selector is a filename, never a relative or absolute path."""
     if not isinstance(file_name, str) or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*\.json', file_name) is None:
         raise ValueError('vmanager.progress_file must be a JSON filename in .ucagent')
+
+
+def ucagent_info_path(workspace, file_name=None):
+    """Resolve a workflow's progress file without creating or changing the workspace."""
+    if file_name is None:
+        file_name = 'ucagent_info.json'
+    validate_progress_file(file_name)
     directory = Path(workspace).resolve() / '.ucagent'
     path = directory / file_name
     if path.resolve() != path:
         raise ValueError('Workflow progress must not use a symbolic link')
-    directory.mkdir(exist_ok=True)
     return str(path)
 
 
@@ -231,7 +235,8 @@ def save_ucagent_info(workspace, info: dict, *, file_name=None):
     :param info: The UCAgent information to be saved.
     """
     assert os.path.exists(workspace), f"Workspace {workspace} does not exist."
-    info_path = _ucagent_info_path(workspace, file_name)
+    info_path = ucagent_info_path(workspace, file_name)
+    Path(info_path).parent.mkdir(exist_ok=True)
     save_json_file(info_path, info)
 
 
@@ -243,7 +248,7 @@ def load_ucagent_info(workspace, *, file_name=None) -> dict:
     """
     if not os.path.exists(workspace):
         return {}
-    info_path = _ucagent_info_path(workspace, file_name)
+    info_path = ucagent_info_path(workspace, file_name)
     if not os.path.exists(info_path):
         return {}
     if os.path.getsize(info_path) == 0:
@@ -1006,9 +1011,13 @@ def get_ucagent_hook_msg(
     msg_wait_hm="",
     workspace=".",
     need_agent_exit=False,
+    *,
+    status_data=None,
 ):
-    """Get UCAgent hook message from file"""
-    status_data = load_ucagent_info(workspace)
+    """Pick the hook message for a single observed checkpoint."""
+    if status_data is None:
+        from ucagent.util.progress import read_progress, runtime_progress_path
+        status_data = read_progress(runtime_progress_path(workspace))
     if not status_data:
         return msg_init
     if status_data.get("is_agent_exit", False):

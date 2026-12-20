@@ -605,6 +605,7 @@ class MasterApiServer(
                 add_value(flag, value)
 
         add_flag("--internal-super", req.get("agent_role") == "super")
+        add_flag("--internal-switch-config", req.get("switch_config"))
         if req.get("agent_role") != "super":
             add_value("--agent-mode", req.get("agent_mode"))
             if req.get("agent_mode") == "multi":
@@ -621,7 +622,7 @@ class MasterApiServer(
         add_value("--output", req.get("output"))
 
         override = req.get("override") or {}
-        if req.get("agent_mode") == "single" and req.get("client_id"):
+        if req.get("agent_mode") in {"single", "multi"} and req.get("client_id"):
             override = {**override, "agent_run.client_id": req["client_id"]}
         if override:
             override_str = ",".join(f"{k}={v!r}" for k, v in override.items())

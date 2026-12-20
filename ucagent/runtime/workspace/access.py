@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ucagent.core.workspace.files import WorkspaceAccessError, WorkspaceFiles
+from ucagent.util.progress import runtime_progress_path
 
 
 class WorkspaceTarget(NamedTuple):
@@ -26,7 +27,10 @@ def is_under(root, candidate):
 
 def info_path(workspace):
     """Resolve the saved snapshot without following it outside its workspace."""
-    return WorkspaceFiles(workspace).path(".ucagent/ucagent_info.json")
+    try:
+        return runtime_progress_path(workspace)
+    except (OSError, ValueError) as error:
+        raise WorkspaceAccessError("invalid_path", str(error)) from error
 
 
 def is_workspace(workspace):

@@ -14,6 +14,7 @@ from .functions import (
     dump_as_json,
     replace_bash_var,
     get_abs_path_cwd_ucagent,
+    validate_progress_file,
     load_json_file,
     save_json_file,
 )
@@ -59,6 +60,7 @@ FRAMEWORK_RUNTIME_CONFIG_KEYS = (
     "runtime_options",
     "plugin_python_paths",
     "plugin_options",
+    "progress_file",
     "launch_context",
 )
 
@@ -618,6 +620,9 @@ def build_runtime_config(
         "ucagent_python_path": ucagent_python_path,
         "runtime_options": runtime_options,
     }
+    progress_file = cfg.get_value("vmanager.progress_file")
+    if progress_file is not None:
+        result["progress_file"] = progress_file
     if plugin_import_roots:
         # plugin import roots feed skill-script PYTHONPATH resolution
         result["plugin_python_paths"] = plugin_import_roots
@@ -750,6 +755,8 @@ def validate_runtime_config(data: Any, snapshot_hooks: Optional[List[Any]] = Non
     runtime_options = data.get("runtime_options")
     if not isinstance(runtime_options, dict):
         raise ValueError("Resolved runtime config has no runtime_options mapping.")
+    if "progress_file" in data:
+        validate_progress_file(data["progress_file"])
     plugin_options = data.get("plugin_options")
     if plugin_options is not None:
         if not isinstance(plugin_options, dict):

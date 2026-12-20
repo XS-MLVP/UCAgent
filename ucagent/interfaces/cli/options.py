@@ -322,6 +322,7 @@ def parse_launch_options(args) -> dict:
         applications=applications,
         task_name=args.task_name, preparation=args.prepare_options,
         source=str(Path(args.source).expanduser().resolve()) if args.source else None, prepare_only=args.prepare_only,
+        switch_config=args.internal_switch_config,
         initial_instruction=args.loop_msg if role == "global" and has_startup_workflow else None,
         task_options=agent_options, plugin_selectors=tuple(args.plugin) if args.plugin is not None else None, workspace_base=args.workspace_base,
         temporary_prefix=temporary_prefix, create_workspace=create_workspace, create_dut=create_dut,

@@ -210,6 +210,7 @@ def test_web_starts_real_multi_project_and_preserves_cli_layout(process_fixture)
 @pytest.mark.parametrize("modes", [("single", "single"), ("multi", "multi"), ("single", "multi")])
 def test_real_web_projects_run_and_stop_independently(tmp_path, modes):
     """Each execution mode preserves project layout and independent process lifetime."""
+    from ucagent.runtime.project_runs import registration
     config = tmp_path / 'offline.yaml'
     config.write_text('applications: []\ntemplate: null\nstage: []\n'
         'common:\n  agent:\n    backend:\n      key_name: blank\n    langfuse:\n      enable: false\n')
@@ -240,6 +241,9 @@ def test_real_web_projects_run_and_stop_independently(tmp_path, modes):
             execution = root if mode == 'single' else root / 'global'
             logs = root / 'log' if mode == 'single' else root / 'log/global'
             assert (execution / '.ucagent/ucagent_info.json').is_file()
+            assert registration(root)["client_id"] == tasks[index]["client_id"]
+            info = server._relaunch_status(task_id=tasks[index]["task_id"])["ucagent_info"]
+            assert info["exists"] and Path(info["path"]) == execution / ".ucagent/ucagent_info.json"
             assert (logs / 'ucagent-log.log').is_file()
             if mode == 'multi':
                 assert MasterTaskClient.discover(root) is not None
@@ -258,6 +262,15 @@ def test_real_web_projects_run_and_stop_independently(tmp_path, modes):
             time.sleep(.1)
         assert server._task_is_finished(tasks[0])
         assert not server._task_is_finished(tasks[1])
+        old = tasks[0]
+        with TestClient(server._app) as client:
+            client.auth = ("", server.password)
+            task_events = client.get(f"/api/task/{old['task_id']}/events",
+                                     params={"client_id": old["client_id"], "view": "console"}).json()
+            project_events = client.get(f"/api/projects/{old['workspace_id']}/history/{old['client_id']}/events",
+                                        params={"view": "console", "after": 0}).json()
+            assert task_events["available"] and task_events["data"]
+            assert task_events["data"] == project_events["data"]
         assert server._start_project(tasks[1]['workspace_id'], {})['client_id'] == tasks[1]['client_id']
         result = subprocess.run([sys.executable, str(ROOT / 'ucagent.py'), tasks[0]['workspace_dir'], 'DUT',
             '--agent-mode', modes[0], '--config', str(config), '--backend', 'blank', '--no-embed-tools', '--human'],
