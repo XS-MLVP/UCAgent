@@ -6,12 +6,11 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
+from .launch_inputs import DOCUMENT_SUFFIXES, RTL_SUFFIXES, TEXT_SPEC_SUFFIXES, launch_inputs
 from .layout import project_layout
-from .paths import cached_digest, direct_path, file_revision, local_path, write_once
+from .paths import cached_digest, direct_path, file_revision, has_content, local_path, write_once
 
 
-TEXT_SPEC_SUFFIXES = frozenset({'.md', '.txt', '.rst'})
-DOCUMENT_SUFFIXES = TEXT_SPEC_SUFFIXES | {'.pdf'}
 WORKSPACE_README_MARKER = "<!-- toffee-ut-workspace-readme:start -->"
 
 
@@ -85,10 +84,16 @@ def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dir
         layout = project_layout(root, dut, project)
     if mode not in {"auto", "provided", "derive"}:
         raise ValueError("资料模式只能是 auto、provided 或 derive。")
+    selection = launch_inputs(root, dut)
+    if selection:
+        if documents is None:
+            documents = selection["document_paths"]
+        if rtl_dirs is None:
+            rtl_dirs = selection["rtl_paths"]
     inventory = local_path(root, (Path(project) / 'results/input_inventory.json').as_posix())
     if inventory.is_file():
         saved = json.loads(inventory.read_text())
-        if saved.get('dut') != dut or saved.get('project') != project:
+        if not isinstance(saved, dict) or saved.get('dut') != dut or saved.get('project') != project:
             raise ValueError('现有 input_inventory.json 不属于所选 DUT/工程；不要覆盖或移动原登记。')
         if documents is None:
             if 'document_paths' in saved:
@@ -96,10 +101,9 @@ def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dir
             else:
                 documents = list(original_documents(root, layout, saved['documents'])) or None
         if rtl_dirs is None:
-            rtl_dirs = saved.get('rtl_paths', list(saved['rtl']) or None)
-    # Keep explicitly registered selectors relative; discovered defaults remain
-    # discoverable until the first real inventory is written.
-    registered = {key: paths for key, paths in (('document_paths', documents), ('rtl_paths', rtl_dirs)) if paths is not None}
+            rtl_dirs = saved['rtl_paths'] if 'rtl_paths' in saved else list(saved['rtl']) or None
+    # Preserve automatic discovery as well as explicit directory and file selections.
+    registered = {"document_paths": documents, "rtl_paths": rtl_dirs}
     if documents is None:
         candidates = [f"{dut}/README.md", f"{dut}/Doc", f"{dut}_Doc", "inputs/docs",
                       *[(Path(project) / path).as_posix() for path in layout["design_specs"]]]
@@ -112,6 +116,8 @@ def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dir
     files = {}
     for value in candidates:
         path = local_path(root, value)
+        if documents is not None and path.is_file() and path.suffix.lower() not in DOCUMENT_SUFFIXES:
+            raise ValueError(f"不支持指定的资料 {value}，请提供 .md、.txt、.rst 或 .pdf 文件。")
         paths = path.rglob("*") if path.is_dir() else [path]
         for item in paths:
             resolved = item.resolve()
@@ -122,10 +128,15 @@ def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dir
                 continue
             if resolved.is_relative_to(layout["root"] / "results/documents"):
                 continue
-            if item.is_file() and item.suffix.lower() == ".pdf" and not item.stat().st_size:
-                raise ValueError(f"{item} 是空 PDF，请提供完整资料后重新盘点。")
-            if item.is_file() and item.suffix.lower() in DOCUMENT_SUFFIXES and item.stat().st_size:
-                files[item.relative_to(root).as_posix()] = item
+            if not item.is_file() or item.suffix.lower() not in DOCUMENT_SUFFIXES:
+                continue
+            if not has_content(item):
+                if item.suffix.lower() == ".pdf":
+                    raise ValueError(f"{item} 是空 PDF，请提供完整资料后重新盘点。")
+                if documents is not None and path == item:
+                    raise ValueError(f"指定的资料 {value} 为空，请补充有效内容后重新盘点。")
+                continue
+            files[item.relative_to(root).as_posix()] = item
         if documents is not None and not path.exists():
             raise FileNotFoundError(f"Explicit document not found: {value}")
     found = {}
@@ -137,16 +148,27 @@ def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dir
     selectors = rtl_dirs if rtl_dirs is not None else [f"{dut}_RTL", dut, f"{project}/rtl"]
     if rtl_dirs is None and flat_rtl:
         selectors = [*selectors, *(path.name for path in sorted(root.iterdir())
-                     if path.is_file() and path.suffix in {".v", ".sv", ".vh", ".svh", ".scala", ".fir"})]
+                     if path.is_file() and path.suffix in RTL_SUFFIXES)]
     for value in selectors:
         path = local_path(root, value, allow_root=True)
+        if rtl_dirs is not None and path.is_file() and path.suffix not in RTL_SUFFIXES:
+            raise ValueError(f"不支持指定的 RTL 输入 {value}，请提供 .v、.sv、.vh、.svh、.scala 或 .fir 文件。")
         for item in path.rglob("*") if path.is_dir() else [path]:
             if not item.resolve().is_relative_to(root):
                 raise ValueError(f"RTL 符号链接指向工作区外：{item}。")
-            if item.is_file() and item.suffix in {".v", ".sv", ".vh", ".svh", ".scala", ".fir"}:
+            if item.is_file() and item.suffix in RTL_SUFFIXES:
+                if not has_content(item):
+                    raise ValueError(f"RTL 输入 {item.relative_to(root)} 为空，请提供完整源码后重新盘点。")
                 sources[item.relative_to(root).as_posix()] = cached_digest(item)
         if rtl_dirs is not None and not path.exists():
             raise FileNotFoundError(f"找不到指定的 RTL 输入：{value}。")
+    if selection:
+        for option, observed, expected in (("ut_documents", found, selection["document_paths"]),
+                                            ("ut_rtl_dirs", sources, selection["rtl_paths"])):
+            if set(observed) != set(expected):
+                raise ValueError(f"runtime_options.{option} 与 Web Launch 输入标签冲突，"
+                                 f"选定 {expected[:10]}，实际盘点 {sorted(observed)[:10]}。请核对配置和输入路径。")
+        registered = selection
     if mode == "provided" and not found:
         raise ValueError("provided 模式要求至少提供一份非空文档。")
     return {"dut": dut, "project": project, "testbench": layout["testbench"], "bench": layout['bench'],

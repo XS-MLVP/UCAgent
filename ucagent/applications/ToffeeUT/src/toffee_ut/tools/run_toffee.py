@@ -18,11 +18,14 @@ from ..simulation.native_coverage import (
 )
 from ..workspace.layout import project_layout
 from ..workspace.paths import direct_path, local_path
+from ..workspace.spec_sources import InputChanged, check_input_selection
 from ..simulation.run_state import read_run_state
 from ..simulation.pytest_runner import (
     MAX_RUN_SEED,
+    RunBuildMismatch,
     RunCoveragePreflight,
     RunNotApplicable,
+    check_run_build,
     current_run,
     default_targets,
     is_full_selection,
@@ -31,6 +34,7 @@ from ..simulation.pytest_runner import (
 )
 from ..simulation.waveform import waveform_revision
 from ..workspace.write_permissions import require_writable
+from .build_toffee_dut import registered_build_options
 from .coverage_info import CoverageBatch
 
 
@@ -90,12 +94,24 @@ class RunToffee(ManagerTool):
             simulator = cfg.get_value("runtime_options.ut_simulator", None)
             thresholds = configured_thresholds(cfg)
             layout = project_layout(self.workspace, self.dut, self.project)
+            build_options = registered_build_options(cfg)
             defaults = default_targets(root, layout)
             full = is_full_selection(args.targets, defaults, keyword=args.keyword, markers=args.markers)
             if args.coverage_batch is not None and (not full or not line_required):
                 raise RunCoveragePreflight("coverage_batch requires a full selection with native coverage enabled")
             if args.coverage_batch is not None and simulator not in (None, "verilator"):
                 raise RunCoveragePreflight("coverage_batch requires Verilator point counters. Call RunToffee() for a new full run.")
+            try:
+                check_input_selection(self.workspace, self.dut, self.project,
+                                      cfg.get_value("runtime_options.ut_documents", None),
+                                      cfg.get_value("runtime_options.ut_rtl_dirs", None),
+                                      cfg.get_value("runtime_options.ut_document_mode", None), layout=layout)
+            except InputChanged as error:
+                return {"ok": False, "error_code": "UT_INPUT_CHANGED", "error": str(error)[:2000],
+                        "next_action": error.next_action}
+            except (ValueError, KeyError, TypeError, OSError) as error:
+                return {"ok": False, "error_code": "UT_INPUT_SELECTION_CHANGED", "error": str(error)[:2000],
+                        "next_action": "核对输入，调用 UTProject(action='inspect') 重新盘点并复审受影响的内容。"}
             runtime = load_runtime_config(self.workspace)
             with ExitStack() as stack:
                 if full:
@@ -145,6 +161,7 @@ class RunToffee(ManagerTool):
                             checked = current_run(self.workspace, self.project, self.dut, full=True, seed=requested_seed)
                             if checked["record"]["run"] != record["run"]:
                                 raise RunNotApplicable("The published full changed during reuse validation")
+                            check_run_build(self.workspace, layout, build_options)
                             result = run_result(root, checked, {"full_run": record["run"], "delta_count": len(state["delta"])}, reused=True)
                             if result.get("vendor_coverage_error"):
                                 result["next_action"] += " After repairing optional coverage reporting, call RunToffee(refresh=true)."
@@ -156,7 +173,7 @@ class RunToffee(ManagerTool):
                                    workers=cfg.get_value("runtime_options.ut_workers", 1),
                                    timeout=args.timeout or cfg.get_value("runtime_options.ut_timeout", 1200),
                                    seed=requested_seed, waveforms=args.waveforms, line_coverage_required=line_required,
-                                   simulator=simulator,
+                                   simulator=simulator, build_options=build_options,
                                    coverage_batch=args.coverage_batch,
                                    thresholds=thresholds,
                                    python_paths=[runtime["ucagent_python_path"], *runtime.get("plugin_python_paths", [])],
@@ -172,6 +189,9 @@ class RunToffee(ManagerTool):
                         result["next_action"] = (f"With a published full, use CoverageInfo(view='delta', run={result['run']!r}) "
                                                  "with the affected source filters. Continue with exact targets for any actionable zeros.")
                 return result
+        except RunBuildMismatch as error:
+            return {"ok": False, "error_code": "UT_WRAPPER_BUILD_EVIDENCE", "error": str(error)[:2000],
+                    "next_action": "保留构建回执，请操作者核对当前输入和配方，按需归档旧包并重新构建，再检查 wrapper。"}
         except RunCoveragePreflight as error:
             return {"ok": False, "error_code": "UT_COVERAGE_PREFLIGHT", "error": str(error)[:1800],
                     "next_action": "Correct the named coverage_batch claim or selection. If the baseline cannot be compared, call RunToffee() without coverage_batch to acquire independent full evidence. For a concurrent full, wait for it to finish."}

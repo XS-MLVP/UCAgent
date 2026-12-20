@@ -11,7 +11,8 @@ from uuid import uuid4
 
 from ucagent.core.workspace.preparation import PICKER_SIMULATORS, simulator_rw_mode
 
-from ..workspace.paths import cached_digest, local_path, write_json
+from ..workspace.paths import cached_digest, has_content, local_path, write_json
+from ..workspace.launch_inputs import check_main_source
 from ..workspace.layout import project_layout
 from .process import execute
 from .build_receipts import package_files, workspace_origin
@@ -238,6 +239,9 @@ def build_paths(workspace, root, source_file, filelist, include_dirs, simulator)
                     raise BuildInputError("UT_BUILD_INPUT_TYPE",
                                           f"{field} requires a regular {' or '.join(sorted(suffixes))} file: {name}",
                                           artifact=name)
+                if not has_content(path):
+                    raise BuildInputError("UT_BUILD_INPUT_EMPTY", f"{field} 指定的 RTL 输入 {name} 为空。",
+                                          artifact=name)
                 sources.append(path)
     if missing or absent_dirs:
         count = len(missing) + len(absent_dirs)
@@ -311,6 +315,7 @@ def build_dut(workspace, dut, project, source_file, *, top=None, filelist=None, 
         raise ValueError(f"simulator must be one of {', '.join(PICKER_SIMULATORS)}")
     workspace = Path(workspace).resolve()
     layout = project_layout(workspace, dut, project)
+    check_main_source(workspace, dut, source_file)
     top = layout["top"] if top is None else top
     if (not isinstance(top, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", top)
             or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", layout["export_name"])

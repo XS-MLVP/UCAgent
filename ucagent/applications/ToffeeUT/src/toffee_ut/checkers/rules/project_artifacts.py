@@ -56,6 +56,8 @@ def inputs(ctx):
             if actual != expected:
                 error = InputChanged(name, expected, actual, document=field == 'documents')
                 return ctx.failure('UT_INPUT_CHANGED', str(error), error.next_action, artifact=name)
+    if failure := ctx.selection_failure(inventory):
+        return failure
     validate_pdfs(ctx.workspace, inventory)
     check_layout(ctx.root)
     if not (ctx.root / 'pytest.ini').is_file():

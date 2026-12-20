@@ -100,7 +100,9 @@ toffee-coverage-report --verilator-dat DUT=/abs/run/native/build-id/coverage.dat
 
 `toffee-ut:ut` 注册 `prepare_workspace`，由 Master 的准备队列调用。原始 DUT 来源目录复制到新工作区的 `<DUT>/`，保留 RTL、Scala、include 和文档之间的相对位置；例如 `IntegerDivider/IntegerDivider.v` 与 `IntegerDivider/README.md`。已有 `<DUT>/`、`<DUT>_RTL/` 或已登记的 Toffee 工程保持原目录结构。通用复制规则跳过 `.ucagent/` 等目录，但不会自动排除工程的 `results/` 和 `dut/`。全新验证应从原始 DUT 目录或不含旧运行和编译包的输入副本开始，保留原工程供追溯。
 
-首次盘点默认读取 `<DUT>/README.md`、`<DUT>/Doc/`、`<DUT>_Doc/`、工作区根的 `inputs/docs/` 等资料，以及 `<DUT>/`、`<DUT>_RTL/` 等源码。平铺工作区中存在 `<DUT>.v`、`<DUT>.sv` 或 `<DUT>.fir` 时，也识别根目录 README、Doc 和源码文件。显式 `ut_documents` 和 `ut_rtl_dirs` 分别替换整份默认列表。原始来源中的 `inputs/docs/` 复制后应在 `ut_documents` 中与其他所需资料一起登记为 `<DUT>/inputs/docs/`。构建配方也使用工作区相对路径。
+Web Launch 新建 `toffee-ut:ut` 任务时，选择一份 Main RTL 和一份 Verification Needs，按需补充 Extra RTL 和 Spec。准备阶段将复制后的工作区相对路径与标签写入 `.ucagent/toffee_ut_launch_inputs.json`。启动和续跑时，`ut_rtl_dirs` 使用主文件和附加源码，`ut_documents` 使用需求和规格，Other Source 不参与自动盘点。`.f` 列表不会展开，请逐个选择实际源码。显式配置选中的文件集合须与标签一致，构建配方的 `source_file` 须匹配 Main RTL。
+
+未通过标签指定输入时，首次盘点默认读取 `<DUT>/README.md`、`<DUT>/Doc/`、`<DUT>_Doc/`、工作区根的 `inputs/docs/` 等资料，以及 `<DUT>/`、`<DUT>_RTL/` 等源码。平铺工作区中存在 `<DUT>.v`、`<DUT>.sv` 或 `<DUT>.fir` 时，也识别根目录 README、Doc 和源码文件。显式 `ut_documents` 和 `ut_rtl_dirs` 分别替换整份默认列表。原始来源中的 `inputs/docs/` 复制后应在 `ut_documents` 中与其他所需资料一起登记为 `<DUT>/inputs/docs/`。构建配方也使用工作区相对路径。
 
 准备阶段整理输入。工作流通过 `UTProject(inspect/scaffold)` 建立输入清单和验证工程，再由 `BuildToffeeDUT` 按登记配方或明确的构建参数调用 Picker。原生包在 `{OUT}/dut/<DUT>/`，构建命令、日志及输入/输出摘要在 `{OUT}/results/build-*/`。
 

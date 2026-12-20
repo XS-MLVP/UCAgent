@@ -71,12 +71,14 @@ def test_bundled_plugin_accepts_the_installed_v3_host(monkeypatch):
 def test_workflow_selectors_resolve_to_their_own_entry_and_stage_file():
     """Keep every selectable workflow paired with its own preparation, stages and resources."""
     from toffee_ut.workflows.bug_review import prepare_review_workspace, validate_review_source
+    from toffee_ut.workspace.launch_inputs import validate_launch_source
     from toffee_ut.workspace.source_staging import prepare_toffee_workspace
 
     plugin = validate_plugin(get_plugin())
     assert plugin.default_workflow_name == 'ut'
     assert [w.name for w in plugin.workflows] == ['ut', 'review', 'fix', 'adopt', 'bug_review']
     preparation = {'ut': prepare_toffee_workspace, 'bug_review': prepare_review_workspace}
+    validators = {'ut': validate_launch_source, 'bug_review': validate_review_source}
     for workflow in plugin.workflows:
         entry = import_module(f'toffee_ut.workflows.{workflow.name}')
         assert workflow.template_context_factory is entry.prepare_context
@@ -84,7 +86,7 @@ def test_workflow_selectors_resolve_to_their_own_entry_and_stage_file():
         assert workflow.guide_doc_paths == (plugin.root / 'guide_doc',)
         assert workflow.skill_paths == ((plugin.root / 'skills',) if workflow.name in {'ut', 'adopt'} else ())
         assert workflow.prepare_workspace is preparation.get(workflow.name)
-        assert workflow.validate_launch_source is (validate_review_source if workflow.name == 'bug_review' else None)
+        assert workflow.validate_launch_source is validators.get(workflow.name)
 
 
 def test_descriptor_manifest_packaging_and_mcp_contracts(tmp_path):

@@ -401,3 +401,76 @@ def test_pdf_cli_reuses_exact_companion_and_protects_page_mapping(project, monke
     write_json(path, data)
     (project / other["pages"]).write_text("{}")
     assert not audit_project(project, "Block", phase="inputs")["ok"]
+
+
+@pytest.mark.parametrize("name, content", [("blank.txt", ""), ("blank.md", "\ufeff\t\n\u3000"), ("file.docx", "unknown")])
+def test_explicit_bad_document_never_falls_back_to_partial_inventory(tmp_path, name, content):
+    """Each explicitly selected source must be supported and nonblank, even in a mixed list."""
+    (tmp_path / "good.md").write_text("Interface specification")
+    (tmp_path / name).write_text(content)
+    with pytest.raises(ValueError, match=name):
+        inspect_inputs(tmp_path, "Block", documents=["good.md", name])
+
+
+def test_automatic_blank_document_is_not_an_independent_input(tmp_path):
+    """A placeholder README does not select provided mode."""
+    (tmp_path / "Block").mkdir()
+    (tmp_path / "Block/README.md").write_text("  \n\t")
+    assert inspect_inputs(tmp_path, "Block")["document_mode"] == "derive"
+
+
+@pytest.mark.parametrize("option, value", [
+    ("ut_documents", ["inputs/new.md"]), ("ut_rtl_dirs", ["inputs/rev_b.sv"]), ("ut_document_mode", "derive"),
+])
+def test_unchanged_old_inputs_do_not_override_a_changed_task_selection(project, option, value):
+    """An earlier document receipt and inventory cannot validate new operator settings."""
+    current = {"ut_documents": ["inputs/interface.md"], "ut_rtl_dirs": ["inputs/Block.sv"]}
+
+    def bound_tool(options):
+        """Bind a new task instance with its own initial document capture."""
+        return UTProject(workspace=str(project), project="ut_project", dut="Block",
+                         cfg=Config({"write_dirs": ["ut_project"], "runtime_options": options}))
+
+    first = bound_tool(current)
+    assert first.invoke({"action": "inspect"})["ok"]
+    assert first.invoke({"action": "audit", "phase": "design"})["ok"]
+    (project / "inputs/new.md").write_text("Revised specification")
+    (project / "inputs/rev_b.sv").write_text("module Block; endmodule")
+    new = bound_tool({**current, option: value})
+    path = project / "ut_project/results/input_inventory.json"
+    saved = path.read_bytes()
+    for phase in ("inputs", "design", "plan", "final"):
+        result = new.invoke({"action": "audit", "phase": phase})
+        assert result["error_code"] == "UT_INPUT_SELECTION_CHANGED" and option in result["error"], result
+        assert path.read_bytes() == saved
+    assert new.invoke({"action": "inspect"})["ok"]
+    assert new.invoke({"action": "audit", "phase": "inputs"})["ok"]
+    assert new.invoke({"action": "audit", "phase": "design"})["ok"] == (option != "ut_documents")
+
+
+@pytest.mark.parametrize("paths", [None, ["Block"]])
+def test_new_rtl_in_discovered_or_registered_directory_requires_inspection(project, paths):
+    """An unchanged snapshot of yesterday's files must not hide a new source."""
+    (project / "Block").mkdir()
+    (project / "Block/top.sv").write_text("module Block; endmodule")
+    saved = project / "ut_project/results/input_inventory.json"
+    write_json(saved, inspect_inputs(project, "Block", rtl_dirs=paths))
+    assert audit_project(project, "Block", phase="inputs")["ok"]
+    (project / "Block/lib.sv").write_text("module Library; endmodule")
+    result = audit_project(project, "Block", phase="inputs")
+    assert result["error_code"] == "UT_INPUT_SELECTION_CHANGED" and "Block/lib.sv" in result["error"]
+    assert "Block/lib.sv" in inspect_inputs(project, "Block")["rtl"]
+
+
+def test_cli_audit_and_run_honor_explicit_input_selection(project, capsys):
+    """CLI audit and run cannot ignore changed selectors after a prior inspection."""
+    target = [str(project), "Block"]
+    assert main(["inspect", *target, "--document", "inputs/interface.md", "--rtl-dir", "inputs/Block.sv"]) == 0
+    capsys.readouterr()
+    (project / "inputs/new.md").write_text("Revised interface")
+    changed = [*target, "--document", "inputs/new.md"]
+    assert main(["audit", *changed, "--phase", "design"]) == 1
+    assert json.loads(capsys.readouterr().out)["error_code"] == "UT_INPUT_SELECTION_CHANGED"
+    with pytest.raises(SystemExit) as error:
+        main(["run", *changed])
+    assert error.value.code == 2 and "ut_documents" in capsys.readouterr().err
