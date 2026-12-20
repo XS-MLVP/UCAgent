@@ -158,7 +158,7 @@ def copy_plugin_project(tmp_path, name):
     return project
 
 
-@pytest.mark.parametrize("name", ["Formal", "ToffeeUT"])
+@pytest.mark.parametrize("name", ["Formal", "ToffeeUT", "ACT4", "RTL2Spec", "DesignWithPPA"])
 def test_standalone_launch_plugins_require_a_compatible_host(tmp_path, name):
     """pip must reject old hosts before an entry point constructs a new PluginWorkflow."""
     project = copy_plugin_project(tmp_path, name)
