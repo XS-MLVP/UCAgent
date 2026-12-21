@@ -29,7 +29,8 @@ act4-run ucagent/applications/ACT4/examples/generation.yaml
 ```
 
 先运行预检，并按[启动和复用](run-configuration.md#启动和复用)确认输出参数与核心 CLI 匹配，再执行第二条命令。
-最终输出在配置的 `<workspace>/<output>/` 下；恢复时使用相同配置，新策略使用新工作区。
+`workspace` 指定本次运行的专用根目录。预检不分配编号，首次预览用 `<task-directory>` 占位。预检和启动都会拒绝其他任务的目录。
+实际启动后以 `configuration.workspace` 为准，输出位于 `<workspace>/<task-directory>/<output>/`。例如示例配置首次分配到 `task-1` 时，输出为 `output/act4-Sstc/task-1@Sstc@act4@privileged-suite-generation/act4_assets/`。恢复时使用相同配置，新策略使用新工作区。
 
 ### 非特权指令生成
 

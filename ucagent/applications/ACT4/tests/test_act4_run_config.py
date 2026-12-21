@@ -198,3 +198,20 @@ def test_launcher_rejects_unrelated_existing_checkpoints(tmp_path):
     with pytest.raises(SystemExit):
         run_config.main([str(source)])
     assert not (checkpoint.parent / "act4-run.yaml").exists()
+
+
+def test_preview_rejects_foreign_task_without_writing(tmp_path, capsys):
+    """A numbered Single belongs to its own run even when the controller has stopped."""
+    from ucagent.util.workspace_identity import write_workspace_identity
+
+    other = tmp_path / "task-1@DUT@toffee-ut@ut"
+    write_workspace_identity(other, "single", "DUT", task_id="task-1", workflow="toffee-ut:ut", prepared=True)
+    source = tmp_path / "run.yaml"
+    source.write_text(yaml.safe_dump({**request_data(), "workspace": other.name}))
+    before = set(other.rglob("*"))
+    for flags in (["--print-command"], []):
+        with pytest.raises(SystemExit) as error:
+            run_config.main([str(source), *flags])
+        assert error.value.code == 2 and "different run" in capsys.readouterr().err
+        if flags:
+            assert set(other.rglob("*")) == before
