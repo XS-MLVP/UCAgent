@@ -118,7 +118,7 @@ toffee-coverage-report --verilator-dat DUT=/abs/run/native/build-id/coverage.dat
 | `WaveInfo` | 从指定运行的用例波形中读取信号目录或事件窗口；查询只读 |
 | `CoverageInfo` | 查询受支持的原生行、分支、翻转统计，分页定位可审阅的未命中项 |
 | `UTProject(audit)` / Checker | 相同的阶段验收，不自动启动测试或改变资料 |
-| `UTProject(summary)` | 从当前全量证据生成中文 docs/Report.md 和 docs/delivery-summary.json；固定章节与统计由同一结果生成 |
+| `UTProject(summary)` | 从当前全量证据生成 docs/Report.md 和 docs/delivery-summary.json；固定章节与统计由同一结果生成 |
 
 `UTProject(action="export_case", report="docs/bugs/open/<CASE>/report.md", markdown=...)` 核验完整提交并原地发布。省略 `markdown` 只读核验已有交付，不另建副本。`ReviewUTCase` 在同一目录追加复核与试修验收。
 
@@ -188,7 +188,7 @@ CLI 不经过 UCAgent 的文件写策略，使用者负责只对授权工作区�
 - **全量是否完整？** `RunToffee` 在独立目录中用同一个 Toffee pytest 后端执行串行或 xdist。全量先收集精确 nodeid，再与实际执行集合对账；空集、收集错误、重复或中断都不能发布 `full`。用例判定取自 setup/call/teardown。日志、JUnit 和 `captured_diagnostics` 用于定位首错，不能从日志文本推断比较已执行或原生种子已生效。[执行回归](../tests/simulation/test_runner.py)
 - **哪些结果仍可复用？** `results/<DUT>-runs.json` 区分全量、定向和未完成的尝试。复用时核对输入、构建、种子、运行环境及请求的采集项。改动 `top`、宏等构建配方后，须核对新配方与包的构建证据，必要时请操作者归档旧包并重建，再用 `RunToffee(refresh=true)` 获取新全量。`reused: true` 不能证明配方变更已生效。同一 DUT 的全量请求互斥。保留 CASE 和覆盖对比基线引用的原件；运行记录与实际工件不一致时先定位原因。
 - **失败能否作为执行证据？** API 或随机功能用例要能追到相应场景和本 DUT 的构建。真实 call 失败另需有独立依据和波形的在册 RTL 问题。设施失败要修复，空模板不能凭一个 FAIL 取得实现信用。验收结果只说明该阶段所需的证据齐全，原用例仍是 FAIL。[执行阶段边界测试](../tests/checkers/test_execution_stage_boundaries.py)
-- **报告如何复查？** 中文 Markdown 与 JSON 使用同一份交付数据。缺口、排除项和原判定要如实呈现；场景标签只表示关联，同一节点不能重复计数。`scaffold` 生成并检查固定模板，`summary` 只从当前全量证据生成报告正文与机器摘要，`final` 用当前证据核对两份报告。[报告回归](../tests/verification_report/test_reports.py) · [逐例报告与反例](examples/case-reports/README.md)
+- **报告如何复查？** Markdown 与 JSON 使用同一份交付数据。缺口、排除项和原判定要如实呈现；场景标签只表示关联，同一节点不能重复计数。`scaffold` 生成并检查固定模板，`summary` 只从当前全量证据生成报告正文与机器摘要，`final` 用当前证据核对两份报告。[报告回归](../tests/verification_report/test_reports.py) · [逐例报告与反例](examples/case-reports/README.md)
 
 ## 验证构建和波形证据的改动
 

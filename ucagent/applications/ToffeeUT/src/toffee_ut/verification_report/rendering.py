@@ -19,7 +19,7 @@ WORKSPACE_README_END = "<!-- toffee-ut-workspace-readme:end -->"
 
 
 def render_report_template(dut):
-    """Render the canonical Chinese report shell from the packaged project template."""
+    """Render the canonical report shell from the packaged project template."""
     template_root = REPORT_TEMPLATE.parents[1]
     environment = Environment(loader=FileSystemLoader(template_root), undefined=StrictUndefined,
                               keep_trailing_newline=True, autoescape=False)
@@ -31,7 +31,7 @@ def render_workspace_readme(dut, project, layout, inventory):
     project = Path(project)
     entries = [
         (project, "ToffeeUT 验证工程。"),
-        (project / "docs/Report.md", "中文验证报告，包含本轮结论、检查进度、覆盖率和逐例问题入口。"),
+        (project / "docs/Report.md", "验证报告，包含本轮结论、检查进度、覆盖率和逐例问题入口。"),
         (project / SUMMARY_JSON, "与报告对应的机器摘要。"),
         (project / "workspace.json", "DUT、环境、用例和规格的路径登记。"),
         (project / "conftest.py", "pytest 夹具与插件的统一注册入口。"),

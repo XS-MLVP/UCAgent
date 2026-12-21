@@ -206,7 +206,7 @@ hypotheses:
 
 ## 生成交付报告
 
-`docs/Report.md` 是中文交付入口，`docs/delivery-summary.json` 保存机器摘要。首次由 `UTProject(action="scaffold")` 从模板创建报告骨架，调用 `UTProject(action="summary")` 根据当前有效全量生成完整章节和链接。不要手写或改写报告里的统计、状态和结构化结论；补充必要事实时维护对应规格、审阅或逐例问题记录，再重新汇总。从报告出发，`bugs/open/` 指向逐例分析，`../results/` 指向同轮证据。
+`docs/Report.md` 是交付入口，`docs/delivery-summary.json` 保存机器摘要。首次由 `UTProject(action="scaffold")` 从模板创建报告骨架，调用 `UTProject(action="summary")` 根据当前有效全量生成完整章节和链接。不要手写或改写报告里的统计、状态和结构化结论；补充必要事实时维护对应规格、审阅或逐例问题记录，再重新汇总。从报告出发，`bugs/open/` 指向逐例分析，`../results/` 指向同轮证据。
 
 FG / FC / CK 主表每个 CK 一行，展开看场景、必验项及实际比较节点。`progress` 按本轮有原生比较的唯一矩阵 id 数除以 `planned` 总数；同一项重复执行只计一次，有 FAIL 就保留 FAIL。缺比较记为 `MISSING`；没有计划项时进度显示 `—`。Toffee 列链接同轮覆盖报告，`unhit` 表示该关联没有有效命中。
 

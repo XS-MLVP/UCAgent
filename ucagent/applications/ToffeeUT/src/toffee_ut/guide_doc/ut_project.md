@@ -6,7 +6,7 @@
 1. 调用 `UTProject(action="inspect")`，阅读返回的资料、RTL 和 DUT 映射。
 2. 调用 `UTProject(action="scaffold")`。新工程由 Toffee 初始化；已有工程先执行 Toffee
    布局和引用检查，直接沿用原有目录、规格和 fixtures，不插入占位 Python。此时不要求已经实现环境或用例。
-   工具同时生成工作区根 `README.md` 导航和工程内 `docs/Report.md` 中文报告骨架，按登记路径列出关键文件。
+   工具同时生成工作区根 `README.md` 导航和工程内 `docs/Report.md` 报告骨架，按登记路径列出关键文件。
    根 README 已有用户内容时沿用原文。工具生成的导航随再次调用更新，生成导航不计入原始设计资料。
 3. 阅读工程内的 `results/input_inventory.json`，结合真实源码和规格确认 top、参数和可驱动/可观察接口。
    首次盘点默认查找 `<DUT>/README.md`、`<DUT>/Doc/`、`<DUT>_Doc/` 和工作区根的 `inputs/docs/`，RTL 来源为 `<DUT>_RTL/`、`<DUT>/` 和工程内的 `rtl/`。
@@ -72,7 +72,7 @@ fixture 注册点，不在 DUT 子目录放另一份 `conftest.py` 或 `pytest.i
 | 路径 | 说明 |
 | --- | --- |
 | [ut&#95;project](ut_project) | ToffeeUT 验证工程。 |
-| [ut&#95;project/docs/Report.md](ut_project/docs/Report.md) | 中文验证报告，包含本轮结论、检查进度、覆盖率和逐例问题入口。 |
+| [ut&#95;project/docs/Report.md](ut_project/docs/Report.md) | 验证报告，包含本轮结论、检查进度、覆盖率和逐例问题入口。 |
 | [ut&#95;project/docs/delivery-summary.json](ut_project/docs/delivery-summary.json) | 与报告对应的机器摘要。 |
 | [ut&#95;project/workspace.json](ut_project/workspace.json) | DUT、环境、用例和规格的路径登记。 |
 | [ut&#95;project/conftest.py](ut_project/conftest.py) | pytest 夹具与插件的统一注册入口。 |
@@ -90,7 +90,7 @@ fixture 注册点，不在 DUT 子目录放另一份 `conftest.py` 或 `pytest.i
 
 ## 阅读顺序
 
-先打开[中文验证报告](ut_project/docs/Report.md)，核对本轮运行 ID、交付状态、验证进度和证据缺口。沿报告中的链接阅读设计规格、验证计划、覆盖结果和逐例问题记录。
+先打开[验证报告](ut_project/docs/Report.md)，核对本轮运行 ID、交付状态、验证进度和证据缺口。沿报告中的链接阅读设计规格、验证计划、覆盖结果和逐例问题记录。
 
 运行原件位于工程的 `results/<run-id>/`。其中 `receipt.json` 登记输入与运行选择，`cases.json` 保存精确 pytest 节点和阶段结果，`manifest.json` 列出本轮实际产物。按报告引用的运行 ID 查找证据。
 

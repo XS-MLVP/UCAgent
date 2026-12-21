@@ -425,7 +425,7 @@ def final(ctx):
     except (OSError, ValueError) as error:
         return ctx.failure(
             "UT_FINAL_SUMMARY_STALE",
-            f"中文交付报告缺失、格式错误或与当前证据不一致。{str(error)[:800]}",
+            f"交付报告缺失、格式错误或与当前证据不一致。{str(error)[:800]}",
             "按诊断修正报告标题或标记，调用 UTProject(action='summary') 更新摘要，然后执行 Check。",
             artifact=(Path(ctx.project) / "docs/Report.md").as_posix(),
             observed={"run": data["run"]},
