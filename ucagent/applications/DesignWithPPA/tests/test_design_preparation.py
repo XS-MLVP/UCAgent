@@ -49,6 +49,9 @@ def test_design_source_preview_uses_only_selected_case(tmp_path):
         unit.validate_launch_source(**fields, categories=selected)
     selected["Block/spec/input.md"] = "spec"
     unit.validate_launch_source(**fields, categories=selected)
+    for workflow in (unit, repo):
+        with pytest.raises(ValueError, match="Conflicting case inputs"):
+            workflow.validate_launch_source(**fields, categories={**selected, "Block/input.md": "spec"})
     for invalid in ({}, {**selected, "README.md": "misc"}):
         with pytest.raises(ValueError, match="exactly one"):
             unit.validate_launch_source(**fields, categories=invalid)

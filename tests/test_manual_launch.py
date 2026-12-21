@@ -1117,15 +1117,21 @@ workflow_settings: {skill.use_skill: false}
     assert (finish_preparation(server, task) / "prepared.txt").read_text() == "custom"
 
 
-def test_workflow_validation_reads_only_its_own_environment(manual, monkeypatch):
-    """Per-task YAML substitutions must match launch without contaminating the next preview."""
-    server, client, source, *_ = manual
-    monkeypatch.delenv("SOURCE_PATH", raising=False)
+@pytest.fixture
+def design_picker(manual, monkeypatch):
+    """Supply the DesignWithPPA launch prerequisite without invoking a hardware build."""
+    _, _, source, *_ = manual
     picker = source.parent / "test-bin" / "picker"
     picker.parent.mkdir()
     picker.write_text('#!/bin/sh\n[ "$1" = "--version" ] && echo "picker test"\nexit 0\n')
     picker.chmod(0o755)
     monkeypatch.setenv("PATH", f"{picker.parent}{os.pathsep}{os.environ['PATH']}")
+
+
+def test_workflow_validation_reads_only_its_own_environment(manual, monkeypatch, design_picker):
+    """Per-task YAML substitutions must match launch without contaminating the next preview."""
+    server, client, source, *_ = manual
+    monkeypatch.delenv("SOURCE_PATH", raising=False)
     plugin = Path(__file__).resolve().parents[1] / "ucagent/applications/DesignWithPPA"
     server.cfg.set_value("multi.global.policy.application_selectors", [str(plugin)])
     server.cfg.set_value("multi.global.policy.allowed_workflows", ["design-with-ppa:repo-module-tdd"])
@@ -1140,3 +1146,89 @@ def test_workflow_validation_reads_only_its_own_environment(manual, monkeypatch)
     with pytest.raises(ValueError, match="SOURCE_PATH"):
         server._manual_child_settings(catalog, entry, target)
     assert not server._tasks
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+@pytest.mark.parametrize("kind", ["ref", "include", "expand", "nested", "template"])
+def test_selected_yaml_dependencies_must_be_staged(manual, monkeypatch, mode, kind):
+    """A bare relative dependency cannot fall back to an operator's settings after copying."""
+    from ucagent.core.agent.configuration import resolve_task_configuration
+
+    server, client, source, *_ = manual
+    server.cfg.set_value("multi.global.policy.application_selectors", ["toffee-ut"])
+    server.cfg.set_value("multi.global.policy.allowed_workflows", ["toffee-ut:ut"])
+    home = source.parent / "operator"
+    monkeypatch.setenv("HOME", str(home))
+    (home / ".ucagent").mkdir(parents=True)
+    (home / ".ucagent/defaults.yaml").write_text("seed: 771\n")
+    (source / "defaults.yaml").write_text("runtime_options: {ut_run_seed: 42}\n" if kind == "include" else
+                                           "seed: 42\ndocs: [DUT/README.md]\n")
+    (source / "conf").mkdir()
+    (source / "conf/seeds.yaml").write_text('number: "$(ref: ../defaults.yaml::seed)"\n')
+    (source / "knobs.yaml").write_text({
+        "template": 'template_overwrite: {SEEDS: defaults.yaml}\nruntime_options: {ut_run_seed: "$(ref: {SEEDS}::seed)"}\n',
+        "nested": 'runtime_options: {ut_run_seed: "$(ref: conf/seeds.yaml::number)"}\n',
+        "ref": 'runtime_options:\n  ut_run_seed: "$(ref: defaults.yaml::seed)"\n',
+        "expand": 'runtime_options:\n  ut_documents: ["$(expand: defaults.yaml::docs)"]\n',
+        "include": "include: defaults.yaml\n",
+    }[kind])
+    manifest = source / "task.yaml"
+    manifest.write_text("dut: DUT\nworkflow: toffee-ut:ut\nconfig: knobs.yaml\nfiles:\n  main: DUT.v\n  requirement: README.md\n")
+    root = server._add_launch_root(str(source))
+    for selected in (False, True):
+        configs = ["conf/seeds.yaml"] if kind == "nested" else []
+        if selected:
+            configs.append("defaults.yaml")
+        manifest.write_text(manifest.read_text().split("  config:")[0] + f"  config: {json.dumps(configs)}\n")
+        data = client.post("/api/launch/apply-yaml", json={"root_id": root["id"], "path": manifest.name}).json()
+        fields = dict(data["fields"], agent_mode=mode, source_root=root["id"], source_path=data["source_path"],
+                      source_files=json.dumps(data["source_files"]), source_categories=json.dumps(data["source_categories"]))
+        preview = client.post("/api/launch/preview", json=fields)
+        start = client.post("/api/launch/start", data=fields)
+        if not selected:
+            assert preview.status_code == start.status_code == 400
+            assert "defaults.yaml" in start.text and "Config" in preview.text
+            assert not server._tasks and not server._workspaces
+        else:
+            assert preview.status_code == start.status_code == 200, (preview.text, start.text)
+            task = start.json()["task"]
+            workspace = finish_preparation(server, task)
+            config = server._get_task(task["task_id"])["waiting_request"]["config"]
+            settings = dict(config_file=config, applications=["toffee-ut:ut"])
+            resolved = resolve_task_configuration(str(workspace), "DUT", **settings).cfg
+            if kind == "expand":
+                assert resolved.runtime_options.ut_documents == ["DUT/README.md"]
+            else:
+                assert resolved.runtime_options.ut_run_seed == 42
+            row = server._get_task(task["task_id"])
+            server._normalized_launch_request(row["waiting_request"])
+            (Path(config).parent / "defaults.yaml").unlink()
+            with pytest.raises(ValueError, match="defaults.yaml"):
+                server._normalized_launch_request(row["waiting_request"])
+            # A later edit or removal after dispatch cannot switch the child to a HOME fragment.
+            with pytest.raises(ValueError, match="defaults.yaml"):
+                resolve_task_configuration(str(workspace), "DUT", **settings)
+
+
+def test_design_upload_flat_spec(manual, design_picker):
+    """Staging restores the specification directory for Markdown uploaded by basename."""
+    server, client, *_ = manual
+    plugin = Path(__file__).resolve().parents[1] / "ucagent/applications/DesignWithPPA"
+    server.cfg.set_value("multi.global.policy.application_selectors", [str(plugin)])
+    server.cfg.set_value("multi.global.policy.allowed_workflows", ["design-with-ppa:unit-design-tdd"])
+    dut = "LowPrecisionMatMul2x2"
+    source = plugin / "cases" / dut
+    spec = "01_numeric_formats.md"
+    upload = client.post("/api/launch/upload", files=[
+        ("files", ("README.md", (source / "README.md").read_bytes())),
+        ("files", (spec, (source / "spec" / spec).read_bytes()))]).json()
+    categories = {"README.md": "requirement", spec: "spec"}
+    fields = dict(source_root=upload["root"]["id"], upload_id=upload["upload_id"], source_path="",
+                  workflow="design-with-ppa:unit-design-tdd", agent_mode="single", dut_name=dut,
+                  source_files=json.dumps(list(categories)), source_categories=json.dumps(categories))
+    preview = client.post("/api/launch/preview", json=fields)
+    assert preview.status_code == 200, preview.text
+    task = client.post("/api/launch/start", data=fields).json()["task"]
+    root = finish_preparation(server, task) / dut
+    assert (root / "spec" / spec).read_bytes() == (source / "spec" / spec).read_bytes()
+    assert not (root / spec).exists()

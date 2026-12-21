@@ -416,3 +416,36 @@ def test_xiangshan_preparation_preserves_local_git_submodules(workspace, tmp_pat
     (source / "src/main/scala/Sbuffer.scala").write_text("class Changed\n")
     with pytest.raises(RuntimeError, match="dirty"):
         generation_command(config, prepare=True)
+
+
+def test_generic_resume_with_implicit_output(tmp_path, monkeypatch):
+    """The default resolved on first launch authorizes only matching unfinished evidence."""
+    from contextlib import ExitStack
+    import json
+    from ucagent.interfaces.cli.arguments import get_args
+    from ucagent.interfaces.cli.options import parse_launch_options
+    from ucagent.launcher.plan import LaunchRequest
+    from ucagent.launcher.preparation import prepare_launch
+    from rtl2spec.generic_evidence import generate_generic
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    ref = "rtl2spec:generic-design-document"
+    source = tmp_path / "source"
+    shutil.copytree(Path(__file__).resolve().parents[1] / "examples/GenericBlock", source / "inputs/GenericBlock")
+    root = tmp_path / "tasks"
+    for launch in (True, False):
+        args = [str(root), "GenericBlock", "--application", ref, "--backend", "blank"]
+        if launch:
+            args.extend(["--source", str(source)])
+        request = LaunchRequest(**parse_launch_options(get_args(args)))
+        with ExitStack() as cleanup:
+            prepared, _, _ = prepare_launch(request, cleanup=cleanup)
+        assert prepared.output == "output"
+        if launch:
+            root = Path(prepared.workspace)
+            generate_generic(root, "GenericBlock", "Generic", prepared.output)
+            (root / ".ucagent/ucagent_info.json").write_text(json.dumps({
+                "workflow_ref": ref, "dut_name": "GenericBlock",
+                "stages_info": {"0": {"is_completed": False}}, "all_completed": False}))
+        else:
+            assert Path(prepared.workspace) == root

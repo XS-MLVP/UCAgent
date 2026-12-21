@@ -16,6 +16,7 @@ from ucagent.core.multi_agent.global_agent.catalog import GlobalWorkflowCatalog
 from ucagent.core.multi_agent.global_agent.session_contracts import SuperProfile, global_policy
 from ucagent.interfaces.server.api_master.common import _plain_config_value
 from ucagent.util.config import get_config, resolve_user_config_file
+from ucagent.util.functions import render_config_value
 
 
 def object_field(fields, name):
@@ -311,15 +312,37 @@ class ManualLaunchMixin:
             options = dict(config_file=req["config"], workspace=self.workspace, config_cwd=self.workspace,
                            cfg_override=task or None, workflow_config_file=entry.workflow.config_file if entry else None)
             environment = self._launch_environment(req)
-            discovery = ConfigFileRender(discover=True, environment=environment)
+            local_configs = {Path(req["config"])} if req.get("source_config") else set()
+
+            def check_local_path(parent, reference):
+                """Resolve copied YAML only from selected Config files, before any lookup fallback."""
+                if parent not in local_configs:
+                    return
+                source = Path(req["source_workspace"])
+                candidate = parent.parent / reference
+                path = candidate.resolve()
+                if (not path.is_relative_to(source) or path != Path(os.path.abspath(candidate)) or not candidate.is_file()
+                        or req["source_categories"].get(path.relative_to(source).as_posix()) != "config"):
+                    raise RuntimeError(f"Select {reference} referenced by {parent.name} as Config in the DUT directory "
+                                       "or add it to files.config.")
+                local_configs.add(path)
+
+            discovery = ConfigFileRender(discover=True, environment=environment, check_local_path=check_local_path)
             cfg = get_config(**options, renderer=discovery)
             context = {"DUT": req["dut_name"]} if req.get("dut_name") else {}
             context["OUT"] = cfg.get_value("output") or "output"
             if discovery.has_references:
                 # Typed file lists and backend declarations can come from YAML fragments.
-                preview = ConfigFileRender(context, preview=True, environment=environment,
+                templates = {**render_config_value(cfg.template_overwrite.as_dict(), context), **context}
+                preview = ConfigFileRender(templates, preview=True, environment=environment,
+                                           check_local_path=check_local_path,
                                            application_root=lambda name: catalog.plugins[name].plugin.root)
                 cfg = get_config(**options, renderer=preview)
+            if local_configs:
+                req["source_config_files"] = sorted(
+                    path.relative_to(req["source_workspace"]).as_posix() for path in local_configs
+                    if path != Path(req["config"])
+                )
             cfg.update_template(context)
             # Match the child's scope validation without running workspace-dependent template factories.
             if entry:

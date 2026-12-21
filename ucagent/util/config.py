@@ -1159,11 +1159,13 @@ def get_config(
         )
 
     # 5. A declared task inherits its management settings before its own overrides.
+    identity = None
     if workspace is not None:
         root = Path(workspace).resolve()
         if (root / ".ucagent/workspace.json").is_file():
             from .workspace_identity import read_workspace_identity
-            if read_workspace_identity(root)["mode"] in {"single", "super"}:
+            identity = read_workspace_identity(root)
+            if identity["mode"] in {"single", "super"}:
                 inherited = root.parent / ".ucagent/setting.yaml"
                 if inherited.is_file():
                     _merge_config_file(cfg, str(inherited), loaded_configs, renderer)
@@ -1181,6 +1183,10 @@ def get_config(
         info(f"Default user config file '{config_file}' not found, ignore.")
     else:
         user_config_file_path = os.path.abspath(user_config_file_path)
+        if identity and identity.get("has_source_selection") and Path(user_config_file_path).is_relative_to(root):
+            # A staged configuration must remain self-contained even if a fragment
+            # disappears between Master admission and the child's final render.
+            renderer.staged_root = root
         _merge_config_file(cfg, user_config_file_path, loaded_configs, renderer)
 
     # 7. set override values

@@ -14,6 +14,7 @@ from ucagent.core.plugins import load_plugin, pinned_application_sources
 from ucagent.interfaces.server.api_master.common import StaleExecution
 from ucagent.util.persistence import DirectoryLease
 from ucagent.util.workspace_identity import controller_lock, read_workspace_identity, source_roots, workspace_exclusions
+from ucagent.runtime.executions import saved_snapshot
 from ucagent.runtime.workspace_preparation import preparation_options, resolve_task_workflow
 from ucagent.core.workspace.preparation import preparation_manifest, preparation_digest
 
@@ -328,6 +329,19 @@ class ManagedWorkflowMixin:
 
     def _archive_task(self, task):
         """Save an execution snapshot before replacement, leaving its original logs intact."""
+        if (task.get("agent_role") == "single" and not task.get("observed")
+                and task.get("started_at") and not task.get("runtime_snapshot", {}).get("final")):
+            try:
+                root = Path(task["workspace_dir"])
+                if root.parent != Path(self.workspace) or root.is_symlink():
+                    raise ValueError("Single workspace outside the management root")
+                snapshot = saved_snapshot(root, task["client_id"])
+                if snapshot.get("agent_role") != "single" or snapshot["task_id"] != task["task_id"]:
+                    raise ValueError("Single execution identity mismatch")
+                task["runtime_snapshot"] = snapshot
+            except (KeyError, OSError, ValueError) as error:
+                logging.getLogger(__name__).warning("Cannot load Single display for %s/%s: %s",
+                                                    task["task_id"], task["client_id"], error)
         self.store.archive(task)
 
     def _store_workflow_result(self, agent_id, payload):
@@ -393,7 +407,7 @@ class ManagedWorkflowMixin:
                 for field in ("agent_role", "task_name", "dut_name", "workflow", "workspace_id"):
                     if field in body and body[field] != current[field]:
                         raise ValueError(f"Cannot change {field} when resuming a task")
-                for field in ("source_workspace", "source_config", "source_manifest", "source_digest", "config_digest",
+                for field in ("source_workspace", "source_config", "source_config_files", "source_manifest", "source_digest", "config_digest",
                               "source_files", "source_categories", "inputs", "application_sources", "applications"):
                     if field in body and body[field] != original.get(field):
                         raise ValueError(f"Cannot change {field} when resuming a task")

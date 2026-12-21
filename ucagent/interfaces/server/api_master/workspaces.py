@@ -128,9 +128,19 @@ class WorkspaceMixin:
         if self._workspaces.get(task_id, {}).get("removed_client_id") == client:
             return
         current = self._tasks.get(task_id)
-        if current and not current.get("observed") and (
-                not self._task_is_finished(current) or current["client_id"] == client):
-            return
+        if current and not current.get("observed"):
+            if not self._task_is_finished(current):
+                return
+            if current["client_id"] == client:
+                # Recover an exit missed while Master was offline without replacing its launch record.
+                if not live and not current.get("runtime_snapshot") and current.get("started_at"):
+                    with self._launch_lock:
+                        current = self._tasks.get(task_id)
+                        if (current and current["client_id"] == client and self._task_is_finished(current)
+                                and current.get("workspace_dir") == str(root) and not current.get("runtime_snapshot")
+                                and (run_directory(root, client) / "display.json").is_file()):
+                            self._archive_task(current)
+                return
         if not live and current and current["client_id"] == client and current.get("runtime_snapshot", {}).get("final"):
             return
         saved = saved_snapshot(root, client)
