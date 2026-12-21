@@ -625,3 +625,38 @@ def test_workflow_resume_blocker_keeps_the_previous_execution(web_master, tmp_pa
     response = client.post("/api/relaunch", json={"task_id": "task-1", "expected_client_id": owner})
     assert response.status_code == 400 and "Start a fresh task." in response.text
     assert server._get_task("task-1")["client_id"] == owner
+
+
+def test_managed_single_archives_each_exit_and_recovers_after_restart(web_master, tmp_path, monkeypatch):
+    """Keep Web launch metadata and the exact display, including an exit missed by the monitor."""
+    from ucagent.runtime.executions import run_directory
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    server, client = web_master
+    root, first = stopped_cli_single(Path(server.workspace))
+    server._local_single(root, read_workspace_identity(root))
+    for index, current in enumerate([first, "b" * 32], 1):
+        run = run_directory(root, current)
+        run.mkdir(exist_ok=True)
+        (run.parent / "owner.json").write_text(json.dumps({
+            "workspace": str(root), "client_id": current, "role": "single"}))
+        (run / "display.json").write_text(json.dumps({
+            "task_id": "task-1", "client_id": current, "agent_role": "single", "final": True,
+            "captured_at": time.time(), "stages": [{"name": current}], "instructions": "private instructions"}))
+        server._tasks["task-1"] = {"task_id": "task-1", "workspace_id": "task-1", "workspace_dir": str(root),
+            "client_id": current, "agent_role": "single", "process_status": "stopped", "launch_mode": "process",
+            "started_at": time.time(), "cli_args_structured": {"backend": "blank"}, "cmd_api": {}}
+        server._save_db()
+        if index == 1:
+            server._mark_task_services_stopped(server._tasks["task-1"])
+        else:
+            # Master missed the second exit. Discover the stopped owner on restart.
+            server._discover_singles()
+        assert len(client.get("/api/task/task-1/history").json()["history"]) == index
+        server._discover_singles()
+        assert len(client.get("/api/task/task-1/history").json()["history"]) == index
+    for current in [first, "b" * 32]:
+        detail = client.get(f"/api/task/task-1/execution/{current}").json()["task"]
+        assert detail["runtime_snapshot"]["stages"] == [{"name": current}]
+        assert "private instructions" not in json.dumps(detail)
+        assert detail["cli_args_structured"]["backend"] == "blank" and not detail.get("observed")

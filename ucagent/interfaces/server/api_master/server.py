@@ -942,12 +942,13 @@ class MasterApiServer(
             except Exception:
                 pass
 
-    @staticmethod
-    def _mark_task_services_stopped(task: Dict[str, Any]) -> None:
+    def _mark_task_services_stopped(self, task: Dict[str, Any]) -> None:
         """Retire all service endpoints together when the execution ends."""
         for name in ("cmd_api", "terminal_api", "web_console"):
             if task.get(name):
                 task[name]["status"] = "stopped"
+        if task.get("agent_role") == "single" and task.get("started_at"):
+            self._archive_task(task)
 
     def _drain_finished_task_runtime(self, task: Dict[str, Any]) -> None:
         runtime = self._task_runtime.get(task.get("task_id"))
@@ -1281,6 +1282,13 @@ class MasterApiServer(
                     or not staged.is_file() or staged.resolve() != staged
                     or not staged.is_relative_to(pathlib.Path(workspace["workspace_dir"]))):
                 raise ValueError("Prepared configuration is missing or outside the task directory")
+            # Check the actual layout on dispatch and resume, including after upload cleanup.
+            for name in req.get("source_config_files", []):
+                relative = os.path.relpath(name, pathlib.Path(req["source_config"]).parent)
+                dependency = pathlib.Path(os.path.abspath(staged.parent / relative))
+                if (not dependency.is_relative_to(workspace["workspace_dir"]) or dependency.resolve() != dependency
+                        or not dependency.is_file()):
+                    raise ValueError(f"Prepared configuration dependency {name} is missing. Restore the selected Config file.")
         if isinstance(default_args, dict):
             if workspace.get("agent_role") == "single":
                 # Single tasks inherit workflow choices just like a direct CLI launch.
@@ -1782,7 +1790,7 @@ class MasterApiServer(
         request = task.get("cli_args_structured", {})
         public = {key: value for key, value in task.items()
                   if key not in {"cli_args_structured", "waiting_request", "child_access_key", "display_snapshot"}}
-        if task.get("observed"):
+        if task.get("agent_role") == "single" and "runtime_snapshot" in task:
             fields = DISPLAY_FIELDS | {"instance", "execution", "stage_index", "stage_count", "recovery",
                                        "workflow", "stages", "status", "readonly", "historical", "connected"}
             public["runtime_snapshot"] = redact_config({

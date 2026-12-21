@@ -196,8 +196,8 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
                     for path in prepared.cfg.get_value("multi.global.policy.workspace_roots", [])],
             }
             options["config_file"] = workspace_launch.get("config")
-        elif options.get("output") is not None:
-            workspace_launch["output"] = options["output"]
+        else:
+            workspace_launch["output"] = prepared.output
         write_workspace_identity(root, mode, options["dut_name"],
                         task_id=identity["task_id"] if mode == "single" else None,
                         workflow=identity["workflow"] if mode == "single" else None,
