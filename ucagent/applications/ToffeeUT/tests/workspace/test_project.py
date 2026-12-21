@@ -71,6 +71,8 @@ def test_scaffold_is_minimal_and_idempotent(tmp_path):
     assert workspace_readme.is_file() and report.is_file()
     assert "ut_project/docs/Report.md" in workspace_readme.read_text()
     assert "## 关键文件与目录" in workspace_readme.read_text()
+    assert "| 验证报告，包含本轮结论、检查进度、覆盖率和逐例问题入口。 |" in workspace_readme.read_text()
+    assert "[验证报告](ut_project/docs/Report.md)" in workspace_readme.read_text()
     assert "# Block 单元验证报告" in report.read_text()
     assert scaffold(tmp_path, "Block")["created"] == []
     assert all(path.read_bytes() == contents for path, contents in before.items())

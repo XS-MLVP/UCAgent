@@ -95,7 +95,7 @@ def test_complete_view_is_deterministic_literal_and_does_not_mutate_evidence(rep
 
 
 def test_report_template_and_generated_headings_have_a_validated_canonical_shape():
-    """The fixed report shell is Chinese and rejects a heading without its required spacing."""
+    """The fixed report shell rejects a heading without its required spacing."""
     template = render_report_template("Block")
     assert validate_report(template, "Block")
     with pytest.raises(ValueError, match="标题前后必须各留一空行"):
