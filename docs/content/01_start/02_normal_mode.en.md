@@ -52,4 +52,4 @@ Enter `task_status` at the bottom of the [TUI](../02_usage/04_tui.md) to see sta
 
 ## 6. Result Locations {#26-result-locations}
 
-After delivery, open `workspace/Adder/ut_project/docs/README.md` from the launch directory in step 4. [Check the delivery report](06_summary.md) for **Run**, the inputs tested, tests that did not pass and any unverified requirements. For specifications, test code and raw simulation files, see the [project layout](../04_case/toffee_ut/project.md).
+After delivery, open `workspace/Adder/ut_project/docs/Report.md` from the launch directory in step 4. [Check the delivery report](06_summary.md) for **本轮运行**, the inputs tested, tests that did not pass and any unverified requirements. For specifications, test code and raw simulation files, see the [project layout](../04_case/toffee_ut/project.md).

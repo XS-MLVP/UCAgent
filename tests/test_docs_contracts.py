@@ -29,7 +29,7 @@ def test_documented_toffeeut_workflow_matches_configuration(locale):
     assert toffeeut["runtime_options"]["ut_line_coverage"] is None
     single = (CONTENT / f"01_start/02_normal_mode{locale}.md").read_text(encoding="utf-8")
     assert "ucagent toffee-ut workspace/Adder Adder" in single
-    assert f"`workspace/Adder/{toffeeut['output']}/docs/README.md`" in single
+    assert f"`workspace/Adder/{toffeeut['output']}/docs/Report.md`" in single
     reference = (CONTENT / f"04_case/toffee_ut/options{locale}.md").read_text(encoding="utf-8")
     stages = reference.split("{#ut-stages}", 1)[1]
     assert re.findall(r"^\| `([a-z_]+)` \|", stages, re.MULTILINE) == [s["name"] for s in toffeeut["stage"]]

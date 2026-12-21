@@ -22,7 +22,7 @@ runtime_options:
   ut_native_coverage_thresholds: default
   ut_human_env_spec_review: false
   ut_human_env_review: false
-write_dirs: ['{OUT}']
+write_dirs: ['{OUT}', README.md]
 un_write_dirs: ['{GUIDE_DOC}', inputs, '{DUT}_RTL']
 tools:
   ignore_tools: [WorkDiff, WorkCommit, RunBashCommand]
@@ -882,12 +882,13 @@ stage:
   desc: 交付验证总结和每个失败用例的报告
   task:
   - 让设计人员从总报告找到每个失败用例，看到如何触发、预期是什么、实际错在哪里。让需求方看清已测范围和影响验收的遗留问题。
-  - 当前有效完整运行的失败节点（含设施自检）逐例与 open 报告一一对账，核对 BUG 和 CASE 编号、首错及复验条件。旧轮记录保留历史原义。调用 UTProject(action="summary") 更新 {OUT}/docs/README.md 与机器摘要，核对 CK 主表的比较进度、失败与缺口，不手写统计。
+  - 调用 UTProject(action="scaffold") 更新工作区根 README.md 的导航和 {OUT}/docs/Report.md 的模板骨架，核对工程、规格、用例和结果路径。已有用户 README.md 时沿用原文。
+  - 当前有效完整运行的失败节点（含设施自检）逐例与 open 报告一一对账，核对 BUG 和 CASE 编号、首错及复验条件。旧轮记录保留历史原义。调用 UTProject(action="summary") 更新 {OUT}/docs/Report.md 与机器摘要，核对 CK 主表的比较进度、失败与缺口，不手写统计。
   - 《缺陷报告》写 UT 本次查到的事实，给出对应的 RTL 文件、行号和本例波形时刻；只在日志里看到的值要注明来自日志。 依据不足时，写还要查什么，并分类为 unconfirmed。第 10 节只有在有依据时才给修改建议，并注明未应用、未复验； 第 11 节分别列出修复后的预期和实测结果。
   - 对 rtl 首错，用 WaveInfo 选定本例信号、触发前后窗口和 at_time，按 guide_doc/ut_waveform.md 提交 observation_id 和 analysis，发布时自动生成波形定位链接。
   - 按 docs/bugs/issue_template.md 的题录、七行问题摘要和十三个编号章节撰写每份 CASE。首次用 UTProject(action="export_case", report="docs/bugs/open/<CASE 目录名>/report.md", markdown=...) 发布全文及 kind 为 issue，不先创建目录；已发布的只传 report 核验。核对报告从实际引脚、受验 RTL 到首错输出可追溯； 没有内部可见性时，注明证据边界。
   - 总报告直接链接每例在册的 report.md，整个 CASE 目录即可交给设计。没有失败用例时不建 CASE 目录。 本阶段不预建 reproduce.md 或 fix.md；已启用后续处理时，由下一阶段追加验收过的记录。
-  - 在生成摘要块之外，说明本任务的实际验收范围、已知 gap、覆盖是否要求采集和复核、设施状态及下一步。 自动摘要未体现的缺口不能静默消失，也不能把原始 FAIL 改成 PASS。
+  - 使用 UTProject(action="summary") 更新中文报告和机器摘要。补充必要事实时维护对应规格、审阅或逐例问题记录，再重新汇总。核对报告中的 DUT FAIL、证据缺口和下一步。
   - 有证据的 FAIL 或 INCOMPLETE，按原任务允许的范围如实报告。当前完整运行的功能覆盖未达标时， 可以生成摘要，但本阶段不能算完成；硬件通过、RTL 根因确认等目标未达到时，明确说明阻塞。
   - 有 StageWork 时，交付之后新做的验证也要用本轮回执核对，不得拿旧报告的覆盖审阅证明新全量已复核。 交接前分别记录当前回执、可独立完成的修正和需要负责人答复的问题；遇到覆盖复核引用旧回执时， 先修审阅再交接，不因其他项目缺协议定义而暂停这项工作。
   skill_list:
@@ -904,7 +905,7 @@ stage:
       project: '{OUT}'
       dut: '{DUT}'
   output_files:
-  - '{OUT}/docs/README.md'
+  - '{OUT}/docs/Report.md'
   - '{OUT}/docs/delivery-summary.json'
 - name: follow_up_failed_cases
   desc: 跟进选定的失败用例

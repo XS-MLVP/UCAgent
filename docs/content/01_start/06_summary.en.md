@@ -1,7 +1,7 @@
 
 # Check the ToffeeUT delivery report
 
-After full verification, open `docs/README.md` to find out what ran, which tests failed and which requirements remain unverified. If you have the simulation report `coverage.html` open, follow the [four Adder tests](adder_lab.md) to read its charts.
+After full verification, open `docs/Report.md` to find out what ran, which tests failed and which requirements remain unverified. If you have the simulation report `coverage.html` open, follow the [four Adder tests](adder_lab.md) to read its charts.
 
 ## 1. Locate the delivery {#workspace-structure}
 
@@ -9,27 +9,27 @@ After full verification, open `docs/README.md` to find out what ran, which tests
 
 > Check the accepted report for task-000001. What ran, which tests did not pass, and which requirements are still unverified? Include the execution ID, run ID and report path.
 
-**For a direct launch**, open `ut_project/docs/README.md` in the [task workspace](../04_case/toffee_ut/project.md#workspace). The same directory holds the machine-readable `delivery-summary.json`. If you [selected specific stages](../04_case/toffee_ut/ut.md#scope), make sure delivery was in scope before relying on a report that could be from an earlier task.
+**For a direct launch**, open `ut_project/docs/Report.md` in the [task workspace](../04_case/toffee_ut/project.md#workspace). The same directory holds the machine-readable `delivery-summary.json`. If you [selected specific stages](../04_case/toffee_ut/ut.md#scope), make sure delivery was in scope before relying on a report that could be from an earlier task.
 
 ## 2. Check what ran {#key-artifacts}
 
-1. Find **Run** under **ToffeeUT result**. It identifies one simulation, such as `results/<run-id>`. One task can have many runs. Check [the records for the referenced run](../04_case/toffee_ut/project.md#run-files).
-2. Check **Full selection**. `true` means the run selected all registered tests. It says nothing about whether every test passed or every requirement was verified.
-3. Under **FG / FC / CK verification progress**, trace a functional group (FG) to a feature requirement (FC) and checkpoint (CK). **Compared / planned** counts each planned check once, including failed comparisons. Read **Result** and **Scope and evidence gaps** to see what still lacks evidence.
-4. Find the full test name under **Detailed cases** (the pytest node ID, including any parameters in brackets). Look for its registered issue report (CASE) under **Bug / issue records**.
+1. Find **本轮运行** under **ToffeeUT 验证结果**. It identifies one simulation, such as `results/<run-id>`. One task can have many runs. Check [the records for the referenced run](../04_case/toffee_ut/project.md#run-files).
+2. Check **全量选择**. `true` means the run selected all registered tests. It says nothing about whether every test passed or every requirement was verified.
+3. Under **FG / FC / CK 验证进度**, trace a functional group (FG) to a feature requirement (FC) and checkpoint (CK). **已比较 / 计划** counts each planned check once, including failed comparisons. Read **结果** and **验证范围与证据缺口** to see what still lacks evidence.
+4. Find the full test name under **逐例运行详情** (the pytest node ID, including any parameters in brackets). Look for its registered issue report (CASE) under **Bug 与逐例问题记录**.
 
-For example, suppose the plan calls for separate checks of the sum and the carry. Comparing the sum ten times still gives **1 / 2** until you check the carry. Once both have been compared, progress reads **2 / 2**. Check **Result** to see whether they passed.
+For example, suppose the plan calls for separate checks of the sum and the carry. Comparing the sum ten times still gives **1 / 2** until you check the carry. Once both have been compared, progress reads **2 / 2**. Check **结果** to see whether they passed.
 
 If a test fails during the call phase but no individual comparison failed, start with `checkpoints_for_review` in `delivery-summary.json`. For example, if it lists `C1`, get the full node ID from `checkpoints.C1.unmapped_failures`. Check `phases.call.comparisons` in the same run's `cases.json` and read the failure log. The flag means the test shares a scenario with `C1`. It does not establish that a comparison for `C1` failed.
 
 ## 3. Read the delivery status {#read-the-delivery-status}
 
-**Run**, **Full selection** and **Delivery status** correspond to `run`, `full_selection` and `status` in `delivery-summary.json`.
+**本轮运行**, **全量选择** and **交付状态** correspond to `run`, `full_selection` and `status` in `delivery-summary.json`.
 
 | Delivery status | Meaning and next step |
 | --- | --- |
 | `FAIL` | At least one test node has status `FAIL`, `ERROR`, `XPASS` or `INCOMPLETE`. Find it in `failing_nodes` and [investigate the first mismatch](../04_case/toffee_ut/failures.md). |
-| `INCOMPLETE` | No such failing nodes, but gaps remain. Examples include unconfirmed requirements, missing scenarios, unmet coverage goals or `UNCERTAIN`, `SKIP` or `XFAIL` results. Read **Scope and evidence gaps**. |
+| `INCOMPLETE` | No such failing nodes, but gaps remain. Examples include unconfirmed requirements, missing scenarios, unmet coverage goals or `UNCERTAIN`, `SKIP` or `XFAIL` results. Read **验证范围与证据缺口**. |
 | `PASS` | The tests and evidence in scope meet the delivery criteria. The conclusion applies only to the current inputs, specification and verification scope. |
 
 **Report status and workflow acceptance are separate.** An `INCOMPLETE` test node blocks the run receipt, while `ERROR`, `XPASS`, failed self-tests, and unresolved verification-environment failures block final delivery. By contrast, an accepted delivery can still contain a real DUT `FAIL`—in that case, [choose a review path](../04_case/toffee_ut/failures.md#next).

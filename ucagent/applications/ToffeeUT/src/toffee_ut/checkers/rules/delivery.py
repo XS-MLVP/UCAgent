@@ -10,7 +10,10 @@ from pathlib import Path
 from ...workspace.specifications import REVIEW_KEYS_WITH_RUN, read_spec
 from .coverage_model import functional_coverage_blocker
 from ...workspace.paths import local_path, review_source
-from ...verification_report.rendering import SUMMARY_JSON, machine_summary, render_summary, summary_block_slice
+from ...verification_report.rendering import (SUMMARY_JSON, WORKSPACE_README_START, machine_summary,
+                                              render_summary, render_workspace_readme, validate_report,
+                                              validate_workspace_readme)
+from ...workspace.project_setup import inspect_inputs
 
 
 def _stage_in_scope(ctx, stage_name):
@@ -401,7 +404,7 @@ def final(ctx):
     if blocker := functional_coverage_blocker(data, ctx.project, "final"):
         return blocker
 
-    report = local_path(ctx.workspace, (Path(ctx.project) / "docs/README.md").as_posix())
+    report = local_path(ctx.workspace, (Path(ctx.project) / "docs/Report.md").as_posix())
     machine = local_path(ctx.workspace, (Path(ctx.project) / SUMMARY_JSON).as_posix())
     machine_matches = False
     if machine.is_file():
@@ -417,19 +420,26 @@ def final(ctx):
             artifact=(Path(ctx.project) / SUMMARY_JSON).as_posix(),
             observed={"run": data["run"]},
             expected="机器摘要就是当前证据的交付投影，摘要与本次运行一致。")
-    text = report.read_bytes()
     try:
-        block = summary_block_slice(text)
-    except ValueError:
-        block = None
-    if block is None or text[block] != render_summary(data).encode('utf-8'):
+        validate_report(report.read_bytes(), ctx.dut, expected_summary=render_summary(data).encode('utf-8'))
+    except (OSError, ValueError) as error:
         return ctx.failure(
             "UT_FINAL_SUMMARY_STALE",
-            "人类可读报告中由本工作流维护的交付区块缺失、起止标记异常，或内容与当前证据不一致。",
-            "对当前运行调用 UTProject(action='summary') 重新生成该区块，只更新受维护的摘要部分，"
-            "不要手改区块正文或标记，然后执行 Check。",
-            artifact=(Path(ctx.project) / "docs/README.md").as_posix(),
+            f"中文交付报告缺失、格式错误或与当前证据不一致。{str(error)[:800]}",
+            "按诊断修正报告标题或标记，调用 UTProject(action='summary') 更新摘要，然后执行 Check。",
+            artifact=(Path(ctx.project) / "docs/Report.md").as_posix(),
             observed={"run": data["run"]},
             expected="报告中的受维护区块是当前证据渲染出的最新摘要。")
+    try:
+        readme = local_path(ctx.workspace, 'README.md').read_bytes()
+        if WORKSPACE_README_START.encode() in readme:
+            inventory = inspect_inputs(ctx.workspace, ctx.dut, ctx.project, layout=ctx.layout)
+            expected = render_workspace_readme(ctx.dut, ctx.project, ctx.layout, inventory)
+            validate_workspace_readme(readme, ctx.dut, ctx.project, expected_text=expected)
+    except (OSError, ValueError) as error:
+        return ctx.failure(
+            "UT_FINAL_NAVIGATION_INVALID", f"工作区 README.md 缺失或导航与当前工程不符。{str(error)[:800]}",
+            "调用 UTProject(action='scaffold') 生成工作区目录说明，再执行 Check。",
+            artifact="README.md", expected="工作区入口列出当前工程、规格、用例和报告路径。")
     return ctx.success(**_delivery_facts(data),
                        note="工作流交付完成不代表所有硬件行为都已通过。")

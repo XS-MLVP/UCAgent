@@ -14,7 +14,7 @@ from toffee_ut.verification_report.summary import delivery_data, summarize
 from toffee_ut.simulation.dut_build import build_dut
 from toffee_ut.checkers import ToffeeUTChecker
 from toffee_ut.workspace.paths import digest, source_identity, write_json
-from toffee_ut.workspace.project_setup import inspect_inputs
+from toffee_ut.workspace.project_setup import inspect_inputs, scaffold
 from toffee_ut.tools import UTProject
 from ucagent.util.config import Config
 
@@ -33,7 +33,7 @@ def test_native_index_preserves_case_identity_and_backend(project, checked_evide
     identity.update(simulator='gsim', waveform_format='fst')
     data = delivery_data(project, 'Block', 'ut_project')
     assert len(data['provenance']['native_builds']) == 1
-    assert 'unit-only' in next(line for line in render_summary(data).splitlines() if 'matching build IDs' in line)
+    assert 'unit-only' in next(line for line in render_summary(data).splitlines() if '匹配的构建 ID' in line)
     manifest['artifacts'].pop(0)
     case['status'] = 'FAIL'
     case['phases']['call']['outcome'] = 'failed'
@@ -59,6 +59,7 @@ def synthetic_report_evidence(project, contract_writer, monkeypatch):
     contract_writer(design_path, design)
     write_json(root / "results/input_inventory.json", inspect_inputs(
         project, "Block", documents=[], rtl_dirs=["inputs/Block.sv"], mode="derive"))
+    scaffold(project, "Block")
     contract_writer(root / "docs/reviews/Block-static-review.md", {
         "kind": "static_review", "dut": "Block", "candidates": [],
         "sources": [{"path": "inputs/Block.sv",
@@ -198,16 +199,20 @@ def test_skeleton_assertions_and_parallel_role_layout_are_rejected(project):
 
 @pytest.mark.parametrize("before,after", [
     ("(delivery-summary.json)", "(unrelated.json)"),
-    ("Delivery status: INCOMPLETE", "Delivery status: FAIL"),
-    ("Full selection: true", "Full selection: false"),
-    ("| functional | 1 |", "| functional | 9 |"),
-    ("not established by this run receipt", "proved by this run receipt"),
+    ("交付状态：INCOMPLETE", "交付状态：FAIL"),
+    ("全量选择：true", "全量选择：false"),
+    ("| 功能候选 | 1 |", "| 功能候选 | 9 |"),
+    ("本轮回执不证明", "本轮回执证明"),
     ("[C1](#case-1)", "[C1](#case-9)"),
 ])
 def test_current_summary_is_machine_derived_and_manual_status_changes_fail(project, synthetic_report_evidence, before, after):
     """The final gate verifies the entire generated block, not just its structured totals."""
-    path = project / "ut_project/docs/README.md"
-    path.write_text("\n# User notes\n\nKeep this paragraph.\n")
+    path = project / "ut_project/docs/Report.md"
+    from toffee_ut.verification_report.rendering import render_report_template
+
+    template = render_report_template("Block")
+    path.write_text(template.replace("<!-- toffee-ut-summary:start -->",
+                                     "Keep this paragraph.\n\n<!-- toffee-ut-summary:start -->"))
     result = summarize(project, "Block", "ut_project")
     assert result["status"] == "INCOMPLETE"  # The underlying requirement remains inferred.
     assert audit_project(project, "Block", phase="final")["ok"]
@@ -219,12 +224,29 @@ def test_current_summary_is_machine_derived_and_manual_status_changes_fail(proje
     assert not audit_project(project, "Block", phase="final")["ok"]
 
 
+@pytest.mark.parametrize('change', ['missing', 'edited'])
+def test_final_validates_workspace_navigation_and_scaffold_repairs_it(project, synthetic_report_evidence, change):
+    """A missing navigation page or a changed registered path fails the delivery gate."""
+    summarize(project, 'Block', 'ut_project')
+    path = project / 'README.md'
+    if change == 'missing':
+        path.unlink()
+    else:
+        path.write_text(path.read_text().replace('ut_project/docs/Report.md', 'wrong/Report.md'))
+    result = audit_project(project, 'Block', phase='final')
+    assert result['error_code'] == 'UT_FINAL_NAVIGATION_INVALID'
+    assert result['artifact'] == 'README.md' and 'scaffold' in result['next_action']
+    scaffold(project, 'Block')
+    assert audit_project(project, 'Block', phase='final')['ok']
+
+
 def test_summary_preserves_user_bytes_and_raw_evidence_and_is_idempotent(project, synthetic_report_evidence):
     """Replacing or appending the block never normalizes user newlines or trailing bytes."""
     from toffee_ut.verification_report.rendering import SUMMARY_END, SUMMARY_START
 
-    path = project / "ut_project/docs/README.md"
-    prefix, suffix = b"\r\n# User notes\r\n\r\nPreserve spaces.  \r\n", b"\r\nTail.  \t"
+    path = project / "ut_project/docs/Report.md"
+    prefix = "\r\n# Block 单元验证报告\r\n\r\nPreserve spaces.  \r\n".encode("utf-8")
+    suffix = b"\r\nTail.  \t"
     path.write_bytes(prefix + SUMMARY_START.encode() + b"old block" + SUMMARY_END.encode() + suffix)
     raw = deepcopy(synthetic_report_evidence)
     run = project / "ut_project/results/report-fixture"
@@ -328,10 +350,10 @@ def test_summary_binds_phases_and_multiple_case_reports_without_changing_verdict
     assert data["status"] == "FAIL" and len(data["issues"]) == 2
     assert data["issue_problems"] == []
     assert data["case_counts"]["functional"] == {"total": 2, "outcomes": {"FAIL": 2}}
-    path = project / "ut_project/docs/README.md"
+    path = project / "ut_project/docs/Report.md"
     report = path.read_text()
     assert "Actual captured failure &#124; &lt;/details&gt;" in report
-    assert "BUG / CASE" in report and "sharing a BUG number is not a root-cause" in report
+    assert "BUG / CASE" in report and "共用 BUG 编号不代表根因已经确认" in report
     assert audit_project(project, "Block", phase="final")["ok"]
     index = path.parent / 'bugs/Block-root-causes.md'
     assert data['progress']['cell_results'] == {'FAIL': 1}
@@ -350,7 +372,7 @@ def test_summary_binds_phases_and_multiple_case_reports_without_changing_verdict
     contract_writer(index, record)
     annotated = summarize(project, 'Block', 'ut_project')
     assert annotated == {**data, 'rca': {'RCA-ONE': {**hypothesis, 'failed_checks': ['C1']}}}
-    assert 'Cross-CASE hypotheses' in path.read_text() and path.read_text().count('RCA-ONE') == 1
+    assert '跨 CASE 假设' in path.read_text() and path.read_text().count('RCA-ONE') == 1
     assert audit_project(project, 'Block', phase='final')['ok']
     index.unlink()
     assert summarize(project, 'Block', 'ut_project') == data and path.read_text() == report
@@ -496,9 +518,10 @@ def test_malformed_owned_boundaries_are_rejected_without_rewriting_user_content(
     """Byte preservation does not allow missing, duplicated or inverted ownership markers."""
     from toffee_ut.verification_report.rendering import SUMMARY_END, SUMMARY_START
 
-    path = project / "ut_project/docs/README.md"
-    text = {"missing_end": SUMMARY_START, "duplicate_start": SUMMARY_START * 2 + SUMMARY_END,
-            "reversed": SUMMARY_END + SUMMARY_START}[markers]
+    path = project / "ut_project/docs/Report.md"
+    text = "\n# Block 单元验证报告\n\n" + {
+        "missing_end": SUMMARY_START, "duplicate_start": SUMMARY_START * 2 + SUMMARY_END,
+        "reversed": SUMMARY_END + SUMMARY_START}[markers]
     path.write_bytes(text.encode())
     assert not audit_project(project, "Block", phase="final")["ok"]
     with pytest.raises(ValueError, match="汇总起止标记格式有误"):
@@ -586,8 +609,8 @@ def test_unmapped_native_failure_requires_review_without_inventing_a_cell_failur
     assert data['checkpoints']['C1']['status'] == 'INCOMPLETE' and not data['checkpoints']['C1']['cases']
     assert data['matrix']['M1']['comparisons'] == ({node: 'PASS', other: 'PASS'} if comparisons else {node: 'PASS'})
     assert data['progress']['cell_results'] == {'PASS': 1} and data['progress']['percent'] == 100
-    report = (docs / 'README.md').read_text()
-    link = re.search(r'Review same-scenario failures without a failed cell: \[C(\d+)\]\(#case-\1\)', report)
+    report = (docs / 'Report.md').read_text()
+    link = re.search(r'复核同场景中未归入失败矩阵项的失败用例：\[C(\d+)\]\(#case-\1\)', report)
     assert link and f'<summary>C{link[1]} · FAIL ·' in report
     failed['selftest'] = True
     assert delivery_data(project, 'Block', 'ut_project')['checkpoints']['C1']['status'] == 'PASS'
@@ -609,7 +632,7 @@ def test_same_scenario_and_ck_cannot_hide_an_unreached_outcome(project, checked_
     assert data['status'] == 'INCOMPLETE' and data['functional_coverage']['coverage'] == 100
     assert data['matrix']['M2']['comparisons'] == {} and data['checkpoints']['C1']['coverage'][0]['hit']
     assert data['progress']['percent'] == 50 and data['progress']['cell_results'] == {'PASS': 1, 'MISSING': 1}
-    report = (project / 'ut_project/docs/README.md').read_text()
+    report = (project / 'ut_project/docs/Report.md').read_text()
     assert report.count('| G1 | R1 | C1 |') == 1 and '1 / 2 | INCOMPLETE |' in report
     assert 'M2 | zero boundary | planned | —' in report and 'functional-coverage.json)' in report
     assert audit_project(project, 'Block', phase='case_batch')['observed']['missing_cells'] == ['M2']

@@ -17,12 +17,13 @@
 workspace/Adder/             # 任务工作区
 ├── Adder/                   # RTL 和独立需求
 ├── guide_doc/               # 给 Agent 的运行指南
+├── README.md                # 工作区入口与关键文件路径
 ├── .ucagent/                # 任务进度、历史和运行配置
 └── ut_project/              # Toffee 工程
     ├── workspace.json       # 规格、测试环境和用例的登记位置
     ├── dut/Adder/           # 编译后的 DUT 包
     ├── tests/               # 本例的用例目录
-    ├── docs/                # 规格、CASE 和交付报告
+    ├── docs/                # 规格、CASE、中文 Report.md 和机器摘要
     └── results/             # 输入清单、构建和仿真记录
 ```
 
@@ -44,7 +45,7 @@ workspace/Adder/             # 任务工作区
 
 ## 从一轮运行找到文件 {#run-files}
 
-同一个工程里通常会跑很多轮测试。看交付结果时，先从 `docs/README.md` 的 **Run** 或 `docs/delivery-summary.json` 的 `run` 找到本次交付引用的运行目录；查中间结果则用 `RunToffee` 返回的运行 ID，不要靠文件修改时间去猜。
+工作区根 `README.md` 列出工程、规格、用例、问题报告和运行结果的关键路径。若启动输入已经提供根级 README，脚手架会保留其原文，不会把生成的导航说明写进来源资料。工程内的 `docs/Report.md` 是中文交付入口，`docs/delivery-summary.json` 保存机器摘要。同一个工程里通常会跑很多轮测试，先从 `docs/Report.md` 的本轮运行链接或机器摘要中的 `run` 找到对应的运行目录；查中间结果则用 `RunToffee` 返回的运行 ID，不要靠文件修改时间去猜。
 
 | 想核对什么 | 在工程内查看 |
 | --- | --- |
