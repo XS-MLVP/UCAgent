@@ -2,6 +2,8 @@
 
 import json
 import threading
+import time
+from unittest.mock import Mock
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -318,7 +320,7 @@ def test_pause_request_waits_for_user_then_resumes_planning(tmp_path, monkeypatc
 @pytest.mark.parametrize("action", ["pause", "timeout"])
 def test_inflight_planner_retains_ownership_and_cannot_submit_late(tmp_path, monkeypatch, action):
     """A non-interruptible model call keeps ownership; its late plan never starts a sub."""
-    value = make_agent(tmp_path, limits={"super_timeout_seconds": 0.1 if action == "timeout" else 5})
+    value = make_agent(tmp_path, limits={"super_timeout_seconds": 5})
     entered, release = threading.Event(), threading.Event()
     def decide(context, turn):
         """Represent a provider that returns only after cancellation or deadline expiry."""
@@ -332,7 +334,10 @@ def test_inflight_planner_retains_ownership_and_cannot_submit_late(tmp_path, mon
         if action == "pause":
             value.set_break(True)
         else:
-            threading.Event().wait(0.15)
+            # Advance only the supervisor clock once the provider is in flight.
+            clock = Mock(wraps=time)
+            clock.monotonic.return_value = time.monotonic() + 6
+            monkeypatch.setattr("ucagent.core.multi_agent.super_agent.service.time", clock)
         assert value.multi_agent.has_active()
         release.set()
         value.multi_agent.workflow_thread.join(4)
