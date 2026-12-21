@@ -1,4 +1,4 @@
-/* Shared file preview styles for the dashboard and standalone CMD pages. */
+/* Shared styles for dashboard file previews and standalone workspace views. */
 /* ── view with line numbers ── */
 .view-wrap{display:flex;height:100%;overflow:hidden;border-radius:var(--radius);background:var(--bg)}
 .view-gutter{background:var(--bg2);color:var(--text-dim);font-family:var(--mono);font-size:12px;line-height:1.6;padding:12px 8px;text-align:right;user-select:none;overflow:hidden;min-width:42px;border-right:1px solid var(--border);white-space:pre;flex-shrink:0}
@@ -26,17 +26,31 @@
 .file-markdown ul,.file-markdown ol{padding-left:22px;margin:4px 0}
 .file-markdown li{margin:2px 0}
 .file-markdown hr{border:none;border-top:1px solid var(--border);margin:10px 0}
-.file-preview-page {
+.workspace-view-page {
   --bg:#0f1117;
   --bg2:#1a1d25;
   --bg3:#22262f;
-  --border:#2e3340;
-  --text:#c8cdd6;
-  --text-bright:#e8ecf2;
-  --text-dim:#9aa3b1;
-  --accent:#76adff;
+  --border:#2e3248;
+  --text:#e2e8f0;
+  --text-bright:#f8fafc;
+  --text-dim:#8892a4;
+  --accent:#6366f1;
   --radius:6px;
   --mono:"Consolas","Menlo",monospace;
+  color-scheme:dark;
+}
+.workspace-view-page[data-theme="light"] {color-scheme:light}
+.workspace-view-page[data-theme="light"] .file-code {
+  :is(.hljs-comment,.hljs-quote) {color:var(--text-dim)}
+  :is(.hljs-doctag,.hljs-formula,.hljs-keyword) {color:#7c3aed}
+  :is(.hljs-deletion,.hljs-name,.hljs-section,.hljs-selector-tag,.hljs-subst) {color:#b91c1c}
+  .hljs-literal {color:#0e7490}
+  :is(.hljs-addition,.hljs-attribute,.hljs-regexp,.hljs-string) {color:#166534}
+  :is(.hljs-attr,.hljs-number,.hljs-selector-attr,.hljs-selector-class,.hljs-selector-pseudo,
+      .hljs-template-variable,.hljs-type,.hljs-variable,.hljs-built_in) {color:#92400e}
+  :is(.hljs-bullet,.hljs-link,.hljs-meta,.hljs-selector-id,.hljs-symbol,.hljs-title) {color:var(--accent2)}
+}
+.file-preview-page {
   display:flex;
   flex-direction:column;
   height:100vh;
@@ -45,7 +59,6 @@
   font:14px system-ui,sans-serif;
   background:var(--bg);
   color:var(--text);
-  color-scheme:dark;
 }
 .file-preview-page > header {
   display:flex;
@@ -73,3 +86,13 @@
 #file-preview .file-markdown img {height:auto}
 #file-preview .file-image {margin:20px auto}
 #file-preview .file-frame {display:block}
+.workspace-directory {overflow:auto;padding:4px 20px}
+.workspace-directory ul {list-style:none;margin:0;padding:0}
+.workspace-directory li + li {border-top:1px solid var(--border)}
+.workspace-directory a {
+  display:block;
+  padding:9px 0;
+  color:var(--accent);
+  font-family:var(--mono);
+  overflow-wrap:anywhere;
+}

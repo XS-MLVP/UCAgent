@@ -49,11 +49,25 @@ def preview_services(tmp_path, monkeypatch):
     (child / "api").mkdir()
     (child / "api/report.py").write_text("print('hello')\n", encoding="utf-8")
 
+    master_root = tmp_path / "master"
+    for workspace in (child, master_root):
+        results = workspace / "ut_project/results"
+        (results / "run #1").mkdir(parents=True)
+        (results / "<report> #?.md").write_text("# Directory report", encoding="utf-8")
+        (results / "example.py").write_text("def example():\n    return 'directory report'\n", encoding="utf-8")
+        (results / "archive #?.bin").write_bytes(b"\x00results")
+        (results / "outside").symlink_to(tmp_path, target_is_directory=True)
+        if hasattr(os, "mkfifo"):
+            os.mkfifo(results / "live-pipe")
+    (root / "ut_project/results").mkdir(parents=True)
+    (root / "ut_project/results/wrong.txt").write_text("Outside the selected child", encoding="utf-8")
+
     cmd = ControlApiServer(Controller(SimpleNamespace(
         workspace=str(root), cfg=Config({"cmd_api": {"xpra": {}, "waveform_viewers": {}}}),
     )), port=0, sock="", password="child-preview")
-    master = MasterApiServer(workspace=str(tmp_path / "master"), port=0, sock="", password="master-preview",
+    master = MasterApiServer(workspace=str(master_root), port=0, sock="", password="master-preview",
                              cfg=Config({"launch": {"file_browser_roots": []}}).freeze())
+    (master_root / "private-alias").symlink_to(master_root / ".ucagent/master_db", target_is_directory=True)
     try:
         assert cmd.start()[0]
         service = {"status": "running", "password": cmd.password, "tcp_url": cmd.url()}
@@ -64,6 +78,7 @@ def preview_services(tmp_path, monkeypatch):
         assert master.start()[0]
         master_url = master.url().replace("0.0.0.0", "127.0.0.1")
         yield {
+            "master": (master_url, "", master.password),
             "direct": (cmd.url(), "", cmd.password),
             "task": (master_url, "/task/child/cmd", master.password),
             "agent": (master_url, "/agent/child/cmd", master.password),
@@ -71,6 +86,137 @@ def preview_services(tmp_path, monkeypatch):
     finally:
         master.stop()
         cmd.stop()
+
+
+@pytest.mark.parametrize("target", ["master", "direct", "task", "agent"])
+def test_workspace_directory_view(preview_services, target):
+    """Follow directory and file links under the same service and workspace."""
+    base, prefix, password = preview_services[target]
+    view = prefix + "/view"
+    selection = "" if target == "master" else "sub_workspace=child%20space&"
+    query = "?" + selection + "flag=a%2Bb&mode=results"
+    escaped_query = query.replace("&", "&amp;")
+    directory = view + "/ut_project/results"
+    child = directory + "/run%20%231"
+    report = directory + "/%3Creport%3E%20%23%3F.md"
+    binary = directory + "/archive%20%23%3F.bin"
+
+    with httpx.Client(base_url=base) as client:
+        assert client.get(directory + query).status_code == 401
+        assert client.get(report + query).status_code == 401
+        assert client.get(prefix + "/workspace/ut_project/results/archive%20%23%3F.bin" + query).status_code == 401
+        assert client.get(prefix + "/api/file", params={"path": "ut_project/results/<report> #?.md"}).status_code == 401
+        client.auth = ("user", password)
+
+        listing = client.get(directory + query)
+        assert listing.status_code == 200, listing.text
+        assert listing.headers["content-type"].startswith("text/html")
+        assert prefix + "/static/share/file-preview.css" in listing.text
+        assert f'href="{child}{escaped_query}">run #1/</a>' in listing.text
+        assert f'href="{report}{escaped_query}">&lt;report&gt; #?.md</a>' in listing.text
+        assert f'href="{binary}{escaped_query}"' in listing.text
+        assert f'href="{view}/ut_project{escaped_query}">Parent directory</a>' in listing.text
+        assert "wrong.txt" not in listing.text
+        assert "outside" not in listing.text
+        assert "live-pipe" not in listing.text
+
+        assert client.get(directory + "/" + query).text == listing.text
+        head = client.head(directory + query)
+        assert head.status_code == 200 and head.content == b""
+        for root in (view, view + "/"):
+            root_listing = client.get(root + query)
+            assert root_listing.status_code == 200, root_listing.text
+            assert "Parent directory" not in root_listing.text
+        assert "This directory is empty." in client.get(child + query).text
+        assert 'data-kind="markdown"' in client.get(report + query).text
+        raw = client.get(binary + query, follow_redirects=True)
+        assert raw.content == b"\x00results"
+        if target == "master":
+            assert raw.headers["content-security-policy"] == "sandbox allow-scripts"
+        assert client.get(directory + "/outside" + query).status_code == 403
+        assert client.get(directory + "/missing" + query).status_code == 404
+        assert client.post(directory + query).status_code == 405
+
+
+def test_master_directory_view_excludes_private_server_state(preview_services):
+    """Do not expose the Master database or connection credentials through workspace views."""
+    base, _, password = preview_services["master"]
+    with httpx.Client(base_url=base, auth=("user", password)) as client:
+        assert "master_db" not in client.get("/view/.ucagent").text
+        assert "private-alias" not in client.get("/view/").text
+        for directory in (".ucagent/master_db", "private-alias"):
+            assert client.get("/view/" + directory).status_code == 403
+            path = directory + "/connection.json"
+            assert client.get("/workspace/" + path).status_code == 403
+            assert client.get("/api/file", params={"path": path}).status_code == 403
+
+
+@pytest.mark.skipif(os.environ.get("UCAGENT_RUN_FILE_PREVIEW_BROWSER_TESTS") != "1",
+                    reason="Requires opt-in Playwright browsers")
+@pytest.mark.parametrize("target", ["master", "task"])
+def test_directory_navigation_in_browser(preview_services, target):
+    """Navigate into a child directory, back to its parent and into a Markdown preview."""
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    base, prefix, password = preview_services[target]
+    selection = "" if target == "master" else "?sub_workspace=child%20space"
+    with playwright_api.sync_playwright() as playwright:
+        browser = launch_browser(playwright, "webkit")
+        try:
+            page = browser.new_page(http_credentials={"username": "user", "password": password})
+            page.goto(base + prefix + "/view/ut_project/results" + selection)
+            page.get_by_role("link", name="run #1/").click()
+            playwright_api.expect(page.get_by_text("This directory is empty.")).to_be_visible()
+            page.get_by_role("link", name="Parent directory").click()
+            page.get_by_role("link", name="<report> #?.md").click()
+            playwright_api.expect(page.get_by_role("heading", name="Directory report")).to_be_visible()
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("UCAGENT_RUN_FILE_PREVIEW_BROWSER_TESTS") != "1",
+                    reason="Requires opt-in Playwright browsers")
+@pytest.mark.parametrize("target", ["master", "task", "agent"])
+def test_workspace_views_follow_master_theme_in_browser(preview_services, target):
+    """Apply the saved Master palette and follow theme changes across open tabs."""
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    expect = playwright_api.expect
+    base, prefix, password = preview_services[target]
+    directory = base + prefix + "/view/ut_project/results"
+    selection = "" if target == "master" else "?sub_workspace=child%20space"
+    with playwright_api.sync_playwright() as playwright:
+        browser = launch_browser(playwright, "webkit")
+        context = browser.new_context(http_credentials={"username": "user", "password": password})
+        try:
+            dashboard = context.new_page()
+            dashboard.goto(base + "/")
+            themes = dashboard.get_by_role("group", name="Theme switcher")
+            themes.get_by_role("button", name="Light").click()
+            light_background = dashboard.locator("body").evaluate("body => getComputedStyle(body).backgroundColor")
+
+            listing = context.new_page()
+            listing.goto(directory + selection)
+            expect(listing.locator("html")).to_have_attribute("data-theme", "light")
+            expect(listing.locator("html")).to_have_css("color-scheme", "light")
+            expect(listing.locator("body")).to_have_css("background-color", light_background)
+
+            preview = context.new_page()
+            preview.goto(directory + "/example.py" + selection)
+            expect(preview.locator("#file-preview .file-code")).to_have_css("background-color", light_background)
+            expect(preview.locator(".hljs-keyword").first).to_have_css("color", "rgb(124, 58, 237)")
+
+            themes.get_by_role("button", name="Graphite").click()
+            graphite_background = dashboard.locator("body").evaluate("body => getComputedStyle(body).backgroundColor")
+            expect(listing.locator("html")).to_have_attribute("data-theme", "graphite")
+            expect(preview.locator("html")).to_have_css("color-scheme", "dark")
+            expect(preview.locator("body")).to_have_css("background-color", graphite_background)
+
+            themes.get_by_role("button", name="Dark").click()
+            expect(preview.locator("html")).to_have_attribute("data-theme", "dark")
+            listing.reload()
+            expect(listing.locator("html")).to_have_attribute("data-theme", "dark")
+        finally:
+            context.close()
+            browser.close()
 
 
 @pytest.mark.parametrize("target", ["task", "agent"])

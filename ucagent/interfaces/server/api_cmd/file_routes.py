@@ -6,20 +6,13 @@ import os
 from pathlib import Path
 import tarfile
 import tempfile
-from urllib.parse import quote
 
 from fastapi import File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
-from jinja2 import Template
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
-from ucagent.core.workspace.files import WorkspaceFiles, is_text_file
-
-
-_MARKDOWN_EXTS = {".md", ".markdown"}
-_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico", ".bmp"}
-_HTML_EXTS = {".html", ".htm"}
+from ucagent.core.workspace.files import WorkspaceFiles
 
 
 class FileNewBody(BaseModel):
@@ -68,11 +61,6 @@ def register_file_routes(app, access, queries, request_workspace, *, dut_name):
         for entry in result["data"]:
             entry["mtime_str"] = datetime.fromtimestamp(entry["mtime"]).strftime("%Y-%m-%d %H:%M:%S")
         return {"status": "ok", **result}
-
-    @app.get("/api/file", summary="Read text file content")
-    def read_file_api(request: Request, path: str = Query(...)):
-        """Read text without creating LLM reference-file evidence."""
-        return {"status": "ok", **WorkspaceFiles(request_workspace(request).root).read_text(path)}
 
     @app.post("/api/file/new", summary="Create a new text file (fails if already exists)")
     def new_file(body: FileNewBody, request: Request):
@@ -151,53 +139,3 @@ def register_file_routes(app, access, queries, request_workspace, *, dut_name):
         result = access.delete_subworkspace(path, cleanup_parents=cleanup_parents)
         result["summary"] = summary
         return {"status": "ok", "message": f"Deleted '{result['deleted_path']}'", "data": result}
-
-    @app.get("/workspace", include_in_schema=False)
-    @app.get("/workspace/", include_in_schema=False)
-    def serve_workspace_root():
-        """Keep the workspace root linked to the dashboard."""
-        return RedirectResponse(url="/")
-
-    @app.api_route("/workspace/{path:path}", methods=["GET", "HEAD"], summary="Serve workspace file as static asset")
-    def serve_workspace_file(path: str, request: Request):
-        """Serve an existing in-workspace file through the shared path policy."""
-        target = WorkspaceFiles(request_workspace(request).root).path(path)
-        if not os.path.isfile(target):
-            raise HTTPException(404, f"'{path}' not found or is a directory")
-        media_type, _ = mimetypes.guess_type(target)
-        if Path(target).suffix.lower() in _MARKDOWN_EXTS:
-            media_type = "text/plain"
-        return FileResponse(target, media_type=media_type or "application/octet-stream")
-
-    template_path = Path(__file__).resolve().parents[1] / "templates" / "file_preview.html"
-    template = Template(template_path.read_text(encoding="utf-8"), autoescape=True)
-
-    @app.api_route("/view/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
-    def preview_file(path: str, request: Request):
-        """Render a regular workspace file or redirect to its raw representation."""
-        workspace = request_workspace(request)
-        target = WorkspaceFiles(workspace.root).path(path)
-        if path.endswith("/") or not os.path.isfile(target):
-            raise HTTPException(404, f"'{path}' not found or is a directory")
-
-        raw_url = "/workspace/" + quote(path, safe="/")
-        if request.url.query:
-            raw_url += "?" + request.url.query
-        extension = Path(target).suffix.lower()
-        if extension in _MARKDOWN_EXTS:
-            kind = "markdown"
-        elif extension in _HTML_EXTS:
-            kind = "html"
-        elif extension in _IMAGE_EXTS:
-            kind = "image"
-        elif is_text_file(target):
-            kind = "code"
-        else:
-            return RedirectResponse(raw_url)
-
-        content = template.render(path=path, name=Path(path).name, kind=kind,
-                                  extension=extension.lstrip("."), sub_root=workspace.relative, raw_url=raw_url)
-        response = HTMLResponse(content)
-        if request.method == "HEAD":
-            response.body = b""
-        return response

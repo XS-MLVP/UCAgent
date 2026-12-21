@@ -275,6 +275,10 @@ For stage output files, you can:
 
 The file viewer defaults to approximately 92% of the viewport width and 88% of its height, with scrolling available immediately and fixed header/footer controls. Drag its edges to resize and retain the layout; Reset size in the title bar restores only the file viewer to its large centered default.
 
+Append `/view/ut_project/results` to the Master address to browse that directory in its management workspace. Open `/view/` for the workspace root. Click a directory to open it or a file to preview it. Append the same path to a task or Agent's CMD proxy address to browse that instance's workspace. Master's private database directory is reserved for server use.
+
+Standalone directory and file previews use the theme saved by Master in the current browser. Changing the theme also updates previews already open on the same Master origin.
+
 ### 6.4 Activity and System Logs
 
 The lower-right Output panel provides three live views (long tool outputs and recent command results can be expanded):

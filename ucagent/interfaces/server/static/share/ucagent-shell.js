@@ -1,3 +1,4 @@
+/* Shared theme preferences and page chrome for UCAgent's web pages. */
 (function(){
   var STORAGE_KEY = 'ucagent.theme';
   var META_REFRESH_MS = 30000;
@@ -108,7 +109,7 @@
   function getStoredTheme(){
     try {
       var stored = localStorage.getItem(STORAGE_KEY);
-      if (stored && THEMES[stored]) return stored;
+      if (Object.hasOwn(THEMES, stored)) return stored;
     } catch (err) {}
     return 'dark';
   }
@@ -125,22 +126,22 @@
 
   function ensureFavicon(){
     var link = document.querySelector('link[rel="icon"]');
-    if (!link) {
-      link = document.createElement('link');
-      link.rel = 'icon';
-      document.head.appendChild(link);
-    }
+    if (link) return;
+    link = document.createElement('link');
+    link.rel = 'icon';
     link.type = 'image/svg+xml';
     link.href = '/static/share/ucagent-favicon.svg';
+    document.head.appendChild(link);
   }
 
   function applyTheme(name, persist){
-    var theme = THEMES[name] || THEMES.dark;
+    if (!Object.hasOwn(THEMES, name)) name = 'dark';
+    var theme = THEMES[name];
     var root = document.documentElement;
     Object.keys(theme).forEach(function(key){
       root.style.setProperty(key, theme[key]);
     });
-    root.dataset.theme = THEMES[name] ? name : 'dark';
+    root.dataset.theme = name;
     ensureThemeMeta().setAttribute('content', theme['--theme-color'] || theme['--bg']);
     ensureFavicon();
     if (persist !== false) {
@@ -151,6 +152,19 @@
     });
     updateThemeToggleUI();
     return root.dataset.theme;
+  }
+
+  /** Apply the browser's saved theme on load and when another tab changes it. */
+  function initTheme(){
+    applyTheme(getStoredTheme(), false);
+    window.addEventListener('storage', syncStoredTheme);
+  }
+
+  /** Ignore unrelated storage updates and handle a cleared theme preference. */
+  function syncStoredTheme(event){
+    if (event.storageArea === localStorage && (event.key === STORAGE_KEY || event.key === null)) {
+      applyTheme(getStoredTheme(), false);
+    }
   }
 
   function getTheme(){
@@ -253,7 +267,7 @@
     options = options || {};
     document.body.classList.add('uc-shell-page');
     if (options.fixedFooter) document.body.classList.add('uc-shell-fixed-footer');
-    applyTheme(getStoredTheme(), false);
+    initTheme();
     mountThemeToggle(options.actionsSelector);
     renderFooterText();
     fetchMeta(options.metaUrl || '/api/ui-meta');
@@ -265,6 +279,7 @@
 
   window.UCAgentShell = {
     init: init,
+    initTheme: initTheme,
     applyTheme: applyTheme,
     getTheme: getTheme,
     onThemeChange: onThemeChange,

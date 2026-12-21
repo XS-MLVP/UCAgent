@@ -64,7 +64,7 @@ class ControlApiServer:
     GET  /wave/                        - Dispatch a metadata-based waveform viewer
     POST /api/file/upload              - Upload file (multipart)  (?path=target_dir)
     GET  /workspace/{path}             - Serve workspace files as static assets (redirects to dashboard for root)
-    GET  /view/{file_path}              - Preview a workspace file or redirect to its static URL
+    GET  /view/{path}                   - Browse a workspace directory or preview a file
     GET  /static/{path}                - Serve bundled static assets
     GET  /surfer/ and /surfer/{path}   - Surfer waveform viewer (static)
     GET  /docs, /redoc                 - OpenAPI docs (Swagger UI, ReDoc)
@@ -199,6 +199,7 @@ class ControlApiServer:
 
         app.add_middleware(_AuthMiddleware)
 
+        from ucagent.core.workspace.files import WorkspaceAccessError
         from ucagent.runtime.control.controller import ControlError
 
         @app.exception_handler(ControlError)
@@ -214,20 +215,6 @@ class ControlApiServer:
         control = self.controller
         access = control.workspace_access
         queries = control.workspace_queries
-
-        from ucagent.core.workspace.files import WorkspaceAccessError
-
-        @app.exception_handler(WorkspaceAccessError)
-        async def workspace_error(request, error):
-            """Translate domain file errors at the HTTP boundary."""
-            status = {"invalid_path": 403, "not_found": 404, "conflict": 409}.get(error.code, 400)
-            return _JSONResponse(status_code=status, content={"detail": str(error)})
-
-        @app.exception_handler(PermissionError)
-        async def permission_error(request, error):
-            """Report OS permission failures without attempting chmod escalation."""
-            return _JSONResponse(status_code=403, content={"detail": str(error)})
-
 
         # ── request bodies ─────────────────────────────────────────────
         class CmdBody(BaseModel):
@@ -276,6 +263,8 @@ class ControlApiServer:
 
         from ucagent.interfaces.server.api_cmd.file_routes import register_file_routes
         from ucagent.interfaces.server.api_cmd.stage_routes import register_stage_routes
+        from ucagent.interfaces.server.workspace_view import register_workspace_view_routes
+        register_workspace_view_routes(app, _request_workspace)
         register_file_routes(app, access, queries, _request_workspace,
                              dut_name=getattr(self.agent, "dut_name", "") or "workspace")
         register_stage_routes(app, control, queries, _request_workspace, _strip_ansi)

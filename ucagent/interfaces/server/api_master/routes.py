@@ -1680,6 +1680,20 @@ class RoutesMixin:
             media_type, _ = mimetypes.guess_type(str(abs_path))
             return FileResponse(path=str(abs_path), media_type=media_type or "application/octet-stream")
 
+        from ucagent.interfaces.server.workspace_view import register_workspace_view_routes
+        from ucagent.runtime.workspace.access import WorkspaceTarget
+
+        def _view_workspace(request: Request):
+            """Select the Master management workspace for direct views."""
+            return WorkspaceTarget(self.workspace, "", False)
+
+        register_workspace_view_routes(
+            app, _view_workspace, dependencies=[Depends(_check_password)],
+            private_directory=self._db_dir,
+            # Keep active workspace documents isolated from the Master origin.
+            raw_headers={"Content-Security-Policy": "sandbox allow-scripts", "X-Content-Type-Options": "nosniff"},
+        )
+
         @app.get("/api/task/{task_id}", summary="Managed task detail", dependencies=[Depends(_check_password)])
         def get_task(task_id: str, include_logs: bool = True):
             try:
@@ -1846,6 +1860,8 @@ class RoutesMixin:
                     "'/api/": f"'/task/{task_id}/cmd/api/",
                     '"/workspace': f'"/task/{task_id}/cmd/workspace',
                     "'/workspace": f"'/task/{task_id}/cmd/workspace",
+                    '"/view/': f'"/task/{task_id}/cmd/view/',
+                    "'/view/": f"'/task/{task_id}/cmd/view/",
                     '"/complete': f'"/task/{task_id}/cmd/complete',
                     "'/complete": f"'/task/{task_id}/cmd/complete",
                     '"/static/': f'"/task/{task_id}/cmd/static/',
@@ -1893,6 +1909,8 @@ class RoutesMixin:
                     "'/api/": f"'/agent/{agent_id}/cmd/api/",
                     '"/workspace': f'"/agent/{agent_id}/cmd/workspace',
                     "'/workspace": f"'/agent/{agent_id}/cmd/workspace",
+                    '"/view/': f'"/agent/{agent_id}/cmd/view/',
+                    "'/view/": f"'/agent/{agent_id}/cmd/view/",
                     '"/complete': f'"/agent/{agent_id}/cmd/complete',
                     "'/complete": f"'/agent/{agent_id}/cmd/complete",
                     '"/static/': f'"/agent/{agent_id}/cmd/static/',

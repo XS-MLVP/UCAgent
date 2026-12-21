@@ -248,7 +248,8 @@ def test_file_preview_preserves_service_routes_and_path_confinement(api, tmp_pat
     assert client.get("/api/status.md").status_code == 404
     assert 'data-kind="markdown"' in client.get("/view/api/status.md").text
     assert client.get("/docs").status_code == 200
-    assert client.get("/view/docs/").status_code == 404
+    assert client.get("/view/docs/").status_code == 200
+    assert client.get("/workspace/docs/").status_code == 404
     assert client.get("/view/docs/missing.md").status_code == 404
     assert client.get("/view/escape.txt?sub_workspace=child").status_code == 403
     assert client.post("/api/status").status_code == 405
