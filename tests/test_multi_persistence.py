@@ -43,15 +43,27 @@ def test_inbox_archive_preserves_pending_turns_ids_dedup_and_failures(tmp_path):
     assert len(json.loads(restored.path.read_text())) == 22
 
 
-def test_inbox_legacy_list_migrates_and_overflow_never_drops_pending(tmp_path, monkeypatch):
-    """Migration preserves old IDs, and backlog pressure rejects new work explicitly."""
-    legacy = [dict(id=f"message-{index:06d}", request_id="request", text="old", event_id=None,
-                   state="delivered", operation_id=None, deliveries=1) for index in range(1, 42)]
-    atomic_json(tmp_path / "inbox.json", legacy)
+@pytest.mark.parametrize("last", [None, 0])
+def test_inbox_rejects_missing_or_stale_sequence(tmp_path, last):
+    """An incomplete restore must never reuse message IDs or rewrite the inbox."""
     inbox = GlobalInbox(inbox_host(), tmp_path)
-    assert len(inbox.items) == 20
+    inbox.submit("pending")
+    original = inbox.path.read_bytes()
+    if last is None:
+        inbox.sequence_path.unlink()
+    else:
+        atomic_json(inbox.sequence_path, {"last": last})
+    with pytest.raises(ValueError, match="inbox_sequence.json"):
+        GlobalInbox(inbox_host(), tmp_path)
+    assert inbox.path.read_bytes() == original
+    assert inbox.sequence_path.exists() == (last is not None)
+
+
+def test_inbox_overflow_never_drops_pending(tmp_path, monkeypatch):
+    """Backlog pressure rejects new work explicitly."""
+    inbox = GlobalInbox(inbox_host(), tmp_path)
     monkeypatch.setattr(inbox, "MAX_PENDING", 1)
-    assert inbox.submit("pending")["id"] == "message-000042"
+    assert inbox.submit("pending")["id"] == "message-000001"
     with pytest.raises(ValueError, match="full"):
         inbox.submit("overflow")
     assert [item["text"] for item in inbox.items if item["state"] == "queued"] == ["pending"]
@@ -105,16 +117,34 @@ def test_master_rejects_incompatible_workspace_without_rewriting_it(tmp_path, ta
         database.close()
 
 
-def test_corrupt_master_commit_is_preserved(tmp_path):
-    """An unfinished old commit requires recovery by its original writer before explicit import."""
-    from ucagent.runtime.task_store import import_json
-    atomic_json(tmp_path / "pending_commit.json", {"version": 1, "documents": {}})
-    with pytest.raises(ValueError, match="offline import"):
+@pytest.mark.parametrize("filename", [
+    "tasks.json", "agents.json", "workspaces.json", "pending_commit.json", "request_budgets.json",
+])
+def test_master_rejects_json_without_creating_empty_database(tmp_path, filename):
+    """Opening an incompatible management directory preserves every source file."""
+    path = tmp_path / filename
+    atomic_json(path, {"version": 1, "documents": {}})
+    original = path.read_bytes()
+    with pytest.raises(ValueError, match="new management root"):
         TaskStore(tmp_path)
-    with pytest.raises(ValueError, match="pending commit"):
-        import_json(tmp_path)
-    assert (tmp_path / "pending_commit.json").exists()
+    assert path.read_bytes() == original
     assert not (tmp_path / "management.sqlite3").exists()
+
+
+def test_master_rejects_waiting_tasks_without_a_persisted_position(tmp_path):
+    """Creation time must never replace missing queue ordering data."""
+    from ucagent.util.record_store import RecordDatabase
+    database = RecordDatabase(tmp_path / "management.sqlite3")
+    tasks = database.collection("tasks", index=lambda row: {"status": row["process_status"]})
+    tasks["task-1"] = {"task_id": "task-1", "created_at": 900, "process_status": "waiting"}
+    database.close()
+    with pytest.raises(ValueError, match="queue_seq"):
+        TaskStore(tmp_path)
+    database = RecordDatabase(tmp_path / "management.sqlite3")
+    try:
+        assert "queue_seq" not in database.collection("tasks")["task-1"]
+    finally:
+        database.close()
 
 
 def test_queue_reopen_reserves_positions_after_saved_future_sequence(monkeypatch):

@@ -56,7 +56,7 @@ Master 持有唯一的任务集合、启动锁和执行器，`TaskQueue` 直接�
 
 持久化边界如下：
 
-- `TaskStore` 使用 `management.sqlite3` 的 WAL/FULL 事务，同时提交改变的记录、索引计数与变更事件。读取不会隐式提交待完成的修改。私有启动材料保持独立的受限文件和摘要引用；日志、回执及已验收产物保持原位置，不声称与外部文件形成一个数据库事务。旧 JSON 数据仅由显式停机导入命令读取。
+- `TaskStore` 使用 `management.sqlite3` 的 WAL/FULL 事务，同时提交改变的记录、索引计数与变更事件。读取不会隐式提交待完成的修改。私有启动材料保持独立的受限文件和摘要引用；日志、回执及已验收产物保持原位置，不声称与外部文件形成一个数据库事务。
 - inbox 保留全部待处理输入、最近 20 条终态及每轮最多 2000 字符的最近 assistant 回复；历史只保留 ID/请求/终态去重记录。保存与日志开关独立，通知不会因输出淘汰而重新投递。
 - `EventBuffer` 在分页前划分 Message 和 Console，`Transcript` 按执行保存两路有界记录。可选文本文件由现有日志入口和 runtime 输出补充入口写入；通过 actor 上下文分流至独立 handler，显式延迟标记防止消息、终端回显和 system/raw 重复写入。两类 multi 文件均轮转，Sub 结束释放 handler。
 
@@ -151,20 +151,9 @@ CMD 的 `operation_id` 必须属于当前执行器，不能仅凭业务结果包
 
 Super 历史保存在业务工作区的 `.ucagent/multi_agent/history/<history_id>.sqlite3` 中，进度文件记录对应的 `history_id`、累计指标和稳定预算身份（新工作流生成新身份，续跑沿用原身份）。归档过程仍消耗自动规划时间，人工等待和进程停止时间不计入剩余预算；原阶段和批次验收状态仍由 `StageManager` 管理，历史记录不作为批准恢复或补充预算的依据。
 
-Super 历史位于业务工作区 `.ucagent/multi_agent/history/<history_id>.sqlite3`。进度记录保存 `history_id`、累计指标及稳定的预算身份。新工作流生成新身份，续跑沿用原身份；归档期间仍消耗自动规划时间，人工等待和进程停止时间不计入剩余预算。原阶段/批次验收状态保持由 StageManager 管理。历史不是批准恢复或补充预算的依据。
+Multi 使用 `agent_role`、`sub_id`、`sub_attempt`、`task_ref` 和 `profile`，Super checkpoint 版本为 `3`，历史集合为 `subs`。Master、Super 和 Global 只使用当前格式的记录。遇到不兼容的数据，请保留原目录和证据，使用新管理根创建独立任务并重新验收。
 
-当前 Multi 契约统一使用 `agent_role`、`sub_id`、`sub_attempt`、`task_ref` 和 `profile`，Super checkpoint 版本为 `3`，历史集合为 `subs`。旧命名的管理记录或 checkpoint 不自动转换；保留原目录和证据，使用新管理目录与独立任务重新验收。Global 会话使用当前目录和清单，没有旧会话导入入口。下面的离线导入只适用于 Master 和 Super。
-
-升级时先停止 Global、Master 和全部 Super，备份管理目录与任务进度文件，再显式运行：
-
-```bash
-python -m ucagent.runtime.task_store import-json /absolute/project/.ucagent/master_db
-python -m ucagent.runtime.task_store import-super /absolute/workspace/.ucagent/ucagent_info.json
-```
-
-自定义统一进度文件时，`import-super` 参数应为实际进度 JSON。Master 导入使用写入锁、临时数据库、完整性检查和原子发布，并保留原 JSON。Super 导入仅转换预算引用、保留原阶段与预算余额，生成 `.pre-import.json`；输入必须已包含 `previous_result`、`pending_submission` 和 `resume_required` 恢复证据，缺失时拒绝转换，不从已完成阶段推定委派验收；旧版本没有参与此导入锁，必须由操作者先停止原 Super。未完成的旧 Master `pending_commit.json` 必须先用原版本完成恢复。新运行时代码不自动猜测、转换或覆盖旧状态。
-
-规模回归见 `tests/test_runtime_scaling.py`：在 100、1000、10000 条历史规模下校验缓存、Python 内存分配、索引查询、单记录增量写入、迁移锁与发布故障恢复，并对操作归档做了 2000 次完成调用压测。这些确定性测试不能替代真实模型与 CLI 后端的长时间稳定运行验证。
+`tests/test_runtime_scaling.py` 在 100、1000 和 10000 条历史记录下校验缓存、内存分配、索引查询和增量写入。`tests/test_multi_persistence.py` 覆盖事务恢复和不兼容管理目录的拒绝行为。
 
 
 ### 展示快照与界面资源

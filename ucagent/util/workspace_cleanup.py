@@ -55,7 +55,7 @@ def clean_workspace(workspace):
                 if identity.is_symlink() or (identity.exists() and read_workspace_identity(current)["mode"] != "super"):
                     raise ValueError(f"Nested workspace must be cleaned separately first: {current}")
             for name in files:
-                if name not in {'controller.lock', 'writer.lock', 'workspace.lock'} and not name.endswith('.import.lock'):
+                if name not in {'controller.lock', 'writer.lock', 'workspace.lock'}:
                     continue
                 lock = current / name
                 if lock.is_symlink():

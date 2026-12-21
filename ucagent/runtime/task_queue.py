@@ -15,15 +15,8 @@ class TaskQueue:
 
     @staticmethod
     def order(task):
-        """Use an explicit queue sequence, falling back to creation time for legacy records."""
-        for key in ("queue_seq", "created_at"):
-            try:
-                value = float(task.get(key) or 0)
-            except (TypeError, ValueError):
-                continue
-            if value > 0:
-                return value
-        return 0.0
+        """Read the persisted queue position assigned at admission."""
+        return task["queue_seq"]
 
     def waiting(self, tasks):
         """Return the current waiting records in deterministic dispatch order."""

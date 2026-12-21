@@ -213,7 +213,10 @@ def test_dashboard_pages_filter_tasks_and_independent_clients_together(web_maste
     for number in range(1, 4):
         task = server._create_task_record({"task_id": f"task-{number}", "client_id": f"run-{number}",
                                            "dut_name": "Adder", "cmd_api": {"password": "private cmd value"}})
-        task["process_status"] = "running" if number < 3 else "waiting"
+        if number < 3:
+            task["process_status"] = "running"
+        else:
+            server.queue.enqueue(task)
     for name in ("old", "run-1", "independent", "self"):
         assert client.post("/api/register", json={"id": name, "host": "host-" + name}).is_success
     response = client.get("/api/dashboard")

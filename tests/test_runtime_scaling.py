@@ -1,13 +1,11 @@
 """History growth must not turn bounded polling or single-task commits into full scans."""
 import gc
-import json
 import sqlite3
 import tracemalloc
 
 import pytest
 
-from ucagent.runtime.task_store import TaskStore, import_json
-from ucagent.util.persistence import DirectoryLease, atomic_json
+from ucagent.runtime.task_store import TaskStore
 from ucagent.util.record_store import RecordDatabase
 
 
@@ -76,50 +74,6 @@ def test_index_queries_never_publish_incomplete_mutations(tmp_path):
     assert other.execute("SELECT key,status FROM records ORDER BY key").fetchall() == [("one", "running"), ("two", "waiting")]
     other.close()
     db.close()
-
-
-def test_offline_master_import_preserves_private_material_and_lease(tmp_path):
-    """Import keeps execution identities and budgets, rejects live writers and retains originals."""
-    root = tmp_path / "master"
-    root.mkdir()
-    legacy = {"tasks": {"old": {"task_id": "old", "client_id": "run", "process_status": "stopped"}}}
-    atomic_json(root / "tasks.json", legacy)
-    lease = DirectoryLease(root / "writer.lock")
-    with pytest.raises(RuntimeError, match="active controller"):
-        import_json(root)
-    lease.close()
-    import_json(root)
-    store = TaskStore(root)
-    assert store.tasks["old"] == legacy["tasks"]["old"]
-    assert json.loads((root / "tasks.json").read_text()) == legacy
-    assert store.count("tasks") == 1
-    with pytest.raises(ValueError, match="already exists"):
-        import_json(root)
-    store.db.close()
-
-
-def test_offline_super_import_preserves_stage_evidence_and_budget(tmp_path):
-    """Explicit checkpoint conversion changes identity format without refunding consumption."""
-    from ucagent.runtime.task_store import import_super
-    path = tmp_path / 'progress.json'
-    budget = {'attempts': 3, 'calls': 19, 'deadline': 12.5}
-    state = {'sub_budgets': {'sub': 0}, 'budgets': [{'stage': 2, 'target': ['out/a'], 'budget': budget}],
-             'scope_revisions': {'2': 4}, 'sub_sequences': {'2': 7}, 'issue': {'id': 'pending'},
-             'previous_result': {'error': 'Interrupted'}, 'pending_submission': None, 'resume_required': True}
-    document = {'multi_agent': state, 'stages': [{'completed': True, 'journal': 'checked'}]}
-    atomic_json(path, document)
-    import_super(path)
-    restored = json.loads(path.read_text())
-    assert restored['stages'] == document['stages']
-    assert restored['multi_agent']['budgets'] == state['budgets']
-    assert restored['multi_agent']['issue'] == state['issue']
-    for key in ('previous_result', 'pending_submission', 'resume_required'):
-        assert restored['multi_agent'][key] == state[key]
-    assert restored['multi_agent']['sub_budgets'] == {'sub': [2, ['out/a']]}
-    assert restored['multi_agent']['totals'] == {'plans': 4, 'tasks': 7, 'sub_attempt_starts': 3}
-    assert json.loads(path.with_name('progress.json.pre-import.json').read_text()) == document
-    with pytest.raises(ValueError, match='unversioned'):
-        import_super(path)
 
 
 def test_owned_live_queries_and_queue_windows_skip_history(tmp_path):
@@ -240,18 +194,6 @@ def test_display_history_cache_and_summary_reads_stay_bounded(tmp_path):
             assert sum(store.displays.sizes.values()) <= 2 * 1024 * 1024
     finally:
         store.db.close()
-
-
-def test_super_import_cannot_invent_missing_acceptance_evidence(tmp_path):
-    """Offline conversion preserves unknown evidence instead of defaulting it to acceptance."""
-    from ucagent.runtime.task_store import import_super
-    path = tmp_path / "progress.json"
-    original = {"multi_agent": {"sub_budgets": {}, "budgets": []}}
-    atomic_json(path, original)
-    before = path.read_bytes()
-    with pytest.raises(ValueError, match="lacks restart acceptance evidence"):
-        import_super(path)
-    assert path.read_bytes() == before
 
 
 @pytest.mark.parametrize("collection,row", [

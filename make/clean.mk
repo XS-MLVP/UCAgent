@@ -66,7 +66,7 @@ lock_workspace() { \
 	local lock; \
 	shopt -s lastpipe; \
 	lock_tree "$$1" -x; \
-	find "$$1" ! -type d \( -name controller.lock -o -name writer.lock -o -name workspace.lock -o -name '*.import.lock' \) \
+	find "$$1" ! -type d \( -name controller.lock -o -name writer.lock -o -name workspace.lock \) \
 		-print0 | while IFS= read -r -d '' lock; do \
 			[[ -f $$lock && ! -L $$lock ]] || refuse "Invalid runtime lease: $$lock"; \
 			hold_lock "$$lock" -x; \

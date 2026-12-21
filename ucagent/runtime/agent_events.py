@@ -27,7 +27,15 @@ class GlobalInbox:
         self.events.identity.update(session_id=Path(root).name, agent_role="global")
         self.service = service
         self.path = Path(root) / "inbox.json"
+        self.sequence_path = self.path.with_name("inbox_sequence.json")
+        if not self.sequence_path.exists():
+            if self.path.exists() or self.path.with_name("inbox_history").exists():
+                raise ValueError("Missing inbox_sequence.json. Restore the complete inbox from a verified backup.")
+            atomic_json(self.sequence_path, {"last": 0})
+        self.sequence = json.loads(self.sequence_path.read_text())["last"]
         self.items = json.loads(self.path.read_text()) if self.path.exists() else []
+        if any(int(item["id"].split("-")[1]) > self.sequence for item in self.items):
+            raise ValueError("Invalid inbox_sequence.json. Restore the complete inbox from a verified backup.")
         for item in self.items:
             if item["state"] == "running":
                 item.update(state="interrupted", operation_id=None,
@@ -38,11 +46,6 @@ class GlobalInbox:
         self.events.on_activity = self.record_reply
         self.current_ids = {item["id"] for item in self.items if item["state"] == "queued"}
         self._failed = False
-        self.sequence_path = self.path.with_name("inbox_sequence.json")
-        saved = json.loads(self.sequence_path.read_text()) if self.sequence_path.exists() else {"last": 0}
-        self.sequence = max(saved["last"], max((int(item["id"].split("-")[1]) for item in self.items), default=0))
-        # Reserve IDs before archiving a legacy list, so a restart can never reuse an ID.
-        atomic_json(self.sequence_path, {"last": self.sequence})
         self._save()
 
     def _save(self):

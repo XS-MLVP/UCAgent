@@ -108,7 +108,7 @@ class ManagementViews:
             """Apply the same ordering and search predicate to page rows and boundary probes."""
             if queued:
                 boundary = self.store.tasks.get(before or after) if before or after else None
-                position = (self.queue.order(boundary), boundary["task_id"]) if boundary else None
+                position = (self.queue.order(boundary), boundary["task_id"]) if boundary and "queue_seq" in boundary else None
                 yield from self.store.waiting(limit=limit, after=position if not before else None,
                                               before=position if before else None)
                 return

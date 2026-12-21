@@ -285,61 +285,21 @@ def test_uncertain_stop_preserves_withdrawal_and_does_not_reissue(runtime, monke
     assert not any(c[1] == '/api/relaunch' for c in runtime.client.calls)
 
 
-def test_explicit_control_import_preserves_tasks_and_requires_new_instruction(runtime):
-    """Offline conversion preserves historical results and never resumes pending work."""
-    from ucagent.runtime.task_store import import_controls
-    from ucagent.util.persistence import DirectoryLease
+@pytest.mark.parametrize("invalid", [{"continuation": {"status": "pending"}}, {"continuation_id": "missing"}])
+def test_invalid_control_references_require_recovery(runtime, invalid):
+    """Reject embedded and dangling controls without modifying stored references or starting tasks."""
     from ucagent.util.record_store import RecordDatabase
-    task_id, row = running(runtime, pending=True)
-    runtime.continue_super(task_id, request_id='batch', control_id='before')
-    pointer = runtime.references[task_id].pop('continuation_id')
-    old = dict(runtime.controls.pop(pointer))
-    old.pop('control_id')
-    old.pop('task_id')
-    runtime.references[task_id]['continuation'] = old
+    task_id = start(runtime)["task_id"]
+    runtime.references[task_id].update(invalid)
     runtime.save()
-    with pytest.raises(ValueError, match='import-controls'):
+    original = dict(runtime.references[task_id])
+    with pytest.raises(ValueError, match="invalid control references"):
         AgentSessions(runtime.service, runtime.workspace, client=runtime.client)
-    lease = DirectoryLease(runtime.root / 'controller.lock')
+    db = RecordDatabase(runtime.root / "session.sqlite3")
     try:
-        with pytest.raises(RuntimeError, match='active controller'):
-            import_controls(runtime.root)
-    finally:
-        lease.close()
-    assert import_controls(runtime.root) == 1
-    assert import_controls(runtime.root) == 0
-    backup = RecordDatabase(runtime.root / 'session.before-controls.sqlite3')
-    try:
-        assert backup.collection('references')[task_id]['continuation'] == old
-    finally:
-        backup.close()
-    restored = AgentSessions(runtime.service, runtime.workspace, client=runtime.client)
-    try:
-        row.update(process_status='stopped', cmd_api={})
-        assert restored.agent_status(task_id)['continuation']['status'] == 'blocked'
-        restored.tick()
-        assert not any(c[1] == '/api/relaunch' for c in runtime.client.calls)
-        assert restored.continue_super(task_id, request_id='batch', control_id='new')['accepted']
-    finally:
-        restored.close()
-
-
-def test_control_import_validates_all_records_before_mutation(runtime):
-    """An invalid input leaves all old references intact instead of partially upgrading them."""
-    from ucagent.runtime.task_store import import_controls
-    from ucagent.util.record_store import RecordDatabase
-    first = start(runtime)['task_id']
-    runtime.references[first]['continuation'] = {'status': 'cancelled', 'request_id': 'request',
-        'client_id': 'client-1', 'message': '', 'issue_id': None, 'relaunched': False,
-        'action': 'stopping', 'next_action': 'Continue when ready'}
-    runtime.references['invalid-task'] = {'continuation': {'status': 'unexpected'}}
-    runtime.save()
-    with pytest.raises(ValueError, match='Invalid continuation status'):
-        import_controls(runtime.root)
-    db = RecordDatabase(runtime.root / 'session.sqlite3')
-    try:
-        assert db.collection('references')[first]['continuation']['status'] == 'cancelled'
-        assert len(db.collection('controls')) == 0
+        assert db.collection("references")[task_id] == original
+        assert len(db.collection("controls")) == 0
+        assert not any(call[1] == "/api/relaunch" for call in runtime.client.calls)
     finally:
         db.close()
 
@@ -357,26 +317,6 @@ def test_continue_during_stop_launches_after_drain(runtime):
     runtime.tick()
     assert len([c for c in runtime.client.calls if c[1] == '/api/relaunch']) == 1
     assert runtime.agent_status(task_id)['action'] == 'starting'
-
-
-@pytest.mark.parametrize('status', ['pending', 'succeeded', 'blocked', 'cancelled'])
-def test_offline_import_retains_terminal_state_and_task_identity(runtime, status):
-    """Only unfinished operations change state during import; no task/client is replaced."""
-    from ucagent.runtime.task_store import import_controls
-    task_id, row = running(runtime)
-    runtime.references[task_id]['continuation'] = {
-        'request_id': 'batch', 'client_id': row['client_id'], 'message': '', 'issue_id': None,
-        'relaunched': False, 'status': status, 'action': 'resuming', 'next_action': 'Inspect status'}
-    runtime.save()
-    assert import_controls(runtime.root) == 1
-    restored = AgentSessions(runtime.service, runtime.workspace, client=runtime.client)
-    try:
-        result = restored.agent_status(task_id)
-        assert result['client_id'] == row['client_id']
-        assert result['continuation']['status'] == ('blocked' if status == 'pending' else status)
-        assert not any(c[1] == '/api/relaunch' for c in runtime.client.calls)
-    finally:
-        restored.close()
 
 
 def test_pause_then_continue_keeps_process_and_old_pause_replay_is_inert(runtime):
