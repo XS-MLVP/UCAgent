@@ -17,7 +17,7 @@ CLI 和 Web 共用的目录规则见[任务工作区](15_workspaces.md)。
 Web Master 不只是状态展示，而是完整的任务管理入口，核心能力包括：
 
 1. Dashboard 支持查看任务和客户端、筛选、排序、分页及离线清理
-2. Launch 支持 DUT 目录上传、外部目录选择、工作流和运行参数配置
+2. Launch 支持本地文件上传、服务器目录选择、工作流和运行参数配置
 3. Task：托管任务列表、状态筛选、日志查看、停止/删除
 4. Agent：阶段快捷操作（HM/Skip/LFail/LPass）、阶段文件查看、Diff 对比
 5. Web Terminal：在线终端访问（可与本地终端并行）
@@ -98,19 +98,26 @@ ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --master 127.0.0.1:8
 
 ### 2.3 单机容器启动
 
-在已安装 Docker 的主机上运行。以下命令仅向本机发布管理端口，并将工作区保存在本地 `web_management/` 目录，退出容器后数据仍会保留：
+以下命令仅向本机发布管理端口。请分别持久化任务、执行记录和波形签名密钥。`--export-cmd-api` 开启 **Saved Workspaces**。
 
 ```bash
-mkdir -p web_management  # 创建用于持久化任务和运行记录的宿主机目录
-docker run --init -it --rm -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800  # 在容器内启动 Master
+mkdir -p web_management
+mkdir -p -m 700 web_executions
+docker run --init -it --rm -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" -v "$PWD/web_executions:/root/.ucagent/executions" -v ucagent_web_waveform_keys:/root/.ucagent/waveform_keys ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --export-cmd-api  # 在容器内启动 Master
 ```
+
+示例按容器用户为 root 编写。使用 `--rm` 重建容器时，请沿用同一用户、挂载和容器内的绝对路径。
+
+- `web_management/` 保存任务目录和管理数据库。
+- `web_executions/` 挂载到 `~/.ucagent/executions/`，保存本机连接信息以及 Web Single 的阶段快照、事件和留存文件。缺少这个挂载时，任务列表仍可能可见，但历史事件和文件可能无法读取。
+- 命名卷 `ucagent_web_waveform_keys` 保留 `~/.ucagent/waveform_keys/` 下的密钥，确保 **Wave** 可以重新打开已签名的波形链接。不同部署请使用各自的卷名。密钥和执行记录都应放在工作区外并限制访问。
 
 浏览器访问 `http://localhost:8800`。容器内路径以 `/workspaces` 为准，可将已有 DUT 放入主机的挂载目录或通过 Launch 上传；容器内的模型客户端需要单独配置，不会自动复用主机上未挂载的登录状态。
 
 如果子 Agent 使用 LangChain，先按[模型 API 配置](01_direct.md#1-配置模型)在当前主机导出模型变量，再用下面的命令替换上面的 `docker run`（`-e` 只写变量名，由 Docker 读取当前环境）：
 
 ```bash
-docker run --init -it --rm -e OPENAI_API_BASE -e OPENAI_API_KEY -e OPENAI_MODEL -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --backend langchain  # 为子 Agent 传入 API 配置
+docker run --init -it --rm -e OPENAI_API_BASE -e OPENAI_API_KEY -e OPENAI_MODEL -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" -v "$PWD/web_executions:/root/.ucagent/executions" -v ucagent_web_waveform_keys:/root/.ucagent/waveform_keys ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --export-cmd-api --backend langchain  # 为子 Agent 传入 API 配置
 ```
 
 也可自行创建 `~/.ucagent_docker_env`，填写以下占位值；与 shell 配置不同，此文件不写 `export`，注释必须独占一行：
@@ -123,7 +130,7 @@ OPENAI_API_BASE=https://<provider>/v1
 ```
 
 ```bash
-docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --backend langchain  # 从文件加载子 Agent 的 API 配置
+docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" -v "$PWD/web_executions:/root/.ucagent/executions" -v ucagent_web_waveform_keys:/root/.ucagent/waveform_keys ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --export-cmd-api --backend langchain  # 从文件加载子 Agent 的 API 配置
 ```
 
 `-e` 和 `--env-file` 二选一。妥善保管凭据文件，不提交到仓库。无法访问 `ghcr.io` 时，可尝试项目 Make 配置中使用的 `ghcr.nju.edu.cn/xs-mlvp/ucagent:latest`，以镜像站实际可用版本为准。多机部署见 [Docker Swarm 部署](11_docker_swarm.md)。
@@ -181,15 +188,32 @@ Master 先搜索和筛选状态，再对结果分页。找不到任务时，先�
 - `toffee-ut:ut` 需要一份 **Main RTL** 和一份 **Verification Needs**。主文件和 **Extra RTL** 组成 `ut_rtl_dirs`，需求文件和 **Spec** 组成 `ut_documents`。**Other Source** 只复制，不参与自动盘点。启动时不展开 `.f` 列表，请逐个选择实际源码。
 - ToffeeUT 将原始输入放到 `<DUT>/` 下，已有工程保留原目录结构。显式文件列表须使用复制后的工作区相对路径，`runtime_options.ut_native_build_recipe.source_file` 须指向选中的主文件。预览和提交时，会根据实际将复制的文件核对显式配置的文件和目录。
 - `formal:formal` 只要求 **Main RTL**。`toffee-ut:bug_review` 需要 `prepare-review` 生成的完整交接目录。`review`、`adopt` 和 `fix` 请在已有工程上使用 CLI 启动。
-- DesignWithPPA 的两个工作流使用案例 README 和规格文件。`repo-module-tdd` 还需要通过 `design_with_ppa.repo.source_path` 指定 Git 仓库。
-- RTL2Spec 通用工作流需要目标模块和依赖文件。`-fmagent` 变体还需启用 `fmagent.enabled`，准备可用的 FM-Agent 或复用输入。该变体要求空输出目录，结束后可查看历史，重新执行请创建新任务。
+- DesignWithPPA 将 `README.md` 标为 **Case README**，将规格 Markdown 标为 **Specification**。`unit-design-tdd` 至少需要一份规格。与 README 同级的规格会放入案例的 `spec/`，已有的 `spec/` 层次保持原样。两个文件映射到同一路径时，请只选一个。`repo-module-tdd` 还需要通过 `design_with_ppa.repo.source_path` 指定 Git 仓库。
+- `rtl2spec:generic-design-document` 需要目标模块和依赖文件。**Output Directory** 留空时，默认使用 `output`。未完成的任务可以沿用首次解析的目录续跑，已有证据须通过校验。`-fmagent` 变体还需启用 `fmagent.enabled`，准备可用的 FM-Agent 或复用输入。该变体要求空输出目录，结束后可查看历史，重新执行请创建新任务。
 - `act4:xiangshan-v3-handoff` 使用应用要求的资源配置。只选择已准备好的交接文件，按需设置 **Config Path**。
 
 通过文件标签创建的 ToffeeUT 和 Formal 任务需要保留 `.ucagent/` 中的输入清单。清单丢失时，请恢复原始清单或新建任务，避免续跑时改用其他文件。
 
-**Upload Files** 将本地文件暂存到 Master。每次上传只允许一个任务成功领取。准备失败时保留来源供 **Retry preparation** 使用，准备成功或显式删除记录后清理。另一个任务需要重新上传。正常关闭 Master 时会清理尚未领取的上传。
+**Upload Files** 按文件名暂存本地文件。若输入依赖目录结构或有同名文件，请从服务器目录选择。每次上传只允许一个任务成功领取。准备失败时保留来源供 **Retry preparation** 使用，准备成功或显式删除记录后清理。另一个任务需要重新上传。正常关闭 Master 时会清理尚未领取的上传。
 
 选择 YAML 后点击 **Apply YAML Config** 应用启动字段和文件分类。文件引用（含 `config`）相对 YAML 所在目录解析，必须留在浏览根内。手工指定来源目录内的配置时，需勾选该文件并标记为 **Config**。启动时使用工作流准备好的副本。切换清单时，上份清单独有的字段恢复到导入前的值，导入后手动修改的值会保留。YAML 可指定业务配置中声明的后端。请等当前预览更新后再提交。
+
+来源内的配置通过 `include`、`ref` 或 `expand` 使用相对路径时，请将直接和间接引用的片段都标为 **Config**，或列在启动清单的 `files.config` 中。漏选会阻止预览和提交。
+
+例如，在 `Adder.v` 和 `README.md` 旁创建 `defaults.yaml`，写入 `seed: 42`。在同目录的 `knobs.yaml` 中写入 `runtime_options: {ut_run_seed: "$(ref: defaults.yaml::seed)"}`。将以下内容保存为同目录的 `launch.yaml`，勾选后点击 **Apply YAML Config**。
+
+```yaml
+workflow: toffee-ut:ut
+agent_mode: single
+dut: Adder
+config: knobs.yaml
+files:
+  main_rtl: Adder.v
+  requirement: README.md
+  config: [defaults.yaml]
+```
+
+只验证启动和历史时，可将 **Backend** 设为 `blank`，取消 **CLI Flags** 中的 `loop`、`tui`、`mcp_server` 和 `exit_on_completion`。若提示缺少模型变量，可在 **Environment Variables** 中删除本次不用的 `OPENAI_MODEL`、`OPENAI_API_KEY` 和 `OPENAI_API_BASE` 三行。点击 **Launch Task**。启动后，任务目录下 `.ucagent/runtime_config.json` 的 `runtime_options.ut_run_seed` 应为 `42`。
 
 **Config Path** 留空时，依次使用 Multi 配置档中的配置、`launch.default_args.config`、默认的 `config.yaml` 查找规则。相对默认路径从 Master 管理根开始解析，子进程沿用解析结果。标记为 **Other Source** 的同名 `config.yaml` 仅作为数据。填写 **Config Path** 可覆盖默认配置。
 
@@ -226,7 +250,8 @@ Single 使用已配置的进程或容器执行器，容器节点必须以相同�
 1. 用 `GET /api/launch/workflows` 查询工作流。用 `GET /api/launch/file-roots` 和 `GET /api/launch/files` 浏览文件，`POST /api/launch/file-roots` 添加来源，或用 `POST /api/launch/upload` 上传。`POST /api/launch/apply-yaml` 解析清单。
 2. `GET /api/launch/config` 返回初始 Single 选择的后端列表。其他选择可将 `agent_mode`、`workflow` 和 Multi 使用的 `launch_profile` 以 JSON 发送到 `POST /api/launch/backends`。指定 `config` 时同时传入与预览相同的来源和文件字段。
 3. 向 `POST /api/launch/preview` 发送 JSON，向 `POST /api/launch/start` 提交表单。`source_files` 和 `source_categories` 均编码为 JSON 字符串。编译和模拟器选择由工作流处理。原工作区编辑、心跳、编译、Picker、归档接口及 `GET /api/launch/simulators` 已移除。
-4. 用 `GET /api/dashboard`、`GET /api/tasks` 和 `GET /api/task/{task_id}` 查看任务。详情的 `actions` 列出当前可用操作和阻塞原因。用 `GET /api/task/{task_id}/history` 列出历史，`GET /api/task/{task_id}/execution/{client_id}` 查看一次执行，其 `/file` 子路径读取留存文件。`POST /api/history/viewer` 打开查看器。
+4. 用 `GET /api/dashboard`、`GET /api/tasks` 和 `GET /api/task/{task_id}` 查看任务。详情的 `actions` 列出当前可用操作和阻塞原因。用 `GET /api/task/{task_id}/history` 列出历史，`GET /api/task/{task_id}/execution/{client_id}` 查看一次执行。
+5. 用 `GET /api/task/{task_id}/events?client_id={client_id}` 读取该次事件。用 `GET /api/task/{task_id}/execution/{client_id}/file?path=...` 读取 `saved_files` 中的文件，路径须做 URL 编码。向 `POST /api/history/viewer?task={task_id}&client={client_id}` 发送请求，打开返回的 `url`。
 
 ---
 
@@ -255,6 +280,8 @@ Single 使用已配置的进程或容器执行器，容器节点必须以相同�
 ### 5.3 历史分页与长期运行
 
 任务页及等待队列采用服务端游标分页，每页最多 100 条（调整队列顺序只作用于当前连续窗口）。任务详情中的 Executions / Subs 支持分页回看历史执行与 Sub，并可按完整执行 ID 打开对应详情。
+
+运行时点击 **Connect to execution** 打开当前执行的控制台。Single 正常停止后，点击 **View execution** 查看该次保存的阶段、事件和留存文件。首次停止后 **Executions** 有一条记录，续跑并再次停止后有两条，按 `client_id` 区分。续跑后原执行的实时链接会返回 409，请从任务详情重新连接。
 
 管理记录保存在 `.ucagent/master_db/management.sqlite3`；如果存在旧的 JSON 管理目录，需先停机再显式导入，详情见[开发架构](../03_develop/12_multi_agent_architecture.md#历史存储与资源边界)。
 
@@ -285,6 +312,8 @@ Single 使用已配置的进程或容器执行器，容器节点必须以相同�
 4. LPass On/Off
 
 ### 6.3 阶段产物复盘
+
+从 **Saved Workspaces** 选择任务后，文件管理器显示该工作区当前的文件。点击 **View** 在弹窗中阅读，或用 **Open in browser** 打开独立预览。Markdown 的相对链接和图片会沿用选中的工作区。点击支持的波形文件旁的 **Wave** 打开查看器。详见[文件预览](10_runtime_control.md)。
 
 对阶段输出文件可进行：
 
