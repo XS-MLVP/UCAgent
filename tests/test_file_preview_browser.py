@@ -111,7 +111,9 @@ def test_workspace_directory_view(preview_services, target):
         listing = client.get(directory + query)
         assert listing.status_code == 200, listing.text
         assert listing.headers["content-type"].startswith("text/html")
-        assert prefix + "/static/share/file-preview.css" in listing.text
+        assert listing.headers["cache-control"] == "no-cache"
+        assert prefix + "/static/share/file-preview.css?v=" in listing.text
+        assert prefix + "/static/share/ucagent-shell.js?v=" in listing.text
         assert f'href="{child}{escaped_query}">run #1/</a>' in listing.text
         assert f'href="{report}{escaped_query}">&lt;report&gt; #?.md</a>' in listing.text
         assert f'href="{binary}{escaped_query}"' in listing.text
@@ -175,9 +177,9 @@ def test_directory_navigation_in_browser(preview_services, target):
 
 @pytest.mark.skipif(os.environ.get("UCAGENT_RUN_FILE_PREVIEW_BROWSER_TESTS") != "1",
                     reason="Requires opt-in Playwright browsers")
-@pytest.mark.parametrize("target", ["master", "task", "agent"])
-def test_workspace_views_follow_master_theme_in_browser(preview_services, target):
-    """Apply the saved Master palette and follow theme changes across open tabs."""
+@pytest.mark.parametrize("target", ["master", "direct", "task", "agent"])
+def test_workspace_views_share_theme_controls_in_browser(preview_services, target):
+    """Change the theme on a standalone view and synchronize it across open tabs."""
     playwright_api = pytest.importorskip("playwright.sync_api")
     expect = playwright_api.expect
     base, prefix, password = preview_services[target]
@@ -187,33 +189,38 @@ def test_workspace_views_follow_master_theme_in_browser(preview_services, target
         browser = launch_browser(playwright, "webkit")
         context = browser.new_context(http_credentials={"username": "user", "password": password})
         try:
-            dashboard = context.new_page()
-            dashboard.goto(base + "/")
-            themes = dashboard.get_by_role("group", name="Theme switcher")
-            themes.get_by_role("button", name="Light").click()
-            light_background = dashboard.locator("body").evaluate("body => getComputedStyle(body).backgroundColor")
+            preview = context.new_page()
+            preview.route("**/static/share/ucagent-shell.js", lambda route: route.fulfill(
+                content_type="text/javascript", body="window.UCAgentShell = {initTheme() {}};"
+            ))
+            preview.goto(directory + "/example.py" + selection)
+            preview_themes = preview.get_by_role("group", name="Theme switcher")
+            expect(preview_themes.get_by_role("button", name="Dark", pressed=True)).to_be_visible()
+            preview_themes.get_by_role("button", name="Light").click()
+            expect(preview.locator("#file-preview .file-code")).to_have_css("background-color", "rgb(244, 247, 251)")
+            expect(preview.locator(".hljs-keyword").first).to_have_css("color", "rgb(124, 58, 237)")
 
             listing = context.new_page()
             listing.goto(directory + selection)
-            expect(listing.locator("html")).to_have_attribute("data-theme", "light")
+            listing_themes = listing.get_by_role("group", name="Theme switcher")
+            expect(listing_themes.get_by_role("button", name="Light", pressed=True)).to_be_visible()
             expect(listing.locator("html")).to_have_css("color-scheme", "light")
-            expect(listing.locator("body")).to_have_css("background-color", light_background)
 
-            preview = context.new_page()
-            preview.goto(directory + "/example.py" + selection)
-            expect(preview.locator("#file-preview .file-code")).to_have_css("background-color", light_background)
-            expect(preview.locator(".hljs-keyword").first).to_have_css("color", "rgb(124, 58, 237)")
+            dashboard = context.new_page()
+            dashboard.goto(base + "/")
+            dashboard_themes = dashboard.get_by_role("group", name="Theme switcher")
+            expect(dashboard_themes.get_by_role("button", name="Light", pressed=True)).to_be_visible()
 
-            themes.get_by_role("button", name="Graphite").click()
-            graphite_background = dashboard.locator("body").evaluate("body => getComputedStyle(body).backgroundColor")
-            expect(listing.locator("html")).to_have_attribute("data-theme", "graphite")
+            listing_themes.get_by_role("button", name="Graphite").click()
+            expect(dashboard_themes.get_by_role("button", name="Graphite", pressed=True)).to_be_visible()
+            expect(preview_themes.get_by_role("button", name="Graphite", pressed=True)).to_be_visible()
             expect(preview.locator("html")).to_have_css("color-scheme", "dark")
-            expect(preview.locator("body")).to_have_css("background-color", graphite_background)
+            expect(preview.locator("body")).to_have_css("background-color", "rgb(21, 26, 32)")
 
-            themes.get_by_role("button", name="Dark").click()
-            expect(preview.locator("html")).to_have_attribute("data-theme", "dark")
-            listing.reload()
-            expect(listing.locator("html")).to_have_attribute("data-theme", "dark")
+            dashboard_themes.get_by_role("button", name="Dark").click()
+            expect(preview_themes.get_by_role("button", name="Dark", pressed=True)).to_be_visible()
+            preview.reload()
+            expect(preview_themes.get_by_role("button", name="Dark", pressed=True)).to_be_visible()
         finally:
             context.close()
             browser.close()

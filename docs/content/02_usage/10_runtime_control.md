@@ -141,7 +141,7 @@ curl -s -X POST "http://127.0.0.1:8765/api/operations/<operation_id>/cancel"
 
 打开 `/view/ut_project/results` 可浏览选定工作区中对应的目录。点击目录名可进入下一级，点击文件名可打开独立预览，`/view/` 打开工作区根目录。
 
-目录页和文件预览沿用当前浏览器为该服务地址保存的主题。
+目录页和文件预览沿用当前浏览器为该服务地址保存的主题。可在页头选择 **Dark**、**Light** 或 **Graphite**。
 
 在浏览器打开 `/view/ut_project/docs/README.md` 可查看独立预览，使用与文件管理器 **View** 相同的渲染。带 `/workspace/` 的地址直接提供原文件，Markdown 以纯文本显示。没有预览的文件会跳转到原文件地址，由浏览器处理。Markdown 中的 `../notes.md` 从当前文件所在目录解析，`/notes.md` 从选定工作区根目录解析。文件链接在新标签页打开，文内锚点留在当前预览中。
 

@@ -277,7 +277,7 @@ The file viewer defaults to approximately 92% of the viewport width and 88% of i
 
 Append `/view/ut_project/results` to the Master address to browse that directory in its management workspace. Open `/view/` for the workspace root. Click a directory to open it or a file to preview it. Append the same path to a task or Agent's CMD proxy address to browse that instance's workspace. Master's private database directory is reserved for server use.
 
-Standalone directory and file previews use the theme saved by Master in the current browser. Changing the theme also updates previews already open on the same Master origin.
+Standalone directory and file previews use the theme saved by Master in the current browser. Choose **Dark**, **Light**, or **Graphite** in the preview header to also update open pages on the same Master origin.
 
 ### 6.4 Activity and System Logs
 

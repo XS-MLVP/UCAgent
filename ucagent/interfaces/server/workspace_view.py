@@ -1,5 +1,6 @@
 """Read-only workspace browsing shared by the CMD and Master APIs."""
 
+from hashlib import sha256
 import mimetypes
 import os
 from pathlib import Path
@@ -15,6 +16,8 @@ from ucagent.core.workspace.files import WorkspaceAccessError, WorkspaceFiles, i
 _MARKDOWN_EXTS = {".md", ".markdown"}
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico", ".bmp"}
 _HTML_EXTS = {".html", ".htm"}
+_VIEW_STYLES = ("share/ucagent-shell.css", "share/file-preview.css")
+_THEME_SCRIPT = "share/ucagent-shell.js"
 
 
 def register_workspace_view_routes(app, request_workspace, *, dependencies=(), raw_headers=None,
@@ -23,6 +26,14 @@ def register_workspace_view_routes(app, request_workspace, *, dependencies=(), r
     templates = Path(__file__).resolve().with_name("templates")
     file_template = Template((templates / "file_preview.html").read_text(encoding="utf-8"), autoescape=True)
     directory_template = Template((templates / "directory_view.html").read_text(encoding="utf-8"), autoescape=True)
+    static = templates.with_name("static")
+    # Keep the preview templates paired with the matching scripts and styles in browser caches.
+    asset_urls = {
+        path: f"/static/{path}?v={sha256((static / path).read_bytes()).hexdigest()[:16]}"
+        for path in (_THEME_SCRIPT, *_VIEW_STYLES)
+    }
+    view_assets = {"theme_script": asset_urls[_THEME_SCRIPT],
+                   "stylesheets": [asset_urls[path] for path in _VIEW_STYLES]}
     private_root = Path(private_directory).resolve() if private_directory is not None else None
 
     def is_private(path):
@@ -91,7 +102,7 @@ def register_workspace_view_routes(app, request_workspace, *, dependencies=(), r
                 entry["url"] = "/view/" + quote(entry["path"], safe="/") + query
             content = directory_template.render(
                 path="/" + relative.as_posix() if relative.parts else "/",
-                parent_url=parent_url if relative.parts else None, entries=entries,
+                parent_url=parent_url if relative.parts else None, entries=entries, **view_assets,
             )
         else:
             if path.endswith("/") or not os.path.isfile(target):
@@ -110,9 +121,9 @@ def register_workspace_view_routes(app, request_workspace, *, dependencies=(), r
                 return RedirectResponse(raw_url)
             content = file_template.render(path=path, name=Path(path).name, kind=kind,
                                            extension=extension.lstrip("."),
-                                           sub_root=workspace.relative, raw_url=raw_url)
+                                           sub_root=workspace.relative, raw_url=raw_url, **view_assets)
 
-        response = HTMLResponse(content)
+        response = HTMLResponse(content, headers={"Cache-Control": "no-cache"})
         if request.method == "HEAD":
             response.body = b""
         return response
