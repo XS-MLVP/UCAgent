@@ -98,7 +98,11 @@ def register_workspace_view_routes(app, request_workspace, *, dependencies=(), r
         workspace = request_workspace(request)
         files = WorkspaceFiles(workspace.root)
         target = view_target(files, path)
-        query = "?" + request.url.query if request.url.query else ""
+        url = request.url
+        if request.headers.get("X-UCAgent-Actor-Proxy") == "1":
+            # The public URL already binds this execution and actor. Replaying selectors is rejected.
+            url = url.remove_query_params(["expected_client_id", "actor", "attempt"])
+        query = "?" + url.query if url.query else ""
         if os.path.isdir(target):
             relative = Path(target).relative_to(files.root)
             parent = relative.parent.as_posix()

@@ -1436,14 +1436,8 @@ class RoutesMixin:
             if request.url.query:
                 target_url += "?" + request.url.query
             headers = self._build_proxy_headers(password, dict(request.headers))
-            return await _proxy_http_request(
-                request,
-                target_url,
-                headers,
-                cmd_mount(f"/task/{task_id}/execution/{client_id}/cmd" if client_id else f"/task/{task_id}/cmd"),
-                "CMD API",
-                f"/task/{task_id}/cmd",
-            )
+            prefix = f"/task/{task_id}/execution/{client_id}/cmd" if client_id else f"/task/{task_id}/cmd"
+            return await _proxy_http_request(request, target_url, headers, cmd_mount(prefix), "CMD API", prefix)
 
         @app.api_route("/agent/{agent_id}/cmd", methods=_PROXY_METHODS, dependencies=[Depends(_check_password)], include_in_schema=False)
         @app.api_route("/agent/{agent_id}/cmd/{subpath:path}", methods=_PROXY_METHODS, dependencies=[Depends(_check_password)], include_in_schema=False)

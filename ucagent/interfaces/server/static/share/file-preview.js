@@ -15,8 +15,8 @@ window.UCAgentFilePreview = (() => {
 
   /** Apply the current workspace selection to a local URL. */
   function selectWorkspace(url, workspace) {
-    if (workspace && !url.searchParams.has("sub_worspace") && !url.searchParams.has("sub_workspace")) {
-      url.searchParams.set("sub_worspace", workspace);
+    if (workspace && !url.searchParams.has("sub_workspace")) {
+      url.searchParams.set("sub_workspace", workspace);
     }
     return url.pathname + url.search + url.hash;
   }
@@ -196,7 +196,7 @@ window.UCAgentFilePreview = (() => {
       frame.title = name;
       frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-popups");
       // HTML subresources resolve from the physical workspace path and inherit no query.
-      frame.src = fileUrl(subRoot ? subRoot + "/" + path : path, "", true);
+      frame.src = fileUrl(workspace && subRoot ? subRoot + "/" + path : path, "", true);
       root.replaceChildren(frame);
     }
   }
@@ -205,7 +205,9 @@ window.UCAgentFilePreview = (() => {
   if (page) {
     const {path, kind, extension, subRoot} = page.dataset;
     const url = new URL(location.href);
-    const workspace = url.searchParams.get("sub_worspace") || url.searchParams.get("sub_workspace") || "";
+    const workspace = url.searchParams.get("sub_workspace") || "";
+    // Forward only the browser's query. A Global proxy adds private actor selectors upstream.
+    document.getElementById("file-preview-raw").search = url.search;
     if (kind === "image" || kind === "html") {
       renderMedia(page, kind, path, document.title, workspace, subRoot);
     } else {
@@ -223,5 +225,5 @@ window.UCAgentFilePreview = (() => {
     }
   }
 
-  return {fileUrl, markdownExts, imageExts, htmlExts, renderCode, renderMarkdown, renderMedia};
+  return {prefix, fileUrl, markdownExts, imageExts, htmlExts, renderCode, renderMarkdown, renderMedia};
 })();
