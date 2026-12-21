@@ -326,7 +326,28 @@ class XpraSessionManager:
                 # A reaped parent's group may no longer be signalable. Continue
                 # with identity-checked descendants before releasing capacity.
                 pass
-            self._reap_children(session)
+            # Only the watcher owns descendant cleanup, including detached Xvfb processes.
+            with self._lock:
+                children = list(session.children.values())
+                session.children.clear()
+            for child in children:
+                try:
+                    child.kill()
+                except psutil.NoSuchProcess:
+                    continue
+            # A grandchild may disappear while pidfd_open is resolving its PID.
+            # Observe the recorded identity and only reap children adopted by this process.
+            deadline = time.monotonic() + 1
+            for child in children:
+                try:
+                    while child.is_running() and time.monotonic() < deadline:
+                        if child.status() == psutil.STATUS_ZOMBIE:
+                            if child.ppid() == os.getpid():
+                                os.waitpid(child.pid, os.WNOHANG)
+                            break
+                        time.sleep(.01)
+                except psutil.NoSuchProcess:
+                    continue
             with self._lock:
                 if session.status != "failed":
                     session.status = "exited" if code == 0 or session.stop_requested.is_set() else "failed"
@@ -336,17 +357,6 @@ class XpraSessionManager:
         finally:
             if session.directory:
                 session.directory.cleanup()
-
-    def _reap_children(self, session):
-        """Reap recorded descendants, including children with separate groups."""
-        with self._lock:
-            children = list(session.children.values())
-        for child in children:
-            try:
-                child.kill()
-            except psutil.Error:
-                pass
-        psutil.wait_procs(children, timeout=1)
 
     def _stop(self, session):
         """Stop only this session's process tree and release its private resources."""
@@ -358,8 +368,9 @@ class XpraSessionManager:
                     session.status = "stopping"
             if process is not None and process.poll() is None:
                 try:
-                    descendants = psutil.Process(process.pid).children(recursive=True)
+                    # Publish the last snapshot before the watcher takes the children.
                     with self._lock:
+                        descendants = psutil.Process(process.pid).children(recursive=True)
                         session.children.update((child.pid, child) for child in descendants)
                     os.killpg(process.pid, signal.SIGTERM)
                 except (ProcessLookupError, psutil.Error):
@@ -372,9 +383,10 @@ class XpraSessionManager:
                     except ProcessLookupError:
                         pass
                     process.wait()
-            self._reap_children(session)
-            if session.worker and session.worker is not threading.current_thread():
-                session.worker.join(timeout=1)
+            if session.worker is not None:
+                session.worker.join()
+                return
+            # Creation can be cancelled before a watcher takes ownership.
             if session.directory:
                 session.directory.cleanup()
             with self._lock:

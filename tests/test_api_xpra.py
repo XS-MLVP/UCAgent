@@ -3,6 +3,7 @@
 import asyncio
 import atexit
 from concurrent.futures import ThreadPoolExecutor
+import errno
 import json
 import os
 from pathlib import Path
@@ -45,7 +46,7 @@ command = next(x.split("=", 1)[1] for x in sys.argv if x.startswith("--start-chi
 print("SERVER_ARGS:" + json.dumps(sys.argv[1:]), flush=True)
 print("ARGS:" + json.dumps(shlex.split(command)), flush=True)
 child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"],
-                         stdout=subprocess.DEVNULL, start_new_session=behavior == "crash")
+                         stdout=subprocess.DEVNULL, start_new_session=behavior in ("crash", "detached"))
 print("CHILD:" + str(child.pid), flush=True)
 async def handler(request):
     """Return client assets or negotiate the same protocol as a real Xpra peer."""
@@ -185,6 +186,39 @@ def test_lifecycle_console_quoting_and_owned_cleanup(manager):
     assert manager.list()["active_count"] == 0
     with pytest.raises(XpraError, match="does not exist"):
         manager.get(session_id)
+
+
+def test_delete_reaps_detached_child_once(manager, monkeypatch):
+    """Deleting a session must finish cleanup even if the child exits during the wait."""
+    session_id = manager.create(sys.executable, env={"FAKE_BEHAVIOR": "detached"})["id"]
+    pid = _wait_for(lambda: next((int(line[6:]) for line in manager.get(session_id)["log_tail"]
+                                  if line.startswith("CHILD:")), None))
+    child = psutil.Process(pid)
+    directory = Path(manager.socket_path(session_id)).parent
+    kills = []
+    kill = psutil.Process.kill
+    wait = psutil.Process.wait
+
+    def record_kill(process):
+        """Count cleanup attempts for the separate process group."""
+        if process == child:
+            kills.append(process.pid)
+        return kill(process)
+
+    def wait_during_exit(process, timeout=None):
+        """Reproduce a pidfd lookup racing with removal of an exited descendant."""
+        if process == child:
+            _wait_for(lambda: not child.is_running() or child.status() == psutil.STATUS_ZOMBIE)
+            raise OSError(errno.EINVAL, "Invalid argument")
+        return wait(process, timeout)
+
+    monkeypatch.setattr(psutil.Process, "kill", record_kill)
+    monkeypatch.setattr(psutil.Process, "wait", wait_during_exit)
+    assert manager.delete(session_id) == {"id": session_id, "deleted": True}
+    assert kills == [pid]
+    assert not child.is_running() or child.status() == psutil.STATUS_ZOMBIE
+    assert not directory.exists()
+    assert manager.list()["active_count"] == 0
 
 
 @pytest.mark.parametrize("idle_timeout", [-1, 1, 60])
