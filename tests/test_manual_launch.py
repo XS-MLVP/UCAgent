@@ -172,6 +172,7 @@ def test_command_preview_reuses_builder_without_creating_tasks(manual, monkeypat
         assert context['multi.super.agent.backend.key_name'] == 'fixture_multi'
         assert context['multi.super.launch.loop'] is False
     assert ('--internal-super' in command) == (mode == 'multi')
+    assert ('host:1234' in command) == (mode == 'single')
     assert 'test-preview-key' not in command and 'test-preview-env' not in command
     assert not list(server._tasks)
     assert list(Path(server.workspace).iterdir()) == before
@@ -301,10 +302,66 @@ def test_upload_files_flow_through_managed_preparation_and_are_removed(manual):
     assert not source.exists()
 
 
+@pytest.mark.parametrize("name", ["Adder", "ALU754", "FSM", "Mux"])
+def test_bundled_manifests_resolve_current_workflow_inputs(manual, name):
+    """Every shipped launch manifest must resolve its source files and preview successfully."""
+    server, client, *_ = manual
+    server.cfg.set_value("multi.global.policy.application_selectors", ["toffee-ut"])
+    server.cfg.set_value("multi.global.policy.allowed_workflows", ["toffee-ut:ut"])
+    source = Path(__file__).resolve().parents[1] / "examples" / name
+    root = server._add_launch_root(str(source))
+    data = server._manual_apply_yaml(root["id"], "launch.yaml")
+    assert data["fields"]["dut_name"] == name
+    assert data["source_categories"][name + ".v"] == "main_verilog"
+    assert data["source_categories"]["README.md"] == "requirement"
+    fields = dict(data["fields"], source_root=root["id"], source_path=data["source_path"],
+                  workflow="toffee-ut:ut", agent_mode="single", source_files=data["source_files"],
+                  source_categories=data["source_categories"])
+    response = client.post("/api/launch/preview", json=fields)
+    assert response.status_code == 200, response.text
+    assert not server._tasks
+
+
+def test_preview_and_backend_lookup_accept_json_values(manual):
+    """JSON clients and the browser form must resolve identical preview commands."""
+    server, client, source, *_ = manual
+    root = server._add_launch_root(str(source))
+    fields = {"source_root": root["id"], "source_path": "", "workflow": "multi-evidence:verify",
+              "agent_mode": "single", "dut_name": "DUT"}
+    structured = {"source_files": ["DUT.v", "README.md"],
+                  "source_categories": {"DUT.v": "main_verilog", "README.md": "requirement"},
+                  "launch_options": {"loop": False}, "env": {"EXAMPLE": "value"}, "inputs": {},
+                  "workflow_settings": {"skill.use_skill": False}, "preparation": {"marker": "custom"}}
+    for endpoint in ("backends", "preview"):
+        url = "/api/launch/" + endpoint
+        native = client.post(url, json={**fields, **structured})
+        encoded = client.post(url, json={**fields, **{k: json.dumps(v) for k, v in structured.items()}})
+        assert native.status_code == encoded.status_code == 200, native.text
+        assert native.json() == encoded.json()
+    assert not server._tasks and not server._workspaces
+
+
+@pytest.mark.parametrize("field,invalid", [
+    ("launch_options", []), ("env", None), ("inputs", False), ("preparation", 3), ("workflow_settings", "{"),
+    ("source_files", {}), ("source_categories", []), ("config", {}), ("dut_name", 42),
+    ("launch_options", {"extra_args": True}), ("launch_options", {"loop": "false"}),
+])
+def test_launch_preview_rejects_mistyped_fields_before_admission(manual, field, invalid):
+    """Identify malformed fields without allocating task IDs or workspaces."""
+    server, client, source, *_ = manual
+    root = server._add_launch_root(str(source))
+    fields = {"source_root": root["id"], "agent_mode": "single", "dut_name": "DUT",
+              "workflow": "multi-evidence:verify", "source_files": ["DUT.v", "README.md"],
+              "source_categories": {"DUT.v": "main_verilog", "README.md": "requirement"}, field: invalid}
+    response = client.post("/api/launch/preview", json=fields)
+    assert response.status_code == 400 and field in response.text
+    assert not server._tasks and not server._workspaces
+
+
 def test_yaml_application_resolves_fields_and_files_relative_to_yaml(manual):
     server, client, external, _, _ = manual
     (external / 'launch.yaml').write_text('''
-dut_name: DUT
+dut: DUT
 task_name: from-yaml
 files:
   main_rtl: DUT.v
@@ -462,7 +519,7 @@ def test_nested_yaml_stages_only_selected_inputs(manual, app, workflow):
     (demo / "DUT.v").write_text("module DUT; endmodule")
     (demo / "README.md").write_text("selected")
     (demo / "knobs.yaml").write_text("runtime_options:\n  ut_workers: 7\n")
-    (demo / "task.yaml").write_text("dut: DUT\nconfig: knobs.yaml\nmain: DUT.v\nrequirement: README.md\n")
+    (demo / "task.yaml").write_text("dut: DUT\nconfig: knobs.yaml\nfiles:\n  main_rtl: DUT.v\n  requirement: README.md\n")
     data = server._manual_apply_yaml(root["id"], "demo/task.yaml")
     assert data["source_path"] == "demo" and data["fields"]["config"] == "knobs.yaml"
     task = submit(client, "single", **data["fields"], workflow=workflow, source_root=root["id"],
@@ -738,7 +795,9 @@ def test_web_multi_digest_uses_child_default_config(manual, tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize("invalid", [{"task_name": "task-1"}, {"dut_name": "Invalid DUT"},
-                                    {"backend": "missing_backend"}, {"launch_options": '{"no_history":true}'}])
+                                    {"backend": "missing_backend"}, {"launch_options": '{"no_history":true}'},
+                                    {"launch_options": '{"extra_args":"--loop"}'}, {"selected_module": "other"},
+                                    {"runtime": "docker"}, {"launch_type": "process"}, {"launch_options": '{"loop":"false"}'}])
 def test_preview_and_submit_reject_invalid_form_without_reserving_a_task(manual, invalid):
     """Both endpoints must reject invalid settings before any workspace allocation."""
     server, client, external, *_ = manual
@@ -832,12 +891,12 @@ def test_review_rejects_ordinary_rtl_before_allocation(manual):
     assert not list(server._tasks)
 
 
-@pytest.mark.parametrize("invalid", ["backend: [blank]", "launch_mode: false", "launch_mode: unknown"])
+@pytest.mark.parametrize("invalid", ["backend: [blank]", "launch_mode: false", "launch_mode: unknown", "launch_mode: local"])
 def test_invalid_yaml_execution_choices_never_fall_back_to_defaults(manual, invalid):
     """Reject unsupported and malformed executor selections before updating the form."""
     server, client, source, *_ = manual
     root = server._add_launch_root(str(source))
-    (source / "task.yaml").write_text("dut: DUT\nmain: DUT.v\nrequirement: README.md\n" + invalid)
+    (source / "task.yaml").write_text("dut: DUT\nfiles:\n  main_rtl: DUT.v\n  requirement: README.md\n" + invalid)
     response = client.post("/api/launch/apply-yaml", json={"root_id": root["id"], "path": "task.yaml"})
     assert response.status_code == 400 and invalid.split(":")[0] in response.text
 
@@ -1083,7 +1142,9 @@ def test_launch_backends_follow_profile_and_explicit_config_without_exposing_val
 
 @pytest.mark.parametrize("invalid", ["agent_mode: global", "agent_mode: single\nlaunch_profile: standard",
                                       "workflow: other:unknown", "preparation: [wrong]", "inputs: false",
-                                      "files: {undeclared: DUT.v}"])
+                                      "files: {undeclared: DUT.v}", "files: [DUT.v]", "main: DUT.v",
+                                      "files: {main: DUT.v}", "cfg: knobs.yaml", "target_dut: ignored",
+                                      "task: ignored", "module: DUT", "dut_name: DUT", "inputs: {date: 2026-01-01}"])
 def test_invalid_yaml_workflow_settings_do_not_allocate_tasks(manual, invalid):
     server, client, source, *_ = manual
     root = server._add_launch_root(str(source))
@@ -1173,7 +1234,7 @@ def test_selected_yaml_dependencies_must_be_staged(manual, monkeypatch, mode, ki
         "include": "include: defaults.yaml\n",
     }[kind])
     manifest = source / "task.yaml"
-    manifest.write_text("dut: DUT\nworkflow: toffee-ut:ut\nconfig: knobs.yaml\nfiles:\n  main: DUT.v\n  requirement: README.md\n")
+    manifest.write_text("dut: DUT\nworkflow: toffee-ut:ut\nconfig: knobs.yaml\nfiles:\n  main_rtl: DUT.v\n  requirement: README.md\n")
     root = server._add_launch_root(str(source))
     for selected in (False, True):
         configs = ["conf/seeds.yaml"] if kind == "nested" else []

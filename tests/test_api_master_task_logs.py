@@ -23,6 +23,18 @@ from ucagent.interfaces.server.api_master.common import (
 from ucagent.util.config import Config
 
 
+@pytest.mark.parametrize("field", ["launch_type", "runtime"])
+def test_rejects_unknown_executor_fields(tmp_path, field):
+    """An obsolete executor field cannot accidentally select the default process."""
+    server = MasterApiServer(workspace=str(tmp_path))
+    try:
+        with pytest.raises(ValueError, match="launch_mode"):
+            server._normalized_launch_request({field: "docker"})
+        assert not server._tasks
+    finally:
+        server.stop()
+
+
 def test_task_reservation_uses_canonical_root():
     with tempfile.TemporaryDirectory() as master_ws:
         server = MasterApiServer(workspace=master_ws)

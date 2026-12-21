@@ -32,8 +32,6 @@ make test_multi_Adder WORKSPACE=workspace TASK_NAME=Adder
 
 Master 自动发现管理根直接子目录中独立启动的 Single。Global 可以查看它们，并按用户明确指令进行控制。它们保持独立，不参与 Super 调度与验收。
 
-Single 与 Super 的任务编号由管理根中的同一序列分配，因此不会因模式切换重复。Web 和 TUI 的任务标题直接采用任务目录名。
-
 恢复 Single 时运行 `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'`，并按需传入原先的 `DUT`、`APPLICATION`、`CFG`、`OUTPUT` 和 `BACKEND`。该命令使用当前 Make 变量，不读取 Web 启动记录。`init_Adder` 只准备一个新编号任务，不会覆盖其他任务的输入。
 
 新建 Single 时，位置参数指定管理根，`--source` 指定 DUT 来源；若管理根下已有与 DUT 同名的目录，可省略 `--source` 并直接使用该目录。恢复时，位置参数指定已有任务目录，不再提供来源。Make 的 `test_*` 和 `init_*` 分别调用同一 CLI 的启动与 `--prepare-only` 路径。
@@ -63,11 +61,11 @@ single 使用已准备的输入。multi 将原始源码与工作区存储分开�
 
 用同一系统用户从同一管理根启动 Master 和任务。未指定路径时，`make as_master` 默认使用启动目录下的 `workspace/`。Master 自动发现直接子目录中已执行的编号 Single。Global 创建的 Super 由同一 Master 管理。**Launch** 选择的是输入来源，提交后分配新的任务目录。详见 [Web Master](07_web_master.md)。
 
-在 **Task** 查看或连接已有执行。恢复时保留目录和编号（`workspace_id` 与 `task_id` 相同），每次执行使用独立的 `client_id`。关闭浏览器不影响任务。重启 Master 后可查看之前的进度和历史，支持续跑的工作流可从详情恢复。本地 CLI 和 Web Single 的连接信息、阶段快照、事件及留存文件保存在当前用户的 `~/.ucagent/executions/`。
+在 **Tasks** 查看或连接已有执行。恢复时保留目录和编号（`workspace_id` 与 `task_id` 相同），每次执行使用独立的 `client_id`。关闭浏览器不影响任务。重启 Master 后可查看之前的进度和历史，支持续跑的工作流可从详情恢复。本地 CLI 和 Web Single 的连接信息、阶段快照、事件及留存文件保存在当前用户的 `~/.ucagent/executions/`。
 
 CLI 恢复时默认继承原工作流。Single UT 任务可显式选择 `toffee-ut:adopt`、`toffee-ut:review` 或 `toffee-ut:fix`，原工作流保持不变。缺少准备成功标记时需重新准备。无任务编号的纯框架工作区仍从原 CLI 入口启动。Global 控制器使用 CLI 或 TUI。
 
-不同管理根独立编号。需要保留旧格式数据时，先备份整个管理根，再用新目录启动。当前版本不导入旧格式的管理记录。
+不同管理根独立编号。继续使用当前任务时，请用原管理根重启 Master。遇到不兼容的管理数据，请保留整个原目录并用新目录启动。Master 不导入 JSON 管理记录。
 
 ## 清理工作区与开发缓存
 

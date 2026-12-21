@@ -19,11 +19,30 @@ from ucagent.util.config import get_config, resolve_user_config_file
 from ucagent.util.functions import render_config_value
 
 
-def object_field(fields, name):
-    """Validate a JSON form field at the HTTP input boundary."""
-    value = json.loads(fields.get(name, "{}"))
-    if not isinstance(value, dict):
-        raise ValueError(f"{name} must be a JSON object")
+LAUNCH_TEXT_FIELDS = {
+    "source_root", "source_path", "upload_id", "dut_name", "task_name", "agent_mode", "workflow",
+    "launch_profile", "launch_mode", "config", "backend", "master", "output", "workspace_base",
+}
+LAUNCH_JSON_FIELDS = {
+    "source_files": list, "source_categories": dict, "launch_options": dict, "env": dict,
+    "workflow_settings": dict, "preparation": dict, "inputs": dict,
+}
+
+
+def json_field(fields, name):
+    """Decode a form value or validate a structured field from a JSON request."""
+    kind = LAUNCH_JSON_FIELDS[name]
+    if name not in fields:
+        return kind()
+    value = fields[name]
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError as error:
+            raise ValueError(f"{name} contains invalid JSON: {error.msg}") from error
+    if not isinstance(value, kind):
+        expected = "an array" if kind is list else "an object"
+        raise ValueError(f"{name} must be {expected} in JSON")
     return value
 
 
@@ -75,8 +94,8 @@ class ManualLaunchMixin:
 
     def _manual_source_files(self, fields, source, workflow):
         """Validate every selected file against the chosen DUT directory."""
-        files = json.loads(fields.get("source_files", "[]"))
-        if not isinstance(files, list) or not files or any(not isinstance(item, str) for item in files):
+        files = json_field(fields, "source_files")
+        if not files or any(not isinstance(item, str) for item in files):
             raise ValueError("Select at least one DUT source file")
         selected = []
         for item in files:
@@ -90,8 +109,8 @@ class ManualLaunchMixin:
             selected.append(path.as_posix())
         if len(set(selected)) != len(selected):
             raise ValueError("Selected source files contain duplicates")
-        categories = json.loads(fields.get("source_categories", "{}"))
-        if not isinstance(categories, dict) or set(categories) != set(selected):
+        categories = json_field(fields, "source_categories")
+        if set(categories) != set(selected):
             raise ValueError("Every selected DUT file must have a category")
         if any(not isinstance(value, str) or value not in {*workflow.source_categories, "config", "misc"}
                for value in categories.values()):
@@ -153,35 +172,31 @@ class ManualLaunchMixin:
         if yaml_file.suffix.lower() not in {".yaml", ".yml"} or not yaml_file.is_file():
             raise ValueError("Select a .yaml or .yml launch configuration")
         try:
-            data = yaml.safe_load(yaml_file.read_text(encoding="utf-8")) or {}
+            data = yaml.safe_load(yaml_file.read_text(encoding="utf-8"))
         except yaml.YAMLError as error:
             raise ValueError(f"Invalid launch YAML: {error}") from error
         if not isinstance(data, dict):
             raise ValueError("Launch YAML root must be a mapping")
+        names = {"task_name", "dut", "config", "backend", "output", "launch_mode", "workspace_base",
+                 "master", "workflow", "agent_mode", "launch_profile"}
+        mappings = {"workflow_settings", "preparation", "inputs"}
         fields = {}
-        aliases = {"task_name": ("task_name", "task"), "dut_name": ("dut_name", "dut", "target_dut"),
-                   "selected_module": ("selected_module", "module", "top_module", "main_module", "dut_module"),
-                   "config": ("config", "config_path", "cfg"), "backend": ("backend",),
-                   "output": ("output",), "launch_mode": ("launch_mode",), "workspace_base": ("workspace_base",),
-                   "master": ("master",)}
-        for target, keys in aliases.items():
-            for key in keys:
-                value = data.get(key)
-                if target in {"backend", "launch_mode"} and value is not None and not isinstance(value, str):
-                    raise ValueError(f"Launch YAML {target} must be a name")
-                if isinstance(value, (str, int, float)) and str(value).strip():
-                    fields[target] = str(value)
-                    break
-        for name in ("workflow", "agent_mode", "launch_profile"):
-            if name in data:
-                if not isinstance(data[name], str) or not data[name].strip():
-                    raise ValueError(f"Launch YAML {name} must be a non-empty name")
-                fields[name] = data[name].strip()
-        for name in ("workflow_settings", "preparation", "inputs"):
-            if name in data:
-                if not isinstance(data[name], dict):
+        for name, value in data.items():
+            if name == "files":
+                continue
+            if name in names:
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(f"Launch YAML {name} must be a non-empty string")
+                fields["dut_name" if name == "dut" else name] = value.strip()
+            elif name in mappings:
+                if not isinstance(value, dict):
                     raise ValueError(f"Launch YAML {name} must be a mapping")
-                fields[name] = json.dumps(data[name])
+                try:
+                    fields[name] = json.dumps(value, allow_nan=False)
+                except (TypeError, ValueError) as error:
+                    raise ValueError(f"Launch YAML {name} must contain JSON values") from error
+            else:
+                raise ValueError(f"Unknown Launch YAML field: {name}. Use dut for the module and files for inputs.")
         if fields.get("agent_mode", "single") not in {"single", "multi"}:
             raise ValueError("Launch YAML agent_mode must be single or multi")
         if fields.get("agent_mode") == "single" and "launch_profile" in fields:
@@ -201,39 +216,13 @@ class ManualLaunchMixin:
             raise ValueError(f"Workflow unavailable in Launch: {fields['workflow']}")
         buckets = {key: [] for item in choices for key in item["source_categories"]}
         file_map = data.get("files", {})
-        if isinstance(file_map, dict):
-            for category, values in file_map.items():
-                normalized = str(category).lower().replace("-", "_")
-                target = {"main": "main_verilog", "main_rtl": "main_verilog", "rtl": "rtl_extra",
-                          "extra_rtl": "rtl_extra", "requirements": "requirement", "verification_needs": "requirement",
-                          "docs": "spec"}.get(normalized, normalized)
-                if target not in buckets:
-                    raise ValueError(f"Unknown Launch file category: {category}")
-                buckets[target].extend(values if isinstance(values, list) else [values])
-        elif isinstance(file_map, list):
-            for entry in file_map:
-                if isinstance(entry, dict):
-                    category = str(entry.get("type", entry.get("category", "misc"))).lower().replace("-", "_")
-                    values = entry.get("path", entry.get("paths", []))
-                    target = {"main": "main_verilog", "main_rtl": "main_verilog", "rtl": "rtl_extra",
-                              "extra_rtl": "rtl_extra", "requirements": "requirement", "verification_needs": "requirement",
-                              "docs": "spec"}.get(category, category)
-                    if target not in buckets:
-                        raise ValueError(f"Unknown Launch file category: {category}")
-                    buckets[target].extend(values if isinstance(values, list) else [values])
-                else:
-                    buckets["misc"].append(entry)
-        elif file_map:
-            raise ValueError("'files' in launch YAML must be a mapping or list")
-        for key, category in (("main_rtl", "main_verilog"), ("main", "main_verilog"), ("filelist", "rtl_extra"),
-                              ("rtl", "rtl_extra"), ("source_extra", "rtl_extra"), ("requirement", "requirement"),
-                              ("verification_needs", "requirement"), ("doc", "spec"), ("spec", "spec"),
-                              ("config_files", "config"), ("misc", "misc")):
-            value = data.get(key)
-            if value:
-                if category not in buckets:
-                    raise ValueError(f"Unknown Launch file category: {category}")
-                buckets[category].extend(value if isinstance(value, list) else [value])
+        if not isinstance(file_map, dict):
+            raise ValueError("Launch YAML files must map workflow categories to paths")
+        for category, values in file_map.items():
+            target = "main_verilog" if category == "main_rtl" else category
+            if target not in buckets:
+                raise ValueError(f"Unknown Launch file category: {category}")
+            buckets[target].extend(values if isinstance(values, list) else [values])
         root_path = Path(root["path"]).resolve()
         yaml_dir = yaml_file.parent
         config_ref = fields.get("config")
@@ -263,6 +252,13 @@ class ManualLaunchMixin:
 
     def _manual_launch_target(self, fields, *, require_source):
         """Bind the child workflow, execution scope and configuration for the current form."""
+        for key, value in fields.items():
+            if key in LAUNCH_JSON_FIELDS:
+                continue
+            if key not in LAUNCH_TEXT_FIELDS:
+                raise ValueError(f"Unknown Launch field: {key}")
+            if not isinstance(value, str):
+                raise ValueError(f"{key} must be a string")
         mode = fields.get("agent_mode")
         if mode not in {"single", "multi"}:
             raise ValueError("Select Single or Multi mode")
@@ -362,25 +358,35 @@ class ManualLaunchMixin:
     def _manual_launch_request(self, fields):
         """Adapt form choices for both command preview and task submission."""
         catalog, entry, target = self._manual_launch_target(fields, require_source=True)
-        dut = fields.get("dut_name", "").strip() or fields.get("selected_module", "").strip()
+        dut = fields.get("dut_name", "").strip()
         task_name = fields.get("task_name", "").strip() or None
-        advanced = object_field(fields, "launch_options")
-        allowed = set(_plain_config_value(self.cfg.get_value("launch.default_args", {}))) | {"extra_args"}
+        advanced = json_field(fields, "launch_options")
+        defaults = _plain_config_value(self.cfg.get_value("launch.default_args", {}))
+        allowed = set(defaults) | {"extra_args"}
         allowed -= {"task_name", "agent_mode", "applications", "launch_mode", "use_zip_workspace",
                     "config", "backend", "output", "master", "workspace_base"}
         if set(advanced) - allowed:
             raise ValueError(f"Unknown launch options: {sorted(set(advanced) - allowed)}")
+        for key, value in advanced.items():
+            if isinstance(defaults.get(key), bool) and not isinstance(value, bool):
+                raise ValueError(f"launch_options.{key} must be a boolean")
+        extra = advanced.get("extra_args", [])
+        if not isinstance(extra, list) or not all(isinstance(arg, str) for arg in extra):
+            raise ValueError("launch_options.extra_args must be an array of command-line arguments")
+        stage = advanced.get("force_stage_index")
+        if stage is not None and (type(stage) is not int or stage < 0):
+            raise ValueError("launch_options.force_stage_index must be a non-negative integer or null")
         submission = uuid.uuid4().hex
         req = {**advanced, **target,
             "workflow": entry.ref, "applications": [entry.ref], "application_sources": [entry.owner.selector],
             "dut_name": dut, "task_name": task_name, "instruction": f"{entry.workflow.purpose} DUT {dut}.",
-            "inputs": object_field(fields, "inputs"), "preparation": object_field(fields, "preparation"),
-            "env": object_field(fields, "env"), "submission_key": submission,
+            "inputs": json_field(fields, "inputs"), "preparation": json_field(fields, "preparation"),
+            "env": dict(json_field(fields, "env")), "submission_key": submission,
             "launch_mode": fields.get("launch_mode", "process"), "use_zip_workspace": False}
         for name in ("backend", "output", "master", "workspace_base"):
             if fields.get(name, "").strip():
                 req[name] = fields[name].strip()
-        settings = SuperProfile(task=object_field(fields, "workflow_settings")).task
+        settings = SuperProfile(task=json_field(fields, "workflow_settings")).task
         if req["agent_role"] == "super":
             profile = req["profile"]
             profile["task"] = {**profile.get("task", {}), **settings}
@@ -436,7 +442,8 @@ class ManualLaunchMixin:
         req = self._managed_launch_request(req)
         if "override" in req:
             req["override"] = redact_config(req["override"])
-        req["master"] = fields.get("master", "").split()[0] if fields.get("master", "").strip() else "<master-address>"
+        master = fields.get("master", "").strip() if req["agent_role"] == "single" else ""
+        req["master"] = master.split()[0] if master else "<master-address>"
         req["export_cmd_api"] = "<cmd-api-address> [redacted]"
         for key in ("web_console", "web_terminal"):
             value = req.get(key)

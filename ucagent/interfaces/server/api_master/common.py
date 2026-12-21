@@ -44,20 +44,6 @@ _TEXT_EXTS = {
 _LAUNCH_CLEANUP_INTERVAL_SECONDS = 30
 _PROXY_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"]
 _LAUNCH_MODES = ("process", "docker", "docker_swarm", "k8s")
-_LAUNCH_MODE_ALIASES = {
-    "": "process",
-    "local": "process",
-    "subprocess": "process",
-    "process": "process",
-    "docker": "docker",
-    "container": "docker",
-    "swarm": "docker_swarm",
-    "docker-swarm": "docker_swarm",
-    "docker_swarm": "docker_swarm",
-    "docker swarm": "docker_swarm",
-    "k8s": "k8s",
-    "kubernetes": "k8s",
-}
 _LAUNCH_MODE_LABELS = {
     "process": "Process",
     "docker": "Docker",
@@ -437,38 +423,24 @@ def _normalize_cluster_master_ip_config(value: Any) -> Any:
         "docker_swarm": "ucagent_master",
         "k8s": "ucagent_master",
     }
-    if isinstance(value, dict):
+    if isinstance(value, (dict, list)):
         hosts = dict(default_hosts)
-        for key, host in value.items():
-            try:
-                mode = _normalize_launch_mode(key)
-            except ValueError:
-                continue
-            host = str(host or "").strip()
-            if host:
-                hosts[mode] = host
-        return hosts
-    if isinstance(value, list):
-        hosts = dict(default_hosts)
-        for item in value:
+        for item in value if isinstance(value, list) else [value]:
             if not isinstance(item, dict):
-                continue
+                raise ValueError("launch.cluster.master_ip entries must map launch modes to host names")
             for key, host in item.items():
-                try:
-                    mode = _normalize_launch_mode(key)
-                except ValueError:
-                    continue
-                host = str(host or "").strip()
-                if host:
-                    hosts[mode] = host
+                mode = _normalize_launch_mode(key)
+                if not isinstance(host, str) or not host.strip():
+                    raise ValueError(f"Set a host name for launch.cluster.master_ip mode {mode}")
+                hosts[mode] = host.strip()
         return hosts
     host = str(value or "").strip()
     return host or default_hosts
 
 
 def _normalize_launch_mode(value: Any) -> str:
-    raw = str(value or "").strip().lower().replace("-", "_")
-    mode = _LAUNCH_MODE_ALIASES.get(raw, raw)
+    """Validate the executor identifier shared by configuration and launch requests."""
+    mode = str(value).strip()
     if mode not in _LAUNCH_MODES:
         raise ValueError(
             f"Unsupported launch_mode '{value}'. Supported values: {', '.join(_LAUNCH_MODES)}"

@@ -57,6 +57,6 @@ ucagent workspace/task-1@Adder@toffee-ut@ut Adder --application toffee-ut:ut --b
 
 ## Master 模式
 
-Master 在浏览器中管理任务（本机通常访问 `http://127.0.0.1:8800`）。用 **Launch** 创建任务，用 **Task** 查看或恢复任务。Global 控制器由终端启动。`--as-master` 与 `--agent-mode multi` 需要分开运行。
+Master 在浏览器中管理任务（本机通常访问 `http://127.0.0.1:8800`）。用 **Launch** 创建任务，用 **Tasks** 查看或恢复任务。Global 控制器由终端启动。`--as-master` 与 `--agent-mode multi` 需要分开运行。
 
 第一次使用，按[图文教程](04_master_mode.md)启动 Master 并打开任务。管理运行中的任务、查看日志或配置执行环境，见 [Web Master 使用指南](../02_usage/07_web_master.md)。

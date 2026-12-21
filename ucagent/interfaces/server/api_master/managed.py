@@ -461,14 +461,10 @@ class ManagedWorkflowMixin:
             req = copy.deepcopy((current or {}).get("cli_args_structured", {}))
             req.pop("no_history", None)
             req.pop("template_overwrite", None)
-            # Original submissions also recover intent for records predating service_requests.
-            services = req.get("service_requests")
-            if services is None and req.get("agent_role") == "super":
-                services = {name: req.get("submission_request", {}).get(name) for name in
-                            ("export_cmd_api", "web_terminal", "web_console")}
-            if services is not None:
-                services = {**services, **{name: body[name] for name in services if name in body}}
-                req.update(services, service_requests=services)
+            if req.get("agent_role") == "super" and "service_requests" not in req:
+                raise ValueError("Missing saved service settings. Restore the task record or start a new task.")
+            if "service_requests" in req:
+                req.update(req.pop("service_requests"))
             req.update(body, submission_request=submitted)
             req["submission_key"] = key or uuid.uuid4().hex
             # Relaunch resumes by default; neither old execution arguments nor launch defaults authorize a rewind.

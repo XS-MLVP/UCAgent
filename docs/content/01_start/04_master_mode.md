@@ -25,7 +25,7 @@ ucagent --as-master-persist ./web_management --as-master --export-cmd-api
 
 ### 已有任务
 
-在 **Task** 选择同一管理根下的 CLI Single 或 Global 启动的 Super。用 **Open** 连接当前执行，或在详情中查看历史和恢复选项。目录命名和 CLI 命令见[任务工作区](../02_usage/15_workspaces.md)。
+找到同一管理根下的 CLI Single 或 Global 启动的 Super。服务就绪后，在 **Dashboard** 点击 **Open**，或在 **Tasks** 点击行内的 **CMD**、详情中的 **Connect to execution**。目录命名和 CLI 命令见[任务工作区](../02_usage/15_workspaces.md)。
 
 ### Launch
 
@@ -36,8 +36,8 @@ ucagent --as-master-persist ./web_management --as-master --export-cmd-api
 ## 3. 监控和复盘 {#monitor-master}
 
 - **Dashboard**：查看 Agent 在线状态、进度和离线任务。
-- **Task**：查看启动命令、stdout/stderr 和任务状态。**Stop** 会保留记录。要继续已停止的 Single 或 Super，点击任务编号，再选 **Resume task**。**Delete** 会归档该次执行并从列表移除。
-- **Agent**：查看阶段、文件和 Diff，可批量切换 HM、Skip、LFail、LPass。
+- 在 **Tasks** 查看启动命令、日志和状态。勾选 **Show delete** 后可使用 **Stop**、**Delete** 和队列的 **Cancel**。停止会保留任务。点击任务编号，可按当前状态选择 **Saved progress**、**View execution** 或 **Resume task**。删除会归档该次执行并从列表移除记录。
+- 在 **Agent** 查看阶段文件和变更。用 **HM** 设置人工检查，对允许跳过的阶段使用 **Skip**。批量操作 **LFail** 和 **LPass** 需要先启用对应的 [LLM Check](../02_usage/06_llm_check.md) 功能。
 - **Web Terminal**：进入子 Agent 的终端；是否可与本地终端并行取决于子 Agent 启动参数。
 
 核对 Checker 返回结果以及任务工作区 `ut_project/` 下的[实际交付文件](06_summary.md)。最终会不会产出缺陷报告、波形和覆盖率报告，取决于所选工作流、测试结果和配置。

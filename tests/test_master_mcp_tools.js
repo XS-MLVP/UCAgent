@@ -117,6 +117,7 @@ test('workflow, mode and configuration remain separate submission choices', asyn
   page.getElementById('agent-mode-multi').checked = true;
   page.getElementById('workflow').value = 'formal:formal';
   page.getElementById('config').value = '/configs/operator.yaml';
+  page.getElementById('master').value = 'localhost:8700';
   page.getElementById('launch-mode').options = [{value: 'process', dataset: {enabled: 'true'}}, {value: 'docker', dataset: {enabled: 'true'}}];
   page.getElementById('launch-mode').value = 'docker';
   page.evaluate('updateMode()');
@@ -128,9 +129,13 @@ test('workflow, mode and configuration remain separate submission choices', asyn
   assert.equal(body.get('agent_mode'), 'multi');
   assert.equal(body.get('workflow'), 'formal:formal');
   assert.equal(body.get('config'), '/configs/operator.yaml');
+  assert.equal(page.getElementById('master').disabled, true);
+  assert.equal(body.get('master'), '');
   page.getElementById('agent-mode-multi').checked = false;
   page.evaluate('updateMode()');
   assert.equal(page.getElementById('launch-mode').options[1].disabled, false);
+  assert.equal(page.getElementById('master').disabled, false);
+  assert.equal(page.evaluate('launchFields().master'), 'localhost:8700');
 });
 
 test('missing source and invalid JSON fail visibly before submission', async () => {

@@ -9,7 +9,7 @@ When you inherit a directory, look for `workspace.json`—its parent directory i
 | --- | --- |
 | [Direct single launch](../../01_start/02_normal_mode.md) | The workspace passed on the command line, e.g. `workspace/task-1@Adder@toffee-ut@ut/` |
 | [Request in Global](../../01_start/first_verification.md) | Follow the task ID to its Super workspace under the project (the default example uses `workspace/task-1@Adder@toffee-ut@ut/`). |
-| Web Master | Look up the directory in **Task**. `.ucagent/workspace.json` identifies the task and `ut_project/workspace.json` describes the Toffee project. |
+| Web Master | Look up the directory in **Tasks**. `.ucagent/workspace.json` identifies the task and `ut_project/workspace.json` describes the Toffee project. |
 
 Here is a single-mode Adder task. Right after preparing inputs, you may see only `Adder/`; initialization, builds, tests, and delivery fill in the rest:
 

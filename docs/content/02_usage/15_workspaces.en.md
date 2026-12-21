@@ -32,8 +32,6 @@ The example selects `examples/Adder` via `SRC` because this repository has multi
 
 Master discovers independently launched Single controllers directly under this root. Global can inspect them and control them on explicit request. They remain independent of Super scheduling and acceptance.
 
-Single and Super IDs come from the same management-root sequence, so switching modes does not reuse an ID. Web and TUI use the task directory name as the task title.
-
 Resume a Single task with `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'`. Resupply the original `DUT`, `APPLICATION`, `CFG`, `OUTPUT` and `BACKEND` as needed. `continue_Adder` uses current Make variables and does not read saved Web launch settings. `init_Adder` prepares a new numbered task without replacing another task's inputs.
 
 For a new Single, pass the management root as the positional workspace and the DUT directory with `--source`. If the management root already contains a directory named after the DUT, that directory is used when `--source` is omitted. To resume, pass the existing task directory without a source. Make `test_*` and `init_*` invoke the same CLI launch path, with `--prepare-only` for initialization.
@@ -63,11 +61,11 @@ Discovery skips other task workspaces. Preparation normally excludes workspace l
 
 Use the same OS user and management root for Master and your tasks. By default `make as_master` uses `workspace/` under the launch directory. Master discovers numbered Single executions in direct child directories and manages the Supers started by Global. **Launch** selects input sources and allocates a new task directory. See [Web Master](07_web_master.md).
 
-Open or inspect executions in **Task**. Resuming preserves the directory and number (`workspace_id` equals `task_id`) and assigns a new `client_id`. Closing the browser leaves tasks running. After a Master restart you can inspect progress and history, and resume eligible workflows from the details page. Connection details, stage snapshots, events and retained files for local CLI and Web Single runs live under the current user’s `~/.ucagent/executions/`.
+Open or inspect executions in **Tasks**. Resuming preserves the directory and number (`workspace_id` equals `task_id`) and assigns a new `client_id`. Closing the browser leaves tasks running. After a Master restart you can inspect progress and history, and resume eligible workflows from the details page. Connection details, stage snapshots, events and retained files for local CLI and Web Single runs live under the current user’s `~/.ucagent/executions/`.
 
 CLI resume inherits the declared workflow. For a Single UT task, explicitly selecting `toffee-ut:adopt`, `toffee-ut:review` or `toffee-ut:fix` preserves the primary workflow. Prepare again if the ready marker is missing. Use the CLI for unnumbered framework workspaces and the CLI or TUI to operate Global.
 
-Each management root has its own numbering. Preserve older data by backing up the entire management root and starting with a fresh directory. This version does not import the previous workspace layout.
+Each management root has its own numbering. To keep using current tasks, restart Master with the same root. If the management data is incompatible, preserve the entire root and start with a fresh directory. Master does not import JSON management records.
 
 ## Cleaning workspaces and development caches
 

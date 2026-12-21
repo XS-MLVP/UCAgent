@@ -25,7 +25,7 @@ In a local browser, open the Master `endpoint.url` from the startup output or `m
 
 ### Existing tasks
 
-Select a CLI Single or a Super started by Global under the same management root in **Task**. Choose **Open** to connect to the current execution, or inspect history and resume options in task details. See [Task Workspaces](../02_usage/15_workspaces.md).
+Find your CLI Single or Global Super under the same management root. In **Dashboard**, click **Open**. In **Tasks**, click **CMD** in the row or **Connect to execution** in its details once the service is ready. See [Task Workspaces](../02_usage/15_workspaces.md).
 
 ### Launch
 
@@ -36,8 +36,8 @@ Select a CLI Single or a Super started by Global under the same management root 
 ## 3. Monitor and review {#monitor-master}
 
 - **Dashboard**: View Agent online status, progress, and offline tasks.
-- **Task**: View launch commands, stdout/stderr and task status. **Stop** keeps the record. To continue a stopped Single or Super, select its task ID and click **Resume task**. **Delete** archives the execution and removes it from the list.
-- **Agent**: View phases, files, and Diffs; batch switch between HM, Skip, LFail, and LPass.
+- In **Tasks**, inspect the command, logs and status. Enable **Show delete** for **Stop**, **Delete** and queue **Cancel**. Stop keeps the task. Select its ID to view **Saved progress**, **View execution** or **Resume task** when available. Delete archives the execution and removes the record from the list.
+- In **Agent**, review stage files and changes. Use **HM** for human review and **Skip** on eligible stages. The **LFail** and **LPass** controls require the corresponding [LLM Check](../02_usage/06_llm_check.md) feature.
 - **Web Terminal**: Access the sub-Agent's terminal; whether it can run in parallel with the local terminal depends on the sub-Agent's launch parameters.
 
 Review the Checker results and the [generated artifacts](06_summary.md) under `ut_project/` in the task workspace. Whether issue reports, waveforms, and coverage reports are produced depends on the workflow, test outcomes, and configuration.

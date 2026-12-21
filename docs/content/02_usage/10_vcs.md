@@ -74,7 +74,7 @@ ucagent --as-master-persist --as-master
 
 ## 查看进度和报告
 
-在 **Task** 页面可以查看任务状态和运行输出。Agent 注册后，从 **Dashboard** 打开对应 Agent 页面，即可查看阶段进度、产物和控制台输出。阶段检查通过说明该阶段门禁已经满足，具体 DUT 用例是否全部通过仍需以当前运行的 `cases.json` 和用例诊断为准。
+在 **Tasks** 页面可以查看任务状态和运行输出。Agent 注册后，从 **Dashboard** 打开对应 Agent 页面，即可查看阶段进度、产物和控制台输出。阶段检查通过说明该阶段门禁已经满足，具体 DUT 用例是否全部通过仍需以当前运行的 `cases.json` 和用例诊断为准。
 
 ![Agent 页面中的阶段、工作区文件和控制台](resource/vcs_task_progress.png)
 

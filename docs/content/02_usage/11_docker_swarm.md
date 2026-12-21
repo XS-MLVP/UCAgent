@@ -228,7 +228,7 @@ docker service ps "$task_service" --no-trunc
 docker service logs -f "$task_service"
 ```
 
-如果任务一直没有进入运行状态，先查看 `docker service ps ... --no-trunc` 的报错，再确认目标节点能否拉取 `SWARM_IMAGE`、是否连通 overlay 网络，以及工作区同步和挂载配置是否正确。Master 的 Task 页面也会保存 stdout/stderr 和 Swarm service 状态。
+如果任务一直没有进入运行状态，先查看 `docker service ps ... --no-trunc` 的报错，再确认目标节点能否拉取 `SWARM_IMAGE`、是否连通 overlay 网络，以及工作区同步和挂载配置是否正确。Master 的 **Tasks** 页面也会保存 stdout/stderr 和 Swarm service 状态。
 
 看到 service 达到 `1/1` 且子 Agent 注册成功，说明部署链路已经打通；要确认任务是否真正完成，还需核对验证阶段的推进、最终状态以及工作区内的测试报告和产物。
 
@@ -300,7 +300,7 @@ docker service logs ucagent_master
 
 ### 子 Agent 已注册，但验证阶段没有推进
 
-先查看 Task 页输出，并检查子 Agent 容器内所选 backend 的认证状态，确认模型所需的环境变量或凭据已经正确注入任务容器（Master Web 能打开或 Swarm service 显示 `1/1` 只说明容器已启动，后续推进还取决于模型调用和阶段验证）。
+先查看 **Tasks** 页输出，并检查子 Agent 容器内所选 backend 的认证状态，确认模型所需的环境变量或凭据已经正确注入任务容器（Master Web 能打开或 Swarm service 显示 `1/1` 只说明容器已启动，后续推进还取决于模型调用和阶段验证）。
 
 ### 浏览器无法访问打印的地址
 

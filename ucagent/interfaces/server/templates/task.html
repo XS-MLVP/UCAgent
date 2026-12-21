@@ -27,15 +27,18 @@
   .btn-danger{border-color:#7f1d1d;color:#fca5a5;background:#3a1818}
   .btn:disabled{opacity:.5;cursor:not-allowed}
   main{max-width:1920px;margin:0 auto;padding:24px;display:grid;grid-template-columns:minmax(0,1.45fr) minmax(420px,.75fr);gap:20px;align-items:start}
-  .card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:18px}
+  .card{min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:18px}
   .card h2{margin:0 0 14px;font-size:16px}
   .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
   label{display:block;font-size:12px;color:var(--text-dim);margin-bottom:6px}
-  input,select,textarea{width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text)}
+  input:not([type=checkbox]),select,textarea{width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text)}
   table{width:100%;border-collapse:collapse;table-layout:auto}
   th,td{padding:7px 8px;border-bottom:1px solid rgba(255,255,255,.05);text-align:left;vertical-align:top;white-space:nowrap}
-  th{font-size:11px;color:var(--text-dim);background:var(--surface2);position:sticky;top:0}
-  .table-wrap{max-height:70vh;overflow-y:auto;overflow-x:hidden;border:1px solid var(--border);border-radius:8px}
+  th{z-index:1;font-size:11px;color:var(--text-dim);background:var(--surface2);position:sticky;top:0}
+  th:last-child,td:last-child:not([colspan]){position:sticky;right:0;box-shadow:-1px 0 var(--border)}
+  th:last-child{z-index:2}
+  td:last-child:not([colspan]){background:var(--surface)}
+  .table-wrap{max-height:70vh;overflow:auto;border:1px solid var(--border);border-radius:8px}
   .badge{display:inline-flex;align-items:center;padding:1px 6px;border-radius:999px;font-size:10px;border:1px solid transparent}
   .ok{background:rgba(34,197,94,.14);color:#86efac;border-color:rgba(34,197,94,.25)}
   .err{background:rgba(239,68,68,.14);color:#fca5a5;border-color:rgba(239,68,68,.25)}
@@ -88,7 +91,7 @@
   <div id="uc-shell-header-actions" class="actions" style="align-items:center">
     <a class="btn btn-primary" href="/launch/">Launch</a>
     <a class="btn" href="/">Master</a>
-    <label class="header-toggle" title="Display stop and delete controls">
+    <label class="header-toggle" title="Show Cancel, Stop and Delete controls">
       <input type="checkbox" id="show-delete-controls" style="accent-color:var(--accent)"> Show delete
     </label>
   </div>
@@ -102,7 +105,9 @@
           <label>Status</label>
           <select id="filter-status" title="Waiting tasks are listed separately in the Launch Queue above">
             <option value="">All</option>
+            <option value="preparing">preparing</option>
             <option value="pending">pending</option>
+            <option value="unknown">unknown</option>
             <option value="starting">starting</option>
             <option value="running">running</option>
             <option value="stopping">stopping</option>
@@ -782,7 +787,7 @@ function queueItemHtml(task, index) {
         ondragleave="this.classList.remove('drag-over')"
         ondrop="queueDrop('${esc(taskId)}', event)"
         ondragend="queueDragEnd()">
-      <span class="queue-pos" title="Position in the launch queue">#${index + 1}</span>
+      <span class="queue-pos" title="Position in the launch queue">#${esc(task.queue_position)}</span>
       <span class="queue-handle" title="Drag to change the start order">⠿</span>
       <div class="queue-main">
         <div class="queue-title">
@@ -793,7 +798,7 @@ function queueItemHtml(task, index) {
       <span class="queue-actions">
         <button class="btn" onclick="moveWaitingTask('${esc(taskId)}', -1)" ${first ? 'disabled' : ''} title="Start earlier">▲</button>
         <button class="btn" onclick="moveWaitingTask('${esc(taskId)}', 1)" ${last ? 'disabled' : ''} title="Start later">▼</button>
-        <button class="btn btn-danger" onclick="cancelWaitingTask('${esc(taskId)}','${esc(task.client_id)}')" title="Cancel this waiting task">Cancel</button>
+        ${showDeleteControls ? `<button class="btn btn-danger" onclick="cancelWaitingTask('${esc(taskId)}','${esc(task.client_id)}')" title="Cancel this waiting task">Cancel</button>` : ''}
       </span>
     </li>`;
 }
@@ -966,6 +971,7 @@ document.getElementById('show-delete-controls').addEventListener('change', (even
     localStorage.setItem(DELETE_CONTROLS_KEY, showDeleteControls ? '1' : '0');
   } catch {}
   renderTaskRows();
+  refreshQueuePanel();
 });
 
 document.getElementById('log-auto-scroll').addEventListener('click', () => {
