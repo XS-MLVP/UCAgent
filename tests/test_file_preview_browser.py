@@ -3,7 +3,7 @@
 import os
 from types import SimpleNamespace
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -11,6 +11,7 @@ import pytest
 from runtime_requirements import launch_browser
 from test_workspace_access import saved_workspace
 from ucagent.interfaces.server.api_cmd import ControlApiServer
+from ucagent.interfaces.server.api_cmd.actor_proxy import register_actor_proxy
 from ucagent.interfaces.server.api_master import MasterApiServer
 from ucagent.runtime.control.controller import Controller
 from ucagent.util.config import Config
@@ -71,14 +72,24 @@ def preview_services(tmp_path, monkeypatch):
     try:
         assert cmd.start()[0]
         service = {"status": "running", "password": cmd.password, "tcp_url": cmd.url()}
-        monkeypatch.setattr(master, "_get_task", lambda task_id: {"task_id": task_id, "cmd_api": service})
+        task = {"task_id": "child", "client_id": "run-A", "cmd_api": service}
+        cmd._console_capture.events.identity["client_id"] = task["client_id"]
+        cmd.agent.multi_agent = SimpleNamespace(sub_workspace=lambda actor, attempt: (child, True))
+        monkeypatch.setattr(master, "_get_task", lambda task_id: task)
+        session = SimpleNamespace(agent_status=lambda task_id, live: task)
+        register_actor_proxy(master._app, master, session)
         monkeypatch.setattr(master, "_refresh_task_runtime_info_from_agent", lambda task: None)
         master._agents["child"] = {"id": "child", "last_seen": time.time(),
                                    "cmd_api_tcp": cmd.url(), "cmd_api_password": cmd.password}
         assert master.start()[0]
         master_url = master.url().replace("0.0.0.0", "127.0.0.1")
+        session.client = SimpleNamespace(url=master_url, password=master.password)
         yield {
             "master": (master_url, "", master.password),
+            "current": task,
+            "execution": (master_url, "/task/child/execution/run-A/cmd", master.password),
+            "global": (master_url, "/api/session/actors/child/run-A/-/0", master.password),
+            "sub": (master_url, "/api/session/actors/child/run-A/worker/1", master.password),
             "direct": (cmd.url(), "", cmd.password),
             "task": (master_url, "/task/child/cmd", master.password),
             "agent": (master_url, "/agent/child/cmd", master.password),
@@ -155,18 +166,24 @@ def test_master_directory_view_excludes_private_server_state(preview_services):
 
 @pytest.mark.skipif(os.environ.get("UCAGENT_RUN_FILE_PREVIEW_BROWSER_TESTS") != "1",
                     reason="Requires opt-in Playwright browsers")
-@pytest.mark.parametrize("target", ["master", "task"])
+@pytest.mark.parametrize("target", ["master", "task", "execution", "global", "sub"])
 def test_directory_navigation_in_browser(preview_services, target):
     """Navigate into a child directory, back to its parent and into a Markdown preview."""
     playwright_api = pytest.importorskip("playwright.sync_api")
     base, prefix, password = preview_services[target]
-    selection = "" if target == "master" else "?sub_workspace=child%20space"
+    selection = "?flag=a%2Bb&flag=two"
+    if target not in {"master", "sub"}:
+        selection += "&sub_workspace=child%20space"
     with playwright_api.sync_playwright() as playwright:
         browser = launch_browser(playwright, "webkit")
         try:
             page = browser.new_page(http_credentials={"username": "user", "password": password})
             page.goto(base + prefix + "/view/ut_project/results" + selection)
-            page.get_by_role("link", name="run #1/").click()
+            child = page.get_by_role("link", name="run #1/")
+            destination = urlsplit(child.get_attribute("href"))
+            assert destination.path == prefix + "/view/ut_project/results/run%20%231"
+            assert parse_qs(destination.query) == parse_qs(selection[1:])
+            child.click()
             playwright_api.expect(page.get_by_text("This directory is empty.")).to_be_visible()
             page.get_by_role("link", name="Parent directory").click()
             page.get_by_role("link", name="<report> #?.md").click()
@@ -226,32 +243,38 @@ def test_workspace_views_share_theme_controls_in_browser(preview_services, targe
             browser.close()
 
 
-@pytest.mark.parametrize("target", ["task", "agent"])
+@pytest.mark.parametrize("target", ["task", "agent", "execution", "global", "sub"])
 def test_master_file_preview_redirects_stay_on_the_child(preview_services, target):
     """Keep raw redirects, escaped filenames and child selection inside the CMD proxy."""
     base, prefix, password = preview_services[target]
     path = "/archive%20%23%3F.bin"
-    query = "?sub_workspace=child%20space&flag=a%2Bb"
+    query = "?flag=a%2Bb&flag=two" if target == "sub" else "?sub_workspace=child%20space&flag=a%2Bb"
     with httpx.Client(base_url=base, auth=("user", password)) as client:
         response = client.get(prefix + "/view" + path + query)
         assert response.status_code == 307, response.text
-        assert response.headers["location"] == prefix + "/workspace" + path + query
+        location = urlsplit(response.headers["location"])
+        assert location.path == prefix + "/workspace" + path
+        assert parse_qs(location.query) == parse_qs(query[1:])
         assert client.get(response.headers["location"]).content == b"\x00archive"
         page = client.get(prefix + "/view/notes%20%23%3F.md" + query)
         assert page.status_code == 200, page.text
         assert prefix + "/static/share/file-preview.js" in page.text
         assert prefix + "/workspace/notes%20%23%3F.md" in page.text
+        if target in {"execution", "global", "sub"}:
+            preview_services["current"]["client_id"] = "run-B"
+            assert client.get(response.headers["location"]).status_code == 409
 
 
 @pytest.mark.skipif(os.environ.get("UCAGENT_RUN_FILE_PREVIEW_BROWSER_TESTS") != "1",
                     reason="Requires opt-in Playwright browsers")
-@pytest.mark.parametrize("target", ["direct", "task", "agent"])
+@pytest.mark.parametrize("target", ["direct", "task", "agent", "execution", "global", "sub"])
 def test_file_preview_in_browser(preview_services, target):
     """Open standalone and modal previews and follow real Markdown links."""
     playwright_api = pytest.importorskip("playwright.sync_api")
     base, prefix, password = preview_services[target]
     service = base + prefix
-    selection = "?sub_workspace=child%20space"
+    selection = "" if target == "sub" else "?sub_workspace=child%20space"
+    params = parse_qs(selection[1:])
     with playwright_api.sync_playwright() as playwright:
         browser = launch_browser(playwright, "webkit")
         context = browser.new_context(http_credentials={"username": "user", "password": password})
@@ -279,7 +302,7 @@ def test_file_preview_in_browser(preview_services, target):
             assert "selected child" in linked.locator("article").inner_text()
             url = urlsplit(linked.url)
             assert url.path == prefix + "/view/notes%20%23%3F.md"
-            assert "mode=doc" in url.query and "sub_workspace" in url.query.replace("sub_worspace", "sub_workspace")
+            assert parse_qs(url.query) == {"mode": ["doc"], **params}
             assert url.fragment == "topic"
             linked.close()
             with page.expect_popup() as popup:
@@ -293,16 +316,22 @@ def test_file_preview_in_browser(preview_services, target):
             page.locator("#file-preview-raw").click()
             assert "# Guide" in page.locator("body").inner_text()
             assert urlsplit(page.url).path.startswith(prefix + "/workspace/")
+            assert parse_qs(urlsplit(page.url).query) == params
 
             page.goto(service + "/view/docs/report.html" + selection)
             assert page.frame_locator(".file-frame").locator("h1").inner_text() == "Native report"
             assert page.frame_locator(".file-frame").locator("img").evaluate("img => img.naturalWidth") == 16
 
             page.goto(service + "/" + selection)
+            wave = urlsplit(page.evaluate('_waveUrlForMeta("sample")'))
+            assert wave.path == prefix + "/wave/"
+            assert parse_qs(wave.query) == {"meta": ["sample"], **params}
             page.locator("#fm-body").get_by_text("docs", exact=True).click()
             row = page.locator("#fm-body tr").filter(has_text="guide's.md")
             row.wait_for()
-            assert row.get_by_role("link", name="Open in browser").get_attribute("href").startswith(prefix + "/view/")
+            opened = urlsplit(row.get_by_role("link", name="Open in browser").get_attribute("href"))
+            assert opened.path.startswith(prefix + "/view/")
+            assert parse_qs(opened.query) == params
             row.get_by_role("button", name="View").click()
             modal = page.locator("#view-modal")
             assert modal.locator("article h1").inner_text() == "Guide"

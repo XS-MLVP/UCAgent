@@ -812,11 +812,7 @@ function _withSubWorkspaceParam(path){
 }
 
 function _cmdApiPathPrefix(){
-  if(window.location.pathname.includes("/project/")||window.location.pathname.includes("/"+"api/session/actors/")){
-    return window.location.pathname.replace(/\/$/,"");
-  }
-  const match=window.location.pathname.match(/^\/(?:task|agent)\/[^/]+\/cmd(?:\/.*)?$/);
-  return match?match[0].replace(/\/cmd(?:\/.*)?$/,"/cmd"):"";
+  return UCAgentFilePreview.prefix;
 }
 
 function _waveUrlForMeta(meta){
