@@ -84,6 +84,10 @@ test('task links only target a ready terminal or console on the current process'
   assert.equal(context.terminalTarget(task).href, '/task/task-1/web-console/');
   task.terminal_api.status = 'running';
   assert.equal(context.terminalTarget(task).href, '/task/task-1/terminal/');
+  task.client_id = 'active';
+  assert.equal(context.terminalTarget(task).href, '/task/task-1/execution/active/terminal/');
+  task.terminal_api.status = 'stopped';
+  assert.equal(context.terminalTarget(task).href, '/task/task-1/execution/active/web-console/');
   task.process_status = 'stopped';
   assert.equal(context.terminalTarget(task), null);
 });

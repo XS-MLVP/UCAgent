@@ -458,13 +458,31 @@ class ManagedWorkflowMixin:
                                            sub_workspace=body.get("sub_workspace", ""))
             if not status["can_relaunch"]:
                 raise ValueError(status["message"])
-            req = copy.deepcopy((current or {}).get("cli_args_structured", {}))
+            launch = current
+            if current and current.get("resume_client_id") and current.get("task_outcome") == "cancelled":
+                # Stop retains the cancelled attempt for inspection. Its overrides never ran.
+                launch = self.store.execution(task_id, current["resume_client_id"])
+                if launch is None:
+                    raise ValueError("Previous execution unavailable. Restore its launch record before resuming.")
+            req = copy.deepcopy((launch or {}).get("cli_args_structured", {}))
             req.pop("no_history", None)
             req.pop("template_overwrite", None)
             if req.get("agent_role") == "super" and "service_requests" not in req:
                 raise ValueError("Missing saved service settings. Restore the task record or start a new task.")
             if "service_requests" in req:
                 req.update(req.pop("service_requests"))
+            if req.get("agent_role") == "single" and "config" in body:
+                config = body["config"]
+                if config is not None and (not isinstance(config, str) or not config.strip()):
+                    raise ValueError("Supply a configuration file path or null to use the default")
+                if config and req.get("source_config"):
+                    candidate = Path(status["workspace"]["workspace_dir"]) / config
+                    if str(candidate.resolve()) == req.get("config"):
+                        body["config"] = req["config"]
+                if body["config"] != req.get("config"):
+                    # Only the initial source selection is bound to its staged dependency list.
+                    req.pop("source_config", None)
+                    req.pop("source_config_files", None)
             req.update(body, submission_request=submitted)
             req["submission_key"] = key or uuid.uuid4().hex
             # Relaunch resumes by default; neither old execution arguments nor launch defaults authorize a rewind.
@@ -510,6 +528,8 @@ class ManagedWorkflowMixin:
             self._drop_finished_task_record_for_relaunch(status["task_id"])
             try:
                 task = self._run_task_launch(req)
+                if current and task.get("agent_role") == "single" and task.get("process_status") == "waiting":
+                    task["resume_client_id"] = launch["client_id"]
             except Exception:
                 if current and task_id not in self._tasks:
                     self._tasks[task_id] = current

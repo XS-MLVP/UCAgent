@@ -1307,6 +1307,8 @@ class MasterApiServer(
                                                        self.cfg.get_value("lang", "zh"), cwd=root)
                 if config_path:
                     req["config"] = str(pathlib.Path(config_path).resolve())
+                elif req.get("config"):
+                    raise ValueError("Configuration file not found. Select an existing task or operator configuration.")
                 application_cfg = get_config(req.get("config"), req.get("override"), str(root), discovery=True, config_cwd=root)
                 application_cfg.update_template({"WORKSPACE": str(root), "DUT": req.get("dut_name") or "",
                                                  "OUT": req.get("output") or ""})

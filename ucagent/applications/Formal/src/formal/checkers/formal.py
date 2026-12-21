@@ -65,7 +65,7 @@ from formal.skills.lib.formal_tools import (
     required_script_commands,
     load_records,
     get_all_ck_from_records,
-    proof_rtl_files,
+    proof_dependencies,
     analysis_entry_numbers,
     verify_bug_report,
     proof_property_names,
@@ -868,7 +868,8 @@ def _bug_report_errors(paths, records, defects):
     if len(bugs) != len(defects) or {bug.property for bug in bugs} != set(defects):
         errors.append("Report exactly one bug per current RTL_BUG: " + ", ".join(defects[:10]))
     links = assertion_links(records)
-    rtl_files = {file.relative_to(paths.workspace).as_posix() for file in proof_rtl_files(paths)}
+    sources, _ = proof_dependencies(paths)
+    rtl_files = {file.relative_to(paths.workspace).as_posix() for file in sources}
     line_counts = {}
     for bug in bugs:
         if bug.proof_id != records.run_results.proof_id:

@@ -15,7 +15,7 @@ from ucagent.core.plugins import (
 )
 from ucagent.util.config import Config, get_config, resolve_workflow_pointer_path, discovery_overrides
 from ucagent.util.config_references import (
-    ConfigFileRender, ConfigReferenceError, is_reference,
+    ConfigFileRender, ConfigReferenceError, is_reference, reference_templates,
 )
 from ucagent.util.functions import render_config_value
 from ucagent.version import __version__
@@ -165,17 +165,18 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
         output = cfg.get_value("output") if output is None else output
         values = {"DUT": dut_name, "Version": __version__, "WORKSPACE": workspace}
         if not is_reference(output):
-            output_context = {**render_config_value(cfg.template_overwrite.as_dict(), values), **values}
+            output_context = reference_templates(cfg.template_overwrite.as_dict(), values)
             values["OUT"] = render_config_value(output, output_context) or "output"
-        templates = {**render_config_value(cfg.template_overwrite.as_dict(), values), **values}
+        templates = reference_templates(cfg.template_overwrite.as_dict(), values)
         preview = new_renderer(templates, application_root=application_root, preview=True)
         # Resolve references that the workflow's template factory may consume.
         cfg = read_config(cfg_override, workflow_config_file=workflow_config_file, renderer=preview)
         output = render_config_value(explicit_output, templates) if explicit_output is not None else cfg.get_value("output") or "output"
         if not isinstance(output, str) or is_reference(output) or "{" in output or "}" in output:
             raise ConfigReferenceError("output must resolve to a path before workflow template values are computed. Check for a dependency on {OUT} or a workflow template variable")
-        if template_context_factory is not None and values.get("OUT") != output:
-            preview = new_renderer({**templates, "OUT": output}, application_root=application_root, preview=True)
+        if template_context_factory is not None and (values.get("OUT") != output or preview.pending):
+            templates = reference_templates(cfg.template_overwrite.as_dict(), {**values, "OUT": output})
+            preview = new_renderer(templates, application_root=application_root, preview=True)
             cfg = read_config(cfg_override, workflow_config_file=workflow_config_file, renderer=preview)
         values["OUT"] = output
         cfg.update_template(values)
@@ -185,8 +186,7 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
             if preview.pending:
                 raise ConfigReferenceError("Workflow template values depend on unresolved references: " + "; ".join(preview.pending)) from error
             raise
-        renderer = new_renderer({**render_config_value(cfg.template_overwrite.as_dict(), {**context, **values}),
-                                     **context, **values},
+        renderer = new_renderer(reference_templates(cfg.template_overwrite.as_dict(), {**context, **values}),
                                     application_root=application_root)
         cfg = read_config(cfg_override, workflow_config_file=workflow_config_file, renderer=renderer)
     else:

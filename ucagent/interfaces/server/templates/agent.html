@@ -908,18 +908,10 @@ function _buildWebUrl(host,port){
 }
 
 function _taskProxyBase(){
-  const taskMatch=window.location.pathname.match(/^\/task\/([^/]+)\/cmd(?:\/.*)?$/);
-  if(taskMatch){
-    if(!_relaunchTaskId)_relaunchTaskId=decodeURIComponent(taskMatch[1]);
-    return "/task/"+encodeURIComponent(taskMatch[1]);
-  }
-  const agentMatch=window.location.pathname.match(/^\/agent\/([^/]+)\/cmd(?:\/.*)?$/);
-  if(agentMatch)return "/agent/"+encodeURIComponent(agentMatch[1]);
-  return null;
-}
-
-function _isTaskCmdProxyPath(){
-  return /^\/task\/[^/]+\/cmd(?:\/.*)?$/.test(window.location.pathname);
+  const match=window.location.pathname.match(/^(\/task\/([^/]+)(?:\/execution\/[^/]+)?|\/agent\/[^/]+)\/cmd(?:\/|$)/);
+  if(!match)return null;
+  if(match[2]&&!_relaunchTaskId)_relaunchTaskId=decodeURIComponent(match[2]);
+  return match[1];
 }
 
 function _initMasterBtn(){
@@ -967,7 +959,7 @@ function _updateMasterAndCompleteBtns(serverInfo){
       masterBtn.href="/";
     }
     if(completeBtn){
-      if(masterApi&&!_isTaskCmdProxyPath()){
+      if(masterApi&&proxyBase.startsWith("/agent/")){
         completeBtn.style.display="";
         completeBtn.href=proxyBase+"/cmd/complete/";
       }else{

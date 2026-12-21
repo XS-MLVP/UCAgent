@@ -500,10 +500,11 @@ class TaskStore:
 
     def reorder_window(self, task_ids):
         """Reorder one complete contiguous queue window without touching other pages."""
-        if not task_ids or len(task_ids) > 100 or len(set(task_ids)) != len(task_ids):
+        if (not task_ids or len(task_ids) > 100 or any(not isinstance(key, str) or not key for key in task_ids)
+                or len(set(task_ids)) != len(task_ids)):
             raise ValueError("Queue window requires 1..100 distinct task IDs")
-        rows = [self.tasks[key] for key in task_ids]
-        if any(row.get("process_status") != "waiting" for row in rows):
+        rows = [self.tasks.get(key) for key in task_ids]
+        if any(row is None or row.get("process_status") != "waiting" for row in rows):
             raise ValueError("Queue changed; refresh this page before reordering")
         positions = sorted((row["queue_seq"], row["task_id"]) for row in rows)
         with self.db.lock:

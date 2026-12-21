@@ -1055,6 +1055,11 @@ class RoutesMixin:
                 raise HTTPException(404, "Saved execution unavailable") from error
             return self.history_viewers.open(sources)
 
+        def terminal_mount(prefix):
+            """Keep HTTP assets and the terminal socket on the same execution."""
+            return {mark + "/" + name: mark + prefix + "/" + name
+                    for mark in ('"', "'") for name in ("ws", "api/", "static/")}
+
         def cmd_mount(prefix):
             """Scope dashboard assets and service calls to the selected controller."""
             return {mark + "/" + name: mark + prefix + "/" + name
@@ -1396,6 +1401,16 @@ class RoutesMixin:
                     if task.get("process_status") in {"preparing", "starting", "running", "stopping", "unknown"}:
                         raise HTTPException(status_code=400, detail="Running or unresolved task cannot be deleted")
                     task_snapshot = dict(task)
+                    # Cancelling a queued Single resume removes only the new reservation.
+                    # Restore the full archived launch, including its original service choices.
+                    if task_snapshot["process_status"] == WAITING_TASK_STATUS and task_snapshot.get("resume_client_id"):
+                        previous = self.store.execution(task_id, task_snapshot["resume_client_id"])
+                        if previous is None:
+                            raise HTTPException(409, "Previous execution unavailable. Refresh the task before cancelling.")
+                        task_snapshot.update(process_status="stopped", task_outcome="cancelled", finished_at=_now())
+                        self._tasks[task_id] = previous
+                        self.store.archive(task_snapshot)
+                        return {"status": "ok", "removed_workspace_dir": ""}
                     self.store.archive(task_snapshot)
                     del self._tasks[task_id]
                 workspace = self._workspaces.get(task_snapshot["workspace_id"], {})
@@ -1475,13 +1490,17 @@ class RoutesMixin:
 
         @app.api_route("/task/{task_id}/terminal", methods=_PROXY_METHODS, dependencies=[Depends(_check_password)], include_in_schema=False)
         @app.api_route("/task/{task_id}/terminal/{subpath:path}", methods=_PROXY_METHODS, dependencies=[Depends(_check_password)], include_in_schema=False)
-        async def proxy_terminal(task_id: str, request: Request, subpath: str = ""):
+        @app.api_route("/task/{task_id}/execution/{client_id}/terminal/{subpath:path}", methods=_PROXY_METHODS,
+                       dependencies=[Depends(_check_password)], include_in_schema=False)
+        async def proxy_terminal(task_id: str, request: Request, subpath: str = "", client_id: str = ""):
             if subpath == "ws":
                 raise HTTPException(status_code=400, detail="Use WebSocket endpoint")
             try:
                 task = self._get_task(task_id)
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
+            if client_id and task["client_id"] != client_id:
+                raise HTTPException(409, "Execution changed. Reopen this task.")
             if task["terminal_api"].get("status") not in {"running", "starting", "unavailable"}:
                 raise HTTPException(status_code=503, detail="Terminal API service is not available")
 
@@ -1489,31 +1508,8 @@ class RoutesMixin:
             if request.url.query:
                 target_url += "?" + request.url.query
             headers = self._build_proxy_headers(task["terminal_api"].get("password", ""), dict(request.headers))
-            body = await request.body()
-            async with aiohttp.ClientSession() as session:
-                try:
-                    async with session.request(request.method, target_url, data=body or None, headers=headers, allow_redirects=False) as resp:
-                        raw = await resp.read()
-                        content_type = resp.headers.get("Content-Type", "")
-                        if "text/html" in content_type:
-                            text = raw.decode("utf-8", errors="replace")
-                            text = _rewrite_html(text, {
-                                '"/ws': f'"/task/{task_id}/terminal/ws',
-                                "'/ws": f"'/task/{task_id}/terminal/ws",
-                                '"/api/': f'"/task/{task_id}/terminal/api/',
-                                "'/api/": f"'/task/{task_id}/terminal/api/",
-                                '"/static/': f'"/task/{task_id}/terminal/static/',
-                                "'/static/": f"'/task/{task_id}/terminal/static/",
-                            })
-                            raw = text.encode("utf-8")
-                        response_headers = {}
-                        for key, value in resp.headers.items():
-                            if key.lower() in {"content-length", "transfer-encoding", "content-encoding", "connection", "www-authenticate"}:
-                                continue
-                            response_headers[key] = value
-                        return Response(content=raw, status_code=resp.status, headers=response_headers, media_type=None)
-                except Exception as exc:
-                    raise HTTPException(status_code=502, detail=f"Failed to proxy Terminal API: {exc}") from exc
+            prefix = f"/task/{task_id}/execution/{client_id}/terminal" if client_id else f"/task/{task_id}/terminal"
+            return await _proxy_http_request(request, target_url, headers, terminal_mount(prefix), "terminal", prefix)
 
         @app.api_route("/agent/{agent_id}/terminal", methods=_PROXY_METHODS, dependencies=[Depends(_check_password)], include_in_schema=False)
         @app.api_route("/agent/{agent_id}/terminal/{subpath:path}", methods=_PROXY_METHODS, dependencies=[Depends(_check_password)], include_in_schema=False)
@@ -1570,13 +1566,17 @@ class RoutesMixin:
 
         @app.api_route("/task/{task_id}/web-console", methods=_PROXY_METHODS, dependencies=[Depends(_check_password)], include_in_schema=False)
         @app.api_route("/task/{task_id}/web-console/{subpath:path}", methods=_PROXY_METHODS, dependencies=[Depends(_check_password)], include_in_schema=False)
-        async def proxy_web_console(task_id: str, request: Request, subpath: str = ""):
+        @app.api_route("/task/{task_id}/execution/{client_id}/web-console/{subpath:path}", methods=_PROXY_METHODS,
+                       dependencies=[Depends(_check_password)], include_in_schema=False)
+        async def proxy_web_console(task_id: str, request: Request, subpath: str = "", client_id: str = ""):
             if subpath == "ws":
                 raise HTTPException(status_code=400, detail="Use WebSocket endpoint")
             try:
                 task = self._get_task(task_id)
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
+            if client_id and task["client_id"] != client_id:
+                raise HTTPException(409, "Execution changed. Reopen this task.")
             web_console = task.get("web_console") or {}
             if self._task_is_finished(task) or not web_console.get("enabled") or web_console.get("status") != "running":
                 raise HTTPException(status_code=503, detail="Web console is unavailable. Check the current task status.")
@@ -1585,31 +1585,8 @@ class RoutesMixin:
             if request.url.query:
                 target_url += "?" + request.url.query
             headers = self._build_proxy_headers(web_console.get("password", ""), dict(request.headers))
-            body = await request.body()
-            async with aiohttp.ClientSession() as session:
-                try:
-                    async with session.request(request.method, target_url, data=body or None, headers=headers, allow_redirects=False) as resp:
-                        raw = await resp.read()
-                        content_type = resp.headers.get("Content-Type", "")
-                        if "text/html" in content_type:
-                            text = raw.decode("utf-8", errors="replace")
-                            text = _rewrite_html(text, {
-                                '"/ws': f'"/task/{task_id}/web-console/ws',
-                                "'/ws": f"'/task/{task_id}/web-console/ws",
-                                '"/api/': f'"/task/{task_id}/web-console/api/',
-                                "'/api/": f"'/task/{task_id}/web-console/api/",
-                                '"/static/': f'"/task/{task_id}/web-console/static/',
-                                "'/static/": f"'/task/{task_id}/web-console/static/",
-                            })
-                            raw = text.encode("utf-8")
-                        response_headers = {}
-                        for key, value in resp.headers.items():
-                            if key.lower() in {"content-length", "transfer-encoding", "content-encoding", "connection", "www-authenticate"}:
-                                continue
-                            response_headers[key] = value
-                        return Response(content=raw, status_code=resp.status, headers=response_headers, media_type=None)
-                except Exception as exc:
-                    raise HTTPException(status_code=502, detail=f"Failed to proxy Web console: {exc}") from exc
+            prefix = f"/task/{task_id}/execution/{client_id}/web-console" if client_id else f"/task/{task_id}/web-console"
+            return await _proxy_http_request(request, target_url, headers, terminal_mount(prefix), "web-console", prefix)
 
         @app.api_route("/agent/{agent_id}/web-console", methods=_PROXY_METHODS, dependencies=[Depends(_check_password)], include_in_schema=False)
         @app.api_route("/agent/{agent_id}/web-console/{subpath:path}", methods=_PROXY_METHODS, dependencies=[Depends(_check_password)], include_in_schema=False)
@@ -1665,11 +1642,15 @@ class RoutesMixin:
                     raise HTTPException(status_code=502, detail=f"Failed to proxy Agent Web console: {exc}") from exc
 
         @app.websocket("/task/{task_id}/terminal/ws", dependencies=[Depends(_check_ws_password)])
-        async def proxy_terminal_ws(websocket: WebSocket, task_id: str):
+        @app.websocket("/task/{task_id}/execution/{client_id}/terminal/ws", dependencies=[Depends(_check_ws_password)])
+        async def proxy_terminal_ws(websocket: WebSocket, task_id: str, client_id: str = ""):
             try:
                 task = self._get_task(task_id)
             except KeyError:
                 await websocket.close(code=4404)
+                return
+            if client_id and task["client_id"] != client_id:
+                await websocket.close(code=4409, reason="Execution changed. Reopen this task.")
                 return
             if task["terminal_api"].get("status") not in {"running", "starting", "unavailable"}:
                 await websocket.close(code=4503)
@@ -1991,11 +1972,15 @@ class RoutesMixin:
                         pass
 
         @app.websocket("/task/{task_id}/web-console/ws", dependencies=[Depends(_check_ws_password)])
-        async def proxy_web_console_ws(websocket: WebSocket, task_id: str):
+        @app.websocket("/task/{task_id}/execution/{client_id}/web-console/ws", dependencies=[Depends(_check_ws_password)])
+        async def proxy_web_console_ws(websocket: WebSocket, task_id: str, client_id: str = ""):
             try:
                 task = self._get_task(task_id)
             except KeyError:
                 await websocket.close(code=4404)
+                return
+            if client_id and task["client_id"] != client_id:
+                await websocket.close(code=4409, reason="Execution changed. Reopen this task.")
                 return
             web_console = task.get("web_console") or {}
             if self._task_is_finished(task) or not web_console.get("enabled") or web_console.get("status") != "running":

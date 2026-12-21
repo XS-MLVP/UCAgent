@@ -974,9 +974,11 @@ def _merge_config_file(cfg, config_file, loaded_configs, renderer=None, loading_
                 renderer.has_references = True
             try:
                 include_config_file, include_root = renderer.locate(include_file, config_file, application_root, include=True)
-            except UnresolvedConfigTemplate:
+            except UnresolvedConfigTemplate as error:
                 if not (renderer.discover or renderer.preview):
                     raise
+                if renderer.preview:
+                    renderer.pending.append(str(error))
                 continue
             _merge_config_file(cfg, include_config_file, loaded_configs, renderer, loading_stack,
                                application_root=include_root)

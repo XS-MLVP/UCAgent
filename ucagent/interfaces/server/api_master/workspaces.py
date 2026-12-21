@@ -170,6 +170,10 @@ class WorkspaceMixin:
                     and current["runtime_snapshot"] == snapshot):
                 return
             if not current or current["client_id"] != client:
+                # A queued or failed resume never takes the controller lease. The offline
+                # owner still points at the archived execution, not a fresh CLI run.
+                if not live and self.store.execution(task_id, client) is not None:
+                    return
                 if current:
                     self.store.archive(current)
                 self._archive_offline_singles(root, identity, client)

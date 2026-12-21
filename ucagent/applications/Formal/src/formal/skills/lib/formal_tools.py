@@ -23,7 +23,7 @@ from ucagent.util.log import str_error, str_info, warning, info
 from ucagent.util import diff_ops
 from ucagent.util.markdown import ensure_markdown_heading_spacing
 from .formal_paths import FormalPaths
-from .inputs import formal_inputs, include_dependencies
+from .inputs import formal_inputs, rtl_dependencies
 from .models import (
     FormalRecords, CheckPoint, FunctionGroup, FunctionPoint, 
     AnalysisEntry, BugEntry, RunResults, IterationEntry, AnalysisData
@@ -176,21 +176,22 @@ def valid_sva_body(body):
             code.rstrip(";()") != "" and not re.fullmatch(r"\(*1'[bB]1\)*;+", code))
 
 
-def proof_rtl_files(paths):
-    """Return the selected RTL sources and headers in the workspace."""
+def proof_dependencies(paths):
+    """Separate source locations for bug reports from data-only proof inputs."""
     main, extra, _ = formal_inputs(paths.workspace, paths.dut)
     if not main:
         raise ValueError(f"Expected {paths.dut}.v or {paths.dut}.sv for formal verification")
     files = {Path(paths.workspace) / name for name in [main, *extra]}
     units = [path for path in files if path.suffix in {".v", ".sv"}]
     units.extend([Path(paths.checker), Path(paths.wrapper)])
-    files.update(include_dependencies(paths.rtl_dir, units, exec_dir=paths.tests))
-    return sorted(files)
+    headers, images = rtl_dependencies(paths.rtl_dir, units, exec_dir=paths.tests)
+    return files | headers, images
 
 
 def proof_inputs(paths):
     """Fingerprint the design, headers and generated proof files for evidence reuse."""
-    files = [*proof_rtl_files(paths), Path(paths.tcl), Path(paths.checker), Path(paths.wrapper)]
+    rtl, images = proof_dependencies(paths)
+    files = [*sorted(rtl | images), Path(paths.tcl), Path(paths.checker), Path(paths.wrapper)]
     return {file.relative_to(paths.workspace).as_posix(): get_file_hash(file) for file in files}
 
 
