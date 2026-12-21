@@ -17,12 +17,13 @@ Here is a single-mode Adder task. Right after preparing inputs, you may see only
 workspace/Adder/             # Task workspace
 ├── Adder/                   # RTL and independent requirements
 ├── guide_doc/               # Runtime guides for the agent
+├── README.md                # Workspace entry point and key paths
 ├── .ucagent/                # Progress, history and runtime settings
 └── ut_project/              # Toffee project
     ├── workspace.json       # Registered spec, environment and test paths
     ├── dut/Adder/           # Compiled DUT package
     ├── tests/               # Test directory in this example
-    ├── docs/                # Specifications, CASEs and delivery report
+    ├── docs/                # Specifications, CASEs, Chinese Report.md and machine summary
     └── results/             # Input inventory, build and simulation records
 ```
 
@@ -44,7 +45,7 @@ When launched with `--output .`, the workspace and Toffee project share the same
 
 ## Find files for a specific run {#run-files}
 
-One project often accumulates many runs. For the delivered result, look up **Run** in `docs/README.md` or `run` in `docs/delivery-summary.json`; for intermediate results, use the run ID returned by `RunToffee` rather than guessing from file timestamps.
+The workspace-root `README.md` lists the project, specifications, tests, issue reports and run artifacts. If the root README was supplied as input, scaffolding preserves it and does not insert generated navigation into source material. The project's `docs/Report.md` is the Chinese delivery entry point, and `docs/delivery-summary.json` stores its machine-readable summary. Projects often contain many runs. Follow the current run link in `docs/Report.md` or the `run` field in `docs/delivery-summary.json`; for intermediate results, use the run ID returned by `RunToffee` rather than guessing from file timestamps.
 
 | What to verify | Where to look in the project |
 | --- | --- |

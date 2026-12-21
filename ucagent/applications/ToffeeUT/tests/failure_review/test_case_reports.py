@@ -65,8 +65,8 @@ def test_migration_diagnostics_are_visible_to_summary_but_block_triage_and_final
     assert data["issues"] == [] and data["unclassified_failures"] == [node]
     assert len(data["issue_problems"]) == 1 and "BUG-<2+ digits>-CASE-<2+ digits>" in data["issue_problems"][0]
     summarize(project, "Block", "ut_project")
-    report = (project / "ut_project/docs/README.md").read_text()
-    assert "Failing-node case report diagnostics (triage/final remain closed)" in report
+    report = (project / "ut_project/docs/Report.md").read_text()
+    assert "失败用例的问题报告诊断（分诊与交付验收仍受阻）" in report
     assert "BUG-&lt;2+ digits&gt;-CASE-&lt;2+ digits&gt;" in report
     cfg = Config({"write_dirs": ["ut_project"], "un_write_dirs": [],
                   "runtime_options": {"ut_line_coverage": False}})
@@ -94,10 +94,10 @@ def test_one_case_report_per_exact_node_with_a_shared_bug_number(project, checke
     assert [(issue["bug"], issue["case"]) for issue in data["issues"]] == [("007", "001"), ("007", "002")]
     assert not any(key in first.read_text() for key in ("kind: issue", "## 机器关联"))
     summarize(project, "Block", "ut_project")
-    report = (project / "ut_project/docs/README.md").read_text()
+    report = (project / "ut_project/docs/Report.md").read_text()
     for path in (first, second):
         assert f"({path.relative_to(root / 'docs').as_posix()})" in report
-    assert "sharing a BUG number is not a root-cause" in report
+    assert "共用 BUG 编号不代表根因已经确认" in report
     assert audit_project(project, "Block", phase="triage")["ok"]
     assert audit_project(project, "Block", phase="final")["ok"]
     # Narrowing the optional follow-up must never repair a broken full delivery.

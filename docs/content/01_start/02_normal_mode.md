@@ -52,4 +52,4 @@ ucagent toffee-ut workspace/Adder Adder --agent-mode single \
 
 ## 6. 结果位置 {#26-结果位置}
 
-交付后，从第 4 步的启动目录打开 `workspace/Adder/ut_project/docs/README.md`。按[核对交付报告](06_summary.md)找到 **Run**，确认这一轮测了哪些输入、哪些用例未通过、还有哪些需求没测到。要找规格、测试代码或原始仿真文件，见[认识验证工程](../04_case/toffee_ut/project.md)。
+交付后，从第 4 步的启动目录打开 `workspace/Adder/ut_project/docs/Report.md`。按[核对交付报告](06_summary.md)找到 **本轮运行**，确认这一轮测了哪些输入、哪些用例未通过、还有哪些需求没测到。要找规格、测试代码或原始仿真文件，见[认识验证工程](../04_case/toffee_ut/project.md)。

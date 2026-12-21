@@ -66,6 +66,12 @@ def test_scaffold_is_minimal_and_idempotent(tmp_path):
     assert all((root / p).is_dir() for p in ['env', 'tests', 'dut'])
     assert (root / 'toffee.toml').read_text() == 'dut_package = "dut"\n'
     before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    workspace_readme = tmp_path / "README.md"
+    report = root / "docs/Report.md"
+    assert workspace_readme.is_file() and report.is_file()
+    assert "ut_project/docs/Report.md" in workspace_readme.read_text()
+    assert "## 关键文件与目录" in workspace_readme.read_text()
+    assert "# Block 单元验证报告" in report.read_text()
     assert scaffold(tmp_path, "Block")["created"] == []
     assert all(path.read_bytes() == contents for path, contents in before.items())
     assert not list(root.rglob('*.py'))
@@ -116,13 +122,80 @@ def test_adoption_preserves_mapping_namespace_fixtures_and_tests(tmp_path):
         path.write_text("# existing content\n")
     before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
     result = scaffold(tmp_path, "variant", project="suites/group/suite")
-    assert result["adopted"] and not result["created"]
+    assert result["adopted"] and "suites/group/suite/docs/Report.md" in result["created"]
+    assert "README.md" in result["created"]
     assert result["package"] == "suites.group.suite"
     assert package_root(root) == tmp_path
     assert all(path.read_bytes() == contents for path, contents in before.items())
     layout = project_layout(tmp_path, "variant", "suites/group/suite")
     assert layout["testbench"] == "common" and layout["export_name"] == "VariantDut"
+    navigation = (tmp_path / 'README.md').read_text()
+    assert 'suites/group/suite/testbenches/common/tests)' in navigation
+    assert 'suites/group/suite/docs/spec/design/common.md)' in navigation
+    assert 'suites/group/suite/docs/spec/verification/common.md)' in navigation
     assert not (root / "testbenches/variant").exists()
+
+
+def test_scaffold_preserves_existing_user_readme(tmp_path):
+    """A workspace README already used as source material stays byte-identical."""
+    original = b"# Block inputs\r\n\r\nKeep this source note.  \r\n"
+    readme = tmp_path / "README.md"
+    readme.write_bytes(original)
+
+    scaffold(tmp_path, "Block")
+
+    assert readme.read_bytes() == original
+    result = scaffold(tmp_path, "Block")
+    assert "README.md" not in result["created"]
+    assert readme.read_bytes() == original
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_scaffold_preserves_readme_changed_after_planning(tmp_path, existing):
+    """Concurrent README creation or editing aborts before planned project writes."""
+    if existing:
+        scaffold(tmp_path, "Block")
+        (tmp_path / "Block_Doc").mkdir()
+        (tmp_path / "Block_Doc/interface.md").write_text("Independent contract\n")
+    readme = tmp_path / "README.md"
+    original = b"# Concurrent source note\r\n\r\nPreserve these bytes.  \r\n"
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+
+    def concurrent_edit(paths):
+        """Simulate an editor changing the README after write planning."""
+        assert readme in paths
+        readme.write_bytes(original)
+
+    with pytest.raises(ValueError, match="README.md.*变化"):
+        scaffold(tmp_path, "Block", authorize=concurrent_edit)
+
+    assert readme.read_bytes() == original
+    assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file() and path != readme} == {
+        path: contents for path, contents in before.items() if path != readme}
+
+
+def test_generated_workspace_readme_does_not_become_input_material(tmp_path):
+    """A generated navigation page does not appear in a later source inventory."""
+    (tmp_path / "Block.sv").write_text("module Block; endmodule\n")
+
+    scaffold(tmp_path, "Block")
+    inventory = inspect_inputs(tmp_path, "Block")
+
+    assert "README.md" not in inventory["documents"]
+    assert inventory["document_mode"] == "derive"
+
+
+def test_readme_guide_example_matches_the_navigation_template():
+    """Keep the complete workspace navigation example synchronized with its template."""
+    from toffee_ut.verification_report.rendering import render_workspace_readme
+    import re
+
+    guide = Path(__file__).parents[2] / 'src/toffee_ut/guide_doc/ut_project.md'
+    example = re.search(r'````markdown\n(.*?)^````$', guide.read_text(), re.M | re.S)[1]
+    layout = {'environment': 'env/__init__.py', 'tests': ['tests'],
+              'design_specs': ['docs/spec/design/Queue.md'],
+              'verification_specs': ['docs/spec/verification/Queue.md']}
+    assert example == render_workspace_readme('Queue', 'ut_project', layout, {'documents': {}, 'rtl': {}})
 
 
 def test_invalid_native_input_fails_before_any_scaffolding(tmp_path):
@@ -145,10 +218,10 @@ def test_native_package_link_stays_in_workspace_and_is_hashed(tmp_path):
     assert source_identity(tmp_path / "ut_project", tmp_path) != first
 
 
-@pytest.mark.parametrize("protected", ["ut_project/toffee.toml", "ut_project/*/spec/design/Block.md", "ut_project/env"])
+@pytest.mark.parametrize("protected", ["ut_project/toffee.toml", "ut_project/*/spec/design/Block.md", "ut_project/env", "README.md"])
 def test_scaffold_checks_entire_write_footprint_before_writing(tmp_path, protected):
     """Protected leaf files block the complete creation operation, including wildcard rules."""
-    cfg = Config({"write_dirs": ["ut_project"], "un_write_dirs": [protected], "runtime_options": {}})
+    cfg = Config({"write_dirs": ["ut_project", "README.md"], "un_write_dirs": [protected], "runtime_options": {}})
     tool = UTProject(workspace=str(tmp_path), project="ut_project", dut="Block", cfg=cfg)
     result = tool._run("scaffold")
     assert not result["ok"], result
@@ -207,16 +280,16 @@ def test_cli_rejects_different_bytes_from_the_inventory(project, monkeypatch, ca
     assert not (project / 'ut_project/results/input_inventory.json').exists()
 
 
-@pytest.mark.parametrize("protected", ["ut_project/docs/README.md", "ut_project/docs/delivery-summary.json"])
+@pytest.mark.parametrize("protected", ["ut_project/docs/Report.md", "ut_project/docs/delivery-summary.json"])
 def test_summary_checks_both_outputs_before_writing(project, checked_evidence, protected):
     """A blocked Markdown or machine artifact must leave both files unchanged."""
     cfg = Config({"write_dirs": ["ut_project"], "un_write_dirs": [protected], "runtime_options": {}})
     tool = UTProject(workspace=str(project), project="ut_project", dut="Block", cfg=cfg)
     docs = project / "ut_project/docs"
-    for name in ("README.md", "delivery-summary.json"):
+    for name in ("Report.md", "delivery-summary.json"):
         (docs / name).write_text("preexisting bytes")
     assert not tool._run("summary")["ok"]
-    assert [(docs / name).read_text() for name in ("README.md", "delivery-summary.json")] == ["preexisting bytes"] * 2
+    assert [(docs / name).read_text() for name in ("Report.md", "delivery-summary.json")] == ["preexisting bytes"] * 2
 
 
 def test_summary_cli_json_and_tool_paths_identify_the_same_complete_evidence(project, checked_evidence, capsys):

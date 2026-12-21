@@ -14,6 +14,9 @@ from toffee_ut.verification_report.rendering import (
     machine_summary,
     render_summary,
     report_link,
+    render_report_template,
+    validate_markdown_headings,
+    validate_report,
 )
 
 
@@ -79,16 +82,26 @@ def test_complete_view_is_deterministic_literal_and_does_not_mutate_evidence(rep
     assert "```json" not in text and "(delivery-summary.json)" in text
     assert json.loads(machine_summary(report_data)) == report_data
     assert text.count("<details>") == 2
-    for phrase in ("Full selection: true", "Delivery status: INCOMPLETE", "| functional | 1 |",
-                   "| selftest | 0 |", "Compared: 1 / 1 planned (100.00%)", "1 / 1 | UNCERTAIN |",
-                   "planned contract", "not established by this run receipt", "per-UID",
-                   "declared_native_seed: 17", "effective native seed: not proved",
-                   "synthetic-build", "not a hardware verdict"):
+    for phrase in ("全量选择：true", "交付状态：INCOMPLETE", "| 功能候选 | 1 |",
+                   "| 设施自检 | 0 |", "已比较：1 / 1 个计划项（100.00%）", "1 / 1 | UNCERTAIN |",
+                   "计划合同", "本轮回执不证明", "逐 UID",
+                   "声明的原生种子：17", "回执未证明实际生效的原生种子",
+                   "synthetic-build", "不是硬件验收结论"):
         assert phrase in text
     lines = text.splitlines()
     for index, line in enumerate(lines):
         if re.match(r"^#{1,6} ", line):
             assert lines[index - 1] == "" and lines[index + 1] == ""
+
+
+def test_report_template_and_generated_headings_have_a_validated_canonical_shape():
+    """The fixed report shell is Chinese and rejects a heading without its required spacing."""
+    template = render_report_template("Block")
+    assert validate_report(template, "Block")
+    with pytest.raises(ValueError, match="标题前后必须各留一空行"):
+        validate_markdown_headings("正文\n## 标题\n正文\n", "docs/Report.md")
+    with pytest.raises(ValueError, match="必须以独立空行和标题"):
+        validate_report(template.replace("# Block 单元验证报告", "# Wrong"), "Block")
 
 
 def test_all_issue_links_and_unattributed_failures_survive_without_root_grouping(report_data):
@@ -109,14 +122,14 @@ def test_all_issue_links_and_unattributed_failures_survive_without_root_grouping
         "bugs/open/BUG-001-CASE-002-other/report.md: failing node is already registered"]
     text = render_summary(report_data)
     human = text
-    assert "Failed case count: 2. Current-run issue record count: 1." in human
+    assert "失败用例数：2；本轮问题记录数：1。" in human
     assert "(bugs/open/BUG-001-CASE-001-failure/report.md)" in human
     assert "BUG / CASE" in human and "001 / 001" in human
-    assert "sharing a BUG number is not a root-cause" in human
-    assert "Failing-node case report diagnostics (triage/final remain closed)" in human
+    assert "共用 BUG 编号不代表根因已经确认" in human
+    assert "失败用例的问题报告诊断（分诊与交付验收仍受阻）" in human
     assert human.count("identical assertion text") == 2
     assert "Not a phase diagnostic" not in human
-    assert "Unattributed failing cases" in human and "-other" in human
+    assert "尚未归因的失败用例" in human and "-other" in human
     assert 'RCA' not in human
     assert "inferred" in human and "../../inputs/interface.md#identity" in human
 
@@ -169,10 +182,10 @@ def test_missing_metadata_and_blocking_text_do_not_create_proof_claims(report_da
     case["native_duts"] = []
     text = render_summary(report_data)
     assert "| call | not recorded |" in text and "| teardown | not recorded |" in text
-    assert "declared_native_seed: not recorded" in text
+    assert "声明的原生种子：not recorded" in text
     assert "blocked template" in text
-    assert "no native execution credit inferred" in text
-    assert "Implementation status" in text and "not established by this run receipt" in text
+    assert "未登记原生 DUT，不推定该用例获得原生执行证明" in text
+    assert "实现状态" in text and "本轮回执不证明" in text
 
 
 def test_waveforms_and_setup_teardown_failures_retain_case_identity(report_data):
@@ -187,7 +200,7 @@ def test_waveforms_and_setup_teardown_failures_retain_case_identity(report_data)
     assert "original setup mismatch" in human and "original teardown mismatch" in human
     assert "(../results/synthetic/waves/a%20%28b%29%7C%23.fst)" in human
     assert "capture warning &lt;unsafe&gt;" in human
-    assert "links do not prove analysis or continued file availability" in human
+    assert "波形链接也不证明波形已分析或文件仍可用" in human
     case["phases"]["call"].update(outcome="failed", failure="original call mismatch")
     assert render_summary(json.loads(machine_summary(report_data))) == render_summary(report_data)
 
@@ -198,12 +211,12 @@ def test_selftest_without_scenario_does_not_acquire_planned_obligations(report_d
     case.update(selftest=True, scenarios=[])
     report_data["scenarios"]["S1"]["nodeids"] = []
     human = render_summary(report_data)
-    assert "selftest: true" in human and "scenario tags: —" in human
-    assert "No matching call-phase candidates recorded" in human
+    assert "设施自检：true" in human and "场景标签：—" in human
+    assert "没有记录到匹配的 call 阶段候选用例" in human
     case["scenarios"] = ["selftest-only"]
     human = render_summary(report_data)
-    assert "scenario tags: selftest-only" in human
-    assert "No matching call-phase candidates recorded" in human
+    assert "场景标签：selftest-only" in human
+    assert "没有记录到匹配的 call 阶段候选用例" in human
 
 
 def test_traceability_keeps_unexecuted_and_excluded_scenarios_visible(report_data):
@@ -216,12 +229,12 @@ def test_traceability_keeps_unexecuted_and_excluded_scenarios_visible(report_dat
         report_data["scenarios"][scenario] = {"scope": scope, "nodeids": [], "outcomes": {}}
     source = deepcopy(report_data)
     text = render_summary(report_data)
-    human = text.split("### Scenario-to-case traceability\n", 1)[1].split("### Bug / issue records", 1)[0]
+    human = text.split("### 场景与用例追溯\n", 1)[1].split("### Bug 与逐例问题记录", 1)[0]
     for scenario in ("S1", "S-missing", "S-deferred", "S-outside"):
         assert "| " + scenario + " | R1 / inferred |" in human
-    assert human.count("No matching call-phase candidates recorded") == 3
+    assert human.count("没有记录到匹配的 call 阶段候选用例") == 3
     assert "Unresolved boundary &#124; no run &lt;yet&gt;" in human
-    assert "not requirement verdicts" in human and "not proof of native execution" in human
+    assert "原始用例结果不等于需求结论" in human and "并不证明 DUT 已原生执行" in human
     assert report_data == source
     assert json.loads(machine_summary(report_data)) == source
     assert before["status"] == report_data["status"] == "INCOMPLETE"
@@ -245,11 +258,11 @@ def test_traceability_preserves_many_to_many_case_links_without_adding_credit(re
     report_data["scenarios"]["S1"].update(nodeids=[node, other], outcomes={"PASS": 1, "FAIL": 1})
     report_data["scenarios"]["S2"] = {"scope": "active", "nodeids": [other], "outcomes": {"FAIL": 1}}
     text = render_summary(report_data)
-    human = text.split("### Scenario-to-case traceability\n", 1)[1].split("### Bug / issue records", 1)[0]
+    human = text.split("### 场景与用例追溯\n", 1)[1].split("### Bug 与逐例问题记录", 1)[0]
     assert "| S1 |" in human and "| S2 |" in human
     assert human.count("[C2](#case-2)") == 2
     assert text.count('id="case-2"') == text.count("other::parameter") == 1
-    assert "FAIL: 1" in human and "rows can share nodeids" in human
+    assert "FAIL: 1" in human and "同一用例可关联多个场景" in human
     assert report_data["case_counts"]["functional"]["total"] == 2
     assert report_data["status"] == "FAIL"
 
@@ -278,13 +291,13 @@ def test_runtime_captured_diagnostics_remain_literal_text_not_comparison_proof(r
     before = deepcopy(report_data)
     text = render_summary(report_data)
     human = text
-    assert "runtime captured diagnostics, not independent proof" in human
+    assert "运行时采集诊断，不构成独立证明" in human
     assert "Captured stdout call" in human and "&lt;script&gt;" in human and "&#96;&#96;&#96;" in human
     assert "<script>" not in human and text.count(SUMMARY_START) == text.count(SUMMARY_END) == 1
     assert "\n# not a heading" not in human and "&#35; not a heading" in human
-    assert f"retained/original chars: {len(payload)}/{len(payload) + 10}" in human and "truncated at capture: true" in human
-    assert "omitted_sections" in human and "omitted_chars" in human
-    assert "not parsed into comparisons, completion or effective seed evidence" in human
+    assert f"保留/原始字符数：{len(payload)}/{len(payload) + 10}" in human and "采集时截断：true" in human
+    assert "省略片段数：2" in human and "省略字符数：30" in human
+    assert "采集消息不会被解析为比较、完成状态或有效种子证据" in human
     assert report_data == before and render_summary(report_data) == text
     assert json.loads(machine_summary(report_data)) == before
 
@@ -293,7 +306,7 @@ def test_case_without_capture_does_not_gain_runtime_diagnostic_claims(report_dat
     """Optional absence neither breaks older cases nor implies empty output or functional checking."""
     human = render_summary(report_data)
     assert "**call — runtime captured diagnostics" not in human
-    assert "effective native seed: not proved" in human and "Implementation status" in human
+    assert "回执未证明实际生效的原生种子" in human and "实现状态" in human
 
 
 def test_many_zero_points_and_long_diagnostics_are_indexed_not_inlined(report_data):
@@ -305,7 +318,7 @@ def test_many_zero_points_and_long_diagnostics_are_indexed_not_inlined(report_da
     case = next(iter(report_data["case_details"].values()))
     case["phases"]["call"].update(outcome="failed", failure="x" * 5000 + "omitted middle" + "x" * 5000 + "diagnostic tail")
     text = render_summary(report_data)
-    assert "| toggle | collected | 1 / 8193 | 8192 | 0.01% |" in text
+    assert "| 翻转覆盖 | collected | 1 / 8193 | 8192 | 0.01% |" in text
     assert "(../results/synthetic/native/coverage.dat)" in text
     assert "(see cases.json)" in text and "(../results/synthetic/cases.json)" in text
     assert "diagnostic tail" in text

@@ -1,0 +1,21 @@
+
+<!-- toffee-ut-workspace-readme:start -->
+
+# {{ DUT }} 验证工作区
+
+## 关键文件与目录
+
+本工作区用于验证 {{ DUT }}。下表中的工件随相应阶段生成，已有工程沿用登记的环境、用例和规格路径。
+
+| 路径 | 说明 |
+| --- | --- |
+{% for path, description in entries %}| {{ path }} | {{ description }} |
+{% endfor %}
+
+## 阅读顺序
+
+先打开[中文验证报告]({{ report_url }})，核对本轮运行 ID、交付状态、验证进度和证据缺口。沿报告中的链接阅读设计规格、验证计划、覆盖结果和逐例问题记录。
+
+运行原件位于工程的 `results/<run-id>/`。其中 `receipt.json` 登记输入与运行选择，`cases.json` 保存精确 pytest 节点和阶段结果，`manifest.json` 列出本轮实际产物。按报告引用的运行 ID 查找证据。
+
+<!-- toffee-ut-workspace-readme:end -->

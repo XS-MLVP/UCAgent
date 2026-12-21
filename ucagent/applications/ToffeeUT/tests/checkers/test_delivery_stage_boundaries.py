@@ -145,8 +145,10 @@ def write_summary_files(ctx, data):
     machine = ctx.root / SUMMARY_JSON
     machine.parent.mkdir(parents=True, exist_ok=True)
     machine.write_bytes(machine_summary(data))
-    report = ctx.root / "docs/README.md"
-    report.write_bytes(b"# Verification report\n\n" + render_summary(data).encode("utf-8") + b"\n")
+    report = ctx.root / "docs/Report.md"
+    report.write_bytes("\n# Block 单元验证报告\n\n".encode("utf-8")
+                       + render_summary(data).encode("utf-8") + b"\n")
+    (Path(ctx.workspace) / 'README.md').write_text('\n# Workspace\n\nSynthetic project for stage checks.\n')
 
 
 def delivery_fixture(monkeypatch, data):
@@ -391,7 +393,7 @@ def test_delivery_data_surfaces_matrix_gaps_and_keeps_full_counts(monkeypatch, t
     assert data["tests"] == {"PASS": 1}
     assert data["status"] == "INCOMPLETE"
     assert data['progress']['percent'] is None and data['checkpoints']['C1']['status'] == 'INCOMPLETE'
-    assert "- Mandatory matrix gaps:" in render_summary(data)
+    assert "- 必须比较但仍缺失的矩阵项：" in render_summary(data)
     assert data["targeted_conflicts"] == []
 
 

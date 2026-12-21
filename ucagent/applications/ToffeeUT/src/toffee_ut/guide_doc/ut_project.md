@@ -6,6 +6,8 @@
 1. 调用 `UTProject(action="inspect")`，阅读返回的资料、RTL 和 DUT 映射。
 2. 调用 `UTProject(action="scaffold")`。新工程由 Toffee 初始化；已有工程先执行 Toffee
    布局和引用检查，直接沿用原有目录、规格和 fixtures，不插入占位 Python。此时不要求已经实现环境或用例。
+   工具同时生成工作区根 `README.md` 导航和工程内 `docs/Report.md` 中文报告骨架，按登记路径列出关键文件。
+   根 README 已有用户内容时沿用原文。工具生成的导航随再次调用更新，生成导航不计入原始设计资料。
 3. 阅读工程内的 `results/input_inventory.json`，结合真实源码和规格确认 top、参数和可驱动/可观察接口。
    首次盘点默认查找 `<DUT>/README.md`、`<DUT>/Doc/`、`<DUT>_Doc/` 和工作区根的 `inputs/docs/`，RTL 来源为 `<DUT>_RTL/`、`<DUT>/` 和工程内的 `rtl/`。
    工作区根有 `<DUT>.v`、`<DUT>.sv` 或 `<DUT>.fir` 时，默认还查找根目录的 `README.md`、`Doc/` 和源码文件。
@@ -29,7 +31,7 @@ ut_project/
 ├── toffee.toml
 ├── workspace.json
 ├── docs/
-│   ├── README.md
+│   ├── Report.md
 │   ├── spec/design/Queue.md
 │   ├── spec/verification/Queue.md
 │   └── bugs/open/BUG-001-CASE-001-response-order/report.md
@@ -54,6 +56,46 @@ env 负责如何交互，transactions 负责身份/数据，model 负责独立�
 fixture 注册点，不在 DUT 子目录放另一份 `conftest.py` 或 `pytest.ini`。
 
 现有 `testbenches/<DUT>/` 工程沿用其登记的入口。已存在的 shared 自检不是本 DUT 的功能通过证据；不要把新单 DUT 工程搬成分组工程。
+
+工作区根 `README.md` 由模板生成，完整示例见下方。工程根由 `workspace.json` 登记路径决定，表中的规格、用例、审阅和运行工件随对应阶段生成。报告内容及统计由 `UTProject(action="summary")` 生成，按 `guide_doc/ut_results.md` 核对。
+
+````markdown
+
+<!-- toffee-ut-workspace-readme:start -->
+
+# Queue 验证工作区
+
+## 关键文件与目录
+
+本工作区用于验证 Queue。下表中的工件随相应阶段生成，已有工程沿用登记的环境、用例和规格路径。
+
+| 路径 | 说明 |
+| --- | --- |
+| [ut&#95;project](ut_project) | ToffeeUT 验证工程。 |
+| [ut&#95;project/docs/Report.md](ut_project/docs/Report.md) | 中文验证报告，包含本轮结论、检查进度、覆盖率和逐例问题入口。 |
+| [ut&#95;project/docs/delivery-summary.json](ut_project/docs/delivery-summary.json) | 与报告对应的机器摘要。 |
+| [ut&#95;project/workspace.json](ut_project/workspace.json) | DUT、环境、用例和规格的路径登记。 |
+| [ut&#95;project/conftest.py](ut_project/conftest.py) | pytest 夹具与插件的统一注册入口。 |
+| [ut&#95;project/pytest.ini](ut_project/pytest.ini) | 测试发现与运行配置。 |
+| [ut&#95;project/env/&#95;&#95;init&#95;&#95;.py](ut_project/env/__init__.py) | Toffee 测试环境。 |
+| [ut&#95;project/tests](ut_project/tests) | pytest 用例入口。 |
+| [ut&#95;project/docs/spec/design/Queue.md](ut_project/docs/spec/design/Queue.md) | 设计需求、来源、功能分组与检查点。 |
+| [ut&#95;project/docs/spec/verification/Queue.md](ut_project/docs/spec/verification/Queue.md) | 验证场景、比较判据、完成条件与计划矩阵。 |
+| [ut&#95;project/docs/reviews](ut_project/docs/reviews) | 静态分析、阶段审阅和覆盖缺口的当前记录。 |
+| [ut&#95;project/docs/bugs](ut_project/docs/bugs) | 逐例问题报告，按 open、closed 管理。 |
+| [ut&#95;project/dut/Queue](ut_project/dut/Queue) | 编译后的原生 DUT 包。 |
+| [ut&#95;project/results/input&#95;inventory.json](ut_project/results/input_inventory.json) | 原始资料与 RTL 输入清单。 |
+| [ut&#95;project/results](ut_project/results) | 按运行 ID 保存的回执、用例结果、日志和覆盖产物。 |
+
+
+## 阅读顺序
+
+先打开[中文验证报告](ut_project/docs/Report.md)，核对本轮运行 ID、交付状态、验证进度和证据缺口。沿报告中的链接阅读设计规格、验证计划、覆盖结果和逐例问题记录。
+
+运行原件位于工程的 `results/<run-id>/`。其中 `receipt.json` 登记输入与运行选择，`cases.json` 保存精确 pytest 节点和阶段结果，`manifest.json` 列出本轮实际产物。按报告引用的运行 ID 查找证据。
+
+<!-- toffee-ut-workspace-readme:end -->
+````
 
 ## workspace.json 完整示例
 

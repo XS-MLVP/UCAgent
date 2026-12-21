@@ -108,7 +108,7 @@ def test_verified_observation_requires_original_wave_at_every_gate(project, wave
     assert report['progress']['percent'] == 100 and report['progress']['cell_results'] == {'FAIL': 1}
     assert report['checkpoints']['C1']['cases'] == ['BUG-001-CASE-001']
     assert report['checkpoints']['C1']['status'] == 'FAIL'
-    table = (project / 'ut_project/docs/README.md').read_text().split('<details>', 1)[0]
+    table = (project / 'ut_project/docs/Report.md').read_text().split('<details>', 1)[0]
     assert '1 / 1 | FAIL |' in table and '[BUG-001-CASE-001](bugs/open/' in table
     assert audit_project(project, "Block", phase="final")["ok"]
     path.unlink()

@@ -79,6 +79,7 @@ def checked_evidence(project, monkeypatch):
     root = project / "ut_project"
     write_json(root / "results/input_inventory.json", inspect_inputs(
         project, "Block", documents=[], rtl_dirs=["inputs/Block.sv"], mode="derive"))
+    scaffold(project, "Block")
     write_contract(root / "docs/reviews/Block-static-review.md", {
         "kind": "static_review", "dut": "Block",
         "sources": [{"path": "inputs/Block.sv",

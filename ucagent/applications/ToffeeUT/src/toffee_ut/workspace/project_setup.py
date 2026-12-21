@@ -2,16 +2,17 @@
 
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from .layout import project_layout
-from .paths import cached_digest, local_path
+from .paths import cached_digest, direct_path, file_revision, local_path, write_once
 
 
 TEXT_SPEC_SUFFIXES = frozenset({'.md', '.txt', '.rst'})
 DOCUMENT_SUFFIXES = TEXT_SPEC_SUFFIXES | {'.pdf'}
+WORKSPACE_README_MARKER = "<!-- toffee-ut-workspace-readme:start -->"
 
 
 def toffee_project_api():
@@ -112,7 +113,11 @@ def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dir
         for item in paths:
             if not item.resolve().is_relative_to(root):
                 raise ValueError(f"Input symlink escapes workspace: {item}")
-            if item.is_file() and item.suffix.lower() in DOCUMENT_SUFFIXES and item.stat().st_size:
+            generated_workspace_readme = (item == root / "README.md" and item.is_file()
+                                          and item.suffix.lower() == '.md'
+                                          and WORKSPACE_README_MARKER in item.read_text(encoding="utf-8"))
+            if (item.is_file() and item.suffix.lower() in DOCUMENT_SUFFIXES and item.stat().st_size
+                    and not generated_workspace_readme):
                 files[item.relative_to(root).as_posix()] = item
         if documents is not None and not path.exists():
             raise FileNotFoundError(f"Explicit document not found: {value}")
@@ -165,6 +170,7 @@ def scaffold(workspace, dut, project="ut_project", native_package=None, *, autho
     renderer = Environment(loader=FileSystemLoader(template_root), undefined=StrictUndefined,
                            keep_trailing_newline=True, autoescape=False)
     context = {"DUT": dut, "TESTS": ' '.join(layout['tests'])}
+    inventory = inspect_inputs(root, dut, project, layout=layout)
     created, preserved = [], []
     pending = {}
     # Toffee owns the verification source tree. These are UT contracts and
@@ -193,6 +199,29 @@ def scaffold(workspace, dut, project="ut_project", native_package=None, *, autho
             "testbench": layout["testbench"], "environment": environment,
             "tests": layout["tests"], "design_spec": layout["design_spec"],
             "verification_spec": layout["verification_spec"]}}}, indent=2) + "\n"
+    from ..verification_report.rendering import (
+        WORKSPACE_README_START, render_report_template, render_workspace_readme,
+        validate_report, validate_workspace_readme,
+    )
+
+    report = direct_path(local_path(root, (Path(project) / "docs/Report.md").as_posix()))
+    if report.exists():
+        validate_report(report.read_bytes(), dut)
+    else:
+        pending[report] = render_report_template(dut)
+        validate_report(pending[report], dut)
+    workspace_readme = direct_path(local_path(root, "README.md"))
+    workspace_update = None
+    readme_revision = file_revision(workspace_readme) if workspace_readme.exists() else None
+    readme_bytes = workspace_readme.read_bytes() if readme_revision is not None else None
+    navigation_ready = readme_bytes is None or WORKSPACE_README_START.encode() in readme_bytes
+    if navigation_ready:
+        expected = render_workspace_readme(dut, project, layout, inventory)
+        validate_workspace_readme(expected, dut, project, expected_text=expected)
+        if readme_bytes != expected.encode("utf-8"):
+            workspace_update = expected.encode("utf-8")
+    if readme_bytes is not None and workspace_update is None:
+        preserved.append("README.md")
     if not established and native_package is None and (root / dut / "__init__.py").is_file():
         native_package = dut
     link = local_path(root, (Path(project) / "dut" / dut).as_posix())
@@ -220,7 +249,12 @@ def scaffold(workspace, dut, project="ut_project", native_package=None, *, autho
                     folders.append(dest)
                 else:
                     pending[dest] = source.read_text(encoding='utf-8')
-    authorize([*folders, *pending, *([link] if new_link else [])])
+    authorize([*folders, *pending, *([workspace_readme] if workspace_update is not None else []),
+               *([link] if new_link else [])])
+    if workspace_update is not None:
+        current_revision = file_revision(workspace_readme) if workspace_readme.exists() else None
+        if workspace_readme.is_symlink() or current_revision != readme_revision:
+            raise ValueError("README.md 在生成期间发生变化，请保留当前内容并重新调用 UTProject(action=\"scaffold\")。")
     for folder in folders:
         folder.mkdir(parents=True, exist_ok=False)
         created.append(folder.relative_to(root).as_posix())
@@ -229,14 +263,35 @@ def scaffold(workspace, dut, project="ut_project", native_package=None, *, autho
         with destination.open("x") as stream:
             stream.write(contents)
         created.append(destination.relative_to(root).as_posix())
+    if workspace_update is not None:
+        if readme_revision is None:
+            # Create-only publication preserves a README added after authorization.
+            write_once(workspace_readme, workspace_update)
+        else:
+            with NamedTemporaryFile(dir=root, delete=False) as stream:
+                staged = Path(stream.name)
+                try:
+                    stream.write(workspace_update)
+                    stream.close()
+                    if workspace_readme.is_symlink() or file_revision(workspace_readme) != readme_revision:
+                        raise ValueError("README.md 在生成期间发生变化，请保留当前内容并重新调用 UTProject(action=\"scaffold\")。")
+                    staged.chmod(workspace_readme.stat().st_mode & 0o777)
+                    staged.replace(workspace_readme)
+                finally:
+                    staged.unlink(missing_ok=True)
+        created.append("README.md")
     if new_link:
         link.parent.mkdir(parents=True, exist_ok=True)
         link.symlink_to(native, target_is_directory=True)
         created.append(link.relative_to(root).as_posix())
     check_layout(target)
+    validate_report((target / "docs/Report.md").read_bytes(), dut)
+    if navigation_ready:
+        validate_workspace_readme(workspace_readme.read_bytes(), dut, project)
     return {"project": project, "package": package, "created": created, "preserved": preserved,
             "adopted": layout["registered"], "testbench": layout["testbench"],
             "design_spec": layout["design_spec"], "verification_spec": layout["verification_spec"],
+            "workspace_readme": "README.md" if navigation_ready else None,
             "next_action": "Complete design and verification specs, then implement the DUT environment and scenarios."}
 
 

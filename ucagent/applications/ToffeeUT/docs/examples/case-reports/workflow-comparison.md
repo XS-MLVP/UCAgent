@@ -8,7 +8,7 @@
 | 主 UT 交付原失败 | `<CASE>/report.md`、`original.log` 和可用的本例原波形 | 哪个原始运行、哪个 pytest 节点失败，预期依据是什么，最先观察到什么偏差。第 10 节的修复建议只是待检验的假设。 |
 | 项目内 `toffee-ut:review` | 同目录的 `reproduce.md`、`reproduce.log` | 保持原 DUT、测试、模型与种子后，是否出现同一首错；若现象不同，记录差异和待查项。 |
 | 项目内 `toffee-ut:fix` | 同目录的 `fix.md`、`fix.log`、`candidate.diff` | 查已验收的 RTL 复现、实际编入的改动、原节点在候选构建上的实测。定向通过只适用于该节点。 |
-| 主 UT 的 `follow_up_failed_cases` | 本轮所选失败旁的同一套逐例记录 | 启用跟进后按授权复现或试修。本轮没有选中的失败时，不生成空报告。整轮结论另看工程 `docs/README.md`。 |
+| 主 UT 的 `follow_up_failed_cases` | 本轮所选失败旁的同一套逐例记录 | 启用跟进后按授权复现或试修。本轮没有选中的失败时，不生成空报告。整轮结论另看工程中文报告 `docs/Report.md`。 |
 | 隔离的 `toffee-ut:bug_review` | 新工作区 `handoff/<原运行>/<CASE>/` 中的 `report.md`、`reproduce.md`，若实际试修再看 `fix.md` | 查看交给另一位复核者的原判定和该次复跑的结果。复核者使用 `ReviewCase`；记录留在隔离工作区。 |
 
 ## 用两个 HPM 反例读懂范围

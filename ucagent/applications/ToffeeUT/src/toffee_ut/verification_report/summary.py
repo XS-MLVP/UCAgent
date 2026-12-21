@@ -14,7 +14,8 @@ from ..workspace.layout import project_layout
 from ..workspace.paths import file_revision, local_path
 from ..workspace.specifications import compared_cells, contracts, coverage_targets, matrix_cells, read_spec, verification_plan
 from ..workspace.testbench_analysis import checkpoint_links, non_verifying_cases
-from .rendering import SUMMARY_JSON, machine_summary, render_summary, summary_block_slice
+from .rendering import (SUMMARY_JSON, machine_summary, render_report_template, render_summary,
+                        summary_block_slice, validate_report)
 
 
 def native_build_identity(builds, identities):
@@ -369,16 +370,19 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
 def summarize(workspace, dut, project, *, line_coverage_required=None, thresholds=None, seed=None):
     """Publish the full machine projection and update only the owned block in the human report."""
     data = delivery_data(workspace, dut, project, line_coverage_required=line_coverage_required, thresholds=thresholds, seed=seed)
-    path = local_path(workspace, (Path(project) / "docs/README.md").as_posix())
+    path = local_path(workspace, (Path(project) / "docs/Report.md").as_posix())
     machine = local_path(workspace, (Path(project) / SUMMARY_JSON).as_posix())
     block = render_summary(data).encode("utf-8")
     # Byte slicing preserves user content, including CRLF and final whitespace.
-    original = path.read_bytes() if path.exists() else b"\n# Verification report\n\n"
+    if path.is_symlink() or machine.is_symlink():
+        raise ValueError("docs/Report.md 或 docs/delivery-summary.json 是符号链接，拒绝通过链接发布交付文件。")
+    original = path.read_bytes() if path.exists() else render_report_template(dut).encode("utf-8")
     bounds = summary_block_slice(original)
     if bounds is None:
         text = original + b"\n\n" + block + b"\n"
     else:
         text = original[:bounds.start] + block + original[bounds.stop:]
+    validate_report(text, dut, expected_summary=block)
     path.parent.mkdir(parents=True, exist_ok=True)
     # Publish complete files, machine evidence first. An interrupted or stale pair
     # cannot pass final; replacing the names also avoids writing through hardlinks.

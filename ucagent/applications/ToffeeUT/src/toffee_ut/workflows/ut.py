@@ -185,7 +185,7 @@ def prepare_context(cfg, context):
         cfg.set_value('vmanager.progress_file', f'toffee-ut-task-{identity}.json')
     # Both document modes traverse the full verification lifecycle. Inferred
     # behavior stays unconfirmed; neither path silently skips a review stage.
-    if Path(context["OUT"]).as_posix() == "." and cfg.get_value("write_dirs") == ["."]:
+    if Path(context["OUT"]).as_posix() == "." and cfg.get_value("write_dirs") in (["."], [".", "README.md"]):
         cfg.set_value("write_dirs", ["testbenches", "env", "env.py", "tests", "agent", "agent.py",
                                      "driver", "driver.py", "monitor", "monitor.py", "transactions", "transactions.py",
                                      "model", "model.py", "checker", "checker.py", "scoreboard", "scoreboard.py",

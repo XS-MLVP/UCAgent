@@ -139,7 +139,7 @@ curl -s -X POST "http://127.0.0.1:8765/api/operations/<operation_id>/cancel"
 
 ### 工作区文件和阶段历史
 
-在浏览器打开 `/view/ut_project/docs/README.md` 可查看独立预览，使用与文件管理器 **View** 相同的渲染。带 `/workspace/` 的地址直接提供原文件，Markdown 以纯文本显示。没有预览的文件会跳转到原文件地址，由浏览器处理。Markdown 中的 `../notes.md` 从当前文件所在目录解析，`/notes.md` 从选定工作区根目录解析。文件链接在新标签页打开，文内锚点留在当前预览中。
+在浏览器打开 `/view/ut_project/docs/Report.md` 可查看独立预览，使用与文件管理器 **View** 相同的渲染。带 `/workspace/` 的地址直接提供原文件，Markdown 以纯文本显示。没有预览的文件会跳转到原文件地址，由浏览器处理。Markdown 中的 `../notes.md` 从当前文件所在目录解析，`/notes.md` 从选定工作区根目录解析。文件链接在新标签页打开，文内锚点留在当前预览中。
 
 Web 端的文件管理遵循操作员权限：只受 HTTP 认证、选定工作区的路径边界和操作系统权限约束，不受 LLM 工具 `write_dirs/un_write_dirs` 规则限制，也不会自动修改文件权限。操作员读取、编辑和上传文件不会记作 LLM 的工具使用或参考文件读取记录。
 

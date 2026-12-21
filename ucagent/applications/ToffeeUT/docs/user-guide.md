@@ -49,4 +49,4 @@
 
 ## 结果在哪里
 
-按[结果与交付](../../../../docs/content/01_start/06_summary.md)从 `ut_project/docs/README.md` 追溯到本轮回执、逐例结果和报告，再按[波形分析指南](../../../../docs/content/03_develop/10_waveform_analysis.md)核对信号。需要对照实测的通过率、覆盖率和失败详情时，参见 [Adder 仿真报告示例](../../../../docs/content/01_start/adder_lab.md)。逐阶段产物见[阶段指南](../src/toffee_ut/guide_doc/ut_stages.md)，修改工作流或验收规则见[开发指南](development.md)。
+按[结果与交付](../../../../docs/content/01_start/06_summary.md)从 `ut_project/docs/Report.md` 追溯到本轮回执、逐例结果和报告，再按[波形分析指南](../../../../docs/content/03_develop/10_waveform_analysis.md)核对信号。需要对照实测的通过率、覆盖率和失败详情时，参见 [Adder 仿真报告示例](../../../../docs/content/01_start/adder_lab.md)。逐阶段产物见[阶段指南](../src/toffee_ut/guide_doc/ut_stages.md)，修改工作流或验收规则见[开发指南](development.md)。

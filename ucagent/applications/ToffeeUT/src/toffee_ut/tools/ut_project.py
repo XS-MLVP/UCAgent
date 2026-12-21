@@ -62,6 +62,8 @@ class UTProject(UCTool):
         action = ("Publish CASE originals with UTProject(action='export_case', report=..., markdown=...). "
                   "Use ReviewUTCase for review and follow-up changes; preserve accepted originals.")
         self.managed_artifacts = {(Path(self.project) / "docs/bugs" / state).as_posix(): action for state in ("open", "closed")}
+        self.managed_artifacts["README.md"] = (
+            "Use UTProject(action='scaffold') to maintain the generated workspace navigation page.")
         self.managed_artifacts[(Path(self.project) / "results").as_posix()] = (
             "Use RunToffee for test results, UTProject for project records and ReviewUTCase for CASE reviews.")
         self._source_documents = capture_source_documents(
@@ -137,7 +139,7 @@ class UTProject(UCTool):
                                                authorize=lambda paths: require_writable(self.workspace, self.cfg, paths))}
             root = local_path(self.workspace, self.project, allow_root=True)
             candidates = ([root / "results/input_inventory.json"] if action == "inspect"
-                          else [root / "docs/README.md", root / SUMMARY_JSON])
+                          else [root / "docs/Report.md", root / SUMMARY_JSON])
             require_writable(self.workspace, self.cfg, candidates)
             if action == "inspect":
                 if has_layout(root):
@@ -154,7 +156,7 @@ class UTProject(UCTool):
                                  line_coverage_required=self.cfg.get_value("runtime_options.ut_line_coverage", None),
                                  thresholds=configured_thresholds(self.cfg), seed=configured_seed(self.cfg))
             return {"ok": True, "status": data["status"], "run": data["run"], "tests": data["tests"],
-                    "report": f"{self.project}/docs/README.md", "machine_report": f"{self.project}/{SUMMARY_JSON}",
+                    "report": f"{self.project}/docs/Report.md", "machine_report": f"{self.project}/{SUMMARY_JSON}",
                     "problems": data["problems"],
                     "issue_problems": data["issue_problems"][:12],
                     "case_counts": data['case_counts'], "progress": data['progress'], "rca_warnings": data['rca_warnings'][:12],

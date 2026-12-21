@@ -133,7 +133,7 @@ def test_native_threshold_only_tolerates_reviewed_optional_gaps(project, checked
     project_tool = UTProject(**args)
     output = project_tool.invoke({"action": "summary"})
     assert output["ok"] and output["status"] == "PASS", output
-    assert "57.14% | 66.67% | 1 | 2 | 60% (met)" in (project / "ut_project/docs/README.md").read_text()
+    assert "57.14% | 66.67% | 1 | 2 | 60% (met)" in (project / "ut_project/docs/Report.md").read_text()
     final = project_tool.invoke({"action": "audit", "phase": "final"})
     assert final["ok"] and final["verification_status"] == "PASS", final
 

@@ -79,7 +79,7 @@ ucagent --agent-mode multi --backend opencode --tui --log
 
 确认 `task_outcome=succeeded` 且 `evidence_status=accepted` 后再读交付报告。若还在运行或等待审核，回到第 3 步。若执行已结束但未通过验收，先[检查这次执行的诊断](../02_usage/14_troubleshooting.md)。**工作流验收通过，电路仍可能有错误。**
 
-**先读报告。** 在 Global 返回的 `ut_project/docs/README.md` 中，核对 **Run** 和 **Detailed cases**。`task_id` 标识任务，`client_id` 区分这项任务的不同执行，`run` 指向本次交付所引用的仿真。
+**先读报告。** 在 Global 返回的 `ut_project/docs/Report.md` 中，核对 **本轮运行** 和 **逐例运行详情**。`task_id` 标识任务，`client_id` 区分这项任务的不同执行，`run` 指向本次交付所引用的仿真。
 
 **可选：在终端复核原件。** 保留 Global 窗口，另开终端。将 `task-000001` 和 `CLIENT_ID` 换成上面查到的 `task_id` 和 `client_id`，按需修改 `cd` 的目录。脚本从默认项目的验收快照读取文件，核对回执、文件摘要和仿真轮次，再列出未通过的用例：
 
@@ -110,7 +110,7 @@ if receipt['run'] != summary['run'] or not receipt['full_selection']:
     sys.exit('Expected a matching full run')
 print('Run:', receipt['run'], 'Full selection:', receipt['full_selection'])
 print('Delivery:', summary['status'], 'Tests:', summary['tests'])
-print('Report:', verified(project / 'docs/README.md').resolve())
+print('Report:', verified(project / 'docs/Report.md').resolve())
 if (run / 'coverage.html').is_file():
     print(verified(run / 'coverage.html').resolve().as_uri())
 for node, case in json.loads(verified(run / 'cases.json').read_text())['cases'].items():
@@ -119,7 +119,7 @@ for node, case in json.loads(verified(run / 'cases.json').read_text())['cases'].
 PY
 ```
 
-用编辑器打开 **Report** 后的文件，核对 **Run**，再从 **Detailed cases** 找到同名用例。如果打印了 `file:` 地址，也可以在浏览器打开，点击 **Test results** 下的失败用例查看 **Checks**。若找不到文件，先核对启动路径、任务编号和交付状态，别用其他轮次代替。
+用编辑器打开 **Report** 后的文件，核对 **本轮运行**，再从 **逐例运行详情** 找到同名用例。如果打印了 `file:` 地址，也可以在浏览器打开，点击 **Test results** 下的失败用例查看 **Checks**。若找不到文件，先核对启动路径、任务编号和交付状态，别用其他轮次代替。
 
 核对只置最高位的输入：`a = 2^63 = 9223372036854775808`，`b = cin = 0`。预期 `(sum, cout)` 为 `(9223372036854775808, 0)`。如果实测为 `(0, 1)`，数一下 `sum` 的位数：`[WIDTH-2:0]` 只有 63 位，最高位落到了 `cout` 上。
 
