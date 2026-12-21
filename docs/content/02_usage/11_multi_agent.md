@@ -401,4 +401,4 @@ Super 的原始任务、最近执行反馈、未验收委派、预算、人工�
 
 ### 计划与指导历史
 
-`TaskStatus()` 返回当前保留的计划，传入 `plan_id` 可继续读取已归档计划。`TaskHistory(kind="plans"|"subs"|"instructions"|"recovery", after="", limit=20)` 支持分页查询各类历史，并返回 `cursor/has_more`（配合 `entry_id` 可读完整记录）。规划上下文仅携带近期指导的有界摘录，看到 `truncated=true` 时应先读取完整指导再行动。归档操作不会重置累计预算，被当前恢复事项引用的 Sub 也会保留直至解除引用；存储与停机导入细节见[开发架构](../03_develop/12_multi_agent_architecture.md#历史存储与资源边界)。
+`TaskStatus()` 返回当前保留的计划，传入 `plan_id` 可继续读取已归档计划。`TaskHistory(kind="plans"|"subs"|"instructions"|"recovery", after="", limit=20)` 支持分页查询各类历史，并返回 `cursor/has_more`（配合 `entry_id` 可读完整记录）。规划上下文仅携带近期指导的有界摘录，看到 `truncated=true` 时应先读取完整指导再行动。归档操作不会重置累计预算，被当前恢复事项引用的 Sub 也会保留直至解除引用。存储与资源限制见[开发架构](../03_develop/12_multi_agent_architecture.md#历史存储与资源边界)。

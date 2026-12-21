@@ -56,7 +56,7 @@ Source manifests and generic copying share exclusions; ordinary hidden files par
 
 Persistence has these boundaries:
 
-- `TaskStore` commits changed records, indexed counts and change events in one WAL/FULL transaction in `management.sqlite3`. Reads do not implicitly commit pending mutations. Private launch material remains in restricted digest-referenced files. Logs, receipts and accepted artifacts retain their locations; these external files are not part of the database transaction. Old JSON records are read only by explicit offline import.
+- `TaskStore` commits changed records, indexed counts and change events in one WAL/FULL transaction in `management.sqlite3`. Reads do not implicitly commit pending mutations. Private launch material remains in restricted digest-referenced files. Logs, receipts and accepted artifacts retain their locations; these external files are not part of the database transaction.
 - Inbox retains all pending input, 20 terminal turns and up to 2000 characters of the last assistant reply per turn. Historical entries retain identity/request/state deduplication only. Recovery is independent of output logging.
 - `EventBuffer` classifies Message and Console before pagination. `Transcript` stores the two bounded channels per execution. Optional text files reuse producer logging plus runtime output sinks, route by actor context to separate handlers, and use explicit deferral to avoid duplicate terminal/system/raw writes. Both multi channels rotate and release Sub handlers after teardown.
 
@@ -148,18 +148,9 @@ A CMD `operation_id` must belong to the current executor; business results with 
 
 Super history lives in `.ucagent/multi_agent/history/<history_id>.sqlite3` inside the business workspace. The progress checkpoint retains this identity, cumulative metrics and stable budget references. A fresh workflow gets a new identity; resumed work reuses its original identity. Automatic planning time still consumes archived budgets; human wait and stopped-process time do not. StageManager remains authoritative for stages and batches.
 
-The current Multi contract uses `agent_role`, `sub_id`, `sub_attempt`, `task_ref`, and `profile`, with Super checkpoint version `3` and the `subs` history collection. Management records or checkpoints using superseded names are not converted automatically. Preserve their directories and evidence, and use a new management directory and independent task for revalidation. Global sessions use the current directory and manifest. The offline imports below apply to Master and Super.
+Multi uses `agent_role`, `sub_id`, `sub_attempt`, `task_ref` and `profile`, Super checkpoint version `3` and the `subs` history collection. Master, Super and Global require current records. Preserve incompatible directories and evidence. Start with a new management root and run acceptance checks in a new task.
 
-Stop Global, Master and all Supers, back up management/progress state, then explicitly import old data:
-
-```bash
-python -m ucagent.runtime.task_store import-json /absolute/project/.ucagent/master_db
-python -m ucagent.runtime.task_store import-super /absolute/workspace/.ucagent/ucagent_info.json
-```
-
-For custom progress locations, pass the actual JSON file to `import-super`. Master import uses its writer lease, a temporary database, integrity checks and atomic publication, retaining the original JSON. Super import converts budget references without resetting stage evidence or balances and creates `.pre-import.json`; older Supers do not participate in this import lock, so the operator must stop them first. An old pending Master commit must first recover under its original version. Runtime does not silently convert or overwrite old state.
-
-`tests/test_runtime_scaling.py` tests history growth across 100, 1,000, and 10,000 records—verifying cache/allocation bounds, indexed polling, incremental writes, import locking, and failed-publication recovery—plus 2,000 completed operations. These deterministic checks complement rather than replace long-running real-backend soak tests.
+`tests/test_runtime_scaling.py` checks cache and allocation bounds, indexed queries and incremental writes with 100, 1,000 and 10,000 records. `tests/test_multi_persistence.py` covers transaction recovery and rejection of incompatible management directories.
 
 
 ### Presentation snapshots and UI resources

@@ -93,7 +93,7 @@ multi:
 - **请求预算与去重**：一条用户请求可关联多个 Super（由 `request_id` 归属并扣减启动预算），续跑、暂停与取消按消息、任务和操作去重（重放仅返回已有结果；取消后仍可用新的明确用户指令继续原任务，且不重置请求预算或失败计数）。若旧执行仍在关闭，新的续跑会等待旧进程退出（再次取消可撤回等待）；已完成的续跑记录不会因后续结束任务而被改写。
 - **自动通知边界**：状态通知可以推进用户预先交代的后续新任务，但不会自行继续、暂停或取消现有任务（包括不能借 `StartSuper` 绕过），遇到新中断时需由用户下达新指令。Global 重启后，未完成的控制操作标为 `blocked` 不再自动重放；在界面直接输入 `/continue TASK_ID`、`/pause TASK_ID` 或 `/cancel TASK_ID` 每次均算作一次新操作。
 
-控制记录保存在会话的 `session.sqlite3` 中。如果启动时提示需要导入控制记录，请先停止 Global，再对 `<workspace>/global/.ucagent/`执行 `python -m ucagent.runtime.task_store import-controls <session_directory>`：命令会先备份 `session.before-controls.sqlite3`，再原子转换记录（任务、工作区和预算保持不变，也不会自动启动任务），完成后重启 Global 核对状态再手动续跑。如果报控制记录缺失，请从已验证的备份恢复会话，不要删库绕过去重。
+Global 将控制记录保存在会话的 `session.sqlite3` 中。若控制记录引用无效，或已有收件箱缺少 `inbox_sequence.json`，请停止 Global，从已验证的备份恢复完整会话。一起恢复数据库和收件箱文件，避免消息编号重复或重复投递。
 
 Single 始终保留原身份。只有 DUT、工作流、源指纹、准备参数和业务配置一致的 Super 才能复用验收证据。普通隐藏输入（如 `.include/defs.vh`）也参与指纹。入队后输入发生变化，需针对更新后的源文件重新提交。
 
@@ -254,7 +254,7 @@ Global 任务树每页最多展示 50 个摘要，可用 `/next` 和 `/first` �
 
 接口查询方面，`ListAgents(after="", limit=50)` 返回 `cursor` 和 `has_more`；`AgentHistory(task_id=..., kind="executions"|"subs")` 分别分页查询执行历史和 Sub 历史，传入 `client_id` 和 `sub_id` 可定位到单个 Sub 的完整归档结果（主摘要不再携带全量历史正文和日志）。
 
-管理数据的版本要求、离线导入和资源边界见 [Multi-Agent 开发架构](../03_develop/12_multi_agent_architecture.md#历史存储与资源边界)。归档本身不会降低验收标准，也不会重置请求预算或通知去重记录。
+管理数据的版本要求和资源边界见 [Multi-Agent 开发架构](../03_develop/12_multi_agent_architecture.md#历史存储与资源边界)。归档本身不会降低验收标准，也不会重置请求预算或通知去重记录。
 
 
 ### Agent 主状态与进程生命周期

@@ -416,7 +416,7 @@ def test_make_child_holds_directory_and_file_locks_until_removal(repository, mon
     """Verify lock ownership at the deletion boundary and release after a failed rm."""
     target = repository / "workspace/child"
     target.mkdir(parents=True)
-    lock = target / "item.import.lock"
+    lock = target / "controller.lock"
     with lock.open("w") as stream:
         fcntl.flock(stream, fcntl.LOCK_EX)
         result = run_cleanup(repository, "clean_child")
@@ -426,7 +426,7 @@ def test_make_child_holds_directory_and_file_locks_until_removal(repository, mon
 set -eu
 flock -nx workspace true && exit 2
 flock -ns workspace/child true && exit 3
-flock -nx workspace/child/item.import.lock true && exit 4
+flock -nx workspace/child/controller.lock true && exit 4
 echo 'all locks held'
 exit 5
 """)

@@ -21,9 +21,9 @@ class TaskStore:
         self.root = Path(root)
         path = self.root / "management.sqlite3"
         if not path.exists() and any((self.root / name).exists() for name in
-                ("tasks.json", "agents.json", "workspaces.json", "pending_commit.json")):
-            raise ValueError("Management data requires offline import: stop Master, then run "
-                             "python -m ucagent.runtime.task_store import-json <master_db_directory>")
+                ("tasks.json", "agents.json", "workspaces.json", "pending_commit.json", "request_budgets.json")):
+            raise ValueError("Unsupported JSON management data. Preserve this directory and start Master "
+                             "with a new management root.")
         self.db = RecordDatabase(path)
         obsolete = self.db.connection.execute(
             "SELECT 1 FROM records WHERE collection='workers' OR "
@@ -32,6 +32,12 @@ class TaskStore:
             self.db.close()
             raise ValueError("Management data uses a superseded Multi Agent contract. Preserve this directory "
                              "and start with a new management directory using agent_role, sub_id and sub_attempt.")
+        invalid_queue = self.db.connection.execute(
+            "SELECT 1 FROM records WHERE collection='tasks' AND status='waiting' "
+            "AND coalesce(json_type(data,'$.queue_seq'),'') NOT IN ('integer','real') LIMIT 1").fetchone()
+        if invalid_queue:
+            self.db.close()
+            raise ValueError("Missing or invalid queue_seq. Restore a complete management backup or use a new root.")
         # External workspaces and controller entries cannot be dispatched as local tasks.
         incompatible = self.db.connection.execute(
             "SELECT 1 FROM records WHERE collection='workspaces' AND (key != business OR "
@@ -100,7 +106,8 @@ class TaskStore:
                 "client": row.get("client_id", ""), "business": row.get("business_key", ""),
                 "submission": row.get("submission_key", ""), "source": row.get("source_workspace", row.get("workspace_dir", "")),
                 "workflow": row.get("workflow", ""), "dut": row.get("dut_name", ""),
-                "queue": row.get("queue_seq", row.get("created_at", 0)), "workspace": row.get("workspace_id", ""),
+                "queue": row["queue_seq"] if row.get("process_status") == "waiting" else row.get("queue_seq", 0),
+                "workspace": row.get("workspace_id", ""),
                 "evidence": "pending" if row.get("agent_role") == "super" and row.get("process_status") in {"stopped", "failed"}
                     and row.get("evidence_status") not in {"accepted", "rejected", "missing"} else "settled"}
 
@@ -498,7 +505,7 @@ class TaskStore:
         rows = [self.tasks[key] for key in task_ids]
         if any(row.get("process_status") != "waiting" for row in rows):
             raise ValueError("Queue changed; refresh this page before reordering")
-        positions = sorted((row.get("queue_seq", row.get("created_at", 0)), row["task_id"]) for row in rows)
+        positions = sorted((row["queue_seq"], row["task_id"]) for row in rows)
         with self.db.lock:
             count = self.db.connection.execute(
                 "SELECT count(*) FROM records WHERE collection='tasks' AND status='waiting' AND (queue,key)>=(?,?) AND (queue,key)<=(?,?)",
@@ -514,7 +521,7 @@ class TaskStore:
         with self.db.lock:
             return self.db.connection.execute(
                 "SELECT count(*) FROM records WHERE collection='tasks' AND status='waiting' AND (queue,key)<=(?,?)",
-                (task.get("queue_seq", task.get("created_at", 0)), task["task_id"])).fetchone()[0]
+                (task["queue_seq"], task["task_id"])).fetchone()[0]
 
     def queue_sequence(self):
         """Reserve positions after the greatest stored value without hydrating task records."""
@@ -578,162 +585,6 @@ class TaskStore:
         """Capture a baseline cursor before a paginated initial snapshot."""
         with self.db.lock:
             return self.db.connection.execute("SELECT coalesce(max(seq),0) FROM changes").fetchone()[0]
-
-
-def import_json(root):
-    """Import one stopped JSON database explicitly; retain originals for recovery."""
-    from ucagent.util.persistence import DirectoryLease
-    import tempfile
-    root = Path(root).resolve()
-    lease = DirectoryLease(root / "writer.lock")
-    target = root / "management.sqlite3"
-    try:
-        if target.exists():
-            raise ValueError("Canonical management database already exists; refusing to replace it")
-        if (root / "pending_commit.json").exists():
-            raise ValueError("Finish the pending commit with the original version before importing")
-        with tempfile.TemporaryDirectory(prefix="management-import-", dir=root) as temporary:
-            store = TaskStore(temporary)
-            # Private blobs remain at their original root, alongside the final DB.
-            store.root = root
-            for name, field, collection in (("tasks", "tasks", store.tasks), ("agents", "agents", store.agents),
-                                             ("workspaces", "workspaces", store.workspaces)):
-                path = root / (name + ".json")
-                document = json.loads(path.read_text()) if path.exists() else {}
-                for key, row in document.get(field, {}).items():
-                    collection[key] = store.restore_launch(row) if name == "tasks" else row
-                    store.flush()
-                if name == "agents":
-                    for key in document.get("removed", []):
-                        store.removed[key] = {}
-            for path in (root / "task_history").glob("*/*/task.json"):
-                row = store.restore_launch(json.loads(path.read_text()))
-                store.archive(row)
-            budget = root / "request_budgets.json"
-            if budget.exists():
-                for key, row in json.loads(budget.read_text()).items():
-                    store.budgets[key] = row
-                    store.flush()
-            store.flush()
-            with store.db.lock:
-                if store.db.connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                    raise ValueError("Imported database integrity check failed")
-                store.db.connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            store.db.close()
-            os.replace(Path(temporary) / "management.sqlite3", target)
-            descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(descriptor)
-            finally:
-                os.close(descriptor)
-    finally:
-        lease.close()
-
-
-def import_controls(root):
-    """Explicitly archive and convert embedded Global continuations without replaying any operation."""
-    import sqlite3
-    import tempfile
-    from ucagent.util.persistence import DirectoryLease
-    root = Path(root).resolve()
-    lease = DirectoryLease(root / "controller.lock")
-    try:
-        if json.loads((root / "session.json").read_text()).get("version") != 2:
-            raise ValueError("Import the Global session to version 2 before importing controls")
-        path = root / "session.sqlite3"
-        if not path.is_file():
-            raise ValueError("Global session.sqlite3 is missing")
-        database = RecordDatabase(path)
-        try:
-            keys = [row[0] for row in database.connection.execute(
-                "SELECT key FROM records WHERE collection='references' AND json_type(data,'$.continuation') IS NOT NULL")]
-            if not keys:
-                return 0
-            backup = root / "session.before-controls.sqlite3"
-            if not backup.exists():
-                # SQLite backup includes committed WAL records; a file copy could lose them.
-                with tempfile.TemporaryDirectory(prefix="control-import-", dir=root) as temporary:
-                    staged = Path(temporary) / backup.name
-                    destination = sqlite3.connect(staged)
-                    try:
-                        database.connection.backup(destination)
-                    finally:
-                        destination.close()
-                    staged.chmod(0o600)
-                    with staged.open("rb") as stream:
-                        os.fsync(stream.fileno())
-                    os.replace(staged, backup)
-            references = database.collection("references", index=lambda row: {
-                "status": "settled" if row.get("settled") or row.get("deleted") else "active",
-                "owner": row.get("request_id", "")})
-            controls = database.collection("controls", index=lambda row: {"status": row["status"]})
-            converted = []
-            for task_id in keys:
-                reference = references[task_id]
-                control = copy.deepcopy(reference["continuation"])
-                control_id = "imported-" + task_id
-                key = hashlib.sha256(f"{task_id}:continue:{control_id}".encode()).hexdigest()
-                if key in controls or reference.get("continuation_id"):
-                    raise ValueError(f"Conflicting continuation identities for {task_id}; inspect the saved session")
-                if control.get("status") not in {"pending", "succeeded", "blocked", "cancelled"}:
-                    raise ValueError(f"Invalid continuation status for {task_id}")
-                required = {"request_id", "client_id", "message", "issue_id", "relaunched", "action", "next_action"}
-                if required - control.keys():
-                    raise ValueError(f"Incomplete continuation for {task_id}: {sorted(required - control.keys())}")
-                control.update(control_id=control_id, task_id=task_id)
-                if control["status"] == "pending":
-                    control.update(status="blocked", error_code="CONTROL_INTERRUPTED",
-                        next_action="Inspect AgentStatus and submit a new explicit continue instruction.")
-                if control["status"] == "cancelled":
-                    control.update(action="cancelled", error_code="CONTINUATION_CANCELLED",
-                        next_action="This continuation was cancelled. Submit a new explicit continue instruction when ready.")
-                converted.append((task_id, key, control))
-            # Validate everything before staging mutations; flush publishes all pointers atomically.
-            for task_id, key, control in converted:
-                controls[key] = control
-                del references[task_id]["continuation"]
-                references[task_id]["continuation_id"] = key
-            database.flush()
-            return len(converted)
-        finally:
-            database.close()
-    finally:
-        lease.close()
-
-
-def import_super(checkpoint_path):
-    """Convert one explicitly stopped Super's checkpoint without resetting budgets or stage evidence."""
-    from uuid import uuid4
-    from ucagent.util.persistence import DirectoryLease
-    path = Path(checkpoint_path).resolve(strict=True)
-    lease = DirectoryLease(path.with_name(path.name + ".import.lock"))
-    try:
-        original = path.read_bytes()
-        document = json.loads(original)
-        state = document.get("multi_agent")
-        if not isinstance(state, dict) or "version" in state:
-            raise ValueError("Expected an unversioned Super checkpoint; refusing to replace current state")
-        missing = {"previous_result", "pending_submission", "resume_required"} - state.keys()
-        if missing:
-            raise ValueError("Super checkpoint lacks restart acceptance evidence: " + ", ".join(sorted(missing))
-                             + ". Keep the checkpoint and history; start an independent task to revalidate the workspace.")
-        subs = {}
-        for key, index in state["sub_budgets"].items():
-            if type(index) is not int or not 0 <= index < len(state["budgets"]):
-                raise ValueError("Invalid saved Sub budget reference")
-            budget = state["budgets"][index]
-            subs[key] = [budget["stage"], budget["target"]]
-        state.update(version=3, history_id=uuid4().hex, sub_budgets=subs, budget_clock=0.0,
-            totals={"plans": sum(state["scope_revisions"].values()),
-                    "tasks": sum(state["sub_sequences"].values()),
-                    "sub_attempt_starts": sum(row["budget"]["attempts"] for row in state["budgets"])})
-        atomic_json(path.with_name(path.name + ".pre-import.json"), json.loads(original), private=True)
-        if path.read_bytes() != original:
-            raise ValueError("Checkpoint changed during offline import; stop the Super before retrying")
-        atomic_json(path, document, private=True)
-    finally:
-        lease.close()
-
 
 
 def repair_displays(directory):
@@ -805,13 +656,9 @@ def repair_displays(directory):
 
 if __name__ == "__main__":
     import argparse
-    parser = argparse.ArgumentParser(description="Offline management data import; stop Master first.")
-    parser.add_argument("action", choices=["import-json", "import-super", "import-controls", "repair-displays"])
+    parser = argparse.ArgumentParser(description="Repair saved stage displays while Master is stopped.")
+    parser.add_argument("action", choices=["repair-displays"])
     parser.add_argument("directory")
     options = parser.parse_args()
-    result = {"import-json": import_json,
-              "import-super": import_super, "import-controls": import_controls, "repair-displays": repair_displays}[options.action](options.directory)
-    if options.action == "import-controls":
-        print(f"Imported controls for {result} task(s). No task was started.")
-    if options.action == "repair-displays":
-        print(f"Restored stage display for {result} execution(s).")
+    restored = repair_displays(options.directory)
+    print(f"Restored stage display for {restored} execution(s).")

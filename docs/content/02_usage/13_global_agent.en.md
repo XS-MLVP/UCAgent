@@ -95,7 +95,7 @@ Task control tools divide responsibilities clearly:
 - **Request budgets and deduplication**: One user request can track multiple Supers under `request_id` for attribution and launch budgets, deduplicating continue/pause/cancel actions by message, task, and action (replays return the recorded result; after cancellation, a fresh explicit instruction can continue the task even within the same request without resetting budgets or failure counts). Continuation during shutdown waits for the old process to exit (another cancel withdraws that wait), and completed continuation records keep their original results even if the task is ended later.
 - **Automatic notifications**: Notifications may kick off downstream new tasks already requested by the user, but never continue, pause, or cancel existing tasks (even via `StartSuper`); new interruptions require fresh user instructions. After a Global restart, unfinished control actions become `blocked` instead of replaying, while each `/continue TASK_ID`, `/pause TASK_ID`, or `/cancel TASK_ID` command starts a new action.
 
-Control records live in the session's `session.sqlite3`. If startup asks for a control import, stop Global and run `python -m ucagent.runtime.task_store import-controls <session_directory>` against `<workspace>/global/.ucagent/`: it backs up `session.before-controls.sqlite3` and converts records atomically while leaving tasks, workspaces, and budgets untouched and starting no tasks. Restart Global, check task status, and resume explicitly. If control records are missing, restore from a verified session backup rather than deleting records to bypass deduplication.
+Global stores control records in `session.sqlite3`. If a control reference is invalid or `inbox_sequence.json` is missing from an existing inbox, stop Global and restore the complete session from a verified backup. Keep the session files together to preserve message IDs and prevent duplicate delivery.
 
 An existing Single keeps its identity. Only a Super with matching DUT, workflow, source fingerprint, preparation settings and business configuration can reuse its evidence. Hidden inputs such as `.include/defs.vh` participate in the fingerprint. If inputs change after admission, submit the updated source again.
 
@@ -256,7 +256,7 @@ The Global tree shows up to 50 task summaries per page (`/next` and `/first` swi
 
 On the API side, `ListAgents(after="", limit=50)` returns `cursor` and `has_more`, while `AgentHistory(task_id=..., kind="executions"|"subs")` pages through executions or Sub history (supplying `client_id` and `sub_id` to inspect an individual archived Sub result; task summaries omit historical bodies and logs).
 
-See [Multi-Agent architecture](../03_develop/12_multi_agent_architecture.md#history-storage-and-resource-bounds) for management-data version requirements, offline storage imports, and resource bounds. Archiving never relaxes acceptance checks or resets request budgets and notification deduplication.
+See [Multi-Agent architecture](../03_develop/12_multi_agent_architecture.md#history-storage-and-resource-bounds) for management-data version requirements and resource bounds. Archiving never relaxes acceptance checks or resets request budgets and notification deduplication.
 
 
 ### Agent status and process lifetime

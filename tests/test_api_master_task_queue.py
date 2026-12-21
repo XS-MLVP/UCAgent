@@ -316,7 +316,7 @@ def test_reorder_waiting_queue_validates_payload_and_keeps_order():
 def test_task_public_hides_waiting_request_payload():
     with _queue_server(1) as server:
         task = server._create_task_record({"task_id": "queued", "task_name": "queued"})
-        task["process_status"] = "waiting"
+        server.queue.enqueue(task)
         task["waiting_request"] = {"env": {"OPENAI_API_KEY": "secret"}}
 
         data = server._task_public(task, include_logs=True)

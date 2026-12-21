@@ -67,9 +67,8 @@ class AgentSessions:
             "AND controls.key=json_extract(records.data,'$.continuation_id')))) LIMIT 1").fetchone()
         if invalid:
             self.session_db.close()
-            raise ValueError("Global session has invalid control references. For embedded continuations, stop Global and run "
-                             "python -m ucagent.runtime.task_store import-controls <session_directory>. "
-                             "For missing control records, restore the session database from a verified backup.")
+            raise ValueError("Global session has invalid control references. Restore a verified session "
+                             "backup or start with a new session directory.")
         for control in self.controls.select(status="pending"):
             control.update(status="blocked", error_code="CONTROL_INTERRUPTED",
                 next_action="Global stopped before this operation finished. Inspect AgentStatus and submit a new explicit instruction.")

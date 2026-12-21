@@ -949,6 +949,8 @@ def test_stop_verification_tasks_defaults_to_all_active_managed_tasks(managed, m
                                   ("task-6", "preparing", "single"), ("task-7", "waiting", "super")):
         server._tasks[task_id] = {"task_id": task_id, "client_id": task_id, "process_status": status,
                                   "task_name": task_id, "agent_role": role}
+        if status == "waiting":
+            server.queue.enqueue(server._tasks[task_id])
     stopped = []
     monkeypatch.setattr(server, "_stop_managed_task", lambda task_id: stopped.append(task_id) or {})
 

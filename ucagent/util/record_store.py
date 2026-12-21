@@ -183,7 +183,7 @@ class RecordDatabase:
             version = self.connection.execute('PRAGMA user_version').fetchone()[0]
             populated = self.connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").fetchone()
             if (populated and version != 1) or version not in (0, 1):
-                raise ValueError("Unsupported record database version; use the explicit offline importer")
+                raise ValueError("Unsupported record database version. Preserve this directory and use a new one.")
             self.connection.execute('PRAGMA cache_size=-2048')
             self.connection.execute('PRAGMA journal_mode=WAL')
             self.connection.execute('PRAGMA synchronous=FULL')
