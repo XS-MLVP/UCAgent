@@ -46,4 +46,6 @@ ucagent formal ./workspace Adder --source /path/to/Adder-rtl --output formal_tes
 
 在 Web Launch 中将顶层文件标为 **Main RTL**，依赖的 `.v`、`.sv`、`.vh`、`.svh` 标为 **Extra RTL**。如有需求文件，将其标为 **Verification Needs**，补充资料标为 **Spec**。保留源目录层次，顶层文件可位于子目录。**Other Source** 只作为辅助文件复制，不作为编译单元或需求入口。
 
+请一并提供所有直接和间接引用的文件，包括标为 **Other Source** 的 `.inc` 等片段。证明校验会跟踪 `` `include "logic/body.sv" `` 这样的字面量相对路径。依赖内容发生变化后须重新证明。所有条件分支中的引用都必须能唯一定位到 DUT 目录内的文件。宏拼接、缺失文件或同名路径冲突会阻止确认结果，请改用明确的相对路径。
+
 每次证明需为当前 DUT 的每条断言和覆盖属性返回明确结果。未决、缺项、重名或旧日志均不能通过检查。FALSE 和覆盖失败进入后续分析，TRIVIALLY_TRUE 需解释成因。
