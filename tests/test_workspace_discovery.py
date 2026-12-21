@@ -663,3 +663,42 @@ def test_managed_single_archives_each_exit_and_recovers_after_restart(web_master
         assert detail["runtime_snapshot"]["stages"] == [{"name": current}]
         assert "private instructions" not in json.dumps(detail)
         assert detail["cli_args_structured"]["backend"] == "blank" and not detail.get("observed")
+
+
+@pytest.mark.parametrize("action", ["delete", "stop"])
+def test_cancelled_resume_preserves_managed_single_history(web_master, tmp_path, monkeypatch, action):
+    """An old owner file must never replace the launch or resurrect an archived execution."""
+    import copy
+    from ucagent.runtime.executions import run_directory
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    server, client = web_master
+    root, previous = stopped_cli_single(Path(server.workspace))
+    server._local_single(root, read_workspace_identity(root))
+    display = run_directory(root, previous) / "display.json"
+    display.write_text(json.dumps({**json.loads(display.read_text()), "agent_role": "single"}))
+    request = {"backend": "blank", "loop": False, "mcp_server": False, "agent_role": "single",
+               "applications": ["toffee-ut:ut"], "dut_name": "DUT", "workspace_id": "task-1"}
+    server._tasks["task-1"] = {"task_id": "task-1", "workspace_id": "task-1", "workspace_dir": str(root),
+        "client_id": previous, "agent_role": "single", "process_status": "stopped", "launch_mode": "process",
+        "started_at": time.time(), "cli_args_structured": request, "cmd_api": {}}
+    server._mark_task_services_stopped(server._tasks["task-1"])
+    original = copy.deepcopy(server.store.execution("task-1", previous))
+    monkeypatch.setattr(server, "_workflow_capacity", lambda req: False)
+    queued = server._run_relaunch({"task_id": "task-1", "expected_client_id": previous, "loop": True})
+    assert queued["process_status"] == "waiting"
+    args = {"expected_client_id": queued["client_id"]}
+    if action == "delete":
+        response = client.delete("/api/task/task-1", params=args)
+    else:
+        response = client.post("/api/task/task-1/stop", json=args)
+    assert response.is_success
+    for _ in range(2):
+        server._discover_singles()
+        assert server.store.execution("task-1", previous) == original
+        current = server._get_task("task-1")
+        assert current["client_id"] == (previous if action == "delete" else queued["client_id"])
+        assert current["process_status"] == "stopped" and not current.get("observed")
+    next_run = server._run_relaunch({"task_id": "task-1", "expected_client_id": current["client_id"]})
+    assert next_run["waiting_request"]["loop"] is False
+    assert next_run["waiting_request"]["mcp_server"] is False

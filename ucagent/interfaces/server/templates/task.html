@@ -511,7 +511,8 @@ function terminalTarget(task) {
   ];
   for (const [service, path, title] of services) {
     if (!service?.enabled || service.status !== 'running') continue;
-    let href = `/task/${encodeURIComponent(task.task_id)}/${path}/`;
+    const execution = task.client_id ? '/execution/' + encodeURIComponent(task.client_id) : '';
+    let href = '/task/' + encodeURIComponent(task.task_id) + execution + '/' + path + '/';
     if (!isMasterTaskPage()) {
       if (service.url) href = normalizeDirectUrl(service.url);
       else if (service.port) href = buildDirectUrl(service.host, service.port);

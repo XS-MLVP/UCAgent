@@ -1210,7 +1210,7 @@ def test_workflow_validation_reads_only_its_own_environment(manual, monkeypatch,
 
 
 @pytest.mark.parametrize("mode", ["single", "multi"])
-@pytest.mark.parametrize("kind", ["ref", "include", "expand", "nested", "template"])
+@pytest.mark.parametrize("kind", ["ref", "include", "expand", "nested", "template", "aliases", "alias_include"])
 def test_selected_yaml_dependencies_must_be_staged(manual, monkeypatch, mode, kind):
     """A bare relative dependency cannot fall back to an operator's settings after copying."""
     from ucagent.core.agent.configuration import resolve_task_configuration
@@ -1222,11 +1222,13 @@ def test_selected_yaml_dependencies_must_be_staged(manual, monkeypatch, mode, ki
     monkeypatch.setenv("HOME", str(home))
     (home / ".ucagent").mkdir(parents=True)
     (home / ".ucagent/defaults.yaml").write_text("seed: 771\n")
-    (source / "defaults.yaml").write_text("runtime_options: {ut_run_seed: 42}\n" if kind == "include" else
+    (source / "defaults.yaml").write_text("runtime_options: {ut_run_seed: 42}\n" if kind in {"include", "alias_include"} else
                                            "seed: 42\ndocs: [DUT/README.md]\n")
     (source / "conf").mkdir()
     (source / "conf/seeds.yaml").write_text('number: "$(ref: ../defaults.yaml::seed)"\n')
     (source / "knobs.yaml").write_text({
+        "aliases": 'template_overwrite: {A: "{B}", B: "{C}", C: defaults.yaml}\nruntime_options: {ut_run_seed: "$(ref: {A}::seed)"}\n',
+        "alias_include": 'template_overwrite: {A: "{B}", B: defaults.yaml}\ninclude: "{A}"\n',
         "template": 'template_overwrite: {SEEDS: defaults.yaml}\nruntime_options: {ut_run_seed: "$(ref: {SEEDS}::seed)"}\n',
         "nested": 'runtime_options: {ut_run_seed: "$(ref: conf/seeds.yaml::number)"}\n',
         "ref": 'runtime_options:\n  ut_run_seed: "$(ref: defaults.yaml::seed)"\n',
@@ -1293,3 +1295,66 @@ def test_design_upload_flat_spec(manual, design_picker):
     root = finish_preparation(server, task) / dut
     assert (root / "spec" / spec).read_bytes() == (source / "spec" / spec).read_bytes()
     assert not (root / spec).exists()
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+def test_backend_lookup_uses_explicit_output_and_dut_for_staged_yaml(manual, mode):
+    """Backend discovery and launch must select exactly the same configuration fragments."""
+    server, client, source, *_ = manual
+    (source / "knobs.yaml").write_text('runtime_options: {ut_run_seed: "$(ref: {DUT}-{OUT}.yaml::seed)"}\n')
+    (source / "DUT-custom.yaml").write_text("seed: 42\n")
+    roles = {"DUT.v": "main_verilog", "README.md": "requirement", "knobs.yaml": "config", "DUT-custom.yaml": "config"}
+    fields = dict(source_root=server._add_launch_root(str(source))["id"], source_path="", dut_name="DUT",
+                  agent_mode=mode, workflow="multi-evidence:verify", config="knobs.yaml", output="custom",
+                  source_files=json.dumps(list(roles)), source_categories=json.dumps(roles))
+    for url in ("/api/launch/backends", "/api/launch/preview"):
+        response = client.post(url, json=fields)
+        assert response.status_code == 200, response.text
+        assert client.post(url, json={**fields, "output": "missing"}).status_code == 400
+    result = client.post("/api/launch/start", data=fields)
+    assert result.status_code == 200, result.text
+    req = server._get_task(result.json()["task"]["task_id"])["waiting_request"]
+    assert req["source_config_files"] == ["DUT-custom.yaml"]
+
+
+@pytest.mark.parametrize("selector", ['A: "{B}", B: "{A}"', 'A: "{UNKNOWN}"'])
+def test_unresolved_source_templates_are_rejected_before_admission(manual, selector):
+    """An incomplete reference must not leave behind a workspace or a waiting task."""
+    server, client, source, *_ = manual
+    (source / "knobs.yaml").write_text("template_overwrite: {" + selector + "}\n"
+        'runtime_options: {ut_run_seed: "$(ref: {A}::seed)"}\n')
+    fields = dict(source_root=server._add_launch_root(str(source))["id"], source_path="", dut_name="DUT",
+                  agent_mode="single", workflow="multi-evidence:verify", config="knobs.yaml",
+                  source_files='["DUT.v","README.md","knobs.yaml"]',
+                  source_categories='{"DUT.v":"main_verilog","README.md":"requirement","knobs.yaml":"config"}')
+    assert client.post("/api/launch/preview", json=fields).status_code == 400
+    assert client.post("/api/launch/start", data=fields).status_code == 400
+    assert not server._tasks and not server._workspaces
+
+
+@pytest.mark.parametrize("target", ["alternate.yaml", None])
+def test_single_relaunch_can_replace_staged_config(manual, monkeypatch, target):
+    """A deliberate switch detaches only this run from the original staged configuration."""
+    server, client, source, *_ = manual
+    (source / "base.yaml").write_text('runtime_options: {ut_run_seed: "$(ref: defaults.yaml::seed)"}\n')
+    (source / "defaults.yaml").write_text("seed: 42\n")
+    (source / "alternate.yaml").write_text("runtime_options: {ut_run_seed: 43}\n")
+    roles = {"DUT.v": "main_verilog", "README.md": "requirement", "base.yaml": "config",
+             "defaults.yaml": "config", "alternate.yaml": "config"}
+    task = submit(client, "single", config="base.yaml", source_files=json.dumps(list(roles)),
+                  source_categories=json.dumps(roles))
+    root = finish_preparation(server, task)
+    key, client_id = task["task_id"], task["client_id"]
+    assert client.post(f"/api/task/{key}/stop", json={"expected_client_id": client_id}).is_success
+    monkeypatch.setattr(server, "_workflow_capacity", lambda req: False)
+    args = {"task_id": key, "expected_client_id": client_id}
+    (root / "defaults.yaml").unlink()
+    for fields in ({}, {"config": "missing.yaml"}, {"config": "base.yaml"}, {"config": str(root / "base.yaml")}):
+        assert client.post("/api/relaunch", json={**args, **fields}).status_code == 400
+        assert server._get_task(key)["client_id"] == client_id
+    result = client.post("/api/relaunch", json={**args, "config": target})
+    assert result.status_code == 200, result.text
+    req = server._get_task(key)["waiting_request"]
+    assert req.get("config") == (str(root / target) if target else None)
+    assert req["switch_config"] and "source_config" not in req and "source_config_files" not in req
+    assert server.store.execution(key, client_id)["cli_args_structured"]["source_config_files"] == ["defaults.yaml"]

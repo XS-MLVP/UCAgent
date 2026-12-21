@@ -251,14 +251,14 @@ Single supports configured processes and containers. Container nodes need the ta
 4. The Launch Queue panel supports drag-and-drop or ▲▼ buttons to adjust the launch order of waiting tasks; resubmitted tasks are placed at the end of the queue
 5. The Waiting statistic on the Master page is displayed at the same level as TOTAL/ONLINE/OFFLINE to show the current number of waiting tasks
 6. The Tasks page summary bar persistently displays the current maximum concurrency (`master_api.max_task_count`)
-7. In **Tasks**, enable **Show delete**, then click **Cancel** in **Launch Queue**. Cancellation removes the queue record and uploads awaiting preparation. Prepared workspaces are retained.
+7. In **Tasks**, enable **Show delete**, then click **Cancel** in **Launch Queue**. Cancellation removes the queue record and uploads awaiting preparation. Prepared workspaces are retained. Cancelling a queued Single resume restores the previous execution. The next resume starts with the settings from that execution.
 
 ### 4.4 Launch API
 
 In a YAML manifest, set `dut` to the module name and map roles to relative paths or lists of paths under `files`. The API uses `dut_name` and the role IDs returned by the workflow. For example, ToffeeUT’s `files.main_rtl` in YAML corresponds to `main_verilog` in the API.
 
 1. Read `GET /api/launch/workflows`. Browse with `GET /api/launch/file-roots` and `GET /api/launch/files`, add a root with `POST /api/launch/file-roots`, or upload with `POST /api/launch/upload`. Use `POST /api/launch/apply-yaml` to parse a manifest.
-2. The backend list in `GET /api/launch/config` applies to the initial Single selection. For other selections, send `agent_mode`, `workflow` and the Multi `launch_profile` to `POST /api/launch/backends` as JSON. When specifying `config`, include the same source and file fields as in the preview.
+2. The backend list in `GET /api/launch/config` applies to the initial Single selection. For other selections, send `agent_mode`, `workflow` and the Multi `launch_profile` to `POST /api/launch/backends` as JSON. If configuration references use `{DUT}` or `{OUT}`, send the same `dut_name` and `output` as in the preview. When specifying `config`, include the same source and file fields as in the preview.
 3. Send JSON to `POST /api/launch/preview`. Use an array of relative paths for `source_files` and a path-to-role mapping for `source_categories`. Use objects for `launch_options`, `env`, `workflow_settings`, `preparation` and `inputs`. Submit form data to `POST /api/launch/start`, encoding arrays and objects as JSON strings. Preview and backend lookup can also reuse those encoded fields.
 4. Query `GET /api/dashboard`, `GET /api/tasks` and `GET /api/task/{task_id}`. The detail response lists available `actions` and blockers. Use `GET /api/task/{task_id}/history` for history and `GET /api/task/{task_id}/execution/{client_id}` for one execution.
 5. Read events with `GET /api/task/{task_id}/events?client_id={client_id}`. Pass a URL-encoded path from `saved_files` to `GET /api/task/{task_id}/execution/{client_id}/file?path=...`. Send `POST /api/history/viewer?task={task_id}&client={client_id}` and open the returned `url`.

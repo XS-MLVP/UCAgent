@@ -394,13 +394,15 @@ def test_cli_stages_only_referenced_top_level_fragments(tmp_path):
     source, task = tmp_path / "source", tmp_path / "task"
     source.mkdir()
     (source / "Block.sv").write_text('module Block(input x, output y);\n`include "body.inc"\nendmodule')
-    (source / "body.inc").write_text('assign y=x;')
+    (source / "body.inc").write_text('logic rom[0:1]; initial $readmemh("boot.mem", rom); assign y=rom[x];')
+    (source / "boot.mem").write_text("0\n1\n")
     (source / "unused.inc").write_text('not part of the design')
     job = PreparationJob(get_plugin().workflows[0], source, task, "Block", {},
                          source_manifest=preparation_manifest(source))
     job.execute()
     assert not job.error, job.error
-    assert (task / "Block/body.inc").read_text() == "assign y=x;"
+    assert (task / "Block/body.inc").read_bytes() == (source / "body.inc").read_bytes()
+    assert (task / "Block/boot.mem").read_text() == "0\n1\n"
     assert not (task / "Block/unused.inc").exists()
 
 
@@ -438,4 +440,62 @@ def test_ambiguous_or_changed_include_invalidates_proof(proof, monkeypatch):
     monkeypatch.setattr(formal_tools, "run_formal_command_sync", edit_input)
     passed, diagnostic = script.do_check()
     assert not passed and "changed during verification" in str(diagnostic)
+    assert not Path(paths.workspace, ".ucagent/formal_run.json").exists()
+
+
+@pytest.mark.parametrize("identifier", [r'\flag"', r'\flag//', r'\flag/*'])
+def test_escaped_identifier_does_not_hide_an_include(proof, identifier):
+    """A legal escaped name can contain punctuation immediately before a directive."""
+    paths, logs, script = proof
+    root = Path(paths.rtl_dir)
+    (root / "Block.sv").write_text(f'module Block(input x, output y);\nwire {identifier} ; '
+                                  '`include "data.inc"\nendmodule\n')
+    body = root / "data.inc"
+    body.write_text("assign y=x;")
+    logs.append(ASSERTED + COVERED)
+    assert script.do_check()[0]
+    body.write_text("assign y=~x;")
+    assert not formal_tools.run_formal_verification(paths.tcl, paths=paths, require_existing=True)["success"]
+
+
+@pytest.mark.parametrize("operation", ["$readmemb", "$readmemh"])
+@pytest.mark.parametrize("web", [True, False])
+def test_memory_images_in_headers_invalidate_proofs(proof, operation, web):
+    """Memory data is hashed even when omitted from the Web list of compilation units."""
+    import json
+    paths, logs, script = proof
+    root = Path(paths.rtl_dir)
+    if web:
+        selection = Path(paths.workspace, ".ucagent/formal_inputs.json")
+        selection.parent.mkdir(exist_ok=True)
+        selection.write_text(json.dumps({"dut": "Block", "files": {"Block/Block.sv": "main_verilog"}}))
+    (root / "Block.sv").write_text('module Block(input x, output y);\n`include "init.svh"\nendmodule')
+    (root / "init.svh").write_text(
+        '// $readmemh("ignored.hex", rom);\nstring label = "$readmemb(not_a_file)";\n'
+        f'logic rom[0:1]; initial {operation} /* data */ ( // ROM\n "rom.mem", rom, 0, 1);\nassign y=rom[x];')
+    image = root / "rom.mem"
+    image.write_text("0\n1\n")
+    logs.append(ASSERTED + COVERED)
+    assert script.do_check()[0]
+    assert image not in formal_tools.proof_dependencies(paths)[0]
+    assert image.name not in Path(paths.tcl).read_text()
+    assert formal_tools.run_formal_verification(paths.tcl, paths=paths, require_existing=True)["success"]
+    image.write_text("1\n0\n")
+    assert not formal_tools.run_formal_verification(paths.tcl, paths=paths, require_existing=True)["success"]
+    image.unlink()
+    result = formal_tools.run_formal_verification(paths.tcl, paths=paths, require_existing=True)
+    assert not result["success"] and "rom.mem" in result["error"]
+
+
+@pytest.mark.parametrize("filename", ['"../external.hex"', 'file_param', '{"rom", ".hex"}', '"rom.hex" + suffix'])
+def test_unresolved_memory_operand_cannot_create_receipt(proof, filename):
+    """Do not claim complete inputs if the memory filename cannot be determined."""
+    paths, logs, script = proof
+    Path(paths.workspace, "external.hex").write_text("0\n1\n")
+    Path(paths.rtl_dir, "rom.hex").write_text("0\n1\n")
+    Path(paths.rtl_dir, "Block.sv").write_text('module Block(input x, output y);\n'
+        f'logic rom[0:1]; initial $readmemh({filename}, rom); assign y=rom[x];\nendmodule')
+    logs.append(ASSERTED + COVERED)
+    passed, result = script.do_check()
+    assert not passed and "$readmemh" in str(result) and logs
     assert not Path(paths.workspace, ".ucagent/formal_run.json").exists()

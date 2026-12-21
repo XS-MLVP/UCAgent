@@ -249,14 +249,14 @@ Single 使用已配置的进程或容器执行器，容器节点必须以相同�
 4. Launch Queue 面板支持拖拽或 ▲▼ 按钮调整等待任务的启动顺序，重新提交的任务排在队尾
 5. Master 页的 Waiting 统计与 TOTAL/ONLINE/OFFLINE 同级展示当前等待任务数
 6. Tasks 页摘要栏常驻显示当前最大并发数（`master_api.max_task_count`）
-7. 在 **Tasks** 勾选 **Show delete**，再点击 **Launch Queue → Cancel**。撤销会删除队列记录和未开始准备的上传来源，已准备的工作区保留。
+7. 在 **Tasks** 勾选 **Show delete**，再点击 **Launch Queue → Cancel**。撤销会删除队列记录和未开始准备的上传来源，已准备的工作区保留。取消排队中的 Single 续跑后，任务会恢复到上一次执行，未启动的参数改动不会带入下次续跑。
 
 ### 4.4 Launch API
 
 在 YAML 清单中使用 `dut` 指定模块，`files` 按角色列出相对路径或路径列表。API 使用 `dut_name`，文件角色用工作流返回的 ID。例如 ToffeeUT 的 `files.main_rtl` 对应 API 中的 `main_verilog`。
 
 1. 用 `GET /api/launch/workflows` 查询工作流。用 `GET /api/launch/file-roots` 和 `GET /api/launch/files` 浏览文件，`POST /api/launch/file-roots` 添加来源，或用 `POST /api/launch/upload` 上传。`POST /api/launch/apply-yaml` 解析清单。
-2. `GET /api/launch/config` 返回初始 Single 选择的后端列表。其他选择可将 `agent_mode`、`workflow` 和 Multi 使用的 `launch_profile` 以 JSON 发送到 `POST /api/launch/backends`。指定 `config` 时同时传入与预览相同的来源和文件字段。
+2. `GET /api/launch/config` 返回初始 Single 选择的后端列表。其他选择可将 `agent_mode`、`workflow` 和 Multi 使用的 `launch_profile` 以 JSON 发送到 `POST /api/launch/backends`。配置引用 `{DUT}` 或 `{OUT}` 时，请传入与预览一致的 `dut_name` 和 `output`。指定 `config` 时同时传入与预览相同的来源和文件字段。
 3. `POST /api/launch/preview` 接收 JSON。`source_files` 是相对路径数组，`source_categories` 是路径到角色 ID 的映射。`launch_options`、`env`、`workflow_settings`、`preparation` 和 `inputs` 均为对象。`POST /api/launch/start` 接收表单，数组和对象须编码为 JSON 字符串。预览和后端查询也可直接复用这些表单字段。
 4. 用 `GET /api/dashboard`、`GET /api/tasks` 和 `GET /api/task/{task_id}` 查看任务。详情的 `actions` 列出当前可用操作和阻塞原因。用 `GET /api/task/{task_id}/history` 列出历史，`GET /api/task/{task_id}/execution/{client_id}` 查看一次执行。
 5. 用 `GET /api/task/{task_id}/events?client_id={client_id}` 读取该次事件。用 `GET /api/task/{task_id}/execution/{client_id}/file?path=...` 读取 `saved_files` 中的文件，路径须做 URL 编码。向 `POST /api/history/viewer?task={task_id}&client={client_id}` 发送请求，打开返回的 `url`。

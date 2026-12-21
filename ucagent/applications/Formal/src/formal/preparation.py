@@ -4,7 +4,7 @@ from pathlib import Path
 from ucagent.core.workspace.preparation import rtl_source
 from ucagent.util.persistence import atomic_json
 
-from .skills.lib.inputs import SELECTION, formal_inputs, include_dependencies, selected_files
+from .skills.lib.inputs import SELECTION, formal_inputs, rtl_dependencies, selected_files
 
 
 def validate_formal_source(*, source, dut_name, categories, output, cfg=None):
@@ -48,7 +48,8 @@ def prepare_formal(ctx):
     # Top-level include files can have arbitrary suffixes. Preserve their paths
     # without copying unrelated files or treating them as compilation units.
     units = [path for path in root.iterdir() if path.suffix in {".v", ".sv"} and (target / path.name).is_file()]
-    for path in sorted(include_dependencies(root, units)):
+    headers, images = rtl_dependencies(root, units)
+    for path in sorted(headers | images):
         relative = path.relative_to(root)
         if not (target / relative).is_file():
             ctx.copy(path, target / relative)

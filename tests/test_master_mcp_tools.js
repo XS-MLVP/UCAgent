@@ -617,3 +617,14 @@ test('YAML mode and workflow reset to the pre-import form and unsupported roles 
   assert.equal(page.getElementById('launch-mode').value,'docker');
   assert.equal(page.getElementById('workflow').value,'toffee-ut:ut');
 });
+
+
+test('changing Output or DUT refreshes the same file selectors used by preview', async () => {
+  const page=launchPage('blank');
+  page.evaluate("byId('output').value='custom';updatePreview()");
+  await page.checkPreview();
+  page.evaluate("byId('dut-name').value='Second';updatePreview()");
+  await page.checkPreview();
+  const scopes=page.requests.filter(row=>row.url==='/api/launch/backends').map(row=>JSON.parse(row.body));
+  assert.deepEqual(scopes.map(fields=>[fields.output,fields.dut_name]),[['custom','Adder'],['custom','Second']]);
+});

@@ -61,3 +61,16 @@ test('uploads send multipart data to the selected directory and refresh files', 
   assert.match(elements['#upload-list'].innerHTML, /1 uploaded/);
   assert.equal(refreshed, true);
 });
+
+
+test('terminal links preserve task execution, task and agent proxy mounts', () => {
+  const context = vm.createContext({window: {location: {}}, _relaunchTaskId: ''});
+  vm.runInContext(source.slice(source.indexOf('function _taskProxyBase('), source.indexOf('async function fetchServerInfo(')), context);
+  for (const base of ['/task/task-1/execution/current', '/task/task-1', '/agent/a%20b']) {
+    context.window.location.pathname = base + '/cmd/';
+    assert.equal(context._proxyTerminalUrl('web_console'), base + '/web-console/');
+    assert.equal(context._proxyTerminalUrl('terminal_api'), base + '/terminal/');
+  }
+  context.window.location.pathname = '/';
+  assert.equal(context._proxyTerminalUrl('web_console'), null);
+});

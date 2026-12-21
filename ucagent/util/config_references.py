@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from graphlib import CycleError, TopologicalSorter
 from itertools import islice
 import json
 import os
@@ -50,6 +51,24 @@ class _Reference:
 def is_reference(value):
     """Recognize a reference directive in a complete YAML scalar."""
     return isinstance(value, str) and _DIRECTIVE.match(value.strip()) is not None
+
+
+def reference_templates(overwrites, values):
+    """Resolve named template aliases in dependency order before selecting YAML fragments."""
+    templates = dict(values)
+    dependencies = TopologicalSorter()
+    for key, value in overwrites.items():
+        if key in values or is_reference(value):
+            continue
+        names = TEMPLATE_VARIABLE.findall(value) if isinstance(value, str) else ()
+        dependencies.add(key, *(name for name in names if name in overwrites and name not in values
+                                and not is_reference(overwrites[name])))
+    try:
+        for key in dependencies.static_order():
+            templates[key] = render_config_value(overwrites[key], templates)
+    except CycleError as error:
+        raise ConfigReferenceError("Template alias cycle: " + " -> ".join(error.args[1])) from error
+    return templates
 
 
 def _arguments(text):

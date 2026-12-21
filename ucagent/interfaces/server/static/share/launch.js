@@ -403,6 +403,7 @@ function launchFields(){
 function backendScope(){
   const agent_mode=selectedAgentMode(),config=byId('config').value.trim();
   return JSON.stringify({agent_mode,workflow:byId('workflow').value,config,
+    output:byId('output').value.trim(),dut_name:byId('dut-name').value.trim(),
     launch_profile:agent_mode==='multi'?byId('launch-profile').value:'',
     ...(config?sourceFields():{})});
 }

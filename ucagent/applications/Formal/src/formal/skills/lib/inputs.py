@@ -56,34 +56,41 @@ def formal_inputs(workspace, dut):
     return main[0] if main else None, [name for name in files if name not in main], docs
 
 
-# Consume comments and quoted strings as tokens so examples inside them are not directives.
-_INCLUDE = re.compile(
-    r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|'
-    r'(?P<directive>`include\b)(?:\s|/\*.*?\*/)*(?:"(?P<file>[^"\\\n]+)")?', re.S)
+# Escaped identifiers end at whitespace. Punctuation inside them (including
+# comment delimiters and quotes) has no lexical meaning.
+_TOKEN = re.compile(
+    r'\\\S+|//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|[a-zA-Z_][\w$]*|'
+    r'(?P<directive>`include\b|\$readmem[hb]\b)', re.S)
+_TRIVIA = r'(?:\s|/\*.*?\*/|//[^\n]*\n)*'
+_FILENAME = r'"(?P<file>[^"\\\n]+)"'
+_INCLUDE = re.compile(_TRIVIA + _FILENAME, re.S)
+_MEMORY = re.compile(_TRIVIA + r'\(' + _TRIVIA + _FILENAME + _TRIVIA + ',', re.S)
 
 
-def include_dependencies(root, units, *, exec_dir=None):
-    """Follow literal SystemVerilog includes without adding them to the translation unit list."""
+def rtl_dependencies(root, units, *, exec_dir=None):
+    """Collect transitive source fragments and opaque memory images separately."""
     base = Path(root)
     root = base.resolve()
     pending = [(path, path.parent) for path in units]
-    seen, dependencies = set(), set()
+    seen, headers, images = set(), set(), set()
     while pending:
         path, unit_dir = pending.pop()
         if (path, unit_dir) in seen:
             continue
         seen.add((path, unit_dir))
         text = path.read_text(encoding="utf-8")
-        for token in _INCLUDE.finditer(text):
-            if not token["directive"]:
+        for token in _TOKEN.finditer(text):
+            directive = token["directive"]
+            if not directive:
                 continue
-            name = token["file"]
+            include = directive == "`include"
+            operand = (_INCLUDE if include else _MEMORY).match(text, token.end())
+            name = operand["file"] if operand else ""
             line = text.count("\n", 0, token.start()) + 1
             where = f"{path.name}:{line}"
-            if not name or Path(name).is_absolute() or "`" in name:
-                raise ValueError(f"{where}: use a literal, DUT-relative filename for `include.")
-            # An execution-directory shadow or a conflicting source-relative match
-            # cannot be assigned to one dependency without a compiler trace.
+            if not name or "`" in name or (include and Path(name).is_absolute()):
+                raise ValueError(f"{where}: use a literal, DUT-relative filename for {directive}.")
+            # A shadow in the execution directory cannot be disambiguated without a compiler trace.
             bases = {path.parent, unit_dir, root}
             if exec_dir is not None:
                 bases.add(Path(exec_dir))
@@ -91,9 +98,12 @@ def include_dependencies(root, units, *, exec_dir=None):
             matches = {item.resolve() for item in candidates}
             if (len(matches) != 1 or any(not match.is_relative_to(root) for match in matches)
                     or any(Path(os.path.abspath(item)) not in matches for item in candidates)):
-                raise ValueError(f"{where}: cannot resolve `include \"{name}\" uniquely inside {root}. "
+                raise ValueError(f'{where}: cannot resolve {directive} "{name}" uniquely inside {root}. '
                                  "Supply the referenced file and remove conflicting copies.")
-            child = matches.pop()
-            dependencies.add(child)
-            pending.append((child, unit_dir))
-    return {base / path.relative_to(root) for path in dependencies}
+            child = base / matches.pop().relative_to(root)
+            if include:
+                headers.add(child)
+                pending.append((child, unit_dir))
+            else:
+                images.add(child)
+    return headers, images

@@ -131,6 +131,14 @@ def _wait_for(predicate, timeout=5):
     raise AssertionError("Timed out waiting for process state")
 
 
+def _child_exited(pid):
+    """A reaper may remove the child even while psutil is reading its status."""
+    try:
+        return psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return True
+
+
 def _start_listener(server):
     """Start a real listener and return its OS-assigned TCP port."""
     ok, message = server.start()
@@ -182,7 +190,7 @@ def test_lifecycle_console_quoting_and_owned_cleanup(manager):
     assert manager.delete(session_id) == dict(id=session_id, deleted=True)
     assert process.poll() is not None
     assert not socket_dir.exists()
-    assert not psutil.pid_exists(child_pid) or psutil.Process(child_pid).status() == psutil.STATUS_ZOMBIE
+    assert _child_exited(child_pid)
     assert manager.list()["active_count"] == 0
     with pytest.raises(XpraError, match="does not exist"):
         manager.get(session_id)
@@ -208,7 +216,7 @@ def test_delete_reaps_detached_child_once(manager, monkeypatch):
     def wait_during_exit(process, timeout=None):
         """Reproduce a pidfd lookup racing with removal of an exited descendant."""
         if process == child:
-            _wait_for(lambda: not child.is_running() or child.status() == psutil.STATUS_ZOMBIE)
+            _wait_for(lambda: _child_exited(pid))
             raise OSError(errno.EINVAL, "Invalid argument")
         return wait(process, timeout)
 
@@ -216,7 +224,7 @@ def test_delete_reaps_detached_child_once(manager, monkeypatch):
     monkeypatch.setattr(psutil.Process, "wait", wait_during_exit)
     assert manager.delete(session_id) == {"id": session_id, "deleted": True}
     assert kills == [pid]
-    assert not child.is_running() or child.status() == psutil.STATUS_ZOMBIE
+    assert _child_exited(pid)
     assert not directory.exists()
     assert manager.list()["active_count"] == 0
 
@@ -332,7 +340,7 @@ def test_unexpected_exit_updates_state_and_releases_quota(manager, monkeypatch, 
     _wait_for(lambda: manager.get(session["id"])["status"] == "failed")
     assert manager.list()["active_count"] == 0
     assert manager.get(session["id"])["last_error"]["error_code"] == "XPRA_PROCESS_EXITED"
-    assert not psutil.pid_exists(child_pid) or psutil.Process(child_pid).status() == psutil.STATUS_ZOMBIE
+    assert _child_exited(child_pid)
     _wait_for(lambda: not directory.exists())
     if deny_group_cleanup:
         assert denied == [process.pid]

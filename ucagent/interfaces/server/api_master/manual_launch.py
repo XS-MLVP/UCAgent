@@ -17,6 +17,7 @@ from ucagent.core.multi_agent.global_agent.session_contracts import SuperProfile
 from ucagent.interfaces.server.api_master.common import _plain_config_value
 from ucagent.util.config import get_config, resolve_user_config_file
 from ucagent.util.functions import render_config_value
+from ucagent.version import __version__
 
 
 LAUNCH_TEXT_FIELDS = {
@@ -267,6 +268,9 @@ class ManualLaunchMixin:
         if not entry.workflow.manual_launch:
             raise ValueError(f"{entry.ref} cannot create a task in Launch. Use the workflow's dedicated CLI entry point.")
         req = {"agent_role": "super" if mode == "multi" else "single"}
+        for name in ("output", "dut_name"):
+            if fields.get(name, "").strip():
+                req[name] = fields[name].strip()
         if mode == "multi":
             name = fields.get("launch_profile", "standard")
             if name not in profiles:
@@ -299,7 +303,7 @@ class ManualLaunchMixin:
     def _manual_child_settings(self, catalog, entry, req):
         """Resolve backend choices and the child settings used by the workflow validators."""
         from ucagent.core.agent.settings import resolve_agent_config
-        from ucagent.util.config_references import ConfigFileRender
+        from ucagent.util.config_references import ConfigFileRender, is_reference, reference_templates
         try:
             task = req["profile"].get("task", {}) if "profile" in req else req.get("override", {})
             output = req.get("output") or self.cfg.get_value("launch.default_args.output")
@@ -325,15 +329,28 @@ class ManualLaunchMixin:
 
             discovery = ConfigFileRender(discover=True, environment=environment, check_local_path=check_local_path)
             cfg = get_config(**options, renderer=discovery)
-            context = {"DUT": req["dut_name"]} if req.get("dut_name") else {}
-            context["OUT"] = cfg.get_value("output") or "output"
+            context = {"Version": __version__}
+            if req.get("dut_name"):
+                context["DUT"] = req["dut_name"]
+            output = cfg.get_value("output") or "output"
+            if not is_reference(output):
+                context["OUT"] = render_config_value(output, reference_templates(cfg.template_overwrite.as_dict(), context))
             if discovery.has_references:
-                # Typed file lists and backend declarations can come from YAML fragments.
-                templates = {**render_config_value(cfg.template_overwrite.as_dict(), context), **context}
-                preview = ConfigFileRender(templates, preview=True, environment=environment,
-                                           check_local_path=check_local_path,
-                                           application_root=lambda name: catalog.plugins[name].plugin.root)
-                cfg = get_config(**options, renderer=preview)
+                # A reference may supply OUT or another selector needed by the final pass.
+                for _ in range(2):
+                    templates = reference_templates(cfg.template_overwrite.as_dict(), context)
+                    preview = ConfigFileRender(templates, preview=True, environment=environment,
+                                               check_local_path=check_local_path,
+                                               application_root=lambda name: catalog.plugins[name].plugin.root)
+                    cfg = get_config(**options, renderer=preview)
+                    resolved_output = cfg.get_value("output") or "output"
+                    if not preview.pending and context.get("OUT") == resolved_output:
+                        break
+                    if not is_reference(resolved_output):
+                        context["OUT"] = resolved_output
+                if preview.pending and local_configs and "workflow" in req:
+                    raise RuntimeError("Resolve the YAML file and key templates in the selected Config files "
+                                       "before launching. Check the DUT, Output and template_overwrite values.")
             if local_configs:
                 req["source_config_files"] = sorted(
                     path.relative_to(req["source_workspace"]).as_posix() for path in local_configs
@@ -383,7 +400,7 @@ class ManualLaunchMixin:
             "inputs": json_field(fields, "inputs"), "preparation": json_field(fields, "preparation"),
             "env": dict(json_field(fields, "env")), "submission_key": submission,
             "launch_mode": fields.get("launch_mode", "process"), "use_zip_workspace": False}
-        for name in ("backend", "output", "master", "workspace_base"):
+        for name in ("backend", "master", "workspace_base"):
             if fields.get(name, "").strip():
                 req[name] = fields[name].strip()
         settings = SuperProfile(task=json_field(fields, "workflow_settings")).task

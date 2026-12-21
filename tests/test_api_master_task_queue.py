@@ -325,3 +325,23 @@ def test_task_public_hides_waiting_request_payload():
         assert data["process_status"] == "waiting"
         # The stored record itself keeps the request for dispatch.
         assert task["waiting_request"]["env"]["OPENAI_API_KEY"] == "secret"
+
+
+def test_stale_or_invalid_queue_window_preserves_surviving_order():
+    """A second browser can cancel or stop a task after the first one loaded its page."""
+    with _queue_server(1) as server, TestClient(server._app) as client:
+        tasks = [ready_workspace(server) for _ in range(4)]
+        with patch.object(server, "_launch_validated_task", side_effect=_fake_launch_factory(server)):
+            for workspace in tasks:
+                _launch(client, workspace)
+        first, removed, last = server._waiting_tasks()
+        key = removed["task_id"]
+        assert client.delete(f"/api/task/{key}", params={"expected_client_id": removed["client_id"]}).is_success
+        for stale in (key, {}, [], None):
+            response = client.post("/api/tasks/waiting/order", json={
+                "window": True, "task_ids": [last["task_id"], stale, first["task_id"]]})
+            assert response.status_code == 400
+            assert server._waiting_tasks() == [first, last]
+        assert client.post("/api/tasks/waiting/order", json={
+            "window": True, "task_ids": [last["task_id"], first["task_id"]]}).is_success
+        assert server._waiting_tasks() == [last, first]
