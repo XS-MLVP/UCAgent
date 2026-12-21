@@ -17,7 +17,7 @@ This document provides the complete operational workflow for UCAgent Web Master:
 Web Master is not just a status display; it is a complete task management entry point. Core capabilities include:
 
 1. The dashboard lists tasks and clients and supports filtering, sorting, pagination, and offline cleanup
-2. Launch supports DUT directory uploads, external source selection, workflow selection and execution settings
+2. Launch supports local file uploads, server directory selection, workflow selection and execution settings
 3. Task: Hosted task list, status filtering, log viewing, stop/delete
 4. Agent: Stage quick actions (HM/Skip/LFail/LPass), stage file viewing, and Diff comparison
 5. Web Terminal: Online terminal access (can run in parallel with local terminals)
@@ -100,19 +100,26 @@ ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --master 127.0.0.1:8
 
 ### 2.3 Single-host container startup
 
-Run on a host with Docker installed. These commands publish the management port only on localhost and persist tasks in the host's `web_management/` directory, which remains after the container exits:
+These commands publish the management port only on localhost. They persist tasks, execution records and waveform signing keys separately. The `--export-cmd-api` flag enables **Saved Workspaces**.
 
 ```bash
-mkdir -p web_management  # Create host storage for tasks and execution records
-docker run --init -it --rm -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800  # Start Master inside the container
+mkdir -p web_management
+mkdir -p -m 700 web_executions
+docker run --init -it --rm -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" -v "$PWD/web_executions:/root/.ucagent/executions" -v ucagent_web_waveform_keys:/root/.ucagent/waveform_keys ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --export-cmd-api  # Start Master inside the container
 ```
+
+The example assumes the container runs as root. When recreating it after `--rm`, reuse the same user, mounts and absolute container paths.
+
+- `web_management/` holds task directories and the management database.
+- `web_executions/` mounts at `~/.ucagent/executions/` for local connection details, Web Single stage snapshots, events and retained files. Without this mount, tasks can still appear while their events and files are unavailable.
+- The named volume `ucagent_web_waveform_keys` keeps the keys under `~/.ucagent/waveform_keys/` so **Wave** can reopen existing signed waveform links. Use a separate volume name for each independent deployment. Keep both the keys and execution records private and outside the workspace.
 
 Visit `http://localhost:8800`. Container paths are rooted at `/workspaces`; place DUT inputs in the host mount directory or upload them through Launch. Configure model clients inside the container; host login state is not available unless mounted.
 
 If child agents use LangChain, [configure the model API](01_direct.md#1-configure-the-model) on the host, then use this command instead of the `docker run` above. Bare variable names after `-e` let Docker read the current environment:
 
 ```bash
-docker run --init -it --rm -e OPENAI_API_BASE -e OPENAI_API_KEY -e OPENAI_MODEL -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --backend langchain  # Pass API settings to child Agents
+docker run --init -it --rm -e OPENAI_API_BASE -e OPENAI_API_KEY -e OPENAI_MODEL -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" -v "$PWD/web_executions:/root/.ucagent/executions" -v ucagent_web_waveform_keys:/root/.ucagent/waveform_keys ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --export-cmd-api --backend langchain  # Pass API settings to child Agents
 ```
 
 Alternatively, create `~/.ucagent_docker_env` and replace the placeholders below. Unlike a shell configuration, it must omit `export`, and comments must be on separate lines:
@@ -125,7 +132,7 @@ OPENAI_API_BASE=https://<provider>/v1
 ```
 
 ```bash
-docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --backend langchain  # Load child-Agent API settings from a file
+docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" -v "$PWD/web_executions:/root/.ucagent/executions" -v ucagent_web_waveform_keys:/root/.ucagent/waveform_keys ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --export-cmd-api --backend langchain  # Load child-Agent API settings from a file
 ```
 
 Choose either `-e` or `--env-file`. Keep credential files private and out of version control. If `ghcr.io` is inaccessible, you can try `ghcr.nju.edu.cn/xs-mlvp/ucagent:latest`, the mirror used in the project's Make configuration; availability depends on the mirror. For multiple hosts, see [Docker Swarm Deployment](11_docker_swarm.md).
@@ -183,15 +190,32 @@ Follow the selected workflow's input requirements.
 - For `toffee-ut:ut`, select one **Main RTL** and one **Verification Needs** file. Main RTL and **Extra RTL** supply `ut_rtl_dirs`. Verification Needs and **Spec** supply `ut_documents`. **Other Source** files are copied but excluded from automatic inventory. Select the actual RTL files individually because Launch does not expand `.f` lists.
 - ToffeeUT places raw files under `<DUT>/` and preserves existing project layouts. Use the staged workspace paths in explicit file lists and point `runtime_options.ut_native_build_recipe.source_file` to the selected main file. Preview and submission check explicit file and directory selectors against the files that Launch will copy.
 - For `formal:formal`, only **Main RTL** is mandatory. For `toffee-ut:bug_review`, select the complete handoff from `prepare-review`. Use the CLI on an existing project for `review`, `adopt` and `fix`.
-- Both DesignWithPPA workflows use the case README and specification. Set `design_with_ppa.repo.source_path` to the Git repository for `repo-module-tdd`.
-- Generic RTL2Spec needs the module and its dependencies. For the `-fmagent` variant enable `fmagent.enabled` and supply an FM-Agent installation or reusable inputs. This variant requires empty outputs. Inspect history after exit and create a fresh task to run it again.
+- For DesignWithPPA, tag `README.md` as **Case README** and Markdown specifications as **Specification**. The `unit-design-tdd` workflow requires at least one specification. Specifications beside the README go into the case’s `spec/` directory. Existing paths under `spec/` are preserved. If two files map to the same path, select only one. Set `design_with_ppa.repo.source_path` to the Git repository for `repo-module-tdd`.
+- `rtl2spec:generic-design-document` needs the module and its dependencies. Leaving **Output Directory** blank selects the default `output`. Unfinished tasks resume in the original resolved directory after any existing evidence passes validation. For the `-fmagent` variant enable `fmagent.enabled` and supply an FM-Agent installation or reusable inputs. This variant requires empty outputs. Inspect history after exit and create a fresh task to run it again.
 - `act4:xiangshan-v3-handoff` uses application-specific resource settings. Select the handoff inputs and set **Config Path** as needed.
 
 For ToffeeUT and Formal tasks created with file labels, keep the input selection record in `.ucagent/`. If it is missing, restore the original record or create a new task. This prevents a different set of files from being used on restart.
 
-**Upload Files** stages local files on Master. Each upload can supply one accepted task. Preparation failures retain the upload for **Retry preparation**. Successful preparation or explicit task deletion releases it. To launch another task, upload again. A normal Master shutdown removes unclaimed uploads.
+**Upload Files** stages local files by filename. Select files from a server directory to preserve a directory tree or distinguish duplicate filenames. Each upload can supply one accepted task. Preparation failures retain the upload for **Retry preparation**. Successful preparation or explicit task deletion releases it. To launch another task, upload again. A normal Master shutdown removes unclaimed uploads.
 
 Select **Apply YAML Config** to load launch settings and file categories. File references, including `config`, resolve from the YAML file’s directory and must stay inside the browser root. For a manually selected configuration inside the source directory, select it as **Config**. The task uses the copy prepared by the workflow. Applying another manifest restores omitted fields to their pre-import values and preserves subsequent manual edits. A backend declared in the selected configuration can be named in the YAML. Wait for the updated preview before submitting.
+
+When a source configuration uses relative paths in `include`, `ref` or `expand`, tag every directly or indirectly referenced fragment as **Config** or list it in `files.config`. Missing selections block preview and submission.
+
+For example, next to `Adder.v` and `README.md`, create `defaults.yaml` containing `seed: 42` and `knobs.yaml` containing `runtime_options: {ut_run_seed: "$(ref: defaults.yaml::seed)"}`. Save this manifest as `launch.yaml` in the same directory, select it and click **Apply YAML Config**.
+
+```yaml
+workflow: toffee-ut:ut
+agent_mode: single
+dut: Adder
+config: knobs.yaml
+files:
+  main_rtl: Adder.v
+  requirement: README.md
+  config: [defaults.yaml]
+```
+
+To check launch and history without a model, choose `blank` under **Backend** and clear `loop`, `tui`, `mcp_server` and `exit_on_completion` under **CLI Flags**. If the form reports missing model variables, delete the unused `OPENAI_MODEL`, `OPENAI_API_KEY` and `OPENAI_API_BASE` rows in **Environment Variables** for this launch. Click **Launch Task**. After launch, check that `runtime_options.ut_run_seed` is `42` in the task’s `.ucagent/runtime_config.json`.
 
 Leave **Config Path** blank to use the Multi profile configuration, then `launch.default_args.config`, then the default `config.yaml` search. Relative defaults are resolved from the Master management root before starting the child. A file named `config.yaml` selected as **Other Source** stays a data file. Set **Config Path** explicitly to override the default.
 
@@ -228,7 +252,8 @@ Stop creating a temporary workspace with `POST /api/workspace`. Launch clients n
 1. Read `GET /api/launch/workflows`. Browse with `GET /api/launch/file-roots` and `GET /api/launch/files`, add a root with `POST /api/launch/file-roots`, or upload with `POST /api/launch/upload`. Use `POST /api/launch/apply-yaml` to parse a manifest.
 2. The backend list in `GET /api/launch/config` applies to the initial Single selection. For other selections, send `agent_mode`, `workflow` and the Multi `launch_profile` to `POST /api/launch/backends` as JSON. When specifying `config`, include the same source and file fields as in the preview.
 3. Send JSON to `POST /api/launch/preview` and submit form fields to `POST /api/launch/start`. Encode `source_files` and `source_categories` as JSON strings. The workflow handles compilation and simulator selection. The old workspace editing, heartbeat, compile, Picker and archive endpoints and `GET /api/launch/simulators` have been removed.
-4. Query `GET /api/dashboard`, `GET /api/tasks` and `GET /api/task/{task_id}`. The detail response lists available `actions` and blockers. Use `GET /api/task/{task_id}/history` for history and `GET /api/task/{task_id}/execution/{client_id}` for one execution. Its `/file` endpoint reads retained files. `POST /api/history/viewer` opens a viewer.
+4. Query `GET /api/dashboard`, `GET /api/tasks` and `GET /api/task/{task_id}`. The detail response lists available `actions` and blockers. Use `GET /api/task/{task_id}/history` for history and `GET /api/task/{task_id}/execution/{client_id}` for one execution.
+5. Read events with `GET /api/task/{task_id}/events?client_id={client_id}`. Pass a URL-encoded path from `saved_files` to `GET /api/task/{task_id}/execution/{client_id}/file?path=...`. Send `POST /api/history/viewer?task={task_id}&client={client_id}` and open the returned `url`.
 
 ---
 
@@ -257,6 +282,8 @@ For `HTTP listeners failed to start`, the error identifies the service and confl
 ### 5.3 Paged History and Long Runs
 
 Tasks and the waiting queue paginate via server cursors with up to 100 entries per page (queue reordering applies only within the current contiguous window). On the task detail page, Executions / Subs let you page through archived runs and Subs and open execution-scoped details; Dashboard search and pagination also run server-side so background refreshes no longer pull full history.
+
+Click **Connect to execution** to open the running console. After a normal Single shutdown, **View execution** shows the saved stages, events and retained files. **Executions** lists one entry after the first stop and two after resuming and stopping again, each with its own `client_id`. Live links to the previous execution return 409 after resume. Reconnect from the task details.
 
 Management records are stored in `.ucagent/master_db/management.sqlite3`. Legacy JSON management directories require an explicit offline import; see [architecture](../03_develop/12_multi_agent_architecture.md#history-storage-and-resource-bounds).
 
@@ -287,6 +314,8 @@ You can select multiple stages and batch set:
 4. LPass On/Off
 
 ### 6.3 Stage Artifact Review
+
+Choose a task in **Saved Workspaces** to browse its current files. Use **View** for the modal or **Open in browser** for a standalone preview. Relative Markdown links and images stay in the selected workspace. Click **Wave** next to a supported waveform to open the viewer. See [file previews](10_runtime_control.md).
 
 For stage output files, you can:
 

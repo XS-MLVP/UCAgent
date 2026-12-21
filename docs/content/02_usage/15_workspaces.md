@@ -63,7 +63,7 @@ single 使用已准备的输入。multi 将原始源码与工作区存储分开�
 
 用同一系统用户从同一管理根启动 Master 和任务。未指定路径时，`make as_master` 默认使用启动目录下的 `workspace/`。Master 自动发现直接子目录中已执行的编号 Single。Global 创建的 Super 由同一 Master 管理。**Launch** 选择的是输入来源，提交后分配新的任务目录。详见 [Web Master](07_web_master.md)。
 
-在 **Task** 查看或连接已有执行。恢复时保留目录和编号（`workspace_id` 与 `task_id` 相同），每次执行使用独立的 `client_id`。关闭浏览器不影响任务。重启 Master 后可查看之前的进度和历史，支持续跑的工作流可从详情恢复。原生 CLI 执行的本机连接和历史保存在当前用户的 `~/.ucagent/executions/`。
+在 **Task** 查看或连接已有执行。恢复时保留目录和编号（`workspace_id` 与 `task_id` 相同），每次执行使用独立的 `client_id`。关闭浏览器不影响任务。重启 Master 后可查看之前的进度和历史，支持续跑的工作流可从详情恢复。本地 CLI 和 Web Single 的连接信息、阶段快照、事件及留存文件保存在当前用户的 `~/.ucagent/executions/`。
 
 CLI 恢复时默认继承原工作流。Single UT 任务可显式选择 `toffee-ut:adopt`、`toffee-ut:review` 或 `toffee-ut:fix`，原工作流保持不变。缺少准备成功标记时需重新准备。无任务编号的纯框架工作区仍从原 CLI 入口启动。Global 控制器使用 CLI 或 TUI。
 

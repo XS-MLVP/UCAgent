@@ -63,7 +63,7 @@ Discovery skips other task workspaces. Preparation normally excludes workspace l
 
 Use the same OS user and management root for Master and your tasks. By default `make as_master` uses `workspace/` under the launch directory. Master discovers numbered Single executions in direct child directories and manages the Supers started by Global. **Launch** selects input sources and allocates a new task directory. See [Web Master](07_web_master.md).
 
-Open or inspect executions in **Task**. Resuming preserves the directory and number (`workspace_id` equals `task_id`) and assigns a new `client_id`. Closing the browser leaves tasks running. After a Master restart you can inspect progress and history, and resume eligible workflows from the details page. Local CLI endpoints and execution history live under the current user’s `~/.ucagent/executions/`.
+Open or inspect executions in **Task**. Resuming preserves the directory and number (`workspace_id` equals `task_id`) and assigns a new `client_id`. Closing the browser leaves tasks running. After a Master restart you can inspect progress and history, and resume eligible workflows from the details page. Connection details, stage snapshots, events and retained files for local CLI and Web Single runs live under the current user’s `~/.ucagent/executions/`.
 
 CLI resume inherits the declared workflow. For a Single UT task, explicitly selecting `toffee-ut:adopt`, `toffee-ut:review` or `toffee-ut:fix` preserves the primary workflow. Prepare again if the ready marker is missing. Use the CLI for unnumbered framework workspaces and the CLI or TUI to operate Global.
 
