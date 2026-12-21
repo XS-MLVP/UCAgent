@@ -332,11 +332,15 @@ async def test_interrupt_targets_the_visible_agent(global_session):
             return {"state": "paused"}
     app = GlobalApp(frontend)
     async with app.run_test(size=(120, 38)) as pilot:
-        await pilot.pause(.2)
         app.open_view(View(runtime.task_views, agent_id))
-        await pilot.pause(.2)
+        page = app.pages[agent_id]
+        async with asyncio.timeout(5):
+            while app.screen is not page or not page.snapshot_data or page.snapshot_data.get("readonly"):
+                await pilot.pause(.02)
         await pilot.press("ctrl+c")
-        await pilot.pause(.2)
+        async with asyncio.timeout(5):
+            while not calls:
+                await pilot.pause(.02)
         assert calls == [agent_id]
         assert frontend.host.snapshot()["instance"] == "ready"
         assert runtime.agent_status(agent_id)["status"] == "running"
