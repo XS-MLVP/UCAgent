@@ -1,7 +1,7 @@
 
 # Concurrent Execution of Multiple Instances
 
-To run independent tasks concurrently, give each instance its own workspace so progress and output files stay isolated, and assign distinct or auto-selected ports for any network services. If you want multiple agents collaborating on a single task, see [multi-agent mode](../02_usage/11_multi_agent.md).
+Independent tasks can share a [management root](../02_usage/15_workspaces.md). Each task keeps its inputs, progress, and outputs in a separate numbered directory. Assign distinct or auto-selected ports for any network services. For multiple agents collaborating on one task, see [multi-agent mode](../02_usage/11_multi_agent.md).
 
 ## 1. Select Execution Mode
 
@@ -15,36 +15,33 @@ Running multiple instances simply isolates tasks from each other; each task keep
 
 ## 2. Concurrent execution with LangChain
 
-This example runs two ToffeeUT tasks. [Prepare separate workspaces](../01_start/02_normal_mode.md) and [configure the model for LangChain](../02_usage/01_direct.md#1-configure-the-model):
-
-```text
-workspaces/
-├── adder/
-│   └── Adder/          # RTL and specification
-└── mux/
-    └── Mux/
-```
-
-Run one command in each of two terminals:
+This example uses Adder and Mux from the repository. Open two terminals at the repository root and [configure LangChain](../02_usage/01_direct.md#1-configure-the-model) in each. Run one command in each terminal:
 
 ```bash
-ucagent toffee-ut workspaces/adder Adder --backend langchain --tui --loop
-ucagent toffee-ut workspaces/mux Mux --backend langchain --tui --loop
+ucagent toffee-ut workspace Adder --source examples/Adder --backend langchain --tui --loop
+ucagent toffee-ut workspace Mux --source examples/Mux --backend langchain --tui --loop
 ```
 
-Each task writes to its own `ut_project/`. In production scripts, log each process's PID, log path, and exit code for easier debugging.
+If `workspace/` starts empty and Adder gets the first ID, the outputs go to:
+
+```text
+workspace/task-1@Adder@toffee-ut@ut/ut_project/
+workspace/task-2@Mux@toffee-ut@ut/ut_project/
+```
+
+Concurrent launches can get IDs in either order. Record the actual directories. The OpenCode and tmux examples below are alternative ways to launch new tasks. Each invocation with a management root and `--source` creates a task. To [resume a task](../01_start/02_normal_mode.md), wait for the original process to exit, replace `workspace` with the full task directory (such as `workspace/task-1@Adder@toffee-ut@ut`), and omit `--source` and its argument.
 
 ## 3. MCP/Code Agent Concurrent Execution
 
 Built-in CLI backends allocate a private session directory and MCP endpoint for each task. Make sure OpenCode is installed and configured before running the commands below.
 
-Reusing the two workspaces from section 2, run one command in each terminal:
+Run one command in each terminal at the repository root:
 
 ```bash
-ucagent toffee-ut workspaces/adder Adder \
+ucagent toffee-ut workspace Adder --source examples/Adder \
   --backend opencode --tui --loop
 
-ucagent toffee-ut workspaces/mux Mux \
+ucagent toffee-ut workspace Mux --source examples/Mux \
   --backend opencode --tui --loop
 ```
 
@@ -56,9 +53,9 @@ You can place each instance in its own tmux pane:
 
 ```bash
 tmux new-session -d -s ucagent_multi -c "$PWD" \
-  'ucagent toffee-ut workspaces/adder Adder --backend langchain --tui --loop'
+  'ucagent toffee-ut workspace Adder --source examples/Adder --backend langchain --tui --loop'
 tmux split-window -h -t ucagent_multi -c "$PWD" \
-  'ucagent toffee-ut workspaces/mux Mux --backend langchain --tui --loop'
+  'ucagent toffee-ut workspace Mux --source examples/Mux --backend langchain --tui --loop'
 
 tmux attach-session -t ucagent_multi
 ```
@@ -80,9 +77,7 @@ Each root owns `.ucagent/`, `global/`, `task-*/` and `log/`. Stopping A leaves B
 
 Each Master lists tasks under its own management root. Start a separate Master for each root. **Launch** can select external sources or upload inputs while keeping tasks under the current root.
 
-For larger workloads, start a Master and let the Launch page create an isolated workspace for each task, spawning sub-Agents via `process`, Docker, Docker Swarm, or Kubernetes. `master_api.max_task_count` caps concurrent runs; additional tasks wait in the queue.
-
-Master works well for centralized status and log viewing, though each task still needs its own output path, ports, and client settings. See [Master Mode](../01_start/04_master_mode.md) and [Web Master Usage Guide](../02_usage/07_web_master.md) for details.
+For centralized queueing, submit tasks through **Launch**. Single supports local processes, Docker, Docker Swarm, and Kubernetes. Multi runs locally. Once `master_api.max_task_count` is reached, new submissions wait in the queue. The CLI Singles above appear in Master under the same root but start independently of this queue. See [Master Mode](../01_start/04_master_mode.md) and the [Web Master User Guide](../02_usage/07_web_master.md).
 
 ## 6. Troubleshooting
 

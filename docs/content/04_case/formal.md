@@ -5,8 +5,9 @@ Formal（`formal:formal`）使用 SVA 和 FormalMC 对 RTL 做形式化验证；
 
 ## 1. 准备
 
-- **输入**：准备一份独立的 `README.md`，以及顶层 `<DUT>.v`/`.sv`（要求顶层模块名与文件名一致、采用 ANSI 端口声明，且全部依赖文件完整）。如果有 `<DUT>_Doc/` 目录，会自动复制到 `<DUT>/Doc/`。
-- **依赖**：需要 Python ≥ 3.11 和 UCAgent（框架 wheel 包不含 Formal）。源码模式下会自动发现该应用，也可以在同一环境中手动安装并校验：
+- **输入**：准备顶层 `<DUT>.v` 或 `<DUT>.sv` 和完整依赖，顶层模块名应与文件名一致，端口采用 ANSI 声明。建议另附 `README.md` 说明预期行为。CLI 准备输入时会把已有的 `<DUT>_Doc/` 复制到 `<DUT>/Doc/`。
+- **ROM 初始化文件**：用 `--source` 新建任务时，`$readmemh` 和 `$readmemb` 的文件名必须能在原始 RTL 目录内唯一定位。例如 `Adder.sv` 旁有 `logic/rom.hex`，写作 `$readmemh("logic/rom.hex", rom)`。仅从任务的 `formal_test/tests/` 才能找到文件的路径会在准备阶段报错。用 Web Launch 时，保留目录层次并把 ROM 文件标为 **Other Source**。
+- **依赖**：独立安装需要 Python ≥ 3.11 和 `UCAgent>=2.6.0,<4.0.0`（框架 wheel 包不含 Formal）。源码模式下会自动发现该应用，也可以在同一环境中手动安装并校验：
 
 ```bash
 python -m pip install ./ucagent/applications/Formal
@@ -50,7 +51,8 @@ ucagent formal ./formal-workspace Adder --source /path/to/Adder --tui
 ## 5. 失败处理
 
 - **命令缺失或加载失败**：确认 UCAgent 和 Formal 装在同一个 Python 环境中；源码模式下请切到仓库根目录用 `python -m ucagent` 启动。
-- **渲染失败或找不到模块头**：核对顶层文件、模块名、ANSI 端口格式与依赖文件是否齐全。修复时只需修改 `.formal_records.yaml`，改完再跑 `Check`。
+- **依赖报 `cannot resolve`**：按报错的文件名和行号核对引用，补齐缺失文件或消除同名冲突。改动任务中的 include 文件或 ROM 内容后，需要重新证明。
+- **渲染失败或找不到模块头**：核对顶层文件、模块名和 ANSI 端口格式。若是记录填写有误，修改 `.formal_records.yaml` 后再跑 `Check`。
 - **FormalMC 失败、超时或 blackbox 非 0**：排查 `PATH`、授权以及脚本是否包含全部 RTL。只要工具没能给出有效结果，就属于环境问题，不要记成 `RTL_BUG`。
 - **TRIVIALLY_TRUE 或 FALSE 难以归因**：结合 `guide_doc/env_analysis.md`，对照反例、`assume` 约束和独立规格来定位问题。如果 COI 低于 90%，针对未覆盖到的信号补充断言。
 

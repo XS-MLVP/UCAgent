@@ -65,7 +65,21 @@ single 使用已准备的输入。multi 将原始源码与工作区存储分开�
 
 CLI 恢复时默认继承原工作流。Single UT 任务可显式选择 `toffee-ut:adopt`、`toffee-ut:review` 或 `toffee-ut:fix`，原工作流保持不变。缺少准备成功标记时需重新准备。无任务编号的纯框架工作区仍从原 CLI 入口启动。Global 控制器使用 CLI 或 TUI。
 
-不同管理根独立编号。继续使用当前任务时，请用原管理根重启 Master。遇到不兼容的管理数据，请保留整个原目录并用新目录启动。Master 不导入 JSON 管理记录。
+不同管理根独立编号。继续使用当前任务时，请用原管理根重启 Master。
+
+## 从旧版项目工作区升级 {#workspace-migration}
+
+升级前请备份整个旧管理根。Master 不导入旧的 JSON 管理记录，也不会自动迁移 **Projects** 中登记的项目。要继续旧任务，请用原版本打开原工作区。要在新版重新验证，请选择新的管理根，用 `--source` 指定原始 DUT 目录。
+
+| 原来的用法 | 现在怎么做 |
+| --- | --- |
+| `make as_master_persist PATH_PERSISTENT=…` | `make as_master WORKSPACE=workspace_B`。CLI 的 `--as-master-persist` 仍可指定管理根。 |
+| `make multi MULTI_WORKSPACE=…` | `make multi WORKSPACE=workspace_B`。要在同一 Master 中查看任务，两条命令使用同一个根目录。 |
+| 重跑 `make test_Adder` 继续原任务 | `test_Adder` 每次都新建任务。续跑用 `make continue_Adder CWD='workspace_B/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'`，换成实际任务目录。 |
+| `make clean_Adder` 或 `make clean_formal` | 按编号清理单个已停止的任务，例如 `make clean_task-2 WORKSPACE=workspace_B`。先核对目录名，同一 DUT 可以有多个任务。 |
+| `ucagent clean-project --workspace …` | `ucagent clean-workspace --workspace <目录>`。删除范围和限制见下节。 |
+
+使用脚本管理任务时，参见 [Master HTTP 接口迁移对照](07_web_master.md#master-api-migration)。
 
 ## 清理工作区与开发缓存
 

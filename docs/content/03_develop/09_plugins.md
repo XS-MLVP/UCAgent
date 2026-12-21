@@ -252,7 +252,7 @@ name = "ucagent-design-with-ppa"
 version = "0.4.7"
 requires-python = ">=3.11"
 dependencies = [
-  "UCAgent>=2.4.5,<4.0.0",
+  "UCAgent>=2.6.0,<4.0.0",
   "uc-toffee[runner]>=2.4,<3",
   "vcdvcd>=2.3.5,<3.0.0",
   "pylibfst>=0.2.1,<0.3.0",
@@ -266,7 +266,7 @@ design-with-ppa = "design_with_ppa.plugin:get_plugin"
 本地目录、wheel 或已经发布的发行包；不能假定示例包已在 PyPI 发布。`requires_ucagent`
 和发行包的 UCAgent 依赖范围应一致，下限使用实际验证过的版本。
 
-安装后，Python 的 distribution metadata 会提供发现信息。以下命令从仓库根目录运行，要求已安装 `UCAgent>=2.4.5,<4.0.0`。若当前检出的核心尚未达到此版本，请按 `ucagent/applications/DesignWithPPA/README.md` 的配套源码步骤验证：
+安装后，Python 的 distribution metadata 会提供发现信息。以下命令从仓库根目录运行，要求已安装满足上述版本范围的 UCAgent。若当前检出的核心版本较低，请按 `ucagent/applications/DesignWithPPA/README.md` 的配套源码步骤验证：
 
 ```bash
 python3 -m pip install ./ucagent/applications/DesignWithPPA
@@ -746,7 +746,7 @@ sdist 构建 wheel，可以隔离源码树中既有的 `build/` 缓存，避免�
 也可以使用等价的 `uv build` 默认流程。不要只对可能含旧缓存的源码树运行
 `python3 -m build --wheel`。
 
-还要在源码树外验证 wheel。DesignWithPPA 要求 `UCAgent>=2.4.5,<4.0.0`。将 `UCAGENT_WHEEL` 设为满足该范围的待验框架 wheel 的绝对路径；若尚无合适的构建，只能报告源码验证结果。
+还要在源码树外验证 wheel。将 `UCAGENT_WHEEL` 设为待验框架 wheel 的绝对路径，版本须满足 DesignWithPPA 的 `pyproject.toml` 中声明的范围。若尚无合适的构建，只能报告源码验证结果。
 
 ```bash
 python3 -m venv /tmp/design-with-ppa-verify
@@ -825,4 +825,4 @@ UCAgent 启动时解析阶段配置和模板上下文、检查依赖并准备工
 
 上下文提供 `source`、全新 `workspace`、`dut_name`、校验后的 `options`、`progress(text)`、`check_cancelled()` 和 `run_command(argv, cwd=...)`。使用上下文的 `copy(source, destination)` 进行可取消复制；只写目标目录，在循环中检查取消，通过提供的 runner 执行命令。失败时抛出异常。准备只生成工作区；验证仍由原有 Check/Complete 把关。
 
-Global 在 Super profile 的超时和资源配额下异步执行准备；Make 使用 `ucagent prepare-workspace` 调用同一钩子。实现示例见 ToffeeUT 的 `prepare_toffee_workspace` 和 Formal 的 `prepare_formal`。测试需覆盖成功、非法参数、来源边界、失败、取消和重试。运行行为见 [Global 指南](../02_usage/13_global_agent.md)。
+Global 在 Super profile 的超时和资源配额下异步执行准备。`make init_Adder` 通过 `--source` 和 `--prepare-only` 创建编号 Single 任务并调用准备钩子。实现示例见 ToffeeUT 的 `prepare_toffee_workspace` 和 Formal 的 `prepare_formal`。测试需覆盖成功、非法参数、来源边界、失败、取消和重试。运行行为见 [Global 指南](../02_usage/13_global_agent.md)。

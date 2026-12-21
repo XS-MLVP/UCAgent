@@ -7,15 +7,18 @@ To run independent tasks sequentially, give each task its own workspace and laun
 
 Launch UCAgent with `--exit-on-completion` (short form `-eoc`). Once the workflow passes its checks and the agent successfully calls `Exit`, the process exits automatically.
 
-This Linux script runs two ToffeeUT tasks sequentially with OpenCode. [Prepare two workspaces](../01_start/02_normal_mode.md) using the layout from the [concurrent example](01_multirun.md). Omit `--tui` and `--human` for unattended runs so an interrupted task does not hang waiting for input. Here GNU `timeout` caps each job at two hours; adjust the limit for your workload:
+Run this Bash script at the repository root to verify Adder and then Mux with OpenCode. `--prepare-only` allocates an ID under `workspace/` and prints the [task directory](../01_start/02_normal_mode.md) on the last line. The script passes that path to the launch command, omits `--tui` and `--human`, and uses GNU `timeout` to limit each verification to two hours.
 
 ```bash
-set -e
-timeout -k 60s 2h ucagent toffee-ut workspaces/adder Adder --backend opencode --loop --exit-on-completion
-timeout -k 60s 2h ucagent toffee-ut workspaces/mux Mux --backend opencode --loop --exit-on-completion
+set -eo pipefail
+for dut in Adder Mux; do
+  task=$(ucagent toffee-ut workspace "$dut" --source "examples/$dut" --prepare-only | tail -n 1)
+  printf 'Task: %s\n' "$task"
+  timeout -k 60s 2h ucagent toffee-ut "$task" "$dut" --backend opencode --loop --exit-on-completion
+done
 ```
 
-Keep in mind that `set -e` checks only the process exit code. To advance only when a task actually passes acceptance, use the Make recipe below or inspect stage status and artifacts directly in your script.
+The script stops if preparation or execution returns a nonzero exit code. To resume an interrupted run, wait for its process to exit and repeat the `timeout` command with the printed directory and matching DUT. Rerunning the entire script creates new tasks starting with Adder. To advance only after acceptance, also check stage status and artifacts as in the Make example below.
 
 ## 2. Source Repository Example
 
@@ -25,10 +28,10 @@ The [batch example](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchR
 
 MCP batching typically uses two terminals:
 
-1. Start `ucagent toffee-ut <workspace> <DUT>` with `--backend blank --no-embed-tools --mcp-server --mcp-server-port -1 --human --exit-on-completion` so the external client accesses workflow and file tools over MCP.
+1. Prepare a task as in section 1. Start `ucagent toffee-ut <task-directory> <DUT>` with `--backend blank --no-embed-tools --mcp-server --mcp-server-port -1 --human --exit-on-completion` so the external client accesses workflow and file tools over MCP.
 2. In the UCAgent Console, run `mcp_server_status`. Once `state` becomes `ready`, append `/mcp` to `endpoint.url` and configure it in your code agent. At each turn stop, the client's hook fetches the next prompt.
 
-Run this command inside the active task's workspace:
+Run this command inside the numbered task directory (for example, `workspace/task-1@Adder@toffee-ut@ut/`):
 
 ```bash
 ucagent --hook-message 'continue|quit'
