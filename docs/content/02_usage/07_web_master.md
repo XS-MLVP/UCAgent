@@ -274,7 +274,7 @@ Docker、Docker Swarm 和 Kubernetes 启动时，会保留 Master 已解析的�
 
 在 Master 的地址后加上 `/view/ut_project/results`，可浏览其管理工作区中对应的目录。`/view/` 打开工作区根目录。点击目录名可进入下一级，点击文件名可预览文件。也可以在任务或 Agent 的 CMD 代理地址后加上同样的路径，浏览该实例的工作区。Master 的私有数据库目录仅供服务端使用。
 
-独立目录页和文件预览沿用 Master 在当前浏览器中保存的主题。切换主题时，同一 Master 地址下已打开的预览页也会同步更新。
+独立目录页和文件预览沿用 Master 在当前浏览器中保存的主题。可在页头选择 **Dark**、**Light** 或 **Graphite**，同一 Master 地址下已打开的页面也会同步更新。
 
 ### 6.4 执行信息与系统日志
 

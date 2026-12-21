@@ -229,10 +229,13 @@
   function updateThemeToggleUI(){
     var current = getTheme();
     document.querySelectorAll('.uc-theme-toggle button').forEach(function(button){
-      button.classList.toggle('active', button.dataset.theme === current);
+      var active = button.dataset.theme === current;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
     });
   }
 
+  /** Add the shared theme buttons to a page header. */
   function mountThemeToggle(selector){
     if (!selector) return;
     var host = typeof selector === 'string' ? document.querySelector(selector) : selector;
@@ -280,6 +283,7 @@
   window.UCAgentShell = {
     init: init,
     initTheme: initTheme,
+    mountThemeToggle: mountThemeToggle,
     applyTheme: applyTheme,
     getTheme: getTheme,
     onThemeChange: onThemeChange,

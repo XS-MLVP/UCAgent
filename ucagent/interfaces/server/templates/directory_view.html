@@ -5,15 +5,19 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{ path }}</title>
 <link rel="icon" type="image/svg+xml" href="/static/share/ucagent-favicon.svg">
-<script src="/static/share/ucagent-shell.js"></script>
+<script src="{{ theme_script }}"></script>
 <script>window.UCAgentShell.initTheme();</script>
-<link rel="stylesheet" href="/static/share/file-preview.css">
+{% for url in stylesheets %}<link rel="stylesheet" href="{{ url }}">
+{% endfor %}
 </head>
 <body class="file-preview-page">
 <header>
   <h1>{{ path }}</h1>
-  {% if parent_url %}<a href="{{ parent_url }}">Parent directory</a>{% endif %}
+  <div id="workspace-view-actions">
+    {% if parent_url %}<a href="{{ parent_url }}">Parent directory</a>{% endif %}
+  </div>
 </header>
+<script>window.UCAgentShell.mountThemeToggle('#workspace-view-actions');</script>
 <main class="workspace-directory">
   {% if entries %}
   <ul>
