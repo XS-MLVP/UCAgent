@@ -196,6 +196,15 @@ def _checked_config(task, settings):
     return native
 
 
+def _generation_task(root):
+    """Check ownership before previewing or allocating a dedicated generation run."""
+    task = bound_task(root)
+    markers = ("act4-run.yaml", "ucagent_info.json", "runtime_config.json")
+    if task is None and (read_workspace_identity(root) or any((root / ".ucagent" / name).exists() for name in markers)):
+        raise ValueError("Workspace contains a different run. Choose a dedicated ACT4 run directory.")
+    return task
+
+
 @contextmanager
 def generation_run(settings: dict, *, request=None):
     """Prepare one Single, freeze the resolved configuration and lock the actual execution."""
@@ -203,11 +212,8 @@ def generation_run(settings: dict, *, request=None):
 
     root = Path(settings["workspace"])
     with closing(DirectoryLease(safe_path(root, ".ucagent/act4-launch.lock"))):
-        task = bound_task(root)
+        task = _generation_task(root)
         if task is None:
-            if read_workspace_identity(root) or any((root / ".ucagent" / name).exists() for name in
-                                         ("act4-run.yaml", "ucagent_info.json", "runtime_config.json")):
-                raise ValueError("Workspace contains a different run. Choose a dedicated ACT4 run directory.")
             workflow = next(item for item in get_plugin().workflows if item.name == settings["workflow"])
             # Generation acquires upstream data in its own stages. Never copy the YAML's parent directory.
             with TemporaryDirectory() as source:
@@ -246,7 +252,7 @@ def main(argv=None) -> int:
             return command
 
         if args.print_command:
-            task = bound_task(root)
+            task = _generation_task(root)
             if task is not None:
                 _checked_config(task, settings)
             announce(task or root / "<task-directory>")
