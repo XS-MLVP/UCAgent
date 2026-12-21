@@ -16,7 +16,7 @@ ucagent prepare-workspace --application <app[:workflow]> --source <dir> --worksp
 
 New direct tasks default to `toffee-ut:ut`, or you can select it explicitly with `ucagent toffee-ut <workspace> <dut>`. Run `ucagent --list-apps` to list available applications. If a workspace directory shares its name with an application or subcommand, prefix it with `./` to avoid ambiguity.
 
-`prepare-workspace` requires the selected workflow to define a workspace preparation hook. `clean-workspace` removes a stopped workspace completely (defaulting to `workspace/`); see [Workspace cleanup](15_workspaces.md#cleaning-workspaces-and-development-caches).
+Use `--source <dir> --prepare-only` to create a [numbered Single task](../01_start/02_normal_mode.md). The separate `prepare-workspace` subcommand prepares inputs in a specified directory without allocating a task ID. It requires a workflow preparation hook. `clean-workspace` removes a stopped workspace completely (defaulting to `workspace/`); see [Workspace cleanup](15_workspaces.md#cleaning-workspaces-and-development-caches).
 
 ### Input
 

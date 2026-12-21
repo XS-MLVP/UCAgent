@@ -65,7 +65,21 @@ Open or inspect executions in **Tasks**. Resuming preserves the directory and nu
 
 CLI resume inherits the declared workflow. For a Single UT task, explicitly selecting `toffee-ut:adopt`, `toffee-ut:review` or `toffee-ut:fix` preserves the primary workflow. Prepare again if the ready marker is missing. Use the CLI for unnumbered framework workspaces and the CLI or TUI to operate Global.
 
-Each management root has its own numbering. To keep using current tasks, restart Master with the same root. If the management data is incompatible, preserve the entire root and start with a fresh directory. Master does not import JSON management records.
+Each management root has its own numbering. To keep using current tasks, restart Master with the same root.
+
+## Upgrading from project workspaces {#workspace-migration}
+
+Back up the entire old management root before upgrading. Master does not import old JSON management records or automatically migrate projects registered on the **Projects** page. To continue an old task, open its original workspace with the version that created it. To verify the design again in the new version, choose a fresh management root and pass the original DUT directory as `--source`.
+
+| Previous usage | Current usage |
+| --- | --- |
+| `make as_master_persist PATH_PERSISTENT=…` | `make as_master WORKSPACE=workspace_B`. The CLI still accepts `--as-master-persist` to select the root. |
+| `make multi MULTI_WORKSPACE=…` | `make multi WORKSPACE=workspace_B`. Use the same root for both commands to see the tasks in the same Master. |
+| Rerun `make test_Adder` to continue a task | `test_Adder` always creates a task. To resume, run `make continue_Adder CWD='workspace_B/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'` with the actual task directory. |
+| `make clean_Adder` or `make clean_formal` | Delete one stopped task by ID, for example `make clean_task-2 WORKSPACE=workspace_B`. Check the directory name first: several tasks may target the same DUT. |
+| `ucagent clean-project --workspace …` | `ucagent clean-workspace --workspace <directory>`. See the next section for the scope and restrictions. |
+
+If you manage tasks with scripts, see the [Master HTTP API migration table](07_web_master.md#master-api-migration).
 
 ## Cleaning workspaces and development caches
 

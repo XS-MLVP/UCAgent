@@ -60,11 +60,11 @@ ucagent --agent-mode multi --backend opencode --tui --log
 
 ## 3. 找到正在执行的阶段
 
-在右侧 **Agents** 树选中负责这次验证的 Agent（Super），记下任务编号。也可输入 `/agents` 查看列表，再用 `/open task-1` 打开任务，替换示例编号。
+在右侧 **Agents** 树中选中负责验证 Adder 的 Super。也可以输入 `/agents` 查看列表，再用 `/open task-1` 打开任务。把 `task-1` 换成实际任务编号，也就是目录名中第一个 `@` 前的部分。
 
-下图是提交上面这句话后实际打开的任务页。左上角 **Mission** 显示 `Super · task-000001`，当前阶段是「盘点输入并约定验证范围」。右侧 **Message** 里，Global 已将“最高位和进位”写进给 Super 的验证要求。下方 **Console** 显示运行日志。
+下图左上角的 **Mission** 显示 `Super · task-1@Adder@toffee-ut@ut`。在磁盘上，这个任务的目录是 `workspace/task-1@Adder@toffee-ut@ut/`。当前阶段是「盘点输入并约定验证范围」。右侧 **Message** 显示任务要求，下方 **Console** 显示运行日志。
 
-![模型通过 Global 创建的 Adder 任务：Super 已进入第一个阶段，右侧显示验证要求](global-super-adder.png)
+![Adder 的 Super 任务页：Mission 显示完整目录名和当前阶段，右侧是 Message，下方是 Console](global-super-adder.png)
 
 按 **Esc** 回到 Global，**等待任务结果通知**（顶部的 `Idle` 只是表示 Global 空闲、可以继续发消息）。如果遇到以下情况：
 

@@ -60,11 +60,11 @@ If asked, specify `Adder/` under the launch directory, top module `Adder` and re
 
 ## 3. Find the active stage
 
-Select the agent responsible for this verification task (the Super) in the **Agents** tree. Note the task ID. You can also enter `/agents`, then `/open task-1` with the actual ID.
+Select the Super responsible for Adder in the **Agents** tree. You can also enter `/agents` to list tasks, then `/open task-1` to open one. Replace `task-1` with your task ID, the part before the first `@`.
 
-The screenshot shows the task opened after we submitted the equivalent request in Chinese. **Mission** shows `Super · task-000001` at the first stage, inventorying the inputs and agreeing on scope. On the right, **Message** shows that Global passed the high-bit and carry checks to the Super. **Console** below displays the logs.
+In the screenshot, **Mission** at the top left shows `Super · task-1@Adder@toffee-ut@ut`. The corresponding directory is `workspace/task-1@Adder@toffee-ut@ut/`. The first stage inventories the inputs and defines the verification scope. **Message** on the right shows the instructions, and **Console** below displays the logs.
 
-![A model-created Adder task in Global: the Super has entered its first stage and the verification request appears on the right](global-super-adder.png)
+![Adder Super page with the full directory name and current stage in Mission, Message on the right, and Console below](global-super-adder.png)
 
 Press **Esc** to return to Global and **wait for the task result notification** (`Idle` only means Global itself is free for your next message). If you run into trouble:
 

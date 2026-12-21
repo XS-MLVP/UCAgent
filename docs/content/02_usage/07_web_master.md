@@ -69,7 +69,7 @@ Master 模式下的 `--backend` 仅用于设置 Launch 页启动子 Agent 时的
 
 用同一用户、同一管理根启动 CLI 和 Master。Master 自动发现本地已执行的编号 Single，Global 启动的 Super 也出现在 **Tasks** 中。添加文件来源只影响 Launch 浏览范围。Global 控制器由 CLI 或 TUI 操作。目录和命令见[任务工作区](15_workspaces.md)。
 
-远端 Agent 可通过 `--master` 发送心跳。仅注册心跳不会把远端目录变成本地任务。
+远端 Agent 可通过 `--master` 发送心跳。仅注册心跳不会把远端目录变成本地任务。找不到原来的 **Projects** 页面时，见[旧版入口对照](#master-api-migration)。
 
 ### 与 Multi 共用管理空间
 
@@ -318,6 +318,20 @@ with httpx.Client(base_url="http://127.0.0.1:8800", timeout=30, trust_env=False)
                 "task_id": task["task_id"], "expected_client_id": cid,
             })["task"]
 ```
+
+### 4.5 从 Projects 和旧版 Launch 迁移 {#master-api-migration}
+
+**Projects** 页面已移除。用 **Dashboard** 和 **Tasks** 查看本管理根下的任务，在 **Launch** 新建任务。**Add Path** 只添加输入来源，不会导入其他管理根下的任务。Global 从 CLI 或 TUI 启动。旧目录和 Make 命令的处理见[工作区升级说明](15_workspaces.md#workspace-migration)。
+
+| 旧客户端操作 | 当前 Master 接口 |
+| --- | --- |
+| 用 `/api/projects` 登记和查询项目，用 `POST /api/projects/{project_id}/start` 启动 | 查询 `GET /api/dashboard` 或 `GET /api/tasks`。对已有任务，先读 `GET /api/task/{task_id}` 的 `actions`，允许续跑时调用 `POST /api/relaunch`。 |
+| 用 `POST /api/workspace` 暂存文件，再导入、编辑或应用 YAML | 提交前在来源目录编辑文件。用 `GET /api/launch/files` 浏览或 `POST /api/launch/upload` 上传，清单交给 `POST /api/launch/apply-yaml`。 |
+| 查询 `/api/launch/simulators`，解析模块、单独调用 Picker 或编译 | 用 `GET /api/launch/workflows` 查看输入要求，用 `POST /api/launch/backends` 查询后端。准备和构建由工作流负责。 |
+| 从暂存工作区启动 | 向 `POST /api/launch/preview` 发送 JSON，再向 `POST /api/launch/start` 提交表单。用返回的 `task_id` 跟踪准备和执行状态。 |
+| 从 `/api/workspace/{workspace_id}/download` 下载整包 | Master 已移除该归档接口。要取某次执行的留存文件，先查 `GET /api/task/{task_id}/history`，再按第 4.4 节用 `client_id` 和 `saved_files` 中的路径下载。 |
+
+`GET /api/workspaces` 和 `GET /api/workspace/{workspace_id}/files` 仍可查询当前工作区和文件列表。续跑后 `task_id` 不变，`client_id` 会更新；停止、删除和续跑时如何传 `expected_client_id`，见第 5.1 节。
 
 ---
 

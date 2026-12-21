@@ -7,15 +7,18 @@
 
 启动 UCAgent 时加上 `--exit-on-completion`（简写 `-eoc`）。当流程通过验收、Agent 成功调用 `Exit` 后，进程就会自动退出。
 
-下面这个 Linux 脚本用 OpenCode 依次跑两个 ToffeeUT 任务。先按[并发示例](01_multirun.md)的目录结构[准备好两个工作区](../01_start/02_normal_mode.md)。无人值守运行时省略 `--tui` 和 `--human`，避免任务中途中断后卡在交互等待上；示例里用 GNU `timeout` 给每项设了 2 小时上限，可根据实际规模调整：
+在仓库根目录用 Bash 运行下面的脚本，依次用 OpenCode 验证 Adder 和 Mux。`--prepare-only` 会在 `workspace/` 下分配编号，最后一行输出[任务目录](../01_start/02_normal_mode.md)。脚本把这个路径传给启动命令，省略 `--tui` 和 `--human`，用 GNU `timeout` 把每次验证限制在两小时内。
 
 ```bash
-set -e
-timeout -k 60s 2h ucagent toffee-ut workspaces/adder Adder --backend opencode --loop --exit-on-completion
-timeout -k 60s 2h ucagent toffee-ut workspaces/mux Mux --backend opencode --loop --exit-on-completion
+set -eo pipefail
+for dut in Adder Mux; do
+  task=$(ucagent toffee-ut workspace "$dut" --source "examples/$dut" --prepare-only | tail -n 1)
+  printf 'Task: %s\n' "$task"
+  timeout -k 60s 2h ucagent toffee-ut "$task" "$dut" --backend opencode --loop --exit-on-completion
+done
 ```
 
-注意 `set -e` 只看进程退出码。如果希望上一项切实通过验收后再继续下一项，可以参考下面的 Make 示例，或者在脚本里额外检查阶段状态与实际产物。
+准备或运行返回非零退出码时，脚本会停止。要继续中断的验证，确认原进程已退出，使用打印的任务目录和对应 DUT 重跑 `timeout` 那条命令。重新执行整个脚本会从 Adder 开始新建任务。若要在上一项通过验收后才启动下一项，还需检查阶段状态与实际产物，见下面的 Make 示例。
 
 ## 2. 源码仓库示例
 
@@ -25,10 +28,10 @@ timeout -k 60s 2h ucagent toffee-ut workspaces/mux Mux --backend opencode --loop
 
 用 MCP 跑批处理通常需要开两个终端：
 
-1. 启动 `ucagent toffee-ut <workspace> <DUT>` 时加上 `--backend blank --no-embed-tools --mcp-server --mcp-server-port -1 --human --exit-on-completion`，让外部客户端通过 MCP 调用验证和文件工具。
+1. 按第 1 节准备任务。启动 `ucagent toffee-ut <任务目录> <DUT>` 时加上 `--backend blank --no-embed-tools --mcp-server --mcp-server-port -1 --human --exit-on-completion`，让外部客户端通过 MCP 调用验证和文件工具。
 2. 在 UCAgent 控制台执行 `mcp_server_status`，等 `state` 变为 `ready` 后，把 `endpoint.url` 拼上 `/mcp` 作为 Code Agent 的连接地址。之后每轮停止时，由客户端的 hook 去拉取下一条提示词。
 
-在当前任务的 workspace 内运行：
+在当前编号任务目录内运行（例如 `workspace/task-1@Adder@toffee-ut@ut/`）：
 
 ```bash
 ucagent --hook-message 'continue|quit'

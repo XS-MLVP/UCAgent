@@ -16,7 +16,7 @@ ucagent prepare-workspace --application <app[:workflow]> --source <dir> --worksp
 
 新建直接任务默认选择 `toffee-ut:ut`，也可用 `ucagent toffee-ut <workspace> <dut>` 显式指定；可用 `ucagent --list-apps` 查看当前支持的应用。当工作目录与某个应用或子命令同名时，请使用带 `./` 的路径避免歧义。
 
-`prepare-workspace` 要求所选工作流声明了工作区准备钩子。`clean-workspace` 用于彻底删除一个已停止的工作区（默认目标目录为 `workspace/`），详见[工作区清理](15_workspaces.md#清理工作区与开发缓存)。
+用 `--source <dir> --prepare-only` 创建[编号 Single 任务](../01_start/02_normal_mode.md)。独立子命令 `prepare-workspace` 只把输入准备到指定目录，不分配任务编号，要求工作流声明准备钩子。`clean-workspace` 用于彻底删除一个已停止的工作区（默认目标目录为 `workspace/`），详见[工作区清理](15_workspaces.md#清理工作区与开发缓存)。
 
 ### 输入
 

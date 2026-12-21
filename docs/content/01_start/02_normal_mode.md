@@ -42,7 +42,7 @@ ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single 
   --backend opencode --tui --loop
 ```
 
-顶层名不同或需要多个源文件时，按[仿真器指南](../02_usage/15_simulators.md)登记构建配方，将 `--config <文件>` 加到上面的 `ucagent toffee-ut` 启动命令。`prepare-workspace` 不接受这个参数。
+顶层名不同或需要多个源文件时，按[仿真器指南](../02_usage/15_simulators.md)登记构建配方，将 `--config <文件>` 加到上面的 `ucagent toffee-ut` 启动命令。
 
 `--loop` 在 TUI 就绪后开始执行；省略它时，可以在控制台输入 `loop` 或 `loop "补充要求"`。续跑时用相同的工作区、DUT、工作流、配置和输出目录重复启动命令，跳过准备步骤，以保留工作区内的输入修改。源码示例用 `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'`，重新传入[原有 Make 参数](../02_usage/15_workspaces.md)。
 

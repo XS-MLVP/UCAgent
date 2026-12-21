@@ -42,7 +42,7 @@ ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single 
   --backend opencode --tui --loop
 ```
 
-If the top name differs or you need multiple source files, register a build recipe as shown in the [simulator guide](../02_usage/15_simulators.md). Add `--config <file>` to the `ucagent toffee-ut` launch command above. `prepare-workspace` does not accept this option.
+If the top name differs or you need multiple source files, register a build recipe as shown in the [simulator guide](../02_usage/15_simulators.md). Add `--config <file>` to the `ucagent toffee-ut` launch command above.
 
 `--loop` starts execution after the TUI is ready. If you omit it, enter `loop` or `loop "additional requirements"` in the console. To resume, repeat the launch command with the same workspace, DUT, workflow, configuration, and output directory. Skip preparation to preserve local input edits. For the source example, use `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'` with your [original Make overrides](../02_usage/15_workspaces.md).
 

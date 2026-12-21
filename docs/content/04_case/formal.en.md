@@ -5,8 +5,9 @@ Formal (`formal:formal`) verifies RTL properties using SVA and FormalMC; choose 
 
 ## 1. Setup
 
-- **Input**: An independent `README.md` alongside a top-level `<DUT>.v`/`.sv` file (matching module name, ANSI port declarations, and complete dependencies). If `<DUT>_Doc/` exists, it is copied to `<DUT>/Doc/`.
-- **Dependencies**: Python ≥ 3.11 and UCAgent (the framework wheel does not bundle Formal). Source mode picks up the app automatically, or you can install and validate it in the same environment:
+- **Input**: Supply `<DUT>.v` or `<DUT>.sv` with all dependencies. The top module name must match the filename stem and use ANSI port declarations. Include a separate `README.md` describing the expected behavior if available. The CLI copies `<DUT>_Doc/` to `<DUT>/Doc/` when present.
+- **ROM initialization files**: When creating a task with `--source`, use filenames for `$readmemh` and `$readmemb` that resolve uniquely inside the original RTL tree. For example, if the directory containing `Adder.sv` also contains `logic/rom.hex`, write `$readmemh("logic/rom.hex", rom)`. Paths that resolve only from the task’s `formal_test/tests/` directory fail during preparation. In Web Launch, preserve the directory structure and label ROM files **Other Source**.
+- **Dependencies**: Standalone installation requires Python ≥ 3.11 and `UCAgent>=2.6.0,<4.0.0` (the framework wheel does not bundle Formal). Source mode picks up the app automatically, or you can install and validate it in the same environment:
 
 ```bash
 python -m pip install ./ucagent/applications/Formal
@@ -50,7 +51,8 @@ Keep these boundaries in mind when reading results: `TRUE` holds only for the ex
 ## 5. Failure Handling
 
 - **Missing command or load failure**: Confirm UCAgent and Formal share the same Python environment; in source mode, run `python -m ucagent` from the repository root.
-- **Rendering fails or module header missing**: Check the top-level file, module name, ANSI ports, and dependencies. Fix `.formal_records.yaml` only, then rerun `Check`.
+- **A dependency reports `cannot resolve`**: Check the reference at the reported file and line. Supply the missing file or remove conflicting copies. If an included file or ROM image in the task changes, rerun the proof.
+- **Rendering fails or module header missing**: Check the top-level file, module name, and ANSI ports. If a record is incorrect, fix `.formal_records.yaml` and rerun `Check`.
 - **FormalMC fails, times out, or blackboxes are nonzero**: Check `PATH`, license availability, and whether the script includes every RTL file. Missing tool results indicate an environment problem, not an `RTL_BUG`.
 - **Unclear TRIVIALLY_TRUE or FALSE**: Use `guide_doc/env_analysis.md` together with the counterexample, assumptions, and independent spec to pinpoint the cause. If COI is below 90%, add assertions covering the missed signals.
 

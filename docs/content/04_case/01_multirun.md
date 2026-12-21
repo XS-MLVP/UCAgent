@@ -1,7 +1,7 @@
 
 # 多实例并发执行
 
-需要同时跑多个独立任务时，给每个实例分配单独的工作区，避免进度和产物互相覆盖；如果开启了网络服务，也要用不同的监听端口或让系统自动分配。如果是多个 Agent 协作完成同一个任务，见[多 Agent 模式](../02_usage/11_multi_agent.md)。
+多个独立任务可以共用一个[管理根](../02_usage/15_workspaces.md)。每个任务有自己的编号目录，分别保存输入、进度和产物。若开启网络服务，请使用不同的监听端口或让系统自动分配。多个 Agent 协作完成同一任务时，见[多 Agent 模式](../02_usage/11_multi_agent.md)。
 
 ## 1. 选择运行方式
 
@@ -15,36 +15,33 @@
 
 ## 2. 用 LangChain 并发执行
 
-下面用两个 ToffeeUT 任务演示。先按[单任务指南](../01_start/02_normal_mode.md)分别准备好两个工作区，并[配置 LangChain 模型](../02_usage/01_direct.md#1-配置模型)：
-
-```text
-workspaces/
-├── adder/
-│   └── Adder/          # RTL 与规格
-└── mux/
-    └── Mux/
-```
-
-在两个终端里各跑一条命令：
+以仓库自带的 Adder 和 Mux 为例。打开两个终端，分别进入仓库根目录并[配置 LangChain 模型](../02_usage/01_direct.md#1-配置模型)。每个终端运行一条命令：
 
 ```bash
-ucagent toffee-ut workspaces/adder Adder --backend langchain --tui --loop
-ucagent toffee-ut workspaces/mux Mux --backend langchain --tui --loop
+ucagent toffee-ut workspace Adder --source examples/Adder --backend langchain --tui --loop
+ucagent toffee-ut workspace Mux --source examples/Mux --backend langchain --tui --loop
 ```
 
-每个任务都会写入各自的 `ut_project/`。如果是脚本批量调度，建议记录好每个任务的 PID、日志路径和退出码，方便后续排查。
+在空的 `workspace/` 下，若 Adder 先分配到编号，两个任务的产物分别位于：
+
+```text
+workspace/task-1@Adder@toffee-ut@ut/ut_project/
+workspace/task-2@Mux@toffee-ut@ut/ut_project/
+```
+
+并发时分配顺序不固定，请记录实际目录。下面的 OpenCode 和 tmux 示例是另外两种启动方式，每次传入管理根和 `--source` 都会新建任务。要[继续已有任务](../01_start/02_normal_mode.md)，等原进程退出，把命令中的 `workspace` 换成完整任务目录（如 `workspace/task-1@Adder@toffee-ut@ut`），并去掉 `--source` 及其参数。
 
 ## 3. MCP/Code Agent 并发
 
 内置命令行后端会在各自的工作区里创建独立的会话目录，并自动分配私有 MCP 端点。运行以下命令前需先安装并配置 OpenCode。
 
-沿用第 2 节的两个工作区，在两个终端分别执行：
+在仓库根目录的两个终端分别执行：
 
 ```bash
-ucagent toffee-ut workspaces/adder Adder \
+ucagent toffee-ut workspace Adder --source examples/Adder \
   --backend opencode --tui --loop
 
-ucagent toffee-ut workspaces/mux Mux \
+ucagent toffee-ut workspace Mux --source examples/Mux \
   --backend opencode --tui --loop
 ```
 
@@ -56,9 +53,9 @@ ucagent toffee-ut workspaces/mux Mux \
 
 ```bash
 tmux new-session -d -s ucagent_multi -c "$PWD" \
-  'ucagent toffee-ut workspaces/adder Adder --backend langchain --tui --loop'
+  'ucagent toffee-ut workspace Adder --source examples/Adder --backend langchain --tui --loop'
 tmux split-window -h -t ucagent_multi -c "$PWD" \
-  'ucagent toffee-ut workspaces/mux Mux --backend langchain --tui --loop'
+  'ucagent toffee-ut workspace Mux --source examples/Mux --backend langchain --tui --loop'
 
 tmux attach-session -t ucagent_multi
 ```
@@ -80,9 +77,7 @@ make multi MULTI_BACKEND=opencode WORKSPACE=workspace_B
 
 一个 Master 展示同一管理根下的任务。不同管理根分别启动 Master。**Launch** 可以选择外部来源目录或上传输入文件，任务仍保存在当前管理根。
 
-任务数量较多时，可以起一个 Master，让 Launch 页面为每个任务自动创建独立 workspace，并按 `process`、Docker、Docker Swarm 或 Kubernetes 拉起子 Agent。并发上限由 Master 的 `master_api.max_task_count` 控制，超出的任务会进入等待队列。
-
-Master 适合集中查看所有任务的状态和日志，但每个任务仍然需要独立的输出路径、端口和客户端配置。详见 [Master 模式](../01_start/04_master_mode.md) 和 [Web Master 使用指南](../02_usage/07_web_master.md)。
+需要统一排队时，从 **Launch** 提交任务。Single 可以使用本地进程、Docker、Docker Swarm 或 Kubernetes，Multi 使用本地进程。达到 `master_api.max_task_count` 上限后，新提交的任务进入等待队列。上面直接从 CLI 启动的 Single 可以在同根 Master 查看，不经过该队列。详见 [Master 模式](../01_start/04_master_mode.md)和 [Web Master 使用指南](../02_usage/07_web_master.md)。
 
 ## 6. 排障
 

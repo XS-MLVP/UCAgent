@@ -259,7 +259,7 @@ name = "ucagent-design-with-ppa"
 version = "0.4.7"
 requires-python = ">=3.11"
 dependencies = [
-  "UCAgent>=2.4.5,<4.0.0",
+  "UCAgent>=2.6.0,<4.0.0",
   "uc-toffee[runner]>=2.4,<3",
   "vcdvcd>=2.3.5,<3.0.0",
   "pylibfst>=0.2.1,<0.3.0",
@@ -271,7 +271,7 @@ design-with-ppa = "design_with_ppa.plugin:get_plugin"
 
 Both the core and plugin must be installed in the same Python environment. Install the core first according to UCAgent instructions, then install the plugin's local directory, wheel, or published distribution package; do not assume the example package is published on PyPI. `requires_ucagent` and the distribution package's UCAgent dependency ranges should be consistent, using the lower bound of a version verified in practice.
 
-Python's distribution metadata makes the installed application discoverable. Run the following from the repository root with `UCAgent>=2.4.5,<4.0.0` installed. If the core in your checkout has an earlier version number, follow the paired source installation steps in `ucagent/applications/DesignWithPPA/README.md` instead.
+Python's distribution metadata makes the installed application discoverable. Run the following from the repository root with a UCAgent version in the range above. If the core in your checkout has an earlier version number, follow the paired source installation steps in `ucagent/applications/DesignWithPPA/README.md` instead.
 
 ```bash
 python3 -m pip install ./ucagent/applications/DesignWithPPA
@@ -729,7 +729,7 @@ python3 -m build ./ucagent/applications/DesignWithPPA
 
 The `vcdvcd` and `--no-deps` steps are specific to this example with the framework and its dependencies installed from the same checkout. For other plugins, install their own `pyproject.toml` dependencies and substitute the correct project paths. By default, `python3 -m build` builds an sdist and then a wheel from that sdist to avoid stale files from the checkout's `build/` cache. The default `uv build` process is equivalent. Avoid running only `python3 -m build --wheel` on a tree with old caches.
 
-Also verify the wheel outside the checkout. DesignWithPPA requires `UCAgent>=2.4.5,<4.0.0`. Set `UCAGENT_WHEEL` to the absolute path of the framework wheel under test that meets this constraint. If none is available, report source validation only.
+Also verify the wheel outside the checkout. Set `UCAGENT_WHEEL` to the absolute path of a framework wheel that meets the version constraint in DesignWithPPA’s `pyproject.toml`. If none is available, report source validation only.
 
 ```bash
 python3 -m venv /tmp/design-with-ppa-verify
@@ -806,4 +806,4 @@ For selected inputs, use `ctx.includes(path)` during layout discovery. `ctx.sour
 
 The context supplies `source`, a fresh `workspace`, `dut_name`, validated `options`, `progress(text)`, `check_cancelled()`, and `run_command(argv, cwd=...)`. Use the context's `copy(source, destination)` for cancellable copying. Write only inside the destination, check cancellation in loops, and run child commands through the supplied runner. Raise an exception on failure. Preparation only creates the workspace; normal Check/Complete gates still apply.
 
-Global executes preparation asynchronously under the Super profile's timeout and resource budget. Make calls the same hook through `ucagent prepare-workspace`. See ToffeeUT's `prepare_toffee_workspace` and Formal's `prepare_formal` for examples. Test success, malformed options, source boundaries, failure, cancellation, and retry. See the [Global guide](../02_usage/13_global_agent.md) for operational behavior.
+Global executes preparation asynchronously under the Super profile's timeout and resource budget. `make init_Adder` uses `--source` and `--prepare-only` to create a numbered Single task and run the preparation hook. See ToffeeUT's `prepare_toffee_workspace` and Formal's `prepare_formal` for examples. Test success, malformed options, source boundaries, failure, cancellation, and retry. See the [Global guide](../02_usage/13_global_agent.md) for operational behavior.

@@ -71,7 +71,7 @@ Use **Launch** to select a DUT directory and workflow, enter the module name, an
 
 Start CLI and Master as the same user with the same management root. Master automatically discovers numbered local Single executions. **Tasks** also lists Supers started by Global. Adding a file source only changes what Launch can browse. Control Global from the CLI or TUI. See [Task Workspaces](15_workspaces.md).
 
-Remote Agents can send heartbeats with `--master`. Registration alone leaves the remote directory outside local task management.
+Remote Agents can send heartbeats with `--master`. Registration alone leaves the remote directory outside local task management. If you used **Projects**, see the [migration table](#master-api-migration).
 
 ### Sharing Management with Multi
 
@@ -320,6 +320,20 @@ with httpx.Client(base_url="http://127.0.0.1:8800", timeout=30, trust_env=False)
                 "task_id": task["task_id"], "expected_client_id": cid,
             })["task"]
 ```
+
+### 4.5 Migrating from Projects and the previous Launch API {#master-api-migration}
+
+The **Projects** page has been removed. Use **Dashboard** and **Tasks** to find tasks under this management root, and **Launch** to create tasks. **Add Path** adds an input source without importing tasks from another root. Start Global from the CLI or TUI. For existing directories and Make commands, see [Upgrading from project workspaces](15_workspaces.md#workspace-migration).
+
+| Previous client operation | Current Master API |
+| --- | --- |
+| Register or list projects at `/api/projects` and start one with `POST /api/projects/{project_id}/start` | Query `GET /api/dashboard` or `GET /api/tasks`. For an existing task, check `actions` in `GET /api/task/{task_id}` and call `POST /api/relaunch` if resume is available. |
+| Stage files with `POST /api/workspace`, then import, edit, or apply YAML | Edit source files before submission. Browse with `GET /api/launch/files` or upload with `POST /api/launch/upload`. Parse manifests with `POST /api/launch/apply-yaml`. |
+| Query `/api/launch/simulators`, pick a module, run Picker, or compile separately | Check input requirements with `GET /api/launch/workflows` and backend choices with `POST /api/launch/backends`. The workflow handles preparation and builds. |
+| Start from a staging workspace | Send JSON to `POST /api/launch/preview`, then form data to `POST /api/launch/start`. Track preparation and execution with the returned `task_id`. |
+| Download an archive from `/api/workspace/{workspace_id}/download` | Master no longer serves this archive endpoint. For files retained from a specific execution, query `GET /api/task/{task_id}/history`, then use the `client_id` and a path from `saved_files` as shown in section 4.4. |
+
+`GET /api/workspaces` and `GET /api/workspace/{workspace_id}/files` still list current workspaces and files. Resuming keeps the `task_id` and assigns a new `client_id`. See section 5.1 for how to pass `expected_client_id` when stopping, deleting, or resuming a task.
 
 ---
 

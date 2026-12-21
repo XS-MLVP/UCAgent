@@ -5,17 +5,15 @@
 
 同一管理根下可以并行执行多个编号任务。需要独立的 Global 控制器时，给每个控制器指定不同的管理根。CLI 省略 workspace 时默认使用 `./workspace`。并行启动、日志和恢复规则见[多实例教程](../../docs/content/04_case/01_multirun.md)与[任务工作区](../../docs/content/02_usage/15_workspaces.md)。
 
-从仓库根目录运行。先在各终端按[普通模式](../../docs/content/01_start/02_normal_mode.md)配置 `OPENAI_MODEL`、`OPENAI_API_BASE` 和 `OPENAI_API_KEY`，再准备并启动各自的任务：
+从仓库根目录运行。先在各终端按[模型 API 配置](../../docs/content/02_usage/01_direct.md#1-配置模型)设置 `OPENAI_MODEL`、`OPENAI_API_BASE` 和 `OPENAI_API_KEY`，再分别启动两个任务：
 
 ```bash
 
 # 第一个命令行窗口
-ucagent prepare-workspace --application toffee-ut:ut --source examples/Adder --workspace workspace_A --dut Adder
-ucagent toffee-ut workspace_A Adder --backend langchain --tui --loop
+ucagent toffee-ut workspace Adder --source examples/Adder --backend langchain --tui --loop
 
 # 第二个命令行窗口
-ucagent prepare-workspace --application toffee-ut:ut --source examples/Mux --workspace workspace_B --dut Mux
-ucagent toffee-ut workspace_B Mux --backend langchain --tui --loop
+ucagent toffee-ut workspace Mux --source examples/Mux --backend langchain --tui --loop
 
 ```
 
@@ -32,7 +30,7 @@ make test_Adder WORKSPACE=workspace/multirun/adder BACKEND=blank LOOP= ARGS='--m
 make test_Mux WORKSPACE=workspace/multirun/mux BACKEND=blank LOOP= ARGS='--mcp-server-port -1'
 ```
 
-在每个任务的控制台输入 `mcp_server_status`。等 `state` 为 `ready` 后，将该任务的 `endpoint.url` 加上 `/mcp` 作为客户端地址，并把客户端工作目录设为对应的 workspace。
+在每个任务的控制台输入 `mcp_server_status`。等 `state` 为 `ready` 后，将该任务的 `endpoint.url` 加上 `/mcp` 作为客户端地址，并把客户端工作目录设为对应的编号任务目录，例如 `workspace/multirun/adder/task-1@Adder@toffee-ut@ut/`。
 
 停止服务并备份结果后，在仓库根目录用任务 ID 清理对应任务，例如 `make clean_task-1 WORKSPACE=workspace/multirun/adder`。每个 `WORKSPACE` 管理根独立编号任务。
 
