@@ -23,7 +23,7 @@ from ucagent.util.log import str_error, str_info, warning, info
 from ucagent.util import diff_ops
 from ucagent.util.markdown import ensure_markdown_heading_spacing
 from .formal_paths import FormalPaths
-from .inputs import SELECTION, formal_inputs
+from .inputs import formal_inputs, include_dependencies
 from .models import (
     FormalRecords, CheckPoint, FunctionGroup, FunctionPoint, 
     AnalysisEntry, BugEntry, RunResults, IterationEntry, AnalysisData
@@ -181,10 +181,11 @@ def proof_rtl_files(paths):
     main, extra, _ = formal_inputs(paths.workspace, paths.dut)
     if not main:
         raise ValueError(f"Expected {paths.dut}.v or {paths.dut}.sv for formal verification")
-    files = [Path(paths.workspace) / name for name in [main, *extra]]
-    if not (Path(paths.workspace) / SELECTION).exists():
-        files.extend(path for path in Path(paths.rtl_dir).rglob("*") if path.suffix in {".vh", ".svh"})
-    return files
+    files = {Path(paths.workspace) / name for name in [main, *extra]}
+    units = [path for path in files if path.suffix in {".v", ".sv"}]
+    units.extend([Path(paths.checker), Path(paths.wrapper)])
+    files.update(include_dependencies(paths.rtl_dir, units, exec_dir=paths.tests))
+    return sorted(files)
 
 
 def proof_inputs(paths):

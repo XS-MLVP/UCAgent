@@ -1,7 +1,9 @@
 """Resolve the same Formal input files for stage references and proof generation."""
 
 import json
+import os
 from pathlib import Path
+import re
 
 from ucagent import read_workspace_identity
 
@@ -52,3 +54,46 @@ def formal_inputs(workspace, dut):
         raise ValueError(f"Ambiguous Formal top-level RTL for {dut}: {main}")
     docs = [f"{dut}/README.md"] if (root / "README.md").is_file() else []
     return main[0] if main else None, [name for name in files if name not in main], docs
+
+
+# Consume comments and quoted strings as tokens so examples inside them are not directives.
+_INCLUDE = re.compile(
+    r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|'
+    r'(?P<directive>`include\b)(?:\s|/\*.*?\*/)*(?:"(?P<file>[^"\\\n]+)")?', re.S)
+
+
+def include_dependencies(root, units, *, exec_dir=None):
+    """Follow literal SystemVerilog includes without adding them to the translation unit list."""
+    base = Path(root)
+    root = base.resolve()
+    pending = [(path, path.parent) for path in units]
+    seen, dependencies = set(), set()
+    while pending:
+        path, unit_dir = pending.pop()
+        if (path, unit_dir) in seen:
+            continue
+        seen.add((path, unit_dir))
+        text = path.read_text(encoding="utf-8")
+        for token in _INCLUDE.finditer(text):
+            if not token["directive"]:
+                continue
+            name = token["file"]
+            line = text.count("\n", 0, token.start()) + 1
+            where = f"{path.name}:{line}"
+            if not name or Path(name).is_absolute() or "`" in name:
+                raise ValueError(f"{where}: use a literal, DUT-relative filename for `include.")
+            # An execution-directory shadow or a conflicting source-relative match
+            # cannot be assigned to one dependency without a compiler trace.
+            bases = {path.parent, unit_dir, root}
+            if exec_dir is not None:
+                bases.add(Path(exec_dir))
+            candidates = [folder / name for folder in bases if (folder / name).is_file()]
+            matches = {item.resolve() for item in candidates}
+            if (len(matches) != 1 or any(not match.is_relative_to(root) for match in matches)
+                    or any(Path(os.path.abspath(item)) not in matches for item in candidates)):
+                raise ValueError(f"{where}: cannot resolve `include \"{name}\" uniquely inside {root}. "
+                                 "Supply the referenced file and remove conflicting copies.")
+            child = matches.pop()
+            dependencies.add(child)
+            pending.append((child, unit_dir))
+    return {base / path.relative_to(root) for path in dependencies}

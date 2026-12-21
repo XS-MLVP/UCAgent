@@ -340,3 +340,102 @@ def test_spec_requires_unique_identifiers_and_correctness(proof, change, level, 
     formal_tools.save_records(paths.records_yaml, records)
     passed, diagnostic = checker.do_check()
     assert not passed and expected in str(diagnostic)
+
+
+@pytest.mark.parametrize("mode", ["direct", "nested", "web"])
+def test_proof_follows_includes_without_promoting_units(proof, mode):
+    """Copied dependencies of any suffix participate in reuse, unrelated files do not."""
+    import json
+
+    paths, logs, script = proof
+    root = Path(paths.rtl_dir)
+    (root / "logic").mkdir()
+    body = root / "logic" / ("body.inc" if mode == "web" else "body.sv")
+    include = body if mode == "direct" else root / "logic/header.svh"
+    if include != body:
+        include.write_text(f'`include "{body.name}"\n')
+    main = root / "Block.sv"
+    main.write_text('module Block(input x, output y);\n/* `include "absent" */\n'
+                    f'`include "{include.relative_to(root)}"\nendmodule')
+    body.write_text("assign y=x;")
+    ignored = root / "logic/unrelated.sv"
+    ignored.write_text("module Unrelated; endmodule")
+    if mode == "web":
+        selection = Path(paths.workspace, ".ucagent/formal_inputs.json")
+        selection.parent.mkdir(exist_ok=True)
+        selection.write_text(json.dumps({"dut": "Block", "files": {
+            "Block/Block.sv": "main_verilog", "Block/logic/header.svh": "rtl_extra"}}))
+    logs.append(ASSERTED + COVERED)
+    assert script.do_check()[0]
+    assert body.name not in Path(paths.tcl).read_text()
+    ignored.write_text("unrelated change")
+    assert formal_tools.run_formal_verification(paths.tcl, paths=paths, require_existing=True)["success"]
+    body.write_text("assign y=~x;")
+    assert not formal_tools.run_formal_verification(paths.tcl, paths=paths, require_existing=True)["success"]
+    logs.append(None)
+    assert not EnvironmentAnalysisChecker("Block").set_workspace(paths.workspace).do_check()[0]
+    assert not logs
+
+
+@pytest.mark.parametrize("operand", ['"missing.inc"', '"../outside.inc"', '`FILE'])
+def test_unresolved_include_is_not_reusable(proof, operand):
+    """Unknown dependencies must not yield a reusable proof receipt."""
+    paths, logs, script = proof
+    Path(paths.workspace, "outside.inc").write_text("assign y=x;")
+    Path(paths.rtl_dir, "Block.sv").write_text(f"module Block(input x, output y);\n`include {operand}\nendmodule")
+    logs.append(ASSERTED + COVERED)
+    passed, result = script.do_check()
+    assert not passed and "include" in str(result)
+    assert not Path(paths.workspace, ".ucagent/formal_run.json").exists()
+
+
+def test_cli_stages_only_referenced_top_level_fragments(tmp_path):
+    """Copy arbitrary include suffixes without sweeping adjacent files into a new task."""
+    source, task = tmp_path / "source", tmp_path / "task"
+    source.mkdir()
+    (source / "Block.sv").write_text('module Block(input x, output y);\n`include "body.inc"\nendmodule')
+    (source / "body.inc").write_text('assign y=x;')
+    (source / "unused.inc").write_text('not part of the design')
+    job = PreparationJob(get_plugin().workflows[0], source, task, "Block", {},
+                         source_manifest=preparation_manifest(source))
+    job.execute()
+    assert not job.error, job.error
+    assert (task / "Block/body.inc").read_text() == "assign y=x;"
+    assert not (task / "Block/unused.inc").exists()
+
+
+def test_ambiguous_or_changed_include_invalidates_proof(proof, monkeypatch):
+    """A new shadow file and an edit during the proof must each invalidate the receipt."""
+    paths, logs, script = proof
+    root = Path(paths.rtl_dir)
+    (root / "Block.sv").write_text('module Block(input x, output y);\n`include "body.inc"\nendmodule')
+    body = root / "body.inc"
+    body.write_text("assign y=x;")
+    logs.extend([ASSERTED + COVERED] * 2)
+    assert script.do_check()[0]
+    shadow = Path(paths.tests) / body.name
+    shadow.write_text("assign y=~x;")
+    result = formal_tools.run_formal_verification(paths.tcl, paths=paths, require_existing=True)
+    assert not result["success"] and "body.inc" in result["error"]
+    shadow.unlink()
+    # Normalizing ".." before following the link would hash the wrong body.inc.
+    outside = Path(paths.workspace) / "outside"
+    (outside / "dir").mkdir(parents=True)
+    (outside / "body.inc").write_text("assign y=~x;")
+    (root / "alias").symlink_to(outside / "dir", target_is_directory=True)
+    main = root / "Block.sv"
+    original = main.read_text()
+    main.write_text(original.replace("body.inc", "alias/../body.inc"))
+    result = formal_tools.run_formal_verification(paths.tcl, paths=paths, require_existing=True)
+    assert not result["success"] and "alias/../body.inc" in result["error"]
+    main.write_text(original)
+    execute = formal_tools.run_formal_command_sync
+
+    def edit_input(*args):
+        body.write_text("assign y=~x;")
+        return execute(*args)
+
+    monkeypatch.setattr(formal_tools, "run_formal_command_sync", edit_input)
+    passed, diagnostic = script.do_check()
+    assert not passed and "changed during verification" in str(diagnostic)
+    assert not Path(paths.workspace, ".ucagent/formal_run.json").exists()
