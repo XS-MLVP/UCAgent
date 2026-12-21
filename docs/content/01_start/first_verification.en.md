@@ -79,7 +79,7 @@ First ask in the **Global conversation**, substituting your task ID for `task-00
 
 Check for both `task_outcome=succeeded` and `evidence_status=accepted` before reading the delivery report. If the task is running or awaiting review, go back to step 3. If execution ended without acceptance, [check the diagnostics](../02_usage/14_troubleshooting.md). **The workflow can be accepted even when the circuit is faulty.**
 
-**Read the report first.** In the accepted `ut_project/docs/Report.md` returned by Global, check **本轮运行** and **逐例运行详情**. `task_id` identifies the task, `client_id` distinguishes executions of that task and `run` identifies the simulation used for delivery.
+**Read the report first.** In the accepted `ut_project/docs/Report.md` returned by Global, follow the run link near the top and review the individual test results near the end. `task_id` identifies the task, `client_id` distinguishes executions of that task and `run` identifies the simulation used for delivery.
 
 **Optional: verify the original files in a terminal.** Leave Global open and use a second terminal. Replace `task-000001` and `CLIENT_ID` with the `task_id` and `client_id` from Global. Adjust `cd` if your practice directory differs. The script reads the default project's accepted snapshot, checks the receipt, file digests and simulation run, and lists tests that did not pass:
 
@@ -119,7 +119,7 @@ for node, case in json.loads(verified(run / 'cases.json').read_text())['cases'].
 PY
 ```
 
-Open the **Report** path in an editor, check **本轮运行** and find the matching test under **逐例运行详情**. If the script prints a `file:` URL, open it in a browser, select the failure under **Test results** and inspect **Checks**. If a file is missing, check the launch directory, task ID and delivery status before proceeding. Keep evidence from different runs separate.
+Open the **Report** path in an editor, check the run ID near the top and find the matching test in the per-case details near the end. If the script prints a `file:` URL, open it in a browser, select the failure under **Test results** and inspect **Checks**. If a file is missing, check the launch directory, task ID and delivery status before proceeding. Keep evidence from different runs separate.
 
 Find a vector with only the high bit set: `a = 2^63 = 9223372036854775808`, `b = cin = 0`. The expected `(sum, cout)` is `(9223372036854775808, 0)`. If you see `(0, 1)`, count the bits in `sum`: `[WIDTH-2:0]` has only 63 bits, so the high bit lands in `cout`.
 

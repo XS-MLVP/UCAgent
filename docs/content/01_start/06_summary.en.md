@@ -13,23 +13,25 @@ After full verification, open `docs/Report.md` to find out what ran, which tests
 
 ## 2. Check what ran {#key-artifacts}
 
-1. Find **本轮运行** under **ToffeeUT 验证结果**. It identifies one simulation, such as `results/<run-id>`. One task can have many runs. Check [the records for the referenced run](../04_case/toffee_ut/project.md#run-files).
-2. Check **全量选择**. `true` means the run selected all registered tests. It says nothing about whether every test passed or every requirement was verified.
-3. Under **FG / FC / CK 验证进度**, trace a functional group (FG) to a feature requirement (FC) and checkpoint (CK). **已比较 / 计划** counts each planned check once, including failed comparisons. Read **结果** and **验证范围与证据缺口** to see what still lacks evidence.
-4. Find the full test name under **逐例运行详情** (the pytest node ID, including any parameters in brackets). Look for its registered issue report (CASE) under **Bug 与逐例问题记录**.
+The generated Markdown report is in Chinese. Use the field names in `delivery-summary.json` to look up the same evidence.
 
-For example, suppose the plan calls for separate checks of the sum and the carry. Comparing the sum ten times still gives **1 / 2** until you check the carry. Once both have been compared, progress reads **2 / 2**. Check **结果** to see whether they passed.
+1. Follow the run link near the top of the report or read the `run` field in the JSON summary. It identifies one simulation, such as `results/<run-id>`. One task can have many runs. Check [the records for the referenced run](../04_case/toffee_ut/project.md#run-files).
+2. Check `full_selection` in the JSON summary. `true` means the run selected all registered tests. It says nothing about whether every test passed or every requirement was verified.
+3. In the report's FG / FC / CK table, trace a functional group (FG) to a feature requirement (FC) and checkpoint (CK). The ratio counts how many planned checks were compared, including failed comparisons, with each check counted once. Review the checkpoint result and the evidence gaps listed below the table.
+4. Find the exact pytest node ID, including any parameters in brackets, in the per-case details near the end of the report. Use its case reference (such as C1) to find the corresponding issue report (CASE) in the issue table above.
+
+For example, suppose the plan calls for separate checks of the sum and the carry. Comparing the sum ten times still gives **1 / 2** until you check the carry. Once both have been compared, progress reads **2 / 2**. Check the checkpoint result to see whether they passed.
 
 If a test fails during the call phase but no individual comparison failed, start with `checkpoints_for_review` in `delivery-summary.json`. For example, if it lists `C1`, get the full node ID from `checkpoints.C1.unmapped_failures`. Check `phases.call.comparisons` in the same run's `cases.json` and read the failure log. The flag means the test shares a scenario with `C1`. It does not establish that a comparison for `C1` failed.
 
 ## 3. Read the delivery status {#read-the-delivery-status}
 
-**本轮运行**, **全量选择** and **交付状态** correspond to `run`, `full_selection` and `status` in `delivery-summary.json`.
+The report starts with the delivery status and run information. The `status`, `run` and `full_selection` fields in `delivery-summary.json` record the same values.
 
 | Delivery status | Meaning and next step |
 | --- | --- |
 | `FAIL` | At least one test node has status `FAIL`, `ERROR`, `XPASS` or `INCOMPLETE`. Find it in `failing_nodes` and [investigate the first mismatch](../04_case/toffee_ut/failures.md). |
-| `INCOMPLETE` | No such failing nodes, but gaps remain. Examples include unconfirmed requirements, missing scenarios, unmet coverage goals or `UNCERTAIN`, `SKIP` or `XFAIL` results. Read **验证范围与证据缺口**. |
+| `INCOMPLETE` | No such failing nodes, but gaps remain. Examples include unconfirmed requirements, missing scenarios, unmet coverage goals or `UNCERTAIN`, `SKIP` or `XFAIL` results. Review the evidence gaps listed after the verification progress table. |
 | `PASS` | The tests and evidence in scope meet the delivery criteria. The conclusion applies only to the current inputs, specification and verification scope. |
 
 **Report status and workflow acceptance are separate.** An `INCOMPLETE` test node blocks the run receipt, while `ERROR`, `XPASS`, failed self-tests, and unresolved verification-environment failures block final delivery. By contrast, an accepted delivery can still contain a real DUT `FAIL`—in that case, [choose a review path](../04_case/toffee_ut/failures.md#next).
