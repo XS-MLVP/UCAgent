@@ -85,9 +85,7 @@ class VerifyAgent:
         success = {}
         if self.message_manage_node is None:
             return success
-        aliases = {"max_token": "max_tokens"}
-        for requested_key, value in cfg.items():
-            key = aliases.get(requested_key, requested_key)
+        for key, value in cfg.items():
             if not hasattr(self.message_manage_node, key):
                 continue
             if key in {
@@ -122,7 +120,7 @@ class VerifyAgent:
                 setattr(self, key, value)
             if key == "max_tokens":
                 self.max_token = value
-            success[requested_key] = value
+            success[key] = value
         return success
 
     def summary_mode(self):

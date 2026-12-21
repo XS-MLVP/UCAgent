@@ -213,6 +213,28 @@ def test_external_stage_thread_receives_model_cancellation(tmp_path):
     assert host.operations.close(2)["closed"]
 
 
+def test_client_uses_only_selected_state_file(tmp_path, monkeypatch):
+    """Disconnect must leave every file outside the selected connection state untouched."""
+    import runpy
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("UCAGENT_CLIENT_STATE", raising=False)
+    obsolete = tmp_path / ".uclient/ucagent.json"
+    obsolete.parent.mkdir()
+    obsolete.write_text('{"target": "unused"}')
+    monkeypatch.setenv("UCAGENT_UCLIENT_STATE", str(obsolete))
+    client = runpy.run_path(str(ROOT / "ucagent/scripts/ucagent-client/scripts/ucagent_client.py"))
+    assert client["load_state"]() is None
+    default = client["save_state"]({"type": "tcp"}, "")
+    assert default == tmp_path / ".agents/ucagent-client.json"
+    selected = tmp_path / "selected.json"
+    monkeypatch.setenv("UCAGENT_CLIENT_STATE", str(selected))
+    assert client["save_state"]({"type": "unix"}, "") == selected
+    assert client["load_state"]()["target"] == {"type": "unix"}
+    assert client["cmd_disconnect"](None) == 0
+    assert not selected.exists()
+    assert default.exists() and obsolete.exists()
+
+
 def test_remote_client_can_query_and_cancel_a_real_http_operation(tmp_path):
     """The shipped client and real control listener use the same operation protocol."""
     import sys
