@@ -5,6 +5,7 @@ import mimetypes
 import os
 from pathlib import Path
 import shutil
+import stat
 
 from ucagent.util.file_policy import resolve_workspace_path
 
@@ -79,8 +80,8 @@ class WorkspaceFiles:
                 continue
         return {"path": relative, "size": size, "content": content, "exists": True}
 
-    def list_directory(self, relative=""):
-        """List metadata for entries whose final targets remain in this workspace."""
+    def list_directory(self, relative="", *, regular_entries_only=False):
+        """List in-workspace targets, optionally keeping only directories and regular files."""
         target = self.path(relative)
         if not os.path.isdir(target):
             raise WorkspaceAccessError("invalid_argument", f"'{relative}' is not a directory")
@@ -89,12 +90,14 @@ class WorkspaceFiles:
             rel = os.path.relpath(os.path.join(target, name), self.root)
             try:
                 full = self.path(rel)
-                stat = os.stat(full)
+                metadata = os.stat(full)
             except (OSError, WorkspaceAccessError):
                 continue
-            is_dir = os.path.isdir(full)
+            is_dir = stat.S_ISDIR(metadata.st_mode)
+            if regular_entries_only and not (is_dir or stat.S_ISREG(metadata.st_mode)):
+                continue
             entries.append({"name": name, "path": rel, "is_dir": is_dir,
-                            "size": 0 if is_dir else stat.st_size, "mtime": stat.st_mtime,
+                            "size": 0 if is_dir else metadata.st_size, "mtime": metadata.st_mtime,
                             "type": "" if is_dir else Path(name).suffix.lstrip(".").lower(),
                             "is_text": not is_dir and is_text_file(full)})
         return sorted(entries, key=lambda row: (not row["is_dir"], row["name"].lower()))
