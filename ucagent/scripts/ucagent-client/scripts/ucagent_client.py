@@ -19,13 +19,9 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 DEFAULT_TCP_URL = "http://127.0.0.1:8765"
 DEFAULT_SOCK_PATH = "/tmp/ucagent_cmd_8765.sock"
-LEGACY_SOCK_PATH = "/tmp/ucagent_cmd.sock"
 STATE_ENV = "UCAGENT_CLIENT_STATE"
-LEGACY_STATE_ENV = "UCAGENT_UCLIENT_STATE"
 STATE_DIRNAME = ".agents"
-LEGACY_STATE_DIRNAME = ".uclient"
 STATE_FILENAME = "ucagent-client.json"
-LEGACY_STATE_FILENAME = "ucagent.json"
 
 
 class UCAgentClientError(RuntimeError):
@@ -55,34 +51,10 @@ class UnixHTTPConnection(http.client.HTTPConnection):
 
 
 def state_path() -> Path:
-    override = os.environ.get(STATE_ENV) or os.environ.get(LEGACY_STATE_ENV)
+    override = os.environ.get(STATE_ENV)
     if override:
         return Path(override).expanduser()
     return Path.cwd() / STATE_DIRNAME / STATE_FILENAME
-
-
-def legacy_state_paths() -> List[Path]:
-    return [
-        Path.cwd() / LEGACY_STATE_DIRNAME / STATE_FILENAME,
-        Path.cwd() / LEGACY_STATE_DIRNAME / LEGACY_STATE_FILENAME,
-    ]
-
-
-def state_candidates() -> List[Path]:
-    primary = state_path()
-    candidates = [primary]
-    if not (os.environ.get(STATE_ENV) or os.environ.get(LEGACY_STATE_ENV)):
-        for legacy in legacy_state_paths():
-            if legacy != primary and legacy not in candidates:
-                candidates.append(legacy)
-    return candidates
-
-
-def existing_state_path() -> Optional[Path]:
-    for path in state_candidates():
-        if path.exists():
-            return path
-    return None
 
 
 def normalize_target(raw: Optional[str]) -> Dict[str, Any]:
@@ -111,10 +83,7 @@ def normalize_target(raw: Optional[str]) -> Dict[str, Any]:
 
 
 def default_targets() -> List[Dict[str, Any]]:
-    candidates: List[str] = []
-    for path in (DEFAULT_SOCK_PATH, LEGACY_SOCK_PATH):
-        if path not in candidates:
-            candidates.append(path)
+    candidates = [DEFAULT_SOCK_PATH]
     for path in sorted(
         glob.glob("/tmp/ucagent_cmd_*.sock"),
         key=lambda item: os.path.getmtime(item) if os.path.exists(item) else 0,
@@ -138,11 +107,7 @@ def target_key(target: Dict[str, Any]) -> Tuple[str, str]:
 
 
 def load_state(path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
-    if path is None:
-        for candidate in state_candidates():
-            if candidate.exists():
-                return load_state(candidate)
-        return None
+    path = path or state_path()
     if not path.exists():
         return None
     try:
@@ -173,16 +138,6 @@ def save_state(target: Dict[str, Any], password: str, path: Optional[Path] = Non
     except OSError:
         pass
     return path
-
-
-def delete_state(path: Optional[Path] = None) -> List[Path]:
-    paths = [path] if path else state_candidates()
-    removed: List[Path] = []
-    for candidate in paths:
-        if candidate.exists():
-            candidate.unlink()
-            removed.append(candidate)
-    return removed
 
 
 def auth_header(password: str) -> Dict[str, str]:
@@ -363,7 +318,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         "Connection",
         [
             ("target", target["display"]),
-            ("state", existing_state_path() or "-"),
+            ("state", state_path() if state_path().exists() else "-"),
             ("password_set", bool(password)),
         ],
     )
@@ -588,14 +543,12 @@ def cmd_pause(args: argparse.Namespace) -> int:
 
 
 def cmd_disconnect(args: argparse.Namespace) -> int:
-    removed = delete_state()
-    if removed:
-        print("Removed UCAgent client connection state:")
-        for path in removed:
-            print(f"  {path}")
+    path = state_path()
+    if path.exists():
+        path.unlink()
+        print(f"Removed UCAgent client connection state: {path}")
     else:
-        checked = ", ".join(str(path) for path in state_candidates())
-        print(f"No UCAgent client connection state found. Checked: {checked}")
+        print(f"No UCAgent client connection state found. Checked: {path}")
     return 0
 
 
@@ -786,10 +739,7 @@ Connection targets:
 
 State:
   Default state file: .agents/ucagent-client.json in the current workspace.
-  Legacy .uclient/ucagent-client.json and .uclient/ucagent.json are still read
-  for compatibility when present.
   Override with UCAGENT_CLIENT_STATE=/path/to/state.json.
-  UCAGENT_UCLIENT_STATE is accepted as a legacy override.
 """
 
 

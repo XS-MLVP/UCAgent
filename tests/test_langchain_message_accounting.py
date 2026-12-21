@@ -773,7 +773,8 @@ def test_summary_output_budget_is_sent_and_enforced_if_model_ignores_it():
     assert len(summary.content) < 1000
 
 
-def test_runtime_message_config_accepts_legacy_alias_and_updates_live_values():
+def test_runtime_message_config_only_updates_current_fields():
+    """Only max_tokens controls the live middleware token limit."""
     agent = VerifyAgent.__new__(VerifyAgent)
     agent.message_manage_node = _middleware(
         _FakeSummaryModel(),
@@ -786,11 +787,13 @@ def test_runtime_message_config_accepts_legacy_alias_and_updates_live_values():
     agent.max_summary_tokens = 10
     agent.context_management_strategy = "TrimAndSummaryMiddleware"
 
+    assert agent.set_messages_cfg({"max_token": "200"}) == {}
+    assert agent.message_manage_node.max_tokens == agent.max_token == 100
     updated = agent.set_messages_cfg(
-        {"max_token": "200", "max_keep_msgs": "40", "tail_keep_msgs": -1}
+        {"max_tokens": "200", "max_keep_msgs": "40", "tail_keep_msgs": -1}
     )
 
-    assert updated == {"max_token": 200, "max_keep_msgs": 40}
+    assert updated == {"max_tokens": 200, "max_keep_msgs": 40}
     assert agent.message_manage_node.max_tokens == 200
     assert agent.message_manage_node.max_keep_msgs == 40
     assert agent.max_token == 200

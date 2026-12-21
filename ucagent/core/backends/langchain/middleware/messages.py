@@ -444,10 +444,6 @@ class StreamedOutputCallbackHandler(BaseCallbackHandler):
             return self.total_characters
 
 
-# Backward-compatible class name; total() remains a streamed-character count.
-TokenSpeedCallbackHandler = StreamedOutputCallbackHandler
-
-
 def _raw_estimated_tokens(messages, tools=None) -> int:
     """Estimate message and tool-schema tokens using LangChain's generic counter."""
     if isinstance(messages, str):
