@@ -246,14 +246,16 @@
     updateThemeToggleUI();
   }
 
-  function fetchMeta(url){
-    if (!url) return;
-    fetch(url, { credentials: 'same-origin' })
+  /** Refresh footer metadata while its page is active. */
+  function fetchMeta(url, signal){
+    if (!url || signal?.aborted) return;
+    fetch(url, { credentials: 'same-origin', signal: signal })
       .then(function(resp){
         if (!resp.ok) throw new Error('meta fetch failed');
         return resp.json();
       })
       .then(function(payload){
+        if (signal?.aborted) return;
         var data = payload && payload.data ? payload.data : payload || {};
         metaState.product = data.product || 'UCAgent';
         metaState.version = data.version || 'unknown';
@@ -262,22 +264,30 @@
         renderFooterText();
       })
       .catch(function(){
-        renderFooterText();
+        if (!signal?.aborted) renderFooterText();
       });
   }
 
+  /** Set up page chrome and tie polling to the supplied page lifetime. */
   function init(options){
     options = options || {};
+    var signal = options.signal;
+    if (signal?.aborted) return;
     document.body.classList.add('uc-shell-page');
     if (options.fixedFooter) document.body.classList.add('uc-shell-fixed-footer');
     initTheme();
     mountThemeToggle(options.actionsSelector);
     renderFooterText();
-    fetchMeta(options.metaUrl || '/api/ui-meta');
-    setInterval(renderFooterText, 1000);
-    setInterval(function(){
-      fetchMeta(options.metaUrl || '/api/ui-meta');
+    var metaUrl = options.metaUrl || '/api/ui-meta';
+    fetchMeta(metaUrl, signal);
+    var footerTimer = setInterval(renderFooterText, 1000);
+    var metaTimer = setInterval(function(){
+      fetchMeta(metaUrl, signal);
     }, options.metaRefreshMs || META_REFRESH_MS);
+    signal?.addEventListener('abort', function(){
+      clearInterval(footerTimer);
+      clearInterval(metaTimer);
+    }, {once:true});
   }
 
   window.UCAgentShell = {

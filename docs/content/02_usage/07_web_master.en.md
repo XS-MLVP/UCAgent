@@ -130,6 +130,8 @@ Choose either `-e` or `--env-file`. Keep credential files private and out of ver
 
 Status filters apply to the current page. Search results can also be limited to the loaded page. If an Agent is missing, clear filters and page through the list, or look up its task ID on the Task page. An empty filtered view does not mean all tasks have stopped.
 
+Opening another Dashboard tab in the same browser shows **Dashboard opened in another tab** on the previous tab. The previous tab stops contacting Master and cancels pending requests. Choose **Reactivate this tab** to reload it and resume refreshes.
+
 The list and Detail progress bars count completed and skipped stages, with separate completed and skipped totals. Starting the last stage does not fill the bar. Legacy records without stage state show completion as unavailable rather than inferring completion from the current stage index.
 
 ### 3.2 Offline Cleanup Policy

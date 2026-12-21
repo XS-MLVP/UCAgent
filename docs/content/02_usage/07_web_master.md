@@ -127,6 +127,8 @@ docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8
 
 状态筛选只检查当前页，搜索结果也可能受当前加载页限制。找不到某个 Agent 时，清除筛选后翻页，或去 Task 页按任务 ID 查找。不要从筛选后的空页面推断所有任务都已停止。
 
+在同一浏览器中打开另一个 Dashboard 标签页时，旧标签页会显示 **Dashboard opened in another tab**，停止访问 Master，并取消仍在等待的请求。点击 **Reactivate this tab** 会重新加载当前页并恢复刷新。
+
 列表和 Detail 中的进度条按已完成及跳过的阶段数计算，分别显示 completed 和 skipped 数量；开始最后一个阶段不会自动显示满条。缺少阶段状态的旧记录显示完成情况不可用，不根据当前阶段序号猜测完成数量。
 
 ### 3.2 离线清理策略

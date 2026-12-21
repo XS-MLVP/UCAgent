@@ -7,25 +7,60 @@
 <link rel="icon" type="image/svg+xml" href="/static/share/ucagent-favicon.svg">
 <link rel="stylesheet" href="/static/share/ucagent-shell.css">
 <script src="/static/share/stage-view.js"></script>
+<script src="/static/share/ucagent-shell.js?v=2"></script>
 <script>
-(function(){
-  var CH='ucagent-master-dashboard';
-  var bc=typeof BroadcastChannel!=='undefined'?new BroadcastChannel(CH):null;
-  var _overlay=null;
+const dashboardSignal = (() => {
+  const lifetime = new AbortController();
+  let channel = null;
+
+  /** Retire this document until the operator explicitly reloads it. */
   function showSuperseded(){
-    if(_overlay)return;
-    _overlay=document.createElement('div');
-    _overlay.style.cssText='position:fixed;inset:0;z-index:99999;background:rgba(15,17,23,.96);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;font-family:monospace;';
-    _overlay.innerHTML='<div style="font-size:22px;color:#ef4444;">&#9888; Dashboard opened in another tab</div>'
-      +'<div style="color:#8892a4;font-size:13px;">This tab has been superseded. Close it or</div>'
-      +'<button onclick="location.reload()" style="padding:8px 22px;background:#6366f1;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:14px;">Reactivate this tab</button>';
-    document.body?document.body.appendChild(_overlay):document.addEventListener('DOMContentLoaded',function(){document.body.appendChild(_overlay)});
+    lifetime.abort();
+    channel?.close();
+    channel = null;
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', showOverlay, {once:true});
+    } else {
+      showOverlay();
+    }
   }
-  if(bc){
-    bc.onmessage=function(e){if(e.data==='opened')showSuperseded();};
-    bc.postMessage('opened');
-    window.addEventListener('beforeunload',function(){bc.close();});
+
+  /** Make the Dashboard inert and leave a single action to take it over again. */
+  function showOverlay(){
+    for (const element of document.body.children) element.inert = true;
+    const overlay = document.createElement('div');
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-labelledby', 'dashboard-superseded-title');
+    overlay.style.cssText='position:fixed;inset:0;z-index:99999;background:rgba(15,17,23,.96);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;font-family:monospace;';
+    overlay.innerHTML='<div id="dashboard-superseded-title" style="font-size:22px;color:#ef4444;">&#9888; Dashboard opened in another tab</div>'
+      +'<div style="color:#8892a4;font-size:13px;">This tab has stopped contacting Master.</div>'
+      +'<button type="button" style="padding:8px 22px;background:#6366f1;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:14px;">Reactivate this tab</button>';
+    const reactivate = overlay.querySelector('button');
+    reactivate.addEventListener('click', () => location.reload());
+    document.body.appendChild(overlay);
+    reactivate.focus();
   }
+
+  /** Announce this Dashboard on initial load and after restoration by the browser. */
+  function openChannel(){
+    if (lifetime.signal.aborted || channel || typeof BroadcastChannel === 'undefined') return;
+    channel = new BroadcastChannel('ucagent-master-dashboard');
+    channel.onmessage = event => {
+      if (event.data === 'opened' && !lifetime.signal.aborted) showSuperseded();
+    };
+    channel.postMessage('opened');
+  }
+
+  openChannel();
+  window.addEventListener('pagehide', () => {
+    channel?.close();
+    channel = null;
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) openChannel();
+  });
+  return lifetime.signal;
 })();
 </script>
 <style>
@@ -359,7 +394,7 @@ let _selectedIds = new Set(); // currently checked rows
 let _currentDetailId = null;  // agent shown in detail modal
 let _countdownVal = 5;
 let _countdownTimer = null;
-let _refreshTimer = null;
+dashboardSignal.addEventListener('abort', () => clearInterval(_countdownTimer), {once:true});
 let _autoDeleteOfflineThreshold = 60 * 60; // 1 hour: agent offline before deletion (seconds)
 let _autoDeleteCheckInterval = 30;          // 30 seconds: check interval frequency
 let _lastAutoDeleteCheck = 0;               // timestamp of last auto-delete check
@@ -390,6 +425,11 @@ function toast(msg, ok = true) {
   setTimeout(() => t.remove(), 3500);
 }
 // ── Fetch agents ───────────────────────────────────────────────────────────
+/** Bind every Dashboard request to the active lifetime of this tab. */
+async function dashboardFetch(url, options) {
+  dashboardSignal.throwIfAborted();
+  return fetch(url, {...options, signal:dashboardSignal});
+}
 function buildAgentsParams(overrides = {}) {
   const params = {
     'include_offline': 'true',
@@ -410,7 +450,7 @@ async function loadAgentPage() {
   const params = buildAgentsParams();
   const url = `/api/agents?${params}`;
   console.log(`[API] Fetching: ${url}`);
-  const r = await fetch(url);
+  const r = await dashboardFetch(url);
   if (!r.ok) throw new Error(r.statusText);
   const d = await r.json();
   if (generation !== agentLoadGeneration) return;
@@ -428,17 +468,20 @@ function currentSearchQuery() {
   return searchBox ? searchBox.value.trim().toLowerCase() : '';
 }
 async function fetchAgents() {
+  if (dashboardSignal.aborted) return;
   try {
     await loadAgentPage();
     await fetchSelfAgentInfo();
+    if (dashboardSignal.aborted) return;
     const cleanedDuplicates = await reconcileTaskClientDuplicates();
     if (cleanedDuplicates) {
       await loadAgentPage();
     }
 
   } catch (e) {
-    console.error('Fetch error:', e);
+    if (!dashboardSignal.aborted) console.error('Fetch error:', e);
   }
+  if (dashboardSignal.aborted) return;
   updateStats();
   checkAutoDeleteOffline();
   renderTable();
@@ -451,7 +494,7 @@ function updateStats() {
 }
 async function fetchSelfAgentInfo() {
   try {
-    const r = await fetch('/api/agent/self?strip_ansi=true');
+    const r = await dashboardFetch('/api/agent/self?strip_ansi=true');
     if (!r.ok) {
       _selfAgent = null;
       updateCompletedTaskButton();
@@ -572,7 +615,7 @@ async function resolveCompletedWorkspacePath(agent) {
   if (raw) params.set('path', raw);
   if (taskId) params.set('task_id', taskId);
   const url = `/agent/self/cmd/api/sub_workspace?${params.toString()}`;
-  const r = await fetch(url);
+  const r = await dashboardFetch(url);
   const d = await r.json().catch(() => ({}));
   if (!r.ok || d.status !== 'ok') {
     throw new Error(d.detail || d.message || 'Completed workspace not available');
@@ -601,6 +644,7 @@ function openButtonTitle(agent) {
   return 'Open CMD API';
 }
 async function openAgent(agentId) {
+  if (dashboardSignal.aborted) return;
   const agent = agentById(agentId);
   if (!agent) {
     toast(`Agent ${agentId} not found`, false);
@@ -614,6 +658,7 @@ async function openAgent(agentId) {
   if (shouldOpenCompletedWorkspace(agent)) {
     try {
       const resolvedPath = await resolveCompletedWorkspacePath(agent);
+      if (dashboardSignal.aborted) return;
       window.open(completedWorkspaceUrl(resolvedPath), '_blank');
     } catch (e) {
       toast(e.message || 'Completed workspace not available', false);
@@ -724,7 +769,7 @@ async function reconcileTaskClientDuplicates() {
     const deletedIds = new Set();
     for (const id of idsToDelete) {
       try {
-        const r = await fetch(`/api/agent/${encodeURIComponent(id)}?block_rejoin=false`, { method: 'DELETE' });
+        const r = await dashboardFetch(`/api/agent/${encodeURIComponent(id)}?block_rejoin=false`, { method: 'DELETE' });
         if (r.ok) {
           deletedIds.add(id);
           _selectedIds.delete(id);
@@ -733,6 +778,7 @@ async function reconcileTaskClientDuplicates() {
           console.warn(`[Duplicate cleanup] Failed to delete ${id}: ${r.statusText}`);
         }
       } catch (e) {
+        if (dashboardSignal.aborted) return false;
         console.warn(`[Duplicate cleanup] Failed to delete ${id}:`, e);
       }
     }
@@ -747,6 +793,7 @@ async function reconcileTaskClientDuplicates() {
 }
 // ── Auto-delete offline agents ─────────────────────────────────────────────
 function checkAutoDeleteOffline() {
+  if (dashboardSignal.aborted) return;
   const autoDeleteSwitch = document.getElementById('auto-delete-offline');
   if (!autoDeleteSwitch || !autoDeleteSwitch.checked) return;
   const now = Math.floor(Date.now() / 1000);
@@ -771,10 +818,13 @@ async function batchDeleteSilent(ids) {
   let ok = 0, fail = 0;
   for (const id of ids.filter(item => item !== 'self')) {
     try {
-      const r = await fetch(`/api/agent/${encodeURIComponent(id)}?block_rejoin=false`, { method: 'DELETE' });
+      const r = await dashboardFetch(`/api/agent/${encodeURIComponent(id)}?block_rejoin=false`, { method: 'DELETE' });
       if (r.ok) { ok++; _allAgents = _allAgents.filter(a => a.id !== id); _selectedIds.delete(id); }
       else fail++;
-    } catch { fail++; }
+    } catch {
+      if (dashboardSignal.aborted) return;
+      fail++;
+    }
   }
   if (ok > 0) {
     console.log(`[Auto-delete] Deleted ${ok} agent(s)${fail ? `, ${fail} failed` : ''}`);
@@ -1325,7 +1375,7 @@ async function deleteAgent(id) {
   }
   const action = clientRemovalAction(id);
   try {
-    const r = await fetch(`/api/agent/${encodeURIComponent(id)}?block_rejoin=${action.blockRejoin ? 'true' : 'false'}`, { method: 'DELETE' });
+    const r = await dashboardFetch(`/api/agent/${encodeURIComponent(id)}?block_rejoin=${action.blockRejoin ? 'true' : 'false'}`, { method: 'DELETE' });
     const d = await r.json().catch(() => ({}));
     if (r.ok) {
       toast(`${action.doneLabel}: ${id}`);
@@ -1343,17 +1393,20 @@ async function batchDelete(ids) {
   for (const id of ids.filter(item => item !== 'self')) {
     const action = clientRemovalAction(id);
     try {
-      const r = await fetch(`/api/agent/${encodeURIComponent(id)}?block_rejoin=${action.blockRejoin ? 'true' : 'false'}`, { method: 'DELETE' });
+      const r = await dashboardFetch(`/api/agent/${encodeURIComponent(id)}?block_rejoin=${action.blockRejoin ? 'true' : 'false'}`, { method: 'DELETE' });
       if (r.ok) { ok++; _allAgents = _allAgents.filter(a => a.id !== id); _selectedIds.delete(id); }
       else fail++;
-    } catch { fail++; }
+    } catch {
+      if (dashboardSignal.aborted) return;
+      fail++;
+    }
   }
   toast(`${label} ${ok} client(s)${fail ? `, ${fail} failed` : ''}.`, fail === 0);
   fetchAgents();
 }
 async function stopManagedTask(taskId) {
   try {
-    const r = await fetch(`/api/task/${encodeURIComponent(taskId)}/stop`, {
+    const r = await dashboardFetch(`/api/task/${encodeURIComponent(taskId)}/stop`, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({force: false})
@@ -1369,7 +1422,7 @@ async function stopManagedTask(taskId) {
 // ── Countdown + auto-refresh ───────────────────────────────────────────────
 function startCountdown() {
   clearInterval(_countdownTimer);
-  clearTimeout(_refreshTimer);
+  if (dashboardSignal.aborted) return;
   _countdownVal = 5;
   document.getElementById('countdown').textContent = _countdownVal;
   _countdownTimer = setInterval(() => {
@@ -1479,12 +1532,8 @@ const savedAutoDelete = localStorage.getItem('master-auto-delete-offline');
 if (savedAutoDelete === '1') {
   document.getElementById('auto-delete-offline').checked = true;
 }
-fetchSelfAgentInfo();
 fetchAgents().then(startCountdown);
-</script>
-<script src="/static/share/ucagent-shell.js"></script>
-<script>
-window.UCAgentShell.init({actionsSelector:'#uc-shell-header-actions',metaUrl:'/api/ui-meta'});
+window.UCAgentShell.init({actionsSelector:'#uc-shell-header-actions',metaUrl:'/api/ui-meta',signal:dashboardSignal});
 </script>
 </body>
 </html>
