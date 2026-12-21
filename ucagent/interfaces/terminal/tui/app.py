@@ -152,7 +152,8 @@ class VerifyApp(App):
 
     def refresh_panel(self):
         """Render a single set of statistics on both surfaces per tick."""
-        if self._cleaned:
+        # Textual stops the app before removing children, but calls cleanup later.
+        if self._cleaned or not self.is_running:
             return
         panel = self.host.views.panel()
         self._task_panel.update_snapshot(panel)
