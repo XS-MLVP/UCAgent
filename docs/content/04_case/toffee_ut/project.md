@@ -9,7 +9,7 @@
 | --- | --- |
 | [直接启动 single](../../01_start/02_normal_mode.md) | 启动命令里传入的工作区，例如 `workspace/task-1@Adder@toffee-ut@ut/` |
 | [Global 提交](../../01_start/first_verification.md) | 按任务编号进入项目下对应的 Super 工作区（默认示例为 `workspace/task-1@Adder@toffee-ut@ut/`） |
-| Web Master | 在 **Task** 查看任务目录。`.ucagent/workspace.json` 保存任务身份，`ut_project/workspace.json` 描述 Toffee 工程。 |
+| Web Master | 在 **Tasks** 查看任务目录。`.ucagent/workspace.json` 保存任务身份，`ut_project/workspace.json` 描述 Toffee 工程。 |
 
 下面以 single 模式的 Adder 为例。刚准备好输入时，目录下通常只能看到 `Adder/`；随着初始化、构建、测试和交付逐步推进，其他目录才会陆续生成：
 

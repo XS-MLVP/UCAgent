@@ -91,3 +91,60 @@ def test_superseded_dashboard_stops_network_activity(tmp_path):
                 browser.close()
     finally:
         master.stop()
+
+
+@pytest.mark.skipif(os.environ.get("UCAGENT_RUN_MASTER_DASHBOARD_BROWSER_TESTS") != "1",
+                    reason="Requires opt-in Playwright browsers")
+def test_task_actions_remain_reachable_across_layouts(tmp_path):
+    """Keep queue and execution actions visible at the table edge on common laptop displays."""
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    expect = playwright_api.expect
+    master = MasterApiServer(
+        workspace=str(tmp_path), host="127.0.0.1", port=0, sock="",
+        cfg=Config({"launch": {"file_browser_roots": []}}).freeze(),
+    )
+
+    def task_page(route):
+        """Supply a wide running row and a waiting row from a later queue page."""
+        waiting = "status=waiting" in route.request.url
+        task = {"task_id": "task-101" if waiting else "task-1", "client_id": "a" * 32,
+                "display_name": "Example verification task", "created_at": 1700000000, "pid": 123456,
+                "dut_name": "TopLevelModule", "process_status": "waiting" if waiting else "running",
+                "queue_position": 101 if waiting else None, "actions": {"connect": "/cmd/"}}
+        route.fulfill(json={"tasks": [task], "total_count": 102, "waiting_count": 101, "has_more": False})
+
+    try:
+        ok, message = master.start()
+        assert ok, message
+        with playwright_api.sync_playwright() as playwright:
+            browser = launch_browser(playwright, "webkit")
+            try:
+                page = browser.new_page()
+                page.route("**/api/tasks?**", task_page)
+                page.goto(master.url().rstrip("/") + "/task/")
+                toggle = page.locator("#show-delete-controls")
+                cancel = page.get_by_role("button", name="Cancel", exact=True)
+                stop = page.get_by_role("button", name="Stop", exact=True)
+                expect(page.locator(".queue-pos")).to_have_text("#101")
+                expect(cancel).to_have_count(0)
+                expect(stop).to_have_count(0)
+                assert toggle.bounding_box()["width"] > 0
+                toggle.check()
+                expect(cancel).to_be_visible()
+                expect(stop).to_be_visible()
+                for width in (1280, 1366, 1440, 1450, 1536, 1920):
+                    page.set_viewport_size({"width": width, "height": 900})
+                    for action in (page.locator("#task-rows .actions a"), stop):
+                        assert action.evaluate("""element => {
+                            const box = element.getBoundingClientRect();
+                            const table = element.closest('.table-wrap').getBoundingClientRect();
+                            return box.left >= table.left && box.right <= Math.min(table.right, innerWidth)
+                                && element.contains(document.elementFromPoint(box.x + box.width/2, box.y + box.height/2));
+                        }"""), width
+                toggle.uncheck()
+                expect(cancel).to_have_count(0)
+                expect(stop).to_have_count(0)
+            finally:
+                browser.close()
+    finally:
+        master.stop()

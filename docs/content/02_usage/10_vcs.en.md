@@ -74,7 +74,7 @@ During the build stage, `BuildToffeeDUT` invokes Picker in the task environment.
 
 ## Monitor Progress and Read Reports
 
-Open the **Task** page to view task status and runtime output. Once the Agent registers, select it from **Dashboard** to inspect its stages, artifacts, and console output. Note that a stage passing its gate checks only means the stage requirements are met; check the current `cases.json` and case diagnostics to confirm whether all DUT test cases passed.
+Open the **Tasks** page to view task status and runtime output. Once the Agent registers, select it from **Dashboard** to inspect its stages, artifacts, and console output. Note that a stage passing its gate checks only means the stage requirements are met; check the current `cases.json` and case diagnostics to confirm whether all DUT test cases passed.
 
 ![Stages, workspace files, and console output on the Agent page](resource/vcs_task_progress.png)
 

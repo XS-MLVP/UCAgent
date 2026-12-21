@@ -3,7 +3,6 @@
 
 task_name: FSM
 dut: FSM
-module: FSM
 output: ut_project
 
 files:

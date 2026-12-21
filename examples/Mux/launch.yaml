@@ -3,7 +3,6 @@
 
 task_name: Mux
 dut: Mux
-module: Mux
 output: ut_project
 
 files:

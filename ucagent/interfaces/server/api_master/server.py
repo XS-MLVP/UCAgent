@@ -1332,7 +1332,9 @@ class MasterApiServer(
                 req["applications"] = [workflow_ref if item.plugin.name == selected[0].plugin.name
                                        else item.plugin.name for item in applications]
         enabled_launch_modes = self._enabled_launch_modes()
-        requested_launch_mode = req.get("launch_mode", req.get("launch_type", req.get("runtime", None)))
+        if "launch_type" in req or "runtime" in req:
+            raise ValueError("Select the executor with launch_mode: process, docker, docker_swarm or k8s")
+        requested_launch_mode = req.get("launch_mode")
         if isinstance(requested_launch_mode, (list, tuple, set)):
             requested_launch_mode = next(iter(requested_launch_mode), None)
         launch_mode = (
@@ -1400,10 +1402,16 @@ class MasterApiServer(
             for position, task in enumerate(self._waiting_tasks(), start=1)
         }
 
+    @staticmethod
+    def _service_requests(req):
+        """Capture requested bindings before queue persistence or execution-specific port allocation."""
+        return {name: req.get(name) for name in ("export_cmd_api", "web_terminal", "web_console")}
+
     def _enqueue_waiting_task(
         self, req: Dict[str, Any], ws: Dict[str, Any], prepared: Dict[str, Any]
     ) -> Dict[str, Any]:
         """Store a validated launch request as a waiting task record."""
+        req["service_requests"] = self._service_requests(req)
         workspace_id = str(ws.get("workspace_id") or "")
         task = self._create_task_record({
             "task_id": str(ws.get("task_id") or workspace_id).strip(),
@@ -1551,9 +1559,7 @@ class MasterApiServer(
         automatic_bind = launch_mode == "process" and req.get("agent_role") in {"single", "super"}
         workspace_id = str(req.get("workspace_id") or "")
         selected_module = (req.get("selected_module") or "").strip()
-        # Keep operator intent separate from resolved addresses so relaunch can allocate again.
-        req.setdefault("service_requests", {name: req.get(name) for name in
-                        ("export_cmd_api", "web_terminal", "web_console")})
+        req["service_requests"] = self._service_requests(req)
         reserved_ports = {int(service["port"]) for task in self._live_tasks()
                           if task.get("launch_mode", "process") == "process"
                           and task.get("process_status") in ACTIVE_TASK_STATUSES

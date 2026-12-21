@@ -57,6 +57,6 @@ See [Parameter Description](../02_usage/03_option.md) for details on each parame
 
 ## Master Mode
 
-Master manages tasks in a browser, usually at `http://127.0.0.1:8800` locally. Use **Launch** to create tasks and **Task** to inspect or resume them. Start Global from a terminal. Run `--as-master` and `--agent-mode multi` separately.
+Master manages tasks in a browser, usually at `http://127.0.0.1:8800` locally. Use **Launch** to create tasks and **Tasks** to inspect or resume them. Start Global from a terminal. Run `--as-master` and `--agent-mode multi` separately.
 
 Follow the [illustrated tutorial](04_master_mode.md) to start Master and open a task. To manage running tasks, inspect logs or configure the execution environment, see the [Web Master guide](../02_usage/07_web_master.md).

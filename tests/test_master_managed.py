@@ -442,26 +442,37 @@ def test_pending_child_services_reserve_ports_before_binding(managed, monkeypatc
             "export_cmd_api": "127.0.0.1:8765"}, ws, prepared)
 
 
-@pytest.mark.parametrize("saved_intent", [False, True])
-def test_relaunch_reallocates_automatic_service_ports(managed, monkeypatch, saved_intent):
-    """Original-workspace retry drops resolved ports, including existing Global records."""
+@pytest.mark.parametrize("console", [None, True])
+def test_relaunch_reallocates_automatic_service_ports(managed, monkeypatch, console):
+    """Persist user choices at admission so a retry never reuses generated bindings."""
     server, request = managed
-    task = prepare(server, request)
+    task = prepare(server, {**request, "web_console": console})
+    assert task["cli_args_structured"]["service_requests"] == {
+        "export_cmd_api": None, "web_console": console, "web_terminal": None}
     complete(server, task)
     task["cli_args_structured"].update(export_cmd_api="127.0.0.1:8765 generated", web_console="localhost:8000 generated")
-    if saved_intent:
-        task["cli_args_structured"]["service_requests"] = {
-            "export_cmd_api": None, "web_console": True, "web_terminal": None}
+
     def launch(req, ws, prepared):
         """Observe normalized intent before allocating this execution's services."""
         assert not req.get("export_cmd_api")
-        assert req.get("web_console") in (True, None)
+        assert req["web_console"] is console
         return server._create_task_record({"task_id": ws["task_id"], "workspace_id": ws["workspace_id"],
             "client_id": req["client_id"], "cli_args_structured": req})
     monkeypatch.setattr(server, "_launch_validated_task", launch)
     next_task = server._run_relaunch({"task_id": task["task_id"], "expected_client_id": task["client_id"],
                                     "submission_key": "retry-ports", "request_id": "retry"})
     assert next_task["workspace_id"] == task["workspace_id"]
+
+
+def test_relaunch_requires_saved_super_service_settings(managed):
+    """An incomplete task record cannot authorize reuse of a prior execution's resolved address."""
+    server, request = managed
+    task = prepare(server, request)
+    complete(server, task)
+    del task["cli_args_structured"]["service_requests"]
+    with pytest.raises(ValueError, match="Missing saved service settings"):
+        server._run_relaunch({"task_id": task["task_id"], "expected_client_id": task["client_id"]})
+    assert task["process_status"] == "stopped"
 
 
 def test_catalog_config_sources_survive_master_queue_and_command(managed):

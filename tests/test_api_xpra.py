@@ -567,7 +567,7 @@ def test_master_http_and_ws_proxy_auth_prefix_and_credentials(cmd_server, tmp_pa
     master = MasterApiServer(workspace=str(tmp_path), host="127.0.0.1", port=0, sock="",
                                 password="master-test-password", cfg=Config({"launch":{"file_browser_roots":[], "default_args": {}}}))
     child = dict(status="running",base_url_internal=f"http://127.0.0.1:{port}",password=cmd_server.password)
-    master._tasks["test"] = dict(task_id="test",cmd_api=child,launch_mode="local")
+    master._tasks["test"] = dict(task_id="test",cmd_api=child,launch_mode="process")
     prefix = f"/{kind}/test/cmd/api/xpra"
     with TestClient(master._app, client=("127.0.0.1", 50000)) as client:
         registered = client.post("/api/register", json={

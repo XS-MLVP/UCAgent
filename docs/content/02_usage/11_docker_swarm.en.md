@@ -233,7 +233,7 @@ docker service ps "$task_service" --no-trunc
 docker service logs -f "$task_service"
 ```
 
-If a task never reaches running, inspect the full `docker service ps` error, then verify that the target node can pull `SWARM_IMAGE`, reach the overlay network, and access the configured workspace sync/mount paths. The Task page also retains stdout/stderr and the Swarm service state.
+If a task never reaches running, inspect the full `docker service ps` error, then verify that the target node can pull `SWARM_IMAGE`, reach the overlay network, and access the configured workspace sync/mount paths. The **Tasks** page also retains stdout/stderr and the Swarm service state.
 
 Seeing a `1/1` service and a registered child Agent confirms that the deployment path works. To verify that verification itself succeeded, check stage progression, final task status, and the test reports and artifacts in the workspace.
 
@@ -308,7 +308,7 @@ and exist on every eligible task node.
 
 ### The child Agent registers but verification stages do not advance
 
-Check the Task page output and the selected backend's authentication state inside the child Agent container to verify that model variables or credentials actually reached the job (a running Master Web or `1/1` Swarm service only shows that the container started; stage progression still depends on model calls and validation).
+Check the **Tasks** page output and the selected backend's authentication state inside the child Agent container to verify that model variables or credentials actually reached the job (a running Master Web or `1/1` Swarm service only shows that the container started; stage progression still depends on model calls and validation).
 
 ### The browser cannot reach the printed address
 

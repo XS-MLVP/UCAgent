@@ -136,7 +136,7 @@ TUI and Web complement each other well depending on your workflow:
 Recommended workflow:
 
 1. Prepare inputs on the Launch page and start the selected workflow.
-2. Use the Task page to track startup and logs.
+2. Use the **Tasks** page to track startup and logs.
 3. Enter the Agent page to execute phase batch control and result review.
 4. If the task already has a local Console or TUI, you can continue there. `--web-terminal` can run alongside a local terminal; use each task's own URL to distinguish browser sessions.
 

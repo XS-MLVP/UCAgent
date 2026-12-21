@@ -866,7 +866,7 @@ class RoutesMixin:
                     "default_workflow": default_workflow}
 
         @app.post("/api/launch/backends", summary="List child backends for the Launch form", dependencies=[Depends(_check_password)])
-        def launch_backends(body: Dict[str, str] = Body(...)):
+        def launch_backends(body: Dict[str, Any] = Body(...)):
             try:
                 catalog, entry, target = self._manual_launch_target(body, require_source=False)
                 names, _ = self._manual_child_settings(catalog, entry, target)

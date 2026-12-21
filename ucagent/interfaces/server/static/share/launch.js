@@ -219,6 +219,7 @@ function selectedAgentMode(){
 function updateMode(){
   const multi=selectedAgentMode()==='multi';
   byId('launch-profile').disabled=!multi;
+  byId('master').disabled=multi;
   byId('launch-profile').closest('label').hidden=!multi;
   const mode=byId('launch-mode');
   for(const option of mode.options){
@@ -381,7 +382,7 @@ function addEnvironmentOverride(){
 function sharedLaunchFields(){
   return {agent_mode:selectedAgentMode(),workflow:byId('workflow').value,launch_profile:byId('launch-profile').value,
     backend:byId('backend').value,launch_mode:byId('launch-mode').value,config:byId('config').value.trim(),
-    output:byId('output').value.trim(),workspace_base:byId('workspace-base').value.trim(),master:byId('master').value.trim(),
+    output:byId('output').value.trim(),workspace_base:byId('workspace-base').value.trim(),master:byId('master').disabled?'':byId('master').value.trim(),
     env:JSON.stringify(collectEnvironmentOverrides()),workflow_settings:JSON.stringify(objectField('workflow-settings')),
     preparation:JSON.stringify(objectField('preparation')),inputs:JSON.stringify(objectField('inputs')),
     launch_options:JSON.stringify(collectLaunchSettings())};
@@ -522,7 +523,7 @@ function applyYamlFields(fields){
     if(id==='backend')selectManifestBackend(fields[key]);else field.value=fields[key];
     if(id==='workspace-base')state.manualWorkspaceBase=true;
   }
-  if(fields.dut_name||fields.selected_module)byId('dut-name').value=fields.dut_name||fields.selected_module;
+  if(fields.dut_name)byId('dut-name').value=fields.dut_name;
   updateInputs();updateMode();
 }
 
@@ -584,7 +585,7 @@ async function launchTask(){
           if(retry)Object.assign(item,await readYaml(item.root_id,item.path),{status:'running'});
           const settings=item.fields.workflow&&item.fields.workflow!==shared.workflow
             ?{workflow_settings:'{}',inputs:'{}',preparation:'{}'}:{};
-          const request={...shared,...settings,...item.fields,dut_name:item.fields.dut_name||item.fields.selected_module||'',
+          const request={...shared,...settings,...item.fields,dut_name:item.fields.dut_name||'',
             source_root:item.root_id,source_path:item.source_path,
             source_files:JSON.stringify(item.source_files),source_categories:JSON.stringify(item.source_categories),upload_id:''};
           if(request.agent_mode==='multi'&&!item.fields.launch_mode)request.launch_mode='process';
