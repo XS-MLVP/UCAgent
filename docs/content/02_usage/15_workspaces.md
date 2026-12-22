@@ -83,7 +83,7 @@ CLI 恢复时默认继承原工作流。Single UT 任务可显式选择 `toffee-
 
 ## 清理工作区与开发缓存
 
-在仓库根目录运行，下列命令默认使用 `workspace/`。可传入 `WORKSPACE` 选择其他管理根。
+在源码仓库根目录运行 Make 命令，默认管理根为 `workspace/`。清理只需要 GNU Make 和 Python 3.11+（Linux 或 WSL），无需安装 UCAgent 的运行依赖。默认使用 `python3`，可用 `PYTHON` 指定解释器。用 `make -n clean WORKSPACE=workspace_B` 可预览命令和目标路径。
 
 | 命令 | 删除范围 |
 | --- | --- |
@@ -92,17 +92,27 @@ CLI 恢复时默认继承原工作流。Single UT 任务可显式选择 `toffee-
 | `make clean_task-2` | 删除编号为 `task-2` 的 Single 或 Super 任务目录。 |
 | `make clean_task-2@AAA@toffee-ut@ut@CCC` | 仅在完整目录名匹配时删除。 |
 | `make clean_cache` | 仅清理仓库开发缓存和构建产物。 |
-
-这些 Make 目标在 Linux 或 WSL 下直接运行 Bash 命令，无需 Python。请确保系统提供 GNU Make、GNU Coreutils、GNU find 和 `flock`。单独清理带有 `.ucagent/workspace.json` 的任务还需要 `jq` 校验任务身份。可以用 `make -n clean` 或 `make -n clean_task-2` 预览命令。
+| `ucagent clean-workspace --workspace <目录>` | 仅删除指定的已停止工作区。可在仓库外运行，默认目标为当前目录下的 `workspace/`。 |
 
 `make clean` 无需确认，会删除管理根内的 Master 数据、Global、全部任务、输入和日志。请先停止所有控制器。工作区被占用时默认拒绝清理。在 Make 命令行显式传入 `FORCE=1` 会跳过整根清理的锁检查，可能导致运行中任务丢失数据。工作区删除失败时不会清理缓存。
 
-`make clean_task-2` 按完整编号匹配，同号目录有多个时拒绝清理。一旦提供 `@`，必须填写完整目录名。其他 `make clean_<目录名>` 目标按一级目录名精确匹配。用 `WORKSPACE` 选择管理根，显式传入 `MULTI_WORKSPACE`、`CWD` 或 `FORMAL_CWD` 会报错。单独删除子目录即使传入 `FORCE=1` 也会检查运行锁。同级目录和外部历史副本保留，历史中引用的目录内文件将不可用。
+单任务清理只接受编号或完整任务目录名。比如 `make clean_task-2 WORKSPACE=workspace_B` 只查找 `workspace_B/` 直属的 `task-2@…`，不会匹配 `task-20@…`。要同时核对 DUT 和工作流，可用 `make clean_task-2@Adder@formal@formal WORKSPACE=workspace_B`。如果任务带有自定义名称，完整目录名还要包含最后的 `@任务名`。
 
-两种工作区删除都把目录本身一并移除，目标不存在时正常返回。命令拒绝文件系统根、用户主目录、仓库根以及包含符号链接的目标路径。目标内部的符号链接随目录删除，其指向的位置不受影响。工作区外的 DUT 源码（例如 `examples/Adder`）会保留。
+同一编号对应多个目录、目录名不规范、已有工作区身份与目录不符或任务被占用时，单任务清理会失败。即使传入 `FORCE=1` 也会检查运行锁。请用 `WORKSPACE` 选择管理根，显式传入 `MULTI_WORKSPACE`、`CWD` 或 `FORMAL_CWD` 会报错。同级目录和外部历史副本保留，历史中引用的目录内文件将不可用。
 
-缓存清理涵盖仓库根的 `.pytest_cache`、`__pycache__`、`UCAgent.egg-info`、`build`、`dist`、`site`，以及 `ucagent/`、`tests/` 源码树内的 Python 缓存。其中的工作区和虚拟环境会跳过。仓库根的 `output/` 和 `log/` 会保留。
+`ucagent clean-workspace` 校验运行锁和已有的工作区身份。非空目标必须有真实的 `.ucagent/` 目录。嵌套的独立 Single 或 Multi 工作区需先单独清理，所属的 Super 任务可以随管理根删除。此命令不清理仓库缓存。
 
-如果任务通过 `CWD` 或 `FORMAL_CWD` 放在管理根之外，用 `ucagent clean-workspace --workspace <目录>` 清理。该 CLI 路径相对当前目录解析，并保留运行锁、工作区身份和嵌套的独立工作区检查。
+工作区清理会删除目标目录本身，目标不存在时正常返回。命令拒绝文件系统根、用户主目录、仓库根以及包含符号链接的目标路径。目标内部的符号链接随目录删除，其指向的位置不受影响。工作区外的 DUT 源码（例如 `examples/Adder`）会保留。
 
-Make 和 `clean-workspace` 删除文件前会检查目录权限。若提示目录受保护，请确认任务已退出，恢复提示路径原有的权限后重试。`FORCE=1` 不会跳过这项检查。
+Make 和 `clean-workspace` 删除工作区前会检查目录权限。若提示目录受保护，请确认任务已退出，恢复提示路径原有的权限后重试。`FORCE=1` 不会跳过这项检查。
+
+`make clean_cache` 和 `make clean` 的缓存清理步骤会列出删除路径及总数。
+
+| 范围 | 清理内容 |
+| --- | --- |
+| 仓库根目录，以及 `ucagent/`、`tests/`、`examples/` 下各级目录 | `__pycache__/`、`.pytest_cache/`、`.mypy_cache/`、`.ruff_cache/`、`*.pyc`、`*.pyo` |
+| 仓库根目录和 `ucagent/applications/` 下含 `ucagent-plugin.toml` 的应用根目录 | `build/`、`dist/`、`*.egg-info/`、`htmlcov/`、`.coverage`、`.coverage.*`、`coverage.xml` |
+| 仓库根目录 | `site/` |
+| 上述应用的 `src/` | `*.egg-info/` |
+
+缓存扫描跳过工作区、虚拟环境、嵌套 Git 仓库、符号链接以及 `output/`、`log/`。构建目录中含工作区、虚拟环境或 Git 仓库时，整个目录保留。版本文件 `ucagent/_version.py` 会保留。

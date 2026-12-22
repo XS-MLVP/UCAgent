@@ -91,7 +91,7 @@ help:
 	@echo "  make session_eval  - Start evaluation workflow in shared tmux"
 	@echo "  make session_cli   - Start non-TUI workflow in shared tmux"
 	@echo "  make regression    - Run deterministic component regression"
-	@echo "  make clean         - Remove generated workflow outputs and logs"
+	@echo "  make clean         - Remove generated workflow and runtime state, preserving incremental history"
 
 configure:
 	@python3 "$(WORKFLOW_BUILDER_DIR)/setup.py"
@@ -327,7 +327,16 @@ regression:
 	$(MAKE) -C $(WORKFLOW_BUILDER_HOME)/regression PYTHON="$(PYTHON)" all
 
 clean:
-	@rm -rf "$(WFB_WORKSPACE)/.ucagent" "$(WFB_WORKSPACE)/workflow"
-	@mkdir -p "$(WFB_WORKSPACE)/tmp"
-	@find "$(WFB_WORKSPACE)/tmp" -mindepth 1 -maxdepth 1 ! -name inc_runs ! -name change_history -exec rm -rf {} +
-	@echo "[PASS] removed generated workflow and disposable runtime files; preserved eval/, res/, input/, and incremental version history"
+	@set -e; \
+	ws='$(subst ','"'"',$(WFB_WORKSPACE))'; \
+	root=$$(realpath -m -- "$$ws"); \
+	if [ "$$root" = / ] || [ "$$root" = "$$HOME" ] || [ "$$root" != "$$(realpath -ms -- "$$ws")" ] || [ -L "$$root/tmp" ]; then \
+		echo "Unsafe Builder workspace: $$ws" >&2; exit 1; \
+	fi; \
+	if [ ! -e "$$root" ]; then echo "Builder workspace already absent: $$root"; exit 0; fi; \
+	cd "$$root"; \
+	exec 9<.; flock -n 9 || { echo "Builder workspace in use: $$root" >&2; exit 1; }; \
+	mkdir -p tmp; \
+	rm -rf .ucagent workflow; \
+	find tmp -mindepth 1 -maxdepth 1 ! -name inc_runs ! -name change_history -exec rm -rf -- {} +; \
+	echo "[PASS] removed generated workflow and disposable runtime files; preserved eval/, res/, input/, and incremental version history"

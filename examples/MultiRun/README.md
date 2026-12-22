@@ -39,7 +39,9 @@ make clean_task-1 WORKSPACE=workspace/multirun/adder
 make clean_task-1 WORKSPACE=workspace/multirun/mux
 ```
 
-本目录的 [Makefile](Makefile) 也提供 tmux/iFlow 示例 `api_mul` 和 `mcp_mul`。`api_mul` 在 `workspace/multirun/` 管理根下创建两个编号任务；`mcp_mul` 按端口在 `examples/MultiRun/output/` 下建立独立管理根。两个目标启动前会运行仓库级 `make clean` 清理默认 `workspace/` 和开发缓存。`mcp_mul` 依赖 `~/.iflow/settings.json` 的原始 MCP 端口为 `5000`，通过 `npx` 启动 iFlow。
+本目录的 [Makefile](Makefile) 也提供 tmux/iFlow 示例。两个启动目标都保留已有工作区。`api_mul` 默认在 `examples/MultiRun/output/api/` 下创建两个编号任务，`MULTIRUN_ROOT` 可另选相对于仓库根目录的管理根。`mcp_mul` 按端口使用 `examples/MultiRun/output/Adder_<端口>/`，依赖 `~/.iflow/settings.json` 的原始 MCP 端口为 `5000`，通过 `npx` 启动 iFlow。
+
+停止示例并备份结果后，在仓库根目录执行 `make -C examples/MultiRun clean`，只删除 `examples/MultiRun/output/`。如果 `MULTIRUN_ROOT` 指向该目录以外的位置，请按上面的方式用 `WORKSPACE` 和任务编号单独清理。
 
 ### 单个工作区内并行执行测试
 

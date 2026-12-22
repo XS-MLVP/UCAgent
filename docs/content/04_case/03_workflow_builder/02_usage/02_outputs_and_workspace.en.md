@@ -61,4 +61,4 @@ Public files of the generated workflow include the README, docs, configs, Makefi
 | `eval/incremental_report.json` | Incremental workflow | Read repair status |
 | `eval/applied_changes.json` | Deployer | Read and version operations |
 
-Manual edits can break revisions, fingerprints, and audit trails. `make clean` in the Builder directory removes the build workspace's `.ucagent/`, generated `workflow/`, and disposable temporary contents. It preserves `input/`, `wfgen/`, `eval/`, `res/`, `tmp/inc_runs/`, and `tmp/change_history/`. The generated workflow has its own `make clean` target.
+Manual edits can break revisions, fingerprints, and audit trails. Stop the Builder and its tasks first. In the Builder directory, `make clean` uses `flock` to check for active users and rejects symlinked workspace or `tmp/` paths. It removes the build workspace's `.ucagent/`, generated `workflow/`, and disposable temporary contents. It preserves `input/`, `wfgen/`, `eval/`, `res/`, `tmp/inc_runs/`, and `tmp/change_history/`. The generated workflow has its own `make clean` target.

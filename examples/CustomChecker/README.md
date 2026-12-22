@@ -34,4 +34,4 @@ UCAgent 内置了常用的 Checker，但在真实项目中往往需要额外的�
 2. 在控制台执行 `tool_invoke Check`，应看到 `JOKE_UNREADABLE`。用 `mcp_server_status` 查询地址，等 `state` 为 `ready` 后，把 `endpoint.url` 加 `/mcp` 交给[外部客户端](../../docs/content/01_start/03_mcp_mode.md)。
 3. 让客户端按 `CurrentTips` 的要求用 `EditTextFile` 创建工作区根的 `joke.md`。再次调用 `Check`：缺少 Jimmy 时返回 `JOKE_CHARACTER_MISSING`，长度不符时返回 `JOKE_LENGTH`。修正后用 `SetCurrentStageJournal` 记录工作，再调用 `Complete`。
 
-`make mcp_joke` 也会加载同一示例，但会清空本目录 `output/` 下的非隐藏内容。需要保留已有结果时使用上面的临时工作区。
+`make mcp_joke` 会先执行 `make init`，重建本目录的 `output/`，包括清除隐藏的运行状态。`make clean` 会删除整个 `output/`。工作区被占用时，两者都会停止。需要保留已有结果时，使用上面的临时工作区。

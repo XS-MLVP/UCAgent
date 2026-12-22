@@ -196,16 +196,4 @@ dashboard:
 	$(PYTHON) -m http.server "$(PORT)" --directory "$$workspace"
 
 clean:
-	@test -f "$(CURDIR)/ucagent-plugin.toml" || { echo "Refusing to clean outside the DesignWithPPA plugin root." >&2; exit 1; }
-	@for clean_target in "$(CURDIR)/output" "$(CURDIR)/dist" "$(CURDIR)/build" \
-		"$(CURDIR)/.pytest_cache" "$(CURDIR)/.mypy_cache" "$(CURDIR)/.ruff_cache" "$(CURDIR)/htmlcov"; do \
-		if test -e "$$clean_target"; then chmod -R u+w "$$clean_target"; fi; \
-	done
-	rm -rf -- "$(CURDIR)/output" "$(CURDIR)/dist" "$(CURDIR)/build" \
-		"$(CURDIR)/.pytest_cache" "$(CURDIR)/.mypy_cache" \
-		"$(CURDIR)/.ruff_cache" "$(CURDIR)/htmlcov"
-	find "$(CURDIR)" -type d \( -name '__pycache__' -o -name '*.egg-info' \) -prune -exec chmod -R u+w {} \;
-	find "$(CURDIR)" -type d \( -name '__pycache__' -o -name '*.egg-info' \) -prune -exec rm -rf -- {} +
-	find "$(CURDIR)" -type f \( -name '*.pyc' -o -name '*.pyo' -o -name '.coverage' -o -name '.coverage.*' \) -exec chmod u+w {} \;
-	find "$(CURDIR)" -type f \( -name '*.pyc' -o -name '*.pyo' -o -name '.coverage' -o -name '.coverage.*' \) -delete
-	rm -rf log
+	@PYTHONPATH="$(REPO_ROOT):$${PYTHONPATH}" $(PYTHON) -B -m ucagent.util.workspace_cleanup plugin '$(lastword $(MAKEFILE_LIST))'

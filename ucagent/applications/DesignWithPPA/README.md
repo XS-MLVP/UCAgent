@@ -110,7 +110,7 @@ reference 和 RTL；通过 `RunDesignTests` 调试已有 Python 用例，通过 
 | `make run-chisel` | 以 Chisel 7 模式运行 `CASE` 指定的内置案例。 |
 | `make run-repo` | 运行 [仓库模块开发](docs/repo-module-tdd.md)，需指定 `SOURCE_PATH`。 |
 | `make dashboard` | 通过本地 HTTP 服务打开生成的 PPA 看板资源。 |
-| `make clean` | 删除插件目录下的 `output/`、构建产物、日志和测试缓存。 |
+| `make clean` | 删除插件目录下的 `output/`、`log/`、构建产物、覆盖率报告和 Python 缓存。请先停止任务。外部 `WORKSPACE_ROOT` 保留。 |
 
 常用示例：
 
