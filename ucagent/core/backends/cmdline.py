@@ -726,10 +726,14 @@ class UCAgentCmdLineBackend(AgentBackendBase):
 
     def get_statistics(self):
         """Report only observable public events, never infer internal model-call counts."""
-        return {"message_in": -1, "message_out": self._stat_msg_count_ai,
+        stats = {"message_in": -1, "message_out": self._stat_msg_count_ai,
                 "tool_calls": sum(getattr(tool, "call_count", 0) for tool in getattr(self.vagent, "test_tools", ())),
                 "usage": dict(self._usage),
                 "model_rounds": None, "trace_coverage": "public_cli_events"}
+        ledger = getattr(self.vagent, "tool_ledger", None)
+        if ledger is not None:
+            stats["tool_ledger"] = ledger.summary()
+        return stats
 
     def token_total(self):
         """Sum token counters only when this client exposes them."""

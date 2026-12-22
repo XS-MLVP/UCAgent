@@ -729,6 +729,9 @@ class VerifyAgent:
         )
         stats["Token Speed"] = f"{max(0.0, token_speed):.2f} tok/s"
         stats["Idle"] = f"{max(0.0, idle):.2f} s"
+        ledger = getattr(self, "tool_ledger", None)
+        if ledger is not None:
+            stats["Tool Ledger"] = ledger.status_line()
         service = getattr(self, "multi_agent", None)
         if service is not None:
             state = service.status()
