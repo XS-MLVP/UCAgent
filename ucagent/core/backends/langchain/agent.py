@@ -432,9 +432,15 @@ class UCAgentLangChainBackend(AgentBackendBase):
 
     def get_statistics(self):
         stats = self.message_statistic.get_statistics()
+        extra = {}
         ledger = getattr(self.vagent, "tool_ledger", None)
         if ledger is not None:
-            return {**stats, "tool_ledger": ledger.summary()}
+            extra["tool_ledger"] = ledger.summary()
+        governor = getattr(self.vagent, "tool_governor", None)
+        if governor is not None:
+            extra["tool_budget"] = governor.summary()
+        if extra:
+            return {**stats, **extra}
         return stats
 
     def token_speed(self):

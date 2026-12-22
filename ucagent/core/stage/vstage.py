@@ -89,12 +89,20 @@ class VerifyStage(object):
                  pre_cmds=None,
                  post_cmds=None,
                  checker_registry=None,
+                 tool_budget=None,
                  ):
         """
         Initialize the VerifyStage.
         """
         self.cfg = cfg
         self.name = name
+        from ucagent.core.tools.budget import parse_stage_tool_budget, resolve_tool_budget_config
+        default_hard_overrun = resolve_tool_budget_config(self.cfg)["default_hard_overrun"]
+        self.tool_budget = parse_stage_tool_budget(
+            tool_budget,
+            default_hard_overrun=default_hard_overrun,
+            stage_name=self.name,
+        )
         if not isinstance(force_use_skill, bool):
             raise ValueError(
                 f"Stage '{self.name}' force_use_skill must be a boolean."
@@ -727,9 +735,18 @@ class VerifyStage(object):
             return False
 
     def _mark_reference_file_read(self, file_path):
-        if file_path in self.reference_files and not self.reference_files[file_path]:
-            self.reference_files[file_path] = True
-            info(f"[{self.__class__.__name__}.{self.name}] Reference file {file_path} has been read by the LLM.")
+        from ucagent.core.tools.budget import normalize_reference_path
+
+        matched = file_path if file_path in self.reference_files else None
+        if matched is None and isinstance(file_path, str):
+            norm_target = normalize_reference_path(file_path)
+            for ref_path in self.reference_files:
+                if isinstance(ref_path, str) and normalize_reference_path(ref_path) == norm_target:
+                    matched = ref_path
+                    break
+        if matched is not None and not self.reference_files[matched]:
+            self.reference_files[matched] = True
+            info(f"[{self.__class__.__name__}.{self.name}] Reference file {matched} has been read by the LLM.")
     
     def on_file_read(self, success, file_path, content):
         if not self.is_curent_active():
@@ -1452,6 +1469,7 @@ def parse_vstage(
             pre_cmds=stage.get_value('pre_cmds', None),
             post_cmds=stage.get_value('post_cmds', None),
             checker_registry=checker_registry,
+            tool_budget=stage.get_value('tool_budget', None),
         ))
     return ret
 

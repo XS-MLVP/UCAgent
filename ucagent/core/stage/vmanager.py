@@ -1509,6 +1509,10 @@ class StageManager(object):
         self.validation_revision = getattr(self, "validation_revision", 0) + 1
         if ck_pass or batch_advanced:
             self._reset_repeat_failure_state(self.stage_index)
+        if batch_advanced:
+            governor = getattr(getattr(self, "agent", None), "tool_governor", None)
+            if governor is not None:
+                governor.reset_stage()
         if ck_pass:
             if stage.meta_get_journal() is None:
                 ret_data["message"] = (
@@ -1967,6 +1971,9 @@ class StageManager(object):
         if full_output and not ck_pass:
             return public_last_check_info
         if batch_advanced:
+            governor = getattr(getattr(self, "agent", None), "tool_governor", None)
+            if governor is not None:
+                governor.reset_stage()
             public_check_info = self._public_check_result(self.last_check_info)
             return self._compact_check_result(OrderedDict({
                 "complete": False,

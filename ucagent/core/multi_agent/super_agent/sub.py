@@ -53,6 +53,13 @@ class BoundTool(UCTool):
     delegate: Any = Field(default=None, exclude=True)
     action: str = Field(default="", exclude=True)
 
+    def classify_budget_outcome(self, raw_args, result=None, *, error=None, force_exit=False) -> str:
+        """Delegate budget outcome classification to the wrapped tool when available."""
+        classifier = getattr(self.delegate, "classify_budget_outcome", None)
+        if callable(classifier):
+            return classifier(raw_args, result, error=error, force_exit=force_exit)
+        return super().classify_budget_outcome(raw_args, result, error=error, force_exit=force_exit)
+
     def display_result(self, content):
         """Project task-control replies without filtering delegated file or Checker text."""
         from .display import control_result, tool_body
@@ -199,6 +206,7 @@ class SubSession:
         self.closed = False
         self.test_tools = []
         self.tool_ledger = None
+        self.tool_governor = None
         self.suppress_tool_result_messages = False
         from .view import SubDisplay
         self.display = SubDisplay(self)
@@ -367,7 +375,8 @@ class SubSession:
             delegate.set_block_log_intervals(self.cfg.agent.tool_block_log_min_interval,
                                             self.cfg.agent.tool_block_log_max_interval)
         self.test_tools = [BoundTool(name=t.name, description=t.description, args_schema=t.args_schema,
-                                    sub=self, delegate=t) for t in tools]
+                                    sub=self, delegate=t,
+                                    budget_category=getattr(t, "budget_category", "general")) for t in tools]
         actions = [
             ("CurrentTips", "Read your current authorized task step and its step_token.", EmptyArgs, "tips"),
             ("SubmitTaskResult", "Submit actual work and stop this sub. Stage tasks require all authorized substages "
@@ -408,6 +417,16 @@ class SubSession:
                     bound.set_tool_ledger(self.tool_ledger)
         else:
             self.tool_ledger = None
+        from ucagent.core.tools.budget import ToolBudgetGovernor, resolve_tool_budget_config
+        if resolve_tool_budget_config(self.cfg)["enable"]:
+            self.tool_governor = ToolBudgetGovernor.from_config(
+                self.cfg, stage_manager=self.stage_manager
+            )
+            for bound in self.test_tools:
+                if hasattr(bound, "set_tool_governor"):
+                    bound.set_tool_governor(self.tool_governor)
+        else:
+            self.tool_governor = None
         r.available_tools = [tool.name for tool in self.test_tools]
         r.capabilities = {}
         for tool in self.test_tools:
@@ -574,7 +593,8 @@ class SubSession:
             endpoint_factory=lambda: self.service.endpoint_factory,
             yield_timeout_seconds=self.cfg.agent.session.yield_timeout_seconds,
             command=self.record.profile.command,
-            tool_ledger=self.tool_ledger)
+            tool_ledger=self.tool_ledger,
+            tool_governor=self.tool_governor)
         self.ensure_active()
         prompt = self.cfg.get_value("multi.sub.prompt", "")
         system = getattr(self.parent, "_business_system_prompt", "") + "\n" + self.record.profile.system + "\n" + prompt

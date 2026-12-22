@@ -57,12 +57,60 @@ class RunToffee(ManagerTool):
     """Run real tests with the selected interpreter and expose verifiable outcomes."""
 
     name: str = "RunToffee"
+    budget_category: str = Field(default="execution", exclude=True)
     description: str = "Execute registered DUT tests and collect exact outcomes and coverage. Empty targets acquire current full evidence or reuse an applicable complete run. Exact targets execute selected cases. refresh=true forces an unfiltered full run. Optional coverage_batch validates comparison claims; coverage gaps and FAIL outcomes do not block a full. Final acceptance still requires Check."
     args_schema: type[BaseModel] = RunArgs
     manager: Any = None
     workspace: str = ""
     project: str = ""
     dut: str = ""
+
+    def classify_budget_outcome(
+        self,
+        raw_args,
+        result=None,
+        *,
+        error: BaseException | None = None,
+        force_exit: bool = False,
+    ) -> str:
+        """Charge preflight, setup, collection errors, and crashes as trial_error."""
+        import json
+        if error is not None or force_exit:
+            return "trial_error"
+        payload = result
+        if hasattr(payload, "content") and hasattr(payload, "tool_call_id"):
+            if getattr(payload, "status", None) == "error":
+                return "trial_error"
+            payload = payload.content
+        if isinstance(payload, str):
+            stripped = payload.strip()
+            if stripped.startswith("{"):
+                try:
+                    parsed = json.loads(stripped)
+                except (TypeError, ValueError):
+                    parsed = None
+                if isinstance(parsed, dict):
+                    payload = parsed
+        if isinstance(payload, dict):
+            if payload.get("ok") is False and payload.get("error_code"):
+                return "trial_error"
+        else:
+            text = str(payload) if payload is not None else ""
+            trial_markers = (
+                "[ERROR]",
+                "SyntaxError",
+                "IndentationError",
+                "ImportError",
+                "ModuleNotFoundError",
+                "ERROR collecting",
+                "no tests ran",
+                "Test execution failed:",
+            )
+            if any(marker in text for marker in trial_markers):
+                return "trial_error"
+        return super().classify_budget_outcome(
+            raw_args, result, error=error, force_exit=force_exit
+        )
 
     def bind(self, manager):
         """Bind once to resolved task configuration and stage cancellation ownership."""

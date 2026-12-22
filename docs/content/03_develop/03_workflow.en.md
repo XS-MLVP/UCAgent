@@ -228,4 +228,23 @@ tool_ledger:
 - When `record_args_sha` is `true`, only a truncated SHA-256 of canonicalized arguments is recorded to detect duplicate calls within a turn.
 - When enabled, `status` includes a `Tool Ledger` summary line (turn count, last/max calls per turn, and errors). Setting `tool_ledger.enable: false` creates no files and leaves runtime behavior unchanged.
 
+## 11. Categorized Tool Soft Budgets
+
+`tool_budget` configures optional, opt-in per-turn and per-stage categorized tool budgets (disabled by default):
+
+```yaml
+tool_budget:
+  enable: false
+  default_hard_overrun: 3
+  tool_categories: {}
+  turn: {}
+  stage: {}
+```
+
+- Built-in categories are `control`, `inspect`, `mutate`, `waveform`, and `execution` (other tools default to `general`), overridable per tool via `tool_categories`. The `control` category is always exempt and cannot be constrained.
+- Rules under `turn` and `stage` accept `max_effective` (effective calls), `max_trial_error` (trial-and-error/failure calls), and `hard_overrun` (soft blocks tolerated before aborting; `0` stays soft indefinitely). Individual stages may override global `stage` rules via `stage[].tool_budget`. Forward stage transitions or batch advancement reset the active budget window (backtracking to an earlier stage does not reset turn counts, and each stage retains its own usage bucket).
+- Reading an unread active-stage file from `reference_files` via `ReadTextFile` receives one serialized exempt slot keyed by `(stage_index, canonical_path)` so budgets do not deadlock stage completion gates; failed reads release the slot and count as `trial_error`, and re-reads after marking the file read obey normal budgets.
+- When a rule is reached, calls receive a `TOOL_BUDGET_CONVERGE_REQUIRED` soft convergence diagnostic without executing the tool or incrementing `call_count`. Exceeding `hard_overrun` raises `ToolBudgetExceeded` (surfaced over MCP as a `ToolError` containing the structured diagnostic JSON instead of an opaque unexpected error). When `tool_ledger` is enabled, these events are recorded as `budget_soft_blocked` and `budget_hard_blocked`.
+- When enabled, `status` includes a `Tool Budget` summary line and `get_statistics()` includes a non-mutating `tool_budget` snapshot. With `tool_budget.enable: false`, runtime behavior is unchanged.
+
 Next: Run the [Mini Example](08_mini_example.md) first, then learn [Custom Tools](05_customize.md), [Template Files](04_template.md), and [Plugins](09_plugins.md) as needed.

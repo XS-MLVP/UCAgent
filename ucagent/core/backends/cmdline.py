@@ -733,6 +733,9 @@ class UCAgentCmdLineBackend(AgentBackendBase):
         ledger = getattr(self.vagent, "tool_ledger", None)
         if ledger is not None:
             stats["tool_ledger"] = ledger.summary()
+        governor = getattr(self.vagent, "tool_governor", None)
+        if governor is not None:
+            stats["tool_budget"] = governor.summary()
         return stats
 
     def token_total(self):
