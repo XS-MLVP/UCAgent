@@ -9,6 +9,7 @@ from pydantic import Field, BaseModel, ConfigDict, PrivateAttr, ValidationError,
 from typing import Callable, Optional, Any
 from anyio import CancelScope, to_thread
 from mcp.server.mcpserver import Context
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase, FuncMetadata
 from mcp.server.mcpserver.tools import Tool as MCPTool
 from ucagent.util.output import output_source, publish_output
@@ -136,6 +137,7 @@ class UCTool(BaseTool):
         default=0,
         description="Maximum blocking-wait log interval in seconds; 0 is unlimited."
     )
+    budget_category: str = Field(default="general", exclude=True)
     capabilities: tuple[str, ...] = Field(default=(), exclude=True, description="Declared task capabilities; available only when this tool is authorized.")
     managed_artifacts: dict[str, str] = Field(default_factory=dict, exclude=True,
         description="Workspace-relative artifact roots mapped to their authorized publication/repair action. Generic file tools cannot mutate these roots.")
@@ -146,6 +148,7 @@ class UCTool(BaseTool):
     _async_lock: asyncio.Lock = PrivateAttr(default=None)
     _sync_lock: Any = PrivateAttr(default_factory=threading.RLock)
     _tool_ledger: Any = PrivateAttr(default=None)
+    _tool_governor: Any = PrivateAttr(default=None)
 
     @property
     def async_lock(self) -> asyncio.Lock:
@@ -265,6 +268,37 @@ class UCTool(BaseTool):
             status="error",
         )
 
+    def _soft_budget_output(self, input, diagnostic: dict[str, Any]):
+        """Format a soft budget convergence notice as a ToolMessage or dict."""
+        details = self._tool_call_details(input)
+        if details is None:
+            return diagnostic
+        import json
+        tool_call_id, name = details
+        return ToolMessage(
+            content=json.dumps(diagnostic, ensure_ascii=False),
+            tool_call_id=tool_call_id,
+            name=name or self.name,
+        )
+
+    def classify_budget_outcome(
+        self,
+        raw_args,
+        result=None,
+        *,
+        error: BaseException | None = None,
+        force_exit: bool = False,
+    ) -> str:
+        """Classify a completed call as ``effective``, ``trial_error``, or ``exempt``."""
+        from ucagent.core.tools.ledger import classify_tool_outcome
+        if isinstance(error, ValidationError):
+            return "trial_error"
+        return (
+            "trial_error"
+            if classify_tool_outcome(result, error=error, force_exit=force_exit) != "ok"
+            else "effective"
+        )
+
     def _get_call_locks(self, input) -> list[asyncio.Lock]:
         tool_arguments = self._tool_arguments(input)
         if not self.call_lock_arguments or not isinstance(tool_arguments, dict):
@@ -314,6 +348,7 @@ class UCTool(BaseTool):
     @output_source("tool")
     def invoke(self, input, config = None, **kwargs):
         """Run a synchronous tool under its locks with tool-scoped output metadata."""
+        from ucagent.core.tools.budget import ToolBudgetExceeded
         from ucagent.core.tools.ledger import (
             classify_tool_outcome,
             enter_ledger_call,
@@ -324,13 +359,17 @@ class UCTool(BaseTool):
         )
 
         ledger = self._tool_ledger
-        should_record = ledger is not None and not is_nested_ledger_call()
+        governor = self._tool_governor
+        nested = is_nested_ledger_call()
+        should_record = ledger is not None and not nested
+        should_govern = governor is not None and governor.enabled and not nested
+        raw_args = self._tool_arguments(input)
         if should_record:
             started_wall = time.time()
             started_mono = time.monotonic()
             entry_stage_index = ledger.current_stage_index()
             args_chars, args_sha = measure_tool_args(
-                self._tool_arguments(input),
+                raw_args,
                 record_args_sha=ledger.record_args_sha,
             )
 
@@ -352,6 +391,19 @@ class UCTool(BaseTool):
             output = self._error_output(input, error_msg)
             record("disabled", output)
             return output
+        budget_lease = None
+        if should_govern:
+            try:
+                action, diagnostic, budget_lease = governor.acquire_admission(
+                    self, raw_args=self._tool_arguments(input)
+                )
+            except ToolBudgetExceeded:
+                record("budget_hard_blocked")
+                raise
+            if action == "soft_block":
+                output = self._soft_budget_output(input, diagnostic)
+                record("budget_soft_blocked", output)
+                return output
         call_locks = self._get_sync_call_locks(input)
         acquired_locks = []
         try:
@@ -366,6 +418,8 @@ class UCTool(BaseTool):
             fc.warning(error_msg)
             for call_lock in reversed(acquired_locks):
                 call_lock.release()
+            if budget_lease is not None:
+                governor.release_lease(budget_lease)
             output = self._error_output(input, error_msg)
             record("busy", output)
             return output
@@ -374,13 +428,15 @@ class UCTool(BaseTool):
             fc.warning(error_msg)
             for call_lock in reversed(acquired_locks):
                 call_lock.release()
+            if budget_lease is not None:
+                governor.release_lease(budget_lease)
             output = self._error_output(input, error_msg)
             record("error", output)
             return output
         try:
             self.call_count += 1
             self.is_in_call = True
-            token = enter_ledger_call() if should_record else None
+            token = enter_ledger_call() if (should_record or should_govern) else None
             try:
                 output = super().invoke(input, config, **kwargs)
             except ValidationError as e:
@@ -388,15 +444,39 @@ class UCTool(BaseTool):
                 fc.warning(error_msg)
                 output = self._error_output(input, error_msg)
                 record("error", output)
+                if should_govern:
+                    governor.record_outcome(
+                        self,
+                        self.classify_budget_outcome(
+                            raw_args, output, error=e, force_exit=self.is_force_exit()
+                        ),
+                        lease=budget_lease,
+                    )
                 return output
             except BaseException as exc:
                 record(classify_tool_outcome(error=exc))
+                if should_govern:
+                    governor.record_outcome(
+                        self,
+                        self.classify_budget_outcome(
+                            raw_args, None, error=exc, force_exit=self.is_force_exit()
+                        ),
+                        lease=budget_lease,
+                    )
                 raise
             else:
                 record(
                     classify_tool_outcome(output, force_exit=self.is_force_exit()),
                     output,
                 )
+                if should_govern:
+                    governor.record_outcome(
+                        self,
+                        self.classify_budget_outcome(
+                            raw_args, output, force_exit=self.is_force_exit()
+                        ),
+                        lease=budget_lease,
+                    )
                 return output
             finally:
                 if token is not None:
@@ -404,6 +484,8 @@ class UCTool(BaseTool):
                 self.is_in_call = False
                 self.last_call_time = time.time()
         finally:
+            if budget_lease is not None:
+                governor.release_lease(budget_lease)
             for call_lock in reversed(acquired_locks):
                 call_lock.release()
 
@@ -469,6 +551,7 @@ class UCTool(BaseTool):
     @output_source("tool")
     async def ainvoke(self, input, config = None, **kwargs):
         """Run an asynchronous tool while retaining ownership through streaming cleanup."""
+        from ucagent.core.tools.budget import ToolBudgetExceeded
         from ucagent.core.tools.ledger import (
             classify_tool_outcome,
             enter_ledger_call,
@@ -479,13 +562,17 @@ class UCTool(BaseTool):
         )
 
         ledger = self._tool_ledger
-        should_record = ledger is not None and not is_nested_ledger_call()
+        governor = self._tool_governor
+        nested = is_nested_ledger_call()
+        should_record = ledger is not None and not nested
+        should_govern = governor is not None and governor.enabled and not nested
+        raw_args = self._tool_arguments(input)
         if should_record:
             started_wall = time.time()
             started_mono = time.monotonic()
             entry_stage_index = ledger.current_stage_index()
             args_chars, args_sha = measure_tool_args(
-                self._tool_arguments(input),
+                raw_args,
                 record_args_sha=ledger.record_args_sha,
             )
 
@@ -507,6 +594,19 @@ class UCTool(BaseTool):
             output = self._error_output(input, error_msg)
             record("disabled", output)
             return output
+        budget_lease = None
+        if should_govern:
+            try:
+                action, diagnostic, budget_lease = governor.acquire_admission(
+                    self, raw_args=self._tool_arguments(input)
+                )
+            except ToolBudgetExceeded:
+                record("budget_hard_blocked")
+                raise
+            if action == "soft_block":
+                output = self._soft_budget_output(input, diagnostic)
+                record("budget_soft_blocked", output)
+                return output
         call_locks = self._get_call_locks(input)
         acquired_locks = []
         try:
@@ -528,13 +628,21 @@ class UCTool(BaseTool):
                 output = self._error_output(input, error_msg)
                 record("error", output)
                 return output
-            token = enter_ledger_call() if should_record else None
+            token = enter_ledger_call() if (should_record or should_govern) else None
             try:
                 data = await self._ainvoke(input, config, **kwargs)
                 record(
                     classify_tool_outcome(data, force_exit=self.is_force_exit()),
                     data,
                 )
+                if should_govern:
+                    governor.record_outcome(
+                        self,
+                        self.classify_budget_outcome(
+                            raw_args, data, force_exit=self.is_force_exit()
+                        ),
+                        lease=budget_lease,
+                    )
                 return data
             finally:
                 if token is not None:
@@ -544,11 +652,21 @@ class UCTool(BaseTool):
             fc.warning(error_msg)
             output = self._error_output(input, error_msg)
             record("error", output)
+            if should_govern:
+                governor.record_outcome(
+                    self,
+                    self.classify_budget_outcome(
+                        raw_args, output, error=e, force_exit=self.is_force_exit()
+                    ),
+                    lease=budget_lease,
+                )
             return output
         except BaseException as exc:
             record(classify_tool_outcome(error=exc))
             raise
         finally:
+            if budget_lease is not None:
+                governor.release_lease(budget_lease)
             for call_lock in reversed(acquired_locks):
                 call_lock.release()
 
@@ -629,6 +747,15 @@ class UCTool(BaseTool):
     def get_tool_ledger(self):
         """Return the attached ToolLedger, if any."""
         return self._tool_ledger
+
+    def set_tool_governor(self, governor):
+        """Attach a session-owned ToolBudgetGovernor for soft/hard budget enforcement."""
+        self._tool_governor = governor
+        return self
+
+    def get_tool_governor(self):
+        """Return the attached ToolBudgetGovernor, if any."""
+        return self._tool_governor
 
     def set_pre_call_back(self, func):
         self.pre_call_back = func
@@ -716,6 +843,7 @@ def to_mcp_tool(tool: BaseTool) -> MCPTool:
         """Dispatch validated MCP arguments through the LangChain tool interface."""
         from uuid import uuid4
         from pydantic_core import to_json
+        from ucagent.core.tools.budget import ToolBudgetExceeded
         call_id = uuid4().hex
         started = time.monotonic()
 
@@ -738,6 +866,12 @@ def to_mcp_tool(tool: BaseTool) -> MCPTool:
                        content=f"{tool.name}\n{to_json(visible_arguments).decode()}")
         try:
             result = await tool.ainvoke(arguments)
+        except ToolBudgetExceeded as error:
+            import json
+            publish_output(render("error", error), source="tool", kind="result", level="ERROR",
+                           message_id=call_id + ":result", message_role="tool", tool_call_id=call_id,
+                           content=str(error))
+            raise ToolError(json.dumps(error.diagnostic, ensure_ascii=False)) from error
         except Exception as error:
             publish_output(render("error", error), source="tool", kind="result", level="ERROR",
                            message_id=call_id + ":result", message_role="tool", tool_call_id=call_id,

@@ -440,6 +440,7 @@ def assemble_backend(agent, options):
 
     from ucagent.core.agent.session import AgentSession
     from ucagent.core.backends.blank import BlankBackend
+    from ucagent.core.tools.budget import ToolBudgetGovernor, resolve_tool_budget_config
     from ucagent.core.tools.ledger import ToolLedger, resolve_tool_ledger_config
     if getattr(agent, "global_agent_settings", None) is not None:
         from ucagent.core.multi_agent.global_agent.service import GlobalAgentService
@@ -486,12 +487,22 @@ def assemble_backend(agent, options):
                 tool.set_tool_ledger(agent.tool_ledger)
     else:
         agent.tool_ledger = None
+    if resolve_tool_budget_config(agent.cfg)["enable"]:
+        agent.tool_governor = ToolBudgetGovernor.from_config(
+            agent.cfg, stage_manager=getattr(agent, "stage_manager", None)
+        )
+        for tool in agent.test_tools:
+            if hasattr(tool, "set_tool_governor"):
+                tool.set_tool_governor(agent.tool_governor)
+    else:
+        agent.tool_governor = None
     if agent.multi_agent_settings is not None:
         AgentSession(agent, directory=Path(agent.workspace) / ".ucagent" / "multi_agent" / agent.session_id.hex / "super",
                      before_turn=agent.multi_agent.before_backend_turn, before_model=agent.multi_agent.before_model,
                      yielded=agent.multi_agent.yielded, endpoint_factory=lambda: agent.multi_agent.endpoint_factory,
                      yield_timeout_seconds=agent.cfg.agent.session.yield_timeout_seconds,
-                     tool_ledger=agent.tool_ledger)
+                     tool_ledger=agent.tool_ledger,
+                     tool_governor=agent.tool_governor)
     if agent.multi_agent_settings is None and not isinstance(agent.backend, BlankBackend):
         from ucagent.core.agent.settings import SessionSettings
         cli = agent.cfg.get_value("agent.session", {})
@@ -499,7 +510,8 @@ def assemble_backend(agent, options):
         role = "global" if agent.global_agent_settings is not None else "super"
         AgentSession(agent, directory=Path(agent.workspace) / ".ucagent" / "multi_agent" / agent.session_id.hex / role,
                      yield_timeout_seconds=settings.yield_timeout_seconds,
-                     tool_ledger=agent.tool_ledger)
+                     tool_ledger=agent.tool_ledger,
+                     tool_governor=agent.tool_governor)
     agent.backend.init()
     agent.backend.set_debug(options.debug)
     agent.set_tool_call_time_out(agent.cfg.get_value('agent.call_time_out', 300))

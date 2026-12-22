@@ -228,4 +228,23 @@ tool_ledger:
 - `record_args_sha` 开启时仅写入参数规范化后的截断 SHA-256，用于统计同轮重复调用；设为 `false` 可关闭哈希记录。
 - 启用时，`status` 显示 `Tool Ledger` 摘要行（回合数、上一轮调用数、单轮最大调用数与失败数）；`tool_ledger.enable: false` 时不创建文件，也不改变任何行为。
 
+## 11. 分类工具软预算治理
+
+`tool_budget` 为可选开启（默认关闭）的回合/阶段分类工具预算治理：
+
+```yaml
+tool_budget:
+  enable: false
+  default_hard_overrun: 3
+  tool_categories: {}
+  turn: {}
+  stage: {}
+```
+
+- 默认工具类别包括 `control`、`inspect`、`mutate`、`waveform`、`execution`（其余工具归入 `general`），可通过 `tool_categories` 按工具名覆盖；`control` 类别始终豁免，不可设置配额。
+- `turn` 与 `stage` 按类别配置规则，支持 `max_effective`（有效调用上限）、`max_trial_error`（试错/错误调用上限）与 `hard_overrun`（软拦截超限容忍次数，设为 `0` 时始终软拦截）；单个阶段可通过 `stage[].tool_budget` 覆盖全局 `stage` 规则。阶段向前推进或批次推进时会重置当前预算窗口（回退到更早阶段再前进不会重置回合计数，各阶段独立保留已用额度）。
+- 当前阶段尚未读过的 `reference_files` 通过 `ReadTextFile` 读取时享有一次按“阶段号、规范路径”串行化的豁免，避免与验收门禁死锁；读取失败会释放占位并计入 `trial_error`，标记已读后的重复读取仍按正常预算计数。
+- 超出配额时先返回 `TOOL_BUDGET_CONVERGE_REQUIRED` 软收敛诊断（跳过执行与调用计数），持续超出 `hard_overrun` 后抛出 `ToolBudgetExceeded`（经 MCP 调用时作为携带结构化诊断 JSON 的 `ToolError` 返回，避免变成不透明异常）；若 `tool_ledger` 同时启用，分别记录为 `budget_soft_blocked` 与 `budget_hard_blocked`。
+- 启用时，`status` 显示 `Tool Budget` 摘要行，`get_statistics()` 额外包含非变异的 `tool_budget` 快照；默认 `tool_budget.enable: false` 时运行时行为完全不变。
+
 下一步：先运行 [Mini 示例](08_mini_example.md)，再根据需要学习[定制工具](05_customize.md)、[模板文件](04_template.md)和[插件](09_plugins.md)。

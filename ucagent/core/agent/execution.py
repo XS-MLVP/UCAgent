@@ -732,6 +732,9 @@ class VerifyAgent:
         ledger = getattr(self, "tool_ledger", None)
         if ledger is not None:
             stats["Tool Ledger"] = ledger.status_line()
+        governor = getattr(self, "tool_governor", None)
+        if governor is not None:
+            stats["Tool Budget"] = governor.status_line()
         service = getattr(self, "multi_agent", None)
         if service is not None:
             state = service.status()

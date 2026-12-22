@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from ucagent.core.backends import get_backend
+from ucagent.core.tools.budget import ToolBudgetGovernor, resolve_tool_budget_config
 from ucagent.core.tools.ledger import ToolLedger, resolve_tool_ledger_config
 
 
@@ -23,7 +24,7 @@ class AgentSession:
 
     def __init__(self, owner, *, directory, endpoint_factory=None, before_turn=None,
                  before_model=None, yielded=None, yield_timeout_seconds=5, command=(),
-                 tool_ledger=None):
+                 tool_ledger=None, tool_governor=None):
         """Reuse the owner's backend when present; otherwise use the shared backend factory."""
         self.owner = owner
         self.directory = Path(directory)
@@ -63,6 +64,21 @@ class AgentSession:
             for tool in getattr(owner, "test_tools", ()):
                 if hasattr(tool, "set_tool_ledger"):
                     tool.set_tool_ledger(ledger)
+        governor = tool_governor
+        if governor is None:
+            governor = getattr(owner, "tool_governor", None)
+        if governor is None:
+            cfg = getattr(owner, "cfg", None)
+            if resolve_tool_budget_config(cfg)["enable"]:
+                governor = ToolBudgetGovernor.from_config(
+                    cfg, stage_manager=getattr(owner, "stage_manager", None)
+                )
+        self.tool_governor = governor
+        owner.tool_governor = governor
+        if governor is not None:
+            for tool in getattr(owner, "test_tools", ()):
+                if hasattr(tool, "set_tool_governor"):
+                    tool.set_tool_governor(governor)
         owner.execution_session = self
         if owner.backend is None:
             if command:
@@ -81,6 +97,9 @@ class AgentSession:
         """Count a backend turn and observe managed CLI errors without setting a run deadline."""
         if self.before_turn is not None:
             self.before_turn()
+        governor = self.tool_governor
+        if governor is not None:
+            governor.reset_turn()
         ledger = self.tool_ledger
         turn_id = None
         reason = "error"

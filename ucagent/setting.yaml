@@ -212,6 +212,14 @@ tool_ledger:
   enable: true
   record_args_sha: true
 
+# Opt-in categorized soft/hard tool budget governance (per turn and per stage)
+tool_budget:
+  enable: false
+  default_hard_overrun: 3
+  tool_categories: {}
+  turn: {}
+  stage: {}
+
 tui:
   task_width: 84
   console_height: 13
