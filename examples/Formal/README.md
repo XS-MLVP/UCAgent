@@ -93,6 +93,8 @@ MCP Server 地址：`http://localhost:5000/mcp`，超时建议设置 300 秒以�
 
 使用 Make 示例时，`{OUT}` 位于仓库根目录下的编号任务目录 `workspace/task-N@<DUT>@formal@formal/formal_test/`。以下文件随各阶段生成；`{OUT}/.formal_records.yaml` 保存规划、规格、运行记录和分析数据，派生文档及 SVA/Tcl 由工作流渲染。
 
+停止任务并备份结果后，在仓库根目录按[任务工作区清理规则](../../docs/content/02_usage/15_workspaces.md)删除整个任务。例如，`make clean_task-2@Adder@formal@formal WORKSPACE=workspace_B` 只删除 `workspace_B/task-2@Adder@formal@formal/`，其中包括 `formal_test/` 和本次任务的输入副本。
+
 ### 分析文档
 
 ```

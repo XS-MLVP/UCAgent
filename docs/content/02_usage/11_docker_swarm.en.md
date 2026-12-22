@@ -168,7 +168,7 @@ Common Make targets and variables:
 | `swarm_check` | - | Check Docker, the socket, active Swarm state, and manager access |
 | `swarm_init` | - | Run `swarm_check`, create the overlay network, and ensure the Master image exists |
 | `swarm_master` | - | Create or recreate the Master service |
-| `swarm_clean` | - | Remove services and stop running containers matching `ucagent` |
+| `swarm_clean` | - | Remove only the Master service named by `SWARM_MASTER_SERVICE` |
 | `SWARM_IMAGE` | `ghcr.nju.edu.cn/xs-mlvp/ucagent:latest` | Image used by Master and child Agents |
 | `SWARM_NETWORK` | `ucagent_net` | Name of the attachable overlay network |
 | `SWARM_MASTER_SERVICE` | `ucagent_master` | Master service name and internal callback address |
@@ -239,25 +239,16 @@ Seeing a `1/1` service and a registered child Agent confirms that the deployment
 
 ## 7. Update, stop, and clean up
 
-Running `make swarm_master` again removes and recreates the service with the same
-name; the persistent directory is not removed. To remove only this walkthrough's
-task and Master services:
+Running `make swarm_master` again recreates the same Master service and preserves its data directory. To finish the walkthrough, identify and remove the task service separately before removing the Master:
 
 ```bash
+docker service ls
 task_service=ucagent-task-1  # Replace with this walkthrough's actual service name.
 docker service rm "$task_service"
-docker service rm ucagent_master
-```
-
-Remove UCAgent services and stop matching running containers with:
-
-```bash
 make swarm_clean
 ```
 
-`swarm_clean` matches `ucagent` against entire service and container list rows,
-including image names. Check the result first when other projects share the
-Docker daemon.
+`make swarm_clean` matches the exact service name in `SWARM_MASTER_SERVICE`, which defaults to `ucagent_master`. If you deployed a custom name, use the same name again, for example `make swarm_clean SWARM_MASTER_SERVICE=lab_master`. A missing service succeeds. Task services, standalone containers, networks and the persistent directory remain intact.
 
 When the test cluster is no longer needed, leave it from each node:
 

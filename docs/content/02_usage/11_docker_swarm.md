@@ -163,7 +163,7 @@ HTTP 200 或 401 均表示服务已响应；如果失败，使用 `docker servic
 | `swarm_check` | - | 检查 Docker、socket、Swarm active 状态和 manager 权限 |
 | `swarm_init` | - | 执行 `swarm_check`，创建 overlay 网络并确保 Master 镜像存在 |
 | `swarm_master` | - | 创建或重建 Master service |
-| `swarm_clean` | - | 删除匹配 `ucagent` 的 service，停止匹配的运行中容器 |
+| `swarm_clean` | - | 只删除与 `SWARM_MASTER_SERVICE` 同名的 Master 服务 |
 | `SWARM_IMAGE` | `ghcr.nju.edu.cn/xs-mlvp/ucagent:latest` | Master 和子 Agent 使用的容器镜像 |
 | `SWARM_NETWORK` | `ucagent_net` | attachable overlay 网络名 |
 | `SWARM_MASTER_SERVICE` | `ucagent_master` | Master service 名称和容器内回连地址 |
@@ -234,23 +234,16 @@ docker service logs -f "$task_service"
 
 ## 7. 更新、停止和清理
 
-重复执行 `make swarm_master` 会删除同名 Master service 后重新创建它；持久化
-目录不会被 Makefile 删除。只清理本次演练的任务和 Master service：
+重复执行 `make swarm_master` 会删除同名 Master 服务后重新创建它，保留持久化目录。结束演练时，先确认并单独删除本次任务服务，再删除 Master：
 
 ```bash
-task_service=ucagent-task-1  # 替换为本次演练的实际 service 名称
+docker service ls
+task_service=ucagent-task-1  # 替换为本次演练的实际服务名
 docker service rm "$task_service"
-docker service rm ucagent_master
-```
-
-删除 UCAgent 相关 service 并停止匹配的运行中容器：
-
-```bash
 make swarm_clean
 ```
 
-`swarm_clean` 会在 service 和容器列表的整行输出中匹配 `ucagent`，也可能匹配
-镜像名。使用前确认不会影响同一 Docker daemon 上的其他项目。
+`make swarm_clean` 只按完整服务名匹配 `SWARM_MASTER_SERVICE`，默认值为 `ucagent_master`。若部署时改过名称，清理时使用同一名称，例如 `make swarm_clean SWARM_MASTER_SERVICE=lab_master`。服务不存在时正常返回。任务服务、独立容器、网络和持久化目录均保留。
 
 测试集群不再使用时，在各节点执行：
 

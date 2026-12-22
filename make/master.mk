@@ -95,13 +95,18 @@ swarm_init: ## Check Swarm and prepare the network and image
 		docker pull $(SWARM_IMAGE); \
 	fi
 
-swarm_clean: ## Remove ucagent Swarm services and stop ucagent containers
-	@echo "Removing existing Docker Swarm services with name prefix $(SWARM_MASTER_SERVICE)...";
-	@sid=`docker service list|grep ucagent|awk '{print $$1}'|xargs`; if [ -n "$$sid" ]; then echo "stop service $$sid"; docker service rm $$sid; fi;
-	@docker service ls
-	@echo "Stop all containers...";
-	@did=`docker ps|grep ucagent|awk '{print $$1}'|xargs`; if [ -n "$$did" ]; then echo "stop container $$did"; docker stop $$did; fi;
-	@docker ps -a
+.PHONY: swarm_clean
+swarm_clean: ## Remove only the exact SWARM_MASTER_SERVICE
+	@set -e; \
+	service='$(subst ','"'"',$(SWARM_MASTER_SERVICE))'; \
+	test -n "$$service" || { echo "Set SWARM_MASTER_SERVICE to the Master service name." >&2; exit 1; }; \
+	services=$$(docker service ls --no-trunc --format '{{.ID}} {{.Name}}'); \
+	printf '%s\n' "$$services" | while read -r id name; do \
+		if [ "$$name" = "$$service" ]; then \
+			echo "Removing Swarm service $$name"; \
+			docker service rm "$$id"; \
+		fi; \
+	done
 
 swarm_master: swarm_init ## Deploy Master as a Docker Swarm service
 	@$(SWARM_MASTER_PERSIST_MKDIR)

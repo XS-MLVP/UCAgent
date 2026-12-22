@@ -18,7 +18,7 @@ all: unittest
 .PHONY: all help unittest init
 help: ## Show grouped targets, common variables, and examples
 	@awk 'BEGIN { FS = ":.*## "; print "Usage: make <target> [VARIABLE=value ...]"; \
-		print "Replace % with the DUT name for verification, or a task ID such as task-2 for clean_%." } \
+		print "Replace % with the DUT name for verification, or a task number such as 2 for clean_task-%." } \
 		/^## / { printf "\n%s\n", substr($$0, 4) } \
 		/^[[:alnum:]_.%-]+:.*## / { printf "  %-24s %s\n", $$1, $$2 } \
 		END { print "\nCommon variables: WORKSPACE, CWD, SRC, APPLICATION, PREPARE_OPTIONS, OUTPUT, CFG, BACKEND, ARGS, MAX_PARALLEL_SUBS, MASTER_IP"; \

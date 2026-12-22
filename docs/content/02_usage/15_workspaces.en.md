@@ -83,7 +83,7 @@ If you manage tasks with scripts, see the [Master HTTP API migration table](07_w
 
 ## Cleaning workspaces and development caches
 
-Run these commands from the repository root. They default to `workspace/`. Set `WORKSPACE` to select a different management root.
+Run Make from the source repository root. The management root defaults to `workspace/`. Cleanup requires GNU Make and Python 3.11+ on Linux or WSL. You can run it without installing UCAgent's runtime dependencies. Set `PYTHON` to select an interpreter instead of the default `python3`. Preview the command and target path with `make -n clean WORKSPACE=workspace_B`.
 
 | Command | What it deletes |
 | --- | --- |
@@ -92,17 +92,27 @@ Run these commands from the repository root. They default to `workspace/`. Set `
 | `make clean_task-2` | Deletes the Single or Super task directory with ID `task-2`. |
 | `make clean_task-2@AAA@toffee-ut@ut@CCC` | Deletes only an exact match for the complete name. |
 | `make clean_cache` | Removes only repository development caches and build artifacts. |
-
-These Make targets run Bash commands directly on Linux or WSL without Python. They require GNU Make, GNU Coreutils, GNU find and `flock`. Removing an individual task with a `.ucagent/workspace.json` file also requires `jq` to validate its identity. Preview the commands with `make -n clean` or `make -n clean_task-2`.
+| `ucagent clean-workspace --workspace <directory>` | Deletes one stopped workspace. Works outside the repository and defaults to `workspace/` under the current directory. |
 
 `make clean` deletes the entire management root without prompting, including Master data, Global, tasks, inputs and logs. Stop all controllers first. Active workspace locks block cleanup. Passing `FORCE=1` on the Make command line bypasses the root lock check and can cause data loss while processes are still running. A failed workspace deletion skips cache cleanup.
 
-`make clean_task-2` matches the complete ID and fails on duplicates. Once you include `@`, the full directory name must match. Other `make clean_<directory>` targets select a direct child by name. Use `WORKSPACE` to choose the root. Cleanup rejects explicit `MULTI_WORKSPACE`, `CWD` and `FORMAL_CWD`. Child cleanup checks locks even with `FORCE=1`. It preserves siblings and external history copies, but files referenced inside the deleted directory become unavailable.
+Single-task cleanup accepts only a numbered ID or a full task directory name. For example, `make clean_task-2 WORKSPACE=workspace_B` selects a direct child of `workspace_B/` starting with `task-2@` and leaves `task-20@…` intact. To also check the DUT and workflow, use `make clean_task-2@Adder@formal@formal WORKSPACE=workspace_B`. For a named task, include the final `@task-name` in the full name.
 
-Both workspace cleanup commands remove the directory itself. A missing target succeeds. Cleanup refuses filesystem roots, the user home, repository roots and target paths containing symlinks. Symlinks inside a deleted tree are removed without following them. DUT sources outside the workspace, such as `examples/Adder`, remain intact.
+Cleanup fails on duplicate IDs, invalid directory names, inconsistent workspace identities or active tasks. It checks task locks even with `FORCE=1`. Use `WORKSPACE` to choose the root. Explicit `MULTI_WORKSPACE`, `CWD` and `FORMAL_CWD` values are rejected. Siblings and external history copies remain available, but history references to files inside the deleted task will no longer work.
 
-Cache cleanup removes `.pytest_cache`, `__pycache__`, `UCAgent.egg-info`, `build`, `dist` and `site` at the repository root, plus Python caches in the `ucagent/` and `tests/` source trees. It skips projects and virtual environments in these locations. Root-level `output/` and `log/` directories remain intact.
+`ucagent clean-workspace` checks runtime locks and any declared workspace identity. A nonempty target must contain a real `.ucagent/` directory. Remove nested independent Single or Multi workspaces separately first. Super tasks can be deleted with their management root. This command leaves repository caches intact.
 
-For a task placed outside the management root through `CWD` or `FORMAL_CWD`, use `ucagent clean-workspace --workspace <directory>`. This CLI path resolves against the current directory. The CLI continues to check runtime locks, workspace identities and nested independent workspaces.
+Workspace cleanup removes the directory itself. A missing target succeeds. Cleanup refuses filesystem roots, the user home, repository roots and target paths containing symlinks. Symlinks inside a deleted tree are removed without following them. DUT sources outside the workspace, such as `examples/Adder`, remain intact.
 
-Make and `clean-workspace` check directory permissions before removing files. If cleanup reports a protected directory, confirm the task has exited, restore the original permissions on the reported path and retry. `FORCE=1` does not bypass this check.
+Make and `clean-workspace` check directory permissions before removing a workspace. If cleanup reports a protected directory, confirm the task has exited, restore the original permissions on the reported path and retry. `FORCE=1` does not bypass this check.
+
+The cache cleanup step in `make clean_cache` and `make clean` lists the removed paths and their total count.
+
+| Location | Artifacts removed |
+| --- | --- |
+| Repository root and recursively under `ucagent/`, `tests/` and `examples/` | `__pycache__/`, `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`, `*.pyc`, `*.pyo` |
+| Repository root and application roots with `ucagent-plugin.toml` directly under `ucagent/applications/` | `build/`, `dist/`, `*.egg-info/`, `htmlcov/`, `.coverage`, `.coverage.*`, `coverage.xml` |
+| Repository root | `site/` |
+| The `src/` directory of each application above | `*.egg-info/` |
+
+Cache discovery skips workspaces, virtual environments, nested Git repositories, symlinks, `output/` and `log/`. A build directory containing a workspace, virtual environment or Git repository is preserved in full. The version file `ucagent/_version.py` is also preserved.

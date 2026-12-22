@@ -6,11 +6,11 @@
 安装 UCAgent 及其依赖后，从仓库根目录执行：
 
 ```bash
-workspace=$(mktemp -d) || exit 1
-make -C examples/Gencov init_IFU OUT_DIR="$workspace"
+workspace=examples/Gencov/output
+make -C examples/Gencov init_IFU
 ```
 
-`init_IFU` 会先删除整个 `OUT_DIR`，再复制 `IFU/`、覆盖骨架和一致性检查脚本。使用上例中新建的目录；省略 `OUT_DIR` 会清空仓库根目录的 `output/`。后续命令沿用同一个目录。
+`init_IFU` 会重建示例专用的 `examples/Gencov/output/`，再复制 `IFU/`、覆盖骨架和一致性检查脚本。停止任务并备份结果后，可用 `make -C examples/Gencov clean` 删除该目录。初始化和清理都会检查运行锁，仓库根目录的 `output/` 保持不变。
 
 Make 将 `IFU/spec/` 和 `IFU/hvp/` 下找到的第一个 HVP 复制为工作区中的 `IFU/spec/IFU_verification_plan.hvp`。当前示例两份 HVP 内容相同；工作流读取复制后的文件。
 
@@ -19,7 +19,7 @@ Make 将 `IFU/spec/` 和 `IFU/hvp/` 下找到的第一个 HVP 复制为工作区
 API 模式：配置 LangChain 的模型连接后运行：
 
 ```bash
-make -C examples/Gencov gencov_IFU OUT_DIR="$workspace" ARGS='--backend langchain'
+make -C examples/Gencov gencov_IFU ARGS='--backend langchain'
 ```
 
 通过外部客户端以 MCP 模式运行时，直接启用包含文件工具的 MCP 服务：

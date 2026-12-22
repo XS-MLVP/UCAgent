@@ -113,15 +113,17 @@ def test_make_targets_fall_back_to_installed_ucagent_without_source(
 
 
 
-def test_make_clean_removes_only_declared_plugin_artifacts(tmp_path: Path) -> None:
+def test_make_clean_removes_only_declared_plugin_artifacts(tmp_path: Path, monkeypatch) -> None:
     """The Makefile clean target is Git-independent and bounded to known artifacts."""
 
+    monkeypatch.setenv("PYTHONPATH", str(REPOSITORY_ROOT))
     project_root = tmp_path / "DesignWithPPA"
     project_root.mkdir()
     shutil.copy2(PLUGIN_SOURCE.parent / "Makefile", project_root / "Makefile")
     shutil.copy2(PLUGIN_SOURCE.parent / "ucagent-plugin.toml", project_root / "ucagent-plugin.toml")
     for relative in (
         "output/workspace/design",
+        "log",
         "dist",
         "build",
         ".pytest_cache",
@@ -137,8 +139,15 @@ def test_make_clean_removes_only_declared_plugin_artifacts(tmp_path: Path) -> No
         "src/pkg/module.pyo",
         ".coverage",
         ".coverage.worker",
+        "coverage.xml",
     ):
         (project_root / relative).touch()
+    protected = ["src/pkg/build/source.sv", ".venv/lib/__pycache__/source.pyc",
+                 "experiments/.ucagent/workspace.json", "experiments/__pycache__/keep.pyc"]
+    for name in protected:
+        path = project_root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
     sentinel = project_root / "notes.txt"
     sentinel.write_text("keep", encoding="utf-8")
     external_workspace = tmp_path / "external-workspace"
@@ -151,6 +160,7 @@ def test_make_clean_removes_only_declared_plugin_artifacts(tmp_path: Path) -> No
             "make",
             "-s",
             "clean",
+            f"PYTHON={sys.executable}",
             f"WORKSPACE_ROOT={external_workspace}",
         ],
         cwd=project_root,
@@ -159,10 +169,12 @@ def test_make_clean_removes_only_declared_plugin_artifacts(tmp_path: Path) -> No
         check=False,
     )
     assert result.returncode == 0, result.stderr
+    assert all((project_root / name).is_file() for name in protected)
     assert sentinel.read_text(encoding="utf-8") == "keep"
     assert external_sentinel.read_text(encoding="utf-8") == "keep external"
     for relative in (
         "output",
+        "log",
         "dist",
         "build",
         ".pytest_cache",
@@ -174,6 +186,7 @@ def test_make_clean_removes_only_declared_plugin_artifacts(tmp_path: Path) -> No
         "src/pkg/module.pyo",
         ".coverage",
         ".coverage.worker",
+        "coverage.xml",
     ):
         assert not (project_root / relative).exists(), relative
     makefile = (project_root / "Makefile").read_text(encoding="utf-8")
