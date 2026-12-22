@@ -42,6 +42,6 @@ single 中按 `Ctrl+C` 请求取消当前前台操作，等它结束后再处理
 
 1. **核对任务。** single 查看已完成、跳过和待处理的阶段。multi 等待 Master 的 `task_outcome=succeeded` 且 `evidence_status=accepted`。注意：控制请求返回成功、进程退出或 Super 显示执行完成，都还不算最终验收。
 2. **核对产物。** single 查看原工作区的输出目录。multi 在 Global 请 Agent 用 `AgentStatus` 确认任务，再用 `ReadAgentArtifact` 读取已验收的快照。对照工作流要求确认文件属于本次执行，并核对仍需人工判断的内容。
-3. **选择下一步。** 对已验收的任务，Global 的 `/continue` 会复用原结果（`reused_result`）。single 在 `Exit` 后向同一进程发送 `loop` 不会重做任务，但重新启动后 `loop` 仍可能调用模型。只查结论时直接读报告；有新增需求时请提交新任务；要把已验收文件交给另一个工作流，请使用[工作流接力](12_workflow_handoff.md)。
+3. **选择下一步。** 对已验收的任务，Global 的 `/continue` 会复用原结果（`reused_result`）。single 在最后一个有效阶段通过 `Complete` 后自动结束任务。恢复已完成的进度后，`loop` 不会重做任务。只查结论时直接读报告；有新增需求时请提交新任务；要把已验收文件交给另一个工作流，请使用[工作流接力](12_workflow_handoff.md)。
 
 多个独立任务可[并发](../04_case/01_multirun.md)或[批量](../04_case/02_batchrun.md)执行。未通过验收时按[运行排障](14_troubleshooting.md)查同一次执行的日志。

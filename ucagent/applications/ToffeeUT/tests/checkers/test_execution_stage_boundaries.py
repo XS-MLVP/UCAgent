@@ -278,6 +278,31 @@ def test_active_scenario_with_only_a_gap_still_needs_execution(project, checked_
     assert execution.case_batch_items(ctx) == (['S1'], ['S1'])
 
 
+def test_partial_batch_title_reconciles_against_receipts_on_resume(
+        two_scenarios, checked_evidence, attach_batch_checker):
+    """A resumed batch keeps its denominator but loses credit for withdrawn evidence."""
+    from toffee_ut.checkers import ToffeeUTExecutionBatchChecker
+
+    (two_scenarios / 'ut_project/testbenches/block/tests/test_contract.py').write_text(_param_marked_source())
+    cases = checked_evidence["cases"]["cases"]
+    original = cases.copy()
+    cases.clear()
+
+    def resume():
+        checker = attach_batch_checker(ToffeeUTExecutionBatchChecker("case_batch", dut="Block", batch_size=2))
+        checker.on_init()
+        return checker
+
+    checker = resume()
+    assert "[场景: 0/2 | 本批: 0/2]" in checker.get_stage().title()
+    cases.update(original)
+    assert not checker.do_check()[0]
+    assert "[场景: 1/2 | 本批: 1/2]" in checker.get_stage().title()
+    assert "[场景: 1/2 | 本批: 1/2]" in resume().get_stage().title()
+    cases.clear()
+    assert "[场景: 0/2 | 本批: 0/2]" in resume().get_stage().title()
+
+
 def test_batch_advances_by_scenario_only_after_all_its_comparisons(
         two_scenarios, checked_evidence, contract_writer, attach_batch_checker):
     """Keep one scenario together across nodes and reopen it if a comparison goes missing."""
@@ -293,6 +318,9 @@ def test_batch_advances_by_scenario_only_after_all_its_comparisons(
     cases = checked_evidence['cases']['cases']
     node, case = next(iter(cases.items()))
     checker = attach_batch_checker(ToffeeUTExecutionBatchChecker('case_batch', dut='Block', batch_size=1))
+    checker.on_init()
+    title = checker.get_stage().title
+    assert "[场景: 0/2 | 本批: 0/1]" in title()
     passed, result = checker.do_check()
     assert not passed and result['diagnostic']['observed']['items'] == ['S1']
     assert result['diagnostic']['observed']['missing_cells'] == ['M3']
@@ -304,13 +332,16 @@ def test_batch_advances_by_scenario_only_after_all_its_comparisons(
     passed, result = checker.do_check(is_complete=True)
     assert not passed and result['diagnostic']['observed']['items'] == ['S2']
     assert result['diagnostic']['observed']['missing_cells'] == ['M2']
+    assert "[场景: 1/2 | 本批: 0/1]" in title()
     cases.update(_param_cases(case))
     assert checker.do_check(is_complete=True)[0]
 
+    assert "[场景: 2/2]" in title()
     del cases[node + '[boundary]']
     passed, result = checker.do_check(is_complete=True)
     assert not passed and result['diagnostic']['observed']['items'] == ['S1']
     assert result['diagnostic']['observed']['missing_cells'] == ['M3']
+    assert "[场景: 1/2 | 本批: 0/1]" in title()
 
 
 def test_parameter_marked_scenarios_rely_on_current_recorded_cases(project, two_scenarios,

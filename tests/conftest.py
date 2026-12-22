@@ -71,6 +71,7 @@ def cli_runtime(tmp_path):
         host = factory.return_value
         host.agent.workspace = str(tmp_path)
         host.agent_sessions = None
+        host.start.return_value = {"instance": "ready"}
         host.snapshot.return_value = {"instance": "closed"}
         host.wait.return_value = {"exit_code": 0}
         host.services.start.return_value = {"ok": True}

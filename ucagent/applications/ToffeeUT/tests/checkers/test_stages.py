@@ -36,6 +36,38 @@ def prepare_design(project, contract_writer):
     return root
 
 
+@pytest.mark.parametrize("phase,summary", [
+    ("groups", "[FG: 1]"), ("points", "[FC: 1]"), ("checkpoints", "[CK: 1]"),
+    ("refine", "[场景: 1 | 矩阵: 1]"), ("templates", "[场景: 1 | 模板文件: 1]"),
+])
+def test_stage_counts_survive_restore_without_reading_artifacts(
+        project, contract_writer, attach_batch_checker, phase, summary, monkeypatch):
+    """Render accepted audit counts from the snapshot and drop them on revalidation."""
+    root = prepare_design(project, contract_writer)
+    checker = attach_batch_checker(ToffeeUTChecker(phase, dut="Block"))
+    stage = checker.get_stage()
+    assert summary not in stage.title()
+    assert checker.do_check(is_complete=True)[0]
+    assert summary in stage.title()
+    stage.is_complete = True
+    checker.stage_manager.save_stage_info()
+    saved = checker.stage_manager.ucagent_info["stages_info"][str(checker.stage_manager.stage_index)]
+    stage.meta_data = deepcopy(saved["meta_data"])
+    restored = attach_batch_checker(ToffeeUTChecker(phase, dut="Block"))
+    before = deepcopy(stage.meta_data)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_text", lambda *a, **kw: pytest.fail("stage display read an artifact"))
+        for _ in range(3):
+            assert summary in stage.title()
+    assert stage.meta_data == before
+    (root / "docs/spec/design/Block.md").write_text("incomplete")
+    (root / "docs/spec/verification/Block.md").write_text("incomplete")
+    stage.invalidate_acceptance()
+    restored.on_init()
+    assert not restored.do_check()[0]
+    assert summary not in stage.title()
+
+
 def test_original_design_gates_are_separate_and_fingerprint_current_sources(project, contract_writer, attach_batch_checker):
     """A typed fixture can progress through each gate, but cannot invent missing line mapping."""
     root = project / "ut_project"
@@ -350,13 +382,16 @@ def test_static_batch_tracks_each_source_without_trusting_old_progress(project, 
     passed, progress = checker.do_check(is_complete=True)
     assert not passed and "Other.sv" in str(progress)
     assert checker._current_items()[1] == ["inputs/Block.sv"]
+    assert "[文件: 1/2 | 本批: 0/1]" in checker.get_stage().title()
     review["sources"].append({"path": "inputs/Other.sv",
                               "review": "Inspected the second source independently"})
     contract_writer(review_path, review)
     assert checker.do_check(is_complete=True)[0]
+    assert "[文件: 2/2 | 疑点: 0]" in checker.get_stage().title()
     second.write_text(second.read_text() + "// Source changed after review.\n")
     result = checker.do_check(is_complete=True)
     assert not result[0] and "UTProject(action='inspect')" in result[1]['next_action']
+    assert "文件:" not in checker.get_stage().title()
     write_json(root / "results/input_inventory.json", inspect_inputs(project, "Block"))
     resumed = attach_batch_checker(ToffeeUTSourceBatchChecker("static", dut="Block", batch_size=1))
     assert resumed._current_items()[1] == ["inputs/Block.sv"]

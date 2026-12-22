@@ -40,12 +40,12 @@ class StageWork:
                 path.unlink(missing_ok=True)
 
     def view(self, stages, index):
-        """Include unresolved items from reached stages; never repeat completed work in tips."""
+        """Only unfinished, reached stages can contribute work to the scheduler."""
         rows = {state: [] for state in ("ready", "human", "stalled")}
         states = []
         inventory = []
         scoped = [(i, stage.name) for i, stage in enumerate(stages)
-                  if not stage.is_skipped() and (i == index or stage.is_reached())]
+                  if not stage.is_skipped() and not stage.is_completed() and (i == index or stage.is_reached())]
         # Work on the current stage first, then any previously reached stages.
         for i, name in sorted(scoped, key=lambda stage: (stage[0] != index, stage[0])):
             data = self._read(i, name)
@@ -149,6 +149,8 @@ class StageWorkLoop:
         return index, self.work.view(self.manager.stages, index)
 
     def after_round(self, before, stalled, validated):
+        if self.manager.stage_index >= len(self.manager.stages):
+            return None, None
         index, old = before
         index_now, new = self.before_round()
         check = self.manager.last_check_info
@@ -176,11 +178,10 @@ class StageWorkLoop:
                           "execute, verify the evidence, then update StageWork. Do not redo completed items, "
                           "and do not stop for a different missing-specification problem.")
         blocker = None
-        if new["reviewed"] and not new["stalled"] and (
-                index_now >= len(self.manager.stages) or new["human"] and (
-                    exhausted or check.get("check_pass") is False and failure.get("stage_index") == index_now)):
+        if (new["human"] and new["reviewed"] and not new["stalled"]
+                and (exhausted or check.get("check_pass") is False and failure.get("stage_index") == index_now)):
             blocker = stage_work_handoff_blocker(self.manager)
-            if blocker is None and new["human"]:
+            if blocker is None:
                 return "human_input_required", None
         if exhausted:
             if self.recovery:

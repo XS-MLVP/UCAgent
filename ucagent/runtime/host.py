@@ -93,6 +93,7 @@ class RuntimeHost:
             agent.multi_agent.event_sink = self.events.append
             agent.multi_agent.sub_output_context = self.capture_output
         agent.stage_manager.completion_callback = self.complete_mission
+        agent.stage_manager.reopen_callback = self.reopen_mission
         startup_cleanup = getattr(agent, "_startup_cleanup", None)
         self._owns_prepared_resources = isinstance(startup_cleanup, ExitStack)
         if self._owns_prepared_resources:
@@ -209,6 +210,8 @@ class RuntimeHost:
             self.instance_state = "ready"
             self._thread = threading.Thread(target=self._supervise, name="ucagent-runtime", daemon=True)
             self._thread.start()
+        if self.agent.is_exit():
+            self.complete_mission()
         self._wake.set()
         return self.snapshot()
 
@@ -245,9 +248,18 @@ class RuntimeHost:
         with self._lock:
             self.task_outcome = "completed"
             self.execution_state = "completed"
+            self.stop_reason = None
             self.agent._is_exit = True
         if self.exit_on_completion or self.mode == "once":
             self.request_shutdown("mission_completed")
+        self._wake.set()
+
+    def reopen_mission(self):
+        """Resume tracking after completed stages have been invalidated."""
+        with self._lock:
+            self.task_outcome = None
+            self.execution_state = "idle"
+            self.stop_reason = None
         self._wake.set()
 
     def shutdown_status(self):
@@ -346,6 +358,9 @@ class RuntimeHost:
                 reason = (record["result"] or {}).get("reason") if isinstance(record["result"], dict) else None
                 with self._lock:
                     if self.task_outcome != "completed":
+                        # A completed loop can be delivered after its stages were reopened.
+                        if reason == "completed" and not self.agent.is_exit():
+                            continue
                         self.execution_state = ("failed" if record["state"] == "failed" else
                                                 "paused" if record["state"] == "cancelled" else
                                                 {"round_complete": "idle", "completed": "completed"}.get(reason, reason or "idle"))
@@ -374,8 +389,9 @@ class RuntimeHost:
                 self.request_shutdown("operation_finished", exit_code=int(self.execution_state == "failed"))
             if active_models and service is None:
                 with self._lock:
-                    self.execution_state = "pausing" if self.agent.is_break() else "running"
-                    self.stop_reason = None
+                    if self.task_outcome != "completed":
+                        self.execution_state = "pausing" if self.agent.is_break() else "running"
+                        self.stop_reason = None
             with self._lock:
                 waiting = self.execution_state == "waiting_human"
                 has_control = bool(self._controls) or self.services.status("cmd")["state"] == "ready"

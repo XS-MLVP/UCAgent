@@ -90,7 +90,7 @@ The LangChain backend cancels main model calls, summaries, and protocol probes a
 
 Closing the terminal or sending EOF differs from leaving the TUI: on Console EOF, the CLI requests shutdown unless the HTTP command service is ready. If you need headless background execution without a local terminal, launch directly in service mode.
 
-The `Exit` tool signals mission completion. Interactive and service launches keep the instance alive for inspection unless `--exit-on-completion` is set; headless one-shot runs exit according to their completion policy.
+In Single mode, the last required stage’s successful `Complete` finishes the mission and stops its timer. Calling `Exit` again preserves the original end time. In Multi mode, Super must still collect the task results and finish its final turn. Interactive and service launches keep the instance alive for inspection unless `--exit-on-completion` is set; headless one-shot runs exit according to their completion policy.
 
 ## 4. HTTP Queries and Control {#4-http-queries-and-control}
 

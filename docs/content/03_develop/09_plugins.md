@@ -405,7 +405,7 @@ def create_tools(context: PluginContext) -> list[AnalyzePPA]:
 | `snapshot_sections(cfg)` | 从已解析配置返回 `dict`，用非空字符串作唯一顶层键。值须可安全序列化为 JSON，不含密钥；保留键或重复键会阻断启动。 |
 | `validate_runtime_snapshot(data)` | 汇总所有分区并通过框架校验后、写入 `.ucagent/runtime_config.json` 前检查整个快照；无效时抛出 `ValueError`。单独调用 `load_runtime_config` 不会重放插件校验。 |
 | `on_stage_start(workspace)` | 首次到达阶段时，在阶段前置命令之前调用。恢复已到达阶段不重复调用。 |
-| `stage_work_handoff_blocker(manager)` | 自主 StageWork 暂停等待外部输入或完成后退出前，只读核对交接证据。返回 `None` 继续检查，或返回非空的后续操作指令推迟交接。首个阻断生效；异常或无效返回也会阻断。不能代替验收或人工批准。 |
+| `stage_work_handoff_blocker(manager)` | 仅在未完成阶段由 StageWork 暂停等待外部输入前，只读核对交接证据。返回 `None` 继续检查，或返回非空的后续操作指令推迟交接。首个阻断生效；异常或无效返回也会阻断。不能代替验收或人工批准。 |
 
 保留键：`schema_version`、`DUT`、`OUT`、`ucagent_python_path`、`plugin_python_paths`、`runtime_options`、`plugin_options`、`launch_context`。下例用 `config_sections` 声明任务 YAML 的 `audit` 配置域，用 `runtime_hooks` 将 `audit.enabled` 导出为快照中的 `example_audit.enabled`：
 

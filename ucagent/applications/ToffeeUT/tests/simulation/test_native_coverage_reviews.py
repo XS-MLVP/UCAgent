@@ -123,7 +123,7 @@ def handoff(native_review, publish_full):
         checker = ToffeeUTChecker(phase, dut="Block")
         checker.workspace = workspace
         stages.append(SimpleNamespace(name=phase, checker=[checker], is_reached=lambda: True,
-                                      is_skipped=lambda: False))
+                                      is_skipped=lambda: False, is_completed=lambda: False))
     work = StageWork(workspace, "Block")
     hook = ToffeeUTHandoff()
     manager = SimpleNamespace(stages=stages, stage_index=1, stage_work=work,

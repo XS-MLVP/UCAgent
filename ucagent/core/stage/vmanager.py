@@ -27,7 +27,7 @@ from ucagent.util.config import Config
 from ucagent.util.log import info, warning
 from ucagent.core.stage.llm_suggestion.base_suggestion import get_llm_check_instance
 from ucagent.core.tools.skill import _list_skills, list_skills_in_format
-from ucagent.core.stage.work import StageWork, stage_work_handoff_blocker
+from ucagent.core.stage.work import StageWork
 
 
 # Fields the manager injects itself and stage_args must not override.  The
@@ -456,7 +456,7 @@ class ToolDoExit(ManagerTool):
     name: str = "Exit"
     description: str = (
         "Exit the agent and end the mission after all stages are completed. \n"
-        "This tool is used when you have completed all stages and want to exit the agent. \n"
+        "Single-agent missions finish automatically on the last successful Complete. \n"
         "Returns a message indicating the exit status."
     )
 
@@ -474,8 +474,8 @@ class ToolStageWork(ManagerTool):
         "Track independent verification work. Use show to read outstanding items. "
         "Use ready for a concrete next action, done only with checked evidence, and human only for "
         "an exact decision or input unavailable to this agent. Use stable IDs; operate at the relevant stage. "
-        "Use review after inspecting the entire remaining in-scope inventory, not just the first failing check. "
-        "This tool never passes a test, waives coverage or approves a stage."
+        "Use review to confirm remaining dependencies before pausing for external input. "
+        "StageWork is optional for stage approval and mission completion."
     )
     args_schema: Optional[ArgsSchema] = StageWorkArgs
 
@@ -517,11 +517,12 @@ class StageManager(object):
         self.runtime_hooks = list(runtime_hooks or [])
         self.manager_tool_registry = dict(manager_tool_registry or {})
         self.agent = agent
+        self._single = (cfg.get_value("runtime_options.agent_mode", "single") == "single"
+                        and getattr(agent, "multi_agent_settings", None) is None)
         self.stage_work = (StageWork(workspace, agent.dut_name)
-                           if cfg.get_value("runtime_options.agent_mode", "single") == "single"
-                           and cfg.get_value("single.direct.autonomous_stage_work", False)
-                           and getattr(agent, "multi_agent_settings", None) is None else None)
+                           if self._single and cfg.get_value("single.direct.autonomous_stage_work", False) else None)
         self.completion_callback = None
+        self.reopen_callback = None
         self.tool_read_text = tool_read_text
         self.ucagent_info = copy.deepcopy(ucagent_info)
         self._progress_lock = threading.RLock()
@@ -614,6 +615,11 @@ class StageManager(object):
         """Restore stage progress and initialize the current stage for direct execution."""
         with self.progress_update():
             self.load_stages()
+            # A persisted stage cursor alone does not prove acceptance.
+            if (self._single and self.ucagent_info.get("all_completed") is True
+                    and any(stage.is_completed() for stage in self.stages)
+                    and all(stage.is_completed() or stage.is_skipped() for stage in self.stages)):
+                self._finish_mission()
             self.init_current_stage()
 
     def load_stages(self):
@@ -689,7 +695,7 @@ class StageManager(object):
         self._refresh_all_completed()
         info("Current stage index is " + str(self.stage_index) + ".")
         self.time_begin = self.ucagent_info.get("time_begin", time.time())
-        self.time_end = self.ucagent_info.get("time_end", None)
+        self.time_end = self.ucagent_info.get("time_end") if self.all_completed else None
         self.llm_fail_suggestion = get_llm_check_instance(
             self.cfg.vmanager.llm_suggestion.check_fail_refinement,
             self,
@@ -928,14 +934,9 @@ class StageManager(object):
         return excerpt
 
     def get_current_tips(self):
-        work = self._stage_work_view()
         if self.stage_index >= len(self.stages):
-            if work is not None:
-                return ("Configured stages have reached delivery. The report is not hardware acceptance. "
-                        "Use StageWork(show), inspect the report and real artifacts, and continue any independent work. "
-                        "For prior work use GoToStage on a reached stage. A remaining human dependency is not a pass. "
-                        "Use StageWork(review) only after reviewing all remaining in-scope work.")
-            return "Your mission is completed. No more stages available. You can use `Exit` tool to exit the mission or `GoToStage` tool to go to a specific stage to review."
+            return "All stages completed. No further stage work is required."
+        work = self._stage_work_view()
         cstage = self.stages[self.stage_index]
         tips = OrderedDict()
         tips["mission"] = self.mission.name
@@ -1318,6 +1319,11 @@ class StageManager(object):
             stage.invalidate_acceptance()
         self.stage_index = index
         self._refresh_all_completed()
+        if self.time_end is not None and not self.all_completed:
+            self.time_end = None
+            self.agent._is_exit = False
+            if self.reopen_callback is not None:
+                self.reopen_callback()
         self.last_check_info = OrderedDict()
         self.validation_revision += 1
         self.init_current_stage()
@@ -1858,8 +1864,7 @@ class StageManager(object):
         if self.stage_index >= len(self.stages):
             return self._public_check_result({
                 "complete": False,
-                "message": ("No more stages to complete. You can review your work and use the `GoToStage` tool to go back to a previous stage if needed. "
-                            "Or you can use the `Exit` tool to exit the mission."),
+                "message": "No more stages to complete.",
                 "last_check_result": self.last_check_info,
             })
         stage_args, full_output, args_timeout = _split_stage_control_args(stage_args)
@@ -1890,9 +1895,6 @@ class StageManager(object):
             hm_passed, ck_msg = stage.get_hmcheck_state()
             if hm_passed is None:
                 self._record_validation("Complete", False)
-                work = self._stage_work_view()
-                if work is not None and not work["reviewed"]:
-                    return {"complete": False, "error": "Formal approval is required. First finish and review independent work in StageWork; the approval gate is unchanged."}
                 self.agent._need_human = True
                 return {"error": ("Now you have passed the self check of this stage, but human check is needed before completing this stage. "
                                   "Please give a bref introduction of your work to help the human reviewer understand your implementation. "
@@ -1944,12 +1946,10 @@ class StageManager(object):
             self._stage_complete(self.stages[self.stage_index])
             self.next_stage()
             if self.all_completed:
-                message = ("Stage checks reached delivery. Use StageWork to finish and review independent work before Exit."
-                           if self._stage_work_view() is not None else
-                           "All stages completed successfully. "
-                           "Now you should review your work to check if everything is correct and all the users needs are matched. "
-                           "When you are confident that everything is fine, you can use the `Exit` tool to exit the mission. "
-                           )
+                message = "All stages completed successfully."
+                # Multi still needs the child's submitted result and the Super final turn.
+                if self._single:
+                    message = self._finish_mission()["message"]
             else:
                 message += f"Current stage index is now {self.stage_index}. Use `CurrentTips` tool to get your new task. "
                 self.init_current_stage()
@@ -1985,21 +1985,23 @@ class StageManager(object):
         Exit the agent and end the mission after all stages are completed.
         """
         if self._refresh_all_completed():
-            work = self._stage_work_view()
-            if work is not None and (not work["reviewed"] or work["human"]):
-                return {"exit": False, "message": "Review remaining work in StageWork. Human dependencies stay open; report delivery is not acceptance."}
-            if work is not None:
-                blocker = stage_work_handoff_blocker(self)
-                if blocker is not None:
-                    return {"exit": False, "message": blocker}
-            self.time_end = time.time()
-            if self.completion_callback is not None:
-                self.completion_callback()
-            return {"exit": True, "message": "All stages completed. Mission completion recorded."}
+            return self._finish_mission()
         return {
             "exit": False,
             "message": "Not all stages are completed yet. Please complete all stages before exiting."
         }
+
+    def _finish_mission(self):
+        """Record one completion for both the last Single Complete and explicit Exit."""
+        if self.time_end is None:
+            self.time_end = time.time()
+        # End time survives a restart. Each runtime still needs its own notification.
+        if not self.agent.is_exit():
+            self.agent._is_exit = True
+            if self.completion_callback is not None:
+                self.completion_callback()
+            self.save_stage_info()
+        return {"exit": True, "message": "All stages completed. Mission completion recorded."}
 
     def tool_set_journal(self, journal, mode="replace"):
         """

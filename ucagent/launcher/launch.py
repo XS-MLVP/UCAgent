@@ -102,7 +102,9 @@ def run_application(request: LaunchRequest):
                 host.services.console_input = lambda line: session.execute_line(line, foreground=False)
                 host.services.last_command = lambda: session.session.last_command
                 host.services.terminal_prepare = lambda server: server.enter_pty_mode()
-                host.start()
+                if host.start()["instance"] != "ready":
+                    # A restored, completed mission may already be closing under this launch policy.
+                    return host.wait()["exit_code"]
                 with host.signals():
                     if local_owner:
                         owner = host.services.start("attachment", lambda: host.services.command_factory(

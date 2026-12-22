@@ -5,7 +5,7 @@ To run independent tasks sequentially, give each task its own workspace and laun
 
 ## 1. Automatic Exit
 
-Launch UCAgent with `--exit-on-completion` (short form `-eoc`). Once the workflow passes its checks and the agent successfully calls `Exit`, the process exits automatically.
+Launch UCAgent with `--exit-on-completion` (short form `-eoc`). In Single mode the process exits automatically when the last required stage passes `Complete`.
 
 Run this Bash script at the repository root to verify Adder and then Mux with OpenCode. `--prepare-only` allocates an ID under `workspace/` and prints the [task directory](../01_start/02_normal_mode.md) on the last line. The script passes that path to the launch command, omits `--tui` and `--human`, and uses GNU `timeout` to limit each verification to two hours.
 
@@ -41,7 +41,7 @@ ucagent --hook-message 'continue|quit'
 
 - Environment variables with matching names override `hooks` values from the config. `continue` and `quit` are built-in keys, with `/quit` as the default exit prompt.
 - Pass `'/absolute/path/to/config.yaml::my_continue|my_stop'` to load custom prompts explicitly.
-- The command checks the task status and outputs the next action: it prints the continue prompt while active, prints the stop prompt after `Exit`, and exits with code 0 and no output while waiting for human review. Your client hook reads and applies that output.
+- The command checks the task status and outputs the next action: it prints the continue prompt while active, prints the stop prompt on mission completion, and exits with code 0 and no output while waiting for human review. Your client hook reads and applies that output.
 
 Note that this command inspects only `.ucagent/ucagent_info.json` in the current directory. With a custom `vmanager.progress_file` or scoped ToffeeUT stages, it may read another task's state and suggest continuing when it should not—check `task_status` inside the actual task instead. Custom prompts also require an explicit config path, as the workspace's `.ucagent/setting.yaml` is not loaded automatically.
 
@@ -68,7 +68,7 @@ If a task fails, halt the script or move it to a retry queue while keeping earli
 
 ## 5. Troubleshooting
 
-- **Task does not exit automatically**: Confirm all stages passed, the agent called `Exit`, and `--exit-on-completion` was enabled.
+- **Task does not exit automatically**: Confirm all required stages passed and `--exit-on-completion` was enabled.
 - **Hook not triggered**: Run `ucagent --hook-message 'continue|quit'` directly first to check its output, then inspect the client hook command, tmux pane, and permissions.
 - **MCP connection fails**: Check `--mcp-server-port`, the client's `/mcp` URL, host, firewall, and client timeout settings.
 - **Repeated execution overwrites results**: Give each independent task its own workspace to keep progress and ToffeeUT results (`ut_project/results/` by default) separate.

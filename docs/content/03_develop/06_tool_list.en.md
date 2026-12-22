@@ -16,8 +16,8 @@ The table lists the main stage tools in single mode. Multi Subs do not expose `C
 | `GoToStage` | Switch to a reached, unskipped stage |
 | `KillCheck` / `StdCheck` | Stop a process tracked by a Checker, or inspect its stdout and stderr |
 | `StageJournal` / `AllStageJournal` / `SetCurrentStageJournal` | Read or record stage journals |
-| `StageWork` | Track and review independent stage work; enabled by `single.direct.autonomous_stage_work` |
-| `Exit` | Request exit according to current task rules |
+| `StageWork` | With `single.direct.autonomous_stage_work`, schedule independent work in unfinished stages. Use `review` before pausing for external input. It does not gate approval or completion. |
+| `Exit` | Confirm mission completion after all stages pass. Single mode finishes automatically on the last successful `Complete`. |
 
 `StageDiff` and `StageCommit` are available to the optional pass-review Agent, and operators can also use `stage_diff` and `stage_commit` in the console to inspect or record stage history. `HumanHelp` can be added via extension configuration; it is not included in the default stage tool set.
 

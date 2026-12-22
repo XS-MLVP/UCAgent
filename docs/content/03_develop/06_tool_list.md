@@ -16,8 +16,8 @@
 | `GoToStage` | 切换到已经到达且未跳过的阶段 |
 | `KillCheck` / `StdCheck` | 终止 Checker 正在跟踪的检查进程，或查看该进程的标准输出和标准错误 |
 | `StageJournal` / `AllStageJournal` / `SetCurrentStageJournal` | 读取或记录阶段日志 |
-| `StageWork` | 登记并审阅可独立处理的阶段事项，由 `single.direct.autonomous_stage_work` 启用 |
-| `Exit` | 按当前任务规则请求退出 |
+| `StageWork` | 由 `single.direct.autonomous_stage_work` 启用，调度未完成阶段的独立事项。`review` 用于暂停等待外部输入，不影响人工审批和任务完成 |
+| `Exit` | 所有阶段完成后确认任务结束。Single 在最后一次 `Complete` 通过后自动完成 |
 
 `StageDiff` 和 `StageCommit` 提供给启用的检查通过复核 Agent，操作者也可以在控制台用 `stage_diff` 和 `stage_commit` 查看或记录阶段历史。`HumanHelp` 可通过扩展配置启用，默认阶段工具组不包含它。
 

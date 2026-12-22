@@ -397,6 +397,26 @@ def test_delivery_data_surfaces_matrix_gaps_and_keeps_full_counts(monkeypatch, t
     assert data["targeted_conflicts"] == []
 
 
+def test_final_counts_come_from_current_delivery_without_stage_work(
+        monkeypatch, project, prerequisite_audits, attach_batch_checker):
+    """Only the current full-run gate can publish delivery counts."""
+    from toffee_ut.checkers import ToffeeUTDeliveryChecker
+
+    data = report_data()
+    delivery_fixture(monkeypatch, data)
+    prerequisite_audits()
+    ctx = context(project, "final")
+    write_summary_files(ctx, data)
+    checker = attach_batch_checker(ToffeeUTDeliveryChecker("final", dut="Block"))
+    monkeypatch.setattr(checker, "context", lambda: ctx)
+    assert checker.do_check(is_complete=True)[0]
+    assert "[PASS: 1 | CASE: 0]" in checker.get_stage().title()
+    data["problems"].append("native_line_coverage_review_stale")
+    passed, result = checker.do_check(is_complete=True)
+    assert not passed and result["error_code"] == "UT_FINAL_NATIVE_COVERAGE"
+    assert "PASS:" not in checker.get_stage().title()
+
+
 def test_final_allows_honest_fail_but_blocks_conflicts(
         monkeypatch, tmp_path, prerequisite_audits):
     """Delivery may report FAIL/INCOMPLETE, yet contradictory targeted evidence still closes the gate."""

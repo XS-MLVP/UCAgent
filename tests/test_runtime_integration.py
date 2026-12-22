@@ -290,12 +290,12 @@ def test_closing_rejects_synchronous_mutations_but_keeps_queries(tmp_path):
 
 
 def test_external_process_calls_real_mcp_check_complete_and_exit(tmp_path):
-    """A separate tool client traverses real gates and receives Exit before owned shutdown."""
+    """A client may still call Exit after automatic completion on an interactive host."""
     import sys
     from ucagent.interfaces.server.api_mcp import McpServer
     from ucagent.core.stage.vmanager import ToolDoCheck, ToolDoComplete, ToolDoExit, ToolSetCurrentStageJournal
 
-    host, runtime = make_host(tmp_path, exit_on_completion=True)
+    host, runtime = make_host(tmp_path, exit_on_completion=False)
     runtime.agent.cfg.set_value("mcp_server", {"init_prompt": "External lifecycle test"})
     runtime.agent.cfg.set_value("master_api.sync_workspace.on_stage_complete", False)
     runtime.control.review_stage(0, runtime.manager.control_revision, True, "Review accepted")
@@ -334,8 +334,8 @@ asyncio.run(run())
                                 capture_output=True, text=True, timeout=20)
         assert result.returncode == 0, result.stdout + result.stderr
         assert "EXIT_RESPONSE_RECEIVED" in result.stdout
-        assert host.wait(3)["instance"] == "closed"
+        assert host.snapshot()["instance"] == "ready"
         assert host.snapshot()["task_outcome"] == "completed"
     finally:
         host.request_shutdown()
-        host.wait(3)
+        assert host.wait(3)["instance"] == "closed"

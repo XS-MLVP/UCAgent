@@ -5,7 +5,7 @@
 
 ## 1. 自动退出
 
-启动 UCAgent 时加上 `--exit-on-completion`（简写 `-eoc`）。当流程通过验收、Agent 成功调用 `Exit` 后，进程就会自动退出。
+启动 UCAgent 时加上 `--exit-on-completion`（简写 `-eoc`）。Single 最后一个有效阶段通过 `Complete` 后，进程就会自动退出。
 
 在仓库根目录用 Bash 运行下面的脚本，依次用 OpenCode 验证 Adder 和 Mux。`--prepare-only` 会在 `workspace/` 下分配编号，最后一行输出[任务目录](../01_start/02_normal_mode.md)。脚本把这个路径传给启动命令，省略 `--tui` 和 `--human`，用 GNU `timeout` 把每次验证限制在两小时内。
 
@@ -41,7 +41,7 @@ ucagent --hook-message 'continue|quit'
 
 - 同名环境变量优先级高于配置文件里的 `hooks`；`continue` 和 `quit` 是内置键，默认退出提示为 `/quit`。
 - 需要使用任务专属提示词时，可以用 `'/absolute/path/to/config.yaml::my_continue|my_stop'` 显式加载。
-- 命令会根据当前任务状态输出提示：运行中返回继续提示，Agent 调用 `Exit` 后返回退出提示，等待人工审核时静默退出（退出码为 0 且无输出），由客户端 hook 读取并执行。
+- 命令会根据当前任务状态输出提示：运行中返回继续提示，任务完成后返回退出提示，等待人工审核时静默退出（退出码为 0 且无输出），由客户端 hook 读取并执行。
 
 注意，这个命令只会读取当前目录下的 `.ucagent/ucagent_info.json`。如果配置了自定义的 `vmanager.progress_file` 或 ToffeeUT 限定阶段，它可能会读到别的任务进度并给出错误的继续提示，这时请直接查看对应任务里的 `task_status` 来判断是否退出。此外，自定义提示必须显式传入配置文件路径，工作区里的 `.ucagent/setting.yaml` 不会自动生效。
 
@@ -68,7 +68,7 @@ claude mcp add --transport http ucagent http://127.0.0.1:5000/mcp
 
 ## 5. 排障
 
-- **任务没有自动退出**：确认所有阶段都已通过、Agent 调用了 `Exit`，且启动时传了 `--exit-on-completion`。
+- **任务没有自动退出**：确认所有有效阶段都已通过，且启动时传了 `--exit-on-completion`。
 - **Hook 没有触发**：先在终端单独跑一遍 `ucagent --hook-message 'continue|quit'` 看看输出是否正常，再排查客户端 hook 命令、tmux pane 和执行权限。
 - **MCP 连接失败**：核对 `--mcp-server-port`、客户端填的 `/mcp` 地址、host、防火墙以及客户端超时配置。
 - **重复执行覆盖结果**：给每个独立任务分配不同的 workspace，分别保存进度和 ToffeeUT 结果（默认位于各自的 `ut_project/results/`）。
