@@ -392,41 +392,26 @@ class SubSession:
                 actions.append(("CompleteSubStage", "Validate and complete the authorized current substage with the latest step_token. "
                                 "Finish required file review before completing the last substage. "
                                 "If scope_done=true, call SubmitTaskResult directly.", SubstageArgs, "substage"))
-        self.test_tools += [BoundTool(name=n, description=d, args_schema=a, sub=self, action=k)
+        self.test_tools += [BoundTool(name=n, description=d, args_schema=a, sub=self, action=k,
+                                      budget_category="control")
                             for n, d, a, k in actions]
         for tool in self.test_tools:
             tool.set_call_time_out(self.cfg.agent.call_time_out)
             tool.set_block_log_count(self.cfg.agent.tool_block_log_count)
             tool.set_block_log_intervals(self.cfg.agent.tool_block_log_min_interval,
                                         self.cfg.agent.tool_block_log_max_interval)
-        from ucagent.core.tools.ledger import ToolLedger, resolve_tool_ledger_config
-        ledger_enabled, record_args_sha = resolve_tool_ledger_config(self.cfg)
+        from ucagent.core.agent.session import attach_tool_governance
         service = getattr(self, "service", None)
         session_id = getattr(self, "session_id", None)
-        if ledger_enabled and service is not None and session_id is not None:
-            self.tool_ledger = ToolLedger(
-                service.workspace,
-                session_id.hex,
-                owner=getattr(self, "message_sender", "Sub"),
-                backend=self.cfg.get_value("agent.backend.key_name", getattr(self.record.profile, "backend", None) or "unknown"),
-                stage_manager=getattr(self, "stage_manager", None),
-                record_args_sha=record_args_sha,
-            )
-            for bound in self.test_tools:
-                if hasattr(bound, "set_tool_ledger"):
-                    bound.set_tool_ledger(self.tool_ledger)
-        else:
-            self.tool_ledger = None
-        from ucagent.core.tools.budget import ToolBudgetGovernor, resolve_tool_budget_config
-        if resolve_tool_budget_config(self.cfg)["enable"]:
-            self.tool_governor = ToolBudgetGovernor.from_config(
-                self.cfg, stage_manager=self.stage_manager
-            )
-            for bound in self.test_tools:
-                if hasattr(bound, "set_tool_governor"):
-                    bound.set_tool_governor(self.tool_governor)
-        else:
-            self.tool_governor = None
+        self.tool_ledger, self.tool_governor = attach_tool_governance(
+            self.cfg,
+            self.test_tools,
+            workspace=service.workspace if service is not None else None,
+            session_id=session_id.hex if session_id is not None else None,
+            owner=getattr(self, "message_sender", "Sub"),
+            backend=self.cfg.get_value("agent.backend.key_name", getattr(self.record.profile, "backend", None) or "unknown"),
+            stage_manager=getattr(self, "stage_manager", None),
+        )
         r.available_tools = [tool.name for tool in self.test_tools]
         r.capabilities = {}
         for tool in self.test_tools:

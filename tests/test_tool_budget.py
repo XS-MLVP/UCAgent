@@ -82,7 +82,8 @@ def test_category_precedence_and_control_exemption():
     )
     assert governor.category_for(_StubTool("ReadTextFile", "inspect")) == "custom_read"
     assert governor.category_for(_StubTool("MyWave", "waveform")) == "waveform"
-    assert governor.category_for(_StubTool("WaveInfo")) == "waveform"
+    assert governor.category_for(_StubTool("WaveInfo")) == "general"
+    assert governor.category_for(_StubTool("WaveInfo", "waveform")) == "waveform"
     assert governor.category_for(_StubTool("EditTextFile")) == "mutate"
     assert governor.category_for(_StubTool("UnknownTool")) == "general"
 
@@ -342,7 +343,7 @@ def test_parse_vstage_tool_budget_and_batch_reset(tmp_path):
     stage.do_check = lambda timeout=0, stage_args=None: (False, {"batch": 1})
     stage.is_batch_success = True
     stage.get_checker_list = lambda: []
-    stage.meta_get_journal = lambda: None
+    stage.meta_get_journal = lambda: "batch 1 journal"
     import threading
     fake_mgr = object.__new__(StageManager)
     fake_mgr._progress_lock = threading.RLock()
@@ -824,3 +825,292 @@ def test_unread_reference_file_exempt_from_inspect_budget():
     # Re-read after marking read obeys normal inspect budget (overrun 2 -> hard-block).
     with pytest.raises(ToolBudgetExceeded):
         reader2.invoke({"path": "Guide_Doc/bench_guide.md"})
+
+
+def test_core_budget_has_no_app_tools_and_all_app_tools_self_declare_category():
+    """Core DEFAULT_TOOL_CATEGORIES holds no application tools; each app tool declares its own."""
+    from pathlib import Path
+    import sys
+    from ucagent.core.tools.budget import DEFAULT_TOOL_CATEGORIES
+
+    core_names = set().union(*DEFAULT_TOOL_CATEGORIES.values())
+    forbidden_app_tools = {
+        "WaveInfo", "RunToffee", "RunTestCases", "BuildToffeeDUT", "CoverageInfo",
+        "ReviewCase", "ReviewUTCase", "UTBatchWrite", "UTProject",
+        "RunDesignTests", "RunDesignConsistency", "AnalyzePPA", "RunRepoValidation",
+        "InspectDesignWaveform", "ACT4Resources", "ACT4ReviewDocument", "RTL2SpecCommand",
+    }
+    assert core_names.isdisjoint(forbidden_app_tools)
+    assert "waveform" not in DEFAULT_TOOL_CATEGORIES
+    assert "SemanticSearchInGuideDoc" in DEFAULT_TOOL_CATEGORIES["inspect"]
+
+    repo = Path(__file__).resolve().parents[1]
+    for rel in (
+        "ucagent/applications/ToffeeUT/src",
+        "ucagent/applications/DesignWithPPA/src",
+        "ucagent/applications/ACT4/src",
+        "ucagent/applications/RTL2Spec/src",
+    ):
+        root = str((repo / rel).resolve())
+        if root not in sys.path:
+            sys.path.insert(0, root)
+
+    from toffee_ut.tools.build_toffee_dut import BuildToffeeDUT
+    from toffee_ut.tools.coverage_info import CoverageInfo
+    from toffee_ut.tools.review_case import ReviewCase
+    from toffee_ut.tools.review_ut_case import ReviewUTCase
+    from toffee_ut.tools.run_toffee import RunToffee
+    from toffee_ut.tools.ut_batch_write import UTBatchWrite
+    from toffee_ut.tools.ut_project import UTProject
+    from toffee_ut.tools.wave_info import WaveInfo
+    from design_with_ppa.consistency import RunDesignConsistency
+    from design_with_ppa.managed_testing import RunDesignTests
+    from design_with_ppa.ppa.tool import AnalyzePPA
+    from design_with_ppa.repo.tools import RunRepoValidation
+    from design_with_ppa.waveform import InspectDesignWaveform
+    from ucagent_act4.resource_tools import ACT4Resources
+    from ucagent_act4.review_tools import ACT4ReviewDocument
+    from rtl2spec.tools import RTL2SpecCommand
+
+    expected = [
+        (BuildToffeeDUT, "execution"),
+        (CoverageInfo, "inspect"),
+        (ReviewCase, "execution"),
+        (ReviewUTCase, "execution"),
+        (RunToffee, "execution"),
+        (UTBatchWrite, "mutate"),
+        (UTProject, "inspect"),
+        (WaveInfo, "waveform"),
+        (RunDesignConsistency, "execution"),
+        (RunDesignTests, "execution"),
+        (AnalyzePPA, "execution"),
+        (RunRepoValidation, "execution"),
+        (InspectDesignWaveform, "waveform"),
+        (ACT4Resources, "inspect"),
+        (ACT4ReviewDocument, "mutate"),
+        (RTL2SpecCommand, "execution"),
+    ]
+    gov = ToolBudgetGovernor(enabled=True)
+    for cls, cat in expected:
+        assert cls.model_fields["budget_category"].default == cat, cls.__name__
+        stub = _StubTool(name=cls.model_fields["name"].default)
+        stub.budget_category = cat
+        assert gov.category_for(stub) == cat
+
+
+def test_managed_cli_run_turn_aggregates_multiple_calls_and_resets_next_turn(tmp_path):
+    """Managed CLI backends scope turn budgets across all calls inside one run_turn()."""
+    from types import SimpleNamespace
+    from typing import ClassVar
+    from pydantic import BaseModel
+    from ucagent.core.agent.session import AgentSession
+    from ucagent.core.tools.ledger import ToolLedger
+    from ucagent.core.tools.uctool import UCTool
+    from ucagent.util.config import Config
+
+    class _Empty(BaseModel):
+        pass
+
+    class _Probe(UCTool):
+        name: str = "ProbeRead"
+        description: str = "Read probe."
+        args_schema: ClassVar[type[BaseModel]] = _Empty
+        budget_category: str = "inspect"
+        calls: int = 0
+
+        def _run(self):
+            self.calls += 1
+            return f"ok-{self.calls}"
+
+    ledger = ToolLedger(tmp_path, "cli-turn-scope", owner="Sub", backend="codex")
+    governor = ToolBudgetGovernor(
+        enabled=True,
+        turn_rules={"inspect": {"max_effective": 2, "hard_overrun": 2}},
+        stage_rules={"inspect": {"max_effective": 5, "hard_overrun": 2}},
+    )
+    tool = _Probe()
+    results = []
+
+    class _FakeCLIBackend:
+        capabilities = SimpleNamespace(model_rounds=False)
+
+        def run_turn(self, instructions, config=None, *, stream=False):
+            # Simulate 3 MCP tool calls inside a single managed CLI subprocess turn.
+            results.append(tool.invoke({}))
+            results.append(tool.invoke({}))
+            results.append(tool.invoke({}))
+            return SimpleNamespace(reason="finished")
+
+        def token_total(self):
+            return -1
+
+    owner = SimpleNamespace(
+        backend=_FakeCLIBackend(),
+        cfg=Config({"agent": {"backend": {"key_name": "codex"}}}),
+        test_tools=[tool],
+        workspace=str(tmp_path),
+        session_id="cli-turn-scope",
+        message_sender="Sub",
+    )
+    session = AgentSession(
+        owner, directory=tmp_path / "cli_sess", tool_ledger=ledger, tool_governor=governor
+    )
+    session.run_turn({"messages": []})
+    assert results[:2] == ["ok-1", "ok-2"]
+    assert isinstance(results[2], dict) and results[2]["error_code"] == "TOOL_BUDGET_CONVERGE_REQUIRED"
+    assert tool.calls == 2
+
+    # Next run_turn() resets turn counts while preserving stage counts (still 2).
+    results.clear()
+    session.run_turn({"messages": []})
+    assert results[:2] == ["ok-3", "ok-4"]
+    assert isinstance(results[2], dict) and results[2]["error_code"] == "TOOL_BUDGET_CONVERGE_REQUIRED"
+    assert governor.summary()["stage_usage"]["inspect"]["effective"] == 4
+    assert governor.summary()["turn_resets"] == 2
+
+
+def test_tool_message_json_errors_charge_trial_error_and_soft_block():
+    """JSON error payloads wrapped in LangChain ToolMessage charge trial_error consistently."""
+    import json
+    from typing import ClassVar
+    from pydantic import BaseModel
+    from ucagent.core.tools.uctool import UCTool
+
+    class _Empty(BaseModel):
+        pass
+
+    class _JsonErrTool(UCTool):
+        name: str = "JsonErrProbe"
+        description: str = "Returns JSON error dicts."
+        args_schema: ClassVar[type[BaseModel]] = _Empty
+        budget_category: str = "inspect"
+        payload: dict = {}
+
+        def _run(self):
+            return dict(self.payload)
+
+    for payload in (
+        {"error": "bad input"},
+        {"success": False},
+        {"ok": False, "error_code": "BAD_INPUT"},
+    ):
+        gov = ToolBudgetGovernor(
+            enabled=True,
+            turn_rules={"inspect": {"max_trial_error": 1, "hard_overrun": 2}},
+        )
+        tool = _JsonErrTool(payload=payload).set_tool_governor(gov)
+        first = tool.invoke({"type": "tool_call", "id": "tc1", "name": tool.name, "args": {}})
+        assert getattr(first, "status", None) != "error"
+        assert gov.summary()["turn_usage"]["inspect"]["trial_error"] == 1
+        assert gov.summary()["turn_usage"]["inspect"]["effective"] == 0
+        second = tool.invoke({"type": "tool_call", "id": "tc2", "name": tool.name, "args": {}})
+        body = json.loads(second.content)
+        assert body["error_code"] == "TOOL_BUDGET_CONVERGE_REQUIRED"
+        assert body["limit_kind"] == "trial_error"
+
+
+def test_complete_full_output_still_resets_batch_budget(tmp_path):
+    """StageManager.complete() resets tool_governor on batch_advanced even with full_output=True."""
+    import threading
+    from types import SimpleNamespace
+    from ucagent.core.stage.vmanager import StageManager
+    from ucagent.core.stage.vstage import parse_vstage
+    from ucagent.util.config import Config
+
+    root_cfg = Config(
+        {
+            "tool_budget": {"enable": True, "default_hard_overrun": 2},
+            "stage": [
+                {
+                    "name": "s1",
+                    "desc": "Stage 1",
+                    "task": ["Do work"],
+                    "checker": [],
+                    "tool_budget": {"inspect": {"max_effective": 2}},
+                }
+            ],
+        }
+    )
+    root_cfg._temp_cfg = Config({"OUT": "output"})
+    stage = parse_vstage(root_cfg, root_cfg.stage, str(tmp_path), None)[0]
+    stage.do_check = lambda timeout=0, stage_args=None, is_complete=False: (False, {"batch": 1})
+    stage.is_batch_success = True
+    stage.get_checker_list = lambda: []
+    stage.meta_get_journal = lambda: "batch 1 journal"
+    stage.meta_get_skill_usage = lambda: None
+
+    gov = ToolBudgetGovernor.from_config(root_cfg)
+    gov.record_outcome(_StubTool("ReadTextFile"), "effective")
+    assert gov.summary()["stage_usage"]["inspect"]["effective"] == 1
+
+    mgr = object.__new__(StageManager)
+    mgr._progress_lock = threading.RLock()
+    mgr._progress_updates = 0
+    mgr._progress_dirty = False
+    mgr.agent = SimpleNamespace(tool_governor=gov)
+    mgr.stages = [stage]
+    mgr.stage_index = 0
+    mgr.cfg = Config({})
+    mgr.last_check_info = None
+    mgr.validation_revision = 0
+    mgr.get_current_stage = lambda: stage
+    mgr._ignored_stage_args_keys = lambda s, a: []
+    mgr._batch_progress_action = lambda cmd: "Check"
+    mgr._build_batch_progress_summary = lambda s, info, action, idx: {"status": "batch_advanced"}
+    mgr._public_check_result = lambda data: dict(data)
+    mgr._reset_repeat_failure_state = lambda idx: None
+    mgr._compact_check_result = lambda data: data
+    mgr._record_validation = lambda op, ok, res=None: None
+    mgr._annotate_ignored_stage_args = lambda target, keys: None
+
+    result = mgr.complete(timeout=10, stage_args={"full_output": True})
+    assert result["check_pass"] is False
+    assert gov.summary()["stage_usage"] == {}
+    assert gov.summary()["turn_usage"] == {}
+
+
+def test_summary_and_status_line_reflect_stage_change_without_mutation():
+    """summary() and status_line() project live stage transitions immediately and non-mutatingly."""
+    sm = _StubStageManager(stage_index=0)
+    gov = ToolBudgetGovernor(
+        enabled=True,
+        turn_rules={"inspect": {"max_effective": 3}},
+        stage_rules={"inspect": {"max_effective": 5}},
+        stage_manager=sm,
+    )
+    gov.record_outcome(_StubTool("ReadTextFile"), "effective")
+    assert gov.summary()["stage_index"] == 0
+    assert gov.status_line() == "enabled, turn=1, stage=1, soft=0, hard=0"
+
+    # Forward transition 0 -> 1: observe immediately BEFORE any tool call.
+    sm.stage_index = 1
+    snap_fwd = gov.summary()
+    assert snap_fwd["stage_index"] == 1
+    assert snap_fwd["turn_usage"] == {}
+    assert snap_fwd["stage_usage"] == {}
+    assert snap_fwd["stage_resets"] == 1
+    assert gov.status_line() == "enabled, turn=0, stage=0, soft=0, hard=0"
+    # Verify pure read-only: internal markers did not mutate.
+    assert gov._last_stage_index == 0
+    assert gov._stage_resets == 0
+    assert gov._turn_counts["inspect"]["effective"] == 1
+
+    # Backtrack 1 -> 0: stage 0 bucket is still visible with preserved turn counts.
+    sm.stage_index = 0
+    snap_back = gov.summary()
+    assert snap_back["stage_index"] == 0
+    assert snap_back["stage_usage"]["inspect"]["effective"] == 1
+    assert snap_back["turn_usage"]["inspect"]["effective"] == 1
+    assert gov.status_line() == "enabled, turn=1, stage=1, soft=0, hard=0"
+
+    # Commit forward transition via a real call, then backtrack and observe immediately.
+    sm.stage_index = 1
+    gov.record_outcome(_StubTool("ReadTextFile"), "effective")
+    assert gov.summary()["stage_index"] == 1
+    assert gov.status_line() == "enabled, turn=1, stage=1, soft=0, hard=0"
+    sm.stage_index = 0
+    snap_ret = gov.summary()
+    assert snap_ret["stage_index"] == 0
+    assert snap_ret["stage_usage"]["inspect"]["effective"] == 1
+    assert snap_ret["turn_usage"]["inspect"]["effective"] == 1
+    assert gov._last_stage_index == 1

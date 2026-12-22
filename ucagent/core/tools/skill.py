@@ -371,6 +371,7 @@ def list_skills_in_format(
 
 class ListSkill(UCTool):
     name: str = "ListSkill"
+    budget_category: str = Field(default="control", exclude=True)
     description: str = (
         "List the specified skills you can use."
         "Returns the name, description, and path for each skill."
@@ -474,6 +475,7 @@ class ArgsRunSkillScript(BaseModel):
 
 class RunSkillScript(UCTool):
     name: str = "RunSkillScript"
+    budget_category: str = Field(default="execution", exclude=True)
     description: str = (
         "Run one or more scripts declared by available Skills. Pass commands as a "
         "real nonempty JSON array of 3-string arrays; a JSON-string encoding of the "

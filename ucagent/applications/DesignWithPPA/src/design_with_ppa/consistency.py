@@ -111,6 +111,7 @@ class RunDesignConsistency(UCTool):
     """Run the shared suite on reference and RTL backends and optionally produce PPA."""
 
     name: str = "RunDesignConsistency"
+    budget_category: str = Field(default="execution", exclude=True)
     description: str = (
         "With no arguments, run the resolved output tests in reference and RTL modes; "
         "with paths supplied, run that shared pytest suite. Require every collected "

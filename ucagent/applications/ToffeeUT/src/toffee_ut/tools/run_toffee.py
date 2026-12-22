@@ -65,52 +65,28 @@ class RunToffee(ManagerTool):
     project: str = ""
     dut: str = ""
 
+    _TRIAL_ERROR_MARKERS = (
+        "SyntaxError",
+        "IndentationError",
+        "ImportError",
+        "ModuleNotFoundError",
+        "ERROR collecting",
+        "no tests ran",
+        "Test execution failed:",
+    )
+
     def classify_budget_outcome(
-        self,
-        raw_args,
-        result=None,
-        *,
-        error: BaseException | None = None,
-        force_exit: bool = False,
+        self, raw_args, result=None, *, error: BaseException | None = None, force_exit: bool = False
     ) -> str:
-        """Charge preflight, setup, collection errors, and crashes as trial_error."""
-        import json
-        if error is not None or force_exit:
+        """Charge preflight, collection errors, and crashes as trial_error."""
+        outcome = super().classify_budget_outcome(raw_args, result, error=error, force_exit=force_exit)
+        if outcome != "effective":
+            return outcome
+        from ucagent.core.tools.ledger import unwrap_tool_payload
+        payload, _ = unwrap_tool_payload(result)
+        if isinstance(payload, str) and any(m in payload for m in self._TRIAL_ERROR_MARKERS):
             return "trial_error"
-        payload = result
-        if hasattr(payload, "content") and hasattr(payload, "tool_call_id"):
-            if getattr(payload, "status", None) == "error":
-                return "trial_error"
-            payload = payload.content
-        if isinstance(payload, str):
-            stripped = payload.strip()
-            if stripped.startswith("{"):
-                try:
-                    parsed = json.loads(stripped)
-                except (TypeError, ValueError):
-                    parsed = None
-                if isinstance(parsed, dict):
-                    payload = parsed
-        if isinstance(payload, dict):
-            if payload.get("ok") is False and payload.get("error_code"):
-                return "trial_error"
-        else:
-            text = str(payload) if payload is not None else ""
-            trial_markers = (
-                "[ERROR]",
-                "SyntaxError",
-                "IndentationError",
-                "ImportError",
-                "ModuleNotFoundError",
-                "ERROR collecting",
-                "no tests ran",
-                "Test execution failed:",
-            )
-            if any(marker in text for marker in trial_markers):
-                return "trial_error"
-        return super().classify_budget_outcome(
-            raw_args, result, error=error, force_exit=force_exit
-        )
+        return "effective"
 
     def bind(self, manager):
         """Bind once to resolved task configuration and stage cancellation ownership."""

@@ -224,7 +224,7 @@ tool_ledger:
   record_args_sha: true
 ```
 
-- 每次模型回合及其中发生的顶层工具调用追加写入 `.ucagent/telemetry/tool_ledger/<session_id>.jsonl`（该目录对 LLM 只读，首次写入时才创建文件）；嵌套调用不重复计数，不记录参数原文和返回原文。
+- 每次 `AgentSession.run_turn()` 及其中发生的顶层工具调用追加写入 `.ucagent/telemetry/tool_ledger/<session_id>.jsonl`（该目录对 LLM 只读，首次写入时才创建文件）；嵌套调用不重复计数，不记录参数原文和返回原文。对于 Codex、OpenCode 等托管 CLI 后端，一次 `run_turn()` 对应整次子进程执行，内部可能包含多次模型请求与工具调用，均归入同一回合记录。
 - `record_args_sha` 开启时仅写入参数规范化后的截断 SHA-256，用于统计同轮重复调用；设为 `false` 可关闭哈希记录。
 - 启用时，`status` 显示 `Tool Ledger` 摘要行（回合数、上一轮调用数、单轮最大调用数与失败数）；`tool_ledger.enable: false` 时不创建文件，也不改变任何行为。
 
@@ -241,8 +241,9 @@ tool_budget:
   stage: {}
 ```
 
-- 默认工具类别包括 `control`、`inspect`、`mutate`、`waveform`、`execution`（其余工具归入 `general`），可通过 `tool_categories` 按工具名覆盖；`control` 类别始终豁免，不可设置配额。
-- `turn` 与 `stage` 按类别配置规则，支持 `max_effective`（有效调用上限）、`max_trial_error`（试错/错误调用上限）与 `hard_overrun`（软拦截超限容忍次数，设为 `0` 时始终软拦截）；单个阶段可通过 `stage[].tool_budget` 覆盖全局 `stage` 规则。阶段向前推进或批次推进时会重置当前预算窗口（回退到更早阶段再前进不会重置回合计数，各阶段独立保留已用额度）。
+- 工具类别由各工具自身通过 `budget_category` 声明（内核仅保留通用内置工具的默认回退，不硬编码 Application 专属工具名），并可通过 `tool_categories` 按工具名覆盖；`control` 类别始终豁免，不可设置配额。
+- `turn` 预算的作用范围是单次 `AgentSession.run_turn()`：对 LangChain 等直连后端通常对应单次外层回合；对 Codex、OpenCode 等托管 CLI 后端，一次 `run_turn()` 可能包含多次内部 LLM 请求和工具调用，`turn` 预算会累计该次 `run_turn()` 内的全部工具调用，直到下一次 `run_turn()` 或阶段/批次向前推进时重置。
+- `turn` 与 `stage` 按类别配置规则，支持 `max_effective`（有效调用上限）、`max_trial_error`（试错/错误调用上限）与 `hard_overrun`（软拦截超限容忍次数，设为 `0` 时始终软拦截）；单个阶段可通过 `stage[].tool_budget` 覆盖全局 `stage` 规则。阶段向前推进或批次推进时会重置当前预算窗口（含 `complete(stage_args={"full_output": true})` 触发的批次推进；回退到更早阶段再前进不会重置回合计数，各阶段独立保留已用额度）。
 - 当前阶段尚未读过的 `reference_files` 通过 `ReadTextFile` 读取时享有一次按“阶段号、规范路径”串行化的豁免，避免与验收门禁死锁；读取失败会释放占位并计入 `trial_error`，标记已读后的重复读取仍按正常预算计数。
 - 超出配额时先返回 `TOOL_BUDGET_CONVERGE_REQUIRED` 软收敛诊断（跳过执行与调用计数），持续超出 `hard_overrun` 后抛出 `ToolBudgetExceeded`（经 MCP 调用时作为携带结构化诊断 JSON 的 `ToolError` 返回，避免变成不透明异常）；若 `tool_ledger` 同时启用，分别记录为 `budget_soft_blocked` 与 `budget_hard_blocked`。
 - 启用时，`status` 显示 `Tool Budget` 摘要行，`get_statistics()` 额外包含非变异的 `tool_budget` 快照；默认 `tool_budget.enable: false` 时运行时行为完全不变。

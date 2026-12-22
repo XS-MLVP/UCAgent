@@ -798,3 +798,32 @@ def test_ledger_oserror_does_not_break_succeeded_tool_call(tmp_path, monkeypatch
     assert rec is not None
     assert ledger.summary()["write_errors"] == 2
     assert "write_errors=2" in ledger.status_line()
+
+
+def test_classify_tool_outcome_unified_across_raw_tool_message_and_blocks():
+    """Error dicts classify identically as raw dicts, ToolMessage JSON strings, and text blocks."""
+    from langchain_core.messages import ToolMessage
+    from ucagent.core.tools.ledger import classify_tool_outcome
+
+    cases = [
+        ({"error": "bad input"}, "error"),
+        ({"success": False}, "error"),
+        ({"ok": False, "error_code": "BAD_INPUT"}, "error"),
+        ({"error": "request timed out"}, "timeout"),
+        ({"ok": True, "value": 42}, "ok"),
+        ({"success": True}, "ok"),
+    ]
+    for payload, expected in cases:
+        encoded = json.dumps(payload)
+        assert classify_tool_outcome(payload) == expected
+        assert classify_tool_outcome(
+            ToolMessage(content=encoded, tool_call_id="c1", name="GenericTool", status="success")
+        ) == expected
+        assert classify_tool_outcome(
+            ToolMessage(
+                content=[{"type": "text", "text": encoded}],
+                tool_call_id="c2",
+                name="GenericTool",
+                status="success",
+            )
+        ) == expected

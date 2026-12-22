@@ -54,6 +54,7 @@ def new_embed(config) -> dict:
 class SemanticSearchInGuideDoc(UCTool):
     """Semantic search in the guide documentation for verification definitions and examples."""
     name: str = "SemanticSearchInGuideDoc"
+    budget_category: str = Field(default="inspect", exclude=True)
     description: str = (
         "Semantic search in the guide documentation for verification definitions and examples. "
     )
@@ -135,6 +136,7 @@ class MemoryTool(UCTool):
 class MemoryPut(MemoryTool):
     """Save important information to long-term memory."""
     name: str = "MemoryPut"
+    budget_category: str = Field(default="mutate", exclude=True)
     description: str = (
         "Save important information to long-term memory. "
         "This tool allows you to store content in the memory store for future reference. "
@@ -158,6 +160,7 @@ class MemoryPut(MemoryTool):
 class MemoryGet(MemoryTool):
     """Retrieve information from long-term memory."""
     name: str = "MemoryGet"
+    budget_category: str = Field(default="inspect", exclude=True)
     description: str = (
         "Retrieve information from long-term memory. "
         "This tool allows you to search for content in the memory store based on a query. "

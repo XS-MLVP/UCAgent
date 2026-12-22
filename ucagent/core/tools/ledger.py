@@ -104,29 +104,66 @@ def measure_tool_result(result: Any) -> int:
         return len(str(content))
 
 
+def unwrap_tool_payload(result: Any) -> tuple[Any, bool]:
+    """Unwrap ToolMessage wrappers, text content blocks, and JSON object strings.
+
+    Returns ``(payload, is_error_status)`` so core classifiers and tool-specific
+    subclasses inspect the same normalized shape across direct, LangChain, and MCP
+    call paths.
+    """
+    content, is_msg_error = _unwrap_tool_message(result)
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str):
+                parts.append(item["text"])
+            else:
+                return content, is_msg_error
+        content = "".join(parts)
+    if isinstance(content, str):
+        stripped = content.strip()
+        if stripped.startswith("{"):
+            try:
+                parsed = json.loads(stripped)
+            except (TypeError, ValueError):
+                return content, is_msg_error
+            if isinstance(parsed, dict):
+                return parsed, is_msg_error
+    return content, is_msg_error
+
+
 def classify_tool_outcome(
     result: Any = None,
     *,
     error: BaseException | None = None,
     force_exit: bool = False,
 ) -> str:
-    """Classify a tool call outcome into ``ok``, ``error``, or ``timeout``."""
+    """Classify a tool call outcome into ``ok``, ``error``, or ``timeout``.
+
+    Applies identically across direct return values, LangChain ``ToolMessage``
+    wrappers (including JSON-encoded strings and text content blocks), and MCP
+    boundaries.
+    """
     if error is not None:
         return "timeout" if isinstance(error, TimeoutError) else "error"
     if force_exit:
         return "timeout"
-    content, is_msg_error = _unwrap_tool_message(result)
+    payload, is_msg_error = unwrap_tool_payload(result)
     if is_msg_error:
-        text = content if isinstance(content, str) else str(content)
+        text = payload if isinstance(payload, str) else str(payload)
         return "timeout" if "timed out" in text.lower() else "error"
-    if isinstance(content, dict):
-        err_val = content.get("error")
-        if isinstance(err_val, str) and "timed out" in err_val.lower():
-            return "timeout"
-        if err_val or content.get("success") is False:
+    if isinstance(payload, dict):
+        err_val = payload.get("error")
+        if err_val:
+            return "timeout" if isinstance(err_val, str) and "timed out" in err_val.lower() else "error"
+        if payload.get("success") is False:
             return "error"
-    if isinstance(content, str) and content.startswith("[ERROR]"):
-        return "timeout" if "timed out" in content.lower() else "error"
+        if payload.get("ok") is False and payload.get("error_code"):
+            return "error"
+    if isinstance(payload, str) and payload.lstrip().startswith("[ERROR]"):
+        return "timeout" if "timed out" in payload.lower() else "error"
     return "ok"
 
 

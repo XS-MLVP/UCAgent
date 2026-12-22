@@ -50,6 +50,7 @@ class UTProject(UCTool):
     """Create and inspect project artifacts without requiring a generation Skill."""
 
     name: str = "UTProject"
+    budget_category: str = Field(default="inspect", exclude=True)
     description: str = 'Query installed Toffee signatures, guides and examples (action="api"), inspect inputs, scaffold, audit, summarize, view runs or publish a CASE.'
     args_schema: type[BaseModel] = ProjectArgs
     workspace: str

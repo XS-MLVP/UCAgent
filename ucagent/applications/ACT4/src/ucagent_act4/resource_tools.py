@@ -30,6 +30,7 @@ class ACT4Resources(UCTool):
     """Read registered inputs and retain selected references without arbitrary external file access."""
 
     name: str = "ACT4Resources"
+    budget_category: str = Field(default="inspect", exclude=True)
     description: str = "Read prepared inputs without copying whole repositories. Use list/read for exploration and snapshot for ISA citations. Never modify shared inputs. During generation this tool exposes ISA sources only; after independent planning and source import, read selected assets from riscv-arch-test with file tools."
     args_schema: type[BaseModel] = ResourceArgs
     workspace: str

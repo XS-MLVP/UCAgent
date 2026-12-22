@@ -19,6 +19,53 @@ def _read_backend_tokens(backend) -> int:
     return value if type(value) is int and value >= 0 else -1
 
 
+def _resolve_backend_name(cfg, fallback: str = "unknown") -> str:
+    """Read the active backend name from resolved or raw config."""
+    if cfg is None or not callable(getattr(cfg, "get_value", None)):
+        return fallback
+    return cfg.get_value("agent.backend.key_name", cfg.get_value("backend.key_name", fallback))
+
+
+def attach_tool_governance(
+    cfg,
+    tools,
+    *,
+    workspace=None,
+    session_id: str | None = None,
+    owner: str = "Agent",
+    backend: str | None = None,
+    stage_manager=None,
+    tool_ledger=None,
+    tool_governor=None,
+):
+    """Create (when enabled) and attach ToolLedger and ToolBudgetGovernor to tools."""
+    ledger = tool_ledger
+    if ledger is None and workspace is not None and session_id:
+        enable, record_args_sha = resolve_tool_ledger_config(cfg)
+        if enable:
+            ledger = ToolLedger(
+                workspace,
+                session_id,
+                owner=owner,
+                backend=backend or _resolve_backend_name(cfg),
+                stage_manager=stage_manager,
+                record_args_sha=record_args_sha,
+            )
+    if ledger is not None:
+        for tool in tools:
+            if hasattr(tool, "set_tool_ledger"):
+                tool.set_tool_ledger(ledger)
+
+    governor = tool_governor
+    if governor is None and resolve_tool_budget_config(cfg)["enable"]:
+        governor = ToolBudgetGovernor.from_config(cfg, stage_manager=stage_manager)
+    if governor is not None:
+        for tool in tools:
+            if hasattr(tool, "set_tool_governor"):
+                tool.set_tool_governor(governor)
+    return ledger, governor
+
+
 class AgentSession:
     """Bind one owner, tool view and execution lifecycle without rebuilding workflow resources."""
 
@@ -34,51 +81,26 @@ class AgentSession:
         self.endpoint_factory = endpoint_factory or (lambda: self.mcp_factory)
         self.mcp_factory = None
         self.yield_timeout_seconds = yield_timeout_seconds
-        ledger = tool_ledger
-        if ledger is None:
-            ledger = getattr(owner, "tool_ledger", None)
-        if ledger is None:
-            workspace = getattr(owner, "ledger_workspace", None) or getattr(owner, "workspace", None)
-            cfg = getattr(owner, "cfg", None)
-            enable, record_args_sha = resolve_tool_ledger_config(cfg)
-            if enable and workspace is not None:
-                raw_session = getattr(owner, "session_id", None)
-                session_key = raw_session.hex if hasattr(raw_session, "hex") else (str(raw_session) if raw_session else self.directory.name)
-                owner_label = getattr(owner, "message_sender", None) or "Agent"
-                backend_name = (
-                    cfg.get_value("backend.key_name", "unknown")
-                    if cfg is not None and callable(getattr(cfg, "get_value", None))
-                    else "unknown"
-                )
-                ledger = ToolLedger(
-                    workspace,
-                    session_key,
-                    owner=owner_label,
-                    backend=backend_name,
-                    stage_manager=getattr(owner, "stage_manager", None),
-                    record_args_sha=record_args_sha,
-                )
+        raw_session = getattr(owner, "session_id", None)
+        session_key = (
+            raw_session.hex
+            if hasattr(raw_session, "hex")
+            else (str(raw_session) if raw_session else self.directory.name)
+        )
+        ledger, governor = attach_tool_governance(
+            getattr(owner, "cfg", None),
+            getattr(owner, "test_tools", ()),
+            workspace=getattr(owner, "ledger_workspace", None) or getattr(owner, "workspace", None),
+            session_id=session_key,
+            owner=getattr(owner, "message_sender", None) or "Agent",
+            stage_manager=getattr(owner, "stage_manager", None),
+            tool_ledger=tool_ledger if tool_ledger is not None else getattr(owner, "tool_ledger", None),
+            tool_governor=tool_governor if tool_governor is not None else getattr(owner, "tool_governor", None),
+        )
         self.tool_ledger = ledger
         owner.tool_ledger = ledger
-        if ledger is not None:
-            for tool in getattr(owner, "test_tools", ()):
-                if hasattr(tool, "set_tool_ledger"):
-                    tool.set_tool_ledger(ledger)
-        governor = tool_governor
-        if governor is None:
-            governor = getattr(owner, "tool_governor", None)
-        if governor is None:
-            cfg = getattr(owner, "cfg", None)
-            if resolve_tool_budget_config(cfg)["enable"]:
-                governor = ToolBudgetGovernor.from_config(
-                    cfg, stage_manager=getattr(owner, "stage_manager", None)
-                )
         self.tool_governor = governor
         owner.tool_governor = governor
-        if governor is not None:
-            for tool in getattr(owner, "test_tools", ()):
-                if hasattr(tool, "set_tool_governor"):
-                    tool.set_tool_governor(governor)
         owner.execution_session = self
         if owner.backend is None:
             if command:
@@ -94,7 +116,14 @@ class AgentSession:
         return self.owner.backend
 
     def run_turn(self, instructions, config=None, *, stream=False):
-        """Count a backend turn and observe managed CLI errors without setting a run deadline."""
+        """Count a backend turn and scope ledger/budget turn tracking to this call.
+
+        One ``run_turn()`` defines one ``ToolLedger`` and ``ToolBudgetGovernor`` turn
+        boundary. For managed CLI backends (such as Codex or OpenCode), a single
+        ``run_turn()`` wraps the entire subprocess invocation and may span multiple
+        internal LLM requests and MCP tool calls; turn-scoped counts accumulate across
+        them and reset on the next ``run_turn()`` or forward stage/batch progress.
+        """
         if self.before_turn is not None:
             self.before_turn()
         governor = self.tool_governor
@@ -104,14 +133,8 @@ class AgentSession:
         turn_id = None
         reason = "error"
         if ledger is not None:
-            cfg = getattr(self.owner, "cfg", None)
-            backend_key = (
-                cfg.get_value("backend.key_name", None)
-                if cfg is not None and callable(getattr(cfg, "get_value", None))
-                else None
-            )
             turn_id = ledger.open_turn(
-                backend=backend_key,
+                backend=_resolve_backend_name(getattr(self.owner, "cfg", None), None),
                 tokens_before=_read_backend_tokens(self.backend),
             )
         try:

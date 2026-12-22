@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Categorized soft/hard tool budget governance scoped by turn and stage."""
+"""Categorized soft/hard tool budget governance scoped by backend turn and stage.
+
+Each ``turn`` corresponds to one ``AgentSession.run_turn()`` boundary. For
+managed CLI backends (such as Codex or OpenCode), a single ``run_turn()`` wraps
+the entire subprocess execution and may contain multiple internal LLM requests
+and tool calls; turn budgets apply across all calls within that ``run_turn()``
+and reset on the next ``run_turn()`` or forward stage/batch progress.
+"""
 
 import posixpath
 import threading
@@ -34,18 +41,22 @@ DEFAULT_TOOL_CATEGORIES: dict[str, frozenset[str]] = {
             "CompleteToDoSteps",
             "UndoToDoSteps",
             "ResetToDo",
+            "HumanHelp",
+            "ArbitContextSummary",
         }
     ),
     "inspect": frozenset(
         {
             "ReadTextFile",
+            "ReadBinFile",
             "PathList",
             "SearchText",
             "GetFileInfo",
             "FindFiles",
-            "SemanticSearchInGuidDoc",
+            "SemanticSearchInGuideDoc",
             "MemoryGet",
             "WorkDiff",
+            "StageDiff",
         }
     ),
     "mutate": frozenset(
@@ -59,10 +70,10 @@ DEFAULT_TOOL_CATEGORIES: dict[str, frozenset[str]] = {
             "CreateDirectory",
             "MemoryPut",
             "WorkCommit",
+            "StageCommit",
         }
     ),
-    "waveform": frozenset({"WaveInfo"}),
-    "execution": frozenset({"RunToffee", "RunTestCases", "RunBashCommand", "RunSkillScript"}),
+    "execution": frozenset({"RunBashCommand", "RunSkillScript"}),
 }
 
 _TOOL_TO_DEFAULT_CATEGORY: dict[str, str] = {
@@ -347,7 +358,12 @@ class ToolBudgetGovernor:
         return None
 
     def reset_turn(self) -> None:
-        """Clear turn-scoped counters at the beginning of a new backend turn."""
+        """Clear turn-scoped counters at the beginning of a new ``AgentSession.run_turn()``.
+
+        For managed CLI backends (e.g., Codex, OpenCode), one ``run_turn()`` may
+        span multiple internal LLM requests and MCP tool calls; this reset runs
+        only when the next ``run_turn()`` begins (or on forward stage/batch progress).
+        """
         with self._lock:
             self._sync_stage_boundary()
             self._turn_counts.clear()
@@ -539,6 +555,24 @@ class ToolBudgetGovernor:
             return
         self.record_outcome(lease["category"], "exempt", lease=lease)
 
+    def _settle_lease_counters_locked(
+        self, lease: dict[str, Any], kind: str, *, release_in_flight: bool
+    ) -> None:
+        """Apply outcome and optional in-flight release to active turn and stage windows."""
+        category = lease["category"]
+        stage_index = lease["stage_index"]
+        windows = []
+        if lease["turn_epoch"] == self._turn_epoch:
+            windows.append(self._turn_counts.setdefault(category, _new_counter()))
+        if self._stage_epochs.get(stage_index, 0) == lease["stage_epoch"]:
+            s_bucket = self._stage_buckets.setdefault(stage_index, {})
+            windows.append(s_bucket.setdefault(category, _new_counter()))
+        for counter in windows:
+            if release_in_flight and counter["in_flight"] > 0:
+                counter["in_flight"] -= 1
+            if kind != "exempt":
+                counter[kind] += 1
+
     def record_outcome(
         self,
         tool: Any,
@@ -556,34 +590,13 @@ class ToolBudgetGovernor:
                 if lease.get("settled"):
                     return
                 lease["settled"] = True
-                category = lease["category"]
                 ref_key = lease.get("ref_exempt_key")
                 if ref_key is not None:
                     self._ref_exempt_in_flight.discard(ref_key)
                     if kind == "trial_error":
-                        if lease["turn_epoch"] == self._turn_epoch:
-                            t_counter = self._turn_counts.setdefault(category, _new_counter())
-                            t_counter["trial_error"] += 1
-                        stage_index = lease["stage_index"]
-                        if self._stage_epochs.get(stage_index, 0) == lease["stage_epoch"]:
-                            s_bucket = self._stage_buckets.setdefault(stage_index, {})
-                            s_counter = s_bucket.setdefault(category, _new_counter())
-                            s_counter["trial_error"] += 1
+                        self._settle_lease_counters_locked(lease, kind, release_in_flight=False)
                     return
-                if lease["turn_epoch"] == self._turn_epoch:
-                    t_counter = self._turn_counts.setdefault(category, _new_counter())
-                    if t_counter["in_flight"] > 0:
-                        t_counter["in_flight"] -= 1
-                    if kind != "exempt":
-                        t_counter[kind] += 1
-                stage_index = lease["stage_index"]
-                if self._stage_epochs.get(stage_index, 0) == lease["stage_epoch"]:
-                    s_bucket = self._stage_buckets.setdefault(stage_index, {})
-                    s_counter = s_bucket.setdefault(category, _new_counter())
-                    if s_counter["in_flight"] > 0:
-                        s_counter["in_flight"] -= 1
-                    if kind != "exempt":
-                        s_counter[kind] += 1
+                self._settle_lease_counters_locked(lease, kind, release_in_flight=True)
             return
         if kind == "exempt":
             return
@@ -597,29 +610,51 @@ class ToolBudgetGovernor:
                 counter = store.setdefault(category, _new_counter())
                 counter[kind] += 1
 
+    def _projected_view_locked(
+        self,
+    ) -> tuple[int | None, dict[str, dict[str, int]], dict[str, dict[str, int]], int]:
+        """Compute a pure read-only snapshot reflecting live stage_index without mutating state."""
+        current = self._read_stage_index()
+        if current != self._last_stage_index:
+            forward = current is not None and (
+                self._max_stage_index is None or current > self._max_stage_index
+            )
+            turn_counts = {} if forward else self._turn_counts
+            stage_counts = self._stage_buckets.get(current, {})
+            stage_resets = self._stage_resets + 1
+            return current, turn_counts, stage_counts, stage_resets
+        return (
+            self._last_stage_index,
+            self._turn_counts,
+            self._stage_buckets.get(self._last_stage_index, {}),
+            self._stage_resets,
+        )
+
     def summary(self) -> dict[str, Any]:
-        """Return a non-mutating snapshot of budget state and counters."""
+        """Return a non-mutating snapshot of live stage/turn budget state and counters."""
         with self._lock:
-            stage_counts = self._stage_buckets.get(self._last_stage_index, {})
+            stage_index, turn_counts, stage_counts, stage_resets = (
+                self._projected_view_locked()
+            )
             return {
                 "enabled": self.enabled,
-                "stage_index": self._last_stage_index,
+                "stage_index": stage_index,
                 "soft_blocked": self._soft_blocked,
                 "hard_blocked": self._hard_blocked,
                 "turn_resets": self._turn_resets,
-                "stage_resets": self._stage_resets,
-                "turn_usage": {k: dict(v) for k, v in sorted(self._turn_counts.items())},
+                "stage_resets": stage_resets,
+                "turn_usage": {k: dict(v) for k, v in sorted(turn_counts.items())},
                 "stage_usage": {k: dict(v) for k, v in sorted(stage_counts.items())},
             }
 
     def status_line(self) -> str:
-        """Render a concise one-line status summary for status displays."""
+        """Render a concise non-mutating one-line status summary for the live stage."""
         with self._lock:
             if not self.enabled:
                 return "disabled"
-            stage_counts = self._stage_buckets.get(self._last_stage_index, {})
+            _, turn_counts, stage_counts, _ = self._projected_view_locked()
             turn_total = sum(
-                c["effective"] + c["trial_error"] for c in self._turn_counts.values()
+                c["effective"] + c["trial_error"] for c in turn_counts.values()
             )
             stage_total = sum(
                 c["effective"] + c["trial_error"] for c in stage_counts.values()

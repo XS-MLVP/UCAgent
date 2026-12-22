@@ -105,6 +105,7 @@ class RTL2SpecCommand(UCTool):
     """Run the plugin's packaged commands with bounded output and progress."""
 
     name: str = "RTL2SpecCommand"
+    budget_category: str = Field(default="execution", exclude=True)
     description: str = (
         "Run XiangShan or generic RTL2Spec actions in the active workspace. XiangShan actions "
         "use third_party/XiangShan; generic actions capture a supplied Verilog/SystemVerilog "

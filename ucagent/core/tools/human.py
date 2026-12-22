@@ -21,6 +21,7 @@ class HumanHelp(UCTool):
     """Tool for human help."""
 
     name: str = "HumanHelp"
+    budget_category: str = Field(default="control", exclude=True)
     description: str = ("Ask human for help. You are an excellent agent. "
                         "Normally, do not use this tool unless you have tried every method you can "
                         "and still cannot solve the problem, in which case you can seek help from a human")

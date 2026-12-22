@@ -55,6 +55,101 @@ class ForbidExtraArgModelBase(ArgModelBase):
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
 
 
+class _ToolCallAudit:
+    """Shared ledger telemetry and budget governance lifecycle for invoke/ainvoke."""
+
+    __slots__ = (
+        "tool", "ledger", "governor", "should_record", "should_govern",
+        "raw_args", "started_wall", "started_mono", "entry_stage_index",
+        "args_chars", "args_sha", "lease",
+    )
+
+    def __init__(self, tool: "UCTool", input):
+        from ucagent.core.tools.ledger import is_nested_ledger_call, measure_tool_args
+
+        self.tool = tool
+        self.ledger = tool._tool_ledger
+        self.governor = tool._tool_governor
+        nested = is_nested_ledger_call()
+        self.should_record = self.ledger is not None and not nested
+        self.should_govern = self.governor is not None and self.governor.enabled and not nested
+        self.raw_args = tool._tool_arguments(input)
+        self.lease = None
+        if self.should_record:
+            self.started_wall = time.time()
+            self.started_mono = time.monotonic()
+            self.entry_stage_index = self.ledger.current_stage_index()
+            self.args_chars, self.args_sha = measure_tool_args(
+                self.raw_args, record_args_sha=self.ledger.record_args_sha
+            )
+
+    def record(self, outcome: str, result: Any = None) -> None:
+        if not self.should_record:
+            return
+        from ucagent.core.tools.ledger import measure_tool_result
+
+        self.ledger.record_call(
+            tool_name=self.tool.name,
+            started=self.started_wall,
+            duration_ms=int(round((time.monotonic() - self.started_mono) * 1000)),
+            outcome=outcome,
+            result_chars=measure_tool_result(result) if result is not None else 0,
+            args_chars=self.args_chars,
+            args_sha=self.args_sha,
+            stage_index=self.entry_stage_index,
+        )
+
+    def preflight(self, input) -> tuple[bool, Any]:
+        """Run disabled and budget admission checks; return ``(blocked, output)``."""
+        from ucagent.core.tools.budget import ToolBudgetExceeded
+
+        if self.tool.is_disabled:
+            msg = f"[ERROR] Tool ({self.tool.__class__.__name__}) is disabled. Reason: {self.tool.disable_reason}"
+            output = self.tool._error_output(input, msg)
+            self.record("disabled", output)
+            return True, output
+        if self.should_govern:
+            try:
+                action, diagnostic, self.lease = self.governor.acquire_admission(
+                    self.tool, raw_args=self.raw_args
+                )
+            except ToolBudgetExceeded:
+                self.record("budget_hard_blocked")
+                raise
+            if action == "soft_block":
+                output = self.tool._soft_budget_output(input, diagnostic)
+                self.record("budget_soft_blocked", output)
+                return True, output
+        return False, None
+
+    def enter(self):
+        if not (self.should_record or self.should_govern):
+            return None
+        from ucagent.core.tools.ledger import enter_ledger_call
+        return enter_ledger_call()
+
+    def exit(self, token) -> None:
+        if token is not None:
+            from ucagent.core.tools.ledger import exit_ledger_call
+            exit_ledger_call(token)
+
+    def finish(self, result: Any = None, *, error: BaseException | None = None, outcome: str | None = None) -> None:
+        from ucagent.core.tools.ledger import classify_tool_outcome
+
+        force_exit = self.tool.is_force_exit()
+        self.record(outcome or classify_tool_outcome(result, error=error, force_exit=force_exit), result)
+        if self.should_govern:
+            self.governor.record_outcome(
+                self.tool,
+                self.tool.classify_budget_outcome(self.raw_args, result, error=error, force_exit=force_exit),
+                lease=self.lease,
+            )
+
+    def release(self) -> None:
+        if self.lease is not None:
+            self.governor.release_lease(self.lease)
+
+
 class UCTool(BaseTool):
     """Base class for UCAgent tools with additional functionality."""
 
@@ -348,62 +443,10 @@ class UCTool(BaseTool):
     @output_source("tool")
     def invoke(self, input, config = None, **kwargs):
         """Run a synchronous tool under its locks with tool-scoped output metadata."""
-        from ucagent.core.tools.budget import ToolBudgetExceeded
-        from ucagent.core.tools.ledger import (
-            classify_tool_outcome,
-            enter_ledger_call,
-            exit_ledger_call,
-            is_nested_ledger_call,
-            measure_tool_args,
-            measure_tool_result,
-        )
-
-        ledger = self._tool_ledger
-        governor = self._tool_governor
-        nested = is_nested_ledger_call()
-        should_record = ledger is not None and not nested
-        should_govern = governor is not None and governor.enabled and not nested
-        raw_args = self._tool_arguments(input)
-        if should_record:
-            started_wall = time.time()
-            started_mono = time.monotonic()
-            entry_stage_index = ledger.current_stage_index()
-            args_chars, args_sha = measure_tool_args(
-                raw_args,
-                record_args_sha=ledger.record_args_sha,
-            )
-
-        def record(outcome, result=None):
-            if should_record:
-                ledger.record_call(
-                    tool_name=self.name,
-                    started=started_wall,
-                    duration_ms=int(round((time.monotonic() - started_mono) * 1000)),
-                    outcome=outcome,
-                    result_chars=measure_tool_result(result) if result is not None else 0,
-                    args_chars=args_chars,
-                    args_sha=args_sha,
-                    stage_index=entry_stage_index,
-                )
-
-        if self.is_disabled:
-            error_msg = f"[ERROR] Tool ({self.__class__.__name__}) is disabled. Reason: {self.disable_reason}"
-            output = self._error_output(input, error_msg)
-            record("disabled", output)
+        audit = _ToolCallAudit(self, input)
+        blocked, output = audit.preflight(input)
+        if blocked:
             return output
-        budget_lease = None
-        if should_govern:
-            try:
-                action, diagnostic, budget_lease = governor.acquire_admission(
-                    self, raw_args=self._tool_arguments(input)
-                )
-            except ToolBudgetExceeded:
-                record("budget_hard_blocked")
-                raise
-            if action == "soft_block":
-                output = self._soft_budget_output(input, diagnostic)
-                record("budget_soft_blocked", output)
-                return output
         call_locks = self._get_sync_call_locks(input)
         acquired_locks = []
         try:
@@ -418,74 +461,43 @@ class UCTool(BaseTool):
             fc.warning(error_msg)
             for call_lock in reversed(acquired_locks):
                 call_lock.release()
-            if budget_lease is not None:
-                governor.release_lease(budget_lease)
+            audit.release()
             output = self._error_output(input, error_msg)
-            record("busy", output)
+            audit.record("busy", output)
             return output
         except Exception as e:
             error_msg = f"[ERROR] Tool ({self.__class__.__name__}) acquire lock error: {str(e)}"
             fc.warning(error_msg)
             for call_lock in reversed(acquired_locks):
                 call_lock.release()
-            if budget_lease is not None:
-                governor.release_lease(budget_lease)
+            audit.release()
             output = self._error_output(input, error_msg)
-            record("error", output)
+            audit.record("error", output)
             return output
         try:
             self.call_count += 1
             self.is_in_call = True
-            token = enter_ledger_call() if (should_record or should_govern) else None
+            token = audit.enter()
             try:
                 output = super().invoke(input, config, **kwargs)
             except ValidationError as e:
                 error_msg = f"[ERROR] Tool ({self.__class__.__name__}) invoke error: {str(e)}"
                 fc.warning(error_msg)
                 output = self._error_output(input, error_msg)
-                record("error", output)
-                if should_govern:
-                    governor.record_outcome(
-                        self,
-                        self.classify_budget_outcome(
-                            raw_args, output, error=e, force_exit=self.is_force_exit()
-                        ),
-                        lease=budget_lease,
-                    )
+                audit.finish(output, error=e, outcome="error")
                 return output
             except BaseException as exc:
-                record(classify_tool_outcome(error=exc))
-                if should_govern:
-                    governor.record_outcome(
-                        self,
-                        self.classify_budget_outcome(
-                            raw_args, None, error=exc, force_exit=self.is_force_exit()
-                        ),
-                        lease=budget_lease,
-                    )
+                audit.finish(error=exc)
                 raise
             else:
-                record(
-                    classify_tool_outcome(output, force_exit=self.is_force_exit()),
-                    output,
-                )
-                if should_govern:
-                    governor.record_outcome(
-                        self,
-                        self.classify_budget_outcome(
-                            raw_args, output, force_exit=self.is_force_exit()
-                        ),
-                        lease=budget_lease,
-                    )
+                audit.finish(output)
                 return output
             finally:
-                if token is not None:
-                    exit_ledger_call(token)
+                audit.exit(token)
                 self.is_in_call = False
                 self.last_call_time = time.time()
         finally:
-            if budget_lease is not None:
-                governor.release_lease(budget_lease)
+            audit.release()
             for call_lock in reversed(acquired_locks):
                 call_lock.release()
 
@@ -551,62 +563,10 @@ class UCTool(BaseTool):
     @output_source("tool")
     async def ainvoke(self, input, config = None, **kwargs):
         """Run an asynchronous tool while retaining ownership through streaming cleanup."""
-        from ucagent.core.tools.budget import ToolBudgetExceeded
-        from ucagent.core.tools.ledger import (
-            classify_tool_outcome,
-            enter_ledger_call,
-            exit_ledger_call,
-            is_nested_ledger_call,
-            measure_tool_args,
-            measure_tool_result,
-        )
-
-        ledger = self._tool_ledger
-        governor = self._tool_governor
-        nested = is_nested_ledger_call()
-        should_record = ledger is not None and not nested
-        should_govern = governor is not None and governor.enabled and not nested
-        raw_args = self._tool_arguments(input)
-        if should_record:
-            started_wall = time.time()
-            started_mono = time.monotonic()
-            entry_stage_index = ledger.current_stage_index()
-            args_chars, args_sha = measure_tool_args(
-                raw_args,
-                record_args_sha=ledger.record_args_sha,
-            )
-
-        def record(outcome, result=None):
-            if should_record:
-                ledger.record_call(
-                    tool_name=self.name,
-                    started=started_wall,
-                    duration_ms=int(round((time.monotonic() - started_mono) * 1000)),
-                    outcome=outcome,
-                    result_chars=measure_tool_result(result) if result is not None else 0,
-                    args_chars=args_chars,
-                    args_sha=args_sha,
-                    stage_index=entry_stage_index,
-                )
-
-        if self.is_disabled:
-            error_msg = f"[ERROR] Tool ({self.__class__.__name__}) is disabled. Reason: {self.disable_reason}"
-            output = self._error_output(input, error_msg)
-            record("disabled", output)
+        audit = _ToolCallAudit(self, input)
+        blocked, output = audit.preflight(input)
+        if blocked:
             return output
-        budget_lease = None
-        if should_govern:
-            try:
-                action, diagnostic, budget_lease = governor.acquire_admission(
-                    self, raw_args=self._tool_arguments(input)
-                )
-            except ToolBudgetExceeded:
-                record("budget_hard_blocked")
-                raise
-            if action == "soft_block":
-                output = self._soft_budget_output(input, diagnostic)
-                record("budget_soft_blocked", output)
-                return output
         call_locks = self._get_call_locks(input)
         acquired_locks = []
         try:
@@ -620,53 +580,32 @@ class UCTool(BaseTool):
                 error_msg = f"[ERROR] Tool ({self.__class__.__name__}) is busy, get lock timeout ({self.lock_time_out} seconds). Please try again later."
                 fc.warning(error_msg)
                 output = self._error_output(input, error_msg)
-                record("busy", output)
+                audit.record("busy", output)
                 return output
             except Exception as e:
                 error_msg = f"[ERROR] Tool ({self.__class__.__name__}) acquire lock error: {str(e)}"
                 fc.warning(error_msg)
                 output = self._error_output(input, error_msg)
-                record("error", output)
+                audit.record("error", output)
                 return output
-            token = enter_ledger_call() if (should_record or should_govern) else None
+            token = audit.enter()
             try:
                 data = await self._ainvoke(input, config, **kwargs)
-                record(
-                    classify_tool_outcome(data, force_exit=self.is_force_exit()),
-                    data,
-                )
-                if should_govern:
-                    governor.record_outcome(
-                        self,
-                        self.classify_budget_outcome(
-                            raw_args, data, force_exit=self.is_force_exit()
-                        ),
-                        lease=budget_lease,
-                    )
+                audit.finish(data)
                 return data
             finally:
-                if token is not None:
-                    exit_ledger_call(token)
+                audit.exit(token)
         except Exception as e:
             error_msg = f"[ERROR] Tool ({self.__class__.__name__}) ainvoke error: {str(e)}"
             fc.warning(error_msg)
             output = self._error_output(input, error_msg)
-            record("error", output)
-            if should_govern:
-                governor.record_outcome(
-                    self,
-                    self.classify_budget_outcome(
-                        raw_args, output, error=e, force_exit=self.is_force_exit()
-                    ),
-                    lease=budget_lease,
-                )
+            audit.finish(output, error=e, outcome="error")
             return output
         except BaseException as exc:
-            record(classify_tool_outcome(error=exc))
+            audit.finish(error=exc)
             raise
         finally:
-            if budget_lease is not None:
-                governor.release_lease(budget_lease)
+            audit.release()
             for call_lock in reversed(acquired_locks):
                 call_lock.release()
 
@@ -766,6 +705,7 @@ class RoleInfo(UCTool):
     """A tool to provide role information."""
     args_schema: Optional[ArgsSchema] = EmptyArgs
     name: str = "RoleInfo"
+    budget_category: str = Field(default="control", exclude=True)
     description: str = (
         "Returns the role information of you. "
     )

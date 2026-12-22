@@ -438,10 +438,8 @@ def assemble_backend(agent, options):
         agent._startup_cleanup.callback(close_agent_resource, agent, "Langfuse shutdown", release_trace)
         agent.langfuse_handler = CallbackHandler(public_key=public_key)
 
-    from ucagent.core.agent.session import AgentSession
+    from ucagent.core.agent.session import AgentSession, attach_tool_governance
     from ucagent.core.backends.blank import BlankBackend
-    from ucagent.core.tools.budget import ToolBudgetGovernor, resolve_tool_budget_config
-    from ucagent.core.tools.ledger import ToolLedger, resolve_tool_ledger_config
     if getattr(agent, "global_agent_settings", None) is not None:
         from ucagent.core.multi_agent.global_agent.service import GlobalAgentService
         from ucagent.core.tools.global_agent import global_tools
@@ -455,47 +453,23 @@ def assemble_backend(agent, options):
         agent.multi_agent = MultiAgentService(agent, agent.multi_agent_settings)
         agent._startup_cleanup.callback(close_agent_resource, agent, "Sub-Agent shutdown", agent.multi_agent.drain)
         agent.test_tools = supervisor_tools(agent)
-    ledger_enabled, record_args_sha = resolve_tool_ledger_config(agent.cfg)
-    if ledger_enabled:
-        owner_label = (
-            getattr(agent, "message_sender", None)
-            or (
-                "Global"
-                if agent.global_agent_settings is not None
-                else "Super"
-                if agent.multi_agent_settings is not None
-                else "Agent"
-            )
-        )
-        backend_name = backend_config.get_value(
-            "backend.key_name",
-            agent.cfg.get_value(
-                "agent.backend.key_name",
-                agent.cfg.get_value("backend.key_name", "unknown"),
-            ),
-        )
-        agent.tool_ledger = ToolLedger(
-            agent.workspace,
-            agent.session_id.hex,
-            owner=owner_label,
-            backend=backend_name,
-            stage_manager=getattr(agent, "stage_manager", None),
-            record_args_sha=record_args_sha,
-        )
-        for tool in agent.test_tools:
-            if hasattr(tool, "set_tool_ledger"):
-                tool.set_tool_ledger(agent.tool_ledger)
-    else:
-        agent.tool_ledger = None
-    if resolve_tool_budget_config(agent.cfg)["enable"]:
-        agent.tool_governor = ToolBudgetGovernor.from_config(
-            agent.cfg, stage_manager=getattr(agent, "stage_manager", None)
-        )
-        for tool in agent.test_tools:
-            if hasattr(tool, "set_tool_governor"):
-                tool.set_tool_governor(agent.tool_governor)
-    else:
-        agent.tool_governor = None
+    owner_label = (
+        getattr(agent, "message_sender", None)
+        or ("Global" if agent.global_agent_settings is not None else "Super" if agent.multi_agent_settings is not None else "Agent")
+    )
+    backend_name = backend_config.get_value(
+        "backend.key_name",
+        agent.cfg.get_value("agent.backend.key_name", agent.cfg.get_value("backend.key_name", "unknown")),
+    )
+    agent.tool_ledger, agent.tool_governor = attach_tool_governance(
+        agent.cfg,
+        agent.test_tools,
+        workspace=agent.workspace,
+        session_id=agent.session_id.hex,
+        owner=owner_label,
+        backend=backend_name,
+        stage_manager=getattr(agent, "stage_manager", None),
+    )
     if agent.multi_agent_settings is not None:
         AgentSession(agent, directory=Path(agent.workspace) / ".ucagent" / "multi_agent" / agent.session_id.hex / "super",
                      before_turn=agent.multi_agent.before_backend_turn, before_model=agent.multi_agent.before_model,

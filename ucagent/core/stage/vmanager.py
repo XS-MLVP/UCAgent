@@ -39,6 +39,7 @@ _INTERNAL_STAGE_ARG_NAMES = frozenset({"is_complete"})
 
 class ManagerTool(UCTool):
     # custom vars
+    budget_category: str = Field(default="control", exclude=True)
     function: Callable = None
     args_schema: Optional[ArgsSchema] = EmptyArgs
 
@@ -219,6 +220,7 @@ class ArgStageDiff(BaseModel):
 class ToolStageDiff(ManagerTool):
     """Retrieve the differences between the current file and the file at the last `StageCommit`."""
     name: str = "StageDiff"
+    budget_category: str = Field(default="inspect", exclude=True)
     description: str = (
         "Get the differences between the current file and the file at the last `StageCommit`. \n"
         "This tool helps you to identify changes made since the last commit in the current stage. \n"
@@ -240,6 +242,7 @@ class ArgStageCommit(BaseModel):
 class ToolStageCommit(ManagerTool):
     """Commit current stage changes."""
     name: str = "StageCommit"
+    budget_category: str = Field(default="mutate", exclude=True)
     description: str = (
         "Commit current stage changes. \n"
         "This tool records your progress and changes made during the current stage. \n"
@@ -1942,6 +1945,10 @@ class StageManager(object):
         self.last_check_info["check_info"] = ck_info
         self._record_validation("Complete", ck_pass, self.last_check_info)
         self.validation_revision = getattr(self, "validation_revision", 0) + 1
+        if batch_advanced:
+            governor = getattr(getattr(self, "agent", None), "tool_governor", None)
+            if governor is not None:
+                governor.reset_stage()
         if ck_pass:
             self._reset_repeat_failure_state(self.stage_index)
             message = f"Stage {self.stage_index} completed successfully. "
@@ -1971,9 +1978,6 @@ class StageManager(object):
         if full_output and not ck_pass:
             return public_last_check_info
         if batch_advanced:
-            governor = getattr(getattr(self, "agent", None), "tool_governor", None)
-            if governor is not None:
-                governor.reset_stage()
             public_check_info = self._public_check_result(self.last_check_info)
             return self._compact_check_result(OrderedDict({
                 "complete": False,

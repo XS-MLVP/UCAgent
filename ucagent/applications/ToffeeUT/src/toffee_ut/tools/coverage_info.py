@@ -111,6 +111,7 @@ class CoverageInfo(UCTool):
     """Inspect recorded simulator counters and the current line-gap review."""
 
     name: str = "CoverageInfo"
+    budget_category: str = Field(default="inspect", exclude=True)
     description: str = "Read recorded line/branch/toggle coverage and locate reported misses. Verilator supports exact targeted delta comparisons with the published full; VCS reports cumulative metrics. Supports exact build/source/line filters."
     args_schema: type[BaseModel] = CoverageArgs
     workspace: str

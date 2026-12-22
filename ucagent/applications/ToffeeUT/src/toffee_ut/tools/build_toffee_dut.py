@@ -59,6 +59,7 @@ class BuildToffeeDUT(UCTool):
     """Build the actual supplied DUT package with predictable, bounded Picker options."""
 
     name: str = "BuildToffeeDUT"
+    budget_category: str = Field(default="execution", exclude=True)
     description: str = "Build supplied RTL using the selected Picker simulator. With an operator-registered recipe, call without arguments to build or reuse an output-bound matching package. Otherwise provide explicit RTL inputs and options. Refuses to replace existing packages."
     args_schema: type[BaseModel] = BuildArgs
     workspace: str
