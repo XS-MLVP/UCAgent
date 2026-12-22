@@ -11,6 +11,34 @@ from test_multi_agent import make_agent, stage, tool, submit_ready, finish
 from test_multi_agent_recovery import complete_recovery_stage
 
 
+def test_restored_super_final_turn_notifies_current_agent_once(tmp_path, monkeypatch):
+    """An existing end timestamp does not replace the current Super's exit notification."""
+    agent = make_agent(tmp_path)
+    install_planner(agent, monkeypatch)
+
+    def run(sub):
+        tool(sub, "EditTextFile", path="out/result.md", content="checked evidence")
+        submit_ready(sub, summary="Accepted")
+
+    agent.multi_agent.runner_factory = run
+    try:
+        agent.one_loop()
+        ended = agent.stage_manager.time_end
+        assert ended is not None and agent.is_exit()
+    finally:
+        agent._startup_cleanup.close()
+
+    restored = make_agent(tmp_path, no_history=False)
+    planner = install_planner(restored, monkeypatch)
+    try:
+        assert not restored.is_exit()
+        restored.one_loop()
+        assert planner.contexts[-1]["workflow_complete"]
+        assert restored.is_exit() and restored.stage_manager.time_end == ended
+    finally:
+        restored._startup_cleanup.close()
+
+
 @pytest.mark.parametrize("crash", [False, True])
 @pytest.mark.parametrize("interrupt_recovery", [False, True])
 def test_restart_after_last_child_requires_real_aggregate_submission(tmp_path, monkeypatch, crash, interrupt_recovery):

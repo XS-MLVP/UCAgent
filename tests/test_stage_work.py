@@ -7,6 +7,8 @@ import pytest
 
 from test_runtime_stage_control import build_runtime
 from ucagent.core.stage.vmanager import ToolStageWork
+from ucagent.core.stage.work import StageWorkLoop
+from ucagent.util.functions import load_ucagent_info
 
 
 @pytest.fixture
@@ -82,25 +84,50 @@ def test_stalled_item_does_not_block_next_and_is_not_human(work_runtime):
         work.update(manager.stages, index, "review", "", "", "not enough")
 
 
-def test_delivery_cannot_exit_before_review(work_runtime):
-    manager = work_runtime.manager
-    manager.stage_index = len(manager.stages)
-    assert not manager.exit()["exit"]
-    manager.stage_work.update(manager.stages, manager.stage_index, "review", "", "", "reviewed the report and signed runs")
-    assert manager.exit()["exit"]
-
-
-def test_delivery_exit_cannot_bypass_workflow_evidence(work_runtime):
-    """Reproduce the distinct completed-stage exit path with omitted work."""
-    manager = work_runtime.manager
-    manager.stage_index = len(manager.stages)
-    manager.stage_work.update(manager.stages, manager.stage_index, "review", "", "", "Registered report reviewed")
-    decision = Mock(side_effect=["Signed report still lists an independent coverage check", None])
+def test_stage_work_does_not_gate_approval_or_mission_completion(work_runtime, monkeypatch):
+    """Single finishes on the last required Complete, even with unreviewed work."""
+    r = work_runtime
+    manager = r.manager
+    manager.skip_stage(2)
+    decision = Mock(return_value="Outstanding handoff evidence")
     manager.runtime_hooks = [SimpleNamespace(stage_work_handoff_blocker=decision)]
-    result = manager.exit()
-    assert not result["exit"] and "independent coverage check" in result["message"]
-    assert manager.exit()["exit"]
-    assert decision.call_count == 2
+    manager.completion_callback = Mock(wraps=r.agent.exit)
+    manager.tool_stage_work("ready", "first", "Inspect report", "run-a")
+    manager.set_current_stage_journal("First stage")
+    assert not manager.complete(2)["complete"] and r.agent._need_human
+    r.control.review_stage(0, manager.control_revision, True, "Approved")
+    loop = StageWorkLoop(manager, 2)
+    before = loop.before_round()
+    assert manager.complete(2)["complete"]
+    assert loop.after_round(before, False, True) == (None, None)
+    assert not manager.exit()["exit"] and manager.time_end is None
+    manager.tool_stage_work("human", "owner", "Ask owner", "missing input")
+    manager.set_current_stage_journal("Final stage")
+    before = loop.before_round()
+    now = manager.time_begin + 30
+    monkeypatch.setattr("ucagent.core.stage.vmanager.time", SimpleNamespace(time=lambda: now))
+    result = manager.complete(2)
+    assert result["complete"] and "StageWork" not in result["message"]
+    assert manager.stage_index == 3 and r.agent.is_exit()
+    assert load_ucagent_info(manager.workspace)["time_end"] == now
+    now += 60
+    assert loop.after_round(before, True, True) == (None, None)
+    assert "StageWork" not in manager.get_current_tips()
+    assert manager.exit()["exit"] and manager.get_time_cost() == pytest.approx(30)
+    manager.completion_callback.assert_called_once_with()
+    decision.assert_not_called()
+
+
+def test_resume_after_last_acceptance_does_not_schedule_more_work(tmp_path):
+    """A saved, fully accepted stage list can finish even if Exit was never recorded."""
+    saved = {"all_completed": True, "stage_index": 3, "time_end": None,
+             "stages_info": {str(i): {"is_completed": True} for i in range(3)}}
+    r = build_runtime(tmp_path, saved=saved, autonomous=True)
+    try:
+        assert r.agent.is_exit() and r.manager.time_end is not None
+        assert load_ucagent_info(str(tmp_path))["is_agent_exit"]
+    finally:
+        assert r.owner.close(3)["closed"]
 
 
 def _checked_inventory(manager):

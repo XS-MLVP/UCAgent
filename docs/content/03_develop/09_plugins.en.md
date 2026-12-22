@@ -406,7 +406,7 @@ List zero-argument factories in `Plugin.runtime_hooks`. Factories run in plugin 
 | `snapshot_sections(cfg)` | Return a `dict` derived from the resolved configuration, with unique nonempty string keys. Values must be JSON-safe and contain no secrets. Reserved or duplicate keys stop startup. |
 | `validate_runtime_snapshot(data)` | Check the full snapshot after all contributions and framework validation, before writing `.ucagent/runtime_config.json`. Raise `ValueError` on invalid data. Calling `load_runtime_config` separately does not rerun plugin validation. |
 | `on_stage_start(workspace)` | Runs before the stage's entry commands when first reached. Restoring an already reached stage does not repeat this call. |
-| `stage_work_handoff_blocker(manager)` | Read-only check before autonomous StageWork pauses for external input or exits after completion. Return `None` to continue checking or a nonempty instruction to defer handoff. The first blocker wins; exceptions and invalid returns also defer handoff. This cannot grant acceptance or human approval. |
+| `stage_work_handoff_blocker(manager)` | Read-only check only before StageWork pauses an unfinished stage for external input. Return `None` to continue checking or a nonempty instruction to defer handoff. The first blocker wins; exceptions and invalid returns also defer handoff. This cannot grant acceptance or human approval. |
 
 Reserved keys: `schema_version`, `DUT`, `OUT`, `ucagent_python_path`, `plugin_python_paths`, `runtime_options`, `plugin_options`, `launch_context`. This example declares the task YAML section `audit` in `config_sections` and uses `runtime_hooks` to export `audit.enabled` as `example_audit.enabled` in the snapshot:
 

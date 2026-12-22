@@ -588,6 +588,7 @@ def test_final_child_without_task_submission_cannot_complete_workflow(tmp_path, 
     try:
         value.one_loop()
         assert value.stage_manager.get_current_stage() is None
+        assert value.stage_manager.time_end is None and not value.is_exit()
         assert value.multi_agent.workflow_state == "waiting_human"
         assert value.multi_agent.issue["kind"] == "execution"
         assert value.multi_agent.issue["category"] == "sub_timeout"

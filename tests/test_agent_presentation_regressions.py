@@ -1,4 +1,5 @@
 """End-to-end boundaries for presentation caching, browsing and durable capture."""
+import asyncio
 import copy
 from types import SimpleNamespace
 import pytest
@@ -301,9 +302,12 @@ async def test_global_retries_late_children_until_confirmed(global_session):
     row.update(process_status='stopped', children=[], cmd_api={'status': 'stopped'})
     app = GlobalApp(frontend)
     async with app.run_test(size=(120, 38)) as pilot:
-        await pilot.pause(.2)
         app.global_timer.stop()
-        await app.refresh_global()
+        # The first asynchronous refresh may still be loading the child page.
+        async with asyncio.timeout(5):
+            while app.refreshing or task not in app.child_pages:
+                await pilot.pause(.02)
+                await app.refresh_global()
         assert not app.child_pages[task]['children']
         row['children'] = [{'sub_id': 'stage-001-prepare-sub-001', 'status': 'verified'}]
         app.child_pages[task]['loaded_at'] -= 6
