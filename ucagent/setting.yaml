@@ -207,6 +207,11 @@ tools:
   ignore_tools: ["WorkDiff", "WorkCommit", "RunBashCommand"] # List of tool names to ignore
   selected_tools: []     # List of tool names to enable, if empty, all tools are enabled except those in ignore_tools
 
+# Turn-level tool call telemetry ledger (observation only; written under .ucagent/telemetry/tool_ledger/)
+tool_ledger:
+  enable: true
+  record_args_sha: true
+
 tui:
   task_width: 84
   console_height: 13

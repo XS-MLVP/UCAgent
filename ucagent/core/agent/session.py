@@ -3,13 +3,27 @@
 from pathlib import Path
 
 from ucagent.core.backends import get_backend
+from ucagent.core.tools.ledger import ToolLedger, resolve_tool_ledger_config
+
+
+def _read_backend_tokens(backend) -> int:
+    """Return a non-negative integer total token count, or -1 if unavailable."""
+    metric = getattr(backend, "token_total", None)
+    if not callable(metric):
+        return -1
+    try:
+        value = metric()
+    except Exception:
+        return -1
+    return value if type(value) is int and value >= 0 else -1
 
 
 class AgentSession:
     """Bind one owner, tool view and execution lifecycle without rebuilding workflow resources."""
 
     def __init__(self, owner, *, directory, endpoint_factory=None, before_turn=None,
-                 before_model=None, yielded=None, yield_timeout_seconds=5, command=()):
+                 before_model=None, yielded=None, yield_timeout_seconds=5, command=(),
+                 tool_ledger=None):
         """Reuse the owner's backend when present; otherwise use the shared backend factory."""
         self.owner = owner
         self.directory = Path(directory)
@@ -19,6 +33,36 @@ class AgentSession:
         self.endpoint_factory = endpoint_factory or (lambda: self.mcp_factory)
         self.mcp_factory = None
         self.yield_timeout_seconds = yield_timeout_seconds
+        ledger = tool_ledger
+        if ledger is None:
+            ledger = getattr(owner, "tool_ledger", None)
+        if ledger is None:
+            workspace = getattr(owner, "ledger_workspace", None) or getattr(owner, "workspace", None)
+            cfg = getattr(owner, "cfg", None)
+            enable, record_args_sha = resolve_tool_ledger_config(cfg)
+            if enable and workspace is not None:
+                raw_session = getattr(owner, "session_id", None)
+                session_key = raw_session.hex if hasattr(raw_session, "hex") else (str(raw_session) if raw_session else self.directory.name)
+                owner_label = getattr(owner, "message_sender", None) or "Agent"
+                backend_name = (
+                    cfg.get_value("backend.key_name", "unknown")
+                    if cfg is not None and callable(getattr(cfg, "get_value", None))
+                    else "unknown"
+                )
+                ledger = ToolLedger(
+                    workspace,
+                    session_key,
+                    owner=owner_label,
+                    backend=backend_name,
+                    stage_manager=getattr(owner, "stage_manager", None),
+                    record_args_sha=record_args_sha,
+                )
+        self.tool_ledger = ledger
+        owner.tool_ledger = ledger
+        if ledger is not None:
+            for tool in getattr(owner, "test_tools", ()):
+                if hasattr(tool, "set_tool_ledger"):
+                    tool.set_tool_ledger(ledger)
         owner.execution_session = self
         if owner.backend is None:
             if command:
@@ -37,9 +81,24 @@ class AgentSession:
         """Count a backend turn and observe managed CLI errors without setting a run deadline."""
         if self.before_turn is not None:
             self.before_turn()
+        ledger = self.tool_ledger
+        turn_id = None
+        reason = "error"
+        if ledger is not None:
+            cfg = getattr(self.owner, "cfg", None)
+            backend_key = (
+                cfg.get_value("backend.key_name", None)
+                if cfg is not None and callable(getattr(cfg, "get_value", None))
+                else None
+            )
+            turn_id = ledger.open_turn(
+                backend=backend_key,
+                tokens_before=_read_backend_tokens(self.backend),
+            )
         try:
             result = self.backend.run_turn(instructions, config, stream=stream)
         except Exception as error:
+            reason = "cancelled" if isinstance(error, InterruptedError) else "error"
             # LangChain records provider failures at its request boundary; command
             # backends expose failures only after their managed turn returns.
             if not self.backend.capabilities.model_rounds:
@@ -53,6 +112,7 @@ class AgentSession:
                         observer("supervisor_backend", error=error, phase="turn")
             raise
         else:
+            reason = getattr(result, "reason", "finished")
             if not self.backend.capabilities.model_rounds:
                 observer = getattr(self.owner, "observe_backend_success", None)
                 if callable(observer):
@@ -63,6 +123,13 @@ class AgentSession:
                     if callable(observer):
                         observer("supervisor_backend")
             return result
+        finally:
+            if ledger is not None and turn_id is not None:
+                ledger.close_turn(
+                    turn_id,
+                    reason=reason,
+                    tokens_after=_read_backend_tokens(self.backend),
+                )
 
     def close(self):
         """Drain the backend before revoking its owned process, model or endpoint resources."""

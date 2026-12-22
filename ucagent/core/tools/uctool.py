@@ -145,6 +145,7 @@ class UCTool(BaseTool):
     )
     _async_lock: asyncio.Lock = PrivateAttr(default=None)
     _sync_lock: Any = PrivateAttr(default_factory=threading.RLock)
+    _tool_ledger: Any = PrivateAttr(default=None)
 
     @property
     def async_lock(self) -> asyncio.Lock:
@@ -313,9 +314,44 @@ class UCTool(BaseTool):
     @output_source("tool")
     def invoke(self, input, config = None, **kwargs):
         """Run a synchronous tool under its locks with tool-scoped output metadata."""
+        from ucagent.core.tools.ledger import (
+            classify_tool_outcome,
+            enter_ledger_call,
+            exit_ledger_call,
+            is_nested_ledger_call,
+            measure_tool_args,
+            measure_tool_result,
+        )
+
+        ledger = self._tool_ledger
+        should_record = ledger is not None and not is_nested_ledger_call()
+        if should_record:
+            started_wall = time.time()
+            started_mono = time.monotonic()
+            entry_stage_index = ledger.current_stage_index()
+            args_chars, args_sha = measure_tool_args(
+                self._tool_arguments(input),
+                record_args_sha=ledger.record_args_sha,
+            )
+
+        def record(outcome, result=None):
+            if should_record:
+                ledger.record_call(
+                    tool_name=self.name,
+                    started=started_wall,
+                    duration_ms=int(round((time.monotonic() - started_mono) * 1000)),
+                    outcome=outcome,
+                    result_chars=measure_tool_result(result) if result is not None else 0,
+                    args_chars=args_chars,
+                    args_sha=args_sha,
+                    stage_index=entry_stage_index,
+                )
+
         if self.is_disabled:
             error_msg = f"[ERROR] Tool ({self.__class__.__name__}) is disabled. Reason: {self.disable_reason}"
-            return self._error_output(input, error_msg)
+            output = self._error_output(input, error_msg)
+            record("disabled", output)
+            return output
         call_locks = self._get_sync_call_locks(input)
         acquired_locks = []
         try:
@@ -330,23 +366,41 @@ class UCTool(BaseTool):
             fc.warning(error_msg)
             for call_lock in reversed(acquired_locks):
                 call_lock.release()
-            return self._error_output(input, error_msg)
+            output = self._error_output(input, error_msg)
+            record("busy", output)
+            return output
         except Exception as e:
             error_msg = f"[ERROR] Tool ({self.__class__.__name__}) acquire lock error: {str(e)}"
             fc.warning(error_msg)
             for call_lock in reversed(acquired_locks):
                 call_lock.release()
-            return self._error_output(input, error_msg)
+            output = self._error_output(input, error_msg)
+            record("error", output)
+            return output
         try:
             self.call_count += 1
             self.is_in_call = True
+            token = enter_ledger_call() if should_record else None
             try:
-                return super().invoke(input, config, **kwargs)
+                output = super().invoke(input, config, **kwargs)
             except ValidationError as e:
                 error_msg = f"[ERROR] Tool ({self.__class__.__name__}) invoke error: {str(e)}"
                 fc.warning(error_msg)
-                return self._error_output(input, error_msg)
+                output = self._error_output(input, error_msg)
+                record("error", output)
+                return output
+            except BaseException as exc:
+                record(classify_tool_outcome(error=exc))
+                raise
+            else:
+                record(
+                    classify_tool_outcome(output, force_exit=self.is_force_exit()),
+                    output,
+                )
+                return output
             finally:
+                if token is not None:
+                    exit_ledger_call(token)
                 self.is_in_call = False
                 self.last_call_time = time.time()
         finally:
@@ -415,9 +469,44 @@ class UCTool(BaseTool):
     @output_source("tool")
     async def ainvoke(self, input, config = None, **kwargs):
         """Run an asynchronous tool while retaining ownership through streaming cleanup."""
+        from ucagent.core.tools.ledger import (
+            classify_tool_outcome,
+            enter_ledger_call,
+            exit_ledger_call,
+            is_nested_ledger_call,
+            measure_tool_args,
+            measure_tool_result,
+        )
+
+        ledger = self._tool_ledger
+        should_record = ledger is not None and not is_nested_ledger_call()
+        if should_record:
+            started_wall = time.time()
+            started_mono = time.monotonic()
+            entry_stage_index = ledger.current_stage_index()
+            args_chars, args_sha = measure_tool_args(
+                self._tool_arguments(input),
+                record_args_sha=ledger.record_args_sha,
+            )
+
+        def record(outcome, result=None):
+            if should_record:
+                ledger.record_call(
+                    tool_name=self.name,
+                    started=started_wall,
+                    duration_ms=int(round((time.monotonic() - started_mono) * 1000)),
+                    outcome=outcome,
+                    result_chars=measure_tool_result(result) if result is not None else 0,
+                    args_chars=args_chars,
+                    args_sha=args_sha,
+                    stage_index=entry_stage_index,
+                )
+
         if self.is_disabled:
             error_msg = f"[ERROR] Tool ({self.__class__.__name__}) is disabled. Reason: {self.disable_reason}"
-            return self._error_output(input, error_msg)
+            output = self._error_output(input, error_msg)
+            record("disabled", output)
+            return output
         call_locks = self._get_call_locks(input)
         acquired_locks = []
         try:
@@ -430,16 +519,35 @@ class UCTool(BaseTool):
             except asyncio.TimeoutError:
                 error_msg = f"[ERROR] Tool ({self.__class__.__name__}) is busy, get lock timeout ({self.lock_time_out} seconds). Please try again later."
                 fc.warning(error_msg)
-                return self._error_output(input, error_msg)
+                output = self._error_output(input, error_msg)
+                record("busy", output)
+                return output
             except Exception as e:
                 error_msg = f"[ERROR] Tool ({self.__class__.__name__}) acquire lock error: {str(e)}"
                 fc.warning(error_msg)
-                return self._error_output(input, error_msg)
-            return await self._ainvoke(input, config, **kwargs)
+                output = self._error_output(input, error_msg)
+                record("error", output)
+                return output
+            token = enter_ledger_call() if should_record else None
+            try:
+                data = await self._ainvoke(input, config, **kwargs)
+                record(
+                    classify_tool_outcome(data, force_exit=self.is_force_exit()),
+                    data,
+                )
+                return data
+            finally:
+                if token is not None:
+                    exit_ledger_call(token)
         except Exception as e:
             error_msg = f"[ERROR] Tool ({self.__class__.__name__}) ainvoke error: {str(e)}"
             fc.warning(error_msg)
-            return self._error_output(input, error_msg)
+            output = self._error_output(input, error_msg)
+            record("error", output)
+            return output
+        except BaseException as exc:
+            record(classify_tool_outcome(error=exc))
+            raise
         finally:
             for call_lock in reversed(acquired_locks):
                 call_lock.release()
@@ -512,6 +620,15 @@ class UCTool(BaseTool):
         if self.pre_call_back is None:
             return
         self.pre_call_back(*args, **kwargs)
+
+    def set_tool_ledger(self, ledger):
+        """Attach a session-owned ToolLedger for top-level invocation telemetry."""
+        self._tool_ledger = ledger
+        return self
+
+    def get_tool_ledger(self):
+        """Return the attached ToolLedger, if any."""
+        return self._tool_ledger
 
     def set_pre_call_back(self, func):
         self.pre_call_back = func

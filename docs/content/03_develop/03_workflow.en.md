@@ -214,4 +214,18 @@ In rounds with new validation, a stage transition, a passing check, batch progre
 
 The ordinary loop pauses at the threshold and preserves the task and artifacts. Address the failure, then enter `loop` in the console to continue. With `single.direct.autonomous_stage_work` enabled, the work list can first direct the agent to other independent work or schedule one recovery attempt. A blocked backend call remains subject to backend timeout and interruption controls.
 
+## 10. Turn Tool Ledger
+
+`tool_ledger` configures observation-only per-turn tool telemetry (both options default to `true`):
+
+```yaml
+tool_ledger:
+  enable: true
+  record_args_sha: true
+```
+
+- Each backend turn and its top-level tool invocations are appended to `.ucagent/telemetry/tool_ledger/<session_id>.jsonl` (read-only to the LLM, created lazily on first write). Nested tool calls are deduplicated, and raw arguments and results are never stored.
+- When `record_args_sha` is `true`, only a truncated SHA-256 of canonicalized arguments is recorded to detect duplicate calls within a turn.
+- When enabled, `status` includes a `Tool Ledger` summary line (turn count, last/max calls per turn, and errors). Setting `tool_ledger.enable: false` creates no files and leaves runtime behavior unchanged.
+
 Next: Run the [Mini Example](08_mini_example.md) first, then learn [Custom Tools](05_customize.md), [Template Files](04_template.md), and [Plugins](09_plugins.md) as needed.

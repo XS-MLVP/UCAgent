@@ -198,6 +198,7 @@ class SubSession:
         self.backend = None
         self.closed = False
         self.test_tools = []
+        self.tool_ledger = None
         self.suppress_tool_result_messages = False
         from .view import SubDisplay
         self.display = SubDisplay(self)
@@ -389,6 +390,22 @@ class SubSession:
             tool.set_block_log_count(self.cfg.agent.tool_block_log_count)
             tool.set_block_log_intervals(self.cfg.agent.tool_block_log_min_interval,
                                         self.cfg.agent.tool_block_log_max_interval)
+        from ucagent.core.tools.ledger import ToolLedger, resolve_tool_ledger_config
+        ledger_enabled, record_args_sha = resolve_tool_ledger_config(self.cfg)
+        if ledger_enabled:
+            self.tool_ledger = ToolLedger(
+                self.service.workspace,
+                self.session_id.hex,
+                owner=self.message_sender,
+                backend=self.cfg.get_value("agent.backend.key_name", getattr(self.record.profile, "backend", None) or "unknown"),
+                stage_manager=self.stage_manager,
+                record_args_sha=record_args_sha,
+            )
+            for bound in self.test_tools:
+                if hasattr(bound, "set_tool_ledger"):
+                    bound.set_tool_ledger(self.tool_ledger)
+        else:
+            self.tool_ledger = None
         r.available_tools = [tool.name for tool in self.test_tools]
         r.capabilities = {}
         for tool in self.test_tools:
@@ -554,7 +571,8 @@ class SubSession:
             yielded=lambda: self.record.result is not None,
             endpoint_factory=lambda: self.service.endpoint_factory,
             yield_timeout_seconds=self.cfg.agent.session.yield_timeout_seconds,
-            command=self.record.profile.command)
+            command=self.record.profile.command,
+            tool_ledger=self.tool_ledger)
         self.ensure_active()
         prompt = self.cfg.get_value("multi.sub.prompt", "")
         system = getattr(self.parent, "_business_system_prompt", "") + "\n" + self.record.profile.system + "\n" + prompt

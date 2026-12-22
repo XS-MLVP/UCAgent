@@ -214,4 +214,18 @@ PYTHONPATH=. python3 ../../ucagent.py ./output Calculator \
 
 普通循环达到阈值后暂停并保留任务和产物。处理对应失败后，可在控制台输入 `loop` 继续。启用 `single.direct.autonomous_stage_work` 时，阶段工作列表可先处理其他独立事项或安排一次恢复尝试。单次后端调用的阻塞仍由后端超时和中断机制处理。
 
+## 10. 单轮工具调用台账
+
+`tool_ledger` 为只观测、不拦截的回合内工具遥测开关，默认全部开启：
+
+```yaml
+tool_ledger:
+  enable: true
+  record_args_sha: true
+```
+
+- 每次模型回合及其中发生的顶层工具调用追加写入 `.ucagent/telemetry/tool_ledger/<session_id>.jsonl`（该目录对 LLM 只读，首次写入时才创建文件）；嵌套调用不重复计数，不记录参数原文和返回原文。
+- `record_args_sha` 开启时仅写入参数规范化后的截断 SHA-256，用于统计同轮重复调用；设为 `false` 可关闭哈希记录。
+- 启用时，`status` 显示 `Tool Ledger` 摘要行（回合数、上一轮调用数、单轮最大调用数与失败数）；`tool_ledger.enable: false` 时不创建文件，也不改变任何行为。
+
 下一步：先运行 [Mini 示例](08_mini_example.md)，再根据需要学习[定制工具](05_customize.md)、[模板文件](04_template.md)和[插件](09_plugins.md)。
