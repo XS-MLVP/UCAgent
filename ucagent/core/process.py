@@ -49,3 +49,24 @@ class LocalExecutor:
             text=True,
         )
         return ExecutionResult(process.returncode, process.stdout, process.stderr)
+
+
+class ProcessDispatcher:
+    """Select an executor by profile for each process invocation."""
+
+    def __init__(self, profiles: Mapping[str, ProcessExecutor] | None = None):
+        """Use local execution by default, or only the profiles supplied by the caller."""
+        self._profiles: dict[str, ProcessExecutor] = (
+            {"default": LocalExecutor()} if profiles is None else dict(profiles)
+        )
+
+    def resolve(self, profile: str = "default") -> ProcessExecutor:
+        """Return the requested executor or fail before launching an unmapped command."""
+        try:
+            return self._profiles[profile]
+        except KeyError:
+            raise ValueError(f"Unknown process profile {profile!r}") from None
+
+    def run(self, request: ExecutionRequest, *, profile: str = "default") -> ExecutionResult:
+        """Run once on the selected executor and propagate any launch error or timeout."""
+        return self.resolve(profile).run(request)

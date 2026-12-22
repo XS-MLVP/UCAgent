@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from ucagent.core.process import ExecutionRequest, ExecutionResult, LocalExecutor
+from ucagent.core.process import ExecutionRequest, ExecutionResult, LocalExecutor, ProcessDispatcher
 from ucagent.core.tools.bash import RunBashCommand
 from ucagent.core.tools.uctool import to_mcp_tool
 
@@ -18,6 +18,29 @@ def test_local_executor_literal_arguments(tmp_path):
         cwd=str(tmp_path),
     )
     assert LocalExecutor().run(request) == ExecutionResult(3, argument + "\n", "")
+
+
+def test_process_profile_per_call():
+    """A named call must not affect the executor selected for the next call."""
+    default, simulation = Mock(), Mock()
+    processes = ProcessDispatcher({"default": default, "simulation": simulation})
+    request = ExecutionRequest(("simulate",))
+    assert processes.resolve("simulation") is simulation
+    assert processes.run(request, profile="simulation") is simulation.run.return_value
+    assert processes.run(request) is default.run.return_value
+    simulation.run.assert_called_once_with(request)
+    default.run.assert_called_once_with(request)
+
+
+def test_missing_process_profile():
+    """An explicit mapping must never silently reroute an unmapped call."""
+    backend = Mock()
+    processes = ProcessDispatcher({"default": backend})
+    with pytest.raises(ValueError, match="simulation"):
+        processes.run(ExecutionRequest(("simulate",)), profile="simulation")
+    with pytest.raises(ValueError, match="default"):
+        ProcessDispatcher({}).resolve()
+    backend.run.assert_not_called()
 
 
 def test_bash_workspace_and_environment(tmp_path, monkeypatch):
@@ -70,7 +93,7 @@ def test_bash_injected_executor(tmp_path, monkeypatch):
     monkeypatch.setenv("UCA_TEST_HOST_ONLY", "private")
     backend = Mock()
     backend.run.return_value = ExecutionResult(returncode=0, stdout="simulated", stderr="")
-    tool = RunBashCommand(str(tmp_path), process_executor=backend)
+    tool = RunBashCommand(str(tmp_path), processes=ProcessDispatcher({"default": backend}))
     command = 'printf "%s" "$VALUE" | cat'
     result = tool.invoke({"command": command, "env_vars": {"VALUE": "two words"}})
     assert result == "[RETURN]\nCommand executed successfully.\nSTDOUT:\nsimulated"
@@ -85,10 +108,11 @@ def test_bash_injected_executor(tmp_path, monkeypatch):
 def test_bash_rejects_before_dispatch(tmp_path):
     """Prohibited commands and missing workspaces must not reach the backend."""
     backend = Mock()
-    tool = RunBashCommand(str(tmp_path), process_executor=backend)
+    processes = ProcessDispatcher({"default": backend})
+    tool = RunBashCommand(str(tmp_path), processes=processes)
     assert tool.invoke({"command": "sudo true"}).startswith("[ERROR] Command contains prohibited")
     missing = tmp_path / "missing"
-    tool = RunBashCommand(str(missing), process_executor=backend)
+    tool = RunBashCommand(str(missing), processes=processes)
     assert tool.invoke({"command": "true"}) == f"[ERROR] Working directory '{missing}' does not exist."
     backend.run.assert_not_called()
 
@@ -97,7 +121,7 @@ def test_bash_backend_failure(tmp_path):
     """Report the backend error without retrying the command locally."""
     backend = Mock()
     backend.run.side_effect = OSError("backend unavailable")
-    tool = RunBashCommand(str(tmp_path), process_executor=backend)
+    tool = RunBashCommand(str(tmp_path), processes=ProcessDispatcher({"default": backend}))
     assert tool.invoke({"command": "touch marker"}) == "[ERROR] Execution failed: backend unavailable"
     backend.run.assert_called_once()
     assert not (tmp_path / "marker").exists()

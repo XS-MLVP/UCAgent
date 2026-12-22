@@ -3,7 +3,7 @@
 
 from typing import Optional, Dict
 from ucagent.util.log import info, str_return, str_error
-from ucagent.core.process import ExecutionRequest, LocalExecutor, ProcessExecutor
+from ucagent.core.process import ExecutionRequest, ProcessDispatcher
 from ucagent.core.tools.uctool import UCTool
 
 from langchain_core.callbacks import (
@@ -33,7 +33,7 @@ class RunBashCommand(UCTool):
     args_schema: type[BaseModel] = RunBashCommandInput
     workspace: str = Field(default=".", description="Workspace root directory.")
 
-    _process_executor: ProcessExecutor = PrivateAttr()
+    _processes: ProcessDispatcher = PrivateAttr()
 
     def _run(self, 
              command: str, 
@@ -101,7 +101,7 @@ class RunBashCommand(UCTool):
                 env_overrides=dict(env_vars or {}),
                 timeout_s=timeout,
             )
-            process = self._process_executor.run(request)
+            process = self._processes.run(request)
 
             stdout = process.stdout
             stderr = process.stderr
@@ -132,8 +132,8 @@ class RunBashCommand(UCTool):
         except Exception as e:
             return str_error(f"Execution failed: {str(e)}")
     
-    def __init__(self, workspace: str, *, process_executor: ProcessExecutor | None = None):
-        """Bind the workspace and an optional host-supplied process executor."""
+    def __init__(self, workspace: str, *, processes: ProcessDispatcher | None = None):
+        """Use the Agent's dispatcher or a local default for standalone calls."""
         super().__init__()
         self.workspace = os.path.abspath(workspace)
-        self._process_executor = process_executor if process_executor is not None else LocalExecutor()
+        self._processes = processes if processes is not None else ProcessDispatcher()
