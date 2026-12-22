@@ -1,0 +1,29 @@
+output: uvm_project
+template: null
+manager_tools: []
+write_dirs: ['{OUT}']
+
+mission:
+  name: '{DUT} expected behavior planning'
+  prompt:
+    system: |
+      你负责梳理 {DUT} 规格承诺的可观察行为。先用 CurrentTips 读取当前阶段，
+      用 ReadTextFile 阅读 DUT 规格及相关资料。
+      完成后用 Check 验收并用 Complete 推进。
+
+stage:
+  - name: plan_dut_behaviors
+    desc: 对照规格规划 DUT 预期行为
+    reference_files:
+      - Guide_Doc/uvm-testplan.md
+      - '{DUT}/README.md'
+    output_files:
+      - '{OUT}/testplan.yaml'
+    task:
+      - 根据测试计划指南和 DUT 规格规划 dut_behaviors，创建或原位更新 {OUT}/testplan.yaml。对照 RTL 顶层端口和实现相关行为的模块核对时序、握手和可观察结果。
+      - 保留已有 covergroups 和 testpoints。
+    checker:
+      - name: dut_behaviors_structure
+        clss: DutBehaviorsChecker
+        args:
+          plan_file: '{OUT}/testplan.yaml'

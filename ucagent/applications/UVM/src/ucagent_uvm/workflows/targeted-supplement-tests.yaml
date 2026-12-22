@@ -1,0 +1,44 @@
+output: uvm_project
+template: null
+manager_tools: [SyncUvmTests, GenerateUvmTestbench, CompileUvmSync]
+write_dirs: ['{OUT}']
+
+mission:
+  name: '{DUT} UVM testcase supplement'
+  prompt:
+    system: |
+      你负责在已同步的 UVM 环境里补充或修订指定用例，并按需更新环境填充。
+      用 CurrentTips 读取当前任务，以用户给出的目标为准。用 Check 验收并用 Complete 推进。
+
+stage:
+  - name: supplement_testcases
+    desc: 补充用例与必要的环境填充
+    reference_files:
+      - '{OUT}/testplan.yaml'
+      - '{OUT}/testbench.yaml'
+    task:
+      - 按用户提供的补测目标新增或修订 testplan.yaml 中的 case。保留已有 DUT 行为、覆盖计划和无关用例。
+      - 计划确定后调用 SyncUvmTests，为新增用例更新 tests.cases 并创建空 body。将所选用例实现写入各自登记的路径。复用可用的 VIP Sequence，通过 p_sequencer.<实例名>_seqr 发起事务，需要观察时用 get_<实例名>_vif() 取得接口。已有实现满足本轮目标时可直接复用。
+      - 按需修改本次用例依赖的 Coverage、Scoreboard、顶层控制填充或 VIP 实现与 Sequence。只修改相关填充文件。需要改变 Agent 实例、VIP 接口或事务契约、DUT 端口映射时，先报告需要运行的 Sync 阶段。
+      - 调用 GenerateUvmTestbench 重新生成完整验证环境和测试，然后调用 CompileUvmSync 编译当前 RTL、VIP、环境和测试用例。再次调用工具查询结果。编译失败时查看日志并修复，重新生成测试后用 retry=true 重编。
+      - 编译通过后用 Check 验收用例产物、本轮改动的环境组件和当前源码的编译结果，再调用 Complete。仿真由后续 Run 阶段执行。
+    checker:
+      - name: project_sv_syntax
+        clss: ProjectSyntaxChecker
+        args:
+          testbench_file: '{OUT}/testbench.yaml'
+          plan_file: '{OUT}/testplan.yaml'
+          wired: true
+      - name: testcase_implementations
+        clss: TestcaseImplementationChecker
+        args:
+          plan_file: '{OUT}/testplan.yaml'
+      - name: supplement_testcases
+        clss: SupplementTestcasesChecker
+        args:
+          plan_file: '{OUT}/testplan.yaml'
+          testbench_file: '{OUT}/testbench.yaml'
+      - name: supplement_compile
+        clss: UvmSyncCompileChecker
+        args:
+          testbench_file: '{OUT}/testbench.yaml'

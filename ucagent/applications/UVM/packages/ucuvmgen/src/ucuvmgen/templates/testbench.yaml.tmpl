@@ -1,0 +1,56 @@
+${project_header}
+tb:
+  dut:
+    module: ''
+    filelist: ''
+
+    # Fill in the port map before generating the testbench.
+    # ports:
+    #   input_agent.data: data_i
+
+    # Optional interface signals that do not connect to the DUT.
+    # unconnected:
+    #   input_agent.debug: Only used by the VIP
+
+    # Optional clock driven by the testbench. The period is in nanoseconds.
+    # clock:
+    #   port: clk_i
+    #   period_ns: 10
+
+    # Optional reset driven by the testbench. Requires clock.
+    # reset:
+    #   port: rstn_i
+    #   active_low: true
+    #   cycles: 4
+
+  # Optional SystemVerilog fill for custom TB Top logic.
+  # top_fill: fills/tb_top.svh
+
+env:
+  # Register instances with ucuvmgen testbench agent or replace the empty map.
+  # agents:
+  #   input_agent:
+  #     spec: vip/input_vip/vip.yaml
+  #     mode: active  # active or passive
+  agents: {}
+
+${scoreboards}
+      # Optional model header included in the Scoreboard class before checks.
+      # reference_model: fills/reference_model.svh
+
+    # Optional additional scoreboard.
+    # protocol_checks:
+    #   checks: fills/protocol_checks.svh
+
+  # Register testplan covergroups with ucuvmgen testbench coverage.
+  # coverage:
+  #   groups:
+  #     transfer_cg: fills/coverage/transfer_cg.svh
+  coverage: {}
+
+# Register testplan cases and the shared sequence fill with ucuvmgen testbench tests.
+# tests:
+#   cases:
+#     transfer_smoke: fills/tests/transfer_smoke_body.svh
+#   hierarchical_sequences: fills/tests/hierarchical_sequences.svh
+tests: {}

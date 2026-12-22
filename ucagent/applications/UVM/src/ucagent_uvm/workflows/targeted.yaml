@@ -1,0 +1,119 @@
+output: uvm_project
+template: null
+manager_tools: [SyncUvmTests, AddUvmVipSequence, CheckTargetedBins, QueryUvmCoverageGaps, RunUvmTargetedRound, RunUvmFinalRegression, RunUvmPhase, InspectUvmWaveform, UpdateUvmBugs]
+write_dirs: ['{OUT}']
+uvm_targeted: true
+uvm_targeted_max_rounds: 3
+
+mission:
+  name: '{DUT} UVM coverage closure'
+  prompt:
+    system: |
+      你负责 {DUT} 的定向补测。用 CurrentTips 读取当前任务，按累计覆盖率缺口补充用例。
+      以运行报告为准，保留用例检查和覆盖率采样的验证意图。用 Check 验收并调用 Complete 推进阶段。
+
+stage:
+  - name: prepare_targeted_coverage
+    desc: 准备补测基线
+    reference_files:
+      - '{OUT}/testplan.yaml'
+    task:
+      - 调用 CheckTargetedBins 生成基线缺口索引 coverage_gaps.yaml。独立补测可指定历史运行编号，从 verify 进入时使用 Run 复核后采用的报告。
+      - 阅读 coverage_gaps.yaml，核对功能 bin、代码缺口行和无法统计的指标。调用 Check，通过后调用 Complete。
+    checker:
+      - name: targeted_baseline
+        clss: TargetedCoverageChecker
+        args:
+          project_file: '{OUT}/testplan.yaml'
+          phase: baseline
+
+  - name: targeted_rounds
+    desc: 按累计缺口循环补测
+    reference_files:
+      - Guide_Doc/uvm-testcases.md
+      - '{OUT}/testplan.yaml'
+      - '{OUT}/testbench.yaml'
+    task:
+      - 调用 RunUvmTargetedRound 的 inspect，读取当前累计运行的 coverage_gaps.yaml。每轮面向全部可补测缺口，检查所有功能覆盖组和代码指标。将能由同一场景覆盖的缺口合并规划。
+      - 功能 bin 从索引读取，代码缺口按需调用 QueryUvmCoverageGaps 查看明细。分析哪些缺口需要补充激励，哪些需要修正采样或验证实现。采集缺失等诊断项留到最终复核。
+      - 在 testplan.yaml 修订或新增本轮用例，明确激励、检查和 coverage_refs。保留 DUT 行为、覆盖计划和无关用例。
+      - 用 SyncUvmTests 登记新用例，完成相应的 fill。按需补齐相关的 VIP Sequence、Monitor、Scoreboard 和 Coverage 填充。新增 Flat Sequence 用 AddUvmVipSequence。保留 RTL、Agent 接口契约和 DUT 连线。
+      - 调用 RunUvmTargetedRound 的 start，传入本轮需要执行的用例，包括新增和修改的用例以及能推进缺口的既有用例。调用 inspect 查看同一轮进度。
+      - 有日志或波形证据确认当前运行卡住时，调用 RunUvmTargetedRound，设置 action=stop，在 reason 中写明证据。用 inspect 等待取消报告，修复相关填充后用 retry 按原用例和 Seed 重跑本轮。
+      - 结合报告、日志和波形复核场景与检查。验证实现问题可修正后用 retry 在当前轮重跑。登记疑似 DUT 缺陷前，用 InspectUvmWaveform 查看失败波形，证据满足要求时用 UpdateUvmBugs 登记。
+      - 异常用例需要逐事务日志时，调用 RunUvmPhase，设置 action=diagnose，传入原运行编号 run、case_id 和 seed。再次调用相同参数查询 UVM_HIGH 日志。
+      - 调用 finish 接受本轮结果并刷新累计缺口。失败用例需要在 reason 中写明复核依据；只有通过用例的覆盖率参与合并。工具允许继续时，依据更新后的缺口调整激励或采样，再开始下一轮。工具报告循环结束后才调用 Check 和 Complete。
+    checker:
+      - name: targeted_rounds
+        clss: TargetedCoverageChecker
+        args:
+          project_file: '{OUT}/testplan.yaml'
+          phase: rounds
+
+  - name: targeted_final_regression
+    desc: 核对当前采样版本的全量回归
+    task:
+      - 调用 RunUvmFinalRegression。当前采样版本的累计记录已有全部计划用例和 run.yaml 中配置的 Seed 时，工具复用累计覆盖率；否则按当前环境运行全部计划用例与配置 Seed。
+      - 已启动回归时，重复调用 RunUvmFinalRegression 查询进度并生成最终缺口索引。编译失败或运行中断时查看对应日志，必要时传入 retry=true。重跑沿用已验收的测试计划、RTL 和平台结构。
+      - 有日志或波形证据确认当前回归卡住时，调用 RunUvmFinalRegression，设置 action=stop，在 reason 中写明证据。等待取消报告后修复相关填充，保留测试计划、RTL 和平台结构，再用 retry=true 按原用例和 Seed 重跑。
+      - 最终回归中单个用例的日志不足时，可用 RunUvmPhase 的 diagnose 操作获取原用例与 Seed 的 UVM_HIGH 日志。
+      - 调用 Check 核对最后采用的覆盖率，通过后调用 Complete。
+    checker:
+      - name: targeted_final_regression
+        clss: TargetedCoverageChecker
+        args:
+          project_file: '{OUT}/testplan.yaml'
+          phase: regression
+
+  - name: summarize_targeted_coverage
+    desc: 核查剩余缺口和原因
+    reference_files:
+      - '{OUT}/testplan.yaml'
+    output_files:
+      - '{OUT}/coverage_gap_review.yaml'
+    task:
+      - 查看最终缺口索引的汇总和异常运行报告。索引很长时按需读取相关片段或用 QueryUvmCoverageGaps 查询。
+      - 复核涉及异常用例且需要逐事务日志时，可按原运行编号、用例和 Seed 调用 RunUvmPhase 的 diagnose 操作。
+      - 从索引取得未命中和缺失的功能 bin ID。代码缺口沿用索引中的指标、实例、文件和行号分组。需要核对具体分支、信号或翻转方向时再调用 QueryUvmCoverageGaps。
+      - |
+        优先核查失败断言、功能 bin 和有明显线索的 RTL 路径。对照激励、采样表达式、RTL、日志或波形，把有同一成因的代码位置分组并说明证据。
+        category 使用以下七个固定值：
+        - 不可达：根据当前参数、合法输入或 RTL 约束，说明目标条件为何无法成立。补测未命中不能作为不可达依据。
+        - 超出验证范围：目标可以到达，但项目明确排除该场景。指出适用的范围条款。
+        - 激励不足：目标条件合法且可达，指出现有用例缺少的具体输入、时序或状态。
+        - 验证环境问题：指出 Driver、Monitor、Scoreboard 或 Coverage 中阻断目标的具体实现或采样条件。
+        - 疑似 DUT 问题：合法激励下的波形显示 DUT 行为与预期不符。引用 bugs.yaml 中对应的缺陷 ID。
+        - 覆盖数据缺失：指出缺少的指标、bin 或覆盖数据库，以及已查明的数据缺失原因。
+        - 待核查：现有证据不足以归因。写清还要确认的信号、条件或采样记录。
+        用例通过、超时、未命中或未合并只描述运行结果。查清这些现象与该缺口的关系后，再填写具体成因。避免并列猜测各类原因。
+      - |
+        coverage_gap_review.yaml 只填写已经核查或已有具体待确认线索的条目。工具自动统计未填写的缺口为待核查。
+        functional 下按覆盖组和完整 bin ID 记录。
+        code_coverage 下按指标、DUT 实例和文件分组。同一文件内用 lines 列出单行和闭区间，共用 category 和 reason。
+        工具按实际未命中项展开范围。每个区间至少匹配一处缺口，每个缺口只归入一个分组。
+        失败断言沿用代码位置；没有源码行号的指标可按实例填写 without_line。
+        diagnostics 下按诊断 ID 记录，例如 unavailable:assert 或 summary_only:<汇总条目 ID>。
+        示例：
+        functional:
+          arbitration_cg:
+            arbitration_cg.request_count.two_requests: {category: 验证环境问题, reason: 采样表达式只返回 0 或 1，无法命中请求数为 2 的 bin。}
+        code_coverage:
+          branch:
+            tb_top.dut.example:
+              example.sv:
+                - lines: ["120-146", 152]
+                  category: 激励不足
+                  reason: 本轮用例从未拉高 flush，未进入该清空分支。
+          tgl:
+            tb_top.dut.example:
+              without_line: {category: 待核查, reason: 需确认明细中的信号位及未命中的翻转方向，再核对波形。}
+        diagnostics:
+          unavailable:assert: {category: 覆盖数据缺失, reason: 本轮编译和运行均未开启断言覆盖率采集。}
+        缺口尚无可核对的原因时可以省略其条目。没有可提交的复核条目时写 {}。
+      - 调用 Check 验收已填写的复核记录，通过后调用 Complete。汇报停止原因、累计新增命中、已归因和待核查缺口。
+    checker:
+      - name: coverage_gap_review
+        clss: TargetedCoverageChecker
+        args:
+          project_file: '{OUT}/testplan.yaml'
+          phase: review

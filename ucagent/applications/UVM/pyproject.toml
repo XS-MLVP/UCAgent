@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ucagent-uvm"
+version = "0.1.0"
+description = "SystemVerilog UVM application for UCAgent"
+requires-python = ">=3.11"
+dependencies = ["UCAgent==2.0.2", "ucuvmgen==0.1.0", "PyYAML>=6,<7", "pyslang==10.0.0"]
+
+[project.entry-points."ucagent.plugins"]
+uvm = "ucagent_uvm.plugin:get_plugin"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+ucagent_uvm = [
+    "workflows/*.yaml",
+    "Guide_Doc/*.md",
+]

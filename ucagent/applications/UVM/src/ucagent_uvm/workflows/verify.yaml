@@ -1,0 +1,52 @@
+output: uvm_project
+template: null
+manager_tools: [InitUvmTestbench, SetUvmTestbenchAgent, InitUvmVip, SyncUvmCoverage, SyncUvmTests, AddUvmVipSequence, GenerateUvmTestbenchDraft, GenerateUvmTestbench, CompileUvmSync, RunUvmPhase, RepairUvmRun, InspectUvmWaveform, UpdateUvmBugs, CheckTargetedBins, QueryUvmCoverageGaps, RunUvmTargetedRound, RunUvmFinalRegression, GenerateUvmVerificationReport]
+write_dirs: ['{OUT}']
+uvm_targeted: conditional
+uvm_targeted_max_rounds: 3
+
+mission:
+  name: '{DUT} UVM verification'
+  prompt:
+    system: |
+      你负责 {DUT} 的 UVM 验证。依次完成验证规划、环境同步、首轮编译与运行、按需修复重跑，再分析覆盖率。
+      有功能、代码或断言覆盖缺口时，每轮尽量补齐当前累计报告中的可补测缺口，补测结束后核对全量回归，再复核剩余缺口并生成验证报告。
+      补测沿用 run.yaml 的编译和仿真配置。用 CurrentTips 读取当前任务，
+      按阶段要求使用工具，用 Check 验收并用 Complete 推进。
+
+stage:
+  - name: plan
+    desc: 规划 UVM 验证
+    task: []
+    stage:
+      - '$(expand: ./plan.yaml::stage)'
+  - name: sync
+    desc: 同步 UVM 验证环境
+    task: []
+    stage:
+      - '$(expand: ./sync.yaml::stage)'
+  - name: run
+    desc: 编译运行与总结缺陷
+    task: []
+    stage:
+      - '$(expand: ./run.yaml::stage)'
+  - name: targeted
+    desc: 核对覆盖率并定向补测
+    task: []
+    stage:
+      - '$(expand: ./targeted.yaml::stage)'
+  - name: generate_verification_report
+    desc: 生成最终验证报告
+    output_files:
+      - '{OUT}/verification_report.md'
+    task:
+      - 调用 GenerateUvmVerificationReport，传入 action=evidence，查看已有运行、累计覆盖和缺陷记录。按需从运行报告查阅相关日志或波形。
+      - |
+        写一段纯文本结论。根据实际通过的场景、未通过用例和关键覆盖缺口，判断这轮验证到了什么程度，以及最影响结论的问题。
+        优先写具体场景和证据支持的判断，避免复述汇总表。根因尚未查明时写清楚待确认的问题。
+      - 调用 GenerateUvmVerificationReport，传入 action=generate 和 conclusion 段落生成报告。调用 Check 验收。验收输入有变化时先复核结论，再重新生成报告。通过后调用 Complete。
+    checker:
+      - name: verification_report
+        clss: UvmVerificationReportChecker
+        args:
+          report_file: '{OUT}/verification_report.md'

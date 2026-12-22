@@ -1,0 +1,25 @@
+name: adder
+tb:
+  dut:
+    module: Adder
+    filelist: rtl/adder.f
+    ports:
+      agent.a: a
+      agent.b: b
+      agent.sum: sum
+env:
+  agents:
+    agent:
+      spec: vip/adder_vip/vip.yaml
+      mode: active
+  scoreboards:
+    scoreboard:
+      checks: fills/scoreboard_checks.svh
+  coverage:
+    groups:
+      addition_cg: fills/coverage/addition_cg.svh
+tests:
+  cases:
+    wrap_to_zero: fills/tests/wrap_to_zero_body.svh
+    adder_smoke: fills/tests/adder_smoke_body.svh
+  hierarchical_sequences: fills/tests/hierarchical_sequences.svh

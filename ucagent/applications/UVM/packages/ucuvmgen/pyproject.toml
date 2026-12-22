@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ucuvmgen"
+version = "0.1.0"
+description = "UnityChip UVM generator for reusable VIP and testbenches"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["PyYAML>=6,<7", "pyslang==10.0.0"]
+
+[project.scripts]
+ucuvmgen = "ucuvmgen.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = false
+
+[tool.setuptools.package-data]
+ucuvmgen = [
+    "templates/*.sv",
+    "templates/*.yaml.tmpl",
+    "sv/agent/*.sv",
+    "sv/agent/*.svh",
+    "sv/env/*.sv",
+    "sv/env/*.svh",
+    "_vendor/accellera_uvm_1_2/*.txt",
+    "_vendor/accellera_uvm_1_2/README.md",
+    "_vendor/accellera_uvm_1_2/src/**/*",
+]

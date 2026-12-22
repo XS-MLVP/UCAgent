@@ -1,0 +1,178 @@
+output: uvm_project
+template: null
+manager_tools: [SyncUvmCoverage, SyncUvmTests, AddUvmVipSequence, GenerateUvmTestbenchDraft, GenerateUvmTestbench, CompileUvmSync]
+write_dirs: ['{OUT}']
+
+mission:
+  name: '{DUT} UVM testbench implementation'
+  prompt:
+    system: |
+      你负责落实已有的 testbench.yaml 和 testplan.yaml。
+      基于当前的 Agent 实例和 VIP 引用，依次实现 VIP、DUT 连线、Scoreboard、功能覆盖率和测试用例。
+      先用 CurrentTips 读取当前任务，按阶段要求使用生成工具，用 Check 验收并用 Complete 推进。
+
+stage:
+  - name: sync_vip
+    desc: 同步 VIP
+    task: []
+    stage:
+      - name: sync_vip_definitions
+        desc: 同步 VIP 接口和事务定义
+        reference_files:
+          - Guide_Doc/uvm-vip-definitions.md
+          - '{OUT}/testbench.yaml'
+          - '{OUT}/testplan.yaml'
+        task:
+          - 阅读 Guide_Doc/uvm-vip-definitions.md。按 env.agents 的 spec 去重，读取每套 VIP 的 vip.yaml，对照预览确认类型和填充位置。
+          - 根据测试计划和对应接口协议实现或更新接口、驱动归属以及请求和响应事务的定义。对照 DUT 顶层声明及相关 RTL 核实信号方向、位宽和事务边界。共享 VIP 的修改须满足各引用实例的需求，保留仍适用的已有定义。
+          - 将定义写回 vip.yaml 及其引用的填充文件。Driver、Monitor、Sequence、DUT 端口映射和预览刷新由后续阶段处理。
+          - 调用 Check，确认接口及已配置的本地请求、响应事务填充文件都存在且含有 SV 内容，同时检查项目语法。空文件或只有注释的文件需要补齐，已有有效填充可直接复用。按诊断修正后调用 Complete。
+        checker:
+          - name: project_sv_syntax
+            clss: ProjectSyntaxChecker
+            args:
+              testbench_file: '{OUT}/testbench.yaml'
+              plan_file: '{OUT}/testplan.yaml'
+          - name: vip_definitions
+            clss: ReferencedVipChecker
+            args:
+              testbench_file: '{OUT}/testbench.yaml'
+              require_definitions: true
+
+      - name: sync_vip_transactors
+        desc: 同步 VIP Driver 和 Monitor
+        reference_files:
+          - Guide_Doc/uvm-vip-transactors.md
+          - '{OUT}/testbench.yaml'
+          - '{OUT}/testplan.yaml'
+        task:
+          - 阅读 Guide_Doc/uvm-vip-transactors.md。按 env.agents 的 spec 去重，读取每套 VIP 的 vip.yaml，对照 Driver 和 Monitor 预览及当前接口、事务定义，定位两个任务体的填充文件。
+          - 按协议和测试计划选择主动驱动或应答方式，确定每笔请求的接受与返回条件，以及 Monitor 的采样点、事务字段和发布条件。需要并行观察时按指南明确各线程的事件和复位职责。已有实现仍满足需求时直接复用。协议边界或时序不明确时查阅对应 RTL，涉及 SystemVerilog 线程或 UVM 交互时按需查阅通用指南。
+          - 按实际驱动、响应或采样需求更新 VIP 的请求或响应事务定义，必要时同步 vip.yaml 中对应的事务配置。共享 VIP 的调整应核对全部引用实例及已有用法，保留仍适用的字段。
+          - 将 Driver 和 Monitor 的任务体写入 agent.driver.drive_trans 和 agent.monitor.collect_trans 引用的文件。Sequence、DUT 端口映射和预览刷新由后续阶段处理。
+          - 调用 Check，确认 Driver 和 Monitor 的 fill 存在且含有 SV 内容，并检查更新后的 VIP 定义和项目语法。按诊断修正后调用 Complete。
+        checker:
+          - name: project_sv_syntax
+            clss: ProjectSyntaxChecker
+            args:
+              testbench_file: '{OUT}/testbench.yaml'
+              plan_file: '{OUT}/testplan.yaml'
+          - name: vip_transactors
+            clss: ReferencedVipChecker
+            args:
+              testbench_file: '{OUT}/testbench.yaml'
+              require_definitions: true
+              require_transactors: true
+  - name: sync_env
+    desc: 同步 DUT 连线与 Scoreboard
+    task: []
+    stage:
+      - name: sync_dut_ports
+        desc: 同步 DUT 端口映射
+        reference_files:
+          - Guide_Doc/uvm-testbench.md
+          - '{OUT}/testbench.yaml'
+        output_files:
+          - '{OUT}/testbench.yaml'
+          - '{OUT}/preview/tb_top.sv'
+          - '{OUT}/preview/env/*_env_pkg.sv'
+        task:
+          - 阅读 Guide_Doc/uvm-testbench.md 的 DUT 和 TB Top 一节。通过 tb.dut.module 和 filelist 找到 RTL 顶层。按 env.agents 的 spec 去重读取各 VIP 的 vip.yaml、接口声明和 Driver、Monitor 填充，参考已有的 preview/tb_top.sv 确认实例名和顶层上下文。
+          - 对照 RTL 端口、接口声明和测试计划，按实例核对信号名、位宽、方向及驱动源。更新 testbench.yaml 的 tb.dut.ports，确实无需连到 DUT 的接口端点写入 tb.dut.unconnected 并说明理由。保留仍适用的映射、Agent 配置和 VIP 实现。
+          - 在连线时根据 RTL 和规格确定时钟和复位的驱动源。采用公共模板时，在 testbench.yaml 填写或按需更新 tb.dut.clock 与 tb.dut.reset，确认端口、周期、复位极性和持续拍数。组合 DUT 可以省略这两个字段。特殊顶层逻辑写入 tb.top_fill 引用的 SV 文件，确保同一 DUT 输入只有一个驱动源。
+          - 保存连线后，调用 GenerateUvmTestbenchDraft，根据当前配置刷新已连线的 TB Top 和 Env 预览。在 preview/tb_top.sv 核对实际的 DUT 实例、信号连线和接口设置。
+          - 调用 Check 验收接口端点登记、DUT 端口映射、VIP 定义、连线后的语法和预览一致性。按诊断修正并刷新预览，通过后调用 Complete。
+        checker:
+          - name: project_sv_syntax
+            clss: ProjectSyntaxChecker
+            args:
+              testbench_file: '{OUT}/testbench.yaml'
+              wired: true
+          - name: dut_port_mapping
+            clss: DutPortMappingChecker
+            args:
+              testbench_file: '{OUT}/testbench.yaml'
+              plan_file: '{OUT}/testplan.yaml'
+              require_draft: true
+
+      - name: sync_scoreboard
+        desc: 同步 Scoreboard 共享检查
+        reference_files:
+          - Guide_Doc/uvm-scoreboard.md
+          - '{OUT}/testbench.yaml'
+          - '{OUT}/testplan.yaml'
+        task:
+          - 阅读 Guide_Doc/uvm-scoreboard.md。通过 env.scoreboards.<实例>.checks 找到填充文件，从 preview/env 下对应的 Scoreboard 头文件确认填充位置及 write_<Agent实例名>() 签名。env.scoreboards 为空时，登记默认 scoreboard 的 checks 路径 fills/scoreboard_checks.svh，创建缺失的填充文件，再调用 GenerateUvmTestbenchDraft 刷新预览。
+          - 阅读 testplan.yaml 的 dut_behaviors 和各用例的 check，确认可跨用例复用的检查。按 env.agents 的 spec 查看各 VIP 的 vip.yaml、事务定义和 Monitor 填充，对照 DUT 规格确定每项检查使用的事务来源、有效条件和预期结果。
+          - 将共享检查写入或更新到 checks 填充文件，使用模板提供的回调和事务连接。可立即得到预期值时，直接在 checks 中计算和比较。需要缓存配对时，处理相关的复位和结束状态。发现观测字段缺失时记录受影响的检查及所需证据。
+          - 可选地添加参考模型。需要维护跨事务状态或复用预测逻辑时，可以实现单独的 SV 头文件，在 testbench.yaml 的 env.scoreboards.<实例>.reference_model 登记相对路径。生成器负责引入模型，checks 负责创建和调用。已有模型仍适用时直接复用，直接比较的 Scoreboard 可以省略该字段。新增或调整登记后，调用 GenerateUvmTestbenchDraft 刷新预览。
+          - 调用 Check 验收。checks 以及已登记的参考模型都应有实际 SV 内容。Checker 同时检查连线预览一致性和项目 SV 语法。按诊断修正，通过后调用 Complete。
+        checker:
+          - name: project_sv_syntax
+            clss: ProjectSyntaxChecker
+            args:
+              testbench_file: '{OUT}/testbench.yaml'
+              wired: true
+          - name: scoreboard_checks
+            clss: ScoreboardChecksChecker
+            args:
+              testbench_file: '{OUT}/testbench.yaml'
+              plan_file: '{OUT}/testplan.yaml'
+              require_draft: true
+  - name: sync_functional_coverage
+    desc: 同步功能覆盖率实现
+    reference_files:
+      - Guide_Doc/uvm-coverage.md
+      - '{OUT}/testbench.yaml'
+      - '{OUT}/testplan.yaml'
+    task:
+      - 阅读 Guide_Doc/uvm-coverage.md。调用 SyncUvmCoverage 按 testplan.yaml 登记覆盖组并创建缺失的填充。从 preview/env 中的 Coverage 头文件查看采样类型、组注释和 include 路径，再按 env.coverage.groups 找到要编辑的文件。
+      - 逐项核对计划的 sample 和 bin 条件。按 env.agents 的 spec 查看对应 VIP 的事务定义和 Monitor 填充，确定观测来源、发布时机、有效条件及 bin 的取值或分类依据。只回查影响当前采样或分类的相关 RTL。保留仍满足计划的已有实现。
+      - 将 coverpoint、bins 和采样过滤写入组填充。需要额外的观测证据时，可按需补齐现有 VIP 的事务、Monitor 和对应接口观测，并同步所需的顶层观测连线。维护既有驱动和采样契约，保留 Agent 实例列表、testplan.yaml 及生成文件。观测配置发生变更后，调用 GenerateUvmTestbenchDraft 刷新预览。
+      - 调用 Check 验收预览一致性、项目 SV 语法以及覆盖组、coverpoint 和普通 bin 与测试计划的一一对应。复核采样来源与条件，按诊断修正，通过后调用 Complete。运行后的实际 bin 命中由后续阶段统计。
+    checker:
+      - name: project_sv_syntax
+        clss: ProjectSyntaxChecker
+        args:
+          testbench_file: '{OUT}/testbench.yaml'
+          wired: true
+      - name: coverage_implementation
+        clss: CoverageImplementationChecker
+        args:
+          plan_file: '{OUT}/testplan.yaml'
+          testbench_file: '{OUT}/testbench.yaml'
+          require_draft: true
+  - name: sync_case_implementations
+    desc: 同步测试用例与 Virtual Sequence
+    reference_files:
+      - Guide_Doc/uvm-testcases.md
+      - '{OUT}/testplan.yaml'
+      - '{OUT}/testbench.yaml'
+    task:
+      - 阅读 Guide_Doc/uvm-testcases.md。调用 SyncUvmTests 按测试计划登记所有 case 和共享 Sequence 路径，创建缺失的填充并刷新预览。按 tests.cases 找到用例文件，从 preview/tests 核对填充作用域、p_sequencer 和只读观察接口。
+      - 逐项落实 testplan.yaml 的 stimulus、check、behavior_refs 和 coverage_refs。检查现有 VIP 的 Sequence、Driver、Monitor 和 Env 共享检查，从实际接口行为确定驱动方式、结果来源和结束条件。按场景使用定向或约束随机激励，并为需要等待的响应或输出设置超时。
+      - Flat Sequence 在所用 Agent 的 VIP 中实现。按 env.agents.<实例>.spec 找到 vip.yaml，检查 sequences 并复用已有操作。需要新增 Flat Sequence 时，调用 AddUvmVipSequence，将所用 Agent 的 spec 原样传入，并通过 operation 指定操作名。工具登记操作、创建 fill 并刷新 VIP 预览。按 vip.yaml 中 sequences.<操作名> 的路径填写参数和 body。修改已有操作时直接编辑其已登记的 fill。
+      - 需要复用同一个 Sequencer 上的操作组合时，在 tests.hierarchical_sequences 对应的文件补充 Hierarchical Sequence，并调用 VIP 中的 Flat Sequence。跨接口协调写入各 case 的 Virtual Sequence body 填充。
+      - 按需补齐用例依赖的 VIP、顶层、Scoreboard 和 Coverage 实现及其配置。保留 testplan.yaml 和 Agent 实例名集合，并核对受影响的端口和已有用法。用例和环境代码写在 YAML 与填充文件中。
+      - 调用 GenerateUvmTestbench 生成完整环境与用例，再调用 CompileUvmSync 编译。重复调用查询后台编译结果。改动编译输入后重新生成并用 retry=true 发起新编译。
+      - 编译通过后调用 Check。验收每个 case 的实际填充和生成产物、环境改动、项目 SV 语法及当前输入对应的完整编译结果。按日志修正，验收通过后调用 Complete。用例的仿真结果由 Run 工作流验收。
+    checker:
+      - name: project_sv_syntax
+        clss: ProjectSyntaxChecker
+        args:
+          testbench_file: '{OUT}/testbench.yaml'
+          plan_file: '{OUT}/testplan.yaml'
+          wired: true
+      - name: testcase_implementations
+        clss: TestcaseImplementationChecker
+        args:
+          plan_file: '{OUT}/testplan.yaml'
+      - name: testcase_environment
+        clss: TestcaseEnvironmentChecker
+        args:
+          plan_file: '{OUT}/testplan.yaml'
+          testbench_file: '{OUT}/testbench.yaml'
+      - name: sync_compile
+        clss: UvmSyncCompileChecker
+        args:
+          testbench_file: '{OUT}/testbench.yaml'

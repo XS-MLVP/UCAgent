@@ -1,0 +1,26 @@
+output: uvm_project
+template: null
+manager_tools: []
+write_dirs: ['{OUT}']
+
+mission:
+  name: '{DUT} UVM verification planning'
+  prompt:
+    system: |
+      你负责规划 {DUT} 的 UVM 验证。按阶段在同一份 testplan.yaml 中完成
+      DUT 预期行为、功能覆盖和测试用例规划。先用 CurrentTips 读取当前阶段，
+      用 ReadTextFile 阅读所需资料及已有产物，再按当前阶段的任务更新文件。
+      完成后用 Check 验收并用 Complete 推进。
+
+stage:
+  - '$(expand: ./plan-dut-behaviors.yaml::stage)'
+  - name: plan_functional_coverage
+    desc: 功能覆盖规划
+    task: []
+    stage:
+      - '$(expand: ./plan-covergroups.yaml::stage)'
+  - name: plan_testpoints_and_cases
+    desc: 测试用例规划
+    task: []
+    stage:
+      - '$(expand: ./plan-testpoints.yaml::stage)'

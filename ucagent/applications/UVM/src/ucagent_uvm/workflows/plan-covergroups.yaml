@@ -1,0 +1,46 @@
+output: uvm_project
+template: null
+manager_tools: []
+write_dirs: ['{OUT}']
+
+mission:
+  name: '{DUT} UVM functional coverage planning'
+  prompt:
+    system: |
+      你负责规划 {DUT} 的 UVM 功能覆盖。先用 CurrentTips 读取当前阶段，
+      用 ReadTextFile 阅读所需资料，再按阶段要求写产物。
+      完成后用 Check 验收并用 Complete 推进。
+
+stage:
+  - name: plan_covergroups
+    desc: 对照规格规划功能覆盖组
+    reference_files:
+      - Guide_Doc/uvm-testplan.md
+      - '{DUT}/README.md'
+    output_files:
+      - '{OUT}/testplan.yaml'
+    task:
+      - 根据测试计划指南和 DUT 规格创建或更新 covergroups 提纲。已有 dut_behaviors 时结合其中的行为范围规划覆盖组。已有覆盖点和 bin 保留。
+      - 保留已有 dut_behaviors 和 testpoints。
+    checker:
+      - name: covergroups_outline_structure
+        clss: CovergroupsChecker
+        args:
+          plan_file: '{OUT}/testplan.yaml'
+          outline_only: true
+
+  - name: refine_covergroups
+    desc: 细化覆盖点和 bin
+    reference_files:
+      - Guide_Doc/uvm-testplan.md
+      - '{OUT}/testplan.yaml'
+    output_files:
+      - '{OUT}/testplan.yaml'
+    task:
+      - 对已验收的 covergroups 提纲细化 coverpoints 和 bins，保留各组的 id、name 和 desc。按需查阅 DUT 规格和对应的 RTL，核对采样事件、取值范围和边界。
+      - 保留已有 dut_behaviors、testpoints 及仍适用的覆盖点和 bin 标识符。
+    checker:
+      - name: covergroups_structure
+        clss: CovergroupsChecker
+        args:
+          plan_file: '{OUT}/testplan.yaml'

@@ -1,0 +1,86 @@
+output: uvm_project
+template: null
+manager_tools: [RunUvmPhase, RepairUvmRun, InspectUvmWaveform, UpdateUvmBugs]
+write_dirs: ['{OUT}']
+
+mission:
+  name: '{DUT} UVM execution'
+  prompt:
+    system: |
+      你负责从现有 testplan.yaml、testbench.yaml 和填充代码构建并运行测试。
+      用 CurrentTips 读取任务，使用 RunUvmPhase 执行阶段，用 Check 验收和 Complete 推进。
+      以运行器生成的结果文件为准。修复阶段按需调整验证实现并保留规格、计划和环境结构。
+
+stage:
+  - name: prepare_uvm_run
+    desc: 准备运行配置
+    reference_files:
+      - '{OUT}/testplan.yaml'
+    output_files:
+      - '{OUT}/run.yaml'
+    task:
+      - 调用 RunUvmPhase 准备 run.yaml。
+      - 按用户要求设置运行范围。cases 填 all 或计划中的 case ID 列表，seeds 填随机种子列表。未指定的值沿用当前配置。
+      - jobs 填 auto 或正整数，1 表示串行。compile_timeout_seconds 和 timeout_seconds 分别设置编译和单次仿真的超时秒数。
+      - 确认本轮启用 VCD 波形导出。默认命令已开启。已有自定义命令时，确认编译命令完整传递 "{compile_args}"，仿真命令保留 VCD 导出。
+      - 调用 Check 验收配置，通过后调用 Complete。
+    checker:
+      - name: run_config
+        clss: UvmRunChecker
+        args:
+          config_file: '{OUT}/run.yaml'
+          phase: config
+
+  - name: execute_uvm_run
+    desc: 编译并运行用例
+    reference_files:
+      - '{OUT}/run.yaml'
+    task:
+      - 需要自定义命令时，在 run.yaml 设置 compile_command 和 run_command。编译命令需包含单独一项 "{compile_args}"。仿真命令需使用 "{test_name}" 和 "{seed}"，可用 "{simv}" 指向编译产物、"{coverage_dir}" 指向覆盖率数据库。
+      - 常规运行默认使用 UVM_MEDIUM。需要跟踪单个用例的事务时，在复核阶段使用 RunUvmPhase 的 diagnose 操作。
+      - 调用 RunUvmPhase 启动本轮。工具后台生成并编译一次，再按 jobs 执行用例与 seed 组合。重复调用同一工具查询进度和报告路径。
+      - 有日志或波形证据显示环境存在共同故障时，调用 RunUvmPhase，传入 action=stop 和 reason 停止本轮。保留已有日志和波形，等待取消报告。
+      - 调用 Check 确认 build.json 和 report.json 记录了编译结果与全部用例。已启动且被停止的用例标为 cancelled，尚未启动的用例标为 not_run。验收报告后调用 Complete，进入用例复核和重跑。
+    checker:
+      - name: execution_report
+        clss: UvmRunChecker
+        args:
+          config_file: '{OUT}/run.yaml'
+          phase: execute
+
+  - name: repair_uvm_run
+    desc: 修复用例并按需重跑
+    reference_files:
+      - '{OUT}/testplan.yaml'
+    task:
+      - 先调用 RepairUvmRun 的 inspect 操作登记并读取首轮 report.json。对照 testplan.yaml 逐个复核本轮 case 与 seed 的组合，结合日志和波形确认目标场景已触发、规定的检查已执行，并且用例按预期的通过或失败条件结束。
+      - 卡住、超时或结果异常且需要事务日志时，调用 RunUvmPhase，设置 action=diagnose，指定原运行编号 run、case_id 和 seed。再次调用相同参数查询单用例的 UVM_HIGH 日志。
+      - 有明确的用例或验证实现问题时，先阅读 Guide_Doc/uvm-principles.md。涉及采样、等待或线程时同时查阅 Guide_Doc/sv-verification.md。修正直接相关的填充代码，保留 RTL、testplan.yaml、testbench.yaml、run.yaml 和原有检查意图。调用 RepairUvmRun 的 rerun 操作，reason 写明问题证据和改动。
+      - 重跑在新编号目录重编译并使用首轮相同的 case、seed 和运行配置。用 inspect 等待新 report.json，核对修复效果。有证据表明当前重跑无法继续时，调用 RepairUvmRun 的 stop 并说明原因，等待取消报告后按需再次重跑。
+      - 只有确认本轮所有用例都按计划执行并完成预期检查后，才能结束本阶段。用例未执行、检查未触发或证据不足时，继续排查并按需重跑。用例按计划运行并捕获疑似 DUT 偏差时，保留相关日志和波形，供下一阶段归因。
+      - 首轮报告满足完成条件时，调用 RepairUvmRun 的 keep 操作，在 reason 中写明复核依据。调用 Check 验收复核记录和最终采用的完整报告，再调用 Complete。repair.json 记录首轮报告与最终采用的报告。
+    checker:
+      - name: run_repair
+        clss: RunRepairChecker
+        args:
+          config_file: '{OUT}/run.yaml'
+
+  - name: summarize_uvm_bugs
+    desc: 总结本轮疑似 DUT 缺陷
+    reference_files:
+      - '{OUT}/testplan.yaml'
+    output_files:
+      - '{OUT}/bugs.yaml'
+    task:
+      - 调用 UpdateUvmBugs 获取本轮采用的 report.json 和 bugs.yaml。按 case_id 和 seed 定位失败日志及对应 VCD，用 testplan 和 DUT 规格确认预期行为，并从日志定位发生偏差的仿真时刻。有重跑时对照首轮报告。
+      - 现有日志不足以定位事务时，可用 RunUvmPhase 的 diagnose 操作，按原运行编号、用例和 Seed 获取详细日志。
+      - 调用 InspectUvmWaveform，先按 case_id 和 seed 查信号清单及 timescale，再按信号完整路径和 start_tick、end_tick 读取失败附近的波形。有截断时缩小窗口。核对时钟、复位、激励和握手前提，沿实际信号找到违背预期的位置，确认偏差发生在 DUT 边界或内部。
+      - 用 UpdateUvmBugs 提交新问题的 title、expected、actual，或使用已有 bug_id 追加复现。每条 evidence 填 case_id、seed、inspection_id 和工具返回的关键 samples，detail 说明日志位置以及这些采样值如何支持判断。工具从同一运行报告关联日志和波形。
+      - 编译失败、验证环境问题或尚无波形证据的情况留在运行报告。证据支持 DUT 偏离规格时才登记疑似缺陷。同一问题的多个用例或 seed 归到同一条缺陷。本轮没有满足取证要求的疑似缺陷时提交空 findings。
+      - 调用 Check 验收缺陷清单并调用 Complete，汇报本轮新增缺陷、复现记录和对应波形位置。
+    checker:
+      - name: bug_summary
+        clss: UvmRunChecker
+        args:
+          config_file: '{OUT}/run.yaml'
+          phase: bugs

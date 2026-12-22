@@ -1,0 +1,45 @@
+dut_behaviors:
+- id: unsigned_add_modulo
+  name: 无符号加法低位结果
+  desc: 两个已知 32 位输入稳定后，sum 等于数学和的低 32 位。
+testpoints:
+- id: arithmetic_result
+  name: 算术结果检查
+  desc: 检查普通加法和 32 位边界处的回绕。
+  cases:
+  - id: wrap_to_zero
+    name: 加法回绕到零
+    stimulus: 发送 0xFFFF_FFFF + 1。
+    check: Scoreboard 在稳定采样后检查 sum 等于 0。
+    behavior_refs:
+    - unsigned_add_modulo
+    coverage_refs:
+    - addition_cg.sum_range.at_limit
+  - id: adder_smoke
+    name: 三类算术和冒烟测试
+    stimulus: 依次发送 2 + 3、0xFFFF_FFFF + 1 和 0xFFFF_FFFF + 2。
+    check: Scoreboard 检查稳定后的三个结果依次为 5、0 和 1。
+    behavior_refs:
+    - unsigned_add_modulo
+    coverage_refs:
+    - addition_cg.sum_range.below_limit
+    - addition_cg.sum_range.at_limit
+    - addition_cg.sum_range.above_limit
+covergroups:
+- id: addition_cg
+  name: 加法结果范围
+  desc: 覆盖数学和相对于 32 位边界的三个范围。
+  coverpoints:
+  - id: sum_range
+    name: 完整数学和
+    sample: 从 Monitor 的事务读取两个操作数，零扩展到 33 位后相加。
+    bins:
+    - id: below_limit
+      name: 低于回绕边界
+      condition: 数学和小于 2^32。
+    - id: at_limit
+      name: 恰好回绕到零
+      condition: 数学和等于 2^32。
+    - id: above_limit
+      name: 高于回绕边界
+      condition: 数学和大于 2^32。

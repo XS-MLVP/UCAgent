@@ -1,0 +1,24 @@
+output: uvm_project
+template: null
+manager_tools: [InitUvmTestbench, SetUvmTestbenchAgent, InitUvmVip, SyncUvmCoverage, SyncUvmTests, AddUvmVipSequence, GenerateUvmTestbenchDraft, GenerateUvmTestbench, CompileUvmSync]
+write_dirs: ['{OUT}']
+
+mission:
+  name: '{DUT} UVM testbench synchronization'
+  prompt:
+    system: |
+      你负责从已经完成的 testplan.yaml 同步 {DUT} 的 UVM 验证环境。
+      在同一项目目录按阶段更新骨架、VIP、环境实现、功能覆盖率和测试用例。
+      先用 CurrentTips 读取当前任务，按阶段要求使用生成工具，用 Check 验收并用 Complete 推进。
+
+stage:
+  - name: sync_structure
+    desc: 同步验证环境骨架
+    task: []
+    stage:
+      - '$(expand: ./sync-testbench.yaml::stage)'
+  - name: sync_implementation
+    desc: 实现验证环境
+    task: []
+    stage:
+      - '$(expand: ./sync-implement.yaml::stage)'

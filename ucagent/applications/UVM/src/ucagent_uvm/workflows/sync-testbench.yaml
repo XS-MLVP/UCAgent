@@ -1,0 +1,39 @@
+output: uvm_project
+template: null
+manager_tools: [InitUvmTestbench, SetUvmTestbenchAgent, InitUvmVip]
+write_dirs: ['{OUT}']
+
+mission:
+  name: '{DUT} UVM testbench structure'
+  prompt:
+    system: |
+      你负责 Sync 的验证环境骨架阶段。先用 CurrentTips 读取当前任务，
+      阅读已完成的 testplan.yaml、DUT 规格和 RTL，再编辑同目录的 testbench.yaml。
+      首次创建和后续更新使用相同格式。本阶段交付 testbench.yaml、新增的 VIP 骨架及相应的预览。
+      完成后用 Check 验收并用 Complete 推进。
+
+stage:
+  - name: sync_testbench
+    desc: 确定验证环境并生成 VIP 骨架
+    reference_files:
+      - Guide_Doc/uvm-testbench.md
+      - '{OUT}/testplan.yaml'
+    output_files:
+      - '{OUT}/testbench.yaml'
+    task:
+      - 按 Guide_Doc/uvm-testbench.md 阅读测试计划。从 case 的 stimulus 列出测试平台需要驱动的信号，从 check 和 sample 列出需要观察的信号。查阅 DUT 文件清单和 RTL 顶层，核对端口方向。按需查阅相关接口协议和实现模块。
+      - 按独立的协议端点划分 Agent。请求、响应和握手属于同一个端点，同协议同角色的独立端口各自实例化并共用一份 VIP。优先从现有 VIP 中复用协议、角色和采样能力匹配的描述。
+      - 为每个 Agent 确定协议内的驱动归属。该 Agent 负责驱动任一协议输入就设为 active，只采样就设为 passive。向 DUT 发送 ready 或 grant 也属于驱动。
+      - 缺少 testbench.yaml 时先调用 InitUvmTestbench，指定项目名，生成初始 YAML 和共用填充文件。
+      - 先为每种所需的 VIP 确定描述文件。有匹配的 VIP 时复用现有 vip.yaml。需要新建时按 VIP 类型调用一次 InitUvmVip，传入 vip_name。仅在需要独立响应事务时设 response=true。工具返回相对于 testbench.yaml 的 spec 路径，同类实例共用。新建 VIP 的描述和空填充由该工具创建，接口、事务和 Driver、Monitor 的实现留到 sync-implement。
+      - 手动填写 DUT 信息。tb.dut.filelist 必须从 testbench.yaml 所在目录指向现有文件。缺少清单时，先在项目内为当前 RTL 创建清单再引用。首次创建时省略 tb.dut.clock、tb.dut.reset、tb.dut.ports、tb.dut.unconnected 和 tb.top_fill。已有的时钟、复位配置原样保留，由 sync_dut_ports 按实际连线补齐或更新。
+      - 用 SetUvmTestbenchAgent 按实例登记已存在的 VIP 描述。新增用 action=add，更新 VIP 引用或模式用 action=update。确认端点已不再需要时用 action=remove，工具会同时清理该实例的端口映射。保留仍适用的实例、连线和填充路径。
+      - 保留初始 Scoreboard 登记和空的 env.coverage、tests。同步已有环境时保留原配置，已缺省的字段补为空对象。覆盖组和测试路径在各自的实现阶段按计划登记。
+      - 调用 Check 校验 testbench.yaml、VIP 引用和磁盘上的骨架预览。新骨架的时钟与复位字段应省略，已有配置应与阶段开始时一致。骨架预览缺失或过期时，可通过 SetUvmTestbenchAgent 重新登记该实例的现有 mode 来更新预览。DUT 连线和实现预览的差异留到后续阶段，骨架验收通过后调用 Complete。
+      - 验收前在阶段日志逐个写清 DUT 端点、Agent、mode、负责驱动的信号及对应 case。只采样时说明所观察信号的驱动归属。保持 testplan.yaml 原样。
+    checker:
+      - name: testbench_structure
+        clss: TestbenchStructureChecker
+        args:
+          plan_file: '{OUT}/testplan.yaml'
+          testbench_file: '{OUT}/testbench.yaml'

@@ -1,0 +1,46 @@
+output: uvm_project
+template: null
+manager_tools: []
+write_dirs: ['{OUT}']
+
+mission:
+  name: '{DUT} UVM testpoint and case planning'
+  prompt:
+    system: |
+      你负责规划 {DUT} 的验证目标和用例。先用 CurrentTips 读取当前阶段，
+      用 ReadTextFile 阅读既有 testplan.yaml 和 DUT 规格。
+      完成后用 Check 验收并用 Complete 推进。
+
+stage:
+  - name: plan_testpoints
+    desc: 规划验证目标
+    reference_files:
+      - Guide_Doc/uvm-testplan.md
+      - '{OUT}/testplan.yaml'
+    output_files:
+      - '{OUT}/testplan.yaml'
+    task:
+      - 根据已验收的 dut_behaviors 和 covergroups 规划 testpoints 提纲。
+      - 保留已有 cases 和其他章节。
+    checker:
+      - name: testpoints_outline
+        clss: TestpointsChecker
+        args:
+          plan_file: '{OUT}/testplan.yaml'
+          outline_only: true
+
+  - name: plan_cases
+    desc: 细化测试用例并审查规划覆盖
+    reference_files:
+      - Guide_Doc/uvm-testplan.md
+      - '{OUT}/testplan.yaml'
+    output_files:
+      - '{OUT}/testplan.yaml'
+    task:
+      - 在已验收的 testpoints 下完善 cases，检查每条 DUT 行为和每个 bin 都有对应的用例。激励的合法条件或预期结果不明确时查阅对应的 DUT 规格。
+      - 保留 testpoint 提纲、dut_behaviors 和 covergroups。
+    checker:
+      - name: testpoints_case_assignments
+        clss: TestpointsChecker
+        args:
+          plan_file: '{OUT}/testplan.yaml'
