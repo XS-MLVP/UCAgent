@@ -82,8 +82,7 @@ class RunToffee(ManagerTool):
         outcome = super().classify_budget_outcome(raw_args, result, error=error, force_exit=force_exit)
         if outcome != "effective":
             return outcome
-        from ucagent.core.tools.ledger import unwrap_tool_payload
-        payload, _ = unwrap_tool_payload(result)
+        payload, _ = self.unwrap_tool_payload(result)
         if isinstance(payload, str) and any(m in payload for m in self._TRIAL_ERROR_MARKERS):
             return "trial_error"
         return "effective"

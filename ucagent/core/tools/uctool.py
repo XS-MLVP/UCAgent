@@ -376,6 +376,12 @@ class UCTool(BaseTool):
             name=name or self.name,
         )
 
+    @staticmethod
+    def unwrap_tool_payload(result: Any) -> tuple[Any, bool]:
+        """Unwrap a raw result or ``ToolMessage`` into ``(payload, is_error_status)``."""
+        from ucagent.core.tools.ledger import unwrap_tool_payload
+        return unwrap_tool_payload(result)
+
     def classify_budget_outcome(
         self,
         raw_args,
