@@ -1,0 +1,289 @@
+{
+  "mux_select": {
+    "name": "选中通道决定输出",
+    "topics": [
+      "mux"
+    ],
+    "applies_when": "组合选择器，合法选择码与输入通道有明确映射。",
+    "confirm": "核对编码表、位宽、使能和输出极性；保留编码不按合法通道处理。",
+    "behavior": "选择有效时，组合逻辑稳定后的输出等于编码表指定的输入。"
+  },
+  "reset_value": {
+    "name": "受复位控制的状态回到指定初值",
+    "topics": [
+      "reset"
+    ],
+    "applies_when": "目标状态有规定的复位值和可观察时刻。",
+    "confirm": "核对复位类型、极性、最短持续时间、生效事件、保留位及解除后的可用时刻。",
+    "behavior": "复位生效时，受其控制的状态更新到各自规定的初值，不要求所有信号清零。"
+  },
+  "register_load": {
+    "name": "允许写入时保存新值",
+    "topics": [
+      "register"
+    ],
+    "applies_when": "寄存器在指定时钟沿按写使能直接装入输入值。",
+    "confirm": "核对采样沿、实际使能条件、写入位宽、掩码和更高优先级的更新。",
+    "behavior": "无更高优先级操作时，每个允许写入的采样沿之后，被写位等于该沿采到的输入。",
+    "mapping": {
+      "kind": "enabled_register",
+      "design": "在 {clock} 上升沿，{reset}=0 且 {enable}=1 时，寄存器采入 {width} 位的 {data}。该沿更新稳定后，从 {result} 读到这一拍的输入值。"
+    }
+  },
+  "register_hold": {
+    "name": "禁止写入时保持旧值",
+    "topics": [
+      "register"
+    ],
+    "applies_when": "写使能无效时，所查位没有其他更新来源。",
+    "confirm": "排除复位、硬件置位、自清零、旁路和其他写端口。",
+    "behavior": "禁止写入期间，输入数据的变化不改变已保存的值。",
+    "mapping": {
+      "kind": "enabled_register",
+      "design": "在 {clock} 上升沿，{reset}=0 且 {enable}=0 时，{data} 的变化不改写 {result}，下游仍读到先前保存的值。"
+    }
+  },
+  "source_hold": {
+    "name": "发送方在等待期间保持有效数据",
+    "topics": [
+      "handshake"
+    ],
+    "applies_when": "被测模块是发送方，约定 valid 与 ready 同时有效才传输，且等待时不允许撤销或改变指定字段。",
+    "confirm": "核对协议版本、通道方向、采样沿、须保持的字段及复位或取消例外。仅凭信号名不能推出保持义务。",
+    "behavior": "采样到 valid=1、ready=0 后，直到传输发生的采样沿（含）都保持 valid 和约定字段。"
+  },
+  "sink_transfer": {
+    "name": "接收方每次握手只接收一笔",
+    "topics": [
+      "handshake"
+    ],
+    "applies_when": "被测模块是接收方，每个 valid 与 ready 同时有效的采样沿接收一笔，有可独立核对的处理结果。",
+    "confirm": "确认怎样制造等待、结果延迟和匹配顺序；排除合法合并、取消或重试。发送方约束由测试环境遵守。",
+    "behavior": "没有握手时不因该请求提交操作；每次握手对应一次处理，不能重复或漏做。",
+    "mapping": {
+      "kind": "ready_valid_sink",
+      "design": "在 {reset}=0 的 {clock} 上升沿，只有上游的 {valid} 与本模块的 {ready} 同时为 1 才接收一笔。该沿更新稳定后，{commit}=1 表示接收，{result} 给出该笔 {width} 位的 {data}；未握手则 {commit}=0。"
+    }
+  },
+  "fifo_order": {
+    "name": "按接收顺序读出数据",
+    "topics": [
+      "fifo"
+    ],
+    "applies_when": "队列不允许重排或覆盖未读数据，测试期间无复位、清空或丢弃。",
+    "confirm": "明确深度、入队和出队成功条件、队首是提前可见还是读请求后返回，以及返回延迟。",
+    "behavior": "每次成功出队都返回最早入队且尚未读出的那一笔。"
+  },
+  "fifo_level": {
+    "name": "队列占用量与空满状态一致",
+    "topics": [
+      "fifo"
+    ],
+    "applies_when": "单时钟队列，容量固定，空满标志表示实际占用量，非提前预警信号。",
+    "confirm": "核对可用容量、标志延迟、空时旁路和满时同拍读写策略。异步队列不能直接套用。",
+    "behavior": "占用量等于先前占用量加入队笔数减出队笔数；零表示空，达到容量表示满。"
+  },
+  "fifo_reset": {
+    "name": "复位后不再返回旧队列中的数据",
+    "topics": [
+      "fifo",
+      "reset"
+    ],
+    "applies_when": "复位会清空逻辑队列，复位前已入队的数据不应保留为有效项。",
+    "confirm": "核对复位时序、首个允许写入的时刻、队首可见方式和空闲输出约定。清空有效项不等于擦除存储。",
+    "behavior": "复位生效后队列为空，随后首次入队的新数据成为第一笔有效数据。"
+  },
+  "arbiter_exclusive": {
+    "name": "一次仲裁最多授权一路",
+    "topics": [
+      "arbiter"
+    ],
+    "applies_when": "同一资源的授权向量每次最多允许一个有效位。",
+    "confirm": "区分独立资源、多个授权端口和编码形式；确认授权有效时刻和是否允许暂不授权。",
+    "behavior": "同一资源在一次仲裁中的有效授权位数不超过一。"
+  },
+  "arbiter_priority": {
+    "name": "按固定优先级选择请求者",
+    "topics": [
+      "arbiter"
+    ],
+    "applies_when": "采用固定优先级，在资源可用且有合格请求时必须作出选择。",
+    "confirm": "核对优先级表、屏蔽条件、锁定状态、重新仲裁事件和授权延迟；不适用于轮询策略。",
+    "behavior": "每次需要重新选择时，授权给所有合格请求中优先级最高的一路。"
+  },
+  "csr_rw": {
+    "name": "普通可读写字段按掩码更新",
+    "topics": [
+      "csr"
+    ],
+    "applies_when": "普通可读写（RW）字段，读无副作用，期间无硬件更新。",
+    "confirm": "核对寄存器地址、字段范围、访问权限、字节使能、写生效时间和读响应时刻。",
+    "behavior": "被选中的可写位读回最后一次成功写入的值，未被选中的普通读写位保持旧值。"
+  },
+  "csr_w1c": {
+    "name": "写一清除，写零保持",
+    "topics": [
+      "csr"
+    ],
+    "applies_when": "写一清除（W1C）的状态位或确认位，测试期间没有其他置位或清除来源。",
+    "confirm": "查清事件如何置位、确认写地址、目标位和状态观察位置；读状态有副作用时改用独立观察方式。",
+    "behavior": "成功写入目标位时，写 1 清除关联状态，写 0 不改变它。"
+  },
+  "csr_unmapped": {
+    "name": "未映射地址按约定报错",
+    "topics": [
+      "csr"
+    ],
+    "applies_when": "允许向被测接口发起未映射地址访问，且该模块负责返回错误。",
+    "confirm": "核实地址窗口、别名、对齐要求、错误编码和响应时限；上游已拦截的访问不能假定到达本模块。",
+    "behavior": "对已接受的未映射访问，模块按约定返回对应的错误响应。"
+  },
+  "interrupt_priority": {
+    "name": "新事件与清除同时到达时按规定优先级更新",
+    "topics": [
+      "interrupt",
+      "csr"
+    ],
+    "applies_when": "事件置位与软件清除作用于同一个待处理中断位，允许同时生效且定义了优先级。",
+    "confirm": "确认事件同步延迟、写入真正生效的时刻、置位和清除谁优先，以及如何观察未屏蔽的原始状态。",
+    "behavior": "两种更新同时生效时，若置位优先则待处理位为 1，若清除优先则为 0。只采用目标规格规定的分支。"
+  },
+  "interrupt_mask": {
+    "name": "屏蔽只影响中断输出",
+    "topics": [
+      "interrupt"
+    ],
+    "applies_when": "屏蔽不阻止事件锁存，且中断为待处理状态与使能共同决定的电平输出。",
+    "confirm": "核对屏蔽极性、锁存条件、输出延迟、其他共享中断源和观察状态的副作用。",
+    "behavior": "屏蔽期间锁存的事件仍待处理；未被清除时，解除屏蔽后应在规定时刻发出中断。"
+  },
+  "pipeline_latency": {
+    "name": "固定延迟流水线按拍返回结果",
+    "topics": [
+      "pipeline"
+    ],
+    "applies_when": "当前模式有固定的正整数延迟和独立的结果有效指示，期间无停顿、冲刷或重放。",
+    "confirm": "核对接收事件、延迟拍数、输出观察时刻、支持的发起间隔和结果计算规则。",
+    "behavior": "每笔接受的操作在规定拍数后产生对应有效结果，没有对应输入的拍次不产生额外结果。"
+  },
+  "pipeline_flush": {
+    "name": "被冲刷的操作不得提交",
+    "topics": [
+      "pipeline"
+    ],
+    "applies_when": "模块负责阻止被取消的在途操作产生规定的提交效果，且可追踪这些操作。",
+    "confirm": "确定冲刷范围、同拍提交优先级、操作身份和编号复用、提交观察点以及观察结束条件。",
+    "behavior": "被冲刷命中的操作此后不得产生被禁止的提交效果；内部曾计算出结果不等于已提交。"
+  },
+  "unsigned_add": {
+    "name": "无符号加法保留完整进位",
+    "topics": ["arithmetic"],
+    "applies_when": "两个等宽无符号操作数、一个进位输入，结果由同宽的和及一个进位输出组成。",
+    "confirm": "按规格确定位宽、结果时刻及进位的含义，不用于饱和加法或有符号溢出标志。",
+    "behavior": "把进位输出接在和的最高位之上，应等于用多一位精度计算的两数加进位输入的结果。",
+    "source": "UCAgent examples/Adder/README.md，功能描述"
+  },
+  "tlul_response_id": {
+    "name": "设备响应返回对应的请求编号",
+    "topics": ["tlul"],
+    "applies_when": "被测模块是 OpenTitan TL-UL 设备，在同一设备接口观察请求和响应。",
+    "confirm": "核实目标采用的协议修订、ID 位宽、在途请求上限、复位和同拍响应约定。不能跨改写 ID 的互连直接比较。",
+    "behavior": "设备响应 d_source 必须等于对应请求的 a_source；不能假定所有响应按请求顺序返回。",
+    "source": "OpenTitan hw/ip/tlul/README.md，Source ID requirements for device elements：https://github.com/lowRISC/opentitan/blob/master/hw/ip/tlul/README.md"
+  },
+  "rob_in_order": {
+    "name": "完成可以乱序，普通指令须按序提交",
+    "topics": ["rob"],
+    "applies_when": "采用按序提交的重排序缓冲区，所查指令未被取消、未产生异常。",
+    "confirm": "确认指令年龄、完成标记、提交宽度、同拍提交槽位顺序和编号回绕。不能把写回视为提交。",
+    "behavior": "较年轻指令不能越过尚未提交的有效年长指令对外提交，允许按年龄在同拍依次提交。",
+    "source": "BOOM，The Reorder Buffer and the Dispatch Stage：https://docs.boom-core.org/en/latest/sections/reorder-buffer.html"
+  },
+  "rob_precise_trap": {
+    "name": "精确异常不暴露年轻指令的提交效果",
+    "topics": ["rob"],
+    "applies_when": "按序提交、有精确同步异常的处理器，故障指令到队首时处理异常。",
+    "confirm": "选定不允许部分提交的指令，核实有效异常与内部重放的区别、提交观察点和恢复边界。",
+    "behavior": "故障指令触发精确异常后，原来更年轻且被取消的指令不得产生架构提交效果。",
+    "source": "BOOM，The Reorder Buffer and the Dispatch Stage：https://docs.boom-core.org/en/latest/sections/reorder-buffer.html"
+  },
+  "sv39_invalid_pte": {
+    "name": "页表项无效触发对应访问类型的缺页异常",
+    "topics": ["sv39"],
+    "applies_when": "启用 RISC-V Sv39 单阶段地址翻译，访问实际遍历到有效位 V=0 的页表项，读取该页表项本身成功。",
+    "confirm": "核实特权级、翻译模式、地址合法性、旧翻译失效及故障报告接口。仅负责页表遍历的单元应检查其故障返回，而非要求它直接陷入异常。",
+    "behavior": "翻译在该无效项处失败，按原请求的取指、加载或存储类型报告相应的缺页故障，而不是返回成功映射。",
+    "source": "RISC-V Privileged Architecture，Supervisor ISA，Virtual Address Translation Process 步骤 3 及 Sv39：https://docs.riscv.org/reference/isa/priv/supervisor.html"
+  },
+  "state_next": {
+    "name": "下一状态与转移条件一致",
+    "topics": ["fsm"],
+    "applies_when": "已确认前态、转移条件和生效事件，有可区分的状态或外部表现。",
+    "confirm": "核实优先级、停留条件与合法入口。实现多出的边先调查，未观察到不能证明不可达。",
+    "behavior": "在状态更新事件后，下一状态及可见动作符合该前态下的转移规则。"
+  },
+  "mode_effect": {
+    "name": "操作采用生效时刻对应的配置",
+    "topics": ["configuration"],
+    "applies_when": "有两个以上会改变可见行为的合法配置，且可确定配置与操作的对应关系。",
+    "confirm": "区分构建参数和运行时模式，核实合法组合、锁存时刻、更新限制和生效延迟。",
+    "behavior": "操作按规定的有效配置产生结果，不使用尚未生效或已经失效的模式。"
+  },
+  "update_priority": {
+    "name": "同一状态的竞争更新按约定取舍",
+    "topics": ["priority"],
+    "applies_when": "多个条件都能影响同一状态，规格允许同拍提出。",
+    "confirm": "核实是否互斥、优先顺序、更新掩码和延迟；先写在 RTL 中的分支不一定符合规格。",
+    "behavior": "发生冲突时，只执行规定的更新或合并，不让低优先级请求产生额外副作用。"
+  },
+  "counter_step": {
+    "name": "计数或指针到边界后按规则推进",
+    "topics": ["counter"],
+    "applies_when": "有限范围内按步长推进，有可观察的上界或下界。",
+    "confirm": "核实有效范围、步长、推进条件、越界后回绕、饱和或报错的约定；位宽不等于实际容量。",
+    "behavior": "只按有效事件推进，边界上的下一值与状态标志满足本配置的规定。"
+  },
+  "response_match": {
+    "name": "响应归属于正确的在途请求",
+    "topics": ["transaction"],
+    "applies_when": "允许多笔操作在途，每笔未被撤销的请求有可独立判定的响应。",
+    "confirm": "区分接收、内部完成和交付；确认队首或标识匹配、同号顺序、标识复用和迟到响应的处置。",
+    "behavior": "每次交付都能匹配尚未交付的请求，数据、状态和顺序符合该笔要求。"
+  },
+  "response_progress": {
+    "name": "接收后应完成的操作不会无故消失",
+    "topics": ["transaction"],
+    "applies_when": "接受后模块负有完成义务，可能经历等待或合法撤销。",
+    "confirm": "明确接受沿、完成事件、延迟范围、对端服务假设、取消与完成同拍的优先级。没有上限不能自定超时。",
+    "behavior": "在约定前提下，每笔未撤销的操作都按规定完成。仅检查已有输出发现不了丢失。"
+  },
+  "inflight_disposition": {
+    "name": "复位时按约定处理在途操作",
+    "topics": ["transaction"],
+    "applies_when": "存在从接受到完成的窗口，该窗口内允许复位且复位影响这笔操作。",
+    "confirm": "核实复位域、取消、保留或重试规则以及恢复后的首次可用时刻，不以有无显式状态机判断。",
+    "behavior": "旧操作按规定处置，恢复后的新操作不能被旧响应冒充。"
+  },
+  "busy_request": {
+    "name": "忙时按接口约定处置新请求",
+    "topics": ["transaction"],
+    "applies_when": "协议允许在忙时发起请求，并能区分尝试和实际接受。",
+    "confirm": "核实忙的含义、请求方责任、拒绝、等待、忽略或排队规则，不能从 busy 名字推导处理方式。",
+    "behavior": "旧操作与新请求分别按规定推进，实际接受的请求不丢失也不重复。"
+  },
+  "power_restore": {
+    "name": "唤醒后按约定恢复服务",
+    "topics": ["power"],
+    "applies_when": "有低功耗协议或电源意图，且当前验证层次能控制并观察对应过程。",
+    "confirm": "区分时钟暂停和掉电，核实进入前提、隔离顺序、保持范围、恢复事件与观察手段。",
+    "behavior": "恢复后保留项与进入前一致，需重建项按约定初始化，在允许时刻恢复服务。"
+  },
+  "xs_redirect_select": {
+    "name": "CtrlBlock 内部重定向选择优先使用 ROB 冲刷信息",
+    "topics": ["xs_ctrlblock"],
+    "applies_when": "香山昆明湖 V3，提交 aa6b52033add528a504bdb2c2b726100d89f070a，DefaultConfig，观察 CtrlBlock 内部 s1_s3_redirect 选择点。",
+    "confirm": "这是源码与该配置 RTL 推导的候选，不是独立规格。复核当前版本、流水级对齐、内部观察点与可达性；不能推断前端同拍收到重定向。",
+    "behavior": "s1_robFlushRedirect 有效时选择其信息，否则选择 s3_redirectGen；只在选中项有效时比较其 robIdx 与 level。",
+    "source": "XiangShan CtrlBlock.scala:142，DefaultConfig 生成的 CtrlBlock.sv:6912 对应选择逻辑：https://github.com/OpenXiangShan/XiangShan/blob/aa6b52033add528a504bdb2c2b726100d89f070a/src/main/scala/xiangshan/backend/CtrlBlock.scala#L142"
+  }
+}

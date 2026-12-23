@@ -10,6 +10,7 @@ from .documents import require_clean_output
 from .figures import export_enabled
 from .fmagent_checker import RTL2SpecFMAgentAnalysisChecker, RTL2SpecFMAgentPrepareChecker, RTL2SpecFMAgentExportChecker
 from .fmagent_workflow import ANALYSIS_REF, ANALYSIS_WORKFLOW, settings_from_cfg, workflow_paths
+from .model_workflow import RTL2SpecModelChecker
 from .tools import RTL2SpecCommandArgs, create_tools
 
 
@@ -90,7 +91,7 @@ def get_plugin() -> Plugin:
         tool_factories=(create_tools,),
         checkers=(RTL2SpecArtifactsChecker, RTL2SpecGenericArtifactsChecker,
                   RTL2SpecFMAgentPrepareChecker, RTL2SpecFMAgentExportChecker,
-                  RTL2SpecFMAgentAnalysisChecker),
+                  RTL2SpecFMAgentAnalysisChecker, RTL2SpecModelChecker),
         assets=(root / "scripts", root / "templates", root / "assets"),
         workflows=(
             PluginWorkflow(
@@ -136,5 +137,10 @@ def get_plugin() -> Plugin:
                        config_file=root / "workflows" / "xiangshan_fmagent_analysis.yaml",
                        purpose="Use FM-Agent module analysis to inform both XiangShan documents.",
                        template_context_factory=prepare_analysis_generation)
-    return replace(plugin, workflows=plugin.workflows + enabled + (analysis,),
+    models = tuple(replace(workflow, name=f"{kind}-verification-model",
+                           config_file=root / "workflows" / f"{kind}_verification_model.yaml",
+                           purpose="Validate machine records first, then render linked Chinese design and verification views.",
+                           skill_paths=())
+                   for workflow, kind in zip(plugin.workflows, ('xiangshan', 'generic'), strict=True))
+    return replace(plugin, workflows=plugin.workflows + enabled + (analysis,) + models,
                    default_workflow="xiangshan-design-document-fmagent")

@@ -5,6 +5,8 @@
 
 ## 工作流与验收
 
+如需**先建机器记录再生成文档**，选择 `--application rtl2spec:generic-verification-model` 或 `--application rtl2spec:xiangshan-verification-model`。这两条独立工作流只做采证、记录校验和视图发布，输出及维护方法见[模块记录指南](../src/rtl2spec/guide_doc/verification_model.md)。可先读[验证计划参考手册](verification_organization_handbook_zh.md)中的寄存器案例，再查[完整方案与字段定义](verification_organization_v2.md)。本节其余内容介绍设计文档与专家评审工作流。
+
 文档生成分为四个阶段：捕获或生成 RTL 证据、编写文档、源码语义复核、最终验收。XiangShan 工作流的实现结论来自 Chisel/Scala 源码与同 commit、同配置的 RTL；通用工作流的结论来自 `inputs/{DUT}/` 中已捕获的 Verilog/SystemVerilog 源码。可选需求说明用于核对设计意图，无法确认的内容保留为 `OPEN-*`。
 
 [设计文档](../src/rtl2spec/templates/design_document_zh.md)从一个具体问题讲起，再解释中英文术语，功能说明先串起主通路，再[逐组件](../src/rtl2spec/guide_doc/design_document_guide.md#按组件说明功能)写“功能和特性描述”和“接口和数据流”。接线、时钟与复位单独成章，按需加寄存器、软件配置、边界、性能及模块专题。通过正文链接查附录中的行为依据、接口分组、端口和寄存器明细；香山设计的背景资料与图源按[资料版本](../src/rtl2spec/guide_doc/xiangshan_input_guide.md#先辨认微架构和资料版本)核对，不取代当前 RTL。[验证计划](../src/rtl2spec/templates/verification_plan_zh.md)引用设计行为，集中维护源码证据和开放项，定义检查点、覆盖、属性、签核、追溯与测试场景。两份文档分别核对结构，再联合核对追溯关系；质量报告独立交付。
@@ -175,6 +177,8 @@ UCAgent 在工作流中调用 `RTL2SpecCommand`，并通过 `Check`、`Complete`
 | `evidence` | `generic_evidence` | 生成或捕获 RTL、端口和源码摘要；通用输入同时记录预处理配置与源码映射 |
 | `related_sources` | `generic_related_sources` | 登记确实参考的相关 Scala 模块或输入文件 |
 | `ports` | `generic_ports` | 根据当前证据生成端口明细辅助骨架 `evidence/ports.md`，补充逻辑分组、说明和时钟域后用于写作 |
+| `model_init` | `generic_model_init` | 根据顶层赋值提示写入、优先级、握手、计数或状态候选，只在模块 JSON 缺失时初始化骨架。见[机器记录指南](../src/rtl2spec/guide_doc/verification_model.md) |
+| `model_render` | `generic_model_render` | 复核机器记录后生成设计文档、验证计划和双向索引；不覆盖手改视图 |
 | `scaffold` | `generic_scaffold` | 校验本次证据后，从模板创建三份草稿并返回新建和保留的路径；重试只补缺失文件，不覆盖已有编辑 |
 | `metadata` | `generic_metadata` | 更新事实字段和证据摘要，生成设计文档的本地 SVG 并折叠图源 |
 | `validate` | `generic_validate` | 草稿诊断：字段与表格、端口、追溯、源码位置、签核声明、图源与插图的一致性、短图注和附录图示依据 |

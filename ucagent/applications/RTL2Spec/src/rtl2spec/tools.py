@@ -51,13 +51,22 @@ class RTL2SpecCommandArgs(BaseModel):
         "generic_scaffold",
         "generic_review",
         "generic_finalize",
+        "knowledge",
+        "instantiate",
+        "generic_instantiate",
+        "model_init",
+        "generic_model_init",
+        "model_render",
+        "generic_model_render",
     ] = Field(
         description="preflight/evidence operate on XiangShan; generic_preflight/generic_evidence "
         "capture Verilog/SystemVerilog under inputs/{module}; metadata, validate and lint "
         "operate on the matching workflow. ports generates the exact I/O scaffold; scaffold creates only missing draft documents after evidence capture; review prepares source-review records; "
         "finalize validates, writes validation.json and publishes the expert review ZIP. validate checks a draft; lint also checks review records. "
         "related_sources records XiangShan Scala evidence; "
-        "generic_related_sources records input file evidence."
+        "generic_related_sources records input file evidence. knowledge lists or looks up reusable "
+        "patterns. instantiate and generic_instantiate propose design and verification text from verified evidence. "
+        "For verification-model workflows use model_init to create missing JSON and model_render to validate and publish both documents and their index. Prefix generic_ for generic RTL."
     )
     module: str = Field(
         pattern=r"^[A-Za-z_][A-Za-z0-9_]*$",
@@ -77,6 +86,14 @@ class RTL2SpecCommandArgs(BaseModel):
         default_factory=list,
         max_length=64,
         description="For generic_related_sources: POSIX paths relative to inputs/{module} for source files read as evidence.",
+    )
+    knowledge_id: str | None = Field(
+        default=None, max_length=80,
+        description="For knowledge: one topic, behavior or scenario ID. Omit to list IDs.",
+    )
+    operation: dict | None = Field(
+        default=None,
+        description="For instantiate/generic_instantiate: kind, ports, source, basis and scenarios as in guide_doc/verification_plan_guide.md.",
     )
 
     @field_validator("related_modules")
@@ -132,8 +149,9 @@ class RTL2SpecCommand(UCTool):
         "use third_party/XiangShan; generic actions capture a supplied Verilog/SystemVerilog "
         "module under inputs/{module}. All artifacts use the selected --output directory. Start with an empty output directory; "
         "For existing output, select a new directory or ask the user to archive and clear it. Generate or capture evidence "
-        "before drafting. Use ports for the I/O scaffold, metadata to refresh facts and inline SVGs before review, "
-        "and finalize before Complete. "
+        "before drafting. Use ports for the I/O scaffold. For verification-model workflows, use model_init, "
+        "edit the JSON and run model_render. For expert review use metadata to refresh facts and inline SVGs "
+        "before review, and finalize before Complete. "
         "When configured, finalize includes an offline figure atlas in the expert ZIP."
     )
     args_schema: type[BaseModel] = RTL2SpecCommandArgs
@@ -156,6 +174,8 @@ class RTL2SpecCommand(UCTool):
         related_modules: list[str] | None = None,
         related_files: list[str] | None = None,
         port_rules_file: str | None = None,
+        knowledge_id: str | None = None,
+        operation: dict | None = None,
     ) -> dict:
         """Validate paths/policy, execute one fixed action, and return bounded diagnostics."""
         try:
@@ -165,6 +185,8 @@ class RTL2SpecCommand(UCTool):
                 config=config,
                 related_modules=related_modules or [],
                 related_files=related_files or [],
+                knowledge_id=knowledge_id,
+                operation=operation,
                 **({'port_rules_file': port_rules_file} if port_rules_file is not None else {}),
             )
         except ValidationError:
@@ -175,6 +197,15 @@ class RTL2SpecCommand(UCTool):
                 "next_action": "Use an action from the schema and identifier-only module/config values.",
             }
         generic = action.startswith("generic_")
+        model_action = action.removeprefix('generic_').startswith('model_')
+        mapping = action in {"instantiate", "generic_instantiate"}
+        if (args.knowledge_id is not None and action != "knowledge") or mapping != (args.operation is not None):
+            return {
+                "ok": False,
+                "error_code": "INVALID_ARGUMENTS",
+                "error": "knowledge_id is only for knowledge; operation is required exclusively for instantiate/generic_instantiate.",
+                "next_action": "Use the matching action and fields from guide_doc/verification_plan_guide.md.",
+            }
         related_action = "generic_related_sources" if generic else "related_sources"
         if action != related_action and (args.related_modules or args.related_files):
             return {
@@ -220,6 +251,14 @@ class RTL2SpecCommand(UCTool):
                     else "Create the workspace and put the XiangShan source under third_party/XiangShan."
                 ),
             }
+        if action == "knowledge":
+            from .knowledge import lookup
+
+            try:
+                return {"ok": True, "action": action, **lookup(args.knowledge_id)}
+            except ValueError as exc:
+                return {"ok": False, "error_code": "UNKNOWN_KNOWLEDGE_ID", "error": str(exc),
+                        "next_action": "Call knowledge without knowledge_id to list available IDs."}
         # Each action has a fixed write footprint; resolved paths must stay in the workspace.
         try:
             folder = output_root(workspace, self.output_dir)
@@ -263,7 +302,12 @@ class RTL2SpecCommand(UCTool):
         elif action in {"finalize", "generic_finalize"}:
             targets += [*documents, self.output_dir + "/validation.json", self.output_dir + "/expert_review.json",
                         f"{self.output_dir}/{bundle_name(module)}"]
-        if action not in {"preflight", "generic_preflight"}:
+        if model_action:
+            from .model_views import model_files
+
+            files = model_files(module)
+            targets.extend(f'{self.output_dir}/{name}' for name in (files[:1] if action.endswith('init') else files[1:]))
+        elif not mapping and action not in {"preflight", "generic_preflight"}:
             targets.append(self.output_dir + "/logs/actions.jsonl")
         for name in [
             *targets,
@@ -281,6 +325,23 @@ class RTL2SpecCommand(UCTool):
                     "artifact": name,
                     "next_action": "Use workspace-local files and directories; remove the external symlink.",
                 }
+        if mapping:
+            from .knowledge_mapping import instantiate
+
+            try:
+                candidates = instantiate(workspace, module, config, self.output_dir, generic=generic,
+                                         analysis=self.analysis is not None, operation=args.operation)
+            except ValidationError as exc:
+                issue = exc.errors(include_url=False, include_input=False)[0]
+                field = ".".join(map(str, ("operation", *issue["loc"])))
+                return {"ok": False, "error_code": "INVALID_KNOWLEDGE_MAPPING",
+                        "error": f"{field}: {issue['msg']}"[:400],
+                        "next_action": "Correct the operation fields as shown in guide_doc/verification_plan_guide.md."}
+            except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                return {"ok": False, "error_code": "INVALID_KNOWLEDGE_MAPPING", "error": str(exc)[:800],
+                        "next_action": "Check the current evidence, module, config and port roles against guide_doc/verification_plan_guide.md; correct the mapping or describe the operation separately."}
+            return {"ok": True, "action": action, "module": module, **candidates,
+                    "next_action": "Review the proposed semantics and cited basis against the current sources. Record unresolved items as OPEN-*; these are not verification results."}
         # Existing children may themselves redirect subprocess writes, even when
         # their parent directory is local. Internal tool-install symlinks are valid.
         for name in targets:
@@ -326,8 +387,13 @@ class RTL2SpecCommand(UCTool):
                     if not permitted
                     else "The action would write beneath a protected path.",
                     "artifact": name,
-                    "next_action": "Select rtl2spec:xiangshan-design-document or rtl2spec:generic-design-document for the input, and allow writes to the selected --output without conflicting protected paths.",
+                    "next_action": "Select the matching XiangShan or generic RTL2Spec workflow and allow writes to the selected --output without conflicting protected paths.",
                 }
+
+        if model_action:
+            from .model_workflow import run_model
+
+            return run_model(workspace, module, config, self.output_dir, generic=generic, action=action.split('_')[-1])
 
         if action in {
             "preflight",

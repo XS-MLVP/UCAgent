@@ -1,0 +1,17 @@
+{
+  "kind": "enabled_register",
+  "ports": {
+    "clock": "clock",
+    "reset": "reset",
+    "enable": "enable",
+    "data": "data_in",
+    "result": "data_out"
+  },
+  "source": "rtl",
+  "basis": "GenericBlock.sv:11-16：同步复位优先，非复位沿仅由 enable 控制整字写入；未见额外等待条件。",
+  "scenarios": {
+    "back_to_back": "allowed",
+    "after_reset": "allowed",
+    "unselected_change": "allowed"
+  }
+}

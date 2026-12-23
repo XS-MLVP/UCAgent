@@ -1,0 +1,6 @@
+include: [generic_design_document.yaml, verification_model.yaml]
+template_overwrite:
+  MODEL_CONFIG: '$(RTL2SPEC_CONFIG: Generic)'
+  MODEL_PREFIX: generic_
+  MODEL_KIND: generic
+stage[0].checker[0].clss: RTL2SpecGenericArtifactsChecker

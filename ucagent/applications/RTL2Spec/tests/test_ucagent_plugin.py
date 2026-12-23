@@ -59,7 +59,7 @@ def test_plugin_descriptor_validates() -> None:
     assert plugin.workflows[1].name == "generic-design-document"
     assert plugin.workflows[1].config_file.is_file()
     assert all(path.exists() for path in plugin.workflows[1].guide_doc_paths)
-    assert len(plugin.workflows) == 5
+    assert len(plugin.workflows) == 7
     analysis = resolve_workflow_ref([LoadedPlugin(plugin, plugin.name, "test")],
                                        "rtl2spec:xiangshan-fmagent-analysis")[1]
     assert analysis.config_file.name == "xiangshan_fmagent_analysis.yaml"
@@ -116,8 +116,9 @@ def test_command_has_mcp_convertible_pydantic_schema(tmp_path: Path) -> None:
     mcp_tool = to_mcp_tool(RTL2SpecCommand(workspace=str(tmp_path)))
     schema = mcp_tool.parameters
     assert set(schema["properties"]) == {
-        "action", "module", "config", "related_modules", "related_files"
+        "action", "module", "config", "related_modules", "related_files", "knowledge_id", "operation"
     }
+    assert {"knowledge", "instantiate", "generic_instantiate"} <= set(schema["properties"]["action"]["enum"])
     assert schema["additionalProperties"] is False
 
 

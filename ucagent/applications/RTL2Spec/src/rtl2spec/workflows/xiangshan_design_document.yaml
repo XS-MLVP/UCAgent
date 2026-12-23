@@ -113,6 +113,8 @@ stage:
   - 在相关 P-* 内按 guide_doc/design_document_guide.md 的“画一张能复核的图”对照关键时序，统一初态、合法驱动、采样边沿和观察点。区分内部解释与可接线端口，步骤号不是周期。等待不定用事件图；简单组合直连无需时序图。图下只写“[图 1 中文短标题](#图示依据) 一句读图要点。”，附录“图示依据”按图号列图 ID、条件、行为和证据。待核问题链接到附录“补图需求”，表后紧跟 rtl-sketch。
   - 按需说明协议与序控制。按域说明复位、跨域责任、启动依赖、首次接受和首个有效结果，复杂启动可按阶段列表。附录接口分组保留用户 purpose，说明对端、协议和约束，用一组实际接线解释通道共享、接受条件和例外。端口明细同组连续列精确 RTL I/O、说明、位置、方向、位宽和时钟域。按 guide_doc/interface_definition.md 核对规则与属性。
   - 附录“行为依据”逐个 P-* 列对应 E-*，按需在“寄存器明细”给出地址总表和分组字段表，说明访问副作用及默认值。软件配置单列，按使用目标写操作、等待、生效、确认和恢复，参考 guide_doc/peripheral_example.md 和 guide_doc/counter_example.md。按需补充 Corner Case、性能指标要求和跨组件专题，如故障恢复或低功耗唤醒。
+  - 逐条核对行为与场景的适用性。可用 RTL2SpecCommand(action='knowledge', module='{DUT}') 查目录；匹配时按 guide_doc/verification_plan_guide.md 的“按操作复用知识库”用 instantiate（module='{DUT}', config='{XS_CONFIG}'）生成候选。先核实香山版本、配置和接口职责，不把握手当作派发或提交。核对后分别写入设计行为与验证计划，未匹配则单独分析，缺证或冲突登记 OPEN-*。
+  - 有在途指令时，区分接收、写回和提交，核实标识复用与重定向撤销的范围。既检查已有结果，也追踪应完成而未完成的指令；按需对照 transaction 主题，不凭流水级数猜测完成上限。
   - 按 guide_doc/verification_plan_guide.md 单独填写 {OUT}/{DUT}_verification_plan_zh.md，在计划中统一定义 E-* 和 OPEN-*、说明可选内容适用性与关键时序图对应行为。逐个 P-* 对应 CK 或未关闭规划缺口；核对场景、采样、覆盖、属性和签核。等待覆盖不要求完成握手。
   - 若启用 Skill，可参考 evidence-figures 和 behavior-to-checks；否则按上述指南执行。
   - 按 guide_doc/quality_review_guide.md 生成 {OUT}/{DUT}_document_quality_review.md，完整填写输入基线、源码复核发现、结构化事实统计、OPEN 与限制、未执行验证、验收范围；只记录实际工具结果，未执行的验证保持 Unrun/Open。

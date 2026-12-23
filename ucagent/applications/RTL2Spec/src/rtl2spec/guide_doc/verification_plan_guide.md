@@ -13,6 +13,39 @@
 2. 区分接受、等待、结果消费和取消。完成分箱按有效握手采样；等待或饥饿分箱按有效等待条件采样，不能要求同时完成握手。只在对应检查通过时计入覆盖。这是采样规则，不是已采集的覆盖率。
 3. 分开写环境 Assume、设计 Assert 和可达性 Cover；即使未实现也要说明适用条件、预期观测或限制。验证策略与这三个段落均需有实质说明。附录 B 的场景写参与者、前置条件、动作、观察和验收标准；需要寄存器时引用设计文档内置寄存器的字段，不重复定义地址。
 
+## 按操作复用知识库
+
+先从本模块找出一笔操作的发起者、接受条件、可观察结果、允许的间隔和取消条件。可调用 `RTL2SpecCommand(action='knowledge', module='{DUT}')` 查看目录，加 `knowledge_id='back_to_back'` 按场景反查，或传一个主题或行为 ID。核实 `applies_when`、`confirm`、`requires` 和引用的版本。用 `fault` 检查激励能否暴露错误，按 `stimulus`、`sample`、`coverage`、`check` 细化激励、采样、分档和判据。没有合适条目也要按本指南从原始资料独立规划。
+
+多笔请求在途时可查 `transaction`。写清接收和完成的采样沿、按队首或标识匹配、同号复用和同拍撤销优先级。既核对每个返回的归属，也从接受开始逐笔追踪应完成而未完成的操作。说明等待计时和对端前提，无依据不设超时。
+
+采证后可用以下参数调用 `RTL2SpecCommand`，一次只描述一个接口。替换为真实模块、配置、端口和依据；香山用 `instantiate`，通用 RTL 用 `generic_instantiate`。这是只读调用，不要求新增文件。
+
+```json
+{
+  "action": "generic_instantiate", "module": "GenericBlock", "config": "Generic",
+  "operation": {
+    "kind": "enabled_register",
+    "ports": {"clock": "clock", "reset": "reset", "enable": "enable", "data": "data_in", "result": "data_out"},
+    "source": "rtl",
+    "basis": "GenericBlock.sv:11-16：同步复位优先，非复位沿仅由 enable 控制整字写入；未见额外等待条件。",
+    "scenarios": {"back_to_back": "allowed", "after_reset": "allowed", "unselected_change": "allowed"}
+  }
+}
+```
+
+两个模板都限定为上升沿、同步高有效清零、整字直接采入，输入 `clock`、`reset`、`data`，等宽输出 `result`。核实不存在额外写入、屏蔽、撤销或重试。不要为套用模板而省略条件。
+
+| `kind` | 其余端口角色与条件 | 可评估的场景 |
+| --- | --- | --- |
+| `enabled_register` | 输入 `enable` 为 1 时写入，否则保持 | `back_to_back` 连写；`after_reset` 解除后首沿可写；`unselected_change` 禁写时改变输入 |
+| `ready_valid_sink` | 输入 `valid` 与 DUT 输出 `ready` 同为 1 才接收；输出 `commit` 在该沿更新为二者的逻辑与，仅标记接收，不表示处理器提交 | `back_to_back` 连续接收；`wait_resume` 需单独分析阻塞与恢复 |
+
+`basis` 写明资料位置及判断理由。`source` 填 `rtl`（实现推导，待确认）、`spec`（有可回查的独立要求）、`conflict`（冲突）或 `unknown`（缺证）。逐项判断 `scenarios`：`allowed` 允许、`forbidden` 禁止并说明依据、`unknown` 或省略表示待确认。连续两拍请求不等于连续两拍接受，不能驱动 DUT 的输出制造握手。
+
+- 复读 `evidence` 对应行及上下文，单独核实 `basis`。工具匹配不能证明规格正确、场景可达或方向以外的协议义务。`design` 经核实写入设计文档的 `P-*`；`verification` 里的 `case`、`check`、`sample` 分别用于 `CASE-*`、`CK-*`、`COV-*`，引用同一行为。例：连续写入时两次更新都要比较，不只比较末值；先识别相邻写入事件，关联检查通过才计入覆盖。
+- `open` 回查后仍未解决的在验证计划登记 `OPEN-*`；`excluded` 说明排除原因；`manual` 单独补写。未匹配不表示没有该功能。不要粘贴调用记录、引入知识库 ID 作为文档标签，或把候选当作执行结果。
+
 ## 追溯与签核自查
 
 - 每个设计行为至少关联一个检查，或在设计行为中引用仍为 Open/Deferred 的 `OPEN-*` 解释规划缺口。不要求每个行为都有独立恢复场景、formal 属性或覆盖项。发现行为缺证时在本计划登记，再引用该项，不另编一套编号。

@@ -1,0 +1,47 @@
+{
+  "module": "GenericBlock",
+  "config": "Generic",
+  "features": {
+    "使能写入和保持": {
+      "topics": ["register"],
+      "required_scenarios": ["back_to_back", "after_reset", "unselected_change"],
+      "decisions": {
+        "register_load.back_to_back": {
+          "applicable": true,
+          "basis": "GenericBlock.sv:14 的写使能分支不依赖上一拍，允许连续写两次。",
+          "plan": {"target": "TP-UPDATE", "scenario": "SCN-PAIR", "check": "BEH-LOAD.input", "bins": ["CP-SEQUENCE.pair"]}
+        },
+        "register_load.after_reset": {
+          "applicable": true,
+          "basis": "GenericBlock.sv:12 复位优先，解除后下一上升沿即可写入。",
+          "plan": {"target": "TP-RESET", "scenario": "SCN-PAIR", "check": "BEH-LOAD.input", "bins": ["CP-SEQUENCE.first"]}
+        },
+        "register_hold.unselected_change": {
+          "applicable": true,
+          "basis": "GenericBlock.sv:14 未使能且不复位时没有其他赋值来源。",
+          "plan": {"target": "TP-UPDATE", "scenario": "SCN-HOLD", "check": "BEH-HOLD.previous", "bins": ["CROSS-CMD.idle"]}
+        }
+      }
+    },
+    "同步复位": {
+      "topics": ["reset"],
+      "required_scenarios": ["reset_alone", "simultaneous"],
+      "decisions": {
+        "reset_value.reset_alone": {
+          "applicable": true,
+          "basis": "GenericBlock.sv:11 上升沿采样高有效复位。",
+          "plan": {"target": "TP-RESET", "scenario": "SCN-RESET", "check": "BEH-CLEAR.zero", "bins": ["CROSS-CMD.reset"]}
+        },
+        "reset_value.simultaneous": {
+          "applicable": true,
+          "basis": "GenericBlock.sv:12 先判断 reset，再判断 enable。",
+          "plan": {"target": "TP-RESET", "scenario": "SCN-BOTH", "check": "BEH-CLEAR.zero", "bins": ["CROSS-CMD.both"]}
+        },
+        "fifo_reset.after_reset": {
+          "applicable": false,
+          "basis": "GenericBlock.sv:2 仅实现单个寄存器，没有队列或出入队操作。"
+        }
+      }
+    }
+  }
+}

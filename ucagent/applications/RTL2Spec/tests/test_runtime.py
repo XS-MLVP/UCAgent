@@ -171,7 +171,7 @@ def test_new_output_directory_preserves_previous_run(artifacts, command):
 
 def test_related_sources_are_recorded_and_reported(artifacts, command):
     """Related Scala source is recorded with a stable location/hash and surfaced in the report."""
-    source = prepare_related_source(artifacts, command)
+    prepare_related_source(artifacts, command)
     result = command._run(
         "related_sources", "Sbuffer", related_modules=["Helper"]
     )
@@ -524,6 +524,9 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
             if index == 1:
                 assert f"{output_dir}/evidence/manifest.json" in stage.reference_files
                 assert f"{output_dir}/evidence/ports.md" in stage.reference_files
+                drafting = '\n'.join(agent.cfg.stage[stage_index].task)
+                assert "action='knowledge'" in drafting and f"用 {action_prefix}instantiate" in drafting
+                assert 'guide_doc/verification_plan_guide.md' in stage.reference_files
             if index in (1, 2):
                 instructions = '\n'.join(agent.cfg.stage[stage_index].task)
                 assert '功能和特性描述' in instructions and '接口和数据流' in instructions
