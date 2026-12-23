@@ -1150,13 +1150,14 @@ def test_failure_summary_uses_current_run_not_historical_count_fail():
     assert summary["remaining_validation_gates_not_run"] == 1
 
 
-def test_compact_check_result_keeps_legacy_diagnostics():
-    legacy_result = {
+def test_compact_check_result_preserves_unstructured_errors():
+    """A plain error without a complete diagnostic must be returned intact."""
+    result = {
         "check_pass": False,
-        "check_info": [{"last_msg": {"error": "legacy concrete error"}}],
+        "check_info": [{"last_msg": {"error": "Missing run report"}}],
     }
 
-    assert StageManager._compact_check_result(legacy_result) is legacy_result
+    assert StageManager._compact_check_result(result) is result
 
 
 def test_public_check_result_recursively_hides_validation_implementation_identity():

@@ -227,7 +227,7 @@ def test_agent_starts_with_complete_workflow(
     workspace.mkdir()
     expected_manual = "riscv-isa-manual"
     overrides = [
-        {"common.agent.backend.key_name": "blank"},
+        {"common.agent.backend.key_name": "langchain"},
         {"skill.use_skill": skill_enabled},
         {"common.agent.langfuse.enable": False},
     ]

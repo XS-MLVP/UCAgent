@@ -1,1 +1,1 @@
-"""Three-layer execution: Global workflow orchestration and Super/Sub delegation."""
+"""Super/Sub delegation within one workflow."""

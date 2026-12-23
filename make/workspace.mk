@@ -7,12 +7,10 @@ CFG ?= config.yaml
 APPLICATION ?= toffee-ut:ut
 PREPARE_OPTIONS ?= {}
 OUTPUT ?=
-MAX_PARALLEL_SUBS ?= 2
 SRC ?= examples
 LOOP ?= --loop
 # Keep stem-dependent values recursive for each DUT target.
 WORKSPACE_ARGS = "$(CWD)/" "$(or $(DUT),$*)" --config "$(CFG)" --application "$(APPLICATION)" $(if $(OUTPUT),--output "$(OUTPUT)") $(if $(BACKEND),--backend "$(BACKEND)")
-WORKSPACE_CMD = $(CMD) $(WORKSPACE_ARGS) -s -hm --tui --mcp-server
 TASK_ARGS = "$(WORKSPACE)" "$(or $(DUT),$*)" --source "$(SRC)/$*" --config "$(CFG)" --application "$(APPLICATION)" $(if $(TASK_NAME),--task-name "$(TASK_NAME)") --prepare-options '$(subst ','"'"',$(PREPARE_OPTIONS))' $(if $(OUTPUT),--output "$(OUTPUT)") $(if $(BACKEND),--backend "$(BACKEND)")
 TASK_CMD = $(CMD) $(TASK_ARGS)
 
@@ -23,13 +21,10 @@ refresh_%: ## Remove copied guide_doc and skills; restart UCAgent to refresh
 	fi
 	$(PYTHON) ucagent/scripts/refresh_workspace_assets.py --workspace "$(CWD)" --guide-doc-cache "$(GUIDE_DOC_CACHE)"
 
-init_%: ## Allocate a numbered Single task and prepare its source inputs
-	$(TASK_CMD) --prepare-only
-
 # Verification
 # List specialized targets first for Make versions that try patterns in order.
-test_multi_%: override CWD = $(WORKSPACE)
-test_multi_%: ## Run Global/Super/Sub with the selected initial workflow
+test_multi_%: MAX_PARALLEL_SUBS ?= 2
+test_multi_%: ## Run a workflow directly with Super and Subs
 	$(TASK_CMD) -s -hm --tui --mcp-server --loop --agent-mode multi --max-subs $(MAX_PARALLEL_SUBS) --no-embed-tools --log $(ARGS)
 
 test_with_master_%: ## Prepare a numbered Single task and connect it to MASTER_IP

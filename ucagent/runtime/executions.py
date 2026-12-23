@@ -23,7 +23,7 @@ def workspace_key(workspace):
 def workspace_task_id(workspace):
     """Return the stable task ID declared by a Single workspace."""
     identity = read_workspace_identity(workspace)
-    if identity is None or identity["mode"] != "single":
+    if identity is None or identity.get("agent_mode") != "single":
         raise ValueError(f"Not a declared Single task workspace: {workspace}")
     return identity["task_id"]
 
@@ -112,7 +112,7 @@ def save_artifacts(directory, root, paths, *, max_bytes=64 * 2**20):
 def prepare_run(host, workspace):
     """Assign identity before creating any listener, without changing workflow configuration."""
     result = host.agent.cfg.get_value("agent_run.result_path", None)
-    if result:
+    if result and host.agent.cfg.get_value("agent_run.agent_role") == "super":
         host.events.identity["agent_role"] = "super"
         host.events.transcript = Transcript(Path(result).parent, host.events.generation)
         return False
@@ -126,7 +126,7 @@ def prepare_run(host, workspace):
         host.events.identity["task_id"] = host.controller_id
     root = run_directory(workspace, client)
     root.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    host.events.transcript = Transcript(root, client)
+    host.events.transcript = Transcript(root, host.events.generation)
     return True
 
 

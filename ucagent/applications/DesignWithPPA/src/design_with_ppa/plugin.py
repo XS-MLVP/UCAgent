@@ -8,7 +8,7 @@ from ucagent import (
     PluginContext,
     PluginWorkflow,
 )
-from . import __version__
+from ._distribution import REQUIRES_UCAGENT, __version__
 from .managed_testing import RunDesignTests
 from .ppa import AnalyzePPA, resolve_ppa_config
 from .consistency import RunDesignConsistency
@@ -279,7 +279,7 @@ def get_plugin() -> Plugin:
                 ),
             ),
         ),
-        requires_ucagent=">=2.6.0,<4.0.0",
+        requires_ucagent=REQUIRES_UCAGENT,
         python_requirements=(
             "uc-toffee[runner]>=2.4,<3",
             "vcdvcd>=2.3.5,<3.0.0",

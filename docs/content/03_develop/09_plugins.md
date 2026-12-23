@@ -12,7 +12,7 @@ UCAgent 按扩展提供的能力区分两种项目。
 
 `ucagent/applications/RTL2Spec/` 提供了文档生成应用，`ucagent/applications/DesignWithPPA/` 则展示了自定义 Tool、Checker、模板、Skill 与工作流的组合方式。
 
-应用可以用 `Plugin(default_workflow="review", ...)` 指定默认工作流，值必须是该应用在 `workflows` 中声明的工作流名。启动应用和 `prepare-workspace --application` 优先使用选择器中的显式工作流名，其次使用声明的默认工作流，再依次选择与应用 ID 同名的工作流和首个声明的工作流。运行 `prepare-workspace` 时，所选工作流须声明 `PluginWorkflow.prepare_workspace`。`--validate-plugin` 的 `default_workflow` 字段显示实际生效的默认工作流名。
+应用可以用 `Plugin(default_workflow="review", ...)` 指定默认工作流，值必须是该应用在 `workflows` 中声明的工作流名。启动应用时 优先使用选择器中的显式工作流名，其次使用声明的默认工作流，再依次选择与应用 ID 同名的工作流和首个声明的工作流。`--validate-plugin` 的 `default_workflow` 字段显示实际生效的默认工作流名。
 
 ## 应用选择与组合 { #application-selection }
 
@@ -41,7 +41,7 @@ plugin:
 
 附加应用只贡献应用级能力，如 Tool、Checker、公共 guide_doc、Skill、命令和 hook；它的工作流 YAML、阶段、模板、专属资源及依赖不跟随激活。公共能力必须满足自己的配置和依赖要求；工具仍受当前任务的工具筛选规则约束。贡献的名称须与内置能力和其他已启用扩展区分。
 
-内部 `workflow_ref` 是解析后的完整身份（例如 `toffee-ut:ut`），用于恢复校验和 Global 任务结果校验，不是额外的用户配置。`workflow_config_file` 是独立文件基线接口，不能与不同的应用工作流同时选择。Global 的 `multi.global.policy.application_selectors` 用于目录来源，不是应用执行列表；只有具体任务选择才适用唯一工作流规则。
+内部 `workflow_ref` 是解析后的完整身份（例如 `toffee-ut:ut`），用于恢复校验和 Global 任务结果校验，不是额外的用户配置。`workflow_config_file` 是独立文件基线接口，不能与不同的应用工作流同时选择。`launch.catalog.application_selectors` 用于目录来源，不是应用执行列表；只有具体任务选择才适用唯一工作流规则。
 
 ## Python 导入与公共接口
 
@@ -49,7 +49,7 @@ plugin:
 
 根包公开以下接口：
 
-`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `prepare_new_task`, `read_workspace_identity`, `task_directory`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`。
+`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `prepare_new_task`, `read_workspace_identity`, `task_directory`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`。
 
 应用专用启动器可调用一次 `prepare_new_task(workspace_root=..., source=..., dut=..., workflow_ref=..., workflow=...)` 准备编号 Single，保存返回的任务路径。续跑时用 `task_directory(root, task_id, dut_name, workflow, task_name=None)` 定位已创建的任务，通过 `read_workspace_identity(path)` 核对模式、DUT、工作流和准备状态。应用可用 `atomic_json(path, value)` 保存自己的绑定记录，用完 `DirectoryLease(lock_path)` 后须调用 `close()`。
 
@@ -62,7 +62,7 @@ from ucagent.util.file_policy import is_file_writeable
 from ucagent.util.log import info, warning
 ```
 
-`BlankBackend` 是公开的空后端类型。插件命令使用 `OperationCancelled` 和 `OperationFailure` 表达运行时取消与失败，这与运行时内部处理的异常类型完全一致。根包按需加载接口，导入基础扩展类型不会提前初始化应用入口、界面或模型提供方。
+插件命令使用 `OperationCancelled` 和 `OperationFailure` 表达运行时取消与失败，这与运行时内部处理的异常类型完全一致。根包按需加载接口，导入基础扩展类型不会提前初始化应用入口、界面或模型提供方。
 
 下列专用模块仅支持表中列出的名称，未列出的属性不属于插件公共接口。已在根包导出的类型仍建议从根包导入；`ucagent.core.checkers` 可作为短类名解析的命名空间传给解析函数，已有配置中的完整类路径继续有效。
 
@@ -124,7 +124,7 @@ print(loaded.plugin.name, [flow.name for flow in loaded.plugin.workflows])
 | [RTL2Spec](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) | `rtl2spec:xiangshan-design-document` / `rtl2spec:generic-design-document` 及各自的 `-fmagent` 变体 | 根据 XiangShan 或通用 RTL 工程的证据生成设计与功能检查点文档 |
 | [ACT4](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ACT4/README.md) | `act4:privileged-suite-generation` / `act4:unprivileged-suite-generation` / `act4:xiangshan-v3-handoff` | RISC-V ACT4 测试资产生成、验收与交接 |
 
-框架 wheel 内置 ToffeeUT 工作流。为 `toffee-ut:bug_review` 准备独立工作区的 `toffee-ut prepare-review` 命令由独立包 `ucagent-toffee-ut` 提供。其余插件先安装核心，再从 UCAgent 仓库根目录按需安装，例如：
+框架 wheel 内置 ToffeeUT 工作流。为 `toffee-ut:bug_review` 准备独立工作区的 `toffee-ut prepare-review` 命令由独立包 `ucagent-toffee-ut` 提供。开发版请按[同源码配套安装](../01_start/00_installation.md#local-wheels)。已安装 `UCAgent>=2.6.0,<4.0.0` 正式版时，可从仓库根目录按需安装独立应用。
 
 ```bash
 python -m pip install ./ucagent/applications/RTL2Spec
@@ -732,21 +732,18 @@ sdist 还应通过 `MANIFEST.in` 递归包含同一资源集合以及本地 `uca
 python3 -m pip install -e .
 python3 -m pip install build pytest
 python3 -m pip install 'vcdvcd>=2.3.5,<3'
-cd ucagent/applications/DesignWithPPA
-python3 -m pip install --no-deps -e .
-cd ../../..
 python3 -m py_compile ucagent/applications/DesignWithPPA/src/design_with_ppa/*.py
-python3 -m pytest -q ucagent/applications/DesignWithPPA/tests
-ucagent --validate-plugin ./ucagent/applications/DesignWithPPA
+PYTHONPATH=ucagent/applications/DesignWithPPA/src python3 -m pytest -q ucagent/applications/DesignWithPPA/tests
+python3 -m ucagent --validate-plugin ./ucagent/applications/DesignWithPPA
 python3 -m build ./ucagent/applications/DesignWithPPA
 ```
 
-上面的 `vcdvcd` 和 `--no-deps` 仅用于本例中已安装同一源码树框架及其依赖的环境。验证其他插件时，按其 `pyproject.toml` 安装依赖并替换项目路径。`python3 -m build` 的默认流程先构建 sdist、再由
+本例额外依赖 `vcdvcd`。验证其他插件时，按其 `pyproject.toml` 安装依赖并替换项目路径。`python3 -m build` 的默认流程先构建 sdist、再由
 sdist 构建 wheel，可以隔离源码树中既有的 `build/` 缓存，避免陈旧文件进入发布包。
 也可以使用等价的 `uv build` 默认流程。不要只对可能含旧缓存的源码树运行
 `python3 -m build --wheel`。
 
-还要在源码树外验证 wheel。将 `UCAGENT_WHEEL` 设为待验框架 wheel 的绝对路径，版本须满足 DesignWithPPA 的 `pyproject.toml` 中声明的范围。若尚无合适的构建，只能报告源码验证结果。
+还要在源码树外验证 wheel。将 `UCAGENT_WHEEL` 设为待验框架 wheel 的绝对路径，版本须满足 DesignWithPPA 的 `pyproject.toml` 中声明的范围。开发联调可在独立环境中使用[同源码配套安装](../01_start/00_installation.md#local-wheels)。正式发行包仍需用声明范围内的框架单独验证。
 
 ```bash
 python3 -m venv /tmp/design-with-ppa-verify
@@ -825,4 +822,4 @@ UCAgent 启动时解析阶段配置和模板上下文、检查依赖并准备工
 
 上下文提供 `source`、全新 `workspace`、`dut_name`、校验后的 `options`、`progress(text)`、`check_cancelled()` 和 `run_command(argv, cwd=...)`。使用上下文的 `copy(source, destination)` 进行可取消复制；只写目标目录，在循环中检查取消，通过提供的 runner 执行命令。失败时抛出异常。准备只生成工作区；验证仍由原有 Check/Complete 把关。
 
-Global 在 Super profile 的超时和资源配额下异步执行准备。`make init_Adder` 通过 `--source` 和 `--prepare-only` 创建编号 Single 任务并调用准备钩子。实现示例见 ToffeeUT 的 `prepare_toffee_workspace` 和 Formal 的 `prepare_formal`。测试需覆盖成功、非法参数、来源边界、失败、取消和重试。运行行为见 [Global 指南](../02_usage/13_global_agent.md)。
+CLI、Web 和 Global 提交新任务后，Master 在派发执行前调用工作流声明的 `PluginWorkflow.prepare_workspace` 钩子。实现示例见 ToffeeUT 的 `prepare_toffee_workspace` 和 Formal 的 `prepare_formal`。测试需覆盖成功、非法参数、来源边界、失败、取消和重试。运行行为见 [Global 指南](../02_usage/13_global_agent.md)。

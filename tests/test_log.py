@@ -2,6 +2,7 @@
 
 import io
 import logging
+from pathlib import Path
 
 import ucagent.util.log as log_util
 
@@ -50,7 +51,8 @@ def test_closed_launch_logs_do_not_duplicate_console_warnings(tmp_path, monkeypa
     monkeypatch.setattr(log_util, "__msg_logger__", None)
     monkeypatch.setattr(log_util, "get_log_time_str", lambda: "2026-12-10 12:00:00")
     request = LaunchRequest(task_options={"workspace": str(tmp_path), "dut_name": "DUT",
-        "config_file": "master.yaml", "applications": [], "no_embed_tools": True}, log=True)
+        "config_file": str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
+        "applications": [], "no_embed_tools": True}, log=True)
     with ExitStack() as cleanup:
         prepare_launch(request, cleanup=cleanup)
         log_util.warning("before cleanup")

@@ -7,7 +7,7 @@ Formal (`formal:formal`) verifies RTL properties using SVA and FormalMC; choose 
 
 - **Input**: Supply `<DUT>.v` or `<DUT>.sv` with all dependencies. The top module name must match the filename stem and use ANSI port declarations. Include a separate `README.md` describing the expected behavior if available. The CLI copies `<DUT>_Doc/` to `<DUT>/Doc/` when present.
 - **ROM initialization files**: When creating a task with `--source`, use filenames for `$readmemh` and `$readmemb` that resolve uniquely inside the original RTL tree. For example, if the directory containing `Adder.sv` also contains `logic/rom.hex`, write `$readmemh("logic/rom.hex", rom)`. Paths that resolve only from the task’s `formal_test/tests/` directory fail during preparation. In Web Launch, preserve the directory structure and label ROM files **Other Source**.
-- **Dependencies**: Standalone installation requires Python ≥ 3.11 and `UCAgent>=2.6.0,<4.0.0` (the framework wheel does not bundle Formal). Source mode picks up the app automatically, or you can install and validate it in the same environment:
+- **Dependencies**: Source mode discovers Formal automatically. For development outside the checkout, install [matched development wheels](../01_start/00_installation.md#local-wheels). The standalone package requires Python ≥ 3.11 and `UCAgent>=2.6.0,<4.0.0`.
 
 ```bash
 python -m pip install ./ucagent/applications/Formal

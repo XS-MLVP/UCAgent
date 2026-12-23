@@ -16,7 +16,7 @@ runtime_options:
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `ut_document_mode` | `auto` | Uses `provided` when documents exist and `derive` otherwise; explicit `provided` requires at least one nonempty document. |
-| `ut_documents` / `ut_rtl_dirs` | `null` | Lists of document and RTL paths; defaults to registered paths or discovery. |
+| `ut_documents` / `ut_rtl_dirs` | `null` | Lists of document and RTL paths. `null` reuses registered paths or enables discovery. `[]` selects no paths for that input type. |
 | `ut_dut_package` | `null` | Workspace-relative path to a native DUT package matching your Python and xcomm ABI. `dut/<DUT>/` in the project takes precedence, so archive it or use a fresh workspace when switching packages. |
 | `ut_native_build_recipe` / `ut_simulator` | `null` | [Build recipe and simulator](../../02_usage/15_simulators.md); defaults to Verilator when neither a choice, recipe, nor package is given. |
 | `ut_task` / `ut_task_stages` | Empty string / `null` | [Scoped tasks](ut.md#scope) need a nonempty description and a deduplicated list of enabled stage names. |
@@ -62,14 +62,12 @@ runtime_options:
 In your launch directory's `global.yaml`, [point the workflow to that config file](../../02_usage/13_global_agent.md#configuring-the-workflow-catalog) using its absolute path:
 
 ```yaml
-multi:
-  global:
-    policy:
-      target_configs:
-        "toffee-ut:ut": /abs/ut-followup.yaml
+launch:
+  target_configs:
+    "toffee-ut:ut": /abs/ut-followup.yaml
 ```
 
-Run `ucagent --agent-mode multi --backend opencode --config global.yaml --tui` and submit a new `toffee-ut:ut` task, then inspect `follow_up_failed_cases` and the `reproduce.md` beside each reviewed CASE. For an existing report, [locate the original task workspace](project.md#from-global) first.
+Run `ucagent global --backend opencode --config global.yaml --tui` and submit a new `toffee-ut:ut` task, then inspect `follow_up_failed_cases` and the `reproduce.md` beside each reviewed CASE. For an existing report, [locate the original task workspace](project.md#from-global) first.
 
 ## Main workflow stage names {#ut-stages}
 

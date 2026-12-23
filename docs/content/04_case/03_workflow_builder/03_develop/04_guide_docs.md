@@ -67,7 +67,7 @@ spec 中需要明确 `title`、`output`、`document_type` 以及各章节的 `id
 
 ## 语义章节契约代码分析
 
-源码位置：`tools/workflow_guidedoc_generator/contract.py`，符号 `REQUIRED_SECTION_IDS`、`LEGACY_HEADING_IDS` 和 `section_id()`。
+源码位置：`tools/workflow_guidedoc_generator/contract.py`，符号 `REQUIRED_SECTION_IDS` 和 `section_id()`。
 
 ```python
 REQUIRED_SECTION_IDS = (
@@ -77,13 +77,10 @@ REQUIRED_SECTION_IDS = (
 
 def section_id(section):
     value = section.get("id")
-    if isinstance(value, str) and value.strip():
-        return value.strip()
-    heading = section.get("heading")
-    return LEGACY_HEADING_IDS.get(heading, "") if isinstance(heading, str) else ""
+    return value.strip() if isinstance(value, str) else ""
 ```
 
-显式 `id` 优先匹配，因此调整展示用的 `heading` 不会破坏校验；针对早期未写 `id` 的章节，代码保留了固定标题映射表，新 spec 建议一律写显式 `id`。增加新的必需章节时，同步修改 schema、示例、生成器和 Checker 回归。
+每个必需章节均通过显式 `id` 识别，展示用的 `heading` 可按业务调整。增加新的必需章节时，同步修改 schema、示例、生成器和 Checker 回归。
 
 `guide_doc` 默认开启 `operation_contract`。`REQUIRED_OPERATION_MARKERS` 会检查 `inputs`、`outputs`、`usage` 中的路径和命令标记，如 `input/<TARGET>/`、`input/example`、`output/`、`make check_example` 和 `make run`。关闭该选项只跳过这几个标记检查，七个必需章节依然要齐全；实际指导里仍应交代命令结果和失败恢复方式。
 
@@ -114,10 +111,10 @@ for spec_path, spec in zip(spec_paths, specs):
     render title, GENERATED-FROM, SPEC-SHA256, and sections
     output = _safe(root, spec["output"])
     _write_text(root, output, rendered_markdown)
-if update_config: append guide_doc outputs to config.yaml runtime_options.guide_docs
+if update_config: append guide_doc outputs to config.yaml template_overwrite.guide_docs
 ```
 
-生成器会在文件头写入 `GENERATED-FROM` 与 `SPEC-SHA256`，方便 Checker 核对来源与产物。当 `update_config=True` 时，只把 `guide_doc` 的工作流相对路径追加到主 `config.yaml` 的 `runtime_options.guide_docs`，`user_doc` 不参与注册；阶段引用仍需单独核对配置。
+生成器会在文件头写入 `GENERATED-FROM` 与 `SPEC-SHA256`，方便 Checker 核对来源与产物。当 `update_config=True` 时，只把 `guide_doc` 的工作流相对路径追加到主 `config.yaml` 的 `template_overwrite.guide_docs`，`user_doc` 不参与注册；阶段引用仍需单独核对配置。
 
 批量生成采用“先全量校验 spec → 顺序写盘 → 更新配置”的流程。`_write_text()` 直接写文件，没有跨文件事务，若中途在路径解析、写入或注册环节失败，磁盘上可能留有部分文件，修完问题后核对已有文件再重新生成即可。
 
@@ -175,7 +172,7 @@ GuideDoc 用来降低 Agent 的决策成本。每个阶段直接引用短而完�
 
 ## 扩展点与测试
 
-新增章节语义时，测试显式 id、旧 heading 映射、缺失章节、重复章节和未知 id。调整长度算法时，覆盖代码块、表格、链接及中英文正文。修改注册逻辑时，验证用户文档不会注入 Agent 配置、GuideDoc 可读、路径不逃逸且重复生成幂等。
+新增章节语义时，测试显式 id、本地化标题、缺失章节、重复章节和未知 id。调整长度算法时，覆盖代码块、表格、链接及中英文正文。修改注册逻辑时，验证用户文档不会注入 Agent 配置、GuideDoc 可读、路径不逃逸且重复生成幂等。
 
 最终业务验收除了看 checker return code，还要抽读生成的文档本身——结构合法但步骤和工具实际签名对不上，同样会影响子工作流运行。
 

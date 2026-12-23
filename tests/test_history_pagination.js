@@ -48,11 +48,11 @@ test('history opens during the click and links exact execution identities', asyn
   const context = page(async url => {
     calls.push('fetch');
     assert.ok(url.includes('limit=50'));
-    return {subs: [{client_id: 'run', sub_id: 'sub', status: 'verified'}], has_more: true, cursor: 'next'};
+    return {subs: [{client_id: 'run', sub_id: 'sub', sub_attempt: 2, status: 'verified'}], has_more: true, cursor: 'next'};
   }, () => {calls.push('open'); return {document};});
   await context.openTaskHistory('task', 'subs');
   assert.deepEqual(calls, ['open', 'fetch']);
-  assert.equal(children[1].children[0].href, '/task/history/?task=task&client=run&sub=sub');
+  assert.equal(children[1].children[0].href, '/task/history/?task=task&client=run&sub=sub&attempt=2');
   assert.equal(children[2].textContent, 'Next page');
 });
 
@@ -142,7 +142,7 @@ test('task changes ignore stale details and a missing log keeps the selected rec
       calls.push(url);
       if (url.includes('task-1')) return previous;
       if (url.includes('/logs')) throw Object.assign(new Error('log not found'), {status:404});
-      return {task:{task_id:'task-2',client_id:'client-2',process_status:'stopped',actions:{resume:true},
+      return {task:{task_id:'task-2',client_id:'client-2',process_status:'stopped',actions:{resume:true,launch:'/launch/?action=resume&task_id=task-2&expected_client_id=client-2'},
         cmd_api:{status:'running'},terminal_api:{enabled:true},web_console:{port:5555}}};
     }
   });
@@ -155,6 +155,8 @@ test('task changes ignore stale details and a missing log keeps the selected rec
   assert.equal(location.href,'http://localhost/task/?task_id=task-2');
   assert.equal(calls.at(-1), '/api/task/task-2/logs?client_id=client-2');
   assert.match(logs, /log not found/);
-  assert.match(detail.innerHTML, /Resume task/);
+  assert.match(detail.innerHTML, /Resume task in Launch/);
+  assert.match(detail.innerHTML, /href="\/launch\/\?action=resume&task_id=task-2&expected_client_id=client-2"/);
+  assert.doesNotMatch(html, /resumeTask\(|api\/relaunch/);
   assert.doesNotMatch(detail.innerHTML, /task-1|href=".*\/(?:cmd|terminal|web-console)\//);
 });

@@ -37,7 +37,7 @@ def test_startup_rejects_old_output_before_workspace_initialization(tmp_path, re
             workspace=str(tmp_path),
             dut_name="Sbuffer",
             output="outputs",
-            cfg_override=[{"common.agent.backend.key_name": "blank"}, {"common.agent.langfuse.enable": False}],
+            cfg_override=[{"common.agent.backend.key_name": "langchain"}, {"common.agent.langfuse.enable": False}],
             workflow_config_file=str(workflow.config_file),
             template_context_factory=workflow.template_context_factory,
             no_history=True,
@@ -133,11 +133,10 @@ def test_output_arriving_during_compilation_is_preserved(workspace, monkeypatch)
     assert not (workspace / "outputs/evidence").exists()
 
 
-@pytest.mark.parametrize("field,value", [("version", "v1.0.0"), ("change_type", "Patch"), ("summary", "Update")])
-def test_removed_version_arguments_are_rejected(field, value):
-    """Removed document history inputs cannot silently enter the current tool contract."""
+def test_unknown_metadata_argument_is_rejected():
+    """A misspelled input must not silently enter a tool invocation."""
     with pytest.raises(ValidationError, match="Extra inputs"):
-        RTL2SpecCommandArgs(action="metadata", module="Sbuffer", **{field: value})
+        RTL2SpecCommandArgs(action="metadata", module="Sbuffer", unknown_option="value")
 
 
 @pytest.mark.parametrize("output_dir", ["", ".", "../outside", "/tmp/outside"])

@@ -143,7 +143,7 @@ class SubSession:
         self.backend_class = UCAgentCmdLineBackend if record.profile.command else get_backend_class(self.cfg)
         record.model_rounds_available = self.backend_class.capabilities.model_rounds
         self.isolated = record.split and self.backend_class.requires_mcp
-        self.session_dir = service.workspace / ".ucagent" / "multi_agent" / self.parent.session_id.hex / record.key / str(record.sub_attempt)
+        self.session_dir = service.workspace / ".ucagent" / "sessions" / self.parent.session_id.hex / record.key / str(record.sub_attempt)
         self.workspace = str(self.session_dir / "workspace" if self.isolated else service.workspace)
         self.output_baselines = {}
         if self.isolated:
@@ -165,27 +165,6 @@ class SubSession:
         langfuse_cfg = self.cfg.get_value("agent.langfuse", Config({}))
         self.langfuse_enable = langfuse_cfg.get_value("enable", False) is True and self.backend_class.capabilities.model_rounds
         self._release_trace = None
-        if self.langfuse_enable:
-            from langfuse import Langfuse
-            from langfuse.langchain import CallbackHandler
-            from ucagent.core.agent.telemetry import acquire_trace_client
-            self.langfuse, self._release_trace = acquire_trace_client(
-                Langfuse, **{key: langfuse_cfg.get_value(key, "")
-                            for key in ("public_key", "secret_key", "base_url")})
-            try:
-                self.langfuse_handler = CallbackHandler(public_key=langfuse_cfg.public_key)
-            except BaseException:
-                self._release_trace()
-                raise
-            self.langfuse_run_name = f"Sub-Agent:{record.key}:attempt-{record.sub_attempt}"
-            self.langfuse_metadata = {
-                "langfuse_session_id": self.parent.session_id.hex,
-                "langfuse_tags": ["sub", record.spec.profile],
-                "ucagent_agent": "sub", "ucagent_plan_id": record.plan_id,
-                "ucagent_sub_id": record.key, "ucagent_sub_attempt": record.sub_attempt,
-                "ucagent_agent_role": "sub", "ucagent_sub_profile": record.spec.profile, "ucagent_sub_session_id": self.session_id.hex,
-                "ucagent_scope_root": record.lease.root.name,
-            }
         self.stream_output = False
         self.context_management_strategy = "TrimAndSummaryMiddleware"
         self.max_token = self.cfg.get_value("agent.conversation_summary.max_tokens")
@@ -201,6 +180,13 @@ class SubSession:
         self.suppress_tool_result_messages = False
         from .view import SubDisplay
         self.display = SubDisplay(self)
+        from ucagent.core.agent.session import AgentSession
+        self.execution_session = AgentSession(self, directory=self.session_dir,
+            before_turn=self.before_backend_turn, before_model=self.before_model,
+            yielded=lambda: self.record.result is not None,
+            endpoint_factory=lambda: self.service.endpoint_factory,
+            yield_timeout_seconds=self.cfg.agent.session.yield_timeout_seconds,
+            command=self.record.profile.command, configure=self._configure_trace)
 
     def artifact_path(self, name):
         """Reject symlink outputs even when an external process wrote the private copy."""
@@ -545,17 +531,34 @@ class SubSession:
             raise self.service.interrupt_budget("sub_model_rounds", self.record.rounds, limit, self.record.key)
         return None
 
+    def _configure_trace(self, backend, resources):
+        """Create per-attempt tracing only when this Sub actually starts its model."""
+        record = self.record
+        langfuse_cfg = self.cfg.get_value("agent.langfuse", Config({}))
+        if self.langfuse_enable:
+            from langfuse import Langfuse
+            from langfuse.langchain import CallbackHandler
+            from ucagent.core.agent.telemetry import acquire_trace_client
+            self.langfuse, self._release_trace = acquire_trace_client(
+                Langfuse, **{key: langfuse_cfg.get_value(key, "")
+                            for key in ("public_key", "secret_key", "base_url")})
+            self.langfuse_handler = CallbackHandler(public_key=langfuse_cfg.public_key)
+            self.langfuse_run_name = f"Sub-Agent:{record.key}:attempt-{record.sub_attempt}"
+            self.langfuse_metadata = {
+                "langfuse_session_id": self.parent.session_id.hex,
+                "langfuse_tags": ["sub", record.spec.profile],
+                "ucagent_agent": "sub", "ucagent_plan_id": record.plan_id,
+                "ucagent_sub_id": record.key, "ucagent_sub_attempt": record.sub_attempt,
+                "ucagent_agent_role": "sub", "ucagent_sub_profile": record.spec.profile, "ucagent_sub_session_id": self.session_id.hex,
+                "ucagent_scope_root": record.lease.root.name,
+            }
+
     def run_backend(self):
         """Run and continue one independent backend session until accepted submission or cancellation."""
-        from ucagent.core.agent.session import AgentSession
         from .display import control_result
-        session = AgentSession(self, directory=self.session_dir,
-            before_turn=self.before_backend_turn, before_model=self.before_model,
-            yielded=lambda: self.record.result is not None,
-            endpoint_factory=lambda: self.service.endpoint_factory,
-            yield_timeout_seconds=self.cfg.agent.session.yield_timeout_seconds,
-            command=self.record.profile.command)
+        session = self.execution_session
         self.ensure_active()
+        session.acquire()
         prompt = self.cfg.get_value("multi.sub.prompt", "")
         system = getattr(self.parent, "_business_system_prompt", "") + "\n" + self.record.profile.system + "\n" + prompt
         display = self.record.spec.instruction
@@ -584,8 +587,7 @@ class SubSession:
         with self.record.lock:
             self.closed = True
         try:
-            if self.backend is not None:
-                self.backend.close()
+            self.execution_session.close()
         finally:
             if self._release_trace is not None:
                 release, self._release_trace = self._release_trace, None

@@ -104,6 +104,20 @@ def test_ready_endpoint_uses_real_port_and_repeated_start_keeps_owner(services):
         socket.create_connection(("127.0.0.1", endpoint["port"]), timeout=0.5)
 
 
+def test_global_preserves_command_transport_without_advertising_a_browser(services, monkeypatch):
+    services.agent.global_service = object()
+    services.command_factory = lambda **options: ControlApiServer(Controller(services.agent), **options)
+    browser = Mock()
+    monkeypatch.setattr("webbrowser.open", browser)
+    assert services.execute("cmd_api_start", {"argv": ["--sock", "none"]}, None)["ok"]
+    browser.assert_not_called()
+    heartbeat = services.heartbeat_payload()
+    for name in ("cmd_api_tcp", "cmd_api_sock", "cmd_api_password", "terminal_api", "web_console"):
+        assert not heartbeat[name]
+    with pytest.raises(ControlError, match="ucagent attach"):
+        services.execute("terminal_api_start", {"argv": []}, None)
+
+
 def test_cmd_api_start_opens_the_ready_dashboard_in_the_default_browser(services, monkeypatch):
     """A successful local command opens the actual allocated HTTP endpoint in a new tab."""
     services.command_factory = lambda **options: ControlApiServer(
@@ -633,3 +647,33 @@ def test_explicit_stale_socket_reports_address_and_preserves_path(services, serv
         assert path.stat().st_ino == identity and server.sock == str(path)
         with pytest.raises(OSError):
             socket.create_connection(("127.0.0.1", server.port), timeout=0.5)
+
+
+@pytest.mark.parametrize("option,expected", [("--tasks", {"after": "task-3"}),
+                                              ("--queue", {"status": "waiting", "after": "task-3"})])
+def test_console_master_lists_the_same_task_pages_as_web(services, monkeypatch, option, expected):
+    response = Mock()
+    response.json.return_value = {"tasks": [{"task_id": "task-4"}]}
+    get = Mock(return_value=response)
+    monkeypatch.setattr("requests.get", get)
+    args = ["--master", "http://127.0.0.1:8800", option, "--after", "task-3"]
+    assert services.execute("master_api_list", {"argv": args}, None) == response.json.return_value
+    get.assert_called_once_with("http://127.0.0.1:8800/api/tasks", params=expected, timeout=10, auth=None)
+
+
+def test_workflow_commands_preserve_owner_and_allow_observer_disconnect(services):
+    """A terminal command cannot cut its own transport or strand a pending receipt."""
+    from types import SimpleNamespace
+    services.agent.runtime_host = SimpleNamespace(workflow_owner_url="http://127.0.0.1:8100")
+    observer = "http://127.0.0.1:8200"
+    services._clients[observer] = SimpleNamespace(stop=lambda timeout: (True, "closed"), is_running=False)
+    with pytest.raises(ControlError, match="--as-master"):
+        services.execute("master_api_start", {}, None)
+    with pytest.raises(ControlError, match="shutdown"):
+        services.execute("cmd_api_stop", {}, None)
+    for argv in ([], ["all"], ["127.0.0.1:8100"], ["http://127.0.0.1:8100"]):
+        with pytest.raises(ControlError, match="owner"):
+            services.execute("connect_master_close", {"argv": argv}, None)
+    assert observer in services.connections()
+    [result] = services.execute("connect_master_close", {"argv": ["127.0.0.1:8200"]}, None)
+    assert result["ok"] and observer not in services.connections()

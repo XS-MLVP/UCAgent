@@ -290,7 +290,73 @@
     }, {once:true});
   }
 
+  function taskSummary(task) {
+    if (!task) return '';
+    const facts = [
+      [task.submission_source, task.agent_mode, task.auxiliary_workflow || task.workflow],
+      [task.queue_position ? 'Queue #' + task.queue_position : '',
+       task.resources?.length ? 'Resources ' + task.resources.join(', ') : '', task.preparation_progress],
+      [task.awaiting_finalization ? 'Stages complete · awaiting shutdown for verification' : task.progress?.state || task.task_outcome,
+       task.evidence_status ? 'Evidence ' + task.evidence_status : ''],
+      [task.recovery?.issue?.summary || task.error || task.preparation_failure]
+    ];
+    return facts.map(line => line.filter(Boolean).join(' · ')).filter(Boolean).join('\n');
+  }
+
+  // A button always carries the exact execution that was rendered, even after a refresh.
+  function taskButtons(task, showDestructive) {
+    const actions = task.actions || {};
+    const labels = {pause:'Pause', continue:'Continue', stop:'Stop', cancel:'Cancel', delete:'Delete Task'};
+    return Object.keys(labels).filter(action => actions[action] &&
+      (showDestructive || action === 'pause' || action === 'continue')).map(action => {
+      const danger = ['stop', 'cancel', 'delete'].includes(action);
+      return '<button type="button" class="btn btn-sm ' + (danger ? 'btn-danger' : 'btn-secondary') +
+        '" data-action="' + action + '" data-task="' + escapeHtml(task.task_id) +
+        '" data-client="' + escapeHtml(task.client_id) + '" data-workspace="' + escapeHtml(task.workspace_dir) +
+        '" onclick="runTaskAction(this)">' + labels[action] + '</button>';
+    }).join(' ');
+  }
+
+  async function runTaskAction(button, request) {
+    const {task, client, workspace, action} = button.dataset;
+    const prompts = {
+      delete: 'Permanently delete ' + task + ' and all its executions?\n' + workspace +
+        '\nThis removes the workspace, results, history and logs. This cannot be undone.',
+      stop: 'Stop ' + task + '? Its workspace and progress will be kept.',
+      cancel: 'Withdraw queued submission for ' + task + '? Existing progress will be kept.'
+    };
+    if (prompts[action] && !window.confirm(prompts[action])) return false;
+    const id = encodeURIComponent(task);
+    const query = '?expected_client_id=' + encodeURIComponent(client);
+    const endpoint = '/api/task/' + id;
+    button.disabled = true;
+    try {
+      if (action === 'delete') {
+        await request(endpoint + query + '&permanent=true', {method:'DELETE'});
+      } else {
+        let url = endpoint + '/' + action;
+        let body = {expected_client_id:client};
+        if (action === 'pause' || action === 'continue') {
+          url = '/task/' + id + '/execution/' + encodeURIComponent(client) + '/cmd/api/' +
+            (action === 'pause' ? 'runtime/pause' : 'cmd') + query;
+          if (action === 'continue') body = {cmd:'continue'};
+        }
+        const result = await request(url, {method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify(body)});
+        if (['failed', 'cancelled'].includes(result.data?.state)) {
+          throw new Error(result.data.error?.message || 'Command rejected');
+        }
+      }
+      return true;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   window.UCAgentShell = {
+    taskButtons: taskButtons,
+    runTaskAction: runTaskAction,
+    taskSummary: taskSummary,
     init: init,
     initTheme: initTheme,
     mountThemeToggle: mountThemeToggle,

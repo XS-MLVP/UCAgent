@@ -4,9 +4,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import shlex
+import socket
+import os
 from ucagent.interfaces.server.api_client import ApiClient, RequestError
 from ucagent.runtime.task_contracts import TaskNotFound, TaskUnavailable
 from ucagent.runtime.agent_view import project_task_status
+from ucagent.util.workspace_identity import IDENTITY_VERSION, is_numbered_task_id
 
 
 class MasterTaskClient(ApiClient):
@@ -19,19 +22,41 @@ class MasterTaskClient(ApiClient):
         path = root / ".ucagent/master_db/connection.json"
         if not path.exists():
             return None
+        if path.is_symlink() or path.stat().st_mode & 0o077 or path.stat().st_uid != os.getuid():
+            raise ValueError("Master discovery requires a private connection file owned by this user")
         data = json.loads(path.read_text())
+        if data.get("protocol") != 1 or not data.get("generation"):
+            raise ValueError("Master discovery requires protocol 1 and a generation identifier.")
+        if data.get("machine") != socket.gethostname():
+            raise ValueError("Master belongs to another host. Connect to its verified endpoint explicitly.")
         if data["workspace"] != str(root):
             raise ValueError("Master endpoint belongs to a different management root")
         host = "127.0.0.1" if data["host"] == "0.0.0.0" else data["host"]
-        client = cls(f"http://{host}:{data['port']}", data["password"])
+        client = cls(f"http://{host}:{data['port']}", data["password"], timeout=2)
         try:
             identity = client.request("GET", "/api/management")
         except TaskUnavailable:
             return None
         if identity.get("workspace") != str(root):
             raise ValueError("Master endpoint identity does not match its management root")
+        if (identity.get("generation") != data["generation"] or identity.get("protocol") != 1
+                or not identity.get("ready") or "workflow" not in identity.get("capabilities", [])):
+            raise ValueError("Master generation, protocol or readiness mismatch. Check the running management service.")
+        if identity.get("workspace_identity_version") != IDENTITY_VERSION:
+            raise ValueError("Incompatible Master workspace identity. Use the matching version and a new workspace.")
+        client.allowed_workflows = identity["allowed_workflows"]
+        client.workspace_roots = identity["workspace_roots"]
+        client.timeout = 30
+        client.generation = data["generation"]
+        client.local_key = data["local_key"]
+        client.automatic = data["automatic"]
         client.source_roots = tuple(Path(path) for path in identity["source_roots"])
         return client
+
+    def local(self, action, body=None):
+        """Authorize same-host operations independently from operator and child credentials."""
+        return self.request("POST", "/api/management/local", body={
+            "action": action, "generation": self.generation, "key": self.local_key, "options": body or {}})
 
     def task_page(self, *, after="", limit=50, **filters):
         """Read one bounded summary page; cursor and watermark remain explicit."""
@@ -66,7 +91,7 @@ class MasterTaskClient(ApiClient):
         if generation is not None:
             params["generation"] = generation
         if live:
-            return self.cmd(task_id, "events", params=params)
+            return self.cmd(task_id, "events", params={**params, "expected_client_id": client_id})
         return self.request("GET", f"/api/task/{task_id}/events", params={**params, "client_id": client_id})
 
     def review(self, task_id, *, index, expected_revision, message):
@@ -91,9 +116,10 @@ class MasterTaskClient(ApiClient):
         """Use the existing authenticated task proxy instead of child endpoint discovery."""
         return self.request(method, f"/task/{task_id}/cmd/api/{path}", body=body, params=params)
 
-    def command(self, task_id, command):
+    def command(self, task_id, command, *, expected_client_id=None):
         """Submit once; the existing session tick observes the returned operation to completion."""
-        return self.cmd(task_id, "cmd", body={"cmd": command}, method="POST")
+        return self.cmd(task_id, "cmd", body={"cmd": command}, method="POST",
+                        params={"expected_client_id": expected_client_id} if expected_client_id else None)
 
     def status(self, task_id):
         """Use the same live/saved projection for Global and independently attached views."""
@@ -120,7 +146,7 @@ class MasterTaskClient(ApiClient):
         child = self.history(task_id, kind="subs", client_id=client_id, sub_id=sub_id)["sub"]
         return {**project_task_status(task), "children": [child]}
 
-    def history(self, task_id, *, kind="executions", after="", before="", limit=20, client_id="", sub_id=""):
+    def history(self, task_id, *, kind="executions", after="", before="", limit=20, client_id="", sub_id="", sub_attempt=None):
         """Read an indexed history page or one execution-scoped detail."""
         if kind == "subs":
             if sub_id and not client_id:
@@ -130,6 +156,8 @@ class MasterTaskClient(ApiClient):
             path = f"/api/task/{task_id}/execution/{client_id}" if client_id else f"/api/task/{task_id}/history"
         else:
             raise ValueError("History kind must be executions or subs")
+        if sub_id and sub_attempt is not None:
+            return self.request("GET", path, params={"attempt": sub_attempt})
         if sub_id or (kind == "executions" and client_id):
             return self.request("GET", path)
         params = {"after": after, "before": before, "limit": limit}
@@ -150,11 +178,34 @@ class MasterTaskClient(ApiClient):
 
     def submit(self, request):
         """Submit a managed launch using the existing Master endpoint."""
+        if getattr(self, "automatic", False) and request.get("submission_source") == "global":
+            # This verified local controller has its own explicit DUT source policy.
+            return self.local("submit", request)
         return self.request("POST", "/api/tasks", body=request)["task"]
 
     def relaunch(self, request):
         """Continue a fenced task through the shared relaunch endpoint."""
         return self.request("POST", "/api/relaunch", body=request)["task"]
+
+    def control_task(self, action, task_id, *, expected_client_id):
+        """Send one execution-fenced operator action using the same routes as the browser."""
+        if not is_numbered_task_id(task_id) or not expected_client_id:
+            raise ValueError("Select a numbered task and its current execution")
+        body = {"expected_client_id": expected_client_id}
+        if action == "pause":
+            return self.pause_task(task_id, **body)
+        if action == "continue":
+            result = self.command(task_id, "continue", **body)
+            if result["data"]["state"] in {"failed", "cancelled"}:
+                raise ValueError(result["data"].get("error") or "Execution cannot continue")
+            return result
+        if action == "stop":
+            return self.stop_task(task_id, **body)
+        if action == "cancel":
+            return self.request("POST", f"/api/task/{task_id}/cancel", body=body)
+        if action == "delete":
+            return self.request("DELETE", f"/api/task/{task_id}", params={**body, "permanent": True})
+        raise ValueError(f"Unsupported task action: {action}")
 
     def pause_task(self, task_id, *, expected_client_id):
         """Fence pause at the receiving runtime so a replacement process cannot be interrupted."""
@@ -174,17 +225,17 @@ class MasterTaskClient(ApiClient):
             raise ValueError(response["data"].get("error") or "Single rejected the command")
         return response
 
-    def guide(self, task_id, message):
+    def guide(self, task_id, message, *, expected_client_id):
         """Preserve guidance as one command argument at the planning boundary."""
-        return self.command(task_id, "workflow_message " + shlex.quote(message))
+        return self.command(task_id, "workflow_message " + shlex.quote(message), expected_client_id=expected_client_id)
 
-    def recover(self, task_id, request):
+    def recover(self, task_id, request, *, expected_client_id):
         """Preserve recovery authority and structured request validation."""
-        return self.command(task_id, "workflow_recover " + shlex.quote(json.dumps(request)))
+        return self.command(task_id, "workflow_recover " + shlex.quote(json.dumps(request)), expected_client_id=expected_client_id)
 
-    def resume(self, task_id, message):
+    def resume(self, task_id, message, *, expected_client_id):
         """Resume an idle workflow through the existing model-operation owner."""
-        return self.command(task_id, "loop " + shlex.quote(message))
+        return self.command(task_id, "loop " + shlex.quote(message), expected_client_id=expected_client_id)
 
     def operation(self, task_id, operation_id):
         """Query a previously accepted CMD operation without submitting it again."""

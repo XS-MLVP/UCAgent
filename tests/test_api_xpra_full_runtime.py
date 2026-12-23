@@ -37,6 +37,7 @@ pytestmark = pytest.mark.skipif(
 def test_cli_cmd_xpra_and_terminals_share_a_complete_agent(tmp_path, terminal_mode):
     """Exercise real CMD wakeups and Xpra with each supported terminal mode."""
     require_xpra_runtime("picker", "verilator", "cmake", "make", "g++", "swig", "xterm", "xclock", "bash")
+    from ucagent.launcher.master import WebPublication, ensure_master
     repository = Path(__file__).resolve().parents[1]
     workspace = tmp_path / "workspace"
     dut = workspace / "Adder"
@@ -68,14 +69,15 @@ def test_cli_cmd_xpra_and_terminals_share_a_complete_agent(tmp_path, terminal_mo
     client.auth = ("ucagent", password)
     master_client = requests.Session()
     master_client.auth = ("ucagent", master_password)
-    proxy = f"http://127.0.0.1:{master_port}/agent/self/cmd"
+    owner = ensure_master(workspace)
+    web = WebPublication(owner, host="127.0.0.1", port=master_port, sock="", password=master_password)
     log_path = tmp_path / "cli.log"
     command = [
         sys.executable, str(repository / "ucagent.py"), str(workspace), "Adder",
-        "--backend", "blank", "--human", "--no-embed-tools",
+        "--backend", "langchain", "--human", "--no-embed-tools",
         "--export-cmd-api", f"127.0.0.1:{cmd_port} {password}",
         "--" + terminal_mode, f"127.0.0.1:{terminal_port} {password}",
-        "--icmd", f"master_api_start 127.0.0.1 {master_port} --password {master_password}",
+        "--source", str(dut), "--application", "toffee-ut:ut",
     ]
 
     def wait_for(predicate, timeout=60):
@@ -124,13 +126,18 @@ def test_cli_cmd_xpra_and_terminals_share_a_complete_agent(tmp_path, terminal_mo
             start_new_session=True,
         )
         try:
+            assert web.start()[0]
             wait_for(lambda: client.get(base + "/api/status", timeout=5).status_code == 200)
+            [task] = list(owner.tasks())
+            task_dir = Path(task["workspace_dir"])
+            assert task_dir.parent == workspace and task["agent_mode"] == "single"
+            proxy = web.url() + f"/task/{task['task_id']}/execution/{task['client_id']}/cmd"
             assert requests.get(base + "/", timeout=5).status_code == 401
             assert client.get(base + "/", timeout=5).status_code == 200
             tasks = client.get(base + "/api/tasks", timeout=5).json()["data"]
             assert len(tasks["task_list"]["stage_list"]) > 1
             assert "Adder" in tasks["mission_name"]
-            runtime = json.loads((workspace / ".ucagent/runtime_config.json").read_text())
+            runtime = json.loads((task_dir / ".ucagent/runtime_config.json").read_text())
             assert Path(runtime["ucagent_python_path"]).resolve() == repository
             assert client.get(base + "/api/cmds?prefix=status", timeout=5).json()["data"] == ["status"]
             wait_for(lambda: master_client.get(proxy + "/api/xpra/sessions", timeout=5).status_code == 200)
@@ -145,7 +152,7 @@ def test_cli_cmd_xpra_and_terminals_share_a_complete_agent(tmp_path, terminal_mo
             wait_for(lambda: client.get(base + "/api/operations/" + batch_id, timeout=5).json()["data"]["state"] == "succeeded")
             rows = client.get(base + "/api/operations/" + batch_id, timeout=5).json()["data"]["result"]
             directory = client.get(base + "/api/operations/" + rows[3]["operation_id"], timeout=5).json()["data"]["result"]
-            assert Path(directory["cwd"]).resolve() == workspace.resolve()
+            assert Path(directory["cwd"]).resolve() == task_dir.resolve()
 
             for mode, application in (("gui", "xclock"), ("console", "bash -l")):
                 marker = "full-runtime-" + uuid.uuid4().hex
@@ -172,14 +179,21 @@ def test_cli_cmd_xpra_and_terminals_share_a_complete_agent(tmp_path, terminal_mo
             assert proxied.json()["active_count"] == 1
             assert client.post(base + "/api/runtime/pause", timeout=5).status_code == 200
             assert client.get(base + "/api/xpra/sessions", timeout=5).json()["active_count"] == 1
-            assert client.post(base + "/api/cmd", json={"cmd": "quit"}, timeout=5).status_code == 200
+            assert client.post(base + "/api/cmd", json={"cmd": "shutdown"}, timeout=5).status_code == 200
             process.wait(timeout=30)
-            assert process.returncode == 0, log_path.read_text(errors="replace")[-16000:]
+            # Operator shutdown before the first stage passes cannot produce an accepted workflow.
+            assert process.returncode == 1, log_path.read_text(errors="replace")[-16000:]
+            stopped = owner.task(task["task_id"])
+            assert stopped["process_status"] == "stopped" and stopped["evidence_status"] == "rejected"
             for candidate in owned:
                 assert not candidate.is_running() or candidate.status() == psutil.STATUS_ZOMBIE
         finally:
             client.close()
             master_client.close()
+            for live in owner.tasks():
+                if live["process_status"] not in {"failed", "stopped"}:
+                    owner.stop_task(live["task_id"], expected_client_id=live["client_id"])
+            web.stop()
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGTERM)
                 try:

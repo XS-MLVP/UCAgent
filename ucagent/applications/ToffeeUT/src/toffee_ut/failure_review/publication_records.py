@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 from .report_index import CASE_CLASSIFICATIONS, case_id, case_reports, case_slug
-from .report_documents import (FOLLOWUP_FILES, FOLLOWUP_OUTPUTS, case_fix_outcome, case_log, case_result, reader_report,
+from .report_documents import (FOLLOWUP_FILES, FOLLOWUP_OUTPUTS, case_fix_outcome, case_log, case_result,
                                validate_case_links, validate_reader_layout)
 from .waveform_views import replay_files, view_urls
 from ..workspace.paths import cached_digest, direct_path as _direct, local_path, write_once
@@ -41,8 +41,7 @@ def select_history(workspace, project, dut, selectors, *, nodeid=None):
     root = local_path(workspace, project, allow_root=True)
     reports = case_reports(root / 'docs/bugs/open')
     closed = case_reports(root / 'docs/bugs/closed')
-    reserved = reports + closed
-    reports.extend(path for path in closed if path.name == 'report.md')
+    reports.extend(closed)
     found, archives = {}, {}
     for selector in selectors:
         matches = [path for path in reports if case_id(path) and selector in {case_slug(path), case_id(path)}]
@@ -52,11 +51,10 @@ def select_history(workspace, project, dut, selectors, *, nodeid=None):
             raise ValueError(f'{selector}：未找到唯一的在册 CASE；请核对 docs/bugs/open 或 docs/bugs/closed 下的编号或完整目录名，'
                              '否则无法把结论绑定到原始运行。')
         path = matches[0]
-        canonical = path.name == 'report.md'
         try:
             path = _direct(path)
-            origin = read_origin(workspace, project, path, verify_files=False) if canonical else None
-            issue = origin['issue'] if origin else reader_report(path)[1]
+            origin = read_origin(workspace, project, path, verify_files=False)
+            issue = origin['issue']
         except (OSError, ValueError, KeyError, TypeError):
             if nodeid is None or len(selectors) == 1:
                 raise
@@ -64,8 +62,7 @@ def select_history(workspace, project, dut, selectors, *, nodeid=None):
         nodes = issue.get('nodeids')
         if nodeid is not None and nodes != [nodeid]:
             continue
-        conflicts = [p for p in reserved if p != path and case_id(p) == case_id(path)
-                     and (canonical or p in reports or p.name == 'report.md')]
+        conflicts = [p for p in reports if p != path and case_id(p) == case_id(path)]
         if conflicts:
             raise ValueError(f'{case_id(path)}：在册编号冲突：{path.relative_to(root)} / {conflicts[0].relative_to(root)}；'
                              '请只保留一个当前在册 CASE，避免把两次运行混在一起。')
@@ -84,15 +81,14 @@ def select_history(workspace, project, dut, selectors, *, nodeid=None):
         if checked['record']['dut'] != dut or not case or case['status'] not in {'FAIL', 'ERROR', 'XPASS'}:
             raise ValueError(f'{case_slug(path)}：{run} 中没有本 DUT 的原始失败 {node}；'
                              '请核对运行编号、DUT 和节点，不能用其他运行或通过结果代替。')
-        if origin:
-            check_origin_binding(origin, project, dut, checked['record'], path, node)
-            verify_origin_files(workspace, path, origin)
-            if path.with_name('original.log').read_bytes() != case_log(checked, node):
-                raise PublicationEvidenceError(f'{path.parent.name}/original.log 与 {run} 的 {node} 不符。')
+        check_origin_binding(origin, project, dut, checked['record'], path, node)
+        verify_origin_files(workspace, path, origin)
+        if path.with_name('original.log').read_bytes() != case_log(checked, node):
+            raise PublicationEvidenceError(f'{path.parent.name}/original.log 与 {run} 的 {node} 不符。')
         if node in found:
             raise ValueError(f'{path.name}：本次选择包含重复 nodeid，不同历史运行需分别复核；请去掉重复项。')
         found[node] = (checked['record'], {**issue, 'path': path.relative_to(root).as_posix(),
-                                           'report_sha256': origin['files']['report.md'] if origin else cached_digest(path)})
+                                           'report_sha256': origin['files']['report.md']})
     return found
 
 
@@ -102,12 +98,12 @@ def case_key(original, node):
 
 
 def case_folder(workspace, project, original, row):
-    """Use the maintained CASE directory; only read old deliveries at their original path."""
+    """Return the registered directory of the selected CASE."""
     root = local_path(workspace, project, allow_root=True)
     report = _direct(local_path(root, row['path']))
-    if report.name == 'report.md':
-        return report.parent
-    return _direct(root / 'docs/case-packs' / Path(original['run']).name / report.stem)
+    if not case_id(report) or report.parent.parent not in {root / 'docs/bugs/open', root / 'docs/bugs/closed'}:
+        raise ValueError(f'{report}：请指定已登记的 CASE 目录中的 report.md。')
+    return report.parent
 
 
 def _identity(project, original, report, node):
@@ -122,9 +118,7 @@ def publication_path(workspace, project, original, row, node, action):
         raise ValueError(f"发布记录的类型只能是 reproduce 或 fix，当前为 {action!r}。")
     root = local_path(workspace, project, allow_root=True)
     report = Path(row['path'])
-    if report.name == 'report.md':
-        return _direct(origin_path(root, root / report).with_name(f'{action}.json'))
-    return _direct(root / 'results/case-reviews' / case_key(original, node) / f'{action}.json')
+    return _direct(origin_path(root, root / report).with_name(f'{action}.json'))
 
 
 def origin_path(root, report):
@@ -225,7 +219,7 @@ def read_publication(workspace, project, original, row, node, action):
     if not path.exists():
         # No follow-up yet is normal; reader files without their receipt are not a fresh CASE.
         expected = FOLLOWUP_OUTPUTS[action] if action == 'fix' else (*FOLLOWUP_OUTPUTS[action], *replays)
-        if Path(row['path']).name != 'report.md' or not any((folder / name).exists() for name in expected):
+        if not any((folder / name).exists() for name in expected):
             return None
     data = _read_record(path, action)
     if data['case_identity'] != _identity(project, original, row['path'], node):
@@ -314,7 +308,6 @@ def verified_publications(workspace, project, original, row, node, *, originals=
         raise PublicationEvidenceError(f'{row["path"]}：候选验收记录和原版复现不对应，请核对同一运行编号和 RTL 归因。')
     current = fixed or replay
     files = current['files'] if current else originals
-    # No legacy delivery yet; never create one just to validate history.
     if files is None:
         return replay, fixed
     folder = case_folder(workspace, project, original, row)

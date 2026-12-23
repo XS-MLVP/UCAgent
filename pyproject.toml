@@ -77,9 +77,8 @@ exclude = ["ucagent.applications.*"]
 ucagent = [
     "setting.yaml",
     "SKILL.md",
-    "launcher/presets/**/*.yaml",
     "core/locales/*.yaml",
-    "core/multi_agent/global_agent/workflow.yaml",
+    "core/orchestration/global.yaml",
     "core/backends/assets/**/*",
     "interfaces/server/fst_converter/**/*",
     "interfaces/server/static/**/*",

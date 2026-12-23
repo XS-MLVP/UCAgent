@@ -26,6 +26,10 @@ and fabricated evidence from being accepted.
   `runtime` or `interfaces`. `agent/` owns execution, task configuration and
   construction; `backends/` owns concrete model/command backends and their
   `assets/`; `interaction/` owns enhanced task-execution strategies.
+- `ucagent/core/task/` owns the shared application catalog, task contracts, launch profiles,
+  business fingerprints and execution receipts. Applications own workflow definitions.
+- `ucagent/core/orchestration/` defines Global planning and authorization policy.
+  `ucagent/runtime/global_session/` owns turns, task references and notification delivery.
 - `ucagent/core/stage/`: StageManager, VerifyStage, Check/Complete, history and
   review gates. `core/checkers/` owns the generic Checker and BatchTask engines.
 - `ucagent/core/tools/`: generic tools, including file, shell, planning, memory,
@@ -45,7 +49,7 @@ and fabricated evidence from being accepted.
   directories beneath locales; each selected workflow supplies its resources.
 - `ucagent/launcher/`: launch entry, workspace/logging preparation, execution
   plan and runtime assembly. `workspace.py` owns archive/temporary workspace
-  sources; `presets/zh/master.yaml` is the Master launch preset.
+  sources. `management.py` assembles a management console without a task or Agent.
 - `ucagent/runtime/`: instance lifetime, operation scheduling, cancellation,
   service management, shared sessions, startup commands and output buffers.
   `control/` owns Controller and command registration/dispatch. Concrete service
@@ -68,7 +72,7 @@ and fabricated evidence from being accepted.
   ToffeeUT owns its DUT fixture, run, coverage and CASE contracts. Other workflows
   reuse the managed runner as appropriate and own their acceptance policies. Plugins copy optional skills to
   `.ucagent/skills/ext/<plugin_name>/`.
-- `ucagent/applications/ToffeeUT/src/toffee_ut/workflows/`: `ut.yaml` is the default for new direct tasks. The UnitTest directory holds historical Markdown and migration notes.
+- `ucagent/applications/ToffeeUT/src/toffee_ut/workflows/`: `ut.yaml` is the default for new direct tasks.
 - ToffeeUT ships in the framework wheel. `ucagent.applications` is a data
   package; its package-data key, packages.find excludes and MANIFEST.in prunes
   exclude Formal, DesignWithPPA, RTL2Spec, ACT4 and plugin tests from the wheel.
@@ -128,7 +132,7 @@ every document that happens to mention the affected feature.
 - Prefer one authoritative explanation and link to it when another document
   genuinely needs more detail. Do not duplicate the same explanatory paragraphs
   across README files, option references, tutorials, and feature guides.
-- For Master mode specifically, document the Master process's blank backend,
+- For Master mode specifically, document the independent management console,
   separation from child-Agent backend configuration, Console control
   surface, and unsupported model-work commands only in
   `docs/content/02_usage/07_web_master.md`. Do not add those details to README
@@ -176,7 +180,7 @@ Important rules:
   prefixes normalize to `--application`; CLI application lists replace configured lists.
   `applications: []` means framework-only. `--plugin` / `plugin.selectors` select
   ordinary extensions without workflows. Local application IDs resolve through
-  `plugin.search_paths`. Global catalog sources use `multi.global.policy.application_selectors`.
+  `plugin.search_paths`. Shared workflow catalog sources use `launch.catalog.application_selectors`.
   Task configuration loads the selected workflow as an independent baseline and
   appends mission prompts; later user layers replace keys normally.
   `workflow_ref` identifies the resolved workflow; `workflow_config_file` is the
@@ -217,6 +221,9 @@ Important rules:
   regenerate the snapshot.
 - Keep secrets out of runtime snapshots, prompts, logs, checker results, and test
   fixtures. Never dump the full config because it can contain API keys/tokens.
+- `runtime_options.agent_model_enabled` is a boolean permission for the current
+  Single, Super or Global agent. Loop startup is independent. Sub agents use
+  their own profiles, and Global submits each workflow with its own settings.
 - When adding a runtime option, define a positive, unambiguous field under
   `runtime_options`, validate its type, persist only if safe, document it, and
   test both enabled and disabled configurations.
@@ -398,33 +405,39 @@ results, runtime `guide_doc`, templates, and skill instructions.
 
 ### Current-Contract-Only Development
 
-During active development, the repository targets only the latest canonical
-contract. Backward compatibility with superseded development contracts is not a
-goal unless the current task explicitly requests a bounded migration.
+Use one current contract across the framework, interfaces and all applications.
+Only implement compatibility or migration when the user explicitly requests it.
 
 - Implement the latest contract directly. Do not retain old aliases, argument
   names, configuration fields, environment-variable fallbacks, tool schemas,
   checker classes, tag formats, document layouts, parser branches, or prompt
   instructions as compatibility paths.
-- When a contract is replaced, remove the superseded implementation and its
-  fallback or auto-conversion logic in the same change. Invalid old input must
-  fail with the current expected format and corrective action; it must not be
-  silently accepted, guessed, translated, or normalized.
+- Remove superseded readers, writers, fallbacks, conversions and migration tools
+  in the same change. Remove code, messages and tests whose only purpose is to
+  recognize or reject retired names, file layouts, database records or versions.
+  Do not build a list of obsolete inputs or maintain upgrade tables.
+- Validate inputs against the current contract at the owning boundary. Use
+  existing parsers and schemas, including declarations from active plugins.
+  Report invalid fields, missing data and malformed records in current terms.
+  Never silently ignore an invalid selection or substitute a default for it.
+- Preserve current workspace identity, locking, path safety, evidence integrity
+  and recovery within the current format. Use fresh workspaces for a changed
+  format. Leave existing user data untouched unless the user explicitly
+  authorizes changes to it.
 - Synchronize every affected contract layer: resolved configuration, runtime
   code, prompts, `guide_doc`, templates, skills and scripts, contract files,
   tests, fixtures, and maintained examples. Delete stale fixtures and examples
   that exist only for the superseded contract.
-- Tests must construct and assert the current canonical contract. If a test
-  fails because it imports a removed interface or expects superseded behavior,
-  update or delete that test; do not restore the old production interface to
-  make the test pass.
+- Test current behavior and failure boundaries. Use arbitrary unknown fields
+  and malformed current inputs for negative tests. Replace obsolete fixtures
+  without weakening assertions about behavior that still applies.
 - Existing generated workspaces, copied skills, checkpoints, reports, and
   `output/` artifacts do not justify compatibility code. Regenerate or restart
   them against the latest contract instead of teaching runtime code to consume
   stale development artifacts.
-- Before finishing a contract change, search the repository for removed names,
-  paths, tags, fields, and examples, and verify that no reachable compatibility
-  branch or conflicting normative guidance remains.
+- Check removed names, paths, tags and fields across source, application tests,
+  fixtures, Make targets and maintained documentation. Check nested YAML and
+  dictionaries as well as dotted keys.
 
 ### Shared Runtime Contract
 
@@ -596,12 +609,19 @@ Preserve these established semantics unless the task explicitly changes them:
   field keys, machine tags, and exact guide_doc paths; do not embed or echo a
   locale's full display-title list into generic runtime messages.
 - Prefer standard parsers and structured data over ad hoc string replacement.
-- Preserve public constructor arguments and defaults unless compatibility is
-  explicitly out of scope.
+- Keep public constructor arguments and defaults stable outside the authorized
+  change.
 - Keep user-facing checker/tool errors concise enough for an LLM context window.
   Do not emit every uncovered line when a merged range conveys the same result.
 
 ## Testing Strategy
+
+Run source checks with the project interpreter and the current checkout.
+For installed CLI acceptance, build and install the current tree in an isolated
+environment or refresh the target installation, then run outside the checkout.
+Verify the resolved executable and `ucagent.__file__`. For process tests, check
+the Master and worker import roots, including `ucagent_python_path` in runtime
+snapshots. A version string alone cannot identify the running code.
 
 Start with the smallest tests that cover the changed behavior, then broaden by
 risk. Typical commands:

@@ -10,7 +10,7 @@
 
 ## Installation and Environment
 
-You need Python 3.11+, `UCAgent>=2.6.0,<4.0.0`, Picker, Verilator (including `verilator_coverage`), Yosys, and OpenSTA; the repository example also needs Git. Run these commands in a fresh virtual environment at the UCAgent repository root:
+You need Python 3.11+, the UCAgent checkout, Picker, Verilator (including `verilator_coverage`), Yosys, and OpenSTA; the repository example also needs Git. Run these commands in a fresh virtual environment at the UCAgent repository root:
 
 ```bash
 python3 -m pip install -e . 'vcdvcd>=2.3.5,<3'

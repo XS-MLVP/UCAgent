@@ -14,92 +14,33 @@ from test_multi_agent import agent
 from ucagent.core.multi_agent.super_agent.service import MultiAgentService
 from ucagent.core.multi_agent.super_agent.view import SubSnapshotChanged
 from ucagent.runtime.agent_view import runtime_agent_snapshot, runtime_agent_display, runtime_sub_snapshot
-from ucagent.runtime.task_contracts import TaskUnavailable
 from ucagent.util.config import Config
 
 
-def test_shutdown_batches_queries_and_stops_each_execution_once(runtime, monkeypatch):
-    """Repeated drain calls neither resubmit shutdown nor scan one status at a time."""
-    clock = [0.0]
-    monkeypatch.setattr('ucagent.runtime.agent_sessions.time', SimpleNamespace(monotonic=lambda: clock[0]))
-    first = start(runtime)['task_id']
-    second = start(runtime, independent=True, request_id='second')['task_id']
+@pytest.mark.parametrize("state", ["waiting", "preparing", "running", "stopping", "unknown"])
+def test_global_shutdown_leaves_all_work_under_master(runtime, state):
+    """Closing an orchestrator preserves both its tasks and other sessions' work."""
+    first = start(runtime)["task_id"]
+    second = start(runtime, independent=True, request_id="second")["task_id"]
     for row in runtime.client.rows.values():
-        row['process_status'] = 'running'
-    runtime.client.tasks = Mock(wraps=runtime.client.tasks)
-    runtime.owns_master = True
-    try:
-        for now in (0, .1, .2, .5, .6, 1.0, 1.1):
-            clock[0] = now
-            assert runtime.close() == {'closed': False}
-        assert runtime.client.tasks.call_count == 3
-        assert set(runtime.client.tasks.call_args.kwargs['status']) == {
-            'pending', 'preparing', 'starting', 'running', 'stopping', 'unknown', 'waiting'}
-        stops = [(path, body) for _, path, body in runtime.client.calls if path.endswith('/stop')]
-        assert stops == [(f'/api/task/{task}/stop', {'expected_client_id': 'client-1'}) for task in (first, second)]
-        for row in runtime.client.rows.values():
-            row['process_status'] = 'stopped'
-        clock[0] = 1.5
-        assert runtime.close() == {'closed': True}
-        assert runtime.close() == {'closed': True}
-        assert runtime.client.tasks.call_count == 4
-    finally:
-        runtime.owns_master = False
+        row["process_status"] = state
+    runtime.client.rows[second]["owner_session_id"] = "unrelated"
+    runtime.client.stop_task = Mock(side_effect=AssertionError("shutdown must not issue a stop"))
+    assert runtime.close() == runtime.close() == {"closed": True}
+    assert runtime.client.rows[first]["process_status"] == runtime.client.rows[second]["process_status"] == state
+    runtime.client.stop_task.assert_not_called()
 
 
-def test_shutdown_retries_uncertain_stop_and_fences_replacement(runtime, monkeypatch):
-    """An unacknowledged stop remains retryable; a new execution has its own shutdown identity."""
-    clock = [0.0]
-    monkeypatch.setattr('ucagent.runtime.agent_sessions.time', SimpleNamespace(monotonic=lambda: clock[0]))
-    task = start(runtime)['task_id']
-    runtime.client.rows[task]['process_status'] = 'running'
-    original = runtime.client.stop_task
-    stop = Mock(side_effect=[TaskUnavailable('timeout'), None])
-    def request(task_id, **kwargs):
-        """Fail before acknowledgement once, then use the normal stop transport."""
-        stop(task_id, **kwargs)
-        return original(task_id, **kwargs)
-    monkeypatch.setattr(runtime.client, 'stop_task', request)
-    runtime.owns_master = True
-    try:
-        with pytest.raises(TaskUnavailable):
-            runtime.close()
-        assert runtime.close() == {'closed': False}
-        assert stop.call_count == 1
-        clock[0] = .5
-        assert runtime.close() == {'closed': False}
-        assert stop.call_count == 2
-        stop.side_effect = None
-        runtime.client.rows[task].update(client_id='client-2', process_status='running')
-        clock[0] = 1.0
-        assert runtime.close() == {'closed': False}
-        assert stop.call_args.kwargs['expected_client_id'] == 'client-2'
-    finally:
-        runtime.owns_master = False
-
-
-def test_shutdown_waits_for_admitted_turn_before_closing_storage(runtime, monkeypatch):
-    """A turn still returning from task admission cannot race closed session storage."""
-    clock = [0.0]
-    monkeypatch.setattr('ucagent.runtime.agent_sessions.time', SimpleNamespace(monotonic=lambda: clock[0]))
-    runtime.owns_master = True
-    task = start(runtime)['task_id']
-    runtime.client.rows[task]['process_status'] = 'running'
-    runtime.client.tasks = Mock(wraps=runtime.client.tasks)
-    try:
-        with runtime.service.delivering({'id': 'turn', 'request_id': 'request', 'event_id': None}):
-            assert runtime.close() == {'closed': False}
-            assert not runtime.session_db._closed
-            assert not runtime.client.tasks.called
-        clock[0] = .5
-        assert runtime.close() == {'closed': False}
-        assert runtime.client.tasks.call_count == 1
-        assert runtime.client.rows[task]['process_status'] == 'stopping'
-        runtime.client.rows[task]['process_status'] = 'stopped'
-        clock[0] = 1.0
-        assert runtime.close() == {'closed': True}
-    finally:
-        runtime.owns_master = False
+def test_shutdown_waits_for_admitted_turn_before_closing_storage(runtime):
+    """An in-flight turn drains before storage closes and task control stays independent."""
+    task = start(runtime)["task_id"]
+    runtime.client.rows[task]["process_status"] = "running"
+    with runtime.delivering({"id": "turn", "request_id": "request", "event_id": None}):
+        assert runtime.close() == {"closed": False}
+        assert not runtime.session_db._closed
+    assert runtime.close() == {"closed": True}
+    assert runtime.client.rows[task]["process_status"] == "running"
+    assert not any(path.endswith("/stop") for _, path, _ in runtime.client.calls)
 
 
 @pytest.mark.parametrize("existing", [False, True])
@@ -162,8 +103,9 @@ def test_guidance_returns_real_operation_and_continuation_succeeds(view, runtime
     monkeypatch.setattr(host.agent, 'multi_agent', SimpleNamespace(queue_instruction=queue, execution_state='idle'), raising=False)
     task = start(runtime)['task_id']
     runtime.client.rows[task].update(process_status='running', execution='running', cmd_api={'status': 'running'})
-    def guide(task_id, message):
+    def guide(task_id, message, *, expected_client_id):
         """Send the real command request instead of returning a fabricated acceptance."""
+        assert runtime.client.rows[task_id]["client_id"] == expected_client_id
         import shlex
         response = http.post('/api/cmd', json={'cmd': 'workflow_message ' + shlex.quote(message)})
         assert response.status_code == 200, response.text
@@ -176,12 +118,12 @@ def test_guidance_returns_real_operation_and_continuation_succeeds(view, runtime
     monkeypatch.setattr(runtime.client, 'guide', guide)
     monkeypatch.setattr(runtime.client, 'operation', operation, raising=False)
     try:
-        result = runtime.continue_super(task, 'Check reset behavior', control_id='continue')
+        result = runtime.continue_workflow(task, 'Check reset behavior', control_id='continue')
         assert result['continuation']['status'] == 'pending'
         runtime.tick()
         assert runtime.agent_status(task)['continuation']['status'] == 'succeeded'
         assert len(instructions) == 1
-        runtime.continue_super(task, 'Check reset behavior', control_id='continue')
+        runtime.continue_workflow(task, 'Check reset behavior', control_id='continue')
         assert len(instructions) == 1
         response = http.post('/api/cmd', json={'cmd': 'sleep 0'})
         submitted = response.json()
@@ -211,7 +153,7 @@ def capture_host(tmp_path):
     service.stage_issues = lambda: []
     service.operator_instructions = []
     host = SimpleNamespace(agent=SimpleNamespace(multi_agent=service, workspace=str(tmp_path), cfg=Config({
-        'agent_run': {'task_id': 'task', 'client_id': 'run'}, 'agent': {'backend': {'key_name': 'blank'}}})),
+        'agent_run': {'task_id': 'task', 'client_id': 'run'}, 'agent': {'backend': {'key_name': 'langchain'}}})),
         events=SimpleNamespace(identity={'task_id': 'task', 'client_id': 'run', 'agent_role': 'super'}),
         snapshot=lambda: {'instance': 'ready', 'execution': 'running'},
         operations=SimpleNamespace(stages=None), registry=SimpleNamespace(describe=lambda: []),
@@ -279,7 +221,7 @@ def test_unstable_snapshot_returns_retryable_http_status(view, monkeypatch, path
 def test_submitted_mcp_planning_turn_is_not_a_workflow_pause(agent, monkeypatch):
     """Ending a planner call after dispatch cannot manufacture pausing or operator authority."""
     service = agent.multi_agent
-    monkeypatch.setattr(agent.backend, 'requires_mcp', True)
+    monkeypatch.setattr(agent.require_backend(), 'requires_mcp', True)
     service.workflow_state = 'running'
     service.planning = {'submitted': 'plan', 'paused': None, 'deadline': None}
     try:
@@ -297,7 +239,7 @@ def test_old_pause_heartbeat_cannot_announce_a_new_interruption(runtime, monkeyp
     task = start(runtime)['task_id']
     row = runtime.client.rows[task]
     row.update(process_status='running', execution='running', cmd_api={'status': 'running'})
-    runtime.continue_super(task, control_id='resume')
+    runtime.continue_workflow(task, control_id='resume')
     notices = []
     runtime.inbox = SimpleNamespace(tick=lambda: None, submit=lambda text, **kwargs: notices.append(text))
     runtime.host = SimpleNamespace(exit_on_completion=False)
@@ -335,7 +277,7 @@ def test_active_model_uses_super_execution_facts(agent, monkeypatch, workflow_st
     import time
     from ucagent.runtime.host import RuntimeHost
     service = agent.multi_agent
-    monkeypatch.setattr(agent.backend, 'requires_mcp', True)
+    monkeypatch.setattr(agent.require_backend(), 'requires_mcp', True)
     service.workflow_state = workflow_state
     if workflow_state == 'running':
         service.planning = {'submitted': 'plan', 'paused': None, 'deadline': None}
@@ -366,7 +308,7 @@ def test_active_model_uses_super_execution_facts(agent, monkeypatch, workflow_st
 
 def test_inbox_history_excludes_future_user_controls(view, tmp_path, monkeypatch):
     """Queued future instructions cannot enter the current turn under its earlier control identity."""
-    from ucagent.runtime.agent_events import GlobalInbox
+    from ucagent.runtime.global_session.events import GlobalInbox
     host, _ = view
     prompts = []
     monkeypatch.setattr(host.agent, 'one_loop', prompts.append)
@@ -381,7 +323,7 @@ def test_inbox_history_excludes_future_user_controls(view, tmp_path, monkeypatch
 
 def test_automatic_turn_is_labeled_as_notification_in_current_and_history(view, tmp_path, monkeypatch):
     """A model turn caused by a runtime event cannot masquerade as a fresh user request."""
-    from ucagent.runtime.agent_events import GlobalInbox
+    from ucagent.runtime.global_session.events import GlobalInbox
     host, _ = view
     prompts = []
     monkeypatch.setattr(host.agent, 'one_loop', prompts.append)

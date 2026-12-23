@@ -15,7 +15,7 @@ from .verification_prepare import handoff_documents, prepare_hardware
 
 SHARED_CONFIG_KEYS = (
     "common.agent", "single.agent", "single.launch",
-    "multi.global.agent", "multi.super.agent", "multi.sub.agent", "lang", "runtime_options",
+    "multi.super.agent", "multi.sub.agent", "lang",
 )
 
 
@@ -59,7 +59,7 @@ def continue_to_toffee_ut(config_file: Path, settings: LaunchSettings,
                 shared_cfg.set_value(key, value.as_dict() if hasattr(value, "as_dict") else value)
         # A workflow baseline may define runtime_options that the child owns;
         # only carry values explicitly declared outside the selected baseline.
-        baseline = workflow_file.resolve()
+        baseline = {workflow_file.resolve(), workflow_file.with_name("verification_options.yaml").resolve()}
         runtime_data = {}
         pending = [("", cfg.runtime_options.as_dict())]
         while pending:
@@ -70,22 +70,19 @@ def continue_to_toffee_ut(config_file: Path, settings: LaunchSettings,
                     pending.append((dotted_key, value))
                     continue
                 source_file = cfg._config_sources.get(f"runtime_options.{dotted_key}")
-                if source_file and Path(source_file).resolve() != baseline:
+                if source_file and Path(source_file).resolve() not in baseline:
                     target = runtime_data
                     parts = dotted_key.split(".")
                     for part in parts[:-1]:
                         target = target.setdefault(part, {})
                     target[parts[-1]] = value
-        shared_cfg.set_value("runtime_options", runtime_data)
         # Preserve explicit false/zero values without replacing the next workflow's defaults.
         framework = Path(cfg._config_layers[0]["source"])
         for key, value in cfg.single.direct.as_dict().items():
             source_file = cfg._config_sources.get(f"single.direct.{key}")
             if source_file and Path(source_file) not in (framework, workflow_file):
                 shared_cfg.set_value(f"single.direct.{key}", value)
-        options = shared_cfg.get_value("runtime_options", None)
-        if not isinstance(options, Config):
-            raise ValueError("runtime_options must be a mapping for ToffeeUT handoff")
+        options = Config(runtime_data)
         module = settings.module
         if module.lower() == "shared" or module in {"ut_project", "guide_doc"}:
             raise ValueError(f"Reserved ToffeeUT module name: {module}")
@@ -131,8 +128,8 @@ def continue_to_toffee_ut(config_file: Path, settings: LaunchSettings,
         followup = options.get_value("ut_case_followup", "none")
         if followup not in ("none", "reproduce", "fix"):
             raise ValueError("runtime_options.ut_case_followup must be none, reproduce or fix")
-        if followup != "none" and resolve_agent_config(shared_cfg).agent.backend.key_name not in ("langchain", "blank", "opencode"):
-            raise ValueError("runtime_options.ut_case_followup requires a langchain, blank or opencode backend")
+        if followup != "none" and resolve_agent_config(shared_cfg).agent.backend.key_name not in ("langchain", "opencode"):
+            raise ValueError("runtime_options.ut_case_followup requires a langchain or opencode backend")
 
     execution = workspace
     if settings.mode == "run":
@@ -168,6 +165,7 @@ def continue_to_toffee_ut(config_file: Path, settings: LaunchSettings,
     runtime_dir.mkdir(mode=0o700)
     downstream_config = runtime_dir / "rtl2spec-toffee-ut.yaml"
     shared = shared_cfg.as_dict()
+    shared["runtime_options"] = options.as_dict()
     with open(downstream_config, "x", encoding="utf-8", opener=lambda path, flags: os.open(path, flags, 0o600)) as stream:
         yaml.safe_dump(shared, stream)
     command = [sys.executable, "-P", "-m", "ucagent", str(verification), settings.module,

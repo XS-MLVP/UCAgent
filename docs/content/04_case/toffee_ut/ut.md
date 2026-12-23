@@ -27,7 +27,7 @@ runtime_options:
 
 ## 3. 启动并检查本轮证据
 
-已有 single 工程不需要重新跑 `prepare-workspace`。下面的命令会启动默认工作流，请按上一步的范围和原工程设置补上对应的 `--config`。如果想在交付后自动复现本轮失败，记得在启动前[配好失败跟进](options.md#case-followup)。
+下面的命令会启动默认工作流，请按上一步的范围和原工程设置补上对应的 `--config`。如果想在交付后自动复现本轮失败，记得在启动前[配好失败跟进](options.md#case-followup)。
 
 ```bash
 ucagent toffee-ut /abs/workspace MyDUT --output ut_project \

@@ -34,7 +34,7 @@ class TestBackend(AgentBackendBase):
     def do_work_values(self, instructions, config):
         """Run the real stage gate and emit completion only after approval."""
         manager = self.vagent.stage_manager
-        if self.config.get_value("runtime_options.test_require_mcp", False):
+        if Path(self.vagent.workspace, "require-mcp").exists():
             endpoint = self.vagent.services.require_endpoint("mcp")
             Path(self.vagent.workspace, "ready-port").write_text(str(endpoint["port"]))
         if manager.stage_index < len(manager.stages):
@@ -52,7 +52,9 @@ def cli_command(tmp_path, *, human=False, backend="test", require_mcp=False):
     (tmp_path / "DUT").mkdir(exist_ok=True)
     (tmp_path / "DUT/README.md").write_text("# DUT\nTest configuration\n")
     (tmp_path / "runtime_test_backend.py").write_text(BACKEND)
-    config = {'applications': [], 'common': {'agent': {'backend': {'key_name': backend, 'test': {'clss': 'runtime_test_backend.TestBackend'}}, 'langfuse': {'enable': False}, 'loop_settings': {'max_loop_retry': 1, 'retry_delay_start': 0, 'retry_delay_end': 0}}}, 'runtime_options': {'test_require_mcp': require_mcp}, 'skill': {'use_skill': False}, 'vmanager': {'llm_suggestion': {'check_fail_refinement': {'enable': False}, 'check_pass_refinement': {'enable': False}}}, 'stage': [{'name': 'review', 'desc': 'Evidence', 'task': ['Verify evidence'], 'need_human_check': human, 'checker': []}]}
+    config = {'applications': [], 'common': {'agent': {'backend': {'key_name': backend, 'test': {'clss': 'runtime_test_backend.TestBackend'}}, 'langfuse': {'enable': False}, 'loop_settings': {'max_loop_retry': 1, 'retry_delay_start': 0, 'retry_delay_end': 0}}}, 'skill': {'use_skill': False}, 'vmanager': {'llm_suggestion': {'check_fail_refinement': {'enable': False}, 'check_pass_refinement': {'enable': False}}}, 'stage': [{'name': 'review', 'desc': 'Evidence', 'task': ['Verify evidence'], 'need_human_check': human, 'checker': []}]}
+    if require_mcp:
+        (tmp_path / "require-mcp").touch()
     path = tmp_path / "runtime.yaml"
     path.write_text(yaml.safe_dump(config))
     return [sys.executable, str(ROOT / "ucagent.py"), str(tmp_path), "DUT", "--config", str(path),
@@ -99,14 +101,14 @@ def test_real_cli_human_wait_without_control_returns_nonzero(tmp_path):
 
 def test_real_cli_initial_commands_work_without_entering_console(tmp_path):
     """User initialization is sequential and runs before the default model action."""
-    result = run_cli(cli_command(tmp_path, backend="blank") + ["--icmd", "shell printf ready > initial.txt", "--icmd", "quit"])
+    result = run_cli(cli_command(tmp_path, backend="langchain") + ["--icmd", "shell printf ready > initial.txt", "--icmd", "shutdown"])
     assert result.returncode == 0, result.stdout + result.stderr
     assert (tmp_path / "initial.txt").read_text() == "ready"
 
 
 def test_real_cli_console_can_query_and_quit(tmp_path):
     """Human console stdin uses the registry and exits through the common host."""
-    result = run_cli(cli_command(tmp_path, backend="blank") + ["--human"], input="pwd\nquit\n")
+    result = run_cli(cli_command(tmp_path, backend="langchain") + ["--human"], input="pwd\nquit\n")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "cwd:" in result.stdout
 
@@ -158,11 +160,11 @@ def test_real_cli_headless_http_review_complete_exit(tmp_path):
 
 
 def test_real_cli_tui_returns_to_console_and_quits(tmp_path, wait_for_pty_exit):
-    """The default --tui entrypoint detaches into Console and closes through typed quit."""
+    """The default --tui entrypoint detaches into Console and closes through explicit shutdown."""
     import pty
     import select
     master, slave = pty.openpty()
-    process = subprocess.Popen(cli_command(tmp_path, backend="blank") + ["--tui"], cwd=ROOT,
+    process = subprocess.Popen(cli_command(tmp_path, backend="langchain") + ["--tui"], cwd=ROOT,
         stdin=slave, stdout=slave, stderr=slave, env={**os.environ, "TERM": "xterm-256color"})
     os.close(slave)
     received = bytearray()
@@ -177,7 +179,7 @@ def test_real_cli_tui_returns_to_console_and_quits(tmp_path, wait_for_pty_exit):
             assert time.monotonic() < deadline, received.decode(errors="replace")[-4000:]
             if select.select([master], [], [], 0.1)[0]:
                 received.extend(os.read(master, 65536))
-        os.write(master, b"quit\n")
+        os.write(master, b"shutdown\n")
         wait_for_pty_exit(process, master, received)
     finally:
         if process.poll() is None:
@@ -247,7 +249,7 @@ def test_real_cli_tui_streaming_loop_starts_with_output_capture(tmp_path, wait_f
         read_until(alt_screen_exit)
         read_until(b"FIRST_TUI_OUTPUT")
         read_until(b"(UnityChip) ", start=received.index(alt_screen_exit))
-        os.write(master, b"quit\n")
+        os.write(master, b"shutdown\n")
         wait_for_pty_exit(process, master, received)
     finally:
         if process.poll() is None:

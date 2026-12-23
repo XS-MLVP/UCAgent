@@ -16,9 +16,9 @@ CLI 和 Web 共用的目录规则见[任务工作区](15_workspaces.md)。
 
 Web Master 不只是状态展示，而是完整的任务管理入口，核心能力包括：
 
-1. Dashboard 支持查看任务和客户端、筛选、排序、分页及离线清理
+1. Dashboard 分开展示受管任务和外部客户端，支持任务控制、筛选、排序、分页和外部注册清理
 2. Launch 支持本地文件上传、服务器目录选择、工作流和运行参数配置
-3. **Tasks** 支持筛选任务、查看日志、调整队列、停止和删除任务
+3. **Tasks** 支持筛选任务、查看日志、调整队列以及与 Dashboard 相同的任务操作
 4. Agent：阶段快捷操作（HM/Skip/LFail/LPass）、阶段文件查看、Diff 对比
 5. Web Terminal：在线终端访问（可与本地终端并行）
 
@@ -28,7 +28,9 @@ Web Master 不只是状态展示，而是完整的任务管理入口，核心能
 
 ### 2.1 启动 Master
 
-Master 保留了本地 Console，用于执行 Master API、任务管理、终端、状态查询和文件操作等命令，但本身不会初始化、探测或调用模型后端；如果输入 `loop`、`chat`、`next_round` 等模型执行命令，`BlankBackend` 会直接返回不支持。
+本地管理控制台连接工作区 Master，不创建 Agent、工作流或模型会话。用 `help` 查命令，`status` 查看监听和任务。`--backend` 只设置子任务的默认后端。`loop` 和 `chat` 在任务终端中执行。
+
+在管理 TUI 中，`q`、`Ctrl+Q` 或 `Esc` 返回管理 Console，`Ctrl+C` 清空输入。管理 Console 中的 `q` 关闭当前控制台并释放它开启的监听。两种退出都保留后台任务。
 
 ```bash
 
@@ -40,8 +42,10 @@ make as_master
 make as_master WORKSPACE=workspace_B
 
 # 安装后的命令
-ucagent --as-master-persist --as-master --export-cmd-api
+ucagent ./workspace --as-master --export-cmd-api
 ```
+
+启动后，终端会显示 UCAgent 标志和版本、工作区路径、已开启的服务地址和启动时间。用 `master ready at` 对应的地址打开 Web 页面。输入 `tui` 查看实时任务列表，按 `Esc` 返回控制台。
 
 默认访问地址：
 
@@ -52,48 +56,58 @@ http://localhost:8800
 如需密码保护：
 
 ```bash
-ucagent --as-master-persist --as-master --export-cmd-api --as-master-password "your_password"
+ucagent ./workspace --as-master --export-cmd-api --as-master-password "your_password"
 ```
 
 该密码同时保护 HTTP 页面以及四个 task/agent 的终端和 Web Console WebSocket 代理（代理会先验证 Master 凭据，再使用子 Agent 凭据连接上游）。未设置密码时，页面和代理均不校验登录，切勿把无密码的 Master 暴露到不可信网络。如需为心跳注册设置密钥，在 Master 端加 `--as-master-key <key>`，各 Agent 启动时传入 `--master <host:port> <key>`。
 
 Master 本身启动不需要模型地址、API Key 或模型名称；如果想通过 Launch 页面启动子 Agent，可在 Master 进程环境中预先配置好模型变量，供启动子 Agent 时继承。
 
-Master 模式下的 `--backend` 仅用于设置 Launch 页启动子 Agent 时的默认 backend；Master 当前进程始终运行在无模型 backend 上。
-
 如果 Master 和子 Agent 需要运行在 Docker Swarm 中，请先按 [Docker Swarm 部署](11_docker_swarm.md)准备好 2–3 节点集群，再在 manager 节点上执行 `make swarm_master`——该目标会启动 Master Web，并将 Launch 页默认模式设为 `docker_swarm`。
 
 ### 在同一工作区管理任务
 
-在 **Launch** 选择 DUT 来源和应用工作流，填写模块名，选择 **Single** 或 **Multi**。Single 创建独立验证任务，Multi 创建 Super 并按工作流委派 Sub。每次提交都会在 Master 管理根下分配新的任务目录。
+在 **Launch → New Task** 选择 DUT 来源和应用工作流，填写模块名，选择 **Single** 或 **Multi**。Single 创建独立验证任务，Multi 创建 Super 并按工作流委派 Sub。每个新任务都会在 Master 管理根下分配独立目录。
 
-用同一用户、同一管理根启动 CLI 和 Master。Master 自动发现本地已执行的编号 Single，Global 启动的 Super 也出现在 **Tasks** 中。添加文件来源只影响 Launch 浏览范围。Global 控制器由 CLI 或 TUI 操作。目录和命令见[任务工作区](15_workspaces.md)。
+CLI、Make、Web 和 Global 共享同根的 Master、准备队列和执行容量。首次本地提交会按需启动只监听回环地址的管理服务。`--as-master` 在同一服务上开放独立认证的 Web 入口。关闭该入口或离开页面都不会停止已有任务。请在管理根使用 `--as-master` 开放入口。已受管的工作流会拒绝在任务目录里用 `master_api_start` 再建管理服务。Global 编排会话从终端启动和接入。Web 可查看和管理它提交的工作流。文件来源只决定 Launch 的浏览范围。详见[任务工作区](15_workspaces.md)。
 
-远端 Agent 可通过 `--master` 发送心跳。仅注册心跳不会把远端目录变成本地任务。找不到原来的 **Projects** 页面时，见[旧版入口对照](#master-api-migration)。
+后台 Master 在队列、准备、执行、上传和待验收记录全部清空，且没有活动 Global 控制器或已开放的 Web 监听器后，默认空闲 60 秒退出。再次提交会重新发现或启动服务。根级容量和部署策略宜放在管理根的 `.ucagent/setting.yaml`。显式启动时若指定的管理配置与运行中的 Master 冲突，先等已有工作收尾，再按新的策略启动。
 
-### 与 Multi 共用管理空间
+远端 Agent 可通过 `--master` 发送心跳。仅注册心跳不会把远端目录变成本地任务。
 
-同一管理根只有一个 Master 写入数据库。Multi 连接该 Master，复用 `/api/tasks`、`/api/relaunch`、停止、CMD 控制和事件接口。Web 页面能看到相同任务。
+### Single、Multi 与 Global 共用管理空间
+
+同一管理根只有一个 Master 写入数据库。直接提交的 Single、Multi 和 Global 编排的任务共用任务列表、续跑、停止、CMD 控制和事件接口。Web 页面能看到相同任务。
 
 - 新任务默认分配 `task-1` 等持久递增编号，已结束记录会保留。
 - 原工作区 relaunch 会沿用原 `task_id/workspace_id` 并生成新的 `client_id`，准备日志与已验收产物保存在 `.ucagent/master_db/task_history/`（Global/Super/Sub 文本日志位置见[日志说明](13_global_agent.md#消息与日志的本地保存)）。
 
-共享队列仍受 `master_api.max_task_count` 的物理任务上限约束；Multi 还会额外管理会话执行容量与命名资源，任务暂停后需要等正在执行的任务进程完全退出才会释放名额。Global 的默认会话、复用判定与功能差异见 [Global Agent](13_global_agent.md)。
+将项目设置写入管理根下的 `.ucagent/setting.yaml`，或在启动 Master 时用 `--override management.max_task_count=1` 设置并发上限。该值必须是正整数。监听和工作区同步参数放在 `master_api` 下。
 
-在 Master Console/TUI 中运行 `stop_tasks` 可取消排队或准备中的 Single 和 Super，并请求运行中的任务正常关闭。`stop_tasks task-2` 只选择一个任务。命令会逐项报告结果。退出 Master 本身不会停止已启动的托管进程。
+`launch.default_args.launch_mode` 可以是单个执行方式或按优先级排列的非空列表，例如 `[docker, process]`。Launch 默认选中列表中首个可用项。全部不可用时请先修复执行环境或调整配置。单次提交只选一个执行方式。未知配置字段、无效执行方式和错误类型会在 Master 启动时报告。
+
+`launch.default_env` 按列表顺序生效。单个名称（如 `TEAM_JOB`）表示必填，单键映射可指定标量默认值或引用环境变量（如 `$TEAM_JOB`）。引用可以使用列表中前面已赋的值。变量名限英文字母、数字和下划线，不能以数字开头。预览会遮蔽直接或间接引用的凭据。
+
+`management.max_task_count` 限制根内同时运行的任务数。具名资源按同一根的容量分配，`max_parallel_supers` 只统计 Super。暂停后需等待仍在写入的执行收拢才能释放相应资源。编排规则见 [Global Agent](13_global_agent.md)。
+
+在 Master Console 或 TUI 输入 `master_api_list --tasks` 查询任务摘要，用 `master_api_list --queue` 按队列顺序查看等待任务。加 `--after task-2` 可从该条记录后继续。默认的 `master_api_list` 仍列出已连接的实例。Dashboard 与 Tasks 共享任务来源、执行方式、工作流、资源、排队位置、准备进度和验收结果。只有 `evidence_status=accepted` 的成功执行可交付给下游。
+
+在 Master Console 或 TUI 按任务编号操作。用 `pause_task task-2` 暂停，`continue_task task-2` 继续当前执行，`stop_tasks task-2` 停止并保留进度，`cancel_task task-2` 撤销排队。`stop_tasks` 不带编号时请求停止全部任务，包含排队和准备中的任务，并逐项报告结果。
+
+永久删除前输入 `delete_task task-2`，核对目录后输入提示中带当前执行编号的完整命令。若任务已换为其他执行，确认会失败。命令行和 Make 用法见[工作区管理](15_workspaces.md)。
 
 ### 2.2 连接 Agent 到 Master
 
-在任务的启动命令中用 `--master` 指定 Master 的地址。以下用[准备好的 ToffeeUT 工作区](../01_start/02_normal_mode.md)演示。Master 要求注册密钥时：
+同一管理根下的任务已由本地 Master 管理。要额外向指定的 Master 上报心跳，在启动命令中加 `--master`。以下示例从[单任务指南](../01_start/02_normal_mode.md)中的 `Adder/` 新建任务，任选一条。启用注册密钥时用实际密钥替换 `your_key`。
 
 ```bash
-ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --master 127.0.0.1:8800 your_key
+ucagent toffee-ut workspace Adder --source Adder --tui --master 127.0.0.1:8800 your_key
 ```
 
 未配置注册密钥时：
 
 ```bash
-ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --master 127.0.0.1:8800
+ucagent toffee-ut workspace Adder --source Adder --tui --master 127.0.0.1:8800
 ```
 
 ### 2.3 单机容器启动
@@ -141,45 +155,53 @@ docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8
 
 ### 3.1 常用操作
 
-首页按任务编号展示，每个任务占一行。Master 在同一工作区发现的命令行 Single 即使已退出、从未注册心跳，也会出现在首页。当前执行有注册记录时，客户端信息显示在同一行。独立注册的客户端单独列出。
+首页按任务编号展示当前执行。CLI 和 Web 提交的任务从排队起即可查看。独立注册的外部客户端单独列出。
 
 1. 点击 **Task ID** 查看任务详情和历史执行。
-2. 分别查看 **Task status** 和 **Client status**。**No heartbeat** 筛选没有心跳记录的任务。取消 **Show offline** 仍会保留这些任务。同根 CLI Single 的本地连接无需心跳。
+2. 默认的 **Managed tasks** 显示排队、准备、执行、暂停和结束状态。任务不依赖心跳注册。已有注册时点 **Connection** 查看连接详情。
 3. 按任务编号、DUT、工作流、客户端 ID、主机或任务描述搜索，再按最近活跃时间等字段排序和翻页。
-4. **Show self** 显示 Master 自身。**Show remove** 显示在线客户端的 **Unregister** 和离线记录的 **Delete**，也可勾选多条记录批量清理。没有注册记录的任务不能勾选。清理注册会保留任务和工作区。
-5. **Show stop** 显示可用的停止操作。点击页头的 **Tasks** 进入任务列表。
+4. 切换到 **External clients** 查看在线状态。**Show self** 显示 Master。**Show remove** 显示在线客户端的 **Unregister** 和离线记录的 **Remove client**，可勾选多条外部注册批量移除。移除只影响注册。
+5. **Managed tasks** 与 **Tasks** 共用 [任务操作](#task-actions)。勾选 **Show delete** 显示适用的 **Stop**、**Cancel** 和 **Delete Task**。
 
 Master 先搜索和筛选状态，再对结果分页。找不到任务时，先清除筛选，确认 Master 使用的是原来的管理根。
 
-重启 Master 时沿用原来的 `WORKSPACE`，打开本次启动打印的地址。**Task status** 中的任务状态和进程状态不同时，页面会同时显示两者，例如 `cancelled · stopped`。根据进程状态选择操作。
+重启 Master 时沿用原来的 `WORKSPACE`，打开本次启动打印的地址。**Task status** 显示任务的主要状态，把鼠标停在状态上可查看进程状态。例如任务已暂停时，进程仍可处于 `running`。
 
 - **Running** 时，等 CMD 服务就绪后，点击 **Open** 连接当前执行。
 - **Stopped** 或 **Failed** 时，点击 **Open** 查看已保存的阶段和文件，任务仍保持停止。**Saved Workspaces** 汇总管理根下已准备好且有进度文件的直属任务目录。两个入口都需要 Master 自身的 CMD 服务，`make as_master` 已启用，直接运行时加 `--export-cmd-api`。
-- 点击 **Task ID → Resume task** 会直接提交续跑请求。准备失败时先修复报错，再点击 **Retry preparation**。
-- 需要调整参数时，点击 **Saved progress → Relaunch**，也可从 **Saved Workspaces → Open** 进入。Single 可覆盖 **Backend** 和 **Configuration file**。**Stage index** 留空时恢复已保存的进度。勾选一个阶段会自动填入从 0 开始的索引，例如第三阶段是 `2`。
-- 确认回退前请备份工作区。回退会重置所选阶段及之后的进度，相关阶段需重新验收。Super 只有在已有证据通过验收后才能指定阶段重开，并且必须填写 **Instruction**。确认后点击 **Resume task**，再从任务页连接新执行。
+- 点击 **Task ID** 后，可用 **Resume task in Launch** 或 **Retry preparation in Launch** 打开[已有任务](#existing-task)。从 **Saved progress** 或 **Saved Workspaces → Open** 进入时，可勾选一个阶段，再点 **Open in Launch**。这些入口只预填目标。只查结果时点击 **View execution**。
 
 在同一浏览器中打开另一个 Dashboard 标签页时，旧标签页会显示 **Dashboard opened in another tab**，停止访问 Master，并取消仍在等待的请求。点击 **Reactivate this tab** 会重新加载当前页并恢复刷新。
 
-列表和 Detail 中的进度条按已完成及跳过的阶段数计算，分别显示 completed 和 skipped 数量；开始最后一个阶段不会自动显示满条。缺少阶段状态的旧记录显示完成情况不可用，不根据当前阶段序号猜测完成数量。
+列表和 Detail 中的进度条按已完成及跳过的阶段数计算，分别显示 completed 和 skipped 数量；开始最后一个阶段不会自动显示满条。缺少阶段状态的记录显示完成情况不可用，不根据当前阶段序号猜测完成数量。
 
 ### 3.2 离线清理策略
 
-勾选 **Auto-delete offline** 后，当前活动的 Dashboard 会在刷新时按 **Settings** 中的间隔检查离线记录。默认每 30 秒检查一次，离线超过 60 分钟才清理。设置保存在当前浏览器中。
+只有当前活动的 Dashboard 切换到 **External clients** 并勾选 **Auto-delete offline** 后才检查离线注册。**Settings** 中的默认检查间隔是 30 秒，离线阈值为 60 分钟。设置保存在当前浏览器中。
 
 只检查当前页筛选后可见的注册记录，跳过 Master 自身。搜索、翻页、关闭 **Show offline** 都会改变清理范围。关闭活动页后清理停止。清理只移除注册记录，任务、执行历史和工作区仍然保留。
 
 ---
 
-## 4. Launch（任务创建页）
+## 4. Launch（启动任务）
 
-### 4.1 标准流程
+Web 页面统一在 Launch 确认新建、续跑和重试准备。打开页面、刷新或切换选项都不会启动任务。运行中的暂停、继续、审核、追加额度和结束验收仍在 Agent 页操作。已提交的队列由 Master 自动派发。
 
-1. 在 **Workflow** 中选择 **Application / Workflow** 和 **Single** 或 **Multi**。Multi 需选择配置档。先阅读工作流的来源要求，按需填写准备参数和前序产物。
+### 续跑任务 {#existing-task}
+
+1. 在 **Resume Task** 选择任务，或输入任务编号后点击 **Review current task**。核对 DUT、工作流、执行方式、目录、上一次执行编号和已存进度。若有阻塞提示，先按提示处理。要换 DUT、来源或工作流，请选择 **New Task**。
+2. 已停止或执行失败的任务，点击 **Resume Task** 续跑。留空沿用已存设置和进度。Single 可覆盖 **Backend** 和 **Configuration file**。已完成的 Single 直接恢复时不会重做已完成的工作。
+3. 要重开阶段，在提交前填写从 0 开始的 **Stage index**，例如第三阶段填 `2`。请先备份工作区。确认重开会重置该阶段和后续阶段的进度，相关阶段须重新验收。Super 仅在证据已通过验收时允许指定阶段，且必须填写 **Instruction**。
+4. 准备失败时，检查准备日志并排除原因，再点击 **Retry preparation**。确认后 Master 会归档失败目录并使用原输入重新准备。准备成功后自动进入执行队列。
+5. 回执保留任务编号，给出新的执行编号。点击 **Open task** 查看这次执行。若别处已启动新执行，旧链接和提交会提示冲突。点击 **Review current task** 重新核对，系统不会自动重发。若只丢失回执，在同一标签页保持参数不变再次提交，Master 用同一提交标识核对结果。
+
+### 4.1 新建任务
+
+1. 在 **Workflow** 中选择 **Application / Workflow** 和 **Single** 或 **Multi**。Multi 需选择配置档。先阅读工作流的来源要求，按需填写准备参数和前序产物。预览会显示生效配置和来源摘要。
 2. 在 **Source files** 浏览默认的 `UCAgent/examples/`，在同一浏览框中逐级进入 DUT 目录并勾选所需文件。首次勾选会将当前目录设为 DUT 来源。需要从多个子目录选择文件时，可先在共同父目录点击 **Select DUT Directory**。所选文件会列在下方表格中，可调整标签或移除。需要其他路径时，在 **Add source path** 填写路径并点击 **Add Path**。
 3. 切换工作流后重新核对文件标签，工作流专用参数和前序输入会重置。在 **Launch Settings** 确认 DUT 名称，按需选择任务名、Backend、配置文件、输出目录、执行方式和 CLI 参数。
 4. 在底部 **Environment Variables** 表格编辑环境变量。默认显示三行，可增加显示数量、展开全部、添加或删除行。继承的密钥保持遮蔽显示，只有显式编辑的值才会提交为覆盖。仅配置为必填的环境变量会阻止启动；固定值和变量引用继续使用继承值。
-5. 黄色提示会列出当前缺少的 DUT 目录、工作流必需的文件标签、工作流或环境变量。补齐后核对 **Resolved Command Preview** 并点击 **Launch Task**。成功回执提供任务编号和任务页链接，失败回执显示原因。**Latest Response** 默认折叠，可展开查看回执。
+5. 黄色提示会列出当前缺少的 DUT 目录、工作流必需的文件标签、工作流或环境变量。补齐后核对 **Resolved Command Preview** 并点击 **Launch Task**。回执提供任务编号、执行编号和任务页链接，失败时显示原因。**Latest Response** 默认折叠，可展开查看回执。提交成功后可从回执打开任务。修改输入后才会重新预览下一项任务。
 
 文件浏览默认使用安装源码旁的 `examples/`，`launch.file_browser_roots` 中的目录作为附加来源。如果这些目录都不存在，浏览器会显示 Master 工作区。通过 **Add Path** 添加的目录在当前 Master 进程内有效，需重启后保留的路径可写入该配置。启动时仅复制勾选的文件，保留它们在 DUT 来源目录下的相对路径，准备结果写入新任务目录。
 
@@ -213,45 +235,53 @@ files:
   config: [defaults.yaml]
 ```
 
-只验证启动和历史时，可将 **Backend** 设为 `blank`，取消 **CLI Flags** 中的 `loop`、`tui`、`mcp_server` 和 `exit_on_completion`。若提示缺少模型变量，可在 **Environment Variables** 中删除本次不用的 `OPENAI_MODEL`、`OPENAI_API_KEY` 和 `OPENAI_API_BASE` 三行。点击 **Launch Task**。启动后，任务目录下 `.ucagent/runtime_config.json` 的 `runtime_options.ut_run_seed` 应为 `42`。
+只验证 Single 启动和历史时，在 **Advanced task options → Current Agent model** 选择 **Disabled**，取消 **CLI Flags** 中的 `loop`、`tui`、`mcp_server` 和 `exit_on_completion`。点击 **Launch Task**。在任务目录的 `.ucagent/runtime_config.json` 中核对 `runtime_options.ut_run_seed` 为 `42`，`runtime_options.agent_model_enabled` 为 `false`。
+
+**Execution progress** 按任务号和执行号跟踪单条、批量及 Resume Task 提交。已受理的任务可能还在排队、准备或等待输入。执行成功且证据通过验收后才显示 **Verified**。回执丢失时保持表单不变，重试以核对原提交。刷新页面只查询同一管理根下已确认的执行。**Dismiss** 只清空本标签页的跟踪列表。
 
 **Config Path** 留空时，依次使用 Multi 配置档中的配置、`launch.default_args.config`、默认的 `config.yaml` 查找规则。相对默认路径从 Master 管理根开始解析，子进程沿用解析结果。标记为 **Other Source** 的同名 `config.yaml` 仅作为数据。填写 **Config Path** 可覆盖默认配置。
 
-**Backend** 列表随模式、工作流、Multi 配置档和 **Config Path** 更新。仍可用的选项会保留。Multi 不提供 `blank`。后端留空时，预览和提交也会检查配置中的默认后端。后端不可用时，请选择有效后端或更正配置。
+**Backend** 列表随模式、工作流、Multi 配置档和 **Config Path** 更新。仍可用的选项会保留。后端留空时，预览和提交也会检查配置中的默认后端。后端不可用时，请选择有效后端或更正配置。
 
-启用 **Batch** 后，从服务器文件浏览器选择 YAML 并点击 **Add YAML Tasks**。**Launch Batch** 按队列顺序提交，复用当前模式、工作流、配置路径、输出、执行参数和环境设置。每项独立使用自己的来源和任务名。YAML 中的 `backend` 等启动字段优先于表单默认值。解析或提交失败的条目显示错误，其他条目继续。修正原文件后再次点击 **Launch Batch**，会重读失败项并跳过已受理任务。**Clear Batch** 仅清空页面队列，可在下一批复用相同路径，已提交的任务仍保留在 Master 中。
+启用 **Batch** 后，从服务器文件浏览器选择 YAML 并点击 **Add YAML Tasks**。**Launch Batch** 按队列顺序提交，复用当前模式、工作流、配置路径、输出、执行参数和环境设置。每项独立使用自己的来源和任务名。YAML 中的 `backend` 等启动字段优先于表单默认值。解析或提交失败的条目显示错误，其他条目继续。如果解析失败或 Master 明确拒绝了表单，修正原文件后再次点击 **Launch Batch**，页面会重读对应 YAML。若连接中断、受理结果未知，页面会先按该项首次提交的参数和标识找回回执，期间对 YAML 或共享参数的修改不会应用到该项。每项回执都会显示任务编号、执行编号和任务页链接。已收到回执的条目会跳过，包括已经受理但执行失败的任务。要重试这类任务，请打开任务页并进入 **Resume Task**。**Clear Batch** 仅清空页面队列，可在下一批复用相同路径，已提交的任务仍保留在 Master 中。
 
 清单中用 `dut` 指定模块名，用 `task_name` 指定可选的任务名。每份 YAML 可指定 `workflow`、`agent_mode`（`single` 或 `multi`）、`launch_profile`（Multi）、`workflow_settings`、`preparation` 和 `inputs`。`files` 按所选工作流的角色填写。混合批次中，切换工作流的条目只使用该条目自己的工作流参数、准备参数和前序产物。
 
 ### 4.2 参数与执行
 
-CLI 参数由 `launch.default_args` 生成。命令预览复用执行器的命令构建逻辑，任务路径、客户端标识和服务端口在启动前显示占位值。预览不分配任务编号或创建任务目录，凭据会被遮蔽。
+表单按 `launch.default_args` 生成 CLI 选项。Backend 和 Use Skill 默认沿用工作流及任务配置。管理员可以显式设置默认值，提交者也可以在表单中指定。命令预览复用执行器的命令构建逻辑，任务路径、客户端标识和服务端口在启动前显示占位值。预览不分配任务编号或创建任务目录，凭据会被遮蔽。
 
 | 控件 | 用法 |
 | --- | --- |
 | **Launch Mode Availability** | 显示所选执行方式是否可用及原因。`launch_mode` 的可选值为 `process`、`docker`、`docker_swarm`、`k8s`。Multi 只使用 `process`。 |
 | **Workspace Base** | 指定压缩包解压位置。Web Launch 直接准备编号任务，修改此值不会改变管理根。 |
-| **Master Override** | 设置 Single 子进程上报心跳的地址 `host:port [access_key]`。留空时使用当前 Master。Multi 由当前 Master 管理。 |
+| **Master Override** | 为 Single 添加额外的心跳接收方 `host:port [access_key]`。当前 Master 仍负责调度和验收。Multi 在表单中没有此选项。 |
 | **Force Stage Index** | 从 0 开始计数。通常留空，回退对已保存进度的影响见第 3.1 节。 |
-| **Extra Args** | 每行一个命令行参数。选项和值分行填写，空行忽略。 |
+| **Extra Args** | 每行一个命令行参数。选项和值分行填写，空行忽略。请用表单选择应用、配置和执行模式。此处禁止 `--override`、`--agent-mode` 及指定任务身份或 Master 连接的参数。 |
 
 简单的准备参数和前序产物在 **Workflow** 中填写。每项前序产物引用需要 `task_id`、`client_id` 和 `path`，必须来自已验收的执行。**Advanced task options** 可设置工作流配置和复杂的准备参数（JSON 对象）。
 
-Single 使用已配置的进程或容器执行器，容器节点必须以相同绝对路径挂载任务目录。Multi 在本机运行 Super，使用 `multi.global.launch_profiles`、`multi.global.policy.max_parallel_supers` 和 `multi.global.policy.resources` 中的命名资源容量。预览和提交都会检查准备参数。若排队后准备失败，请查看准备日志，排除原因后点击 **Retry preparation**。已完成准备且执行结束的任务可点击 **Resume task**。两种操作均保留任务编号。Web Multi 恢复执行时会核对首次调度时的业务配置。若已修改，请恢复原配置或新建任务。
+Single 使用已配置的进程或容器执行器，容器节点必须以相同绝对路径挂载任务目录。容器需要能访问上报地址，请保持对应的 Master 网络监听器可用直至执行结束。Multi 在本机运行 Super，使用 `launch.profiles`、`management.max_parallel_supers` 和 `management.resources` 中的命名资源容量。预览和提交都会检查准备参数。Web Multi 恢复执行时会核对首次调度时的业务配置。若已修改，请恢复原配置或新建任务。
 
 ### 4.3 并行任务上限与等待队列
 
-`master_api.max_task_count` 控制 Master 同时执行的最大任务数，默认 100：
+`management.max_task_count` 控制 Master 同时执行的最大任务数，默认 100：
 
 1. 达到上限后再启动的任务进入 waiting 状态，不占用执行额度
 2. 有任务结束释放额度后，等待任务按启动顺序自动启动
 3. 首页显示等待中的任务。在 Tasks 页，等待任务单独列在 Launch Queue 面板中，主任务列表不重复显示
 4. Launch Queue 面板支持拖拽或 ▲▼ 按钮调整等待任务的启动顺序，重新提交的任务排在队尾
-5. Master 页的 Waiting 统计与 TOTAL/ONLINE/OFFLINE 同级展示当前等待任务数
-6. Tasks 页摘要栏常驻显示当前最大并发数（`master_api.max_task_count`）
-7. 在 **Tasks** 勾选 **Show delete**，再点击 **Launch Queue → Cancel**。撤销会删除队列记录和未开始准备的上传来源，已准备的工作区保留。取消排队中的 Single 续跑后，任务会恢复到上一次执行，未启动的参数改动不会带入下次续跑。
+5. **Managed tasks** 的 **Waiting** 统计排队任务数。在线和离线计数仅在 **External clients** 中显示
+6. Tasks 页摘要栏常驻显示当前最大并发数（`management.max_task_count`）
+7. 在 **Dashboard** 或 **Tasks** 勾选 **Show delete** 后点击 **Cancel**。撤销会移除该次排队和未用于准备的上传来源，已完成准备的新任务转为已停止，可续跑或永久删除。撤销排队中的续跑会恢复前一次执行，未启动的参数不会带入下次续跑。
 
 ### 4.4 Launch API
+
+内置页面统一在 Launch 提交，已授权的脚本仍可调用管理接口。`GET /api/task/{task_id}` 的 `actions.launch` 给出可用的预填链接。`GET /api/relaunch/status` 查询目标与阻塞原因。对已有执行，向 `POST /api/relaunch` 提交 `task_id`、`expected_client_id` 和本次 `submission_key`。准备重试另传 `retry_preparation=true`。遇到 HTTP 409 时重新读取并核对执行编号。
+
+Launch 页面为每个任务分配独立的提交标识，批量提交时每一项也各有标识。若未收到回执，请在同一标签页用原表单重试。即使上传文件已被取走，Master 也会返回原提交的回执。如果任务已续跑，新建表单的原回执仍指向首次执行。收到回执后再次提交会发起新请求。丢失回执后若已刷新页面或修改参数，请先到 **Tasks** 核对。
+
+API 调用方可以在 `POST /api/launch/start` 表单中传入 `submission_key`，值为 32 个小写十六进制字符。重试时保留同一标识和全部原始表单值。同一标识配合不同字段会被拒绝。省略该字段时，每次调用均视为新请求。预览和后端查询不使用该字段。执行角色明确时，任务摘要和详情会返回 `agent_mode`，取值为 `single` 或 `multi`。通过 Launch 新建的任务以 `submission_source=web` 标明来源。人工启动 Multi 不会创建 Global 会话。
 
 在 YAML 清单中使用 `dut` 指定模块，`files` 按角色列出相对路径或路径列表。API 使用 `dut_name`，文件角色用工作流返回的 ID。例如 ToffeeUT 的 `files.main_rtl` 对应 API 中的 `main_verilog`。
 
@@ -263,7 +293,7 @@ Single 使用已配置的进程或容器执行器，容器节点必须以相同�
 
 服务器来源使用 `source_root` 指定浏览根 ID，`source_path` 指定根下相对目录。上传时使用响应中的 `root.id` 和 `upload_id`，并将 `source_path` 置空。一次上传只能成功领取一次。停止和续跑已有执行时传入该次的 `client_id` 作为 `expected_client_id`。遇到 HTTP 409，请重新查询并核对执行身份。
 
-在仓库根目录使用安装了 `httpx` 的 Python 运行下例。假设本机 Master 使用默认端口且未设置密码。示例上传 Adder，用 `blank` 启动，停止后续跑并再次停止。两次输出的任务编号相同，历史记录从一个执行 ID 增至两个。
+在仓库根目录使用安装了 `httpx` 的 Python 运行下例。假设本机 Master 使用默认端口且未设置密码。示例上传 Adder，禁用主模型后启动，停止后续跑并再次停止。两次输出的任务编号相同，历史记录从一个执行 ID 增至两个。
 
 ```python
 import json
@@ -297,7 +327,8 @@ with httpx.Client(base_url="http://127.0.0.1:8800", timeout=30, trust_env=False)
     files = [("files", (name, Path("examples/Adder", name).read_bytes())) for name in roles]
     upload = request("POST", "/api/launch/upload", files=files)
     fields = {
-        "agent_mode": "single", "workflow": "toffee-ut:ut", "backend": "blank",
+        "agent_mode": "single", "workflow": "toffee-ut:ut",
+        "workflow_settings": {"runtime_options.agent_model_enabled": False},
         "dut_name": "Adder", "source_root": upload["root"]["id"], "source_path": "",
         "upload_id": upload["upload_id"], "source_files": list(roles), "source_categories": roles,
         "launch_options": {"mcp_server": False, "loop": False, "tui": False, "exit_on_completion": False},
@@ -319,41 +350,35 @@ with httpx.Client(base_url="http://127.0.0.1:8800", timeout=30, trust_env=False)
             })["task"]
 ```
 
-### 4.5 从 Projects 和旧版 Launch 迁移 {#master-api-migration}
-
-**Projects** 页面已移除。用 **Dashboard** 和 **Tasks** 查看本管理根下的任务，在 **Launch** 新建任务。**Add Path** 只添加输入来源，不会导入其他管理根下的任务。Global 从 CLI 或 TUI 启动。旧目录和 Make 命令的处理见[工作区升级说明](15_workspaces.md#workspace-migration)。
-
-| 旧客户端操作 | 当前 Master 接口 |
-| --- | --- |
-| 用 `/api/projects` 登记和查询项目，用 `POST /api/projects/{project_id}/start` 启动 | 查询 `GET /api/dashboard` 或 `GET /api/tasks`。对已有任务，先读 `GET /api/task/{task_id}` 的 `actions`，允许续跑时调用 `POST /api/relaunch`。 |
-| 用 `POST /api/workspace` 暂存文件，再导入、编辑或应用 YAML | 提交前在来源目录编辑文件。用 `GET /api/launch/files` 浏览或 `POST /api/launch/upload` 上传，清单交给 `POST /api/launch/apply-yaml`。 |
-| 查询 `/api/launch/simulators`，解析模块、单独调用 Picker 或编译 | 用 `GET /api/launch/workflows` 查看输入要求，用 `POST /api/launch/backends` 查询后端。准备和构建由工作流负责。 |
-| 从暂存工作区启动 | 向 `POST /api/launch/preview` 发送 JSON，再向 `POST /api/launch/start` 提交表单。用返回的 `task_id` 跟踪准备和执行状态。 |
-| 从 `/api/workspace/{workspace_id}/download` 下载整包 | Master 已移除该归档接口。要取某次执行的留存文件，先查 `GET /api/task/{task_id}/history`，再按第 4.4 节用 `client_id` 和 `saved_files` 中的路径下载。 |
-
-`GET /api/workspaces` 和 `GET /api/workspace/{workspace_id}/files` 仍可查询当前工作区和文件列表。续跑后 `task_id` 不变，`client_id` 会更新；停止、删除和续跑时如何传 `expected_client_id`，见第 5.1 节。
-
----
-
 ## 5. Tasks（托管任务页）
 
-### 5.1 页面能力
+### 5.1 任务操作 {#task-actions}
 
 1. 按状态、关键字、DUT 过滤（waiting 任务仅在 Launch Queue 面板显示，见 4.3）
 2. 分页查看任务
 3. 查看任务详情（命令、当前执行、PID）
 4. 查看 stdout/stderr 日志
-5. 勾选 **Show delete** 后可操作 **Stop**、**Delete** 和队列中的 **Cancel**。停止会保留记录，执行结束后可另行删除，删除会归档该次执行并从当前列表移除。HTTP 客户端须在 `POST /api/task/{task_id}/stop` 的 JSON 请求体或 `DELETE /api/task/{task_id}` 的查询参数中传入 `expected_client_id`。`POST /api/relaunch` 恢复已有执行时也须在 JSON 中提供 `expected_client_id`。发生冲突时请刷新。不同管理根下的同号任务需用不同 Master 打开。
+5. **Pause** 请求在安全边界暂停。**Continue** 在当前进程中运行模型循环。已退出的任务需从 **Launch → Resume Task** 启动新执行。
 6. 在 Launch Queue 面板调整等待任务的启动顺序并撤销等待任务（见 4.3）
 
-托管任务运行中，**Stop** 先通过子任务命令服务请求正常退出。服务不可用或请求被拒绝时，Master 可直接终止执行进程。请求被受理后，最多等待 30 秒完成清理。执行身份冲突时需刷新页面。删除准备失败的记录会释放任务名，保留未完成的目录和历史。需要沿用任务编号时，请保留记录并使用 **Retry preparation**。
+勾选 **Show delete** 后，Dashboard 和 Tasks 根据当前任务状态提供以下操作。
+
+| 操作 | 适用范围与结果 |
+| --- | --- |
+| **Cancel** | 仅撤销仍在排队的提交。已开始准备时需使用 **Stop**。 |
+| **Stop** | 结束本次执行，保留条目、文件与历史。Master 先请求正常关闭，受理后等待最多 30 秒完成清理。命令服务不可用或拒绝请求时可终止执行进程。 |
+| **Delete Task** | 仅用于已停止或失败且完成收尾的任务。确认后永久删除任务条目、工作区、结果、所有执行的历史与日志及关联注册，并释放任务名。保留外部 DUT 原件。要重试准备，请保留任务并选择 **Retry preparation**。 |
+
+在另一个页面恢复执行、仍有写入进程或其他任务仍依赖此目录时，删除会被拒绝。清理中途失败时，检查提示并重试 **Delete Task**。处于 `deleting` 的任务不能续跑。
+
+脚本用 `GET /api/dashboard?scope=tasks` 查询任务，`scope=clients` 查询独立注册。`POST /api/task/{task_id}/stop`、`POST /api/task/{task_id}/cancel` 和 `POST /api/relaunch` 的 JSON 请求体必须携带 `expected_client_id`。永久删除使用 `DELETE /api/task/{task_id}?expected_client_id=执行编号&permanent=true`。遇到冲突先刷新并核对执行编号。不同管理根的同号任务由各自的 Master 管理。
 
 ### 5.2 典型排障路径
 
 1. 任务卡在 starting：先看 command 与环境变量展开结果
 2. 任务 failed：优先看 stderr，再看 workspace 与 DUT 参数
 3. Agent 未注册：检查 --master 地址、key、网络连通性
-4. 任务一直 waiting：并行任务已达到 `master_api.max_task_count` 上限，详情页可见队列位置，等待自动启动或撤销任务
+4. 任务一直 waiting：并行任务已达到 `management.max_task_count` 上限，详情页可见队列位置，等待自动启动或撤销任务
 
 若启动报 `HTTP listeners failed to start`，错误信息会标明服务名称及冲突的 TCP 地址或 Unix socket 路径。默认自动生成的 socket 路径遇到占用时会改用唯一名称，并通过服务状态和心跳公布实际路径；显式指定的 `--sock` 路径冲突仍会报错，已有路径不会被自动删除。
 
@@ -371,6 +396,8 @@ with httpx.Client(base_url="http://127.0.0.1:8800", timeout=30, trust_env=False)
 
 左侧依次显示阶段信息、工具调用次数和 Agent Status。三块区域独立滚动，拖动它们之间的横向分隔栏可以调整高度；高度比例会自动保存，Reset UI 可恢复默认布局。Agent Status 按可用宽度在同一行排列多项信息。
 
+当 Agent 提示 **Stages complete · awaiting shutdown** 时，可以先查看结果，再点击 **Finish & verify** 并确认关闭本次执行。返回 Tasks 查看 Master 的验收结果。退出策略见[运行控制](10_runtime_control.md)。
+
 ### 6.1 阶段快捷控制
 
 阶段列表和 Master Detail 用绿色表示完成、红色表示当前阶段、黄色表示跳过，并附状态文字、阶段序号、失败次数和耗时。完成工作区使用相同的展示规则。
@@ -382,6 +409,8 @@ with httpx.Client(base_url="http://127.0.0.1:8800", timeout=30, trust_env=False)
 ### 6.2 阶段批量控制
 
 勾选可编辑阶段后，使用 **HM On/Off**、**Skip/Unskip**、**LFail On/Off** 或 **LPass On/Off**。查看已保存的工作区时，勾选阶段用于指定续跑起点。
+
+执行实例或阶段版本变化时，页面会清空勾选。请核对新列表后重新选择。被拒绝的修改不会自动重试。请求字段见[运行控制](10_runtime_control.md)。
 
 ### 6.3 阶段产物复盘
 
@@ -423,7 +452,7 @@ Launch 直接使用准备好的任务目录（`use_zip_workspace: false`），�
 1. web-console：浏览器控制台模式（独立 Web 入口）
 2. web-terminal：Web 终端模式（可与本地终端并行）
 
-需要同时保留本地交互时，选择 `--web-terminal`。[Xpra](09_web_xpra.md) 使用独立连接，可与任一种终端模式共用。
+需要同时保留本地交互时，选择 `--web-terminal`。对 CLI 提交的受管任务，浏览器终端和本地终端分别接入同一次执行。两边可以独立切换工作目录，断开浏览器不会结束任务。[Xpra](09_web_xpra.md) 使用独立连接，可与任一种终端模式共用。
 
 ### 7.2 多会话建议
 

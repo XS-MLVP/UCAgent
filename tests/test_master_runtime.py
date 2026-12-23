@@ -1,133 +1,222 @@
-"""Regression tests for model-free Master backend selection."""
+"""Management admission, listener lifecycle and the operator command boundary."""
+from unittest.mock import Mock, patch
 
-import os
-import sys
-from unittest import mock
 import pytest
 
-current_dir = os.path.dirname(os.path.abspath(__file__))
-repo_root = os.path.abspath(os.path.join(current_dir, ".."))
-repo_package_root = os.path.join(repo_root, "ucagent")
-sys.path.insert(0, repo_root)
-
-loaded_ucagent = sys.modules.get("ucagent")
-loaded_ucagent_path = os.path.abspath(getattr(loaded_ucagent, "__file__", "") or "")
-if loaded_ucagent is not None and not loaded_ucagent_path.startswith(
-    repo_package_root + os.sep
-):
-    for module_name in list(sys.modules):
-        if module_name == "ucagent" or module_name.startswith("ucagent."):
-            del sys.modules[module_name]
-
-from ucagent.core.backends.blank import BlankBackend
-from ucagent.launcher.entry import run
-from ucagent import VerifyAgent
+from ucagent.interfaces.cli.arguments import get_args
+from ucagent.launcher.management import management_request, run_management
+from ucagent.runtime.control.commands import CommandSession
+from ucagent.runtime.control.controller import ControlError
+from ucagent.runtime.management.console import ManagementConsole
+from ucagent.version import banner
 
 
-def test_cli_master_selects_blank_backend_and_starts_owned_service(tmp_path, cli_runtime):
-    """Master selects BlankBackend and starts the service through its runtime owner."""
-    with mock.patch(
-        "sys.argv",
-        ["ucagent", str(tmp_path), "empty", "--as-master", "127.0.0.1:9900"],
-    ), mock.patch("ucagent.core.agent.execution.VerifyAgent") as verify_agent:
-        run()
-
-    kwargs = verify_agent.call_args.kwargs
-    assert "runtime_role" not in kwargs
-    assert kwargs["config_file"] == "master.yaml"
-    assert {"single.agent.backend.key_name": "blank"} in kwargs["cfg_override"]
-    assert {"single.agent.langfuse.enable": False} in kwargs["cfg_override"]
-    assert {
-        "vmanager.llm_suggestion.check_fail_refinement.enable": False
-    } in kwargs["cfg_override"]
-    assert {
-        "vmanager.llm_suggestion.check_pass_refinement.enable": False
-    } in kwargs["cfg_override"]
-    assert kwargs["no_embed_tools"] is True
-    assert cli_runtime.registry.execute.call_args_list[0].args[0] == "master_api_start 127.0.0.1 9900"
+@pytest.mark.parametrize("flag", ["--loop", "--source=inputs", "--task-name=demo", "--master=localhost",
+                                  "--agent-mode=multi", "--application=toffee-ut:ut", "--prepare-options={}"])
+def test_management_rejects_task_options_before_io(tmp_path, flag):
+    root = tmp_path / "new"
+    with pytest.raises(SystemExit):
+        get_args([str(root), "--as-master", flag])
+    assert not root.exists()
 
 
-def test_cli_master_backend_is_a_child_default_without_mcp_requirement(tmp_path, cli_runtime):
-    """A Master backend option configures children and must not require local MCP."""
-    with mock.patch(
-        "sys.argv",
-        ["ucagent", "--as-master-persist", str(tmp_path), "--as-master", "--backend", "codex"],
-    ), mock.patch("ucagent.core.agent.execution.VerifyAgent") as verify_agent:
-        run()
-
-    kwargs = verify_agent.call_args.kwargs
-    assert {"single.agent.backend.key_name": "blank"} in kwargs["cfg_override"]
-    assert {"single.agent.backend.key_name": "codex"} not in kwargs["cfg_override"]
-    assert {"launch.default_args.backend": "codex"} in kwargs["cfg_override"]
-    cli_runtime.services.start_mcp.assert_not_called()
+def test_management_root_and_separator(tmp_path):
+    """A single positional root is allowed, while task argument data stays opaque."""
+    with pytest.raises(SystemExit):
+        get_args([str(tmp_path), str(tmp_path / "other"), "--as-master"])
+    assert get_args(["--", "--as-master", "DUT"]).workspace == "--as-master"
+    assert get_args(["--override", "note=--as-master", "root", "DUT"]).dut == "DUT"
 
 
-def test_cli_master_waits_for_host_shutdown(tmp_path, cli_runtime):
-    """Master lifetime is owned by the host rather than by model execution."""
-    with mock.patch(
-        "sys.argv",
-        ["ucagent", str(tmp_path), "empty", "--as-master", "127.0.0.1:9900"],
-    ), mock.patch("ucagent.core.agent.execution.VerifyAgent") as verify_agent:
-        agent = verify_agent.return_value
-        agent.is_exit.side_effect = [False, True]
-        agent.services.get.return_value = None
+@pytest.mark.parametrize("host, socket_path", [("127.0.0.1", None), ("0.0.0.0", "/tmp/master.sock")])
+def test_master_has_no_task_or_model_lifecycle(tmp_path, capsys, host, socket_path):
+    """Show the public listener and workspace once without starting an Agent or leaking credentials."""
+    request = management_request(get_args([str(tmp_path), "--as-master", f"{host}:0",
+        "--as-master-key", "demo-key", "--as-master-password", "demo-password", "--backend", "codex"]))
+    assert request.settings["launch"]["default_args"]["backend"] == "codex"
+    assert "demo-password" not in repr(request)
+    client = Mock()
+    client.local.return_value = {"host": host, "port": 9900, "sock": socket_path, "lease": "test"}
 
-        run()
+    def check_console(console):
+        """A second read at the prompt must not replay the already displayed startup text."""
+        assert console.frontend.drain_output() == ""
+        console.execute_line("quit")
 
-    cli_runtime.wait.assert_called_once_with()
-    agent.pre_run.assert_called_once()
+    with patch("ucagent.launcher.management.ensure_master", return_value=client), \
+         patch("ucagent.core.agent.execution.VerifyAgent", side_effect=AssertionError("unexpected task")), \
+         patch("ucagent.core.agent.session.get_backend", side_effect=AssertionError("unexpected model")), \
+         patch("sys.stdin.isatty", return_value=True), \
+         patch("ucagent.interfaces.terminal.console.Console.run", autospec=True,
+               side_effect=check_console):
+        assert run_management(request) == 0
+    output = capsys.readouterr().out
+    assert output.count(banner) == 1
+    assert f"Workspace: {tmp_path}" in output
+    assert output.count("master ready at http://127.0.0.1:9900") == 1
+    if socket_path:
+        assert f"unix://{socket_path}" in output and f"listening on {host}:9900" in output
+    assert "started at" in output and "help" in output
+    assert "demo-password" not in output and "demo-key" not in output
+    start, stop = client.local.call_args_list
+    assert start.args[0] == "web-open" and start.args[1]["password"] == "demo-password"
+    assert stop.args == ("web-close", {"lease": "test"})
+    assert list(tmp_path.iterdir()) == []
 
 
-def test_blank_backend_config_uses_normal_backend_factory_without_model_integrations(
-    tmp_path,
-):
-    """Blank selection must use the factory without constructing model clients."""
-    with mock.patch(
-        "ucagent.core.agent.construction.SemanticSearchInGuideDoc",
-        side_effect=AssertionError("embedding tools must not be initialized"),
-    ), mock.patch(
-        "ucagent.core.agent.construction.Langfuse",
-        side_effect=AssertionError("Langfuse must not be initialized"),
-    ):
-        agent = VerifyAgent(
-            workspace=str(tmp_path),
-            dut_name="empty",
-            output="output",
-            config_file="master.yaml",
-            cfg_override=[
-                {"common.agent.backend.key_name": "blank"},
-                {"launch.default_args.backend": "codex"},
-                {"common.agent.langfuse.enable": False},
-                {"vmanager.llm_suggestion.check_fail_refinement.enable": False},
-                {"vmanager.llm_suggestion.check_pass_refinement.enable": False},
-            ],
-            no_embed_tools=True,
-            no_history=True,
-            gen_instruct_file=None,
-        )
+def test_management_terminal_confirms_delete_against_the_displayed_execution(tmp_path):
+    """Two-step confirmation binds deletion to the execution that the operator reviewed."""
+    client = Mock()
+    client.task.return_value = {"client_id": "first", "workspace_dir": str(tmp_path / "task-2@Example")}
+    client.control_task.return_value = {"status": "ok"}
+    host = ManagementConsole(tmp_path, None, client, listeners={}, web_factory=None, terminal_factory=None)
+    session = CommandSession(tmp_path)
     try:
-        assert isinstance(agent.backend, BlankBackend)
-        assert agent.cfg.agent.backend.key_name == "blank"
-        assert agent.cfg.launch.default_args.backend == "codex"
-        assert agent.message_manage_node is None
-        assert agent.langfuse_enable is False
-        assert agent.stage_manager.llm_fail_suggestion is None
-        assert agent.stage_manager.llm_pass_suggestion is None
+        prompt = host.registry.execute("delete_task task-2", session)
+        assert "delete_task task-2 first" in prompt.data and "task-2@Example" in prompt.data
+        client.control_task.assert_not_called()
+        client.task.return_value["client_id"] = "second"
+        host.registry.execute("delete_task task-2 first", session)
+        client.control_task.assert_called_once_with("delete", "task-2", expected_client_id="first")
+        for action in ("pause", "continue", "cancel"):
+            host.registry.execute(action + "_task task-2", session)
+            client.control_task.assert_called_with(action, "task-2", expected_client_id="second")
     finally:
-        from ucagent.runtime.host import RuntimeHost
-        host = RuntimeHost(agent, mode="master")
-        host.start()
-        host.request_shutdown()
-        assert host.wait(3)["instance"] == "closed"
+        host.close()
 
 
-def test_blank_backend_rejects_model_work():
-    """BlankBackend must report unsupported work and stop repeated work loops."""
-    agent = mock.Mock()
-    backend = BlankBackend(vagent=agent, config=object())
+def test_cli_delete_needs_explicit_confirmation_and_exact_selector(tmp_path, monkeypatch, capsys):
+    """A noninteractive command cannot delete by accident or match another task directory."""
+    from ucagent.launcher.entry import run
 
-    expected = "Model work is not supported by BlankBackend."
-    assert backend.do_work_values({}, {}) == expected
-    assert backend.do_work_stream({}, {}) == expected
-    assert agent.message_echo.call_args_list == [mock.call(expected), mock.call(expected)]
-    assert agent.set_break.call_args_list == [mock.call(True), mock.call(True)]
+    client = Mock()
+    client.task.return_value = {"client_id": "shown", "workspace_dir": str(tmp_path / "task-2@Foo@a@b")}
+    client.control_task.return_value = {"status": "ok", "deleted": "task-2"}
+    monkeypatch.setattr("ucagent.launcher.management.ensure_master", lambda root: client)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+    assert run(["delete", str(tmp_path), "task-2"]) == 1
+    assert run(["delete", str(tmp_path), "task-2@Bar@a@b", "--yes"]) == 1
+    client.control_task.assert_not_called()
+    assert run(["delete", str(tmp_path), "task-2@Foo@a@b", "--yes"]) == 0
+    client.control_task.assert_called_once_with("delete", "task-2", expected_client_id="shown")
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_console_without_web_can_query_and_stop_tasks(tmp_path):
+    client = Mock()
+    client.task_page.return_value = {"tasks": []}
+    client.local.return_value = {"stopping": True}
+    host = ManagementConsole(tmp_path, None, client, listeners={}, web_factory=None, terminal_factory=None)
+    session = CommandSession(tmp_path)
+    try:
+        assert host.registry.execute("master_api_list --tasks", session).data == {"tasks": []}
+        assert host.registry.execute("stop_tasks task-2", session).data["stopping"]
+        client.local.assert_called_once_with("stop-tasks", {"task_id": "task-2"})
+        with pytest.raises(ControlError):
+            host.registry.execute("nr", session)
+        assert not host.stopping.is_set()
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize("section,field,invalid", [
+    ("master_api", "unknown_limit", 1),
+    ("master_api.sync_workspace", "unknown_flag", True),
+    ("launch.default_args", "unknown_action", True),
+    ("launch.default_args", "launch_mode", ["process", "mistyped"]),
+    ("launch.default_args", "launch_mode", []),
+    ("launch.default_args", "launch_mode", False),
+    ("launch.default_args", "loop", "false"),
+    ("launch.default_args", "skip", ["1"]),
+    ("launch.default_args", "interaction_mode", "mistyped"),
+    ("launch.default_args", "force_stage_index", -2),
+    ("master_api", "port", 65536),
+    ("master_api.sync_workspace", "on_exit", "false"),
+    ("launch", "default_env", [{"ONE": 1, "TWO": 2}]),
+    ("launch", "default_env", [{"": "value"}]),
+    ("launch", "default_env", [{"KEY": None}]),
+    ("launch", "default_env", ["NOT=VALID"]),
+    ("launch", "default_env", [{"KEY": "bad\0value"}]),
+    ("launch", "file_browser_roots", [{"name": "missing directory"}]),
+    ("launch.cluster", "master_ip", [{"mistyped": "runner"}]),
+    ("launch.cluster", "unknown_option", "value"),
+    ("multi", "unexpected_scope", {}),
+    ("runtime_options", "unexpected_flag", True),
+    ("management", "max_task_count", 0),
+])
+def test_invalid_management_config_fails_before_storage(tmp_path, section, field, invalid):
+    """An invalid setting must fail at every entry before the writer creates a root."""
+    import yaml
+    from ucagent.core.agent.settings import validate_scopes
+    from ucagent.runtime.management import MasterManagement
+    from ucagent.util.config import get_config
+
+    values = {field: invalid}
+    for name in reversed(section.split(".")):
+        values = {name: values}
+    path = tmp_path / "settings.yaml"
+    path.write_text(yaml.safe_dump(values))
+    root = tmp_path / "new"
+    cfg = get_config(str(path), workspace=str(root), discovery=True)
+    with pytest.raises(ValueError, match=field):
+        management_request(get_args([str(root), "--as-master", "--config", str(path)]))
+    with pytest.raises(ValueError, match=field):
+        validate_scopes(cfg)
+    with pytest.raises(ValueError, match=field):
+        MasterManagement(root, cfg)
+    assert not root.exists()
+
+
+def test_management_overrides_and_executor_order(tmp_path):
+    """Scalar and list selections have the same ordering in Launch and in admission."""
+    from fastapi.testclient import TestClient
+    from ucagent.interfaces.server.api_master import MasterApiServer
+
+    root = tmp_path / "managed"
+    for key in ("master_api.unexpected_flag", "launch.default_args.unknown_option", "multi.unknown"):
+        with pytest.raises(ValueError, match=key.split(".")[-1]):
+            management_request(get_args([str(root), "--as-master", "--override", key + "=1"]))
+    assert not root.exists()
+    for value, expected in [('["docker","process"]', ["docker", "process"]), ("process", ["process"])]:
+        request = management_request(get_args([str(root), "--as-master", "--override",
+            "launch.default_args.launch_mode=" + value, "--override", "management.max_task_count=1"]))
+        server = MasterApiServer(workspace=str(root), cfg=request.cfg)
+        try:
+            with TestClient(server._app) as client, \
+                 patch.object(server, "_docker_available", return_value=(False, "offline")), \
+                 patch.object(server, "_k8s_available", return_value=(False, "offline")):
+                config = client.get("/api/launch/config").raise_for_status().json()
+                assert config["default_args"]["launch_mode"] == server._enabled_launch_modes() == expected
+                assert config["default_launch_mode"] == "process"
+                assert client.get("/api/tasks").json()["max_task_count"] == 1
+        finally:
+            server.stop()
+
+
+def test_launch_executor_preference_and_unavailable_modes(tmp_path):
+    """Unconfigured process execution cannot be re-enabled by an unavailable cluster."""
+    from fastapi.testclient import TestClient
+    from ucagent.interfaces.server.api_master import MasterApiServer
+    from ucagent.util.config import Config
+
+    cfg = Config({"launch": {"default_args": {"launch_mode": ["docker", "k8s"]}}})
+    server = MasterApiServer(workspace=str(tmp_path), cfg=cfg)
+    try:
+        with TestClient(server._app) as client, \
+             patch.object(server, "_docker_available", return_value=(False, "offline")), \
+             patch.object(server, "_k8s_available", return_value=(False, "offline")) as k8s:
+            data = client.get("/api/launch/config").raise_for_status().json()
+            assert data["default_launch_mode"] == "docker"
+            assert not any(item["enabled"] for item in data["launch_modes"])
+            with pytest.raises(ValueError, match="not available"):
+                server._normalized_launch_request({})
+            with pytest.raises(ValueError, match="not enabled"):
+                server._normalized_launch_request({"launch_mode": "process"})
+            k8s.return_value = (True, "ready")
+            assert server._normalized_launch_request({})["launch_mode"] == "k8s"
+            assert client.get("/api/launch/config").json()["default_launch_mode"] == "k8s"
+            for value in (None, "", [], ["k8s"], True, "unknown"):
+                with pytest.raises(ValueError, match="launch_mode"):
+                    server._normalized_launch_request({"launch_mode": value})
+    finally:
+        server.stop()

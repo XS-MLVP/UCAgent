@@ -22,9 +22,7 @@ def toffee_project_api():
     except ImportError as error:
         raise ValueError(
             f"Toffee 工程检查需要一致的 uc-toffee>=2.5.0,<3 环境，但导入 toffee.project 失败：{error}。"
-            "缺少该接口就无法运行 Toffee 的结构检查，工程会绕过工程边界校验。"
-            "如装有旧的 pytoffee 或 toffee-test，请先移除冲突发行版，再执行 "
-            "`python -m pip install --force-reinstall --no-cache-dir 'uc-toffee[runner]>=2.5.0,<3'`。"
+            "请让运维人员修复 Toffee 工程环境后重试。"
         ) from error
     required = ("Agent", "Bundle", "Driver", "Monitor", "Scoreboard")
     missing = [name for name in required if not hasattr(toffee, name)]
@@ -32,9 +30,7 @@ def toffee_project_api():
         raise ValueError(
             f"Toffee 的工程检查需要公开导出 {', '.join(missing)}，"
             f"但实际从 {toffee.__file__} 加载的 toffee 缺少这些名字。"
-            "混装的旧发行版会让工程结构检查失效或行为不一致。"
-            "请移除旧的 pytoffee 或 toffee-test，再执行 "
-            "`python -m pip install --force-reinstall --no-cache-dir 'uc-toffee[runner]>=2.5.0,<3'`。"
+            "请让运维人员修复 uc-toffee>=2.5.0,<3 工程环境后重试。"
         )
     return check_project, init_project
 
@@ -88,13 +84,19 @@ def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dir
         saved = json.loads(inventory.read_text())
         if not isinstance(saved, dict) or saved.get('dut') != dut or saved.get('project') != project:
             raise ValueError('现有 input_inventory.json 不属于所选 DUT/工程；不要覆盖或移动原登记。')
+        for field in ("document_paths", "rtl_paths"):
+            if field not in saved:
+                raise ValueError(f"results/input_inventory.json 缺少 {field}。")
+            paths = saved[field]
+            if paths is not None:
+                if not isinstance(paths, list):
+                    raise ValueError(f"results/input_inventory.json 的 {field} 必须是路径列表或 null。")
+                for path in paths:
+                    local_path(root, path, allow_root=field == "rtl_paths")
         if documents is None:
-            if 'document_paths' in saved:
-                documents = saved['document_paths']
-            else:
-                documents = list(original_documents(root, layout, saved['documents'])) or None
+            documents = saved["document_paths"]
         if rtl_dirs is None:
-            rtl_dirs = saved['rtl_paths'] if 'rtl_paths' in saved else list(saved['rtl']) or None
+            rtl_dirs = saved["rtl_paths"]
     # Preserve automatic discovery as well as explicit directory and file selections.
     registered = {"document_paths": documents, "rtl_paths": rtl_dirs}
     if documents is None:
@@ -102,10 +104,6 @@ def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dir
                       *[(Path(project) / path).as_posix() for path in layout["design_specs"]]]
     else:
         candidates = documents
-    # Existing flat DUT workspaces remain usable without relocating their inputs.
-    flat_rtl = any((root / f"{dut}{suffix}").is_file() for suffix in (".v", ".sv", ".fir"))
-    if documents is None and flat_rtl:
-        candidates.extend(["README.md", "Doc"])
     files = {}
     for value in candidates:
         path = local_path(root, value)
@@ -139,9 +137,6 @@ def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dir
         found[name] = cached_digest(item)
     sources = {}
     selectors = rtl_dirs if rtl_dirs is not None else [f"{dut}_RTL", dut, f"{project}/rtl"]
-    if rtl_dirs is None and flat_rtl:
-        selectors = [*selectors, *(path.name for path in sorted(root.iterdir())
-                     if path.is_file() and path.suffix in RTL_SUFFIXES)]
     for value in selectors:
         path = local_path(root, value, allow_root=True)
         if rtl_dirs is not None and path.is_file() and path.suffix not in RTL_SUFFIXES:

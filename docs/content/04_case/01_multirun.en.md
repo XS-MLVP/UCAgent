@@ -45,7 +45,7 @@ ucagent toffee-ut workspace Mux --source examples/Mux \
   --backend opencode --tui --loop
 ```
 
-If external clients drive the tasks, start each instance with `--backend blank --no-embed-tools --mcp-server --mcp-server-port -1 --human` and omit `--loop`. Run `mcp_server_status` in each Console and append `/mcp` to that instance's `endpoint.url` for its client. See [MCP Integration](../01_start/03_mcp_mode.md).
+If external clients drive the tasks, start each instance with `--no-loop --override runtime_options.agent_model_enabled=False --no-embed-tools --mcp-server --mcp-server-port -1 --human` and omit `--loop`. Run `mcp_server_status` in each Console and append `/mcp` to that instance's `endpoint.url` for its client. See [MCP Integration](../01_start/03_mcp_mode.md).
 
 ## 4. Managing Sessions with tmux
 
@@ -67,8 +67,8 @@ Do not guess readiness with a fixed `sleep 10`; verify via logs, port probes, or
 Launch these in separate terminals, then specify the source to verify in each conversation (for example, `examples/Adder`) without copying files into the project roots:
 
 ```bash
-make multi MULTI_BACKEND=opencode WORKSPACE=workspace_A
-make multi MULTI_BACKEND=opencode WORKSPACE=workspace_B
+make global GLOBAL_BACKEND=opencode WORKSPACE=workspace_A
+make global GLOBAL_BACKEND=opencode WORKSPACE=workspace_B
 ```
 
 Each root owns `.ucagent/`, `global/`, `task-*/` and `log/`. Stopping A leaves B running; each project may have its own `task-1`. Reusing a workspace resumes it and does not start another independent project. See [Task Workspaces](../02_usage/15_workspaces.md).
@@ -77,7 +77,7 @@ Each root owns `.ucagent/`, `global/`, `task-*/` and `log/`. Stopping A leaves B
 
 Each Master lists tasks under its own management root. Start a separate Master for each root. **Launch** can select external sources or upload inputs while keeping tasks under the current root.
 
-For centralized queueing, submit tasks through **Launch**. Single supports local processes, Docker, Docker Swarm, and Kubernetes. Multi runs locally. Once `master_api.max_task_count` is reached, new submissions wait in the queue. The CLI Singles above appear in Master under the same root but start independently of this queue. See [Master Mode](../01_start/04_master_mode.md) and the [Web Master User Guide](../02_usage/07_web_master.md).
+For centralized queueing, submit tasks through **Launch**. Single supports local processes, Docker, Docker Swarm, and Kubernetes. Multi runs locally. Once `management.max_task_count` is reached, new submissions wait in the queue. The CLI Singles above appear in Master under the same root but start independently of this queue. See [Master Mode](../01_start/04_master_mode.md) and the [Web Master User Guide](../02_usage/07_web_master.md).
 
 ## 6. Troubleshooting
 

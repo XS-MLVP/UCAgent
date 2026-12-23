@@ -67,14 +67,14 @@ def operation_owner(registry):
 def test_aliases_resolve_to_same_spec_and_dispatch_to_injected_owner(registry, tmp_path):
     """Business aliases share handlers and never create a second runtime path."""
     recorder = Recorder()
-    registry.executors.update({"operations": recorder, "host": recorder})
+    registry.executors.update({"operations": recorder, "host": recorder, "view": recorder})
     session = CommandSession(tmp_path)
-    for alias, canonical in [("c", "continue"), ("cont", "continue"), ("nr", "next_round"),
+    for alias, canonical in [("c", "loop"), ("cont", "loop"), ("continue", "loop"), ("nr", "next_round"),
                              ("q", "quit"), ("exit", "quit")]:
         assert registry.resolve(alias) is registry.resolve(canonical)
         result = registry.execute(alias, session)
         assert result.command == canonical
-        assert recorder.calls[-1] == (canonical, {"force": False} if canonical == "quit" else {}, session)
+        assert recorder.calls[-1] == (canonical, {"message": ""} if canonical == "loop" else {}, session)
         assert result.as_dict()["data"]["received"] == canonical
     assert registry.resolve("nrm") is registry.resolve("next_round_with_message")
     assert registry.resolve("message_config") is registry.resolve("messages_config")

@@ -3,9 +3,9 @@ from copy import deepcopy
 from pathlib import Path
 import re
 
-from ucagent.core.multi_agent.global_agent.session_contracts import ID_PATTERN
+from ucagent.core.task.contracts import ID_PATTERN
 from ucagent.runtime.agent_view import DISPLAY_FIELDS, freeze_display, label_sub_agents, project_sub_status, task_summary
-from ucagent.runtime.task_contracts import TaskNotFound
+from ucagent.runtime.task_contracts import TaskNotFound, task_controls
 from ucagent.util.log_files import read_text_log, sub_log_path
 from ucagent.util.redaction import redact_config
 
@@ -32,16 +32,25 @@ class ManagementViews:
         return {**selection, "waiting_task_count": waiting_task_count, "page_size": page_size,
                 "sort_by": sort_by, "sort_desc": sort_desc}
 
-    def dashboard(self, *, page, page_size, sort_by, sort_desc, include_offline, include_self,
+    def _summary(self, task):
+        """Use one bounded projection for dashboards, queue pages and live changes."""
+        row = task_summary(task)
+        row["management_root"] = str(self.store.root.parent.parent)
+        row["actions"] = task_controls(row)
+        if task.get("process_status") == "waiting":
+            row["queue_position"] = self.store.queue_position(task)
+        return row
+
+    def dashboard(self, *, scope, page, page_size, sort_by, sort_desc, include_offline, include_self,
                   client_status, cutoff, q, registered_agent):
         """Keep task state independent of an optional registration on every dashboard row."""
-        selection = self.store.dashboard_page(page=page, page_size=page_size, sort_by=sort_by,
+        selection = self.store.dashboard_page(scope=scope, page=page, page_size=page_size, sort_by=sort_by,
             descending=sort_desc, include_offline=include_offline, include_self=include_self,
             client_status=client_status, cutoff=cutoff, query=q)
         rows = []
         for task_id, agent_id, connection in selection.pop("keys"):
             task = self.store.tasks[task_id] if task_id else None
-            summary = task_summary(task) if task else None
+            summary = self._summary(task) if task else None
             agent = self.store.agents[agent_id] if agent_id else None
             if agent:
                 status = "exit" if agent.get("client_exit") else connection
@@ -126,12 +135,7 @@ class ManagementViews:
         selected = selected[:limit]
         if before:
             selected.reverse()
-        rows = []
-        for task in selected:
-            row = task_summary(task)
-            if task.get("process_status") == "waiting":
-                row["queue_position"] = self.store.queue_position(task)
-            rows.append(row)
+        rows = [self._summary(task) for task in selected]
         first = rows[0]["task_id"] if rows else before or after
         cursor = rows[-1]["task_id"] if rows else before or after
         previous = overflow if before else bool(first and next(matching_tasks(before=first, limit=1), None))
@@ -148,7 +152,7 @@ class ManagementViews:
             task = self.store.tasks.get(change["task_id"])
             change["deleted"] = task is None
             if task is not None:
-                change["task"] = task_summary(task)
+                change["task"] = self._summary(task)
         return page
 
     def history(self, task_id, *, after="", before="", limit=50):
@@ -191,10 +195,13 @@ class ManagementViews:
         """Read the indexed summary columns shared by tree navigation and history."""
         return self.store.sub_page(task_id, client_id=client_id, after=after, before=before, limit=limit, summary=True)
 
-    def sub_detail(self, task_id, client_id, sub_id):
+    def sub_detail(self, task_id, client_id, sub_id, attempt=None):
         """Freeze the selected archived Sub regardless of the current execution."""
-        row = self.store.subs.get(task_id + "/" + client_id + "/" + sub_id)
-        if row is None:
+        key = task_id + "/" + client_id + "/" + sub_id
+        row = self.store.subs.get(key)
+        if attempt is not None and row and row.get("sub_attempt") != attempt:
+            row = self.store.subs.get(key + "/" + str(attempt))
+        if row is None or (attempt is not None and row.get("sub_attempt") != attempt):
             raise TaskNotFound("Sub history not found")
         task = self.store.tasks.get(task_id, {})
         if task.get("client_id") != client_id:
@@ -210,7 +217,7 @@ class ManagementViews:
         if not re.fullmatch(ID_PATTERN, task_id) or not re.fullmatch(ID_PATTERN, client_id) or after < 0:
             raise ValueError("Invalid task/client/cursor")
         task = self.store.resolve_execution(task_id, client_id)
-        if task.get("agent_role") in {"single", "global"}:
+        if task.get("agent_role") == "single":
             from ucagent.runtime.executions import run_directory
             root = run_directory(task["workspace_dir"], client_id)
         else:

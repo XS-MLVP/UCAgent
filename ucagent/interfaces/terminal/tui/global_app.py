@@ -15,7 +15,7 @@ from ucagent.interfaces.terminal.tui.widgets.messages_panel import MessagesPanel
 from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView, SubAgentView
 from ucagent.runtime.task_contracts import TaskUnavailable
 from ucagent.runtime.agent_view import task_status
-from ucagent.core.multi_agent.global_agent.display import session_summary
+from ucagent.core.orchestration.display import session_summary
 from ucagent.interfaces.terminal.tui.agent_screen import AgentScreen
 from ucagent.interfaces.terminal.tui.widgets.recovery import reason_label, status_label
 
@@ -76,8 +76,8 @@ class SessionApp(App):
 
 class GlobalApp(SessionApp):
     TITLE = "UCAgent · Global"
-    BINDINGS = [Binding("ctrl+c", "interrupt", "Interrupt Global", priority=True),
-                Binding("ctrl+q", "detach", "Return to console", priority=True)]
+    BINDINGS = [Binding("ctrl+c", "interrupt", "Cancel foreground operation", priority=True),
+                Binding("ctrl+q", "detach", "Detach", priority=True)]
     BINDINGS += [Binding(key, "split_" + direction, show=False, priority=True)
                  for key, direction in (("ctrl+left", "left"), ("ctrl+right", "right"),
                                         ("ctrl+h", "left"), ("ctrl+l", "right"))]
@@ -85,6 +85,7 @@ class GlobalApp(SessionApp):
 
     def __init__(self, session=None, *, remote=None):
         super().__init__()
+        self.session = session
         self.host = session.host if session else None
         self.runtime = remote if remote else self.host.agent_sessions
         self.views = self.runtime.views
@@ -112,8 +113,6 @@ class GlobalApp(SessionApp):
         self.capture = None
         self.global_timer = None
         self.session_output = ""
-        self.previous_tool_suppression = False
-        self.previous_human_suppression = False
 
     def compose(self):
         yield Static(f"Global | {self.runtime.workspace} | /help", id="session-status")
@@ -137,10 +136,6 @@ class GlobalApp(SessionApp):
         self.status_panel = self.query_one("#session-status", Static)
         self.attention_panel = self.query_one("#global-attention", Static)
         if self.host:
-            self.previous_tool_suppression = getattr(self.host.agent, "suppress_tool_result_messages", False)
-            self.host.agent.suppress_tool_result_messages = True
-            self.previous_human_suppression = getattr(self.host.agent, "suppress_human_message_echo", False)
-            self.host.agent.suppress_human_message_echo = True
             self.host.attach_control("global-tui", interrupt=self.action_interrupt, messages=True)
             self.capture = self.host.output.capture()
             self.capture.__enter__()
@@ -386,31 +381,41 @@ class GlobalApp(SessionApp):
             if self.readonly and text == "/help":
                 panel.append_message("/agents · /next · /previous · /first · /open TASK_ID · /quit\n")
             elif text == "/help":
-                panel.append_message("/agents · /next · /previous · /first · /open TASK_ID · /pause TASK_ID · /cancel TASK_ID · /continue TASK_ID · /quit · Ctrl-Q: console · Drag divider / Ctrl-Left/Right: resize\n")
+                panel.append_message("/agents · /next · /previous · /first · /open TASK_ID · /pause TASK_ID · /stop TASK_ID · /continue TASK_ID · q: detach · /shutdown: close controller · Ctrl-Q: detach · Drag divider / Ctrl-Left/Right: resize\n")
             elif text == "/agents":
                 panel.append_message(str(self.runtime.root) + "\n" + session_summary(await asyncio.to_thread(self.views.tasks)) + "\n")
             elif text in {"/next", "/previous", "/first"}:
                 await self.navigate_tasks(text[1:])
             elif text.startswith("/open "):
                 self.open_agent(text.split(maxsplit=1)[1])
-            elif self.readonly and text != "/quit":
+            elif text.removeprefix("/") in {"q", "quit", "exit"}:
+                self.action_detach()
+            elif self.readonly:
                 panel.append_message("This execution is read-only. Use /help for navigation.\n")
-            elif text.startswith(("/pause ", "/cancel ", "/continue ")):
+            elif text.startswith(("/pause ", "/stop ", "/continue ")):
                 action, task_id = text[1:].split(maxsplit=1)
                 row = self.agent_rows.get(task_id) or await asyncio.to_thread(self.task_views.initial_snapshot, task_id)
                 if self.host:
-                    controls = {"pause": self.runtime.pause_super, "cancel": self.runtime.cancel_super,
-                                "continue": self.runtime.continue_super}
+                    controls = {"pause": self.runtime.pause_workflow, "stop": self.runtime.cancel_workflow,
+                                "continue": self.runtime.continue_workflow}
                     result = await asyncio.to_thread(controls[action], task_id, expected_client_id=row["client_id"])
                 else:
                     result = await asyncio.to_thread(self.runtime.control, action, task_id, row["client_id"])
                 panel.append_message(session_summary(result) + "\n")
-            elif text == "/quit":
-                if self.host: self.host.request_shutdown("operator_exit")
-                else: self.exit()
+            elif text.removeprefix("/") == "shutdown":
+                if self.host:
+                    self.host.request_shutdown("operator_exit")
+                else:
+                    panel.append_message("Use shutdown on the local Global controller. Use q to detach.\n")
             elif text.startswith("/"): panel.append_message("Unknown interface command. Use /help.\n")
             else:
-                await asyncio.to_thread(self.runtime.submit_input, text)
+                if text.split(maxsplit=1)[0] == "loop":
+                    panel.append_message("Open a Single or Super task to run loop. Enter a message for Global.\n")
+                    return
+                if self.session:
+                    await asyncio.to_thread(self.runtime.submit_input, text, session_id=self.session.session.id)
+                else:
+                    await asyncio.to_thread(self.runtime.submit_input, text)
         except Exception as error: panel.append_message(f"Error: {error}\n")
 
     async def navigate_tasks(self, direction):
@@ -466,6 +471,9 @@ class GlobalApp(SessionApp):
             return
         if self.readonly:
             return
+        if self.session:
+            self.session.cancel_foreground()
+            return
         operation_id = self.views.inbox_state()["active_operation"]
         if operation_id:
             self.runtime.cancel_turn(operation_id)
@@ -481,8 +489,6 @@ class GlobalApp(SessionApp):
         if not self.host or self.capture is None:
             return
         self.host.detach_control("global-tui")
-        self.host.agent.suppress_tool_result_messages = self.previous_tool_suppression
-        self.host.agent.suppress_human_message_echo = self.previous_human_suppression
 
     def _release_capture(self):
         if self.capture is not None:

@@ -7,28 +7,27 @@
 
 启动 UCAgent 时加上 `--exit-on-completion`（简写 `-eoc`）。Single 最后一个有效阶段通过 `Complete` 后，进程就会自动退出。
 
-在仓库根目录用 Bash 运行下面的脚本，依次用 OpenCode 验证 Adder 和 Mux。`--prepare-only` 会在 `workspace/` 下分配编号，最后一行输出[任务目录](../01_start/02_normal_mode.md)。脚本把这个路径传给启动命令，省略 `--tui` 和 `--human`，用 GNU `timeout` 把每次验证限制在两小时内。
+在仓库根目录运行这段 Bash 脚本，依次用 OpenCode 验证 Adder 和 Mux。每个 DUT 提交一次，Master 在 `workspace/` 下创建独立的[任务目录](../01_start/02_normal_mode.md)。
 
 ```bash
 set -eo pipefail
 for dut in Adder Mux; do
-  task=$(ucagent toffee-ut workspace "$dut" --source "examples/$dut" --prepare-only | tail -n 1)
-  printf 'Task: %s\n' "$task"
-  timeout -k 60s 2h ucagent toffee-ut "$task" "$dut" --backend opencode --loop --exit-on-completion
+  ucagent toffee-ut workspace "$dut" --source "examples/$dut" \
+    --backend opencode --loop --exit-on-completion --log
 done
 ```
 
-准备或运行返回非零退出码时，脚本会停止。要继续中断的验证，确认原进程已退出，使用打印的任务目录和对应 DUT 重跑 `timeout` 那条命令。重新执行整个脚本会从 Adder 开始新建任务。若要在上一项通过验收后才启动下一项，还需检查阶段状态与实际产物，见下面的 Make 示例。
+任一命令返回非零退出码时，脚本就会停止。中断后先在 Master 核对任务状态。要续跑已停止的任务，把 `workspace` 换成它的任务目录并省略 `--source`。重新运行整段脚本会从 Adder 开始新建任务。
 
 ## 2. 源码仓库示例
 
-[批处理示例](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/README.md)里的 [Makefile](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/Makefile) 提供了 `api_batch` 和 `mcp_batch` 两个入口，默认运行 `toffee-ut:ut`。每次运行都会建立独立的批次目录，并同时检查进程退出码以及 `.ucagent/ucagent_info.json` 中的阶段完成与 `Exit` 状态。
+[批处理示例](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/README.md)里的 [Makefile](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/Makefile) 提供了 `api_batch` 和 `mcp_batch` 两个入口，默认运行 `toffee-ut:ut`。每批使用独立管理根，每个任务有自己的日志。Make 通过启动命令的退出码判断是否继续。
 
 ## 3. MCP + Hook
 
 用 MCP 跑批处理通常需要开两个终端：
 
-1. 按第 1 节准备任务。启动 `ucagent toffee-ut <任务目录> <DUT>` 时加上 `--backend blank --no-embed-tools --mcp-server --mcp-server-port -1 --human --exit-on-completion`，让外部客户端通过 MCP 调用验证和文件工具。
+1. 启动 `ucagent toffee-ut workspace <DUT> --source <输入目录>` 时加上 `--no-loop --override runtime_options.agent_model_enabled=False --no-embed-tools --mcp-server --mcp-server-port -1 --human --exit-on-completion`，让外部客户端通过 MCP 调用验证和文件工具。
 2. 在 UCAgent 控制台执行 `mcp_server_status`，等 `state` 变为 `ready` 后，把 `endpoint.url` 拼上 `/mcp` 作为 Code Agent 的连接地址。之后每轮停止时，由客户端的 hook 去拉取下一条提示词。
 
 在当前编号任务目录内运行（例如 `workspace/task-1@Adder@toffee-ut@ut/`）：

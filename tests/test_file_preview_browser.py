@@ -11,7 +11,6 @@ import pytest
 from runtime_requirements import launch_browser
 from test_workspace_access import saved_workspace
 from ucagent.interfaces.server.api_cmd import ControlApiServer
-from ucagent.interfaces.server.api_cmd.actor_proxy import register_actor_proxy
 from ucagent.interfaces.server.api_master import MasterApiServer
 from ucagent.runtime.control.controller import Controller
 from ucagent.util.config import Config
@@ -73,23 +72,20 @@ def preview_services(tmp_path, monkeypatch):
         assert cmd.start()[0]
         service = {"status": "running", "password": cmd.password, "tcp_url": cmd.url()}
         task = {"task_id": "child", "client_id": "run-A", "cmd_api": service}
-        cmd._console_capture.events.identity["client_id"] = task["client_id"]
+        cmd._console_capture.events.identity.update(client_id=task["client_id"], agent_role="super")
         cmd.agent.multi_agent = SimpleNamespace(sub_workspace=lambda actor, attempt: (child, True))
         monkeypatch.setattr(master, "_get_task", lambda task_id: task)
-        session = SimpleNamespace(agent_status=lambda task_id, live: task)
-        register_actor_proxy(master._app, master, session)
         monkeypatch.setattr(master, "_refresh_task_runtime_info_from_agent", lambda task: None)
         master._agents["child"] = {"id": "child", "last_seen": time.time(),
                                    "cmd_api_tcp": cmd.url(), "cmd_api_password": cmd.password}
         assert master.start()[0]
         master_url = master.url().replace("0.0.0.0", "127.0.0.1")
-        session.client = SimpleNamespace(url=master_url, password=master.password)
         yield {
             "master": (master_url, "", master.password),
             "current": task,
             "execution": (master_url, "/task/child/execution/run-A/cmd", master.password),
-            "global": (master_url, "/api/session/actors/child/run-A/-/0", master.password),
-            "sub": (master_url, "/api/session/actors/child/run-A/worker/1", master.password),
+            "sub": (master_url, "/task/child/execution/run-A/cmd/api/local-actors/run-A/worker/1", master.password),
+            "direct-sub": (cmd.url(), "/api/local-actors/run-A/worker/1", cmd.password),
             "direct": (cmd.url(), "", cmd.password),
             "task": (master_url, "/task/child/cmd", master.password),
             "agent": (master_url, "/agent/child/cmd", master.password),
@@ -166,13 +162,13 @@ def test_master_directory_view_excludes_private_server_state(preview_services):
 
 @pytest.mark.skipif(os.environ.get("UCAGENT_RUN_FILE_PREVIEW_BROWSER_TESTS") != "1",
                     reason="Requires opt-in Playwright browsers")
-@pytest.mark.parametrize("target", ["master", "task", "execution", "global", "sub"])
+@pytest.mark.parametrize("target", ["master", "task", "execution", "direct-sub", "sub"])
 def test_directory_navigation_in_browser(preview_services, target):
     """Navigate into a child directory, back to its parent and into a Markdown preview."""
     playwright_api = pytest.importorskip("playwright.sync_api")
     base, prefix, password = preview_services[target]
     selection = "?flag=a%2Bb&flag=two"
-    if target not in {"master", "sub"}:
+    if target not in {"master", "direct-sub", "sub"}:
         selection += "&sub_workspace=child%20space"
     with playwright_api.sync_playwright() as playwright:
         browser = launch_browser(playwright, "webkit")
@@ -243,12 +239,12 @@ def test_workspace_views_share_theme_controls_in_browser(preview_services, targe
             browser.close()
 
 
-@pytest.mark.parametrize("target", ["task", "agent", "execution", "global", "sub"])
+@pytest.mark.parametrize("target", ["task", "agent", "execution", "direct-sub", "sub"])
 def test_master_file_preview_redirects_stay_on_the_child(preview_services, target):
     """Keep raw redirects, escaped filenames and child selection inside the CMD proxy."""
     base, prefix, password = preview_services[target]
     path = "/archive%20%23%3F.bin"
-    query = "?flag=a%2Bb&flag=two" if target == "sub" else "?sub_workspace=child%20space&flag=a%2Bb"
+    query = "?flag=a%2Bb&flag=two" if target in {"direct-sub", "sub"} else "?sub_workspace=child%20space&flag=a%2Bb"
     with httpx.Client(base_url=base, auth=("user", password)) as client:
         response = client.get(prefix + "/view" + path + query)
         assert response.status_code == 307, response.text
@@ -260,20 +256,22 @@ def test_master_file_preview_redirects_stay_on_the_child(preview_services, targe
         assert page.status_code == 200, page.text
         assert prefix + "/static/share/file-preview.js" in page.text
         assert prefix + "/workspace/notes%20%23%3F.md" in page.text
-        if target in {"execution", "global", "sub"}:
+        if target == "direct-sub":
+            assert client.get(response.headers["location"].replace("run-A", "run-B")).status_code == 409
+        if target in {"execution", "sub"}:
             preview_services["current"]["client_id"] = "run-B"
             assert client.get(response.headers["location"]).status_code == 409
 
 
 @pytest.mark.skipif(os.environ.get("UCAGENT_RUN_FILE_PREVIEW_BROWSER_TESTS") != "1",
                     reason="Requires opt-in Playwright browsers")
-@pytest.mark.parametrize("target", ["direct", "task", "agent", "execution", "global", "sub"])
+@pytest.mark.parametrize("target", ["direct", "task", "agent", "execution", "direct-sub", "sub"])
 def test_file_preview_in_browser(preview_services, target):
     """Open standalone and modal previews and follow real Markdown links."""
     playwright_api = pytest.importorskip("playwright.sync_api")
     base, prefix, password = preview_services[target]
     service = base + prefix
-    selection = "" if target == "sub" else "?sub_workspace=child%20space"
+    selection = "" if target in {"direct-sub", "sub"} else "?sub_workspace=child%20space"
     params = parse_qs(selection[1:])
     with playwright_api.sync_playwright() as playwright:
         browser = launch_browser(playwright, "webkit")
@@ -341,3 +339,113 @@ def test_file_preview_in_browser(preview_services, target):
         finally:
             context.close()
             browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("UCAGENT_RUN_FILE_PREVIEW_BROWSER_TESTS") != "1",
+                    reason="Requires opt-in Playwright browsers")
+def test_agent_workspace_round_trip_discards_pending_panels(preview_services):
+    """Exercise the real page through A → B → A with delayed success and failure responses."""
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    base, _, password = preview_services["direct"]
+    with playwright_api.sync_playwright() as playwright:
+        browser = launch_browser(playwright, "chromium", executable_path=os.getenv("CHROMIUM_EXECUTABLE"))
+        try:
+            page = browser.new_page(http_credentials={"username": "user", "password": password})
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on("dialog", lambda dialog: (errors.append(dialog.message), dialog.dismiss()))
+            page.goto(base + "/?sub_workspace=child%20space")
+            page.locator("#fm-body").get_by_text("docs", exact=True).wait_for()
+            page.evaluate("""async () => {
+              const pending = [];
+              const panels = [fetchStatus, fetchMission, fetchTools, fetchChangedFiles,
+                              fetchRuntimeStatus, () => fetchFiles("docs")];
+              const original = apiFetch;
+              apiFetch = path => new Promise((resolve, reject) => pending.push({path, resolve, reject}));
+              const old = panels.map(fn => fn());
+              await Promise.resolve();
+              if (pending.length !== panels.length) throw Error("Missing delayed request");
+              apiFetch = original;
+              exitSubWorkspace();
+              changeWorkspace("child space");
+              await fetchFiles("");
+              for (const {path, resolve, reject} of pending) {
+                if (path.startsWith("/api/files")) reject(Error("stale file request"));
+                else if (path.startsWith("/api/mission")) resolve({data:{mission_name:"obsolete",stages:[]}});
+                else if (path.startsWith("/api/status")) resolve({data:{obsolete:true}});
+                else if (path.startsWith("/api/runtime")) reject(Error("obsolete badge"));
+                else resolve({data:[{name:"obsolete",file:"obsolete.txt",call_count:1}]});
+              }
+              await Promise.all(old);
+            }""")
+            assert "obsolete" not in page.locator("body").inner_text()
+            assert page.locator("#workspace-mode-label").inner_text() == "Sub Workspace: child space"
+            assert page.locator("#fm-body").get_by_text("docs", exact=True).is_visible()
+            assert not errors
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("UCAGENT_RUN_FILE_PREVIEW_BROWSER_TESTS") != "1",
+                    reason="Requires opt-in Playwright browsers")
+def test_saved_workspace_opens_launch_before_registration(tmp_path, monkeypatch):
+    """Review a local Single from Saved Workspaces without creating a record until confirmation."""
+    from ucagent.util.workspace_identity import task_directory, write_workspace_identity
+
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    expect = playwright_api.expect
+    root = tmp_path / "master"
+    child = saved_workspace(task_directory(root, "task-11", "DUT", "toffee-ut:ut", "named"))
+    write_workspace_identity(child, "single", "DUT", task_id="task-11", workflow="toffee-ut:ut",
+                             task_name="named", prepared=True)
+    viewer = tmp_path / "viewer"
+    viewer.mkdir()
+    cmd = ControlApiServer(Controller(SimpleNamespace(
+        workspace=str(viewer), cfg=Config({"cmd_api": {"xpra": {}, "waveform_viewers": {}}}),
+    )), port=0, sock="", password="local-viewer")
+    cmd.controller.workspace_access.task_root = root
+    master = MasterApiServer(workspace=str(root), host="127.0.0.1", port=0, sock="", password="operator",
+                             cfg=Config({"launch": {"file_browser_roots": []}}).freeze())
+    # Exercise actual admission while keeping the selected workspace in the queue.
+    monkeypatch.setattr(master.management, "capacity", lambda *args, **kwargs: False)
+    try:
+        assert cmd.start()[0]
+        master._agents["self"] = {"id": "self", "last_seen": time.time(),
+                                  "cmd_api_tcp": cmd.url(), "cmd_api_password": cmd.password}
+        assert master.start()[0]
+        with playwright_api.sync_playwright() as playwright:
+            browser = launch_browser(playwright, "webkit")
+            try:
+                context = browser.new_context(http_credentials={"username": "user", "password": master.password})
+                context.set_default_timeout(5000)
+                writes = []
+                context.on("request", lambda r: writes.append(r) if r.method == "POST" and urlsplit(r.url).path in {
+                    "/api/launch/start", "/api/relaunch", "/api/tasks"} else None)
+                listing = context.new_page()
+                listing.goto(master.url() + "/agent/self/cmd/complete/")
+                with context.expect_page() as opened:
+                    listing.locator("#workspace-body").get_by_role("link", name="Open").click()
+                page = opened.value
+                page.locator("#workspace-relaunch-btn").click()
+                expect(page.locator("#existing-submit")).to_be_enabled()
+                assert urlsplit(page.url).path == "/launch/"
+                assert parse_qs(urlsplit(page.url).query) == {
+                    "action": ["resume"], "task_id": ["task-11"], "sub_workspace": [child.name]}
+                page.reload()
+                expect(page.locator("#existing-submit")).to_be_enabled()
+                expect(page.locator("#existing-summary dd")).to_have_text([
+                    "task-11", "No recorded execution", str(child), "DUT", "toffee-ut:ut", "Single", "Prepared", "Stage 0"])
+                assert not writes and not master._workspaces and not master._tasks
+                page.locator("#existing-submit").click()
+                expect(page.locator("#existing-result")).to_contain_text("waiting")
+                assert len(writes) == 1
+                body = writes[0].post_data_json
+                assert body == {"sub_workspace": child.name, "submission_key": body["submission_key"]}
+                task = master._tasks["task-11"]
+                assert task["workspace_dir"] == str(child) and task["submission_key"] == body["submission_key"]
+                expect(page.locator("#existing-result")).to_contain_text(task["client_id"])
+            finally:
+                browser.close()
+    finally:
+        master.stop()
+        cmd.stop()

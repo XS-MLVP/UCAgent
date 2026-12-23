@@ -329,6 +329,9 @@ def test_langfuse_shutdown_waits_for_active_sub(tmp_path, monkeypatch):
 
     def run(sub):
         """Keep an in-flight sub alive until its final trace is allowed to finish."""
+        client_factory.assert_not_called()
+        sub.execution_session.acquire()
+        client_factory.assert_called_once()
         entered.set()
         assert release.wait(5)
         assert not closed.is_set()

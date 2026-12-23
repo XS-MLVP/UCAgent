@@ -68,14 +68,14 @@ async def test_view_commands_and_help_are_local_and_blank_enter_is_idle(console)
     app = VerifyApp(console)
     async with app.run_test() as pilot:
         app.key_handler.process_command("help q")
-        assert "Leave TUI; keep tasks and services running" in console.render_console_entries_since()
+        assert "Leave this terminal view" in console.render_console_entries_since()
         app.key_handler.process_command("help shutdown")
-        assert "Close the instance and stop tasks and services" in console.render_console_entries_since()
+        assert "Close the instance. Optional force" in console.render_console_entries_since()
         app.key_handler.process_command("sleep 30")
         count = len(console.host.operations.list())
         await pilot.press("enter")
         assert len(console.host.operations.list()) == count
-        app.key_handler.process_command("q force")
+        app.key_handler.process_command("q unexpected")
         assert console.host.snapshot()["instance"] == "ready"
         assert not app._cleaned
         with pytest.raises(ControlError):
@@ -119,7 +119,9 @@ def test_headless_runtime_keeps_messages_and_tasks_without_console(tmp_path):
     host, runtime = make_host(tmp_path, mode="service")
     host.start()
     try:
-        runtime.agent._mcps_logger.info("before-any-view")
+        from ucagent.util.output import output_context
+        with output_context(source="service", kind="log", level="INFO"):
+            host.output.write("before-any-view\n")
         operation = host.operations.submit("background", background)
         assert entered.wait(2), host.operations.get(operation["id"])
         session = RuntimeSession(host, result_formatter=format_result, operation_formatter=format_operation)
@@ -189,7 +191,7 @@ async def test_review_continuation_belongs_to_session_and_ctrl_c(console):
             app.key_handler.process_command("hmcheck_pass_and_continue Reviewed")
             await observe(pilot, entered.is_set)
             rows = console.host.operations.list()
-            child = next(row for row in rows if row["command"] == "continue")
+            child = next(row for row in rows if row["command"] == "loop")
             parent = next(row for row in rows if row["command"] == "hmcheck_pass_and_continue")
             assert child["parent_id"] == parent["id"]
             assert child["session_id"] == console.session.id and child["foreground"]

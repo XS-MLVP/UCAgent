@@ -14,14 +14,13 @@ endif
 PROJECT ?= Calculator
 ARGS ?=
 
-.PHONY: help clean init run test
+.PHONY: help clean run test
 
 help:
 	@echo "MiniWorkflow - 计算器文档生成器"
 	@echo ""
 	@echo "可用命令:"
 	@echo "  make clean       - 清理输出目录"
-	@echo "  make init        - 初始化输出目录"
 	@echo "  make run         - 运行文档生成工作流"
 	@echo "  make test        - 测试工具和检查器"
 	@echo ""
@@ -31,15 +30,12 @@ help:
 clean:
 	@PYTHONPATH="../..:$${PYTHONPATH}" $(PYTHON) -B -m ucagent.util.workspace_cleanup output '$(lastword $(MAKEFILE_LIST))'
 
-init:
-	@mkdir -p output
-
-run: clean
+run:
 	@mkdir -p output
 	@echo "启动 UCAgent 工作流..."
 	@echo "项目: $(PROJECT)"
 	@echo ""
-	@cp -r $(PROJECT) output/
+	@test -d "output/$(PROJECT)" || cp -r "$(PROJECT)" output/
 	PYTHONPATH="$(CURDIR):$${PYTHONPATH:-}" $(CMD) ./output/ $(PROJECT) \
 		--config ./mini.yaml \
 		--guide-doc-path ./guide_doc/ \

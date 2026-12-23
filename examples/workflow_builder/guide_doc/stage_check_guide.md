@@ -33,7 +33,7 @@
 |------|------|
 | **检查对象** | `{WFGEN_DIR}/requirements_manifest.yaml` |
 | **通过条件** | manifest 包含全部必需列表；`source_requirement` 指向需求文档；每个需求章节都有证据；每个 `required_stages` 条目用 `{name, label, config}` 显式绑定 `required_configs` 中的具体文件；GuideDoc 按精确阶段名声明覆盖；六份 docs、`config.yaml` 与 `config/inc.yaml`、15 个 Make 目标和固定环境/迁移交付路径齐全 |
-| **失败条件** | 必需列表缺失或为空；阶段缺少 name、label 或 config；config 未在 required_configs 声明；章节无证据；minimum_counts 低于固定下限；GuideDoc 阶段遗漏；用户文档、配置或交付项使用说明文字而非 `{path: ...}`；出现已取消的 quickstart.md |
+| **失败条件** | 必需列表缺失或为空；阶段缺少 name、label 或 config；config 未在 required_configs 声明；章节无证据；minimum_counts 低于固定下限；GuideDoc 阶段遗漏；用户文档、配置或交付项使用说明文字而非 `{path: ...}` |
 | **修复** | 在需求清单中把主流程、增量流程绑定到 `config.yaml`、`config/inc.yaml`，按需把评估阶段绑定到实际交付的 `eval.yaml`；一份 GuideDoc 可用 `stages` 覆盖多个相关阶段 |
 
 **Checker 2：workflow_implementation_plan_check**
@@ -245,7 +245,7 @@
 | 维度 | 说明 |
 |------|------|
 | **检查对象** | 生成的 `config.yaml`、`config/inc.yaml` 和按需生成的 `eval.yaml` |
-| **通过条件** | mode 正确；main/inc task 至少 100 有效字符；引用、输出与 Checker 注册由 workflow_spec 注入且完全一致；不存在 `config/default.yaml` 或 `config/empty.yaml` |
+| **通过条件** | mode 正确；main/inc task 至少 100 有效字符；引用、输出与 Checker 注册由 workflow_spec 注入且完全一致 |
 | **失败条件** | mode 或阶段数错误；task 不足 100；路径非法；阶段契约与 workflow_spec 不一致 |
 | **修复** | task 修 config spec；Checker、引用或输出规划修 workflow_build.yaml 并重新构建，禁止只改最终配置 |
 

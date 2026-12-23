@@ -29,7 +29,7 @@ def bind_batch_checker():
         stage_name = checker.get_stage().name
         agent = VerifyAgent(str(workspace), "DUT", None, config_file=str(config),
             no_embed_tools=True, no_history=False, cfg_override={
-                "applications": [], "common.agent.backend.key_name": "blank", "common.agent.langfuse.enable": False,
+                "applications": [], "common.agent.backend.key_name": "langchain", "common.agent.langfuse.enable": False,
                 "skill.use_skill": False, "runtime_options.agent_mode": "single",
                 "output": "out", "template": None, "write_dirs": ["out", "tests"], "un_write_dirs": [],
                 "stage": [{"name": stage_name, "desc": "Check batch", "task": []}],

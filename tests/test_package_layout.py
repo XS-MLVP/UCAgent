@@ -109,7 +109,7 @@ def test_python_launch_request_preserves_explicit_workflow_input(tmp_path):
         return {"TASK_LABEL": values["DUT"]}
 
     request = LaunchRequest(task_options={"workspace": str(tmp_path), "dut_name": "DUT", "output": None,
-        "config_file": "master.yaml", "cfg_override": [{"common.agent.backend.key_name": "blank"}],
+        "config_file": str(Path(__file__).parent / "fixtures/runtime/framework.yaml"), "cfg_override": [{"common.agent.backend.key_name": "langchain"}],
         "workflow_config_file": str(workflow), "template_context_factory": template_context,
         "template_target": "rendered", "no_embed_tools": True})
     prepared, plan, options = prepare_launch(request)
@@ -117,27 +117,13 @@ def test_python_launch_request_preserves_explicit_workflow_input(tmp_path):
     assert prepared.template_context == {"TASK_LABEL": "DUT"}
     assert options["template_target"] == "rendered"
     assert options["_task_configuration"] is prepared
-    assert plan.backend == "blank"
+    assert plan.backend == "langchain"
 
 
-def test_master_and_config_emulation_remain_independent_options():
-    """Normalizing a request preserves both Master role and configuration-check intent."""
+def test_master_rejects_emulation():
     from ucagent.interfaces.cli.arguments import get_args
-    from ucagent.interfaces.cli.options import parse_launch_options
-    from ucagent.launcher.preparation import prepare_launch
-    args = get_args(["--as-master", "--emulate-config", "--config", "master.yaml"])
-    request = LaunchRequest(**parse_launch_options(args))
-    assert request.master and request.emulate_config
-    with ExitStack() as cleanup:
-        prepared, plan, options = prepare_launch(request, cleanup=cleanup)
-        assert plan.mode == "master" and "master" in plan.services
-        assert not plan.default_model and not plan.model_requested
-        assert prepared.cfg.agent.backend.key_name == "blank"
-        assert options["dut_name"] == "DUT_TEST"
-        project = Path(prepared.launch_root)
-        assert Path(options["workspace"]) == project / ".ucagent/master"
-        assert (project / "DUT_TEST/__init__.py").is_file()
-    assert not project.exists()
+    with pytest.raises(SystemExit):
+        get_args(["--as-master", "--emulate-config"])
 
 
 def test_launch_logging_opens_after_workspace_source_is_ready(tmp_path, monkeypatch):
@@ -155,22 +141,20 @@ def test_launch_logging_opens_after_workspace_source_is_ready(tmp_path, monkeypa
     monkeypatch.setattr("ucagent.launcher.preparation.init_log_logger", open_log)
     monkeypatch.setattr("ucagent.launcher.preparation.init_msg_logger", open_log)
     request = LaunchRequest(task_options={"workspace": str(workspace), "dut_name": "empty", "output": None,
-        "config_file": "master.yaml", "cfg_override": [{"common.agent.backend.key_name": "blank"}], "no_embed_tools": True},
+        "config_file": str(Path(__file__).parent / "fixtures/runtime/framework.yaml"), "cfg_override": [{"common.agent.backend.key_name": "langchain"}], "no_embed_tools": True},
         create_workspace=True, log=True)
     prepare_launch(request)
     assert events == ["log", "log"]
 
 
-def test_core_locale_and_application_preset_have_distinct_owners(tmp_path, monkeypatch):
-    """Locale loading and named launch presets retain their precedence at canonical paths."""
+def test_core_locale_precedes_user_config(tmp_path, monkeypatch):
     from ucagent.util.config import get_config
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    cfg = get_config("master.yaml", [{"common.agent.backend.key_name": "blank"}], str(tmp_path))
+    config = tmp_path / "user.yaml"
+    config.write_text("applications: []\nstage: []\n")
+    cfg = get_config(str(config), [], str(tmp_path))
     loaded = cfg.__dict__["_loaded_config_files"]
-    locale = str(ROOT / "ucagent/core/locales/zh.yaml")
-    preset = str(ROOT / "ucagent/launcher/presets/zh/master.yaml")
-    assert locale in loaded and preset in loaded
-    assert loaded.index(locale) < loaded.index(preset)
+    assert loaded.index(str(ROOT / "ucagent/core/locales/zh.yaml")) < loaded.index(str(config))
     assert cfg.applications == [] and cfg.stage == []
 
 
@@ -217,8 +201,8 @@ def test_user_config_does_not_search_package_parent(tmp_path, monkeypatch, confi
     assert config.resolve_user_config_file(config_name, str(tmp_path / "home"), "zh") is None
 
 
-def test_user_config_search_preserves_user_files_and_bundled_presets(tmp_path, monkeypatch):
-    """Local configuration wins over home settings, followed by a packaged named preset."""
+def test_user_config_search_preserves_user_files(tmp_path, monkeypatch):
+    """Local configuration wins over home settings."""
     from ucagent.util.config import resolve_user_config_file
     monkeypatch.chdir(tmp_path)
     home = tmp_path / "home"
@@ -229,8 +213,7 @@ def test_user_config_search_preserves_user_files_and_bundled_presets(tmp_path, m
     local = tmp_path / "config.yaml"
     local.write_text("{}\n")
     assert Path(resolve_user_config_file(None, str(home), "zh")) == local
-    preset = Path(resolve_user_config_file("master.yaml", str(home), "zh")).resolve()
-    assert preset == ROOT / "ucagent/launcher/presets/zh/master.yaml"
+
 
 
 @pytest.mark.parametrize("roots", [None, [], ["missing-directory"]])

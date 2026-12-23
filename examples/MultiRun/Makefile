@@ -28,7 +28,7 @@ endif
 # command to run MCP Adder server
 MULTIRUN_ROOT ?= examples/MultiRun/output/api
 mcp_cwd = examples/MultiRun/output/Adder_$(APORT)
-mcp_cmd = make -C ../../ test_Adder LOOP= BACKEND=blank WORKSPACE=$(mcp_cwd)
+mcp_cmd = make -C ../../ test_Adder LOOP= WORKSPACE=$(mcp_cwd)
 ifw_cfg = ~/.iflow/settings.json
 ifw_prt = 5000# original mcp port in iflow settings.json
 
@@ -54,7 +54,7 @@ mcp_mul:
 
 	# start mcp in tmux
 	tmux new-session -d -s my_multi_mcp_session_$(APORT)
-	tmux send-keys -t my_multi_mcp_session_$(APORT):0.0 "$(mcp_cmd) ARGS='--mcp-server-port=$(APORT)'" C-m
+	tmux send-keys -t my_multi_mcp_session_$(APORT):0.0 "$(mcp_cmd) ARGS='--no-loop --override runtime_options.agent_model_enabled=False --mcp-server-port=$(APORT)'" C-m
 
 	# copy iflow settings to CWD and modify port
 	mkdir -p ../../$(mcp_cwd)/.iflow

@@ -148,7 +148,7 @@ Stage 00 创建 `wfgen/requirements_manifest.yaml`，完整的字段和参考示
 - `required_user_docs` 至少包含 `docs/README.md`、`docs/01快速启动.md`、
   `docs/02输入输出.md`、`docs/03步骤及检查.md`、`docs/04开发者文档-tools.md`
   和 `docs/05开发者文档-checkers.md`。
-- `required_configs` 必须包含 `config.yaml` 和 `config/inc.yaml`；只有业务需要独立评估时才加入 `eval.yaml`，禁止生成 `config/default.yaml` 或 `config/empty.yaml`。
+- `required_configs` 必须包含 `config.yaml` 和 `config/inc.yaml`；只有业务需要独立评估时才加入 `eval.yaml`。
 - `required_make_targets` 必须包含 help、configure、configure-check、check、check_config、check_inc_config、check_example、
   test_tools、test_checkers、test_mcp、plan、run、run_inc、clean 和 package。
 - `required_deliverables` 必须包含环境配置、迁移、六份 docs、`config.yaml` 和 `config/inc.yaml`。

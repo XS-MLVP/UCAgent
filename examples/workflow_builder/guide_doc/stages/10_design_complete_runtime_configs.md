@@ -17,7 +17,7 @@
 
 1. 读取 requirements_manifest、原始需求和 .workflow/workflow_spec.yaml。
 2. 对每个业务输入区分“用户提供的原始输入”和“工作流生成的派生信息”。阶段 task 必须明确如何从原始输入提取、归纳、规划或设计派生结果；禁止假设用户已经提供最终结构、逐项方案、分析结果或设计配置。
-3. 生成 config.yaml、config/inc.yaml 和按需生成的 eval.yaml 时，每个阶段的 task 合计至少包含 100 个有效正文字符，并具体说明输入、操作顺序、调用工具、生成产物、Checker 检查内容和失败处理。禁止生成 config/default.yaml 或 config/empty.yaml。
+3. 生成 config.yaml、config/inc.yaml 和按需生成的 eval.yaml 时，每个阶段的 task 合计至少包含 100 个有效正文字符，并具体说明输入、操作顺序、调用工具、生成产物、Checker 检查内容和失败处理。
 4. 如果输入包含可用资源清单，配置必须把它描述为候选资源而非强制使用清单；资源选择、处理方式和新增图形需求由业务阶段决定，除非原始需求明确规定。
 5. 创建 `.workflow/config_specs/main.yaml` 和 `.workflow/config_specs/inc.yaml`；main 为 `mode: default`、输出 `config.yaml`，inc 为 `mode: inc`、输出 `config/inc.yaml`。独立评估按需使用 `.workflow/config_specs/eval.yaml` 和根级 `eval.yaml`，并和需求清单保持一致。spec 使用根级 `stages`，最终配置使用根级 `stage`。
 6. 配置中的 UCAgent 变量必须使用单层花括号语法；目标名只能使用 {DUT}，输出根目录只能使用 {OUT}，禁止使用未定义的 {TARGET} 或双层花括号。阶段 task、reference_files、output_files 和 checker 参数中的路径必须统一写成 input/{DUT}/... 与 {OUT}/{DUT}/...；需要的附加路径变量通过 template_overwrite 声明。

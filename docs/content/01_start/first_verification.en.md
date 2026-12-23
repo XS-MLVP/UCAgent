@@ -47,7 +47,7 @@ Check that both `Adder.v` and `README.md` appear. Stay in the directory containi
 ## 2. Start Global and submit the task
 
 ```bash
-ucagent --agent-mode multi --backend opencode --tui --log
+ucagent global --backend opencode --tui --log
 ```
 
 `Global · Idle` and an empty agent tree mean Global is waiting for your request. Enter `/help` for a list of commands. Type the following in the bottom input and press **Enter**:

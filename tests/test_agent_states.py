@@ -128,7 +128,7 @@ def test_attention_count_uses_the_same_execution_as_task_summary(tmp_path):
     from ucagent.runtime.task_store import TaskStore
     store = TaskStore(tmp_path / 'db')
     try:
-        task = {'task_id': 'task', 'client_id': 'run', 'workflow': 'app:flow',
+        task = {'task_id': 'task', 'client_id': 'run', 'agent_role': 'super', 'workflow': 'app:flow',
                 'source_workspace': str(tmp_path), 'process_status': 'running',
                 'execution': 'waiting_human', 'runtime_snapshot': {'execution': 'paused'}}
         store.tasks['task'] = task

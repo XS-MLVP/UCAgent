@@ -90,10 +90,12 @@ def test_inherited_debugger_surface_is_classified(contract: dict) -> None:
     assert not actual - entries.keys(), f"Unclassified inherited commands: {actual - entries.keys()}"
     aliases = {name: item["canonical_name"] for name, item in entries.items()
                if item["disposition"] != "remove"}
-    assert aliases == {"c": "continue", "cont": "continue", "h": "help"}
+    assert aliases == {"c": "loop", "cont": "loop", "h": "help"}
     for alias, canonical in aliases.items():
         declaration = members["do_" + alias]
-        assert isinstance(declaration, ast.Name) and declaration.id == "do_" + canonical
+        assert isinstance(declaration, ast.Name) and declaration.id.startswith("do_")
+        target = next(item for item in contract["commands"] if item["source_symbol"] == declaration.id)
+        assert target["canonical_name"] == canonical
     assert entries["clear"]["disposition"] == "remove"
 
 
@@ -134,6 +136,8 @@ def test_inventory_destinations_and_references_are_actionable(contract: dict) ->
     for item in contract["additional_commands"]:
         _assert_repository_path(item["owner"])
         assert item["contract"].strip()
+        for target in item.get("target_tests", []):
+            assert _assert_repository_path(target).match("test_*.py")
     for section in ["commands", "inherited_commands", "frontend_commands", "python_api"]:
         for item in contract[section]:
             identity = item.get("name", item.get("source_symbol"))

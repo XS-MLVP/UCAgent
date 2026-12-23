@@ -20,27 +20,7 @@ REQUIRED_SECTION_IDS = (
     "failure_recovery",
 )
 
-LEGACY_HEADING_IDS = {
-    "Purpose": "purpose",
-    "目的": "purpose",
-    "工作流目标": "purpose",
-    "Inputs": "inputs",
-    "输入": "inputs",
-    "Outputs": "outputs",
-    "输出": "outputs",
-    "Usage": "usage",
-    "使用方法": "usage",
-    "运行方式": "usage",
-    "Execution": "execution",
-    "执行步骤": "execution",
-    "执行": "execution",
-    "Checks": "checks",
-    "检查": "checks",
-    "检查方法": "checks",
-    "Failure Recovery": "failure_recovery",
-    "失败恢复": "failure_recovery",
-    "异常处理": "failure_recovery",
-}
+SCAFFOLD_HEADINGS = ("目的", "输入", "输出", "使用方法", "执行步骤", "检查", "失败恢复")
 
 REQUIRED_OPERATION_MARKERS = {
     "inputs": ("input/<TARGET>/", "input/example"),
@@ -57,12 +37,9 @@ REQUIRED_OPERATION_MARKERS = {
 
 
 def section_id(section: dict[str, Any]) -> str:
-    """Return an explicit semantic id or a backward-compatible heading mapping."""
+    """Use the declared ID independently of the human-readable heading."""
     value = section.get("id")
-    if isinstance(value, str) and value.strip():
-        return value.strip()
-    heading = section.get("heading")
-    return LEGACY_HEADING_IDS.get(heading, "") if isinstance(heading, str) else ""
+    return value.strip() if isinstance(value, str) else ""
 
 
 def missing_guide_sections(root: Path, relative: str, *, allow_scaffold: bool = False) -> list[str]:
@@ -93,7 +70,9 @@ def missing_guide_sections(root: Path, relative: str, *, allow_scaffold: bool = 
                 present.add(section_id(section))
     elif allow_scaffold:
         # The initial skeleton has no document spec yet; it uses the standard headings.
-        present = {section_id({"heading": heading}) for heading in re.findall(r"^## (.+)$", text, re.M)}
+        headings = set(re.findall(r"^## (.+)$", text, re.M))
+        present = {key for key, heading in zip(REQUIRED_SECTION_IDS, SCAFFOLD_HEADINGS, strict=True)
+                   if heading in headings}
     else:
         return ["GENERATED-FROM"]
     return [key for key in REQUIRED_SECTION_IDS if key not in present]

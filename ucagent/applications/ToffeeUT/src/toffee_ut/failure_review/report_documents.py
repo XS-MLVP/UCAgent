@@ -13,7 +13,7 @@ from urllib.parse import unquote, urlsplit
 from markdown_it import MarkdownIt
 import yaml
 
-from ..workspace.specifications import ContractLoader, contracts, read_spec
+from ..workspace.specifications import ContractLoader, contracts
 from .report_index import CASE_CLASSIFICATIONS, ISSUE_TEXT_FIELDS, case_id, case_reports, validate_rtl_issue
 from .waveform_views import WAVE_SUFFIXES, stage_waveform, view_urls, waveform_name
 from ..workspace.layout import project_layout
@@ -184,14 +184,6 @@ def validate_reader_layout(prose):
         raise ValueError('CASE 摘要表必须按 docs/bugs/issue_template.md 的顺序列出七个已填写的字段。')
 
 
-def reader_report(report):
-    """Read an existing draft or historical flat CASE for isolated debugging."""
-    report = Path(report)
-    if not case_id(report):
-        raise ValueError('请选择 BUG-<id>-CASE-<id>-<description> 形式的报告。')
-    return parse_case_submission(report.read_text(encoding='utf-8'))
-
-
 def parse_case_submission(text):
     """Separate the draft's issue binding from the thirteen reader-facing sections."""
     blocks = []
@@ -217,7 +209,7 @@ def parse_case_submission(text):
     return prose, issue
 
 
-def write_original_files(workspace, project, dut, report, prose, issue, checked, folder, *, historical=False):
+def write_original_files(workspace, project, dut, report, prose, issue, checked, folder):
     """Stage only this node's original log, checked waveform and portable report in a new directory."""
     from ..simulation.build_receipts import selected_wrapper
 
@@ -250,37 +242,18 @@ def write_original_files(workspace, project, dut, report, prose, issue, checked,
             links.append(f"原轮已登记但文件缺失：`{wave}`")
             continue
         number = index if len(waves) > 1 else None
-        if historical:
-            name = ('waveform' if number is None else f'waveform-{number}') + path.suffix.lower()
-        else:
-            name = waveform_name(report.parent.name, path.suffix.lower(), index=number)
+        name = waveform_name(report.parent.name, path.suffix.lower(), index=number)
         staged, link = stage_waveform(root.resolve(), checked['record'], wave, workspace=workspace,
-                                      destination=None if historical else report.parent, staged=folder,
+                                      destination=report.parent, staged=folder,
                                       name=name, node=node, sample=sample)
         files.update(staged)
         bundled[path.resolve()] = name
         links.append(link)
     if not links:
-        links.append(('本轮自检未登记 DUT 波形。' if historical else '本例是设施自检，DUT 波形不适用。')
+        links.append('本例是设施自检，DUT 波形不适用。'
                      if case['selftest'] else '本轮未登记本例的 DUT 波形。')
     names = {'report.md', 'original.log', *bundled.values()}
 
-    def portable_link(match):
-        """Preserve code and provenance, but only make bundled local files clickable."""
-        if match['fence']:
-            return match[0]
-        label, target = match['label'], match['target'].strip('<>')
-        if target.startswith('#') or urlsplit(target).scheme:
-            return match[0]
-        filename = bundled.get((report.parent / target.split('#', 1)[0]).resolve())
-        return f'[{label}]({filename})' if filename else f'{label}（原报告引用：`{target}`）'
-
-    if historical:
-        # The standalone debugger can compare a previously shared package with
-        # the expected legacy bytes without changing either maintained artifact.
-        prose = re.sub(r'^(?P<fence>`{3,}|~{3,})[^\n]*\n.*?^(?P=fence)[ \t]*(?=\n|$)'
-                       r'|\[(?P<label>[^\]\n]+)\]\((?P<target><[^>\n]+>|[^()\s]+)\)',
-                       portable_link, prose, flags=re.M | re.S)
     validate_case_links(prose, names, 'original.log')
     references = (f"- 交付波形：{'；'.join(links)}\n- 核验记录：`{case['status']}` / `{classification}`；"
                   f"`{run}`；`{node}`；[原运行的本例日志](original.log)。")
@@ -315,7 +288,7 @@ def _other_cases(root, report):
             if other != report:
                 if case_id(other) == case_id(report):
                     raise ValueError(f'{case_id(report)} 与 {other.relative_to(root)} 的编号重复；保留已有档。')
-                yield other, other.parent != directory
+                yield other
 
 
 @contextmanager
@@ -355,10 +328,9 @@ def _write_case(workspace, project, dut, root, report, path, markdown, claimed, 
     checked = archived_run(workspace, project, run)
     if observations is not None:
         observations.expand(issue, checked['record'], node)
-    for other, canonical in _other_cases(root, report):
+    for other in _other_cases(root, report):
         try:
-            bound = (read_origin(workspace, project, other, verify_files=False)['issue'] if canonical
-                     else read_spec(direct_path(other), 'issue', required=False))
+            bound = read_origin(workspace, project, other, verify_files=False)['issue']
         except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError):
             # A broken unrelated report is diagnosed when that CASE is selected.
             continue

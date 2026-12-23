@@ -64,6 +64,20 @@ Formal、RTL2Spec、DesignWithPPA、ACT4 不随框架 wheel 分发；源码中�
 
 ![源码环境的应用清单，最后一行是 toffee-ut](available-apps.png)
 
+### 从同一份源码配套安装独立应用 {#local-wheels}
+
+独立应用的常规发行包要求 `UCAgent>=2.6.0,<4.0.0`。要在仓库外使用当前开发中的框架和应用，请在独立虚拟环境中从 Git 仓库根目录配套构建。每次构建使用一个新输出目录。
+
+```bash
+python -m pip install build 'setuptools>=80' 'setuptools-scm>=8' wheel 'tomlkit>=0.13,<1' packaging
+python make/build_local.py dist/local
+python -m pip install dist/local/*.whl
+python -m pip check
+ucagent --list-apps
+```
+
+构建会包含当前未提交的源码修改和 Git 可见的新文件，在临时副本中生成 6 个 wheel。也可只安装框架和需要的应用，例如 `dist/local/ucagent-*.whl dist/local/ucagent_formal-*.whl`。同组包带有相同的 `+src.<标识>` 后缀，安装和运行时都会核对框架的完整版本。修改源码后重新构建并配套安装。已安装的应用不要再用 `plugin.search_paths` 重复指定。这些 wheel 仅供本地使用。
+
 ## 3. 配置模型后端 {#3-配置模型后端}
 
 以下步骤适用于 OpenCode V2。若你使用模型服务的 API，可直接按 [LangChain 直连](../02_usage/01_direct.md#1-配置模型)配置。使用 OpenCode 且尚未安装命令行客户端时，可用[官方安装脚本](https://opencode.ai/docs/)：
@@ -115,7 +129,7 @@ python -m ucagent --version
 python -m ucagent --list-apps
 ```
 
-确认 `pip check` 显示 `No broken requirements found`，版本号正常显示。使用应用时，确认它出现在列表中。使用 OpenCode 时，还应在第 3 步收到模型的实际回复。
+确认 `pip check` 显示 `No broken requirements found`，版本号正常显示。使用应用时，确认它出现在列表中。使用 OpenCode 时，还应在第 3 步收到模型的实际回复。如果用 uv 创建的环境没有安装 pip，可改用 `uv pip check` 检查依赖。
 
 **ToffeeUT 教程自检**：确认列表中有 `toffee-ut`，再检查仿真工具：
 

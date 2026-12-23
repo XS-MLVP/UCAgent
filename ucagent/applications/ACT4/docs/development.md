@@ -267,18 +267,11 @@ PYTHONPATH=ucagent/applications/ACT4/src:ucagent/applications/ACT4/tests:. \
 下次构建或安装会重新生成。不要手工维护其中的文件，也不要删除当前 Python 环境的
 `site-packages/*.dist-info/` 来替代卸载。
 
-曾安装旧发行包的环境，应在仓库根目录用运行 UCAgent 的同一 Python 重新安装，避免同时发现
-两份插件。目录改名不会自动更新已安装的 wheel 或可编辑安装元数据：
-
-```bash
-python3 -m pip uninstall ucagent-act4-privileged-suite
-python3 -m pip install -e ./ucagent/applications/ACT4
-ucagent --validate-plugin act4
-```
+在仓库外验证同一检出的框架和 ACT4 时，按[同源码配套安装](../../../../docs/content/01_start/00_installation.md#local-wheels)构建，并在独立环境中运行 `ucagent --validate-plugin act4`。
 
 ## 验证与打包
 
-在插件目录执行：
+使用符合 `UCAgent>=2.6.0,<4.0.0` 的核心时，在插件目录执行。
 
 ```bash
 python3 -m pip install -e '.[dev]'
@@ -295,8 +288,7 @@ PYTHONPATH=ucagent/applications/ACT4/src python3 -m pytest -q ucagent/applicatio
 ```
 
 `make test` 在临时工作区使用合成资产运行单元测试和工作流回归，检查成功与失败边界，不联网生成真实 suite。
-阶段启动测试使用 UCAgent blank backend，覆盖两种 Skill 设置、manual 路径选择、guide_doc 复制与目录策略。
-当前生成工作流启动测试会遇到[运行配置所列的核心接口不匹配](run-configuration.md#启动和复用)；目录的初始化测试还使用了核心不再接受的 `plugin_workflow` 参数。应用注册校验通过不代表这些测试已通过。
+阶段启动测试不发起模型请求，覆盖两种 Skill 设置、manual 路径选择、guide_doc 复制与目录策略。
 路径测试覆盖输出越界、符号链接越界、输出与 ACT4 重叠及外部只读 manual；manifest
 测试覆盖已有 suite generator、重复基线路径与缺失/错误的对象身份字段；最终报告
 测试区分 YAML 布尔值与数值，避免 `1`/`0` 冒充 readiness。

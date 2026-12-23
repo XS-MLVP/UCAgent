@@ -5,8 +5,8 @@ from typing import Any
 import shlex
 
 from ucagent.core.backends import get_backend_class
-from ucagent.core.multi_agent.mode import agent_role
-from ucagent.runtime.control.commands import DEFERRED_COMMANDS
+from ucagent.core.agent.mode import agent_role
+from ucagent.runtime.control.commands import validate_model_startup
 
 
 @dataclass(frozen=True)
@@ -18,13 +18,11 @@ class LaunchRequest:
     task_name: str | None = None
     preparation: dict[str, Any] | None = None
     source: str | None = None
-    prepare_only: bool = False
     initial_instruction: str | None = field(default=None, repr=False)
     workspace_base: str = "/tmp/ucagent_workspace_base"
     temporary_prefix: str | None = None
     create_workspace: bool = False
     create_dut: bool = False
-    master: bool = False
     emulate_config: bool = False
     interface: str = "none"
     automatic_interface: bool = False
@@ -40,6 +38,10 @@ class LaunchRequest:
     web_console_session: dict | None = None
     applications: list[str] | None = None
     switch_config: bool = False
+    global_session: bool = False
+    initial_agent_mode: str | None = None
+    managed_interface: str | None = None
+    workflow_owner_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -64,19 +66,17 @@ def build_launch_plan(request: LaunchRequest, cfg) -> LaunchPlan:
     from ucagent.core.agent.settings import execution_config, launch_settings
     cfg = execution_config(cfg)
     role = agent_role(cfg)
-    if request.master and role == "global":
-        raise ValueError("Multi-agent execution is not supported in Master mode")
     backend_class = get_backend_class(cfg)
     start_mcp = "mcp" in request.services
     launch = launch_settings(cfg)
     interface = ("tui" if request.automatic_interface and not request.emulate_config
                  and not launch.exit_on_completion else request.interface)
-    mode = ("master" if request.master else "console" if interface != "none"
+    if request.managed_interface is not None:
+        interface = request.managed_interface
+    mode = ("console" if interface != "none"
             else "service" if request.services else "once")
-    default_model = (mode == "once" and not request.emulate_config and not request.prepare_only
+    default_model = (mode == "once" and not request.emulate_config
                      and role != "global")
-    model_commands = {name for spec in DEFERRED_COMMANDS if spec.model
-                      for name in (spec.name, *spec.aliases)}
     startup_commands = list(request.commands)
     if role == "global" and not request.applications and not request.task_options.get("initial_workflow"):
         if launch.loop:
@@ -85,8 +85,7 @@ def build_launch_plan(request: LaunchRequest, cfg) -> LaunchPlan:
     elif role != "global" and launch.loop:
         startup_commands.append("loop" + (" " + shlex.quote(launch.loop_msg) if launch.loop_msg else ""))
     commands = [*startup_commands, *cfg.get_value("init_cmds", [])]
-    model_requested = not request.emulate_config and not request.prepare_only and (default_model or any(
-        tokens and tokens[0] in model_commands for tokens in (shlex.split(command) for command in commands)))
+    model_requested = not request.emulate_config and validate_model_startup(cfg, commands, automatic=default_model)
     managed = backend_class.capabilities.managed_sessions
     if model_requested and backend_class.requires_mcp and not start_mcp and not managed:
         raise ValueError(f"backend={cfg.agent.backend.key_name!r} requires '--mcp-server' or '--mcp-server-no-file-tools': "

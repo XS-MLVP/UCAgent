@@ -31,7 +31,7 @@
       + (flags.length ? ` <span class="uc-stage-flags">[${flags.join(' ')}]</span>` : '') + '</span>';
   }
 
-  /** Count completion and skip flags; legacy snapshots without flags remain unknown. */
+  /** Count completion and skip flags; snapshots without flags remain unknown. */
   function progress(agent) {
     const rows = agent.task_list?.task_list?.stage_list;
     const stages = Array.isArray(rows) ? rows : [];

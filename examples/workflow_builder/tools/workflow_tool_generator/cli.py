@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import argparse
 
-from .core import ToolGenerationError, generate_tools, generate_tools_from_specs
+from .core import EXISTING_POLICIES, ToolGenerationError, generate_tools, generate_tools_from_specs
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -18,11 +18,10 @@ def main(argv: list[str] | None = None) -> int:
         dest="spec_paths",
         help="Generate a tool implementation from this tool_spec path; repeatable",
     )
-    parser.add_argument("--overwrite", action="store_true", help="Overwrite existing generated tool files")
     parser.add_argument(
         "--existing-policy",
-        choices=("create_only", "refresh_scaffold", "force_replace"),
-        default=None,
+        choices=EXISTING_POLICIES,
+        default="create_only",
         help="Policy for existing generated files; defaults to create_only.",
     )
     parser.add_argument("--no-update-config", action="store_true", help="Do not update config.yaml tool registration")
@@ -32,7 +31,6 @@ def main(argv: list[str] | None = None) -> int:
             report = generate_tools_from_specs(
                 args.workflow_root,
                 spec_paths=args.spec_paths,
-                overwrite=args.overwrite,
                 existing_policy=args.existing_policy,
                 update_config=not args.no_update_config,
             )
@@ -40,7 +38,6 @@ def main(argv: list[str] | None = None) -> int:
             report = generate_tools(
                 args.workflow_root,
                 tool_names=args.tools,
-                overwrite=args.overwrite,
                 existing_policy=args.existing_policy,
                 update_config=not args.no_update_config,
             )

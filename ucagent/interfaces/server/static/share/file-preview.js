@@ -206,7 +206,7 @@ window.UCAgentFilePreview = (() => {
     const {path, kind, extension, subRoot} = page.dataset;
     const url = new URL(location.href);
     const workspace = url.searchParams.get("sub_workspace") || "";
-    // Forward only the browser's query. A Global proxy adds private actor selectors upstream.
+    // Forward only the browser's query. The Sub path already identifies its attempt.
     document.getElementById("file-preview-raw").search = url.search;
     if (kind === "image" || kind === "html") {
       renderMedia(page, kind, path, document.title, workspace, subRoot);

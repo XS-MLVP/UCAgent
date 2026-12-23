@@ -58,7 +58,7 @@ def check_generation_output(cfg, context, kind):
         require_clean_output(root, output)
     except FileExistsError:
         project = read_workspace_identity(root)
-        if not project or project["mode"] != "single" or not project.get("prepared"):
+        if not project or project.get("agent_mode") != "single" or not project.get("prepared"):
             raise
         info = load_ucagent_info(str(root))
         ref = f"rtl2spec:{kind}-design-document"

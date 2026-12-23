@@ -215,7 +215,7 @@ Execute `Check Artifacts`, then run `Verify Repair`, and check residual processe
 
 ### 3.17 `Clean Temporary Files`
 
-Only clean temporary content in `WORKSPACE_ROOT/tmp/` allowed by the protocol. List the cleanup scope before execution; do not delete change_history, logs explicitly required by the user, or profiles used by running processes. When involving historical versions, obtain explicit user permission first.
+Only clean temporary content in `WORKSPACE_ROOT/tmp/` allowed by the protocol. List the cleanup scope before execution; do not delete inc_runs, logs explicitly required by the user, or profiles used by running processes. When involving historical versions, obtain explicit user permission first.
 
 ### 3.18 Command Combinations and Priority
 

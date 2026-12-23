@@ -53,7 +53,7 @@ jobs:
       - name: Install UCAgent and pytest
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e . pytest build 'setuptools>=80' setuptools-scm wheel
+          python -m pip install -e . pytest build 'setuptools>=80' setuptools-scm wheel 'tomlkit>=0.13,<1'
 
       - name: Enable WebKit file preview tests
         if: matrix.python-version == '3.12'

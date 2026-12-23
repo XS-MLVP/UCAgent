@@ -19,7 +19,7 @@ def test_package_data_declares_every_runtime_resource_type() -> None:
                 for path in root.glob(pattern) if path.is_file()}
     assert not any(path.startswith("applications/") for path in included)
     assert {
-        "setting.yaml", "SKILL.md", "core/locales/zh.yaml", "core/multi_agent/global_agent/workflow.yaml",
+        "setting.yaml", "SKILL.md", "core/locales/zh.yaml", "core/orchestration/global.yaml",
         "interfaces/terminal/tui/styles/default.tcss",
         "interfaces/server/static/surfer/surfer_bg.wasm", "interfaces/server/templates/master.html",
     } <= included

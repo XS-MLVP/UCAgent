@@ -139,10 +139,10 @@ def test_scoped_active_counts_exclude_other_pages_and_history(tmp_path):
     store = TaskStore(tmp_path)
     try:
         for index in range(120):
-            store.tasks[str(index)] = {'task_id': str(index), 'workflow': 'app:flow', 'source_workspace': '/project/dut',
+            store.tasks[str(index)] = {'task_id': str(index), 'workflow': 'app:flow', 'agent_role': 'super', 'source_workspace': '/project/dut',
                                       'process_status': 'running', 'execution': 'waiting_human' if index == 119 else 'running'}
-        store.tasks['history'] = {'task_id': 'history', 'workflow': 'app:flow', 'source_workspace': '/project/dut', 'process_status': 'stopped'}
-        store.tasks['other'] = {'task_id': 'other', 'workflow': 'app:flow', 'source_workspace': '/project-other', 'process_status': 'running'}
+        store.tasks['history'] = {'task_id': 'history', 'workflow': 'app:flow', 'agent_role': 'super', 'source_workspace': '/project/dut', 'process_status': 'stopped'}
+        store.tasks['other'] = {'task_id': 'other', 'workflow': 'app:flow', 'agent_role': 'super', 'source_workspace': '/project-other', 'process_status': 'running'}
         store.flush()
         assert store.active_counts(['/project'], ['app:flow']) == {'active': 120, 'waiting_human': 1}
         for key, root in [('single', '/project/Adder'), ('nested', '/project/other/DUT'), ('external', '/src/DUT')]:
@@ -430,6 +430,15 @@ def test_final_sub_beats_delayed_active_snapshot_and_attempts_stay_separate(tmp_
         store.save_sub('task', 'run', {**sub, 'status': 'cancelled', 'final': True, 'captured_at': 102})
         latest = store.sub_page('task')['subs'][0]
         assert latest['sub_attempt'] == 2 and latest['status'] == 'running' and 'tools' not in latest
+        from ucagent.runtime.views.management import ManagementViews
+        from ucagent.runtime.task_contracts import TaskNotFound
+        views = ManagementViews(store, None)
+        prior = views.sub_detail('task', 'run', sub['sub_id'], 1)
+        assert prior['sub_attempt'] == 1 and prior['readonly'] and prior['status'] == 'cancelled'
+        assert prior['tools'] == [{**sub['tools'][0], 'is_hot': False}]
+        with pytest.raises(TaskNotFound):
+            views.sub_detail('task', 'run', sub['sub_id'], 3)
+        assert {r['sub_attempt'] for r in store.sub_page('task')['subs']} == {1, 2}
     finally:
         store.db.close()
 

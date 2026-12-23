@@ -190,7 +190,7 @@ class MultiAgentService(RecoveryControl):
         self.history_id = saved["history_id"] if saved else uuid4().hex
         if not re.fullmatch(r"[a-f0-9]{32}", self.history_id):
             raise ValueError("Invalid multi-agent history identity")
-        history_path = self.workspace / ".ucagent" / "multi_agent" / "history" / (self.history_id + ".sqlite3")
+        history_path = self.workspace / ".ucagent" / "sessions" / "history" / (self.history_id + ".sqlite3")
         self.history_db = RecordDatabase(history_path)
         self.past_subs = self.history_db.collection("subs", index=lambda row: {"owner": row["plan_id"], "client": row.get("client_id", ""), "business": row["sub_id"]})
         self.history_meta = self.history_db.collection("metadata")
@@ -1476,12 +1476,13 @@ class MultiAgentService(RecoveryControl):
         """A successful control tool, not provider text, decides whether Super must yield."""
         return bool(self.planning and (self.planning["submitted"] or self.planning["paused"]))
 
+    def check_model_permission(self):
+        if not getattr(self.agent, "agent_model_enabled", True):
+            raise ValueError("Super model execution is disabled. External planners can use SubAgentTool.")
+
     def plan_turn(self, *, final=False, chat=None):
         """Run one real bounded Super model turn; only its tools may produce a plan."""
-        from ucagent.core.backends.blank import BlankBackend
-        if isinstance(self.agent.backend, BlankBackend):
-            raise ValueError("Automatic multi-agent planning requires a non-blank Super backend; "
-                             "an external MCP Super may submit plans through SubAgentTool instead")
+        self.check_model_permission()
         with self._cv:
             if self.planning is not None:
                 raise RuntimeError("A supervisor planning turn is already active")
@@ -1515,6 +1516,7 @@ class MultiAgentService(RecoveryControl):
             if chat is not None:
                 prompt = "Answer the user about the current task. This is a read-only conversation: do not dispatch, pause, cancel or advance work. Explain verified facts and distinguish reports from evidence."
                 context.update(user_instruction=chat, recovery=self.recovery_status(), phase="chat")
+            self.agent.execution_session.acquire()
             messages = [self.agent.backend.get_system_message(prompt),
                         self.agent.backend.get_human_message(json.dumps(context, ensure_ascii=False, default=str),
                                                              display_text=planning_message(context))]
@@ -1555,12 +1557,12 @@ class MultiAgentService(RecoveryControl):
                 self.planning = None
                 self.emit("supervisor_finished", stage_index=turn["stage_index"],
                           backend_turns=turn.get("backend_turns", 0),
-                          model_rounds=turn["rounds"] if self.agent.backend.capabilities.model_rounds else None,
+                          model_rounds=turn["rounds"] if self.agent.backend and self.agent.backend.capabilities.model_rounds else None,
                           tool_calls=turn["calls"], failed=failed)
 
     def start_workflow(self, instruction=None, *, _admitted=False):
         """Start one managed Super loop; MCP clients need not poll to advance it."""
-        from ucagent.core.backends.blank import BlankBackend
+        self.check_model_permission()
         if self.issue:
             return self.status()
         if not _admitted:
@@ -1572,8 +1574,6 @@ class MultiAgentService(RecoveryControl):
                 return self.status()
             if self._workflow_lock.locked() or (self.workflow_thread and self.workflow_thread.is_alive()):
                 return self.status()
-            if isinstance(self.agent.backend, BlankBackend):
-                raise ValueError("StartWorkflow requires a non-blank Super backend; external MCP planners use SubAgentTool")
             if self.agent.is_work_busy():
                 raise RuntimeError("A model operation is already active")
             self.agent.set_break(False)
@@ -1593,6 +1593,7 @@ class MultiAgentService(RecoveryControl):
 
     def run_workflow(self, message=None):
         """Own the Super planning/result loop and retain ownership through model shutdown."""
+        self.check_model_permission()
         if self.issue:
             return self.status()
         self.execution_gate()

@@ -701,23 +701,6 @@ def test_resume_unreadable_evidence_stays_paused_until_repaired(tmp_path, monkey
         agent._startup_cleanup.close()
 
 
-def test_resume_rejects_incomplete_checkpoint_contract_without_overwriting(tmp_path):
-    """Old pause evidence cannot establish the current stage's saved file versions."""
-    import json
-    agent = make_agent(tmp_path)
-    agent.multi_agent.set_issue("operator", "Paused", "Continue")
-    agent._startup_cleanup.close()
-    checkpoint = tmp_path / ".ucagent/multi_checkpoint.json"
-    progress = tmp_path / ".ucagent/ucagent_info.json"
-    previous_progress = progress.read_bytes()
-    checkpoint.write_text(json.dumps({"version": 1}))
-    previous_checkpoint = checkpoint.read_bytes()
-    with pytest.raises(ValueError, match="unified workflow progress"):
-        make_agent(tmp_path, no_history=False)
-    assert checkpoint.read_bytes() == previous_checkpoint
-    assert progress.read_bytes() == previous_progress
-
-
 @pytest.mark.parametrize("multi", [False, True])
 @pytest.mark.parametrize("progress_file", [None, "workflow_progress.json"])
 def test_unified_progress_restores_stage_batch_and_super(tmp_path, multi, progress_file):
@@ -741,8 +724,6 @@ def test_unified_progress_restores_stage_batch_and_super(tmp_path, multi, progre
         batch = saved["stages_info"]["0"]["meta_data"]["batches"]["0:outputs"]
         assert batch["gen_task_list"] == ["out/first.txt"]
         assert batch["tbd_task_list"] == ["out/second.txt"]
-        assert not (tmp_path / ".ucagent/multi_checkpoint.json").exists()
-        assert not list((tmp_path / ".ucagent").glob("batch_checkpoint_*.json"))
         if progress_file:
             assert not (tmp_path / ".ucagent/ucagent_info.json").exists()
         if multi:

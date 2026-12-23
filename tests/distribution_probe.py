@@ -62,7 +62,7 @@ def probe(expected_root, workspace):
     from ucagent.launcher.global_agent import configure_agent_sessions
     from ucagent.launcher.plan import LaunchRequest
     from ucagent.launcher.preparation import prepare_launch
-    from ucagent.runtime.agent_sessions import AgentSessions
+    from ucagent.runtime.global_session.sessions import GlobalSession
     from ucagent.runtime.events import EventBuffer
     from ucagent.util.config import Config, LAUNCH_CONFIG, load_runtime_config, resolve_user_config_file
     from ucagent.util.test_tools import ucagent_lib_path
@@ -108,7 +108,7 @@ def probe(expected_root, workspace):
         (work / "Adder").mkdir(parents=True)
         (work / "Adder/Adder.v").write_text("module Adder; endmodule\n")
         task = resolve_task_configuration(str(work), "Adder", applications=[application],
-            cfg_override={"skill.use_skill": skills, "common.agent.backend.key_name": "blank"}, seed=0)
+            cfg_override={"skill.use_skill": skills, "common.agent.backend.key_name": "langchain"}, seed=0)
         imports = [str(path) for plugin in task.plugins
                    for path in (plugin.python_import_root, *plugin.extra_python_import_roots) if path is not None]
         resources = prepare_resources(task, runtime_hooks=create_plugin_runtime_hooks(task.plugins),
@@ -140,7 +140,7 @@ def probe(expected_root, workspace):
     for config_name in (None, "custom.yaml"):
         project = workspace / ("global-default" if config_name is None else "global-configured")
         project.mkdir()
-        flags = [str(project), "--agent-mode", "multi", "--backend", "opencode", "--tui"]
+        flags = ["global", str(project), "--agent-mode", "multi", "--backend", "opencode", "--tui"]
         if config_name:
             (workspace / config_name).write_text("multi:\n  super:\n    agent: {cmd_timeout: 37}\n")
             flags.extend(["--config", str(workspace / config_name)])
@@ -152,12 +152,12 @@ def probe(expected_root, workspace):
         runtime = None
         try:
             with patch("ucagent.launcher.global_agent.MasterTaskClient.discover", return_value=client), \
-                    patch.object(AgentSessions, "start"):
+                    patch.object(GlobalSession, "start"):
                 runtime = configure_agent_sessions(agent, prepared)
             assert plan.interface == "tui"
             assert agent.global_service.list_launch_profiles()["standard"]["backend"] is None
             source = workspace / "toffee-ut-ut-False"
-            task = runtime.start_super({"workflow": "toffee-ut:ut", "dut_name": "Adder",
+            task = runtime.start_workflow({"workflow": "toffee-ut:ut", "dut_name": "Adder",
                 "source_workspace": str(source), "instruction": "Verify Adder with ToffeeUT"})
             assert task["process_status"] == "waiting"
             assert client.row["config"] == (str(workspace / config_name) if config_name else None)

@@ -98,8 +98,8 @@
 2. `eval/applied_changes.json` 的逐文件记录必须保存 `backup.existed`、`backup.path`、`backup.sha256` 和 `backup.created_at`。
 3. 目标在部署前不存在时记录 `backup.existed=false`，不得伪造可以恢复的旧文件。
 4. 部署调用本身失败时，检查工具返回的替换和回滚结果。已完成部署之后，验证失败不会自动恢复此前版本。
-5. 禁止用普通文件工具直接修改历史文件或部署记录。版本恢复、删除由用户操作；恢复时被替换版本的备份和旧档存放在 `tmp/change_history/`。
-6. 保留 `tmp/inc_runs/` 与 `tmp/change_history/`。历史版本证据以部署时的 `approval_provenance` 和 `supersedes` 链为准，新部署仍须使用当前有效批准。
+5. 禁止用普通文件工具直接修改历史文件或部署记录。版本恢复、删除由用户操作；恢复时被替换版本的备份存放在 `tmp/inc_runs/<restore_id>/history/`。
+6. 保留 `tmp/inc_runs/`。历史版本证据以部署时的 `approval_provenance` 和 `supersedes` 链为准，新部署仍须使用当前有效批准。
 
 ## 修改授权与版本管理
 
@@ -139,7 +139,7 @@
 8. 部署成功只能标记 `fix_applied_pending_recheck`。
 9. 不得直接把原 finding 标记为 resolved。
 10. 完成后必须重新运行对应 tools、checkers、flow 或 env 评估确认问题是否真正修复。
-11. 静态审计仍能复现的每条 critical/high 问题须分别记录为 `status=open`，在 `requirement_refs` 中保留精确 `rule_id`，在证据中保留 `path` 和 `location`。只有本轮确实部署、该问题已不再复现且全量及专项检查均通过时，才标记 `fix_applied_pending_recheck`。
+11. 静态审计仍能复现的每条 critical/high 问题须分别记录为 `status=open`，在 `finding.rule_id` 中保留精确的审计规则编号，在同一条 `evidence` 中保留 `path` 和 `location`。只有本轮确实部署、该问题已不再复现且全量及专项检查均通过时，才标记 `fix_applied_pending_recheck`。
 12. `make check` 的 `returncode` 只有等于 `0` 才算通过。任何非零返回码、超时、
     命令工具错误或缺失返回码都必须使 `INC-REGRESSION`、`INC-RECHECK` 和整体增量
     验收失败；即使其余测试全部通过，也不得写成 `passed` 或 `passed_with_findings`。

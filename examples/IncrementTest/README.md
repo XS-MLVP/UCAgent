@@ -5,11 +5,10 @@
 
 ```bash
 make baseline
-make prepare
 make verify
 ```
 
-`make baseline` 在默认管理根 `workspace/increment-test/` 下分配一个编号任务，准备并启动原版验证。目录名包含 `task-N@Adder@toffee-ut@ut@baseline`。若已准备好基线，运行 `make resume_baseline` 续跑。完成后退出 TUI，再运行 `make prepare`，用 `Adder_new.v` 和 `Adder_new_README.md` 准备名为 `changed` 的编号任务。`make verify` 启动或续跑新版验证。可用 `PROJECT_ROOT` 选择另一个管理根。
+`make baseline` 在默认管理根 `workspace/increment-test/` 下分配一个编号任务，准备并启动原版验证。目录名包含 `task-N@Adder@toffee-ut@ut@baseline`。若已准备好基线，运行 `make resume_baseline` 续跑。完成后退出 TUI，再运行 `make verify`，用 `Adder_new.v` 和 `Adder_new_README.md` 启动名为 `changed` 的编号任务。再次执行会校验输入并续跑。可用 `PROJECT_ROOT` 选择另一个管理根。
 
 两次准备均要求新的任务名。可通过 `BASELINE_NAME` 和 `CHANGED_NAME` 修改默认名称。续跑会先核对相应版本的 RTL 和 README，保留已有结果。
 

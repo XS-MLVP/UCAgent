@@ -58,7 +58,7 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
     read_config = partial(get_config, config_file, workspace=configuration_workspace, config_cwd=config_cwd)
     new_renderer = partial(ConfigFileRender, environment=environment)
     discovery = read_config(discovery_overrides(cfg_override), renderer=new_renderer(discover=True))
-    from ucagent.core.multi_agent.mode import agent_role
+    from ucagent.core.agent.mode import agent_role
     role = agent_role(discovery)
     discovery.update_template({"WORKSPACE": configuration_workspace, "DUT": dut_name, "OUT": output or ""})
     search_paths = configured_plugin_search_paths(discovery)
@@ -80,8 +80,11 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
     global_catalog = None
     candidates = loaded
     if role == "global":
-        from ucagent.core.multi_agent.global_agent.catalog import GlobalWorkflowCatalog
-        global_catalog = GlobalWorkflowCatalog(discovery, plugins=loaded)
+        from ucagent.core.task.catalog import WorkflowCatalog
+        from ucagent.core.agent.settings import plain
+        from ucagent.core.orchestration.session_contracts import GlobalPolicy
+        policy = GlobalPolicy.model_validate(plain(discovery.get_value("global.policy", {})))
+        global_catalog = WorkflowCatalog(discovery, plugins=loaded, allowed_workflows=policy.allowed_workflows)
         candidates = list(global_catalog.plugins.values())
     app_loaded, selected = resolve_application_selection(
         app_selectors, candidates, search_paths=search_paths, check_dependencies=role != "global")
@@ -99,10 +102,10 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
             initial_workflow = global_catalog.resolve(workflow_ref).ref
         normalized = [str(Path(item.selector).resolve()) if Path(item.selector).exists() else item.selector
                       for item in global_catalog.plugins.values()]
-        workflow_config_file = str(Path(__file__).resolve().parents[1] / "multi_agent" / "global_agent" / "workflow.yaml")
+        workflow_config_file = str(Path(__file__).resolve().parents[1] / "orchestration" / "global.yaml")
         cfg_override = list(cfg_override or []) if isinstance(cfg_override, list) else [cfg_override or {}]
         cfg_override.append({
-            "multi.global.policy.application_selectors": normalized,
+            "launch.catalog.application_selectors": normalized,
             "applications": [],
             "stage": [], "manager_tools": [], "template": None,
             "output": "mission", "write_dirs": ["mission"],
@@ -139,6 +142,19 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
     # Catalog providers supply configuration data without activating runtime contributions.
     sources = {item.plugin.name: item for item in [*config_applications, *loaded]}
     pinned_sources = pinned_application_sources(environment)
+
+    def workflow_context(cfg, values):
+        """Distinguish workflow-derived options from user-supplied fields."""
+        options = cfg.get_value("runtime_options")
+        if not hasattr(options, "as_dict"):
+            raise ValueError("runtime_options must be a mapping")
+        supplied = set(options.as_dict())
+        enabled = options.get_value("agent_model_enabled")
+        context = resolve_workflow_template_context(template_context_factory, cfg, values)
+        if cfg.get_value("runtime_options.agent_model_enabled") is not enabled:
+            raise ValueError("Workflow context cannot change runtime_options.agent_model_enabled")
+        cfg.__dict__["_runtime_option_names"].update(set(cfg.runtime_options.as_dict()) - supplied)
+        return context
 
     def application_root(name):
         """Resolve data providers without activating their runtime contributions."""
@@ -181,7 +197,7 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
         values["OUT"] = output
         cfg.update_template(values)
         try:
-            context = resolve_workflow_template_context(template_context_factory, cfg, values)
+            context = workflow_context(cfg, values)
         except Exception as error:
             if preview.pending:
                 raise ConfigReferenceError("Workflow template values depend on unresolved references: " + "; ".join(preview.pending)) from error
@@ -194,7 +210,7 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
         output = output if output is not None else cfg.get_value("output") or "output"
         values = {"OUT": output, "DUT": dut_name, "Version": __version__, "WORKSPACE": workspace}
         cfg.update_template(values)
-        context = resolve_workflow_template_context(template_context_factory, cfg, values)
+        context = workflow_context(cfg, values)
         resolved_values = cfg.template_overwrite.as_dict()
         resolved_values.update(context)
         cfg.update_template(resolved_values)
@@ -213,14 +229,16 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
     cfg.seed = seed if seed is not None else random.randint(1, 999999)
     cfg._temp_cfg = values
     cfg.freeze()
-    from ucagent.core.multi_agent.super_agent.contracts import load_settings
-    load_settings(cfg, workspace)
-    from ucagent.core.multi_agent.global_agent.session_contracts import load_global_settings
-    load_global_settings(cfg)
+    if role == "super":
+        from ucagent.core.multi_agent.super_agent.contracts import load_settings
+        load_settings(cfg, workspace)
+    elif role == "global":
+        from ucagent.core.orchestration.session_contracts import load_global_settings
+        load_global_settings(cfg)
     resolve_guide_doc_copy_policy(cfg)
     resolve_plugin_guide_doc_copy_policy(cfg)
     return TaskConfiguration(cfg, workspace, dut_name, output, tuple(loaded), workflow_config_file,
         workflow_ref, docs, skills, template_dir, template_target, template_context_factory,
         context, tuple(dict.fromkeys(keys)), initial_workflow,
-        cfg.get_value("multi.global.policy.launch_root") if agent_role(cfg) == "global" else None, global_catalog, canonical_applications, initial_applications, initial_plugins)
+        configuration_workspace if role == "global" else None, global_catalog, canonical_applications, initial_applications, initial_plugins)
 

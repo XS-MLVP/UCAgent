@@ -45,7 +45,7 @@ ucagent toffee-ut workspace Mux --source examples/Mux \
   --backend opencode --tui --loop
 ```
 
-如果由外部客户端驱动任务，则用 `--backend blank --no-embed-tools --mcp-server --mcp-server-port -1 --human` 启动每个实例（省略 `--loop`）。接着在各实例控制台输入 `mcp_server_status`，把输出的 `endpoint.url` 加上 `/mcp` 填入各自的客户端即可。详见 [MCP 接入](../01_start/03_mcp_mode.md)。
+如果由外部客户端驱动任务，则用 `--no-loop --override runtime_options.agent_model_enabled=False --no-embed-tools --mcp-server --mcp-server-port -1 --human` 启动每个实例（省略 `--loop`）。接着在各实例控制台输入 `mcp_server_status`，把输出的 `endpoint.url` 加上 `/mcp` 填入各自的客户端即可。详见 [MCP 接入](../01_start/03_mcp_mode.md)。
 
 ## 4. 用 tmux 管理会话
 
@@ -67,8 +67,8 @@ tmux attach-session -t ucagent_multi
 在两个终端分别启动后，再到各自对话里指定要验证的源码路径（如 `examples/Adder`），无需手动复制到项目根目录：
 
 ```bash
-make multi MULTI_BACKEND=opencode WORKSPACE=workspace_A
-make multi MULTI_BACKEND=opencode WORKSPACE=workspace_B
+make global GLOBAL_BACKEND=opencode WORKSPACE=workspace_A
+make global GLOBAL_BACKEND=opencode WORKSPACE=workspace_B
 ```
 
 每个根目录拥有自己的 `.ucagent/`、`global/`、`task-*/` 和 `log/`；停止 A 不影响 B，各项目可以分别拥有 `task-1`。使用原 workspace 是续跑原项目，不是另建独立项目。完整规则见[任务工作区](../02_usage/15_workspaces.md)。
@@ -77,7 +77,7 @@ make multi MULTI_BACKEND=opencode WORKSPACE=workspace_B
 
 一个 Master 展示同一管理根下的任务。不同管理根分别启动 Master。**Launch** 可以选择外部来源目录或上传输入文件，任务仍保存在当前管理根。
 
-需要统一排队时，从 **Launch** 提交任务。Single 可以使用本地进程、Docker、Docker Swarm 或 Kubernetes，Multi 使用本地进程。达到 `master_api.max_task_count` 上限后，新提交的任务进入等待队列。上面直接从 CLI 启动的 Single 可以在同根 Master 查看，不经过该队列。详见 [Master 模式](../01_start/04_master_mode.md)和 [Web Master 使用指南](../02_usage/07_web_master.md)。
+需要统一排队时，从 **Launch** 提交任务。Single 可以使用本地进程、Docker、Docker Swarm 或 Kubernetes，Multi 使用本地进程。达到 `management.max_task_count` 上限后，新提交的任务进入等待队列。上面直接从 CLI 启动的 Single 可以在同根 Master 查看，不经过该队列。详见 [Master 模式](../01_start/04_master_mode.md)和 [Web Master 使用指南](../02_usage/07_web_master.md)。
 
 ## 6. 排障
 

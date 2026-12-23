@@ -19,7 +19,7 @@
 
 ### 如何同时运行多个独立项目？
 
-给每个项目指定独立的[工作区](15_workspaces.md)。例如，第一个 Global 已使用 `./workspace` 时，在另一个终端执行 `ucagent workspace_B --agent-mode multi --backend opencode --tui`。两个项目可以分别暂停和恢复。其他方式见[多实例并发执行](../04_case/01_multirun.md)。
+给每个项目指定独立的[工作区](15_workspaces.md)。例如，第一个 Global 已使用 `./workspace` 时，在另一个终端执行 `ucagent global workspace_B --backend opencode --tui`。两个项目可以分别暂停和恢复。其他方式见[多实例并发执行](../04_case/01_multirun.md)。
 
 ### 为什么启动提示 active controller 或工作区身份冲突？
 
@@ -34,7 +34,7 @@
 
 ### 长时间运行的任务，关闭界面后还会继续吗？
 
-关闭 [Web Master](07_web_master.md) 的浏览器标签页不会停止托管任务。在 Global 输入 `/quit` 则取决于谁启动了管理服务：连接已有 Master 时只退出当前视图；由 Global 创建 Master 时，会结束它管理的执行并保存进度。详见 [Global 退出规则](13_global_agent.md#从另一终端查看)。
+关闭 [Web Master](07_web_master.md) 标签页、离开任务 TUI 或在 Global 首页输入 `/quit`，都不会停止已提交的任务。用 `ucagent attach <任务目录>` 重新接入。需要结束执行时，在 Tasks 里选择对应任务并点击 **Stop**。Global 的退出与接入方式见[从另一终端查看](13_global_agent.md#从另一终端查看)。
 
 ### Check 失败怎么办？
 

@@ -36,7 +36,7 @@ class MyCustomTool(UCTool):
 
 ```bash
 workspace=$(mktemp -d)
-ucagent "$workspace" demo --override 'applications=[]' --override 'stage=[]' --backend blank --tui \
+ucagent "$workspace" demo --override 'applications=[]' --override 'stage=[]' --no-loop --override runtime_options.agent_model_enabled=False --tui \
   --append-py-path "$PWD" --ex-tools my_tools.MyCustomTool
 ```
 

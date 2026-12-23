@@ -61,7 +61,7 @@ REQUIRED_FIELDS: dict[str, type] = {
 }
 
 
-REQUIRED_CONFIG_FIELDS = ["applications", "runtime_options", "common", "tools", "mission", "stage"]
+REQUIRED_CONFIG_FIELDS = ["applications", "template_overwrite", "common", "tools", "mission", "stage"]
 
 
 def load_yaml_config(path: str | Path) -> dict[str, Any]:
@@ -912,7 +912,7 @@ def generate_runtime_config(data: dict[str, Any]) -> str:
         tools = {}
     config = {
         "applications": [],
-        "runtime_options": {
+        "template_overwrite": {
             "workflow_mode": "empty",
             "guide_docs": raw_config.get("guide_docs", ["guide_doc/overview.md"]),
         },
@@ -1484,7 +1484,7 @@ import sys
 from pathlib import Path
 import yaml
 
-REQUIRED_FIELDS = ["applications", "runtime_options", "common", "tools", "mission", "stage"]
+REQUIRED_FIELDS = ["applications", "template_overwrite", "common", "tools", "mission", "stage"]
 KNOWN_EXTENSIONLESS_FILES = {"Makefile", "Dockerfile", "requirements"}
 PLACEHOLDER_RE = re.compile(r"(?<!\{)\{([A-Za-z_][A-Za-z0-9_]*)\}(?!\})")
 BUILTIN_PLACEHOLDERS = {"DUT", "OUT", "Version"}
@@ -1523,14 +1523,14 @@ def main():
     if missing:
         print(f"CFG-003: config.yaml 缺少必要字段: {', '.join(missing)}")
         return 1
-    metadata = data["runtime_options"]
+    metadata = data["template_overwrite"]
     if data["applications"] != [] or set(data).intersection({"workflow", "paths", "model", "checkers", "guide_docs"}):
         print("CFG-003: use applications: [] and keep build metadata in the spec, not at config root")
         return 1
     if (not isinstance(metadata, dict) or metadata.get("workflow_mode") not in ("empty", "default", "inc", "eval")
             or not isinstance(metadata.get("guide_docs"), list)
             or any(not isinstance(item, str) or not item.strip() for item in metadata["guide_docs"])):
-        print("CFG-003: runtime_options requires workflow_mode (empty/default/inc/eval) and guide_docs as a list of nonempty paths")
+        print("CFG-003: template_overwrite requires workflow_mode (empty/default/inc/eval) and guide_docs as a list of nonempty paths")
         return 1
     tools = data.get("tools")
     if not isinstance(tools, dict):
@@ -1801,16 +1801,12 @@ def check_one(path):
     if entry_path.stem != data["name"]:
         return False, f"TOOL-SPEC-011: 工具名和文件名不一致: {data['name']} vs {entry_path.name}"
 
-    canonical_inputs = data.get("inputs")
-    legacy_inputs = data.get("input")
-    if canonical_inputs is not None and legacy_inputs is not None and canonical_inputs != legacy_inputs:
-        return False, f"TOOL-SPEC-007: input 与 inputs 定义冲突: {path}"
-    spec_inputs = canonical_inputs if canonical_inputs is not None else legacy_inputs
+    spec_inputs = data.get("inputs")
     if not isinstance(spec_inputs, list):
-        return False, f"TOOL-SPEC-007: input/inputs 格式错误: {path}"
+        return False, f"TOOL-SPEC-007: inputs 格式错误: {path}"
     for item in spec_inputs:
         if not isinstance(item, dict):
-            return False, f"TOOL-SPEC-007: input/inputs 条目必须是 mapping: {path}"
+            return False, f"TOOL-SPEC-007: inputs 条目必须是 mapping: {path}"
         input_name = str(item.get("name", "")).strip()
         input_type = str(item.get("type", "")).strip().lower()
         if input_name == "params" and input_type in {"string", "str"}:
@@ -1974,12 +1970,10 @@ def check_one(spec_path):
         return False, f"TOOL-STATIC-011: 工具 name 与 tool_spec.name 不一致: {tool.name} vs {spec.get('name')}"
     if not isinstance(tool.input_schema, dict):
         return False, "TOOL-STATIC-009: input_schema 必须是 dict"
-    canonical_inputs = spec.get("inputs")
-    legacy_inputs = spec.get("input")
-    if canonical_inputs is not None and legacy_inputs is not None and canonical_inputs != legacy_inputs:
-        return False, f"TOOL-STATIC-012: input 与 inputs 定义冲突: {spec_path}"
-    spec_inputs = canonical_inputs if canonical_inputs is not None else legacy_inputs
-    spec_input_names = [item.get("name") for item in (spec_inputs or []) if isinstance(item, dict)]
+    spec_inputs = spec.get("inputs")
+    if not isinstance(spec_inputs, list):
+        return False, f"TOOL-STATIC-012: inputs 必须是列表: {spec_path}"
+    spec_input_names = [item.get("name") for item in spec_inputs if isinstance(item, dict)]
     missing_inputs = [name for name in spec_input_names if name not in tool.input_schema]
     if missing_inputs:
         return False, f"TOOL-STATIC-012: input_schema 与 tool_spec.inputs 不一致: {', '.join(missing_inputs)}"
@@ -3470,7 +3464,7 @@ def generate_docs_readme(data: dict[str, Any]) -> str:
 
 在工作流根目录运行 `make configure`，用 `make configure-check` 确认 Python 与 UCAgent 路径。
 执行 `make check` 验证工程，再用 `make check_example` 核对示例输入。两项检查都通过后，
-按 [快速启动](01快速启动.md) 运行示例。若 `config.yaml` 的 `runtime_options.workflow_mode`
+按 [快速启动](01快速启动.md) 运行示例。若 `config.yaml` 的 `template_overwrite.workflow_mode`
 仍是 `empty`，本次只验证环境和阶段入口，不能据此认定业务已经完成。
 
 ## 文档地图

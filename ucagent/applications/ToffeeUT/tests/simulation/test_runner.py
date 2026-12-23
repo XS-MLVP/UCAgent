@@ -372,11 +372,11 @@ def test_last(shared_group):
     assert (project / "ut_project" / reports["html"]).is_file()
 
 
-def test_runtime_rejects_legacy_metadata(monkeypatch):
-    """The single venv cannot silently mix two distributions that own the toffee import."""
-    from importlib import metadata
-    real_version = metadata.version
-    monkeypatch.setattr(metadata, "version", lambda name: "1.0" if name == "pytoffee" else real_version(name))
+def test_runtime_rejects_shadowed_toffee(tmp_path, monkeypatch):
+    """The actual imported module must belong to the distribution reporting the version."""
+    import toffee
+
+    monkeypatch.setattr(toffee, "__file__", str(tmp_path / "toffee/__init__.py"))
     with pytest.raises(ValueError, match="冲突"):
         runtime_info()
 

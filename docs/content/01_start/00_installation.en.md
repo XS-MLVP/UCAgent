@@ -64,6 +64,20 @@ Formal, RTL2Spec, DesignWithPPA, and ACT4 are not distributed in the framework w
 
 ![Application discovery in the checkout, with toffee-ut on the last line](available-apps.png)
 
+### Install independent applications from the same checkout {#local-wheels}
+
+The standard independent packages require `UCAgent>=2.6.0,<4.0.0`. To test a development checkout outside the repository, build the framework and applications together in a fresh virtual environment. From the Git repository root, choose a new output directory for each build.
+
+```bash
+python -m pip install build 'setuptools>=80' 'setuptools-scm>=8' wheel 'tomlkit>=0.13,<1' packaging
+python make/build_local.py dist/local
+python -m pip install dist/local/*.whl
+python -m pip check
+ucagent --list-apps
+```
+
+The command includes uncommitted source changes and new files visible to Git. It produces six wheels in a temporary build tree. Install just the framework and the applications you need, such as `dist/local/ucagent-*.whl dist/local/ucagent_formal-*.whl`. All wheels share a `+src.<id>` suffix. Each application requires the exact framework build at installation and startup. Rebuild and reinstall the set after edits. Avoid adding the same installed applications to `plugin.search_paths`. These wheels are for local use only.
+
 ## 3. Configure the model backend {#3-configure-the-model-backend}
 
 The following steps use OpenCode V2. For direct model API access, follow [LangChain configuration](../02_usage/01_direct.md#1-configure-the-model) instead. If you need the OpenCode command-line client, use the [official installer](https://opencode.ai/docs/):
@@ -115,7 +129,7 @@ python -m ucagent --version
 python -m ucagent --list-apps
 ```
 
-Confirm that `pip check` reports `No broken requirements found` and that the version prints correctly. If using an application, check that it is listed. If using OpenCode, confirm the model replied in step 3.
+Confirm that `pip check` reports `No broken requirements found` and that the version prints correctly. If using an application, check that it is listed. If using OpenCode, confirm the model replied in step 3. If your uv environment omits pip, run `uv pip check` to verify dependencies.
 
 **ToffeeUT tutorial checks:** Look for `toffee-ut` in the list, then check the simulation tools:
 

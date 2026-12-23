@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import shutil
 
-from ..workspace.specifications import contracts, read_spec
+from ..workspace.specifications import contracts
 from .report_index import ISSUE_TEXT_FIELDS, case_report_identity, case_slug, validate_rtl_issue
 from ..simulation.build_receipts import (
     matches_native_build,
@@ -16,7 +16,7 @@ from ..simulation.build_receipts import (
     validate_package_receipts,
 )
 from .publication_records import check_origin_binding, read_origin
-from .report_documents import FOLLOWUP_FILES, case_result, reader_report, write_original_files
+from .report_documents import FOLLOWUP_FILES, case_result
 from .waveform_views import WAVE_SUFFIXES, case_view, replay_files, view_urls
 from ..workspace.layout import project_layout
 from ..workspace.paths import cached_digest, direct_path as _direct, local_path, source_identity, write_json
@@ -124,31 +124,22 @@ def prepare_review(workspace, project, dut, reports, output, mode='reproduce', *
     selected, ids, runs = {}, set(), set()
     for argument in reports:
         given = _direct(argument)
-        folder = given if given.is_dir() else given.parent if given.name in ('report.md', 'README.md') else None
+        folder = given if given.is_dir() else given.parent if given.name == 'report.md' else None
         candidate = folder / 'report.md' if folder else given
         name = case_slug(candidate)
         identity = case_report_identity(candidate)
         if not identity:
             raise ValueError(f'CASE 名称无效：{given}。{_SOURCE_NEEDED}')
         open_dir = root / 'docs/bugs/open'
-        report = _direct(open_dir / name / 'report.md') if folder else given
-        if not report.is_file() or not folder:
-            # Flat historical records are only consumed by this existing
-            # debugging path; they are never moved or written by intake.
-            flat = _direct(open_dir / (name + '.md'))
-            report = flat if folder or flat.exists() else given
+        report = _direct(open_dir / name / 'report.md')
         if not report.is_file() or not given.exists():
             raise ValueError(f'找不到维护中的 CASE：{report}。{_SOURCE_NEEDED}')
-        origin = read_origin(workspace, project, report) if report.name == 'report.md' else None
-        report_sha = origin['files']['report.md'] if origin else cached_digest(report)
-        if not folder and given != report and cached_digest(given) != report_sha:
-            raise ValueError(f'维护中的 CASE 与 {report} 内容不一致；请保持原件与报告一致。')
-        issue = origin['issue'] if origin else read_spec(report, 'issue')
+        origin = read_origin(workspace, project, report)
+        report_sha = origin['files']['report.md']
+        issue = origin['issue']
         run, nodes = issue.get('run'), issue.get('nodeids')
         if not isinstance(run, str) or not re.fullmatch(r'results/[a-zA-Z0-9][a-zA-Z0-9_.-]*', run):
             raise ValueError(f'{report}：issue 必须登记一个已登记的 results/<run-id>。')
-        if folder and not origin and folder.parent.name != Path(run).name:
-            raise ValueError(f'导出的 CASE 文件夹无法对应原始 run {run}。')
         if not isinstance(nodes, list) or len(nodes) != 1 or not isinstance(nodes[0], str):
             raise ValueError(f'{report}：issue 必须只绑定一个失败 nodeid。')
         node, pair = nodes[0], (identity['bug'], identity['case'])
@@ -224,20 +215,18 @@ def prepare_review(workspace, project, dut, reports, output, mode='reproduce', *
     native_builds = native_build_records(checked['manifest'])
     registered = {}
     for node, (report, _, _, issue, origin) in sorted(selected.items()):
-        if origin:
-            check_origin_binding(origin, project, dut, record, report, node)
+        check_origin_binding(origin, project, dut, record, report, node)
         row = cases['cases'].get(node)
         if not row or row['status'] not in {'FAIL', 'ERROR', 'XPASS'}:
             raise ValueError(f'{run} 中没有 {node} 的已登记原始失败。')
         test, separator, item = node.partition('::')
         test_path = _relative(root, test)
         allowed_tests = [root / path for path in layout['tests']]
-        if (not separator or not item or not any(test_path.is_relative_to(p) for p in allowed_tests)
-                or test not in sources):
-            # Legacy independent reviews also allow actual shared self-tests.
-            if (not separator or not item or test not in sources or not row['selftest']
-                    or not test_path.is_relative_to(root / 'testbenches/shared/tests')):
-                raise ValueError(f'{node}：测试来源必须属于已登记的测试环境身份。')
+        if row['selftest']:
+            allowed_tests.append(root / 'testbenches/shared/tests')
+        if (not separator or not item or test not in sources
+                or not any(test_path.is_relative_to(p) for p in allowed_tests)):
+            raise ValueError(f'{node}：测试来源必须属于已登记的测试环境身份。')
         native_seed = row.get('declared_native_seed')
         if native_seed is not None and (type(native_seed) is not int or native_seed != seed):
             raise ValueError(f'{node}：声明的原生 seed 与原始请求 seed 冲突。')
@@ -339,9 +328,6 @@ def prepare_review(workspace, project, dut, reports, output, mode='reproduce', *
             independent_sources[name] = copies[name]
             confirmed_requirements[row['id']] = name
     if preflight:
-        for report, _, _, _, origin in selected.values():
-            if not origin:
-                reader_report(report)
         return {'availability': 'replayable', 'comparable_build': bool(recipe and rtl_inputs)}
 
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -377,31 +363,23 @@ def prepare_review(workspace, project, dut, reports, output, mode='reproduce', *
                     pass
                 else:
                     registered[node]['rtl_requirement'] = issue['requirement']
-            if origin:
-                files = origin['files']
-                dest.mkdir(parents=True)
-                for name, sha in files.items():
-                    target = dest / name
-                    shutil.copyfile(_direct(report.with_name(name)), target)
-                    if cached_digest(target) != sha:
-                        raise ValueError(f'复核准备期间 CASE 材料发生变化：{report.with_name(name)}。')
-            else:
-                prose, bound = reader_report(report)
-                if bound != issue:
-                    raise ValueError(f'复核准备期间 CASE 绑定发生变化：{report}。')
-                files = write_original_files(workspace, project, dut, report, prose, issue, checked, dest, historical=True)
+            files = origin['files']
+            dest.mkdir(parents=True)
+            for name, sha in files.items():
+                target = dest / name
+                shutil.copyfile(_direct(report.with_name(name)), target)
+                if cached_digest(target) != sha:
+                    raise ValueError(f'复核准备期间 CASE 材料发生变化：{report.with_name(name)}。')
             if cached_digest(report) != report_sha:
                 raise ValueError(f'复核准备期间 CASE 报告发生变化：{report}。')
-            if folder and folder != report.parent:
+            if folder != report.parent:
                 supplied = _pack_files(folder)
                 # Re-check only the original UT material; never import a previous review's conclusions.
                 for later in FOLLOWUP_FILES | replay_files(folder.name):
                     supplied.pop(later, None)
-                if not origin and 'README.md' in supplied and 'report.md' not in supplied:
-                    supplied['report.md'] = supplied.pop('README.md')
                 if files != supplied:
                     raise ValueError(f'导出的 CASE 文件夹与已核实的原件不一致：{folder}。')
-            if origin and not managed:
+            if not managed:
                 # An independent handoff has a different signing root and URL. Derive its views
                 # from verified observations, never re-sign user-supplied metadata or change the source.
                 files = dict(files)

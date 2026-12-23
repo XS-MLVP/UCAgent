@@ -133,7 +133,7 @@ def test_mcp_result_display_uses_existing_tool_projection(action, payload, visib
                               status=lambda: payload)
     arguments = {}
     if action == "global":
-        service.dispatch = lambda *args, **kwargs: payload
+        service.execute = lambda *args, **kwargs: payload
         tool = GlobalTool(name="ListAgents", description="List tasks", args_schema=NoArgs,
                           service=service, action="list_agents")
     elif action == "check":

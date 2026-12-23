@@ -199,7 +199,6 @@ def require_inventory(
 def main() -> int:
     missing = [relative for relative in REQUIRED if not (DOCS / relative).is_file()]
     assert not missing, f"missing required documentation: {missing}"
-    assert not (ROOT / "docs").exists(), "legacy local documentation directory was not removed"
 
     failures: list[str] = []
     documents = sorted(DOCS.rglob("*.md"))

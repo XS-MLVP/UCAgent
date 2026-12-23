@@ -62,12 +62,11 @@ def _collect_mcp_tools(agent: Any, no_file_ops: bool) -> List[Any]:
 class McpServer:
     """Own one ready MCP application and its graceful background-thread shutdown."""
 
-    def __init__(self, tools, *, cfg, host="127.0.0.1", port=5000, no_file_ops=False, logger=None, bearer_token=None):
+    def __init__(self, tools, *, cfg, host="127.0.0.1", port=5000, no_file_ops=False, bearer_token=None):
         """Accept filtered tools and configuration without constructing an agent or debugger."""
         self.bearer_token = bearer_token
         self.tools = list(tools)
         self.cfg = cfg
-        self.logger = logger
         self.log_actor = None
         self.host = host
         self.port = port
@@ -103,7 +102,6 @@ class McpServer:
             try:
                 server = create_verify_mcps(
                     tools, host=self.host, port=self.port,
-                    logger=self.logger,
                     **({"bearer_token": self.bearer_token} if self.bearer_token else {}),
                 )
             except Exception as error:

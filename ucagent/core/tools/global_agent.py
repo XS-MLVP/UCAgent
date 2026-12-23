@@ -2,7 +2,8 @@
 from typing import Any, Literal
 from pydantic import Field
 from ucagent.core.tools.uctool import UCTool, EmptyArgs
-from ucagent.core.multi_agent.global_agent.session_contracts import SuperRequest, StrictContract
+from ucagent.core.orchestration.session_contracts import OrchestrationRequest
+from ucagent.core.task.contracts import StrictContract
 
 class DUTArgs(StrictContract):
     """Filter candidate DUT names without selecting a workflow."""
@@ -15,7 +16,7 @@ class AgentListArgs(StrictContract):
 
 class AgentArgs(StrictContract):
     """Address a business task by its stable Master identifier."""
-    task_id: str = Field(min_length=1, description="Stable task ID returned by StartSuper or ListAgents.")
+    task_id: str = Field(min_length=1, description="Stable task ID returned by StartWorkflowTask or ListAgents.")
 
 class AgentStatusArgs(AgentArgs):
     """Read the current state and optionally one output channel."""
@@ -55,32 +56,33 @@ class GlobalTool(UCTool):
         try:
             if self.action == "list_workflows": return self.service.list_workflows()
             if self.action == "list_launch_profiles": return self.service.list_launch_profiles()
-            if self.action == "start_super": kwargs = {"request": SuperRequest.model_validate(kwargs)}
-            return self.service.dispatch(self.action, **kwargs)
+            if self.action == "start_workflow": kwargs = {"request": OrchestrationRequest.model_validate(kwargs)}
+            if self.service.execute is None:
+                raise RuntimeError("Global session is not ready")
+            return self.service.execute(self.action, **kwargs)
         except (ValueError, KeyError, RuntimeError) as error:
             return {"accepted": False, "error": str(error)[:2000],
                     "next_action": "Inspect ListDUTs, ListWorkflows or AgentStatus and correct the request."}
 
     def display_result(self, content):
         """Render shared task facts using the concise Global presentation."""
-        from ucagent.core.multi_agent.global_agent.display import session_summary
+        from ucagent.core.orchestration.display import session_summary
         return session_summary(content)
 
-def global_tools(agent):
+def global_tools(service):
     """Build the Global capability set without exposing arbitrary launch controls."""
-    service = agent.global_service
     specs = [
         ("ListDUTs", "Find DUT sources and prepared workspaces. Use exact source_workspace when names are ambiguous.", DUTArgs, "list_duts"),
         ("ListWorkflows", "List available workflow purposes, inputs and outputs.", EmptyArgs, "list_workflows"),
-        ("ListLaunchProfiles", "List trusted Super execution profiles.", EmptyArgs, "list_launch_profiles"),
-        ("StartSuper", "Start a Super. A user-specified task_name selects or creates that named Super. Reuse and continue a compatible unfinished task, reuse accepted results, or prepare a new task when needed. For a known task, use ContinueSuper. Status and completion arrive automatically; do not poll.", SuperRequest, "start_super"),
+        ("ListLaunchProfiles", "List trusted workflow execution profiles.", EmptyArgs, "list_launch_profiles"),
+        ("StartWorkflowTask", "Start a workflow in single or multi mode. A user-specified task_name selects or creates that named task. Reuse and continue a compatible unfinished task, reuse accepted results, or prepare a new task when needed. For a known task, use ContinueWorkflowTask. Status and completion arrive automatically; do not poll.", OrchestrationRequest, "start_workflow"),
         ("ListAgents", "Inspect Single and Super tasks. Match user names to the returned IDs and ask if ambiguous. Follow cursor when has_more is true; use AgentStatus for details.", AgentListArgs, "list_agents"),
         ("AgentStatus", "Inspect one Agent's current stage, errors, requested output and accepted artifacts.", AgentStatusArgs, "agent_status"),
         ("AgentHistory", "Read execution or Sub history in pages; select client_id and sub_id for an exact archived result.", AgentHistoryArgs, "agent_history"),
-        ("ContinueSuper", "Continue or restart the original Single or Super task with saved progress. Running tasks keep running; exited processes are relaunched automatically. Supply any user reply in message. After cancellation, a new user instruction can continue the task; notifications cannot authorize continuation. Follow-up status arrives automatically. Budget grants and reviews use operator controls.", ContinueArgs, "continue_super"),
-        ("PauseSuper", "Stop or pause current work while keeping the Single or Super process available. Use for stop, pause, or stop for now; the user need not explicitly ask to keep the process. Active Subs are interrupted; ContinueSuper resumes saved progress. If pause is unavailable, report that state; never substitute CancelSuper or restart the task to pause it. Notifications do not authorize pausing.", AgentArgs, "pause_super"),
-        ("MessageSuper", "Queue guidance for the next planning boundary; this does not resume a paused task.", MessageArgs, "message_super"),
-        ("CancelSuper", "End the current execution and shut down the Single or the Super and its Subs only when the user explicitly requests end, cancel, terminate, or process shutdown. A plain stop or pause request uses PauseSuper. Interpret each task separately in a mixed request. Files and history remain; ContinueSuper can relaunch later. Shutdown is asynchronous; report the returned state. Notifications do not authorize ending execution.", AgentArgs, "cancel_super"),
+        ("ContinueWorkflowTask", "Continue or restart the original Single or Super task with saved progress. Running tasks keep running; exited processes are relaunched automatically. Supply any user reply in message. After cancellation, a new user instruction can continue the task; notifications cannot authorize continuation. Follow-up status arrives automatically. Budget grants and reviews use operator controls.", ContinueArgs, "continue_workflow"),
+        ("PauseWorkflowTask", "Stop or pause current work while keeping the Single or Super process available. Use for stop, pause, or stop for now; the user need not explicitly ask to keep the process. Active Subs are interrupted; ContinueWorkflowTask resumes saved progress. If pause is unavailable, report that state; never substitute CancelWorkflowTask or restart the task to pause it. Notifications do not authorize pausing.", AgentArgs, "pause_workflow"),
+        ("MessageWorkflowTask", "Queue guidance for the next planning boundary; this does not resume a paused task.", MessageArgs, "message_workflow"),
+        ("CancelWorkflowTask", "End the current execution and shut down the Single or the Super and its Subs only when the user explicitly requests end, cancel, terminate, or process shutdown. A plain stop or pause request uses PauseWorkflowTask. Interpret each task separately in a mixed request. Files and history remain; ContinueWorkflowTask can relaunch later. Shutdown is asynchronous; report the returned state. Notifications do not authorize ending execution.", AgentArgs, "cancel_workflow"),
         ("ReadAgentArtifact", "Read an accepted output, rechecking its digest.", ArtifactArgs, "read_agent_artifact"),
     ]
     return [GlobalTool(name=n, description=d, args_schema=s, action=a, service=service) for n,d,s,a in specs]

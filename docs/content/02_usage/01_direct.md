@@ -57,14 +57,14 @@ common:
 
 ## 2. 准备工作区
 
-按所选工作流的要求准备[任务工作区](15_workspaces.md)。运行[文档生成示例](../03_develop/08_mini_example.md)时，完成模型配置后可直接回到该示例。以下 ToffeeUT 示例按[单任务指南](../01_start/02_normal_mode.md)准备 RTL、规格和 `workspace/task-1@Adder@toffee-ut@ut/` 工作区。
+按所选工作流准备[任务输入](15_workspaces.md)。下面使用[单任务指南](../01_start/02_normal_mode.md)中的 `Adder/` 源码和规格目录。如果使用[文档生成示例](../03_develop/08_mini_example.md)，配置好模型后回到该示例。
 
 ## 3. 直接使用 CLI
 
-用 LangChain 后端启动已经准备好的工作区：
+从项目目录使用 LangChain 后端新建任务并启动验证。
 
 ```bash
-ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single \
+ucagent toffee-ut workspace Adder --source Adder --agent-mode single \
   --backend langchain --tui --loop
 ```
 

@@ -133,7 +133,7 @@ def test_formal_stage_tasks_and_planning_without_script_dependency(tmp_path, mon
     (tmp_path / "Block/Block.sv").write_text("module Block(input a, output b); assign b=~a; endmodule\n")
     agent = VerifyAgent(workspace=str(tmp_path), dut_name="Block", output="formal_test",
         plugins=[load_plugin(str(PLUGIN_PATH))], applications=["formal:formal"],
-        cfg_override=[{"common.agent.backend.key_name": "blank"}, {"skill.use_skill": skills},
+        cfg_override=[{"common.agent.backend.key_name": "langchain"}, {"skill.use_skill": skills},
                       {"common.agent.langfuse.enable": False},
                       {"vmanager.llm_suggestion.check_fail_refinement.enable": False},
                       {"vmanager.llm_suggestion.check_pass_refinement.enable": False}],

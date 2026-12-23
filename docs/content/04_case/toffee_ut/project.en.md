@@ -1,13 +1,13 @@
 
 # Inside a ToffeeUT verification project
 
-When you inherit a directory, look for `workspace.json`—its parent directory is the **Toffee project**, which holds tests, specifications, and run results. The **task workspace** passed to `ucagent` holds the raw inputs, runtime guides, and task progress alongside the project. By default, the Toffee project lives at `ut_project/` inside the workspace.
+When you inherit a directory, look for `workspace.json`—its parent directory is the **Toffee project**, which holds tests, specifications, and run results. Master allocates a **task workspace** for each new task. It holds the raw inputs, runtime guides, and task progress alongside the project. By default, the Toffee project lives at `ut_project/` inside the workspace.
 
 ## Find the task workspace {#workspace}
 
 | How you started | Where to look |
 | --- | --- |
-| [Direct single launch](../../01_start/02_normal_mode.md) | The workspace passed on the command line, e.g. `workspace/task-1@Adder@toffee-ut@ut/` |
+| [Direct single launch](../../01_start/02_normal_mode.md) | The numbered directory allocated under the management root, e.g. `workspace/task-1@Adder@toffee-ut@ut/` |
 | [Request in Global](../../01_start/first_verification.md) | Follow the task ID to its Super workspace under the project (the default example uses `workspace/task-1@Adder@toffee-ut@ut/`). |
 | Web Master | Look up the directory in **Tasks**. `.ucagent/workspace.json` identifies the task and `ut_project/workspace.json` describes the Toffee project. |
 
@@ -33,7 +33,9 @@ To resume an unfinished task, keep `.ucagent/` and the original `--output` flag 
 
 ## Resolve relative paths {#paths}
 
-Take `ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --output ut_project`:
+To resume an existing, stopped Adder task, substitute its actual task directory in this command.
+
+`ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --output ut_project`
 
 | Where the path appears | Relative to | Example |
 | --- | --- | --- |

@@ -11,7 +11,7 @@
 
 ```mermaid
 flowchart LR
-    G[Global 接收任务] --> A[Super A 执行工作流]
+    G[Global 接收任务] --> A[Single A 执行工作流]
     A --> V[验收阶段与产物摘要]
     V --> D[Global 判断下一步]
     D -->|目标已满足| R[汇总结果]
@@ -19,15 +19,16 @@ flowchart LR
     B --> V
 ```
 
-无需手动编写 DAG：彼此独立的工作流会并行启动，依赖上游产物的工作流会在上游验收通过后再启动。所有工作流都受 Global 的工作流目录、启动 profile、并发数和请求预算限制，配置方式见 [Global Agent](13_global_agent.md)。
+无需手动编写 DAG：彼此独立的工作流会并行启动，依赖上游产物的工作流会在上游验收通过后再启动。Global 通过共享目录和启动 Profile 选择任务，Master 核验输入、并发数与请求预算，配置方式见 [Global Agent](13_global_agent.md)。 每一段可独立选择 `agent_mode`。下例演示 Single 交给 Multi，反向交付和多条上游汇合也按每份输入的执行编号核验。
 
 ## 产物交接
 
-Global 调用 `StartSuper` 时，通过 `inputs` 指定目标工作流声明的输入路径及其来源。以下示例假设 `ListWorkflows` 中存在声明了 `inputs/payload.json` 的 `example:consume`，且上游任务已产出并验收 `result_a/payload.json`（实际使用时请将工作流、DUT 来源和执行标识替换为真实查询结果）：
+Global 调用 `StartWorkflowTask` 时，通过 `inputs` 指定目标工作流声明的输入路径及其来源。以下示例假设 `ListWorkflows` 中存在声明了 `inputs/payload.json` 的 `example:consume`，且上游任务已产出并验收 `result_a/payload.json`（实际使用时请将工作流、DUT 来源和执行标识替换为真实查询结果）：
 
 ```json
 {
   "workflow": "example:consume",
+  "agent_mode": "multi",
   "dut_name": "DUT",
   "source_workspace": "sources/DUT",
   "instruction": "Increment the validated value and check the result.",
@@ -41,4 +42,4 @@ Global 调用 `StartSuper` 时，通过 `inputs` 指定目标工作流声明的�
 }
 ```
 
-输入映射需要与目标工作流声明的输入一一对应。每个来源通过 `task_id` 和 `client_id` 锁定某次成功执行后已验收的文件；复制到目标独立工作区时会再次校验摘要，供下游以只读方式使用（未通过验收或校验不匹配的产物无法作为输入）。`StartSuper` 返回只说明任务已受理，任务最终是否成功仍取决于工作流 Checker 和运行回执。
+输入映射需要与目标工作流声明的输入一一对应。每个来源通过 `task_id` 和 `client_id` 锁定某次成功执行后已验收的文件；复制到目标独立工作区时会再次校验摘要，供下游以只读方式使用（未通过验收或校验不匹配的产物无法作为输入）。`StartWorkflowTask` 返回只说明任务已受理，任务最终是否成功仍取决于工作流 Checker 和运行回执。

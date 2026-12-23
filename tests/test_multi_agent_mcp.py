@@ -91,7 +91,7 @@ def test_command_subs_are_parallel_isolated_and_never_use_langchain(tmp_path, mo
         for i, role in enumerate(["author", "reviewer"]):
             assert (tmp_path / f"out/{i}.txt").read_text() == "evidence " + role
             sub_id = result["plans"]["parallel"]["task_refs"][f"t{i}"]
-            directory = tmp_path / f".ucagent/multi_agent/{agent.session_id.hex}/{sub_id}/1"
+            directory = tmp_path / f".ucagent/sessions/{agent.session_id.hex}/{sub_id}/1"
             assert role + " command prompt" in (directory / "prompt.txt").read_text()
             assert (directory / "workspace/unpublished.txt").exists()
         assert not (tmp_path / "unpublished.txt").exists()

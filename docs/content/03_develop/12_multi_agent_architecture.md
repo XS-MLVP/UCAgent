@@ -6,37 +6,43 @@
 ## 角色、进程与源码所有权
 
 ```text
-Global 宿主：持久对话、目录、任务复用与结果通知
-  └─ 共享 Master：准备、启动队列、生命周期、历史与结果验收
-  └─ Super 子进程：一个工作流、StageManager、规划和委派
-       └─ Sub 执行会话：授权范围、角色工具、后端与提交
+CLI / Make          Web Launch          Global（可选的跨工作流编排）
+    └───────────────────┴──────────────────┘
+                        ↓
+         同一管理根的 Master 管理准备、排队、派发、历史和验收
+              ├─ Single 进程执行一个工作流
+              └─ Super 进程执行一个工作流
+                   └─ Sub 会话执行授权范围内的子任务
 ```
 
-上图按职责划分，并不意味着每个角色都要起一个独立的 Python 进程：Super 是独立子进程，Sub 会话由 Super 调度，命令行后端则会再启动各自的 CLI 进程。LangChain 与命令行后端共用同一套授权和验收边界，不会用提示词约定代替实际隔离。
+Single 和 Super 分别持有一个 RuntimeHost 和一份 StageManager 状态。TUI、Console 和浏览器通过运行视图读取同一次执行，按会话保存目录和事件游标。Super 调度 Sub 会话，命令行后端还可启动自己的子进程。关闭界面或 Global 不会停止已有任务。
 
 | 代码位置 | 所有权 |
 | --- | --- |
-| `ucagent/core/multi_agent/mode.py` | 公开 single/multi 模式与内部 Super 身份校验 |
-| `ucagent/core/multi_agent/global_agent/` | 工作流目录、启动参数定义、角色工具、产物回执验证 |
-| `ucagent/runtime/agent_sessions.py` | 持久会话引用、兼容任务发现、任务操作与通知 |
+| `ucagent/core/agent/mode.py` | 公开 single/multi 模式与内部 Super 身份校验 |
+| `ucagent/core/task/` | 应用工作流目录、启动 Profile、业务摘要、输入引用和回执契约 |
+| `ucagent/core/orchestration/` | Global 的请求、策略、DUT 选择和会话工作流 |
+| `ucagent/runtime/management/settings.py` | 预览和派发共用配置覆盖顺序，Master 最后绑定执行身份 |
+| `ucagent/runtime/global_session/sessions.py` | 持久会话引用、兼容任务发现、任务操作与通知 |
 | `ucagent/runtime/task_contracts.py` / `agent_view.py` | 与传输无关的任务客户端接口、Global 与独立 TUI 共用的状态视图 |
+| `ucagent/runtime/management/` | `MasterManagement` 持有同一管理根的写锁、队列、准备作业、监控循环和证据验收状态 |
 | `ucagent/runtime/task_queue.py` | 同一份任务记录的排队顺序、会话并行与资源容量规则 |
 | `ucagent/runtime/task_store.py` / `workflow_evidence.py` | 管理记录的恢复式提交、历史与预算；退出证据复核及只读产物发布 |
-| `ucagent/runtime/agent_events.py` / `events.py` | Global 输入/结果串行投递、有界恢复窗口和实时事件缓冲 |
-| `ucagent/interfaces/server/api_master/` | Web/Multi 共用的 HTTP 路由、执行器与准备/relaunch 协调；`task_client.py` 实现 HTTP 适配 |
+| `ucagent/runtime/global_session/events.py` / `ucagent/runtime/events.py` | Global 输入/结果串行投递、有界恢复窗口和实时事件缓冲 |
+| `ucagent/interfaces/server/api_master/` | HTTP 路由、文件选择、启动选项、进程和容器适配、续跑检查。`task_client.py` 实现 HTTP 客户端 |
 | `ucagent/interfaces/server/api_cmd/` | 统一运行状态、事件、操作、暂停、指导与审核接口 |
 | `ucagent/core/multi_agent/super_agent/service.py` | 计划、Sub 调度、取消、执行结束后的验收 |
 | `ucagent/core/multi_agent/super_agent/supervisor.py` | StageDriver、阶段授权 lease、独占写入与 step token |
 | `ucagent/core/multi_agent/super_agent/sub.py` | Sub 工具绑定、输入输出边界和提交前条件 |
 | `ucagent/core/agent/session.py` / `ucagent/core/backends/cmdline.py` | 后端执行会话、客户端端点/配置/进程生命周期 |
 
-启动层负责组装这些组件并注入服务端点和启动能力，核心模块不会反向导入运行层或界面层来起网络服务。multi 模式下的跨工作流选择由 Global 负责，见[工作流接力](../02_usage/12_workflow_handoff.md)。
+启动层负责组装这些组件并注入服务端点和启动能力，核心模块不会反向导入运行层或界面层来起网络服务。Global 可以编排 Single 和 Multi 工作流，见[工作流接力](../02_usage/12_workflow_handoff.md)。
 
 ## 工作区路径与所有权
 
 `util/workspace_identity.py` 分配编号并校验身份。`launcher/preparation.py` 持有执行锁，分开传递 `launch_root` 和运行目录。Single 和 Super 使用任务目录的 `.ucagent/workspace.json`，Global 使用 `global/.ucagent/global.json`。
 
-`runtime/executions.py` 保存本机执行快照与私有回环端点。`api_master/workspaces.py` 只发现同根编号 Single，核对目录身份与当前执行，复用任务历史和 CMD 代理。`interfaces/server/workspace_client.py` 为 TUI 提供本机连接。Global 的离线任务树由 `SavedGlobalViews` 读取。
+`runtime/executions.py` 保存本机执行快照与私有回环端点。`runtime/management/continuation.py` 发现同根编号 Single，核对目录身份与当前执行，复用任务历史和 CMD 代理。`interfaces/terminal/remote.py` 为在线任务提供终端会话。`SavedTaskViews` 只读查询指定执行和 Sub 尝试，`SavedGlobalViews` 读取离线 Global 树。
 
 `runtime/task_workspaces.py` 为 Single 和 Super 构造同一种准备作业。CLI 在启动流程中等待准备完成，Make 转发 CLI 参数，Master 将准备作业放入现有任务队列。Web 的 `api_master/manual_launch.py` 负责表单与 DUT 来源适配，任务分配、准备、进程执行及恢复继续复用共享实现。
 
@@ -46,11 +52,39 @@ Master 将管理记录写入 `.ucagent/master_db/`，将自身控制状态写入
 
 ## Master 与 runtime 的边界
 
-`AgentSessions` 只通过 `TaskClient` 通信，不拼接 HTTP 路径、解析响应外壳或捕获 `requests` 异常（HTTP 适配器会把连接失败映射为 `TaskUnavailable`，任务不存在映射为 `TaskNotFound`）。Global 和独立 TUI 共用同一套状态视图；运行快照只用于展示，不会覆盖任务身份、进程状态或验收证据，也不会混入其他 client 的状态。
+`GlobalSession` 只通过 `TaskClient` 通信，不拼接 HTTP 路径、解析响应外壳或捕获 `requests` 异常（HTTP 适配器会把连接失败映射为 `TaskUnavailable`，任务不存在映射为 `TaskNotFound`）。Global 和独立 TUI 共用同一套状态视图；运行快照只用于展示，不会覆盖任务身份、进程状态或验收证据，也不会混入其他 client 的状态。
 
-Master 持有唯一的任务集合、启动锁和执行器，`TaskQueue` 直接基于这份集合排序和评估容量，没有第二套队列或任务库。`TaskStore` 和 `WorkflowEvidence` 不持有 Master 对象，只接收明确的数据与历史根目录。Master 监控循环负责探测进程和服务；Global 每轮最多读取 100 条变更和 100 个活动引用后再逐个查验最新状态，列表查询则只读取当前页，详情和待恢复请求只查目标任务的 CMD（因此列表状态可能滞后一个监控周期）。
+`WorkflowSelection` 单独表示工作流执行方式与编排关系。任务列表和详情按执行角色给出 `agent_mode`，`submission_source` 记录提交来源。关联 Global 时必须同时提供 `owner_session_id` 和 `request_id`。
 
-`ContinueSuper` 的进程选择与续跑由 `AgentSessions` 协调，并复用现有通知循环推进。待完成请求绑定当前 client 和原中断点，异步命令按 operation ID 轮询而不重复提交；成功恢复后不会自动吞掉新中断。取消操作会撤销待完成续跑；Global 重启时会把未完成的续跑标记为中断等待新请求。实际的启动、停止与配额仍由 Master 独占。
+| 入口 | 执行方式 | 当前启动路径 |
+| --- | --- | --- |
+| CLI 或 Make | Single | Master 准备和调度 Single，前台等待或接入 |
+| CLI 或 Make | Multi | Master 直接启动 Super，无需 Global |
+| Web Launch | Single | Master 排队并启动 Single |
+| Web Launch | Multi | Master 排队并启动 Super，直接提交的任务没有 Global 会话 |
+| Global | Multi | 按会话与请求提交 Super，可关联前序产物 |
+| Global | Single | 按会话与请求提交 Single，共用回执验收与输入绑定 |
+
+直接启动的 Super 共享并行上限，每个任务单独记录重试预算。Global 的 Super 并行上限按会话计算，启动预算按会话与请求计算。具名资源在同一管理根内共享，暂停后需等待 Sub 收拢才能释放。
+
+`MasterManagement` 独占管理根的写锁。独立宿主可以不打开端口，直接使用以下操作。
+
+| 操作 | 管理服务负责的行为 |
+| --- | --- |
+| `submit()` | 在同一把启动锁下查重、预留工作区、持久化排队记录 |
+| `dispatch()` 和 `start_local_process()` | 调度准备作业或调用宿主的启动函数。按需通过进程工厂启动本地子进程，保留 Single 文件日志或 Super 的有界诊断 |
+| `start_monitor()` 和 `refresh()` | 运行宿主提供的探测函数，检查本地进程组是否退出，发布准备结果，核验待处理证据，再派发排队任务 |
+| `stop_task()` | 在启动锁内核对执行标识，按当前状态取消排队、通知准备作业或停止运行中的进程 |
+| `retry_preparation()` | 核对执行和目录身份，归档未完成的文件，沿用任务编号分配新执行 |
+| `remove_task()` | 移除可删除的任务记录，保留历史和任务目录。取消排队中的续跑时恢复原执行 |
+
+默认启动的 `MasterApiServer` 管理自身创建的 Runtime。独立宿主也可先配置任务来源和执行器，启动 `MasterManagement` 的监控，再通过 `MasterApiServer(management=...)` 接入。每个管理根同时只能有一组监听器发布连接信息。停止外接 HTTP 服务会保留原监控、队列和写锁。宿主在监听器停止后关闭管理服务，等待监控和准备作业退出后释放写锁。本机 CLI 通过 `ensure_master` 发现或启动后台服务，Web 监听器借用该服务的管理实例。
+
+`tests/test_management_runtime.py` 覆盖无监听器运行、真实本地子进程、重试、归档和并发限制。`tests/test_api_master_websocket.py` 覆盖外接服务的关闭、重新接入及发布失败清理。
+
+Global 每轮最多读取 100 条变更和 100 个活动引用后再逐个查验最新状态，列表查询则只读取当前页，详情和待恢复请求只查目标任务的 CMD（因此列表状态可能滞后一个监控周期）。
+
+`ContinueWorkflowTask` 的进程选择与续跑由 `GlobalSession` 协调，并复用现有通知循环推进。待完成请求绑定当前 client 和原中断点，异步命令按 operation ID 轮询而不重复提交；成功恢复后不会自动吞掉新中断。取消操作会撤销待完成续跑；Global 重启时会把未完成的续跑标记为中断等待新请求。实际的启动、停止与配额仍由 Master 独占。
 
 源文件清单与通用复制共用排除规则，普通隐藏文件也会纳入摘要。Master 在入队时校验并保存清单，在准备前后重新比对，并在复制时核对实际写入的字节数；配置文件由已解析的业务配置摘要覆盖，因此切换模型供应商时仍可复用既有进度。一旦源码变更，任务会直接报错并要求重新提交，不会沿用旧指纹静默替换内容。
 
@@ -62,7 +96,7 @@ Master 持有唯一的任务集合、启动锁和执行器，`TaskQueue` 直接�
 
 ## 多 Agent 运行视图
 
-- `GlobalViews` 从当前 `AgentSessions` 读取任务树、计数和对话。初始页和增量都按工作流、源目录校验范围。任务翻页位置与变更水位分开保存，即使整批变更都被过滤，也要推进来源游标。已显示的任务移出范围后，界面移除该行并重读当前页。
+- `GlobalViews` 从当前 `GlobalSession` 读取任务树、计数和对话。初始页和增量都按工作流、源目录校验范围。任务翻页位置与变更水位分开保存，即使整批变更都被过滤，也要推进来源游标。已显示的任务移出范围后，界面移除该行并重读当前页。
 - `TaskViews` 让 Global 和独立 attach 共用 Super/Sub 详情和事件查询。执行由 `task_id` 和 `client_id` 确定，Sub 还需 `sub_id` 和 `sub_attempt`。重试后不能沿用旧尝试的统计或游标。暂时断连时可冻结同一身份的上次快照并标为只读。权限失败和记录删除必须向调用方报告。
 - `ManagementViews` 绑定当前 Master 的 `TaskStore` 和 `TaskQueue`，按页读取项目下的任务、执行历史和子项。每个 Master 独立查询自己的记录。服务端仍负责认证、发布、进程探测和退出后的日志收尾。
 
@@ -105,7 +139,7 @@ Sub 返回结果后，执行线程仍负责关闭工具与后端、校验受保�
 
 所有写入端停止后，`_accept_scope` 会重新计算产物摘要并调用 `StageDriver.finish`。普通根阶段执行原有最终门禁，纯分组根则在授权子阶段全部完成后自动收拢范围而不额外虚设父 Checker——这两种分支只是对应不同的阶段结构，业务正确性标准完全一致。
 
-Master 在 Super 实际退出后核验框架回执中的 task/workspace/client 身份、工作流、阶段和产物，并保存只读验收快照供 Global 引用。仅靠进程零退出码、模型口头声明“完成”或单独存在的回执都不算数，运行记录也不是供人工补写的恢复入口。
+分配本次执行的 Master 在 Single 或 Super 实际退出后核对回执身份、退出码、最终心跳、阶段完成与跳过标记以及产物摘要，再发布只读验收副本。额外的心跳接收方不参与验收。下游按任务、执行和路径读取副本，读取时再次核对回执身份、成功状态和文件摘要。仅靠进程零退出码、模型口头声明“完成”或单独存在的回执都不算数，运行记录也不是供人工补写的恢复入口。
 
 ## 取消、恢复与安全边界
 
@@ -113,7 +147,7 @@ Master 在 Super 实际退出后核验框架回执中的 task/workspace/client �
 
 - **文件范围与暂存快照**：`VerifyStage` 按原始声明统一解析阶段文件集合，读取门禁和恢复快照共用该规则。暂停快照覆盖已完成阶段及当前阶段，仅作为暂停时的比对基线，而非阶段完成凭据；启动时先恢复 `StageManager` 进度和 Super 中断状态，有中断时延迟当前 Checker 初始化直到文件比对完成。验收失效复用 `invalidate_from`，保留文件、历史及 `BatchTask` 检查点。
 - **进度文件与写入方式**：恢复状态统一保存在工作流进度文件中（默认 `.ucagent/ucagent_info.json`，也遵循 `vmanager.progress_file`），其中的 `multi_agent` 字段记录 Super 预算、待处理事项、指导和暂停证据；阶段身份取稳定的 `name`（不用随批次变化的标题），已恢复问题 ID 由恢复历史生成，批次清单存放在 `stages_info[index].meta_data.batches`。`StageManager` 是唯一的原子写入入口：嵌套或重叠更新会延迟到各方都完成后统一提交最新状态，且写入方不反向获取 Super 锁（注意这只保证状态一起落盘，不会把外部工具变成事务）。
-- **版本与格式边界**：运行配置、产物历史和 Master 管理记录仍由各自模块保存。若工作区中检测到旧版独立的 Super 或批次恢复文件，会在写入进度前直接报错拒绝——请用对应版本继续或新建工作区，系统不会自动迁移或覆盖旧运行数据。
+- **版本与格式边界**：运行配置、产物历史和 Master 管理记录仍由各自模块保存。
 
 阶段/子树任务继承工作流写策略；拆分文件任务使用声明输入/输出的私有副本，并在验证后发布产物。注意目录隔离、只读约束和 MCP 授权并非操作系统沙箱，外部 CLI 原生能力仍需独立受控，且端点凭据和生成配置不能写入公开诊断。
 
@@ -149,7 +183,7 @@ Master 在 Super 实际退出后核验框架回执中的 task/workspace/client �
 
 CMD 的 `operation_id` 必须属于当前执行器，不能仅凭业务结果包含 `id`/`state` 字段就复用。同步指导命令会返回一个可查询的已完成操作（其结果保存指导消息的排队状态），但命令受理并不代表指导已被消费。
 
-Super 历史保存在业务工作区的 `.ucagent/multi_agent/history/<history_id>.sqlite3` 中，进度文件记录对应的 `history_id`、累计指标和稳定预算身份（新工作流生成新身份，续跑沿用原身份）。归档过程仍消耗自动规划时间，人工等待和进程停止时间不计入剩余预算；原阶段和批次验收状态仍由 `StageManager` 管理，历史记录不作为批准恢复或补充预算的依据。
+Super 历史保存在业务工作区的 `.ucagent/sessions/history/<history_id>.sqlite3` 中，进度文件记录对应的 `history_id`、累计指标和稳定预算身份（新工作流生成新身份，续跑沿用原身份）。归档过程仍消耗自动规划时间，人工等待和进程停止时间不计入剩余预算；原阶段和批次验收状态仍由 `StageManager` 管理，历史记录不作为批准恢复或补充预算的依据。
 
 Multi 使用 `agent_role`、`sub_id`、`sub_attempt`、`task_ref` 和 `profile`，Super checkpoint 版本为 `3`，历史集合为 `subs`。Master、Super 和 Global 只使用当前格式的记录。遇到不兼容的数据，请保留原目录和证据，使用新管理根创建独立任务并重新验收。
 

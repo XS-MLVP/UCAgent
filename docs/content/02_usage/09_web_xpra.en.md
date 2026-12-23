@@ -13,10 +13,10 @@ The CMD service and applications can run on Linux hosts or Docker containers wit
 
 The CMD service can still start if Xpra is missing, and other APIs remain available. The management page will display prompts indicating missing programs or resources. The `status` endpoint checks executables, versions, and explicitly configured resource paths; when actually creating a session, it further checks whether the server and HTML5 service can start.
 
-Follow the CMD service's startup and authentication settings, for example, execute in Console:
+Xpra uses CMD authentication. From Master, open **Xpra** on the task page. To choose a direct address and password for a managed task, include this option at launch.
 
 ```text
-cmd_api_start --passwd your-password
+--export-cmd-api "127.0.0.1:8765 your-password"
 ```
 
 Direct access to `http://127.0.0.1:8765/api/xpra/` uses the same HTTP Basic authentication as the other CMD APIs (when no password is set on the CMD service, Xpra also allows passwordless access). HTML5 pages, static assets, and WebSockets follow the same policy, and passwords never appear in connection URLs. After signing in to CMD or Master on the management page, clicking **Open** verifies access from the session ID in the URL and connects automatically without re-entering an Xpra host, port, username, or password—though an unauthenticated browser must still sign in at the entry point first.
@@ -222,7 +222,7 @@ UCAGENT_RUN_XPRA_INTEGRATION=1 python -m pytest -q tests/test_api_xpra_full_runt
 
 The test builds a real DUT package from Adder RTL using Picker and Verilator, then loads the default workflow through the UCAgent CLI to verify CMD API and Xpra alongside both Web Terminal and Web Console modes—covering Console command execution, terminal I/O, authenticated Master proxying after heartbeat registration, GUI and Console session lifecycle, and process cleanup on clean exit.
 
-It uses the built-in `blank` backend without making model requests, and runs only when explicitly enabled; standard unit tests do not require a local Xpra server.
+It runs without requesting model work, and runs only when explicitly enabled; standard unit tests do not require a local Xpra server.
 
 ## Live and archived workspaces
 

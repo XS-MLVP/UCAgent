@@ -34,7 +34,7 @@ stage:
 用空后端在临时工作区遍历阶段配置。
 
 ```bash
-ucagent --backend blank --emulate-config --config task.yaml
+ucagent --emulate-config --config task.yaml
 ```
 
 检查输出中的配置加载、阶段描述和验收反馈。模拟会调用阶段的完成检查，配置中的 Checker 可以执行检查命令。依赖真实输入或交付物的检查，需要在任务工作区验证。

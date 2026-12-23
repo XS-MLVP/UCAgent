@@ -44,7 +44,7 @@
 |---|---|---|
 | Complete 提示 reference 未读取 | 只做了搜索或读取了替代路径 | 按配置逐项调用 ReadTextFile；目录先 PathList 后逐文件读取 |
 | Checker 连续失败 | 产物只满足文件存在，没有满足字段或证据契约 | 阅读完整 Checker 返回值和本阶段最小版本，修正生成逻辑后重跑；不得删除 Checker |
-| 增强 spec 后原有业务逻辑消失 | 错误使用 `force_replace` 或旧版 `overwrite=true` 重建了通用框架 | 停止继续覆盖，从历史或当前变更恢复真实实现；后续固定使用 `create_only`，只有摘要匹配的纯骨架允许 `refresh_scaffold` |
+| 增强 spec 后原有业务逻辑消失 | 错误使用 `force_replace` 重建了通用框架 | 停止继续覆盖，从历史或当前变更恢复真实实现；后续固定使用 `create_only`，只有摘要匹配的纯骨架允许 `refresh_scaffold` |
 | 配置任务已有新规则，但 ReadTextFile 仍读到旧阶段指导 | 父 Makefile 只初始化过 workspace 的 guide_doc，没有在后续启动同步维护者版本 | 检查 `prepare_input` 是否把 `GUIDE_DOC_SOURCE_DIR` 复制到 `WORKSPACE_GUIDE_DOC_DIR`；修复同步逻辑并重启，再读取指导确认新增步骤真实可见，禁止直接改 workspace 副本 |
 | 写入工具报告“文件已存在”或精确编辑后出现重复 import | 对已有文件继续使用 create/write 模式，或未读取最新内容就重复应用编辑 | 创建前先用 GetFileInfo/PathList 确认文件状态；已有文本使用 `ReplaceStringInFile` 或带精确范围的编辑，编辑后立即回读相关区域。不得通过删除真实文件再重建来规避模式错误 |
 | 规划检查失败 | 覆盖了旧内容、阶段顺序错误或记录过短 | 保留原文件，使用 WorkflowPlanAppender 追加当前唯一阶段记录 |

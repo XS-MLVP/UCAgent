@@ -102,4 +102,4 @@ regression
 评估与增量过程的临时 fixture、日志、候选修改和运行案例放入 `tmp/`。增量流程只处理
 `eval/approvals.json` 中明确批准的 finding 或 suggestion。
 
-增量候选放在本轮的 `tmp/inc_runs/<run_id>/batches/<batch_id>/attempts/<attempt_id>/candidate/`，验证回执放在本轮 `checks/`。部署替换文件之前会把旧版本保存到 `tmp/inc_runs/<run_id>/history/<change_id>/before/<target>`；`tmp/change_history/` 保存恢复操作的备份及旧档。增量验证对部署后的 `workflow/` 做静态审计和完整 `make check`。批准范围内的失败可继续用新 attempt 修复；超出范围或遇到外部阻塞时写入 `failed` 或 `blocked` 报告并结束，保留已部署版本供复核或恢复。
+增量候选放在本轮的 `tmp/inc_runs/<run_id>/batches/<batch_id>/attempts/<attempt_id>/candidate/`，验证回执放在本轮 `checks/`。部署替换文件之前会把旧版本保存到 `tmp/inc_runs/<run_id>/history/<change_id>/before/<target>`；`tmp/inc_runs/<restore_id>/history/` 保存恢复操作的备份。增量验证对部署后的 `workflow/` 做静态审计和完整 `make check`。批准范围内的失败可继续用新 attempt 修复；超出范围或遇到外部阻塞时写入 `failed` 或 `blocked` 报告并结束，保留已部署版本供复核或恢复。

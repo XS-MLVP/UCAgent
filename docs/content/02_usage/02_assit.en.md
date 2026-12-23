@@ -137,12 +137,13 @@ tool_invoke GoToStage {"index":2}
 | `hmcheck_set` | Set human review | `hmcheck_set 2 true` |
 | `hmcheck_pass` / `hmcheck_fail` | Pass or reject human review | `hmcheck_pass Confirmed` |
 | `skip_stage` / `unskip_stage` | Skip or restore stage | `skip_stage 3` |
-| `loop` | Continue model loop | `loop` |
+| `loop [instruction]` | Start or continue the model loop | `loop Check boundary cases` |
+| `pause` | Request a pause at a safe boundary | `pause` |
 | `help` | View current version commands | `help` |
-| `quit` | Close the instance in Console; detach the view in TUI | `quit` |
+| `q` | Leave the current task view | `q` |
 | `shutdown` | Explicitly close the entire instance | `shutdown` |
 
-In ordinary Console, `q/exit/quit` closes the instance. In TUI, these commands and Ctrl+Q only detach the view; tasks and services continue. `shutdown` explicitly closes the instance from either frontend.
+In Console and TUI, `q`, `exit` and `quit` leave the current view. In the TUI you can also press `Ctrl+Q`. Use `shutdown` to end the instance. See [runtime control](10_runtime_control.md).
 
 The parameter format for `tool_invoke` is:
 

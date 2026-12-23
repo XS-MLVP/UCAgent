@@ -4,11 +4,14 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
-from ucagent.core.multi_agent.global_agent.session_contracts import SuperProfile
+from ucagent.core.task.profiles import WorkflowLaunchProfile
 from ucagent.util.persistence import atomic_json
 from ucagent.util.record_store import RecordDatabase
+from ucagent.util.workspace_identity import IDENTITY_VERSION, validate_management_root
 from ucagent.runtime.agent_view import DISPLAY_FIELDS, label_sub_agents, project_sub_status
 from ucagent.runtime.task_contracts import TaskNotFound
 
@@ -16,35 +19,61 @@ from ucagent.runtime.task_contracts import TaskNotFound
 class TaskStore:
     """Keep management history on disk and commit changed records atomically."""
 
-    def __init__(self, root):
-        """Open canonical storage and reject superseded naming contracts."""
-        self.root = Path(root)
-        path = self.root / "management.sqlite3"
-        if not path.exists() and any((self.root / name).exists() for name in
-                ("tasks.json", "agents.json", "workspaces.json", "pending_commit.json", "request_budgets.json")):
-            raise ValueError("Unsupported JSON management data. Preserve this directory and start Master "
-                             "with a new management root.")
-        self.db = RecordDatabase(path)
-        obsolete = self.db.connection.execute(
-            "SELECT 1 FROM records WHERE collection='workers' OR "
-            "(collection IN ('tasks','history') AND json_type(data,'$.role') IS NOT NULL) LIMIT 1").fetchone()
-        if obsolete:
-            self.db.close()
-            raise ValueError("Management data uses a superseded Multi Agent contract. Preserve this directory "
-                             "and start with a new management directory using agent_role, sub_id and sub_attempt.")
-        invalid_queue = self.db.connection.execute(
+    _PRIVATE_FIELDS = ("cli_args_structured", "waiting_request", "env", "cli_args_extra",
+                       "child_access_key", "resolved_command")
+
+    @staticmethod
+    def _check_existing(connection):
+        """Reject unsupported records before enabling WAL, changing permissions or creating indexes."""
+        connection.execute("BEGIN")
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if version == 0 and not connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").fetchone():
+            return
+        if version != 1:
+            raise ValueError("Unsupported record database version. Preserve this directory and use a new one.")
+        invalid_queue = connection.execute(
             "SELECT 1 FROM records WHERE collection='tasks' AND status='waiting' "
             "AND coalesce(json_type(data,'$.queue_seq'),'') NOT IN ('integer','real') LIMIT 1").fetchone()
         if invalid_queue:
-            self.db.close()
             raise ValueError("Missing or invalid queue_seq. Restore a complete management backup or use a new root.")
         # External workspaces and controller entries cannot be dispatched as local tasks.
-        incompatible = self.db.connection.execute(
+        incompatible = connection.execute(
             "SELECT 1 FROM records WHERE collection='workspaces' AND (key != business OR "
             "coalesce(json_extract(data,'$.agent_role'),'') NOT IN ('single','super')) LIMIT 1").fetchone()
         if incompatible:
-            self.db.close()
             raise ValueError("Incompatible workspace records. Preserve this management root and start with a new workspace.")
+        # A queued task may not have published a workspace identity yet.
+        version = connection.execute(
+            "SELECT json_extract(data, '$.version') FROM records "
+            "WHERE collection='metadata' AND key='workspace_identity'").fetchone()
+        if (version is not None and version[0] != IDENTITY_VERSION) or (
+                version is None and connection.execute(
+                    "SELECT 1 FROM records WHERE collection IN ('tasks','workspaces','history','budgets') LIMIT 1"
+                ).fetchone()):
+            raise ValueError("Missing or invalid workspace identity in management.sqlite3.")
+
+    @classmethod
+    def validate_workspace(cls, workspace):
+        """Check published identities and queued work before starting a writer or allocating a task."""
+        validate_management_root(workspace)
+        cls.validate_directory(Path(workspace) / ".ucagent/master_db")
+
+    @classmethod
+    def validate_directory(cls, root):
+        """Reject stale queues even if no task has published a directory yet."""
+        root = Path(root)
+        path = root / "management.sqlite3"
+        if path.is_symlink():
+            raise ValueError("Management storage must be a regular file under this root")
+        if path.is_file():
+            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
+                cls._check_existing(connection)
+
+    def __init__(self, root):
+        """Validate record integrity before opening the writer."""
+        self.root = Path(root)
+        self.validate_directory(self.root)
+        self.db = RecordDatabase(self.root / "management.sqlite3")
         self.db.connection.execute("CREATE INDEX IF NOT EXISTS launch_refs ON records(json_extract(data,'$.launch_material'))")
         self.db.connection.execute("CREATE INDEX IF NOT EXISTS record_workspace_dir ON records(collection,json_extract(data,'$.workspace_dir'))")
         self.db.connection.execute("CREATE INDEX IF NOT EXISTS workspace_task_name ON records(collection,json_extract(data,'$.task_name'))")
@@ -78,15 +107,65 @@ class TaskStore:
         self.display_children = self.db.collection("display_children")
         self.budgets = self.db.collection("budgets")
         self.metadata = self.db.collection("metadata")
+        if "workspace_identity" not in self.metadata:
+            self.metadata["workspace_identity"] = {"version": IDENTITY_VERSION}
+            self.db.flush()
         self.subs = self.db.collection("subs", index=lambda row: {
             "owner": row["task_id"], "client": row["client_id"], "status": row.get("status", "unknown")})
+
+    def agent_is_managed(self, agent_id):
+        """Exclude current and historical task registrations from client-only cleanup."""
+        with self.db.lock:
+            return self.db.connection.execute(
+                "SELECT 1 FROM records WHERE collection IN ('tasks','history') "
+                "AND (client=? OR json_extract(data,'$.registered_agent_id')=?) LIMIT 1",
+                (agent_id, agent_id)).fetchone() is not None
+
+    def dependent_task(self, task_id, root):
+        """Protect source directories and upstream evidence until consumers have copied their inputs."""
+        with self.db.lock:
+            rows = self.db.connection.execute(
+                """SELECT t.key, t.source, json_extract(w.data,'$.workflow_preparation.status')
+                   FROM records t LEFT JOIN records w ON w.collection='workspaces' AND w.key=t.workspace
+                   WHERE t.collection='tasks' AND t.key!=?""", (task_id,))
+            for key, source, preparation in rows:
+                if source and Path(source).resolve().is_relative_to(root):
+                    return key
+                if preparation and preparation != "ready":
+                    inputs = self.tasks[key].get("cli_args_structured", {}).get("inputs", {})
+                    if any(ref["task_id"] == task_id for ref in inputs.values()):
+                        return key
+        return None
+
+    def delete_task_records(self, task_id):
+        """Drop one task, all executions and their private material in one store publication."""
+        with self.db.lock:
+            clients = set()
+            row = self.tasks[task_id]
+            clients.update(filter(None, (row.get("client_id"), row.get("registered_agent_id"))))
+            for collection in (self.history, self.displays, self.display_children, self.subs):
+                # Slash-delimited keys distinguish task-1 from task-10 and task-11.
+                keys = self.db.connection.execute(
+                    "SELECT key FROM records WHERE collection=? AND key>=? AND key<?",
+                    (collection.name, task_id + "/", task_id + "0")).fetchall()
+                for (key,) in keys:
+                    if collection is self.history:
+                        row = collection[key]
+                        clients.update(filter(None, (row.get("client_id"), row.get("registered_agent_id"))))
+                    del collection[key]
+            self.workspaces.pop(task_id, None)
+            del self.tasks[task_id]
+            for client in clients - {"self"}:
+                self.agents.pop(client, None)
+                self.removed.pop(client, None)
+            self.flush()
 
     def workspace_name_in_use(self, name):
         """Check active reservations and resumable workspaces for a custom task name."""
         self.flush()
         with self.db.lock:
             return self.db.connection.execute(
-                # A deleted failed attempt can retain files and history without reserving its name.
+                # Only a current task can reserve a name during incomplete preparation.
                 """SELECT 1 FROM records w WHERE w.collection='workspaces' AND json_extract(w.data,'$.task_name')=?
                    AND (coalesce(json_extract(w.data,'$.workflow_preparation.status'),'ready')
                         NOT IN ('pending','failed','interrupted') OR EXISTS (
@@ -108,7 +187,8 @@ class TaskStore:
                 "workflow": row.get("workflow", ""), "dut": row.get("dut_name", ""),
                 "queue": row["queue_seq"] if row.get("process_status") == "waiting" else row.get("queue_seq", 0),
                 "workspace": row.get("workspace_id", ""),
-                "evidence": "pending" if row.get("agent_role") == "super" and row.get("process_status") in {"stopped", "failed"}
+                "evidence": "pending" if (row.get("agent_role") == "super" or row.get("receipt_required"))
+                    and row.get("process_status") in {"stopped", "failed"}
                     and row.get("evidence_status") not in {"accepted", "rejected", "missing"} else "settled"}
 
     def workspaces_for_agent(self, agent_id, workspace=""):
@@ -132,10 +212,9 @@ class TaskStore:
     def protect_launch(self, task):
         """Move managed launch inputs into private storage before publishing task metadata."""
         saved = copy.deepcopy(task)
-        if task.get("agent_role") != "super":
+        if task.get("agent_role") not in {"single", "super"} or task.get("observed"):
             return saved
-        fields = ("cli_args_structured", "waiting_request", "env", "cli_args_extra")
-        private = {key: saved.pop(key) for key in fields if key in saved}
+        private = {key: saved.pop(key) for key in self._PRIVATE_FIELDS if key in saved}
         directory = self.root / "private_launch"
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.chmod(directory, 0o700)
@@ -154,20 +233,20 @@ class TaskStore:
         reference = saved.pop("launch_material", None)
         if reference is None:
             if task.get("agent_role") == "super":
-                raise ValueError("Managed task is missing private launch material; restart this task from Global")
+                raise ValueError("Managed task is missing private launch material. Restore the private launch files or submit a new task.")
             return saved
         if not isinstance(reference, str) or not re.fullmatch(r"[a-f0-9]{64}", reference):
-            raise ValueError("Invalid private launch reference; restart this task from Global")
+            raise ValueError("Invalid private launch reference. Restore the private launch files or submit a new task.")
         path = self.root / "private_launch" / (reference + ".json")
         try:
             if path.stat().st_mode & 0o077:
                 raise ValueError("Private launch material has unsafe permissions")
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as error:
-            raise ValueError("Cannot restore private launch configuration; restart this task from Global") from error
-        if (not isinstance(data, dict) or set(data) - {"cli_args_structured", "waiting_request", "env", "cli_args_extra"}
+            raise ValueError("Cannot restore private launch configuration. Restore the private launch files or submit a new task.") from error
+        if (not isinstance(data, dict) or set(data).difference(self._PRIVATE_FIELDS)
                 or hashlib.sha256(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest() != reference):
-            raise ValueError("Invalid private launch material; restart this task from Global")
+            raise ValueError("Invalid private launch material. Restore the private launch files or submit a new task.")
         return {**saved, **data}
 
     def flush(self):
@@ -254,6 +333,10 @@ class TaskStore:
         label_sub_agents([row])
         key = task_id + "/" + client_id + "/" + row["sub_id"]
         previous = self.subs.get(key, {})
+        if previous and 0 < previous.get("sub_attempt", 0) < row.get("sub_attempt", 0):
+            # The short key follows the current attempt. Freeze the prior record before replacement.
+            self.subs[key + "/" + str(previous["sub_attempt"])] = {
+                **copy.deepcopy(previous), "historical": True, "workspace_active": False}
         if previous.get("sub_attempt", 0) > row.get("sub_attempt", 0):
             return
         if previous.get("sub_attempt", 0) == row.get("sub_attempt", 0):
@@ -307,7 +390,7 @@ class TaskStore:
                     (*args, *edge)).fetchone()))
         if summary:
             fields = ("task_id", "client_id", "sub_id", "display_name", "plan_id", "stage_index", "sub_attempt", "status",
-                      "execution_started_at", "sub_sequence", "final", "partial", "warnings", "workspace_active", "workspace_mode")
+                      "execution_started_at", "sub_sequence", "final", "partial", "warnings", "workspace_active", "workspace_mode", "historical")
             rows = []
             with self.db.lock:
                 for key in keys:
@@ -364,9 +447,14 @@ class TaskStore:
     def charge(self, request, previous=None):
         """Charge each submission exactly once without reading unrelated request budgets."""
         owner, origin = request.get("owner_session_id"), request.get("request_id")
-        if not owner or not origin:
-            raise ValueError("Managed submission requires owner_session_id and request_id")
-        key = hashlib.sha256(f"{owner}:{origin}".encode()).hexdigest()
+        if owner and origin:
+            scope = f"{owner}:{origin}"
+        elif not owner and not origin and request.get("task_id"):
+            # A direct workflow has its own retry budget and no Global request.
+            scope = json.dumps(["task", request["task_id"]])
+        else:
+            raise ValueError("Supply both owner_session_id and request_id or a direct task_id")
+        key = hashlib.sha256(scope.encode()).hexdigest()
         with self.db.lock:
             entry = self.budgets.setdefault(key, {"submissions": [], "failure_counts": {}})
             submission = request["submission_key"]
@@ -375,7 +463,7 @@ class TaskStore:
             if len(entry["submissions"]) >= request.get("execution_policy", {}).get("max_runs_per_request", 12):
                 raise ValueError("This request exhausted its persistent launch budget")
             failures = int((previous or {}).get("failure_count", 0)) + int(bool(previous and previous.get("task_outcome") == "failed"))
-            if failures >= SuperProfile.model_validate(request["profile"]).max_attempts:
+            if failures >= WorkflowLaunchProfile.model_validate(request["profile"]).max_attempts:
                 raise ValueError("Workflow failure budget exhausted; an operator must explicitly extend it")
             entry["submissions"].append(submission)
             entry["failure_counts"][submission] = failures
@@ -383,7 +471,7 @@ class TaskStore:
             return failures
 
     def dashboard_page(self, *, page, page_size, sort_by, descending, include_self, include_offline,
-                       client_status, cutoff, query):
+                       scope, client_status, cutoff, query):
         """Page current tasks and independent registrations before loading their display data."""
         # Prefer an exact execution ID. Master may also have matched a heartbeat
         # by PID or workspace, but never reuse a previous execution's client.
@@ -419,21 +507,23 @@ class TaskStore:
             WHERE 1
         """
         params = {"cutoff": cutoff}
+        source += " AND items.task_id IS NULL" if scope == "clients" else " AND items.task_id IS NOT NULL"
         if not include_self:
             source += " AND (a.key IS NULL OR a.key!='self')"
-        if not include_offline:
+        if scope == "clients" and not include_offline:
             source += " AND connection!='offline'"
-        if client_status != "all":
+        if scope == "clients" and client_status != "all":
             source += " AND connection=:status"
             params["status"] = client_status
         if query:
             fields = ("items.task_id", "items.client_id", "t.client", "t.dut", "t.workflow", "json_extract(t.data,'$.task_name')",
                       "json_extract(a.data,'$.host')", "json_extract(a.data,'$.task_list.mission_name')",
-                      "json_extract(a.data,'$.current_stage_name')", "json_extract(a.data,'$.mission_info_ansi')")
+                      "json_extract(a.data,'$.current_stage_name')")
             source += " AND (" + " OR ".join(f"instr(lower({field}),:query)" for field in fields) + ")"
             params["query"] = query.lower()
         order = {
-            "id": "items.client_id", "host": "json_extract(a.data,'$.host')", "status": "connection",
+            "id": "items.client_id" if scope == "clients" else "CAST(substr(items.task_id,6) AS INTEGER)",
+            "host": "json_extract(a.data,'$.host')", "status": "connection" if scope == "clients" else "t.status",
             "last_seen": "coalesce(a.queue,json_extract(t.data,'$.finished_at'),json_extract(t.data,'$.created_at'))",
             "first_seen": "coalesce(json_extract(a.data,'$.first_seen'),json_extract(t.data,'$.created_at'))",
             "current_stage_index": "coalesce(json_extract(a.data,'$.current_stage_index'),json_extract(t.data,'$.runtime_snapshot.stage_index'))",
@@ -460,8 +550,10 @@ class TaskStore:
         online = "status='online' AND queue>=?"
         where, args = "collection='agents'", []
         if query:
-            where += " AND (key LIKE ? OR json_extract(data,'$.host') LIKE ? OR json_extract(data,'$.mission_info_ansi') LIKE ?)"
-            args.extend(["%" + query + "%"] * 3)
+            fields = ("key", "json_extract(data,'$.host')", "json_extract(data,'$.task_list.mission_name')",
+                      "json_extract(data,'$.current_stage_name')")
+            where += " AND (" + " OR ".join(f"{field} LIKE ?" for field in fields) + ")"
+            args.extend(["%" + query + "%"] * len(fields))
         if not include_self:
             where += " AND key!='self'"
         if not include_offline:
@@ -546,7 +638,7 @@ class TaskStore:
         role = "coalesce(json_extract(data,'$.agent_role'),'')"
         prefix = str(Path(roots[0]).resolve()).rstrip("/") + "/"
         single_path = "json_extract(data,'$.workspace_dir')"
-        clauses.append(f"(({role} NOT IN ('single','global') AND workflow IN ("
+        clauses.append(f"(({role} ='super' AND workflow IN ("
                        + ",".join("?" for _ in workflows) + ") AND (" + " OR ".join(sources) + "))"
                        + f" OR ({role}='single' AND substr({single_path},1,?)=? AND instr(substr({single_path},?),'/')=0))")
         parameters.extend((len(prefix), prefix, len(prefix) + 1))

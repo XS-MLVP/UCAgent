@@ -11,7 +11,7 @@ make -C examples/BatchRun api_batch
 make -C examples/BatchRun mcp_batch
 ```
 
-默认顺序是 Adder、Mux、FSM。每次启动都会在 `examples/BatchRun/output/` 下创建唯一的批次目录，每个 DUT 的工作区、日志和产物保存在自己的子目录中。批次在准备或运行返回非零状态时停止。进程返回零后，脚本还会读取该任务的 `.ucagent/ucagent_info.json`，确认阶段全部完成且已调用 `Exit`，然后才启动下一个 DUT。
+默认顺序是 Adder、Mux、FSM。每次启动都会在 `examples/BatchRun/output/` 下创建唯一的批次目录，每个 DUT 的工作区、日志和产物保存在自己的子目录中。每个 DUT 只提交一次。命令等待 Master 验收，准备失败、执行失败或未通过验收都会停止批次。
 
 `api_batch` 使用 LangChain 自动运行。模型连接可通过 `OPENAI_MODEL`、`OPENAI_API_KEY`、`OPENAI_API_BASE` 或 `CFG` 指定的 UCAgent 配置文件设置。
 

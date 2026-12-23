@@ -35,12 +35,10 @@ class UCAgentLangChainBackend(AgentBackendBase):
         from ucagent.core.agent.settings import execution_config
         config = execution_config(config) if config is not None else config
         super().__init__(vagent, config, **kwargs)
-        self.message_statistic = MessageStatistic()
+        self.message_statistic = getattr(vagent, "message_statistic", None) or MessageStatistic()
         self.cb_stream_output = StreamedOutputCallbackHandler()
         self.cb_summary_stream_output = StreamedOutputCallbackHandler()
         self.cb_runtime_output = StreamedOutputCallbackHandler()
-        # Retain the old attribute for callers that inspect the backend directly.
-        self.cb_token_speed = self.cb_runtime_output
         # Stream events replace this tuple atomically, keeping status rendering
         # independent from the graph's live state lock.
         self._status_messages = ()
@@ -52,9 +50,15 @@ class UCAgentLangChainBackend(AgentBackendBase):
         self._prepare_error = None
         self._checkpoint_connection = None
         self.requests = ModelRequests(vagent)
+        self.message_manage_node = (getattr(vagent, "message_manage_node", None)
+                                    or self.create_context(vagent, self.message_statistic))
+
+    @staticmethod
+    def create_context(vagent, statistics):
+        """Build local conversation state independently of provider/session resources."""
         if vagent.context_management_strategy == "TrimAndSummaryMiddleware":
             message_manage_node = TrimAndSummaryMiddleware(
-                msg_stat=self.message_statistic,
+                msg_stat=statistics,
                 max_summary_tokens=vagent.max_summary_tokens,
                 max_keep_msgs=vagent.max_keep_msgs,
                 max_tokens=vagent.max_token,
@@ -64,7 +68,7 @@ class UCAgentLangChainBackend(AgentBackendBase):
         else:
             raise ValueError(f"Unsupported context_management_strategy: {vagent.context_management_strategy}")
         message_manage_node.vagent = vagent
-        self.message_manage_node = message_manage_node
+        return message_manage_node
 
     def set_debug(self, debug):
         from langchain_core.globals import set_debug
@@ -113,6 +117,8 @@ class UCAgentLangChainBackend(AgentBackendBase):
                 # calls must not keep probing a broken provider configuration.
                 if not isinstance(error, CancelledError):
                     self._prepare_error = error
+                    if session := getattr(self.vagent, "execution_session", None):
+                        session.state = "failed"
                 raise
 
     def cancel(self):

@@ -207,30 +207,22 @@ def _smoke_tool_selection(data: dict[str, Any]) -> tuple[dict[str, Any], list[di
 
 def _mcp_baseline(data: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]:
     issues = _require_fields(data, {"stage": str, "status": str, "generated_at": str})
-    tools = data.get("configured_generated_tools", data.get("tools"))
-    lifecycle = data.get("service_lifecycle", data.get("child_ucagent_exit"))
-    static_check = data.get("post_mcp_static_check", data.get("post_test_make_check"))
+    tools = data.get("configured_generated_tools")
+    lifecycle = data.get("service_lifecycle")
+    static_check = data.get("post_mcp_static_check")
     logs = _mapping(data.get("logs"))
     mcp_result = data.get("mcp_result")
     if not isinstance(tools, list):
-        issues.append(_issue("missing_evidence", "configured_generated_tools|tools", "缺少已验证工具列表"))
+        issues.append(_issue("missing_evidence", "configured_generated_tools", "缺少已验证工具列表"))
         tools = []
     if not isinstance(mcp_result, dict):
-        legacy_tools = [item for item in tools if isinstance(item, dict) and "mcp_result" in item]
-        if legacy_tools or isinstance(data.get("list_tools"), dict):
-            mcp_result = {
-                "status": "passed" if all(str(item.get("mcp_result", "")).lower() in {"pass", "passed"} for item in legacy_tools) else "unknown",
-                "list_tools": _mapping(data.get("list_tools")),
-                "calls": [{"name": item.get("name", ""), "status": _status(item.get("mcp_result"))} for item in legacy_tools],
-            }
-        else:
-            issues.append(_issue("missing_evidence", "mcp_result", "缺少 MCP 注册或调用结果"))
-            mcp_result = {}
+        issues.append(_issue("missing_evidence", "mcp_result", "缺少 MCP 注册或调用结果"))
+        mcp_result = {}
     if not isinstance(lifecycle, dict):
-        issues.append(_issue("missing_evidence", "service_lifecycle|child_ucagent_exit", "缺少子服务退出与权限恢复证据"))
+        issues.append(_issue("missing_evidence", "service_lifecycle", "缺少子服务退出与权限恢复证据"))
         lifecycle = {}
     if not isinstance(static_check, dict):
-        issues.append(_issue("missing_evidence", "post_mcp_static_check|post_test_make_check", "缺少 MCP 后静态检查结果"))
+        issues.append(_issue("missing_evidence", "post_mcp_static_check", "缺少 MCP 后静态检查结果"))
         static_check = {}
     failure_summary = data.get("failure_summary", [])
     summary_note = ""
@@ -371,16 +363,18 @@ def _applied_changes(data: dict[str, Any]) -> tuple[dict[str, Any], list[dict[st
         if not isinstance(entry, dict):
             issues.append(_issue("invalid_item", f"entries[{index}]", "部署批次必须是对象"))
             continue
+        if not entry.get("run_id") or entry.get("operation") not in {"restore", "deploy"}:
+            issues.append(_issue("missing_evidence", f"entries[{index}]", "缺少运行编号或部署操作类型"))
         changes = _list(entry.get("applied_changes"))
         change_count += len(changes)
         entries.append({
             "id": entry.get("id", ""),
             "status": entry.get("status", ""),
-            "operation": entry.get("operation", "deploy"),
-            "run_id": entry.get("run_id", "legacy"),
+            "operation": entry.get("operation"),
+            "run_id": entry.get("run_id"),
             "batch_id": entry.get("batch_id", ""),
             "attempt_id": entry.get("attempt_id", ""),
-            "workflow_root": entry.get("workflow_root", "workflow"),
+            "workflow_root": entry["workflow_root"],
             "approval_ids": _list(entry.get("approval_ids")),
             "approval_provenance": _list(entry.get("approval_provenance")),
             "applied_at": entry.get("applied_at", ""),

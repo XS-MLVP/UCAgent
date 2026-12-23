@@ -661,10 +661,8 @@ def run_static_audit(workspace: Path, workflow_root: str = "workflow") -> dict[s
         raise ValueError(f"workflow_root does not exist: {workflow_root}")
     candidates = [
         "config.yaml",
-        "inc.yaml",
         "config/inc.yaml",
         "eval.yaml",
-        "config/eval.yaml",
         ".workflow/workflow_spec.yaml",
     ]
     checked: list[str] = []

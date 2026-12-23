@@ -824,6 +824,7 @@ def test_status_keeps_token_and_compression_metrics_compact():
         "cache_read_tokens": 0,
     }
     agent.__version__ = "test"
+    agent.execution_session = SimpleNamespace(state="ready")
     agent.backend = SimpleNamespace(
         model_name=lambda: "test-model",
         temperature=lambda: 0,
@@ -848,7 +849,7 @@ def test_status_keeps_token_and_compression_metrics_compact():
 
     status = agent.status_info()
 
-    assert len(status) == 20
+    assert len(status) == 21 and status["ModelState"] == "ready"
     assert status["SummaryMode"] == "TrimAndSummaryMiddleware"
     assert status["ProviderTokens"] == "complete 120/12/132"
     assert status["Context"].endswith("/1000,msg=1/10")

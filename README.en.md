@@ -72,7 +72,7 @@ Describe interfaces, expected behavior, and verification requirements in `README
 Run this from the project directory containing `Adder/`:
 
 ```bash
-ucagent --agent-mode multi --backend opencode --tui --log  # Open the Global TUI with OpenCode and logging enabled
+ucagent global --backend opencode --tui --log  # Open the Global TUI with OpenCode and logging enabled
 ```
 
 In the Global conversation, enter:
@@ -107,14 +107,14 @@ Run all Make commands below from the repository root, and remember to activate `
 Both commands below verify the bundled 64-bit **Adder** in [examples/Adder/Adder.v](examples/Adder/Adder.v). Its [requirements](examples/Adder/README.md) are in Chinese and request Chinese verification artifacts. For a self-contained example with English requirements, use the [Adder tutorial](https://ucagent.open-verify.cc/en/content/01_start/02_normal_mode/).
 
 ```bash
-make multi  # Open the Global conversation and wait for a verification request
+make global  # Open the Global conversation and wait for a verification request
 ```
 
 In the Global conversation, enter:
 
 > Perform ToffeeUT verification on examples/Adder.
 
-`make multi` creates `workspace/` under the repository root. The first Adder task's results are in `workspace/task-1@Adder@toffee-ut@ut/ut_project/`. While it runs, click the corresponding task (Super) in the Agent tree on the right of the Global terminal interface to view its stage progress, messages, and logs.
+`make global` creates `workspace/` under the repository root. The first Adder task's results are in `workspace/task-1@Adder@toffee-ut@ut/ut_project/`. While it runs, click the corresponding task (Super) in the Agent tree on the right of the Global terminal interface to view its stage progress, messages, and logs.
 
 You can also run the bundled Adder directly in single-task mode:
 
@@ -157,13 +157,13 @@ Within that directory, `docs/` holds specifications and delivery reports, `tests
 
 In Global, enter “Continue task task-1” with the actual task ID to resume a paused task. In a single-task console, use `task_status` for progress and `loop` to continue.
 
-Reusing a workspace resumes its project. To create another project, pip users can run `ucagent workspace_B --agent-mode multi --backend opencode --tui --log`; source users can run `make multi WORKSPACE=workspace_B`.
+Reusing a workspace resumes its project. To create another project, pip users can run `ucagent global workspace_B --backend opencode --tui --log`; source users can run `make global WORKSPACE=workspace_B`.
 
 ## TUI layout and basic controls
 
 ### Global home and task views
 
-`make multi` or the pip command above opens **Global home**. Enter verification requests in the conversation; the Agent tree on the right shows tasks and their status. Select a Super (task lead) or Sub (subtask worker) to inspect execution, and press `Esc` to go back. Switching views keeps tasks running.
+`make global` or the pip command above opens **Global home**. Enter verification requests in the conversation; the Agent tree on the right shows tasks and their status. Select a Super (task lead) or Sub (subtask worker) to inspect execution, and press `Esc` to go back. Switching views keeps tasks running.
 
 Single-task and Super/Sub execution views contain:
 
@@ -180,14 +180,14 @@ Stage colors: the default text color means pending, 🔴 red marks the current s
 - `Tab`: Complete Console commands; `Up/Down`: Browse command history.
 - `PageUp / PageDown`: Browse Console output. Page down to the end to resume following it. In single-task mode, `Esc` closes help first; with the input focused and help closed, it clears the draft.
 - `F1` / `Ctrl+T`: Show shortcuts / choose a theme in execution views.
-- `Ctrl+C`: Cancel the active request on Global home, request foreground cancellation in a single task, or request a pause on a Super page. From a Sub, return to its parent Super first.
-- `Ctrl+Q`: Return from Global home or a single-task TUI to Console while tasks keep running; in Super/Sub views, go back.
+- `Ctrl+C`: Cancel this session's latest foreground operation. To pause the task, enter `pause` in the Single or Super view.
+- `Ctrl+Q`: Leave Global home or a regular task TUI while tasks keep running. In Global task details, go back.
 
 ### Common interactive commands
 
-In the **Global conversation**, describe tasks directly, or enter `/agents` for Agent status and `/help` for commands. `/quit` exits Global and stops its child processes.
+In the **Global conversation**, describe tasks directly, or enter `/agents` for Agent status and `/help` for commands. `/quit` leaves Global while submitted tasks keep running.
 
-In a **single-task or Super Console**, use `task_status` for stage progress, `status` for run statistics, `tool_list` to list tools, `loop` to continue, and `help` for commands. In a single-task TUI, `q` returns to the ordinary Console, and `tui` reopens the interface. Use `shutdown` to stop the entire single-task instance.
+In a **single-task or Super Console**, use `task_status` for stage progress, `status` for run statistics, `tool_list` to list tools, `loop` to continue, and `help` for commands. In a task TUI, `q` detaches the view. Reconnect with `ucagent attach <task-directory>`. Use `shutdown` to end the execution.
 
 See the [TUI guide](https://ucagent.open-verify.cc/en/content/02_usage/04_tui/) and [Global Agent guide](https://ucagent.open-verify.cc/en/content/02_usage/13_global_agent/) for more controls.
 
@@ -196,7 +196,7 @@ See the [TUI guide](https://ucagent.open-verify.cc/en/content/02_usage/04_tui/) 
 After pip installation, run:
 
 ```bash
-ucagent --as-master-persist --as-master  # Start Web management with persistent storage in ./workspace
+ucagent ./workspace --as-master  # Start Web management with persistent storage in ./workspace
 ```
 
 From the source repository, run:
@@ -213,7 +213,7 @@ Visit `http://localhost:8800` to open the dashboard.
 2. Select the inputs, review the DUT, backend and command preview, then click **Launch Task**. CLI tasks in the same workspace appear in the task list automatically.
 3. Use **Task** to inspect execution status, preparation logs, and runtime logs. Use the stop action to interrupt a task when needed.
 4. In the dashboard's Agent list, click **Open** to open the Agent control page and inspect stages and artifacts. Click **Web Terminal** for an online terminal. If the button is unavailable, run `terminal_api_start` in that Agent's command input to enable the terminal service.
-5. Restart Master with the same workspace. In **Task**, open the task details to inspect history or select **Resume task** when available.
+5. Restart Master with the same workspace. In **Tasks**, open the task details to inspect history or follow **Resume task in Launch** to confirm under **Resume Task**.
 
 ### Upload files and review results
 

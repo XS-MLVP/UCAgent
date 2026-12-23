@@ -66,9 +66,9 @@ def generation_command(config_file: Path, *, prepare: bool) -> tuple[Path, str, 
     selected = f"rtl2spec:{workflow}"
     identity = read_workspace_identity(workspace)
     flags = ["--no-history"]
-    if identity and identity["mode"] == "super":
+    if identity and identity.get("agent_mode") == "multi":
         raise ValueError("A Super task cannot be used as a Single task workspace")
-    if identity and identity["mode"] == "single":
+    if identity and identity.get("agent_mode") == "single":
         launch = identity.get("launch", {})
         if (not identity.get("prepared") or identity["dut"] != settings.module or identity["workflow"] != selected
                 or launch.get("config", str(config_file)) != str(config_file)

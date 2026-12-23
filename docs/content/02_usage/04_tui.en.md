@@ -5,10 +5,12 @@ Use the terminal UI to monitor progress, read model and tool messages and enter 
 
 ## Identify your screen
 
-- **Agents tree:** You are in the multi-agent interface. Talk to [Global](13_global_agent.md) or select an existing task to inspect progress.
+- **Agents tree:** You are in the Global orchestration interface. Talk to [Global](13_global_agent.md) or select an existing task to inspect progress.
 - **Mission and Console:** You are viewing execution details. If you came from the Agents tree, press `Esc` to return to Global. The single-mode view below shows how to inspect stages, run commands and control execution.
 
-From a second terminal, run `ucagent attach workspace/task-1@Adder@toffee-ut@ut` for an existing single project or `ucagent attach workspace` for Global. The attached window has its own draft, history and scroll position. Escape returns from a detail page. Ctrl-Q detaches from Global. Closing an attached window leaves the owner running. See [Global Agent](13_global_agent.md) for direct Super and Sub selection.
+Use `ucagent attach workspace/task-1@Adder@toffee-ut@ut` or `ucagent attach workspace --agent task-1` for either Single or Super. Run `ucagent attach workspace` for Global. Each terminal has its own working directory, draft, foreground operation and scroll position. Detaching leaves the task running. Select a saved execution with `--execution CLIENT_ID`. See [Global Agent](13_global_agent.md).
+
+To inspect a particular Sub attempt, run `ucagent attach workspace --agent task-1 --sub stage-001-prepare-sub-001 --execution CLIENT_ID --attempt 2`. Substitute the recorded task, Sub and execution IDs. Attempt numbers start at 1 and require both `--sub` and `--execution`. Missing history produces an error instead of selecting another attempt.
 
 ## Interface Components
 
@@ -16,7 +18,13 @@ From a second terminal, run `ucagent attach workspace/task-1@Adder@toffee-ut@ut`
 
 ![Single-task TUI showing the inventory stage in Mission and Adder RTL and specification paths in Console](../01_start/single-adder.png)
 
-To reproduce this view, [prepare a single workspace](../01_start/02_normal_mode.md#22-prepare-the-unit-testing-workspace) and run `ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single --backend opencode --tui` in a terminal in the project directory. Enter `tool_invoke UTProject {"action":"inspect"}` at the bottom. Check for `Adder/Adder.v` and `Adder/README.md` in the output, then enter `loop` to start model-driven verification. For a task already started in Global, open it from the **Agents** tree instead of starting another process.
+To reproduce this view, [prepare the DUT inputs](../01_start/02_normal_mode.md#21-prepare-the-dut) and start a new task from the project directory.
+
+```bash
+ucagent toffee-ut workspace Adder --source Adder --agent-mode single --backend opencode --tui
+```
+
+Enter `tool_invoke UTProject {"action":"inspect"}` and check for `Adder/Adder.v` and `Adder/README.md`. Enter `loop` to start verification. For a running task, attach to it or open it from the Global **Agents** tree.
 
 - Mission Panel (Left)
 
@@ -53,7 +61,7 @@ To keep the UI responsive, messages and console output are rendered in slices wi
 
 CLI task inputs use the same concise display previews as LangChain while still sending the full context to the model. JSON entered by the user or read from a file is shown verbatim.
 
-These bounds apply only to UI rendering and scrollback—model context, Check/Complete evidence, and raw operation results remain intact. For results larger than 64 KiB, notifications include a retrieval hint; if the CMD API is enabled on that instance, fetch the full payload from `GET /api/operations/{operation_id}`. (`--tui` alone does not start HTTP; see [Runtime Control](10_runtime_control.md) to enable it.)
+These bounds apply only to UI rendering and scrollback—model context, Check/Complete evidence, and raw operation results remain intact. For results larger than 64 KiB, notifications include a retrieval hint; if the CMD API is enabled on that instance, fetch the full payload from `GET /api/operations/{operation_id}`. The launcher sets up local control for managed tasks. Set `--export-cmd-api` at launch to choose a browser address as described in [Runtime Control](10_runtime_control.md).
 
 Large outputs arrive in batches and scrollback is finite. Whether earlier output can be recovered from disk depends on runtime log archival; see [troubleshooting](14_troubleshooting.md#responsiveness-and-memory) for test log locations.
 
@@ -61,9 +69,9 @@ Large outputs arrive in batches and scrollback is finite. Whether earlier output
 
 **Global Operations**
 
-- Enter: execute a registered command. In the **single TUI**, `quit/exit/q` or Ctrl+Q returns to Console while tasks and services keep running. Use `shutdown` to close the instance.
-- On the **Global home screen**, Ctrl+Q returns to Console and `/quit` exits the Global process (bare `q`, `quit`, and `exit` are sent as chat messages). On a **Super/Sub detail screen**, both Esc and `/quit` return to the parent screen.
-- Ctrl+C: request cancellation of this session's foreground operation. Idle Ctrl+C leaves the UI open.
+- Press Enter to run a command in a Single or Super task. `loop [instruction]` starts or continues the model loop, `pause` requests a safe pause, and `shutdown` closes the instance.
+- `q`, `quit`, `exit` or `Ctrl+Q` leaves the view. Global home and task details also accept `/quit`. Esc returns from a detail page. On the local Global home screen, `/shutdown` closes the controller.
+- `Ctrl+C` cancels only this session's active foreground operation. The UI stays open when idle. Use `pause` to pause a task started from another terminal.
 - Esc:
   - Closes the help panel if it is open.
   - Returns to the latest message when the Message panel has focus.
@@ -96,7 +104,7 @@ Press PageDown to the end to resume following the latest output and keep your dr
 - Ctrl+T: Opens the theme selector dialog. Press Enter to confirm the selected theme, or Esc to cancel and restore the original theme.
 - F1: Shows/hides the shortcut key help panel.
 
-After leaving TUI, enter `tui` in the same Console to reopen the view. In ordinary Console, `q`, `quit`, and `exit` close the instance. Pressing Enter on an empty TUI input does not repeat the previous command.
+Leaving a managed task opened with `--tui` or `ucagent attach` returns to the invoking terminal. Reconnect with `ucagent attach <task-directory>`. A TUI opened with `tui` from Console returns to that Console. Pressing Enter on an empty TUI input does not repeat the previous command. See [runtime control](10_runtime_control.md).
 
 ## Commands and Usage
 

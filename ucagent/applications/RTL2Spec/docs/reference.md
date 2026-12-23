@@ -68,7 +68,7 @@ Web 直接运行文档工作流。若需启动器的文档导出、接续 Toffee
 
 `rtl2spec.mode: run` 下，导出与接续均关闭时直接启动文档工作流；任一开启时，上游以 `--loop --exit-on-completion` 在子进程中运行。只有上游退出状态为 0 或 1，并且编号任务内本次更新的 `.ucagent/ucagent_info.json` 对应同一 DUT 和工作流、含阶段记录且 `all_completed: true`，才进入导出或接续。接续把验证目录作为 `--source`，在该目录下创建 `task-N@<DUT>@toffee-ut@ut/`，运行下游任务。`rtl2spec.mode: reuse` 则直接使用源文档，跳过上游工作流及完成记录检查。
 
-下游使用独立的 `toffee-ut:ut`。共享配置为 `common.agent`、`single.agent`、显式配置的 `single.direct` 和 `single.launch`、`multi.global.agent`、`multi.super.agent`、`multi.sub.agent`、`lang` 和 `runtime_options`。共享配置存放于验证目录 `.ucagent/rtl2spec-toffee-ut.yaml`，权限为仅当前用户可读写，可能含服务凭据。RTL2Spec 启动器继承进程环境，不为接续读取 `.env`。
+下游使用独立的 `toffee-ut:ut`。共享配置为 `common.agent`、`single.agent`、显式配置的 `single.direct` 和 `single.launch`、`multi.super.agent`、`multi.sub.agent`、`lang` 和 `runtime_options`。共享配置存放于验证目录 `.ucagent/rtl2spec-toffee-ut.yaml`，权限为仅当前用户可读写，可能含服务凭据。RTL2Spec 启动器继承进程环境，不为接续读取 `.env`。
 
 `run` 使用本次编号任务中的硬件输入，`reuse` 使用配置工作区中的硬件输入。香山 fresh 直接读取 `.cache/generation-{DUT}.json` 的 RTL 路径及同目录 `filelist.f`，不再次调用生成脚本、不猜测缓存。整体 reuse 只在当前结果缺少可用 RTL/filelist 时调用一次既有入口。参数、模块或工作区不匹配时停止诊断。Generic 保留 `rtl2spec.json` 中的顺序、include、宏和参数；picker 的 slang 解析和仿真使用同一编译集合。
 
@@ -78,7 +78,7 @@ Generic 参数由 Picker 的 `--rtl-param NAME=VALUE` 同时应用于前端解�
 
 - `ut_documents` 默认登记 `{DUT}_Doc` 和 `{DUT}/README.md`，也可只登记 `{DUT}_Doc`；`ut_document_mode` 允许 `auto` 或 `provided`，交接时固定为 `provided`。`ut_rtl_dirs` 仅登记 `{DUT}_RTL`。不要用空列表或其他目录替换这些输入。
 - 留空 `ut_task`，不要指定 `ut_task_stages`、`ut_dut_package` 或 `ut_native_build_recipe`。如需限定任务或阶段，请单独启动 ToffeeUT。参考模型、Mock、种子、并行度等兼容配置会传给下游。
-- UVS 不支持 `ut_line_coverage: true`；关闭行覆盖时不能指定非空的 `ut_native_coverage_thresholds` 百分比表。开启 `ut_case_followup` 需选择 `langchain`、`blank` 或 `opencode` 后端。模块名不能是 `shared`（忽略大小写）、`ut_project` 或 `guide_doc`。
+- UVS 不支持 `ut_line_coverage: true`；关闭行覆盖时不能指定非空的 `ut_native_coverage_thresholds` 百分比表。开启 `ut_case_followup` 需选择 `langchain` 或 `opencode` 后端。模块名不能是 `shared`（忽略大小写）、`ut_project` 或 `guide_doc`。
 
 验证目录包含 `{DUT}/`（Python DUT 包）、`{DUT}_RTL/`（保持相对结构的分析源码）、`{DUT}_Doc/`（平铺文档）及独立 `.ucagent/`。启动器在交接前静态核对 Picker 包中的 `DUT{DUT}` 类、`SIMULATOR` 声明和同名 `libUT{DUT}.so` 的 ELF 标识。下游通过 `RunToffee` 执行用例，结果在编号任务的 `ut_project/results/<run-id>/`。完整编译集合通过 filelist 传给 Picker；Generic 的静态分析集合是配置列出的源文件，香山则使用目标 RTL 及上游 evidence manifest 登记的相关源码。工具探测会在 PATH 前加入当前 Python 可执行文件所在目录，Picker 与所选仿真器都按这份子进程 PATH 检查。包生成后，独立 Python 子进程会导入实际 wrapper 并动态加载原生库；商业仿真运行时未就绪时会保留导入日志并停止接续。
 

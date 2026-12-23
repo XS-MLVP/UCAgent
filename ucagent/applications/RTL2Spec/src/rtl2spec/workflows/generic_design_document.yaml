@@ -1,3 +1,4 @@
+include: verification_options.yaml
 template: null
 template_overwrite:
   GENERIC_CONFIG: '$(RTL2SPEC_CONFIG: Generic)'

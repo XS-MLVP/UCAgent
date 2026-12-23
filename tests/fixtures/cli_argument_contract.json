@@ -610,9 +610,9 @@
     "required": false,
     "hidden": false
   },
-  "prepare_only": {
+  "preview": {
     "options": [
-      "--prepare-only"
+      "--preview"
     ],
     "default": false,
     "const": true,
@@ -731,18 +731,6 @@
     "required": false,
     "hidden": false
   },
-  "as_master": {
-    "options": [
-      "--as-master"
-    ],
-    "default": null,
-    "const": "",
-    "nargs": "?",
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
   "master": {
     "options": [
       "--master"
@@ -762,42 +750,6 @@
     "default": null,
     "const": null,
     "nargs": null,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "as_master_key": {
-    "options": [
-      "--as-master-key"
-    ],
-    "default": null,
-    "const": null,
-    "nargs": null,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "as_master_password": {
-    "options": [
-      "--as-master-password"
-    ],
-    "default": null,
-    "const": null,
-    "nargs": null,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "as_master_persist": {
-    "options": [
-      "--as-master-persist"
-    ],
-    "default": null,
-    "const": "workspace",
-    "nargs": "?",
     "type": "str",
     "choices": null,
     "required": false,

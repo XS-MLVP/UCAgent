@@ -102,10 +102,10 @@ def test_prefix_and_explicit_option_normalize_equally():
     assert prefix.applications == explicit.applications == ["toffee-ut:ut", "formal"]
 
 
-def test_removed_workflow_flag_is_rejected():
-    """A second external workflow-selection interface is not retained."""
+def test_unknown_selection_flag_is_rejected():
+    """Misspelled application flags must fail during argument parsing."""
     with pytest.raises(SystemExit):
-        get_args(["workspace", "DUT", "--workflow", "ut"])
+        get_args(["workspace", "DUT", "--applicatio", "ut"])
 
 
 @pytest.mark.parametrize("selected, expected", [(None, ["extension"]), ([], [])])
@@ -148,7 +148,7 @@ def test_global_preserves_initial_application_composition(applications, tmp_path
     """Global keeps all initial extensions for its child while loading no business assets itself."""
     extension = replace(applications[1], plugin=replace(applications[1].plugin, name="extension",
                         workflows=(), default_workflow=None), selector="extension")
-    prepared = resolve_task_configuration(str(tmp_path), "DUT", cfg_override={"runtime_options.agent_mode": "multi"},
+    prepared = resolve_task_configuration(str(tmp_path), "DUT", cfg_override={"runtime_options.agent_mode": "multi", "agent_run.agent_role": "global"},
         plugins=[*applications, extension], applications=["beta", "alpha:run"])
     assert prepared.initial_workflow == "alpha:run"
     assert prepared.initial_applications == ("beta", "alpha:run")
@@ -165,32 +165,25 @@ def test_global_configured_startup_requires_dut(tmp_path, applications):
     config = tmp_path / "launch.yaml"
     config.write_text(yaml.safe_dump({"applications": applications}))
     with pytest.raises(ValueError, match="requires a DUT"):
-        parse_launch_options(get_args([str(tmp_path), "--config", str(config), "--agent-mode", "multi"]))
-    request = parse_launch_options(get_args([str(tmp_path), "DUT", "--config", str(config), "--agent-mode", "multi",
+        parse_launch_options(get_args(["global", str(tmp_path), "--config", str(config), "--agent-mode", "multi"]))
+    request = parse_launch_options(get_args(["global", str(tmp_path), "DUT", "--config", str(config), "--agent-mode", "multi",
                                             "--loop-msg", "Verify reset"]))
     assert request["initial_instruction"] == "Verify reset"
-
-
-def test_preparation_rejects_removed_app_flag():
-    """The removed --app spelling must not survive as an argparse abbreviation."""
-    with pytest.raises(SystemExit):
-        get_args(["prepare-workspace", "--app", "toffee-ut", "--source", "/source",
-                  "--workspace", "/target", "--dut", "DUT"])
 
 
 @pytest.mark.parametrize("reference", [False, True])
 def test_business_digest_honors_explicit_application(tmp_path, monkeypatch, reference):
     """Fingerprinting must use the same CLI-selected application as actual task startup."""
-    from ucagent.core.multi_agent.global_agent.business import business_configuration_digest
+    from ucagent.core.task.business import business_configuration_digest
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     config = tmp_path / "launch.yaml"
     mission = "$(ref: fragment.yaml::name)" if reference else "Review"
     config.write_text(yaml.safe_dump({"applications": ["toffee-ut:adopt"], "mission": {"name": mission}}))
     (tmp_path / "fragment.yaml").write_text("name: Review\n")
     prepared = resolve_task_configuration(str(tmp_path), "DUT", config_file=str(config),
-        cfg_override={"runtime_options.agent_mode": "multi"}, applications=["toffee-ut:ut"])
+        cfg_override={"runtime_options.agent_mode": "multi", "agent_run.agent_role": "global"}, applications=["toffee-ut:ut"])
     entry = prepared.global_catalog.resolve(prepared.initial_workflow)
-    kwargs = dict(dut_name="DUT", template_context_factory=entry.workflow.template_context_factory,
+    kwargs = dict(agent_mode="single", dut_name="DUT", template_context_factory=entry.workflow.template_context_factory,
         config_applications=prepared.global_catalog.plugins.values(), applications=prepared.initial_applications)
     before = business_configuration_digest(str(config), {}, str(tmp_path), entry.workflow.config_file, **kwargs)
     config.write_text(yaml.safe_dump({"applications": ["toffee-ut:ut"], "mission": {"name": mission}}))
@@ -205,7 +198,7 @@ def test_global_relative_plugin_source_reaches_child(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     _write_local_plugin(tmp_path / "extensions/review", plugin_name="review-ext", package_name="review_extension")
     prepared = resolve_task_configuration(str(tmp_path), "DUT",
-        cfg_override={"runtime_options.agent_mode": "multi"}, applications=["toffee-ut:ut"],
+        cfg_override={"runtime_options.agent_mode": "multi", "agent_run.agent_role": "global"}, applications=["toffee-ut:ut"],
         plugin_selectors=["./extensions/review"])
     child = tmp_path / "child"
     child.mkdir()

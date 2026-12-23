@@ -56,9 +56,9 @@
       button.onclick=()=>inspect(state,issue,action);
       strip.append(button);
     }
-    if(window.agentNavigation){
-      const link=node('a',sub?'Open Super':'Open Global');
-      link.href=sub?agentNavigation.superUrl:agentNavigation.root;strip.append(link);
+    if(sub&&window.agentNavigation){
+      const link=node('a','Open Super');
+      link.href=agentNavigation.superUrl;strip.append(link);
     }
   };
 })();

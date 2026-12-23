@@ -26,7 +26,7 @@ def test_pending_operation_retains_closing_state_until_actual_return(tmp_path):
     op = host.operations.submit("blocked", blocked, model=True)
     assert entered.wait(1)
     try:
-        host.request_shutdown("quit")
+        host.request_shutdown("shutdown")
         assert host.wait(0.05)["instance"] == "closing"
         assert host.operations.get(op["id"])["state"] == "cancelling"
         with pytest.raises(ControlError):
@@ -121,3 +121,22 @@ def test_real_mcp_final_complete_returns_result_before_host_stops_server(tmp_pat
     finally:
         host.request_shutdown()
         host.wait(3)
+
+
+def test_receipt_only_goes_to_scheduling_master_even_if_an_observer_has_the_same_id(tmp_path, monkeypatch):
+    host, _ = make_host(tmp_path, workflow_owner_url="http://owner")
+    owner = Mock(agent_id="current")
+    observer = Mock(agent_id="current")
+    owner.report_records.return_value = (True, "stored")
+    clients = {"http://observer": observer, "http://owner": owner}
+    monkeypatch.setattr(host.services, "connections", lambda: clients)
+    assert host.workflow_owner("current") is owner
+    with pytest.raises(RuntimeError, match="scheduled workflow owner"):
+        host.workflow_owner("stale")
+    host._workflow_receipt = Mock(client_id="current")
+    host._report_workflow_receipt()
+    owner.report_records.assert_called_once()
+    del clients["http://owner"]
+    with pytest.raises(RuntimeError, match="scheduled workflow owner"):
+        host._report_workflow_receipt()
+    observer.report_records.assert_not_called()

@@ -1,0 +1,705 @@
+"""Real admission, execution, attach, archive and mixed-mode orchestration with an offline backend."""
+from pathlib import Path
+import os
+from urllib.parse import urlsplit
+import json
+import subprocess
+import sys
+import time
+
+import pytest
+import yaml
+
+from test_multi_launch import ROOT, process_fixture
+from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
+from ucagent.runtime.views.saved_task import SavedTaskViews
+from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView, SubAgentView
+
+
+@pytest.fixture
+def offline_project(process_fixture, monkeypatch):
+    workspace, plugin, config = process_fixture
+    monkeypatch.setenv("HOME", str(workspace.parent))
+    cfg = yaml.safe_load(config.read_text())
+    cfg["common"]["agent"]["backend"]["fixture_multi"]["args"]["argv"].append("--solo-fixture")
+    config.write_text(yaml.safe_dump(cfg))
+    try:
+        yield workspace, plugin, config
+    finally:
+        client = MasterTaskClient.discover(workspace)
+        if client:
+            for row in client.tasks():
+                if row["process_status"] not in {"failed", "stopped"}:
+                    client.stop_task(row["task_id"], expected_client_id=row["client_id"])
+            deadline = time.monotonic() + 15
+            while True:
+                try:
+                    client.local("stop")
+                    break
+                except ValueError:
+                    assert time.monotonic() < deadline
+                    time.sleep(.2)
+
+
+def command(root, plugin, config, mode, *, orchestrated=False, resume=None):
+    return [sys.executable, str(ROOT / "ucagent.py"), *(["global"] if orchestrated else []),
+        str(resume or root), "DUT", "--config", str(config), "--application", "multi-evidence:verify",
+        "--override", "plugin.search_paths=" + json.dumps([str(plugin.parent)]),
+        "--agent-mode", mode, "--exit-on-completion", "--loop", "--no-embed-tools",
+        *([] if resume else ["--source", str(root)]),
+        *(["--override", "launch.catalog.application_selectors=" + json.dumps([str(plugin)])] if orchestrated else [])]
+
+
+def invoke(args):
+    result = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, timeout=65)
+    assert result.returncode == 0, result.stdout[-1000:] + result.stderr[-1500:]
+    return result
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+@pytest.mark.parametrize("orchestrated", [False, True])
+def test_one_workflow_one_execution_and_verified_result(offline_project, mode, orchestrated):
+    root, plugin, config = offline_project
+    invoke(command(root, plugin, config, mode, orchestrated=orchestrated))
+    client = MasterTaskClient.discover(root)
+    [task] = list(client.tasks())
+    assert task["task_id"] == "task-1" and task["agent_mode"] == mode
+    assert bool(task.get("owner_session_id")) == orchestrated == (root / "global").is_dir()
+    assert (task["task_outcome"], task["evidence_status"]) == ("succeeded", "accepted")
+    key = task["client_id"]
+    assert (root / ".ucagent/master_db/task_history/task-1" / key / "accepted/out/result.txt").read_text() == "evidence"
+    page = SuperAgentView(SavedTaskViews(root, "task-1", key), "task-1")
+    saved = page.snapshot()
+    assert saved["client_id"] == key and saved["readonly"]
+    assert page.events_since(0)["available"]
+    if mode == "multi":
+        sub = SubAgentView(page, saved["children"][0]["sub_id"])
+        assert sub.snapshot()["readonly"] and sub.events_since(0)["available"]
+    with pytest.raises(ValueError, match="unavailable"):
+        SavedTaskViews(root, "task-1", "missing")
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+def test_make_cleanup_uses_the_live_master_and_clears_all_task_views(offline_project, mode):
+    """A real Make cleanup removes exactly the admitted execution and its evidence."""
+    root, plugin, config = offline_project
+    invoke(command(root, plugin, config, mode))
+    client = MasterTaskClient.discover(root)
+    [task] = list(client.tasks())
+    original = Path(task["workspace_dir"])
+    assert original.is_dir() and task["evidence_status"] == "accepted"
+    assert task["actions"]["delete"] and client.history(task["task_id"])["history"]
+    selector = task["task_id"] if mode == "single" else original.name
+    invoke(["make", "clean_" + selector, "PYTHON=" + sys.executable, "WORKSPACE=" + str(root)])
+    assert not original.exists() and not list(client.tasks())
+    assert not client.history(task["task_id"])["history"]
+    assert not (root / ".ucagent/master_db/task_history" / task["task_id"]).exists()
+    assert config.exists() and plugin.exists()
+
+
+def test_resume_completed_single_reports_new_receipt_without_another_turn(offline_project):
+    """Restoring an accepted Single must connect to Master before automatic shutdown."""
+    root, plugin, config = offline_project
+    invoke(command(root, plugin, config, "single"))
+    client = MasterTaskClient.discover(root)
+    [first] = list(client.tasks())
+    path = Path(first["workspace_dir"])
+    info = path / ".ucagent/ucagent_info.json"
+    ended = json.loads(info.read_text())["time_end"]
+    assert ended is not None and first["evidence_status"] == "accepted"
+    calls = {p: p.read_bytes() for p in path.glob(".ucagent/sessions/**/invocations.jsonl")}
+    assert calls
+    invoke(command(root, plugin, config, "single", resume=path))
+    [last] = list(client.tasks())
+    assert last["task_id"] == first["task_id"] and last["client_id"] != first["client_id"]
+    assert (last["task_outcome"], last["evidence_status"]) == ("succeeded", "accepted")
+    assert json.loads(info.read_text())["time_end"] == ended
+    assert {p: p.read_bytes() for p in path.glob(".ucagent/sessions/**/invocations.jsonl")} == calls
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+def test_launch_resume_uses_original_number(offline_project, mode):
+    root, plugin, config = offline_project
+    invoke(command(root, plugin, config, mode))
+    client = MasterTaskClient.discover(root)
+    [first] = list(client.tasks())
+    assert first["task_outcome"] == "succeeded" and first["evidence_status"] == "accepted"
+    invoke(command(root, plugin, config, mode, resume=Path(first["workspace_dir"])))
+    [final] = list(client.tasks())
+    assert final["task_id"] == first["task_id"] and final["client_id"] != first["client_id"]
+    assert final["agent_mode"] == mode and final["evidence_status"] == "accepted"
+    assert client.history(first["task_id"], client_id=first["client_id"])["task"]["task_outcome"] == "succeeded"
+
+
+@pytest.mark.parametrize(("evidence", "outcome", "expected"), [
+    ("accepted", "succeeded", 0), ("rejected", "failed", 1), ("missing", "unknown", 1),
+])
+def test_foreground_waits_for_acceptance_and_drains_output(evidence, outcome, expected, capsys):
+    """The worker may exit before the Master publishes acceptance or the final event."""
+    from types import SimpleNamespace
+    from ucagent.launcher.submission import follow
+    base = dict(task_id="task-1", workspace_dir="/project/task-1", client_id="run", receipt_required=True)
+    stopped = dict(base, process_status="stopped", exit_code=0)
+    states = iter([stopped, dict(stopped, evidence_status=evidence, task_outcome=outcome)])
+
+    class Client:
+        def task(self, task_id):
+            assert task_id == "task-1"
+            return next(states)
+
+        def events_page(self, task_id, *, client_id, live, after, generation, **kwargs):
+            assert task_id == "task-1" and client_id == "run"
+            assert generation == ("source" if after else None)
+            events = ["in progress\n", "finished\n"][:1 if live else 2]
+            return {"cursor": len(events), "generation": "source", "has_more": False,
+                    "data": [{"text": item} for item in events[after:]]}
+
+    running = dict(base, process_status="running", cmd_api={"status": "running"})
+    assert follow(Client(), running, SimpleNamespace(interface="none")) == expected
+    assert capsys.readouterr().out == "in progress\nfinished\n"
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+def test_cold_cli_preview_is_json_without_allocating_or_starting_a_master(offline_project, mode):
+    source, plugin, config = offline_project
+    root = source.parent / "new-project"
+    args = command(source, plugin, config, mode)
+    args[2] = str(root)
+    result = invoke([*args, "--preview", "--output", "preview-output"])
+    preview = json.loads(result.stdout)
+    assert preview["agent_mode"] == mode and preview["output"] == "preview-output"
+    assert preview["source_count"] and preview["source_workspace"] == str(source)
+    assert not root.exists()
+    assert "task_environment" not in preview and "client_launch" not in preview
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+def test_resume_inherits_prepared_config_when_cli_omits_it(offline_project, mode):
+    """Resume reuses the configuration recorded for the first execution."""
+    root, plugin, config = offline_project
+    invoke(command(root, plugin, config, mode))
+    client = MasterTaskClient.discover(root)
+    [first] = list(client.tasks())
+    args = command(root, plugin, config, mode, resume=Path(first["workspace_dir"]))
+    del args[args.index("--config"):args.index("--config") + 2]
+    invoke([*args, "--backend", "fixture_multi"])
+    [final] = list(client.tasks())
+    assert final["task_id"] == first["task_id"] and final["evidence_status"] == "accepted"
+
+
+def test_in_place_auxiliary_cannot_replace_the_primary_workflow_or_receipt(offline_project):
+    root, plugin, config = offline_project
+    entry = next(plugin.glob("src/*/__init__.py"))
+    entry.write_text(entry.read_text().replace("def get_plugin():", """
+from ucagent.core.plugins import PluginLaunchHooks
+def inspect(ctx):
+    if ctx.workflow == "multi-evidence:inspect":
+        (ctx.workspace / "inspection.txt").write_text("inspected")
+        return 0
+def get_plugin():""").replace("checkers=(EvidenceChecker,), workflows=(",
+        'launch_hooks=PluginLaunchHooks(before_launch=inspect), checkers=(EvidenceChecker,), workflows=('
+        'PluginWorkflow(name="inspect", config_file=root / "workflow.yaml", in_place_for=("verify",), '
+        'purpose="Inspect a prepared verification"),'))
+    invoke(command(root, plugin, config, "single"))
+    client = MasterTaskClient.discover(root)
+    [first] = list(client.tasks())
+    path = Path(first["workspace_dir"])
+    args = command(root, plugin, config, "single", resume=path)
+    args[args.index("multi-evidence:verify")] = "multi-evidence:inspect"
+    invoke(args)
+    [inspection] = list(client.tasks())
+    assert (path / "inspection.txt").read_text() == "inspected"
+    assert inspection["task_id"] == first["task_id"] and inspection["workflow"] == "multi-evidence:verify"
+    assert inspection.get("evidence_status") != "accepted" and not inspection.get("receipt_required")
+    invoke(command(root, plugin, config, "single", resume=path))
+    [final] = list(client.tasks())
+    assert final["task_id"] == first["task_id"] and final["evidence_status"] == "accepted"
+    assert len({row["client_id"] for row in (first, inspection, final)}) == 3
+
+
+def test_direct_cli_explicit_command_port_is_ready_and_authenticated(offline_project, tmp_path):
+    """The detached worker owns the requested listener and exposes no credentials in its summary."""
+    import requests
+    import socket
+    root, plugin, config = offline_project
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    args = command(root, plugin, config, "single")
+    args.remove("--loop")
+    args.remove("--exit-on-completion")
+    args += ["--backend", "langchain", "--export-cmd-api", f"127.0.0.1:{port} fixture-password"]
+    output = tmp_path / "script.log"
+    with output.open("w") as stream, subprocess.Popen(args, cwd=ROOT, stdin=subprocess.DEVNULL,
+            stdout=stream, stderr=stream) as process:
+        try:
+            deadline = time.monotonic() + 35
+            while f"cmd_api http://127.0.0.1:{port}" not in output.read_text():
+                assert process.poll() is None and time.monotonic() < deadline, output.read_text()[-600:]
+                time.sleep(.15)
+            url = f"http://127.0.0.1:{port}/api/runtime/status"
+            assert requests.get(url, timeout=3).status_code in {401, 403}
+            assert requests.get(url, auth=("", "fixture-password"), timeout=3).ok
+            client = MasterTaskClient.discover(root)
+            [task] = list(client.tasks())
+            assert task["cmd_api"]["port"] == port
+            assert "fixture-password" not in json.dumps(task) and "fixture-password" not in output.read_text()
+            client.stop_task(task["task_id"], expected_client_id=task["client_id"])
+            assert process.wait(timeout=20) != 0
+        finally:
+            if process.poll() is None:
+                process.terminate()
+
+
+def test_console_detach_then_cli_continue_keeps_one_execution(offline_project):
+    """Leaving the CLI must preserve the worker for pause, loop and final acceptance."""
+    root, plugin, config = offline_project
+    args = command(root, plugin, config, "single")
+    args.remove("--loop")
+    args.remove("--exit-on-completion")
+    args.extend(["--human", "--no-exit-on-completion"])
+    detached = subprocess.run(args, cwd=ROOT, input="q\n", capture_output=True, text=True, timeout=45)
+    assert detached.returncode == 0, detached.stdout[-800:] + detached.stderr[-800:]
+    client = MasterTaskClient.discover(root)
+    [task] = list(client.tasks())
+    assert task["process_status"] == "running"
+    task_id, key = task["task_id"], task["client_id"]
+    params = {"expected_client_id": key, "details": "false"}
+    cli = [sys.executable, str(ROOT / "ucagent.py")]
+    invoke([*cli, "pause", str(root), task_id])
+    paused = client.cmd(task_id, "runtime/status", params=params)["data"]
+    assert paused["execution"] == "paused"
+    invoke([*cli, "continue", str(root), task_id])
+    deadline = time.monotonic() + 35
+    while True:
+        state = client.cmd(task_id, "runtime/status", params=params)["data"]
+        if state.get("awaiting_finalization"):
+            break
+        assert time.monotonic() < deadline, state
+        time.sleep(.2)
+    assert state["client_id"] == key and state["task_outcome"] == "completed"
+    invoke([*cli, "stop", str(root), task_id])
+    deadline = time.monotonic() + 25
+    while True:
+        [final] = list(client.tasks())
+        if final["evidence_status"] == "accepted":
+            break
+        assert time.monotonic() < deadline, final
+        time.sleep(.2)
+    assert (final["task_id"], final["client_id"], final["process_status"]) == (task_id, key, "stopped")
+
+
+def test_interactive_workflow_finishes_through_the_web_command(offline_project, tmp_path):
+    """Exit leaves a retained execution reviewable until the operator requests verification."""
+    root, plugin, config = offline_project
+    args = command(root, plugin, config, "single")
+    args.remove("--exit-on-completion")
+    args += ["--no-exit-on-completion", "--export-cmd-api", "127.0.0.1:0"]
+    output = tmp_path / "retained.log"
+    with output.open("w") as stream, subprocess.Popen(args, cwd=ROOT, stdin=subprocess.DEVNULL,
+            stdout=stream, stderr=stream) as process:
+        try:
+            deadline = time.monotonic() + 45
+            while "cmd_api http://" not in output.read_text():
+                assert process.poll() is None and time.monotonic() < deadline, output.read_text()[-800:]
+                time.sleep(.15)
+            client = MasterTaskClient.discover(root)
+            [task] = list(client.tasks())
+            key = task["client_id"]
+            params = {"expected_client_id": key}
+            while True:
+                state = client.cmd(task["task_id"], "runtime/status", params={**params, "details": "false"})["data"]
+                if state.get("awaiting_finalization"):
+                    break
+                assert process.poll() is None and time.monotonic() < deadline, (state, output.read_text()[-800:])
+                time.sleep(.2)
+            assert state["client_id"] == key and state["task_outcome"] == "completed"
+            assert client.task(task["task_id"]).get("evidence_status") != "accepted"
+            client.cmd(task["task_id"], "cmd", method="POST", params=params,
+                       body={"cmd": "shutdown", "session_id": "finish-test", "confirmed": True})
+            assert process.wait(timeout=20) == 0, output.read_text()[-800:]
+            final = client.task(task["task_id"])
+            assert (final["client_id"], final["evidence_status"]) == (key, "accepted")
+            assert not final.get("awaiting_finalization")
+        finally:
+            if process.poll() is None:
+                process.terminate()
+
+
+def web_inputs(root, plugin):
+    """Set up the same external DUT and workflow for public API and browser launches."""
+    source = root.parent / "inputs"
+    source.mkdir()
+    (source / "DUT.v").write_text("module DUT; endmodule")
+    (source / "README.md").write_text("Verify DUT")
+    (root / ".ucagent").mkdir(exist_ok=True)
+    (root / ".ucagent/setting.yaml").write_text(yaml.safe_dump({
+        "launch": {"file_browser_roots": [str(source)], "default_env": [], "default_args": {
+            "web_console": False, "human": False, "tui": False, "no_embed_tools": True},
+                   "catalog": {"application_selectors": [str(plugin)],
+                                         "allowed_workflows": ["multi-evidence:verify"]}}}))
+
+
+@pytest.mark.skipif(os.environ.get("UCAGENT_RUN_MASTER_DASHBOARD_BROWSER_TESTS") != "1",
+                    reason="Requires opt-in Playwright browsers")
+@pytest.mark.parametrize("mode", ["single", "multi"])
+def test_browser_launch_named_and_resume_once(offline_project, mode):
+    """Use an actual browser, public listener and worker, including a second, stale tab."""
+    from runtime_requirements import launch_browser
+    from ucagent.launcher.master import WebPublication, ensure_master
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    expect = playwright_api.expect
+    root, plugin, config = offline_project
+    web_inputs(root, plugin)
+    client = ensure_master(root)
+    web = WebPublication(client, host="127.0.0.1", port=0, sock="", password="fixture-web")
+    assert web.start()[0]
+
+    def wait_until_finished():
+        deadline = time.monotonic() + 60
+        while True:
+            task = client.task("task-1")
+            if task["process_status"] in {"failed", "stopped"} and (
+                    task.get("evidence_status") in {"accepted", "rejected", "missing"}):
+                return task
+            assert time.monotonic() < deadline, (task["process_status"], task.get("error"))
+            time.sleep(.2)
+
+    try:
+        with playwright_api.sync_playwright() as playwright:
+            browser = launch_browser(playwright, "chromium", executable_path=os.getenv("CHROMIUM_EXECUTABLE"))
+            try:
+                context = browser.new_context(http_credentials={"username": "operator", "password": web.password})
+                context.set_default_timeout(10000)
+                writes = []
+                context.on("request", lambda r: writes.append(r) if r.method == "POST" and urlsplit(r.url).path in {
+                    "/api/launch/start", "/api/relaunch", "/api/tasks"} else None)
+                page = context.new_page()
+                page.goto(web.url() + "/launch/")
+                page.locator("#workflow").select_option("multi-evidence:verify")
+                if mode == "multi":
+                    page.locator("#agent-mode-multi").check()
+                page.locator("#source-root").select_option(label="inputs")
+                page.locator('[data-file-path="DUT.v"]').wait_for()
+                page.locator("#select-all-files").click()
+                for name, tag in (("DUT.v", "main_verilog"), ("README.md", "requirement")):
+                    page.locator(f'[data-file-category="{name}"]').select_option(tag)
+                page.locator("#dut-name").fill("DUT")
+                page.locator("#config").fill(str(config))
+                page.locator("#task-name").fill("browser")
+                preview_errors = []
+                page.on("response", lambda r: preview_errors.append(r.status)
+                        if "/api/launch/preview" in r.url and not r.ok else None)
+                try:
+                    expect(page.locator("#launch")).to_be_enabled(timeout=10000)
+                except AssertionError as error:
+                    raise AssertionError(page.locator("#launch-readiness").inner_text()) from error
+                assert not writes and not list(client.tasks())
+                page.locator("#launch").click()
+                expect(page.locator("#result")).to_contain_text("task-1")
+                progress = page.locator("#launch-progress")
+                expect(progress).to_contain_text("task-1")
+                initial = wait_until_finished()
+                expect(progress).to_contain_text(initial["client_id"])
+                expect(progress).to_contain_text("Verified", timeout=15000)
+                assert len(writes) == 1
+                assert initial["task_outcome"] == "succeeded" and initial["evidence_status"] == "accepted"
+                expect(page.locator("#launch")).to_be_disabled()
+                assert not preview_errors and initial["workspace_dir"].endswith("@browser")
+                page.locator("#result a").click()
+                initial_receipt = page.url
+                page.get_by_role("link", name="Resume task in Launch").click()
+                expect(page.locator("#existing-submit")).to_be_enabled()
+                page.reload()
+                expect(page.locator("#existing-summary")).to_contain_text(initial["client_id"])
+                other = context.new_page()
+                other.goto(page.url)
+                expect(other.locator("#existing-submit")).to_be_enabled()
+                assert len(writes) == 1 and client.task("task-1")["client_id"] == initial["client_id"]
+                page.locator("#existing-submit").click()
+                expect(page.locator("#existing-result a")).to_be_visible()
+                assert len(writes) == 2
+                body = writes[-1].post_data_json
+                assert set(body) == {"task_id", "workspace_id", "expected_client_id", "submission_key"}
+                assert body["expected_client_id"] == initial["client_id"]
+                other.locator("#existing-submit").click()
+                expect(other.locator("#existing-result")).to_contain_text("Review current task")
+                expect(other.locator("#existing-submit")).to_be_disabled()
+                other.reload()
+                expect(other.locator("#existing-result")).to_contain_text("Execution changed")
+                assert len(writes) == 3
+                finished = wait_until_finished()
+                assert finished["client_id"] != initial["client_id"]
+                assert finished["evidence_status"] == "accepted", (finished.get("error"), finished.get("launch_error"))
+                assert finished["task_outcome"] == "succeeded" and finished["agent_mode"] == mode
+                assert not (root / "global").exists() and len(list(client.tasks())) == 1
+                expect(page.locator("#existing-result")).to_contain_text(finished["client_id"])
+                page.locator("#existing-result a").click()
+                expect(page.locator("#task-detail")).to_contain_text(finished["client_id"])
+                page.goto(web.url() + "/launch/")
+                expect(progress).to_contain_text(initial["client_id"])
+                expect(progress).to_contain_text(finished["client_id"])
+                expect(progress).to_contain_text("Earlier execution", timeout=15000)
+                expect(progress.locator("[data-rows] > div").filter(has_text=finished["client_id"])).to_contain_text("Verified")
+                assert len(writes) == 3
+                assert client.history("task-1", client_id=initial["client_id"])["task"]["task_outcome"] == "succeeded"
+                other.goto(initial_receipt)
+                prior = other.get_by_role("link", name="View the requested execution")
+                expect(prior).to_have_attribute("href", "/task/history/?task=task-1&client=" + initial["client_id"])
+                expect(other.get_by_role("link", name="Resume task in Launch")).to_have_count(0)
+                assert len(writes) == 3
+
+                # Both pages must delete the actual task, including the preceding execution.
+                dashboard = mode == "single"
+                page.goto(web.url() + ("/" if dashboard else "/task/"))
+                page.locator("#show-task-controls" if dashboard else "#show-delete-controls").check()
+                delete = page.locator('button[data-action="delete"][data-task="task-1"]').first
+                expect(delete).to_have_attribute("data-client", finished["client_id"])
+                page.once("dialog", lambda dialog: dialog.dismiss())
+                delete.click()
+                task_dir = Path(finished["workspace_dir"])
+                assert task_dir.is_dir() and client.task("task-1")["client_id"] == finished["client_id"]
+                page.once("dialog", lambda dialog: dialog.accept())
+                with page.expect_response(lambda r: r.request.method == "DELETE") as deleted:
+                    delete.click()
+                assert deleted.value.ok, deleted.value.text()
+                expect(delete).to_have_count(0)
+                assert not task_dir.exists() and not list(client.tasks())
+                assert not client.history("task-1")["history"]
+                page.goto(web.url() + ("/task/" if dashboard else "/"))
+                other_list = page.locator("#task-rows" if dashboard else "#agents-tbody")
+                expect(other_list).to_contain_text("No managed tasks")
+                assert (root.parent / "inputs/DUT.v").is_file()
+            finally:
+                browser.close()
+    finally:
+        web.stop()
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+def test_web_launch_completes_after_closing_its_listener(offline_project, mode):
+    """A Web form can start either executor without Global or a permanently open Web port."""
+    from ucagent.launcher.master import ensure_master
+
+    root, plugin, config = offline_project
+    web_inputs(root, plugin)
+    run_web_workflow(ensure_master(root), root, config, mode)
+
+
+def run_web_workflow(client, root, config, mode):
+    """Confirm one Launch form, then verify the task after the public listener closes."""
+    import requests
+    from ucagent.launcher.master import WebPublication
+    from ucagent.interfaces.server.api_client import ApiClient
+
+    web = WebPublication(client, host="127.0.0.1", port=0, sock="", password="fixture-web")
+    assert web.start()[0]
+    try:
+        transport = ApiClient(web.url(), web.password)
+        roots = transport.request("GET", "/api/launch/file-roots")["roots"]
+        form = {"source_root": next(item["id"] for item in roots if item["name"] == "inputs"),
+                "source_path": "", "agent_mode": mode, "dut_name": "DUT",
+                "workflow": "multi-evidence:verify", "config": str(config),
+                "source_files": '["DUT.v","README.md"]',
+                "source_categories": '{"DUT.v":"main_verilog","README.md":"requirement"}',
+                "launch_options": '{"loop":true,"no_embed_tools":true,"exit_on_completion":true}'}
+        response = requests.post(web.url() + "/api/launch/start", data=form, auth=("", web.password), timeout=15)
+        assert response.ok, response.text
+        admitted = response.json()["task"]
+    finally:
+        assert web.stop()[0]
+    deadline = time.monotonic() + 60
+    while True:
+        task = client.task(admitted["task_id"])
+        assert task["client_id"] == admitted["client_id"]
+        if task["process_status"] in {"failed", "stopped"} and task.get("evidence_status") in {"accepted", "rejected", "missing"}:
+            break
+        assert time.monotonic() < deadline, task
+        time.sleep(.2)
+    assert task["submission_source"] == "web" and task["agent_mode"] == mode
+    assert not task.get("owner_session_id") and not (root / "global").exists()
+    assert task.get("evidence_status") == "accepted", (task.get("error"), task.get("launch_error"))
+    assert task["task_outcome"] == "succeeded"
+    if mode == "multi":
+        assert SuperAgentView(SavedTaskViews(root, task["task_id"]), task["task_id"]).snapshot()["children"]
+
+
+def test_six_workflows_share_one_master_and_preserve_their_identities(offline_project):
+    """Interleave all entrypoints with the same DUT, configuration, owner process and archive."""
+    from ucagent.util.workspace_identity import read_workspace_identity
+
+    root, plugin, config = offline_project
+    web_inputs(root, plugin)
+    entry = next(plugin.glob("src/*/__init__.py"))
+    entry.write_text(entry.read_text().replace('        path = Path(self.workspace) / "out/result.txt"', """
+        import sys, threading
+        assert not any(key.startswith(("ucagent.core.orchestration.service", "ucagent.core.tools.global_agent",
+                                       "ucagent.runtime.global_session")) for key in sys.modules)
+        assert not any("global" in thread.name.lower() for thread in threading.enumerate())
+        assert self.cfg.get_value("agent.backend.key_name") == "fixture_multi"
+        assert self.cfg.get_value("output") == "out" and self.cfg.get_value("skill.use_skill") is False
+        path = Path(self.workspace) / "out/result.txt" """))
+    generation = None
+    clients = set()
+    for index, (source, mode) in enumerate((
+            ("cli", "single"), ("web", "multi"), ("cli", "multi"), ("web", "single"),
+            ("global", "single"), ("global", "multi")), 1):
+        if source == "web":
+            run_web_workflow(MasterTaskClient.discover(root), root, config, mode)
+        else:
+            args = command(root, plugin, config, mode, orchestrated=source == "global")
+            args[args.index("--source") + 1] = str(root.parent / "inputs")
+            invoke(args)
+        client = MasterTaskClient.discover(root)
+        generation = generation or client.generation
+        assert client.generation == generation and len(list(client.tasks())) == index
+        task = client.task(f"task-{index}")
+        assert task["submission_source"] == source and task["agent_mode"] == mode
+        assert task["agent_role"] == ("single" if mode == "single" else "super")
+        assert bool(task.get("owner_session_id")) == bool(task.get("request_id")) == (source == "global")
+        assert (root / "global").exists() == (source == "global")
+        assert task["client_id"] not in clients
+        clients.add(task["client_id"])
+        identity = read_workspace_identity(task["workspace_dir"])
+        assert identity["agent_mode"] == mode and identity["task_id"] == task["task_id"] and identity["prepared"]
+        assert task["task_outcome"] == "succeeded" and task["evidence_status"] == "accepted"
+        archive = root / ".ucagent/master_db/task_history" / task["task_id"] / task["client_id"]
+        assert (archive / "accepted/out/result.txt").read_text() == "evidence"
+    assert read_workspace_identity(root)["kind"] == "global"
+
+
+@pytest.mark.parametrize("boundary", ["prepared", "dispatch", "report", "archived"])
+def test_master_crash_reopens_the_same_execution_without_replaying_work(offline_project, boundary):
+    """Crash only the isolated owner, before it can flush its next lifecycle transition."""
+    from ucagent.interfaces.cli.arguments import get_args
+    from ucagent.interfaces.cli.options import parse_launch_options
+    from ucagent.launcher.master import ensure_master
+    from ucagent.launcher.plan import LaunchRequest
+    from ucagent.launcher.submission import _local_request
+    root, plugin, config = offline_project
+    args = get_args(command(root, plugin, config, "single")[2:])
+    _, payload, _, _ = _local_request(LaunchRequest(**parse_launch_options(args)), args)
+    script = """
+import os, sys
+from ucagent.launcher.master import LocalMaster
+host = LocalMaster(sys.argv[1], 60)
+manager = host.server.management
+boundary = sys.argv[2]
+def crash(*args, **kwargs):
+    os._exit(74)
+if boundary == 'prepared':
+    manager._publish_preparation = crash
+elif boundary == 'dispatch':
+    host.server._start_task_process = crash
+elif boundary == 'report':
+    report = manager.evidence.report
+    def interrupt(*args, **kwargs):
+        report(*args, **kwargs)
+        crash()
+    manager.evidence.report = interrupt
+elif boundary == 'archived':
+    finalize = manager.evidence.finalize
+    def interrupt(*args, **kwargs):
+        result = finalize(*args, **kwargs)
+        if result['evidence_status'] == 'accepted':
+            crash()
+        return result
+    manager.evidence.finalize = interrupt
+host.run()
+"""
+    with (root.parent / "master.log").open("w") as log, subprocess.Popen(
+            [sys.executable, "-c", script, str(root), boundary], cwd=ROOT, stdout=log, stderr=log) as owner:
+        try:
+            deadline = time.monotonic() + 25
+            while (client := MasterTaskClient.discover(root)) is None:
+                assert owner.poll() is None and time.monotonic() < deadline
+                time.sleep(.1)
+            admitted = client.local("submit", payload)
+            assert owner.wait(timeout=45) == 74
+        finally:
+            if owner.poll() is None:
+                owner.terminate()
+    restored = ensure_master(root)
+    assert restored.generation != client.generation
+    replay = restored.local("submit", payload)
+    assert replay["client_id"] == admitted["client_id"]
+    deadline = time.monotonic() + 25
+    while True:
+        [task] = list(restored.tasks())
+        assert task["client_id"] == admitted["client_id"]
+        if task["process_status"] in {"stopped", "failed"} and (boundary == "dispatch"
+                or task.get("evidence_status") in {"rejected", "accepted", "missing"}):
+            break
+        assert time.monotonic() < deadline, (task["process_status"], task.get("evidence_status"))
+        time.sleep(.2)
+    if boundary in {"prepared", "archived"}:
+        assert task["task_outcome"] == "succeeded" and task["evidence_status"] == "accepted"
+    elif boundary == "dispatch":
+        assert task["process_status"] == "failed" and "claimed" in task["error"]
+        assert task.get("evidence_status") != "accepted"
+    else:
+        assert task["evidence_status"] == "rejected" and task["task_outcome"] != "succeeded"
+    assert len(list(root.glob("task-*@*"))) == 1
+
+
+@pytest.mark.parametrize("terminal", ["web-terminal", "web-console"])
+def test_browser_terminal_input_controls_the_admitted_execution(offline_project, tmp_path, terminal):
+    """Run a real WebSocket terminal against one managed worker without desktop dependencies."""
+    import asyncio
+    import base64
+    import socket
+    import aiohttp
+
+    root, plugin, config = offline_project
+    args = command(root, plugin, config, "single")
+    args.remove("--loop")
+    args.remove("--exit-on-completion")
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    args += ["--human", "--backend", "langchain", "--" + terminal, f"127.0.0.1:{port} fixture-terminal"]
+    output = tmp_path / "terminal.log"
+    with output.open("w") as stream, subprocess.Popen(args, cwd=ROOT, stdin=subprocess.PIPE,
+            stdout=stream, stderr=stream, text=True, start_new_session=True) as process:
+        try:
+            deadline = time.monotonic() + 40
+            while True:
+                client = MasterTaskClient.discover(root)
+                tasks = list(client.tasks()) if client else []
+                if tasks and tasks[0].get("cmd_api", {}).get("status") == "running":
+                    break
+                assert process.poll() is None and time.monotonic() < deadline, output.read_text()[-800:]
+                time.sleep(.15)
+            [task] = tasks
+
+            async def verify_terminal():
+                auth = base64.b64encode(b":fixture-terminal").decode()
+                async with aiohttp.ClientSession(headers={"Authorization": f"Basic {auth}"}) as http:
+                    async with http.ws_connect(f"http://127.0.0.1:{port}/ws") as ws:
+                        async def wait_for_output(expected):
+                            text = ""
+                            try:
+                                async with asyncio.timeout(18):
+                                    while expected not in text:
+                                        msg = await ws.receive()
+                                        assert msg.type in (aiohttp.WSMsgType.BINARY, aiohttp.WSMsgType.TEXT), text[-500:]
+                                        text += msg.data.decode(errors="replace") if isinstance(msg.data, bytes) else msg.data
+                            except TimeoutError:
+                                pytest.fail(f"Missing {expected}: {text[-500:]!r}")
+
+                        await wait_for_output("(UnityChip)")
+                        await ws.send_str("shell sleep 30\r")
+                        await wait_for_output("] shell: ")
+                        await ws.send_str("\x03")
+                        await wait_for_output("shell sleep 30: cancelled")
+                        await ws.send_str("shell printf 'WEB_''TERMINAL_OK\\n'\r")
+                        await wait_for_output("WEB_TERMINAL_OK")
+
+            asyncio.run(verify_terminal())
+            assert client.task(task["task_id"])["client_id"] == task["client_id"]
+            assert client.task(task["task_id"])["process_status"] == "running"
+            client.stop_task(task["task_id"], expected_client_id=task["client_id"])
+            process.wait(timeout=25)
+        finally:
+            if process.poll() is None:
+                process.terminate()

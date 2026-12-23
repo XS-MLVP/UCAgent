@@ -93,8 +93,6 @@ def prepare_context(cfg, context):
     cfg.set_value("runtime_options.ut_simulator", simulator)
     cfg.set_value("runtime_options.ut_line_coverage", line_coverage)
     configured_thresholds(cfg)
-    cfg.set_value('runtime_options.ut_review_standalone', False)
-    cfg.set_value('runtime_options.ut_review_session', False)
     followup = cfg.get_value("runtime_options.ut_case_followup", "none")
     nodes = cfg.get_value("runtime_options.ut_followup_cases", None)
     if followup not in ("none", "reproduce", "fix"):
@@ -113,6 +111,8 @@ def prepare_context(cfg, context):
         protected.extend(escape(path) for path in inventory['rtl'])
         protected.append(escape((Path(context['OUT']) / 'rtl').as_posix()))
         cfg.set_value('un_write_dirs', list(dict.fromkeys(protected)))
+    cfg.set_value('runtime_options.ut_review_standalone', False)
+    cfg.set_value('runtime_options.ut_review_session', False)
     next(stage for stage in cfg.stage if stage.name == "follow_up_failed_cases").skip = followup == "none"
     cfg.set_value("runtime_options.ut_document_mode", inventory["document_mode"])
     optional_stages = {

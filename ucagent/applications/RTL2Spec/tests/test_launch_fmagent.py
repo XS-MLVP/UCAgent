@@ -23,11 +23,10 @@ def test_init_exports_only_task_settings(tmp_path, monkeypatch, profile):
         "submodule": "." if profile == "generic" else "src/main/scala/xiangshan/mem/sbuffer"}
 
 
-@pytest.mark.parametrize("option", ["--fmagent-root", "--fmagent-python"])
-def test_removed_init_path_options_rejected(tmp_path, option):
-    """Path options belong only to the independent management interface."""
+def test_unknown_template_option_fails_before_writing(tmp_path):
+    """An invalid command must leave the requested template path untouched."""
     with pytest.raises(SystemExit) as error:
-        main(["--init", "generic", "--config", str(tmp_path / "run.yaml"), option, "/path"])
+        main(["--init", "generic", "--config", str(tmp_path / "run.yaml"), "--unknown-option", "/path"])
     assert error.value.code == 2
     assert not (tmp_path / "run.yaml").exists()
 

@@ -76,7 +76,7 @@ def test_skill_explicitness(options, explicit, enabled):
 ])
 def test_master_optional_address(options, expected):
     """Missing, bare and addressed Master flags have distinct meanings."""
-    assert parse_arguments(*options).as_master == expected
+    assert getattr(parse_arguments(*options), "as_master", None) == expected
 
 
 def test_repeated_options_keep_order_and_last_scalar():
@@ -124,18 +124,17 @@ def test_final_config_keeps_workspace_file_and_override_precedence(tmp_path, mon
 @pytest.mark.parametrize("options, mode", [
     ([], "once"), (["--human"], "console"), (["--tui"], "console"),
     (["--mcp-server"], "service"), (["--export-cmd-api"], "service"),
-    (["--as-master"], "master"),
 ])
 def test_startup_modes_preserve_initial_command_order(tmp_path, cli_runtime, options, mode):
     """Services start before ordered user commands and configuration commands."""
     config = tmp_path / "launch.yaml"
-    config.write_text(yaml.safe_dump({'applications': [], 'common': {'agent': {'backend': {'key_name': 'blank'}}}}))
+    config.write_text(yaml.safe_dump({'applications': [], 'common': {'agent': {'backend': {'key_name': 'langchain'}}}}))
     with mock.patch("sys.argv", ["ucagent", str(tmp_path), "DUT", "--config", str(config),
         *options, "--icmd", "pwd", "--icmd", "status"]), \
          mock.patch("ucagent.core.agent.execution.VerifyAgent") as factory, \
          mock.patch("ucagent.interfaces.terminal.tui.enter_tui", return_value="") as tui_entry:
         factory.return_value.cfg.get_value.side_effect = lambda key, default=None: ["config-tail"] if key == "init_cmds" else default
-        factory.return_value.cfg.agent.backend.key_name = "blank"
+        factory.return_value.cfg.agent.backend.key_name = "langchain"
         factory.return_value.emulate_config.return_value = None
         cli_runtime.registry.execute.return_value.data = {"ok": True}
         run()
@@ -210,7 +209,7 @@ def test_grouped_help_covers_public_options_and_hides_internal_transport():
     parser = build_argument_parser()
     groups = {group.title: group for group in parser._action_groups}
     expected = {
-        "Task and workspace": {"workspace", "dut", "workspace_base", "output", "source", "prepare_only"},
+        "Task and workspace": {"workspace", "dut", "workspace_base", "output", "source", "preview"},
         "Configuration and workflows": {"config", "override", "plugin", "applications", "explain_config"},
             "Execution and models": {"agent_mode", "task_name", "prepare_options", "max_parallel_subs", "backend", "loop", "loop_msg", "interaction_mode", "icmd", "exit_on_completion", "seed", "sys_tips"},
         "Interface and display": {"human", "tui", "stream_output", "web_console", "web_terminal"},
@@ -218,7 +217,7 @@ def test_grouped_help_covers_public_options_and_hides_internal_transport():
         "Documents, templates and file protection": {"template_dir", "template_overwrite", "template_cfg_override", "guide_doc_path", "gen_instruct_file", "no_write"},
         "Tools and skills": {"ex_tools", "no_embed_tools", "use_skill", "extra_skill_path", "use_todo_tools", "force_todo", "enable_context_manage_tools", "append_py_path"},
         "MCP and HTTP services": {"mcp_server", "mcp_server_no_file_tools", "mcp_server_host", "mcp_server_port", "export_cmd_api"},
-        "Master management and connections": {"as_master", "as_master_key", "as_master_password", "as_master_persist", "master", "client_id"},
+        "Master management and connections": {"master", "client_id"},
         "Logs and recording": {"log", "log_file", "msg_file"},
         "Checks and management": {"version", "check", "upgrade", "list_apps", "list_plugins", "plugin_help", "validate_plugin", "emulate_config", "hook_message"},
     }
@@ -291,10 +290,12 @@ def test_reserved_application_name_can_be_used_as_workspace():
 
 
 @pytest.mark.parametrize(("options", "selection"), [
-    ([], (None, None, None)),
-    (["--agent", "task-1"], ("task-1", None, None)),
+    ([], (None, None, None, None)),
+    (["--agent", "task-1"], ("task-1", None, None, None)),
     (["--agent", "task-1", "--sub", "stage-001-check-sub-001", "--execution", "a" * 32],
-     ("task-1", "stage-001-check-sub-001", "a" * 32)),
+     ("task-1", "stage-001-check-sub-001", "a" * 32, None)),
+    (["--agent", "task-1", "--sub", "child", "--execution", "a" * 32, "--attempt", "2"],
+     ("task-1", "child", "a" * 32, 2)),
 ])
 def test_attach_subcommand_dispatches_parsed_values(options, selection):
     """Allow either the project itself or an actor from the selected execution."""
@@ -306,7 +307,6 @@ def test_attach_subcommand_dispatches_parsed_values(options, selection):
 @pytest.mark.parametrize(("arguments", "required_option"), [
     (["attach"], "workspace"),
     (["attach", "project", "--sub", "stage-001-check-sub-001"], "--agent"),
-    (["prepare-workspace", "--application", "toffee-ut"], "--source"),
 ])
 def test_subcommands_reject_missing_required_options(arguments, required_option, capsys):
     with pytest.raises(SystemExit) as error:
@@ -342,7 +342,7 @@ def test_workflow_selection_keeps_only_selected_resources(tmp_path):
     loaded = LoadedPlugin(Plugin(name="probe", version="1.0", description="Preparation probe", root=tmp_path,
         workflows=tuple(workflows)), selector="probe", source="test")
     config = tmp_path / "launch.yaml"
-    config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: blank\n')
+    config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: langchain\n')
     results = [resolve_task_configuration(str(tmp_path), "DUT", config_file=str(config), plugins=[loaded],
         applications=[f"probe:{name}"]) for name in ("alpha", "beta")]
     for result, name in zip(results, ("alpha", "beta")):
@@ -357,15 +357,16 @@ def test_cli_prepared_configuration_is_reused_by_direct_construction(tmp_path):
     from ucagent.launcher.preparation import prepare_launch
     from ucagent.interfaces.cli.options import parse_launch_options
     from ucagent import VerifyAgent
-    args = get_args([str(tmp_path), "empty", "--config", "master.yaml", "--no-history", "--as-master"])
+    args = get_args([str(tmp_path), "DUT", "--config", str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
+                     "--backend", "langchain", "--no-history", "--no-embed-tools"])
     prepared, plan, options = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     with mock.patch("ucagent.core.agent.configuration.get_config", side_effect=AssertionError("duplicate config load")):
         agent = VerifyAgent(**options)
     assert agent.cfg is not prepared.cfg
     assert agent.cfg.agent.as_dict() == prepared.cfg.agent.as_dict()
     assert agent.workflow_config_file == (prepared.workflow_config_file or "")
-    assert plan.backend == "blank"
-    agent.backend.exit()
+    assert plan.backend == "langchain"
+    agent._startup_cleanup.close()
 
 
 def test_final_config_backend_override_determines_dependency(tmp_path):
@@ -374,9 +375,9 @@ def test_final_config_backend_override_determines_dependency(tmp_path):
     from ucagent.interfaces.cli.options import parse_launch_options
     config = tmp_path / "launch.yaml"
     config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: codex\n')
-    args = get_args([str(tmp_path), "DUT", "--config", str(config), "--backend", "blank"])
+    args = get_args([str(tmp_path), "DUT", "--config", str(config), "--backend", "langchain"])
     prepared, plan, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
-    assert prepared.cfg.agent.backend.key_name == plan.backend == "blank"
+    assert prepared.cfg.agent.backend.key_name == plan.backend == "langchain"
     assert "mcp" not in plan.services
 
 
@@ -390,8 +391,8 @@ def test_resource_failure_restores_exact_original_document_modes(tmp_path):
     document = docs / "existing.md"
     document.write_text("existing task document")
     document.chmod(0o440)
-    prepared = resolve_task_configuration(str(tmp_path), "DUT", config_file="master.yaml",
-        cfg_override=[{"common.agent.backend.key_name": "blank"}])
+    prepared = resolve_task_configuration(str(tmp_path), "DUT", config_file=str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
+        cfg_override=[{"common.agent.backend.key_name": "langchain"}])
     with mock.patch("ucagent.core.workspace.assets.copy_skill_files", side_effect=RuntimeError("skill copy failed")):
         with pytest.raises(RuntimeError, match="skill copy failed"):
             prepare_resources(prepared)
@@ -427,7 +428,7 @@ def test_disabled_skills_need_no_skill_directory_or_config_reload(tmp_path):
     """Resource preparation consumes final config and honors a disabled skill setting."""
     from ucagent.core.agent.configuration import resolve_task_configuration
     from ucagent.core.workspace.assets import prepare_resources
-    prepared = resolve_task_configuration(str(tmp_path), "DUT", config_file="master.yaml",
+    prepared = resolve_task_configuration(str(tmp_path), "DUT", config_file=str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
         cfg_override=[{"skill.use_skill": False}])
     with mock.patch("ucagent.core.agent.configuration.get_config", side_effect=AssertionError("duplicate config load")), \
          mock.patch("ucagent.core.workspace.assets.copy_skill_files", side_effect=AssertionError("disabled skills copied")):
@@ -443,13 +444,13 @@ def test_instruction_destination_rejects_workspace_escape(tmp_path):
         generate_instruction_file(str(tmp_path), "DUT", "task", "../outside.md")
 
 
-def blank_launch_args(tmp_path, *options):
+def manual_launch_args(tmp_path, *options):
     """Build a deterministic task with one protected input and no model integrations."""
     target = tmp_path / "input.txt"
     target.write_text("preserved input")
     target.chmod(0o640)
     config = tmp_path / "launch.yaml"
-    config.write_text(yaml.safe_dump({'applications': [], 'common': {'agent': {'backend': {'key_name': 'blank'}, 'langfuse': {'enable': False}}}, 'skill': {'use_skill': False}, 'un_write_dirs': ['input.txt'], 'vmanager': {'llm_suggestion': {'check_fail_refinement': {'enable': False}, 'check_pass_refinement': {'enable': False}}}, 'stage': [{'name': 'probe', 'desc': 'Probe', 'task': ['Inspect evidence'], 'checker': []}]}))
+    config.write_text(yaml.safe_dump({'applications': [], 'common': {'agent': {'backend': {'key_name': 'langchain'}, 'langfuse': {'enable': False}}}, 'skill': {'use_skill': False}, 'un_write_dirs': ['input.txt'], 'vmanager': {'llm_suggestion': {'check_fail_refinement': {'enable': False}, 'check_pass_refinement': {'enable': False}}}, 'stage': [{'name': 'probe', 'desc': 'Probe', 'task': ['Inspect evidence'], 'checker': []}]}))
     return get_args([str(tmp_path), "DUT", "--config", str(config), "--no-history", *options])
 
 
@@ -460,17 +461,21 @@ def test_component_failure_restores_prepared_permissions(tmp_path, boundary):
     from ucagent.launcher.preparation import prepare_launch
     from ucagent.interfaces.cli.options import parse_launch_options
     from ucagent import VerifyAgent
-    args = blank_launch_args(tmp_path)
+    args = manual_launch_args(tmp_path)
     _, _, options = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     targets = {"tools": "ucagent.core.agent.construction.create_plugin_tools",
-               "backend": "ucagent.core.backends.blank.BlankBackend.init",
+               "backend": "ucagent.core.backends.langchain.UCAgentLangChainBackend.init",
                "stage": "ucagent.core.stage.StageManager.init_stage"}
     with mock.patch(targets[boundary], side_effect=RuntimeError("injected failure")), \
-         mock.patch("ucagent.core.backends.blank.BlankBackend.exit") as close:
+         mock.patch("ucagent.core.backends.langchain.UCAgentLangChainBackend.close") as close:
         with pytest.raises(RuntimeError, match="injected failure"):
-            VerifyAgent(**options)
+            agent = VerifyAgent(**options)
+            try:
+                agent.require_backend()
+            finally:
+                agent._startup_cleanup.close()
     assert stat.S_IMODE((tmp_path / "input.txt").stat().st_mode) == 0o640
-    assert close.call_count == (0 if boundary == "tools" else 1)
+    assert close.call_count == (1 if boundary == "backend" else 0)
 
 
 @pytest.mark.parametrize("boundary", ["host", "session", "start", "mcp", "command"])
@@ -480,10 +485,10 @@ def test_application_failure_releases_resources_and_host_threads(tmp_path, bound
     import threading
     from ucagent.launcher.launch import run_application
     from ucagent.interfaces.cli.options import parse_launch_options
-    options = ["--mcp-server"] if boundary == "mcp" else ["--icmd", "quit"]
+    options = ["--mcp-server"] if boundary == "mcp" else ["--icmd", "shutdown"]
     if boundary == "command":
         options = ["--icmd", "unknown_initialization_command"]
-    args = blank_launch_args(tmp_path, *options)
+    args = manual_launch_args(tmp_path, *options)
     targets = {"host": "ucagent.runtime.host.RuntimeHost.__init__",
                "session": "ucagent.runtime.session.RuntimeSession.__init__",
                "start": "ucagent.runtime.output.OutputBuffer.install",
@@ -491,10 +496,10 @@ def test_application_failure_releases_resources_and_host_threads(tmp_path, bound
     from contextlib import nullcontext
     injection = mock.patch(targets[boundary], side_effect=RuntimeError("injected failure")) if boundary != "command" else nullcontext()
     before = {thread.ident for thread in threading.enumerate()}
-    with injection, mock.patch("ucagent.core.backends.blank.BlankBackend.exit") as close:
+    with injection, mock.patch("ucagent.core.backends.langchain.UCAgentLangChainBackend.close") as close:
         with pytest.raises(RuntimeError if boundary != "command" else SystemExit):
             run_application(LaunchRequest(**parse_launch_options(args)))
-    assert close.call_count == 1
+    close.assert_not_called()
     assert stat.S_IMODE((tmp_path / "input.txt").stat().st_mode) == 0o640
     leaked = [thread for thread in threading.enumerate()
               if thread.ident not in before and thread.name.startswith("ucagent-")]
@@ -510,9 +515,10 @@ def test_host_takes_constructor_cleanup_once(tmp_path):
     from ucagent.interfaces.cli.options import parse_launch_options
     from ucagent.runtime.host import RuntimeHost
     from ucagent import VerifyAgent
-    _, _, options = prepare_launch(LaunchRequest(**parse_launch_options(blank_launch_args(tmp_path))))
-    with mock.patch("ucagent.core.backends.blank.BlankBackend.exit") as close:
+    _, _, options = prepare_launch(LaunchRequest(**parse_launch_options(manual_launch_args(tmp_path))))
+    with mock.patch("ucagent.core.backends.langchain.UCAgentLangChainBackend.close") as close:
         agent = VerifyAgent(**options)
+        agent.require_backend()
         host = RuntimeHost(agent)
         agent._startup_cleanup.close()
         close.assert_not_called()
@@ -534,7 +540,7 @@ def test_model_launch_policy_requires_explicit_service_work(tmp_path, options, a
     """A service or view alone never schedules an internal model operation."""
     from ucagent.launcher.preparation import prepare_launch
     from ucagent.interfaces.cli.options import parse_launch_options
-    args = blank_launch_args(tmp_path, *options, "--backend", "langchain")
+    args = manual_launch_args(tmp_path, *options, "--backend", "langchain")
     _, plan, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     assert plan.default_model is automatic
     assert plan.model_requested is requested
@@ -547,7 +553,7 @@ def test_model_free_queries_and_first_work_prepare_once(tmp_path):
     from ucagent.launcher.preparation import prepare_launch
     from ucagent.interfaces.cli.options import parse_launch_options
     from ucagent import VerifyAgent
-    args = blank_launch_args(tmp_path, "--mcp-server", "--backend", "langchain", "--enable-context-manage-tools")
+    args = manual_launch_args(tmp_path, "--mcp-server", "--backend", "langchain", "--enable-context-manage-tools")
     prepared, _, options = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     model = SimpleNamespace(model_name="test-model", temperature=0)
     graph = mock.Mock()
@@ -570,7 +576,7 @@ def test_model_free_queries_and_first_work_prepare_once(tmp_path):
         create_model.assert_not_called()
         create_graph.assert_not_called()
         with ThreadPoolExecutor(max_workers=4) as workers:
-            list(workers.map(lambda _: agent.backend.prepare(), range(4)))
+            list(workers.map(lambda _: agent.require_backend().prepare(), range(4)))
         agent.backend.do_work_values({}, {})
         agent.backend.do_work_stream({}, {})
         assert probe.call_count == 1 and create_model.call_count == 2 and create_graph.call_count == 1
@@ -583,16 +589,16 @@ def test_invalid_model_config_fails_only_when_model_is_requested(tmp_path):
     from ucagent.launcher.preparation import prepare_launch
     from ucagent.interfaces.cli.options import parse_launch_options
     from ucagent import VerifyAgent
-    args = blank_launch_args(tmp_path, "--mcp-server", "--backend", "langchain")
+    args = manual_launch_args(tmp_path, "--mcp-server", "--backend", "langchain")
     _, _, options = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     with mock.patch("ucagent.core.backends.langchain.agent.negotiate_openai_api_mode", side_effect=ValueError("invalid model configuration")) as probe, \
          mock.patch("ucagent.core.backends.langchain.agent.get_chat_model") as create:
         agent = VerifyAgent(**options)
-        assert agent.backend.messages_get_raw() == []
+        assert agent.backend is None and agent.messages_get_raw() == []
         probe.assert_not_called()
         for _ in range(2):
             with pytest.raises(ValueError, match="invalid model configuration"):
-                agent.backend.do_work_values({}, {})
+                agent.require_backend().do_work_values({}, {})
         probe.assert_called_once()
         create.assert_not_called()
         assert agent.cfg.agent.backend.key_name == "langchain"
@@ -610,7 +616,7 @@ def test_optional_model_capabilities_keep_their_own_dependency_gate(tmp_path, ca
         options += ["--no-embed-tools", "false"]
     else:
         options += ["--override", f"vmanager.llm_suggestion.{capability}.enable=True"]
-    args = blank_launch_args(tmp_path, *options)
+    args = manual_launch_args(tmp_path, *options)
     _, plan, constructor = prepare_launch(LaunchRequest(**parse_launch_options(args)))
 
     def review_gate(cfg, *args):
@@ -638,7 +644,7 @@ def test_live_mcp_tool_call_needs_no_main_model(tmp_path):
     from ucagent.launcher.preparation import prepare_launch
     from ucagent.interfaces.cli.options import parse_launch_options
     from ucagent import VerifyAgent
-    args = blank_launch_args(tmp_path, "--mcp-server", "--mcp-server-port", "0", "--backend", "langchain")
+    args = manual_launch_args(tmp_path, "--mcp-server", "--mcp-server-port", "0", "--backend", "langchain")
     _, plan, options = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     with mock.patch("ucagent.core.backends.langchain.agent.negotiate_openai_api_mode", side_effect=AssertionError("unexpected probe")) as probe, \
          mock.patch("ucagent.core.backends.langchain.agent.get_chat_model", side_effect=AssertionError("unexpected model")) as create:
@@ -702,6 +708,9 @@ def test_option_reference_lists_each_public_parameter_once(language):
     parser = build_argument_parser()
     expected = {action.option_strings[0] for action in parser._actions
                 if action.option_strings and action.dest != "help" and action.help != argparse.SUPPRESS}
+    from ucagent.interfaces.cli.arguments import build_management_parser
+    expected.update(action.option_strings[0] for action in build_management_parser()._actions
+                    if action.option_strings and action.dest != "help")
     assert len(keys) == len(set(keys))
     assert set(keys) == expected
 
@@ -796,7 +805,7 @@ def test_agent_with_picker_library_link_restores_modes_on_shutdown(tmp_path):
     from ucagent.interfaces.cli.options import parse_launch_options
     from ucagent.runtime.host import RuntimeHost
     from ucagent import VerifyAgent
-    args = blank_launch_args(tmp_path, "--override", "un_write_dirs=['Adder']")
+    args = manual_launch_args(tmp_path, "--override", "un_write_dirs=['Adder']")
     args.dut = "Adder"
     package = tmp_path / "Adder/xspcomm"
     package.mkdir(parents=True)

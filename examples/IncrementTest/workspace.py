@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
@@ -28,20 +29,25 @@ def project_root():
 def main(action):
     """Reserve a fresh directory before staging, or validate the selected revision for resume."""
     root = project_root()
-    from ucagent.util.workspace_identity import allocate_task_workspace, read_workspace_identity, write_workspace_identity
+    from ucagent.util.workspace_identity import read_workspace_identity, validate_task_name
 
     baseline_name, changed_name = os.environ["BASELINE_NAME"], os.environ["CHANGED_NAME"]
     inputs = {"Adder.v": Path("Adder_new.v"), "README.md": Path("Adder_new_README.md")}
     task_name = baseline_name if action in ("baseline", "resume_baseline") else changed_name
+    validate_task_name(task_name)
+    if baseline_name == changed_name:
+        raise SystemExit("Choose different names for baseline and changed tasks.")
+    divider = sys.argv.index("--")
+    command, flags = sys.argv[2:divider], sys.argv[divider + 1:]
     matches = [path for path in root.glob(f"task-*@Adder@toffee-ut@ut@{task_name}") if path.is_dir()]
     if len(matches) > 1:
         raise SystemExit(f"Multiple task directories use task name {task_name!r} under {root}.")
     workspace = matches[0] if matches else None
-    if action in ("resume_baseline", "verify"):
+    if action == "resume_baseline" or (action == "verify" and workspace is not None):
         if workspace is None or not (workspace / '.ucagent').is_dir():
             raise SystemExit(f"Expected a prepared task named {task_name!r} under {root}.")
         identity = read_workspace_identity(workspace)
-        if not identity or not identity.get("prepared") or identity["mode"] != "single" or identity["task_name"] != task_name:
+        if not identity or not identity.get("prepared") or identity.get("agent_mode") != "single" or identity["task_name"] != task_name:
             raise SystemExit(f"Task identity does not match {workspace}.")
         if action == "resume_baseline":
             inputs = {name: Path('../Adder') / name for name in inputs}
@@ -50,28 +56,19 @@ def main(action):
             if (target.is_symlink() or target.parent.is_symlink() or not target.is_file()
                     or target.read_bytes() != source.read_bytes()):
                 raise SystemExit(f"Expected unchanged prepared input {target}. Check the selected revision and path.")
-        print(workspace)
-        return
+        return subprocess.call([*command, str(workspace), *flags])
 
     if workspace is not None:
-        resume = 'resume_baseline' if action == 'baseline' else 'verify'
-        raise SystemExit(f"Task {workspace} already exists. Run make {resume} or choose another task name.")
-
-    from ucagent.launcher.prepare_workspace import prepare_workflow_workspace
-
-    task_id, workspace = allocate_task_workspace(root, "Adder", "toffee-ut:ut", task_name)
+        raise SystemExit(f"Task {workspace} already exists. Run make resume_baseline or choose a new name.")
     with TemporaryDirectory() as temporary:
         source = Path("../Adder")
-        if action == "prepare":
+        if action == "verify":
             source = Path(temporary) / "Adder"
             source.mkdir()
             for name, original in inputs.items():
                 shutil.copyfile(original, source / name)
-        prepare_workflow_workspace(application="toffee-ut:ut", source=source, workspace=workspace, dut="Adder")
-    write_workspace_identity(workspace, "single", "Adder", task_id=task_id, workflow="toffee-ut:ut",
-                             task_name=task_name, prepared=True)
-    print(workspace)
+        return subprocess.call([*command, str(root), *flags, "--task-name", task_name, "--source", str(source)])
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    sys.exit(main(sys.argv[1]))

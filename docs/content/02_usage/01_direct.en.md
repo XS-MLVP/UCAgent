@@ -57,14 +57,14 @@ The configuration file supports environment variable placeholders in the form `$
 
 ## 2. Prepare the Workspace
 
-Prepare a [project workspace](15_workspaces.md) for your workflow. If you came from the [documentation example](../03_develop/08_mini_example.md), return there after configuring the model. For the ToffeeUT example below, prepare RTL, specifications and `workspace/task-1@Adder@toffee-ut@ut/` as shown in the [single-task guide](../01_start/02_normal_mode.md).
+Prepare [inputs](15_workspaces.md) for your workflow. The example below uses the RTL and specifications in `Adder/` from the [single-task guide](../01_start/02_normal_mode.md). For the [documentation example](../03_develop/08_mini_example.md), return there after configuring the model.
 
 ## 3. Using the CLI Directly
 
-Start the prepared workspace with the LangChain backend:
+Run this command from the project directory to start verification with LangChain.
 
 ```bash
-ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single \
+ucagent toffee-ut workspace Adder --source Adder --agent-mode single \
   --backend langchain --tui --loop
 ```
 

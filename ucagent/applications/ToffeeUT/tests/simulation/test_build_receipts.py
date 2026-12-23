@@ -12,7 +12,7 @@ import yaml
 
 from toffee_ut.checkers.project_audit import audit_project
 from toffee_ut.simulation.dut_build import build_dut
-from toffee_ut.simulation.build_receipts import validate_package_receipts
+from toffee_ut.simulation.build_receipts import validate_package_receipts, workspace_origin
 from toffee_ut.workspace.layout import project_layout
 from toffee_ut.workspace.paths import digest, write_json
 from toffee_ut.workspace.project_setup import scaffold
@@ -70,12 +70,12 @@ def files(workspace):
             if p.name == '__init__.py' or p.suffix in {'.so', '.sv', '.xscfg'}}
 
 
-def receipt(workspace, name='current', *, ok=True, legacy=False, **options):
-    """Emit the existing structured producer schema, optionally with candidate output identity."""
+def receipt(workspace, name='current', *, ok=True, **options):
+    """Build an independent fixture for the workspace-relative receipt contract."""
     root = workspace / 'ut_project'
     log = root / f'results/build-{name}'
     log.mkdir(parents=True)
-    opts = dict(source_file='inputs/Block.sv', filelist=[], include_dirs=[], timing=False,
+    opts = dict(simulator='verilator', source_file='inputs/Block.sv', filelist=[], include_dirs=[], timing=False,
                 rtl_defines=[], top='Block', export_name='Block', jobs=2)
     opts.update(options)
     sources = [workspace / p for p in [opts['source_file'], *opts['filelist']]]
@@ -86,20 +86,21 @@ def receipt(workspace, name='current', *, ok=True, legacy=False, **options):
     extra, generated = [], {}
     if sources[1:] or includes:
         recipe = log / 'inputs.f'
-        recipe.write_text(''.join(f'"+incdir+{p}"\n' for p in includes) + ''.join(f'"{p}"\n' for p in sources[1:]))
+        recipe.write_text(''.join(f'"+incdir+{os.path.relpath(p, log)}"\n' for p in includes) + ''.join(f'"{os.path.relpath(p, log)}"\n' for p in sources[1:]))
         generated = {'inputs.f': digest(recipe)}
-        extra += ['--fs', str(recipe)]
+        extra += ['--fs', recipe.relative_to(workspace).as_posix()]
     if opts['timing']:
         extra += ['-V', '--timing']
     for define in opts['rtl_defines']:
         extra += ['--rtl-define', define]
-    record = dict(ok=ok, command=['/controlled/picker', 'export', str(sources[0]), *extra,
+    record = dict(ok=ok, path_format='workspace-relative', cwd='ut_project', workspace_origin=workspace_origin(workspace),
+        command=['picker', 'export', opts['source_file'], *extra,
         '--sim', 'verilator', '--rw', 'mem_direct', '--sname', opts['top'], '--tname', opts['export_name'],
-        '--tdir', str(root / 'dut/Block'), '-c', '-w', str(log / 'layout.fst'), '-j', str(opts['jobs'])],
+        '--tdir', 'ut_project/dut/Block', '-c', '-w', (log / 'layout.fst').relative_to(workspace).as_posix(), '-j', str(opts['jobs'])],
         returncode=0 if ok else 7, interrupted='' if ok else 'timeout', source_changed=False,
         **snapshot, options=opts, generated_inputs=generated, changed_inputs=[], execution_error='',
         input_error='', top=opts['top'], package='dut/Block', logs=log.relative_to(root).as_posix())
-    if not legacy:
+    if ok:
         record['package_files'] = files(workspace)
     write_json(log / 'build.json', record)
     (log / 'stdout.log').write_text('original synthetic stdout\n')
@@ -119,8 +120,8 @@ def tree_hash(root):
 
 def test_historical_failures_then_current_success(workspace):
     """Two preserved historical FAILs are not permanent vetoes; run the real wrapper entry."""
-    old = [receipt(workspace, '033256', ok=False, legacy=True)[0],
-           receipt(workspace, '062603', ok=False, legacy=True)[0]]
+    old = [receipt(workspace, '033256', ok=False)[0],
+           receipt(workspace, '062603', ok=False)[0]]
     before = {str(p): tree_hash(p.parent) for p in old}
     receipt(workspace, '094110')
     result = audit(workspace)
@@ -288,7 +289,7 @@ def test_build_producer_emits_output_identity_without_loading_it(workspace, monk
 @pytest.mark.parametrize('fault', ['corrupt', 'empty_inputs'])
 def test_malformed_history_is_not_hidden_by_valid_current(workspace, fault):
     """History remains parseable/accountable even when it does not claim current native bytes."""
-    old, record = receipt(workspace, 'history', ok=False, legacy=True)
+    old, record = receipt(workspace, 'history', ok=False)
     if fault == 'corrupt':
         old.write_text('{broken')
     else:
@@ -366,21 +367,15 @@ def test_resource_budgets_and_mtime_are_not_recipe_identity(workspace):
     assert audit(workspace)['ok']
 
 
-def test_legacy_success_does_not_invent_current_output_provenance(workspace):
-    """The exact legacy receipt bytes fit both intact-success and later-partial histories."""
-    path, _ = receipt(workspace, legacy=True)
+@pytest.mark.parametrize('field', ['package_files', 'path_format', 'cwd', 'workspace_origin', 'simulator'])
+def test_success_requires_complete_build_evidence(workspace, field):
+    path, record = receipt(workspace)
+    del (record['options'] if field == 'simulator' else record)[field]
+    write_json(path, record)
     before = tree_hash(path.parent)
-    intact = audit(workspace)
-    (workspace / 'ut_project/dut/Block/libUTBlock.so').write_bytes(b'later partial replacement\n')
-    partial = audit(workspace)
-    # BRG-LEGACY-01: these histories are indistinguishable at the original wrapper grade.
-    assert intact['ok'] and partial['ok']
-    for result in (intact, partial):
-        assert result['build_evidence']['credit'] == 'legacy-input-recipe'
-        assert any('没有构建时输出 SHA' in text for text in result['build_evidence']['limitations'])
-    (workspace / 'inputs/Block.sv').write_text('// actually stale input\n')
-    assert not audit(workspace)['ok']
-    assert before == tree_hash(path.parent)
+    result = audit(workspace)
+    assert not result['ok'] and field in result['error'], result
+    assert tree_hash(path.parent) == before
 
 
 @pytest.mark.parametrize('fault', ['cancelled', 'source_changed', 'identity_error'])
@@ -412,3 +407,26 @@ def test_failed_producer_cannot_emit_current_package_credit(workspace, monkeypat
     assert (log / 'stdout.log').read_text() == 'preserved original stdout\n'
     assert (log / 'stderr.log').read_text() == 'preserved original stderr\n'
     assert not audit(workspace)['ok']
+
+
+def test_wrapper_checker_returns_verified_references(workspace):
+    from toffee_ut.checkers import ToffeeUTChecker
+    receipt(workspace)
+    checker = ToffeeUTChecker(phase='wrapper', dut='Block')
+    checker.set_workspace(str(workspace))
+    ok, result = checker.do_check()
+    assert ok and result['ok']
+    evidence = result['build_evidence']
+    assert evidence['credit'] == 'package-files' and evidence['package'] == 'dut/Block'
+    assert evidence['limitations'] and evidence['receipts']
+    for row in evidence['receipts']:
+        assert digest(workspace / 'ut_project' / row['path']) == row['sha256']
+
+
+def test_receipt_free_adoption_with_unrelated_receipt(workspace):
+    path, record = receipt(workspace, 'other-dut')
+    record['package'] = 'dut/Other'
+    record['command'][record['command'].index('--tdir') + 1] = 'ut_project/dut/Other'
+    write_json(path, record)
+    result = audit(workspace)
+    assert result['ok'] and result['build_evidence']['credit'] == 'receipt-free-adoption'

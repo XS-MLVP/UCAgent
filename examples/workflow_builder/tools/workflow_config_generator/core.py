@@ -420,9 +420,9 @@ def _validate_generated_config(
     workflow_spec: dict[str, Any] | None,
 ) -> None:
     """Re-audit the fully merged config before writing it to disk."""
-    docs = config["runtime_options"]["guide_docs"]
+    docs = config["template_overwrite"]["guide_docs"]
     if not isinstance(docs, list) or any(not isinstance(path, str) or not path.strip() for path in docs):
-        raise ConfigGenerationError("CONFIG-GEN-OUTPUT-007: runtime_options.guide_docs must be a list of paths")
+        raise ConfigGenerationError("CONFIG-GEN-OUTPUT-007: template_overwrite.guide_docs must be a list of paths")
     template_overwrite = config.get("template_overwrite", {})
     declared_symbols = (
         {"INPUT_ROOT", "OUTPUT_ROOT"}
@@ -509,7 +509,7 @@ def generate_config(
         existing = loaded if isinstance(loaded, dict) else {}
     template_overwrite = existing.get("template_overwrite", {})
     if not isinstance(template_overwrite, dict):
-        template_overwrite = {}
+        raise ConfigGenerationError("CONFIG-GEN-OUTPUT-007: template_overwrite must be a mapping")
     template_overwrite.update(spec.get("template_overwrite", {}))
     template_overwrite.update(
         {
@@ -517,19 +517,16 @@ def generate_config(
             "OUTPUT_ROOT": "{OUT}/{DUT}",
         }
     )
-    options = existing.get("runtime_options", {})
-    if not isinstance(options, dict):
-        raise ConfigGenerationError("CONFIG-GEN-OUTPUT-007: runtime_options must be a mapping")
     config = {
         "applications": [],
-        "runtime_options": {
+        "template_overwrite": {
+            **template_overwrite,
             "workflow_mode": spec["mode"],
-            "guide_docs": spec.get("guide_docs", options.get("guide_docs", ["guide_doc/overview.md"])),
+            "guide_docs": spec.get("guide_docs", template_overwrite.get("guide_docs", ["guide_doc/overview.md"])),
         },
         "common": spec.get("common", existing.get("common", {"agent": {"loop_settings": {"max_loop_retry": 5, "retry_delay_start": 3}}})),
         "tools": spec.get("tools", existing.get("tools", {})),
         "template": spec.get("template", existing.get("template", "")),
-        "template_overwrite": template_overwrite,
         "write_dirs": spec.get("write_dirs", ["{OUT}/{DUT}"]),
         "un_write_dirs": [],
         "mission": spec["mission"],

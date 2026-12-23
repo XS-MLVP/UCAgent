@@ -68,16 +68,10 @@ def _field_definition(item: dict[str, Any]):
 
 
 def _spec_inputs(spec: dict[str, Any]) -> list[dict[str, Any]]:
-    canonical = spec.get("inputs")
-    legacy = spec.get("input")
-    if canonical is not None and legacy is not None and canonical != legacy:
-        raise RuntimeError(
-            f"conflicting input and inputs fields: {spec.get('_spec_path')}"
-        )
-    inputs = canonical if canonical is not None else legacy
+    inputs = spec.get("inputs")
     if not isinstance(inputs, list):
         raise RuntimeError(
-            f"tool spec input/inputs must be a list: {spec.get('_spec_path')}"
+            f"tool spec inputs must be a list: {spec.get('_spec_path')}"
         )
     return inputs
 

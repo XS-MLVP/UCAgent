@@ -180,7 +180,7 @@ def bound_task(root: Path) -> Path | None:
     if task.is_symlink():
         raise ValueError(f"ACT4 task cannot be a symlink: {task}")
     identity = read_workspace_identity(task)
-    if (not identity or identity["mode"] != "single" or identity.get("prepared") is not True
+    if (not identity or identity.get("agent_mode") != "single" or identity.get("prepared") is not True
             or identity["task_id"] != binding["task_id"] or identity["workflow"] != ref
             or identity["dut"] != binding["suite"] or not safe_path(task, ".ucagent/act4-run.yaml").is_file()):
         raise ValueError(f"Missing or mismatched ACT4 task: {task}. Use a new run directory.")

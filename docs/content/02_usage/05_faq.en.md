@@ -19,7 +19,7 @@ Basic file operations need no embedding model. Single mode disables embedding an
 
 ### How do I run independent projects?
 
-Give each project its own [workspace](15_workspaces.md). For example, if the first Global uses `./workspace`, run `ucagent workspace_B --agent-mode multi --backend opencode --tui` in another terminal. You can pause and resume the projects independently. See [concurrent execution](../04_case/01_multirun.md) for other options.
+Give each project its own [workspace](15_workspaces.md). For example, if the first Global uses `./workspace`, run `ucagent global workspace_B --backend opencode --tui` in another terminal. You can pause and resume the projects independently. See [concurrent execution](../04_case/01_multirun.md) for other options.
 
 ### Why do I see an active controller or workspace identity conflict?
 
@@ -34,7 +34,7 @@ First check whether only the interface closed or the task process also exited. I
 
 ### Will a long task continue if I close the interface?
 
-Closing a [Web Master](07_web_master.md) tab leaves managed tasks running. The effect of `/quit` in Global depends on who started Master. If Global connected to an existing Master, it only detaches the view. If Global created Master, it stops the executions it manages and saves progress. See [Global shutdown behavior](13_global_agent.md#viewing-from-another-terminal).
+Closing a [Web Master](07_web_master.md) tab, leaving a task TUI or entering `/quit` on Global home leaves submitted tasks running. Reconnect with `ucagent attach <task-directory>`. To end an execution, select the task in Tasks and click **Stop**. See [Viewing from another terminal](13_global_agent.md#viewing-from-another-terminal).
 
 ### What to do if a Check fails?
 

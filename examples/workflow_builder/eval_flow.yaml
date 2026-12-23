@@ -21,7 +21,7 @@ stage:
     desc: "审查配置语义、文件依赖、Checker 时序与指导文档一致性"
     task:
       - |
-        完整读取 guide_doc/evaluation_execution.md，随后调用 StaticEvaluationAudit(output_path='tmp/eval_static_audit/flow.json')，不得忽略其任何 finding；禁止全文读取 evaluation_contract.md 或 eval_flow.md。审计 finding 进入报告时保留原始 rule_id、path 和 location，requirement_refs 不得替代审计身份字段。以 config 文件和中心 workflow_spec 的同名阶段建立小队列，每次只读取一个配置段、对应 spec 段、直接工具/Checker 声明与必要文档片段；证据写入后再进入下一组，禁止为路径或变量问题读取全部工具源码。完成 FLOW-PARSE、FLOW-PLACEHOLDERS、FLOW-PATHS、FLOW-DAG、FLOW-PROVENANCE、FLOW-TOOLS、FLOW-CHECKERS、FLOW-OUTPUTS、FLOW-RETRY、FLOW-DOCUMENTATION、FLOW-SEMANTICS、FLOW-CHALLENGE。变量检查必须完整建立符号表和两步展开模型；阶段图检查文件型引用、前序来源、冲突、绑定与重试。报告使用 contract_version=2，缺少强制项或存在高危问题必须 failed。
+        完整读取 guide_doc/evaluation_execution.md，随后调用 StaticEvaluationAudit(output_path='tmp/eval_static_audit/flow.json')，不得忽略其任何 finding；禁止全文读取 evaluation_contract.md 或 eval_flow.md。审计 finding 进入报告时将原始规则编号写入 finding.rule_id，在同一条 evidence 中保留原始 path 和 location，requirement_refs 不得替代审计身份字段。以 config 文件和中心 workflow_spec 的同名阶段建立小队列，每次只读取一个配置段、对应 spec 段、直接工具/Checker 声明与必要文档片段；证据写入后再进入下一组，禁止为路径或变量问题读取全部工具源码。完成 FLOW-PARSE、FLOW-PLACEHOLDERS、FLOW-PATHS、FLOW-DAG、FLOW-PROVENANCE、FLOW-TOOLS、FLOW-CHECKERS、FLOW-OUTPUTS、FLOW-RETRY、FLOW-DOCUMENTATION、FLOW-SEMANTICS、FLOW-CHALLENGE。变量检查必须完整建立符号表和两步展开模型；阶段图检查文件型引用、前序来源、冲突、绑定与重试。报告使用 contract_version=2，缺少强制项或存在高危问题必须 failed。
     reference_files: ["guide_doc/evaluation_execution.md", "eval/flow_report.json", "res/common.json", "res/flow.json"]
     output_files: ["eval/flow_report.json"]
     checker:

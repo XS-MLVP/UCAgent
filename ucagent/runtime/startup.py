@@ -80,7 +80,7 @@ class StartupCommands:
                 multi = getattr(self.host.agent, "multi_agent", None)
                 if (default_model and not self.model_started and self.host.snapshot()["instance"] == "ready"
                         and not (multi and multi.issue)):
-                    result = session.execute_line("continue")
+                    result = session.execute_line("loop")
                     self.model_started = True
                     self.host.output.emit(session.format_result(result) + "\n")
                 return {"model_started": self.model_started}

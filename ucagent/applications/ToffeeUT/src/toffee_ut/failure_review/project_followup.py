@@ -41,8 +41,6 @@ from .review_workspace import ReviewUnavailable, _direct, case_directory, load_r
 
 FIX_ACTIONS = frozenset({'prepare_fix', 'edit_rtl', 'fix', 'record_fix'})
 REPLAY_ACTIONS = frozenset({'reproduce', 'replay_wave', 'record_reproduction', 'publish_reproduction'})
-HISTORICAL_CASE = ('此 CASE 的旧报告和交付只读保留；如需另做调试，可用 prepare-review，'
-                   '迁移在册材料前须由操作者决定。')
 
 
 def _review_run(root, plan, execution):
@@ -178,10 +176,6 @@ def check_case_start(workspace, project, dut, original, row, node, mode, accepte
         if fixed:
             _outcome(mode, node, accepted, fixed)
             return {'availability': 'accepted_fix'}
-    if Path(row['path']).name != 'report.md':
-        if mode == 'fix':
-            raise ValueError(HISTORICAL_CASE)
-        return {'availability': 'historical_only', 'detail': HISTORICAL_CASE}
     root = _review_root(workspace, original, node, mode)
     try:
         return _prepare_case(workspace, project, dut, root, original, row, node, mode, accepted, preflight=True)
@@ -384,7 +378,7 @@ class CaseFollowup:
                 item = {'nodeid': n, 'report': row['path'], 'run': run, 'changes': []}
                 results.append(item)
                 try:
-                    if Path(row['path']).is_relative_to('docs/bugs/closed') or Path(row['path']).name != 'report.md':
+                    if Path(row['path']).is_relative_to('docs/bugs/closed'):
                         item.update(state='archived_only')
                         continue
                     root = _review_root(workspace, original, n, mode)
@@ -468,8 +462,6 @@ class CaseFollowup:
             if args.document == 'fix' and mode != 'fix':
                 raise ValueError('Fix notes require fix mode')
             document = args.document
-            if Path(row['path']).name != 'report.md':
-                raise ValueError(HISTORICAL_CASE)
             folder = case_folder(workspace, self.project, original, row)
             parse_review_note(args.markdown, row['path'], self.dut, node, document)
             return {'ok': True, 'nodeid': node, 'path': (folder / (document + '.md')).relative_to(workspace).as_posix(),
@@ -498,8 +490,6 @@ class CaseFollowup:
         if accepted and action in {'publish_reproduction', 'publish'}:
             if action == 'publish_reproduction' or mode != 'fix' or accepted['decision']['verdict'] != 'rtl' or fixed:
                 return {**response, **_outcome(mode, node, accepted, fixed if action == 'publish' else None), 'delivery': delivered}
-        if Path(row['path']).name != 'report.md':
-            raise ValueError(HISTORICAL_CASE)
         if fixed and action in FIX_ACTIONS:
             raise ValueError('本 CASE 已有验收过的候选复验，不覆盖已有交付。')
         fix_action = action in FIX_ACTIONS

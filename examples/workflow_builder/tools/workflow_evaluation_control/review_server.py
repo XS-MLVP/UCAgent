@@ -26,10 +26,8 @@ from .approvals import (
 )
 from .design_editor import editable_document, save_edits, validate_edits
 from .design_monitor import (
-    MONITORED_FILES,
     design_file,
     design_state,
-    monitored_file_catalog,
 )
 from .json_store import JsonStoreError, REPORT_NAMES, initialize_workspace, load_document, mutate_document
 from .incremental import (
@@ -107,28 +105,10 @@ def review_state(workspace: Path) -> dict[str, Any]:
     }
 
 
-def wfgen_artifact_catalog(workspace: Path) -> dict[str, Any]:
-    """Return the four monitored wfgen artifacts for backward compatibility."""
-    files = []
-    for item in monitored_file_catalog(workspace):
-        if not item["path"].startswith("wfgen/"):
-            continue
-        files.append({**item, "path": item["path"].removeprefix("wfgen/")})
-    return {"root": "wfgen", "exists": (workspace / "wfgen").is_dir(), "files": files}
-
-
-def wfgen_artifact(workspace: Path, relative: str) -> dict[str, Any]:
-    """Read one monitored wfgen artifact for backward compatibility."""
-    full_path = f"wfgen/{relative}"
-    if full_path not in MONITORED_FILES:
-        raise JsonStoreError(f"unknown wfgen artifact: {relative}")
-    return design_file(workspace, full_path)
-
-
 def workflow_implementation_plan(workspace: Path) -> dict[str, Any]:
     """Return the conventional implementation plan from the workspace-level wfgen directory."""
     try:
-        return {"exists": True, **wfgen_artifact(workspace, "workflow_implementation_plan.md")}
+        return {"exists": True, **design_file(workspace, "wfgen/workflow_implementation_plan.md")}
     except JsonStoreError:
         return {"path": "wfgen/workflow_implementation_plan.md", "exists": False, "content": ""}
 
@@ -238,19 +218,6 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 self._json(
                     HTTPStatus.OK,
                     {"ok": True, "result": editable_document(self.workspace, relative)},
-                )
-                return
-            if path == "/api/wfgen-artifacts":
-                self._json(
-                    HTTPStatus.OK,
-                    {"ok": True, "result": wfgen_artifact_catalog(self.workspace)},
-                )
-                return
-            if path.startswith("/api/wfgen-artifacts/"):
-                relative = unquote(path.removeprefix("/api/wfgen-artifacts/"))
-                self._json(
-                    HTTPStatus.OK,
-                    {"ok": True, "result": wfgen_artifact(self.workspace, relative)},
                 )
                 return
             if path.startswith("/api/reports/"):

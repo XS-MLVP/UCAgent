@@ -964,7 +964,7 @@ def test_real_complete_advances_automatically_and_resumes_repairs(tmp_path: Path
     options = dict(workspace=str(tmp_path), dut_name="H", output="reports",
         workflow_config_file=str(configuration), plugins=[loaded],
         plugin_guide_doc_paths=[str(path) for path in workflow.guide_doc_paths],
-        cfg_override=[{"common.agent.backend.key_name": "blank"}, {"skill.use_skill": skill_enabled},
+        cfg_override=[{"common.agent.backend.key_name": "langchain"}, {"skill.use_skill": skill_enabled},
                       {"common.agent.langfuse.enable": False}], no_embed_tools=True, no_history=False)
     agent = VerifyAgent(**options)
     try:

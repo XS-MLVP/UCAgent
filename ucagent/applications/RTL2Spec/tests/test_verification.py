@@ -39,7 +39,7 @@ def generic(root, parameters=None):
 
 def launch_config(tmp_path, mode="reuse", **updates):
     """Write a task config with deliberately document-only mission overrides."""
-    data = {'rtl2spec': {'workspace': 'workspace', 'module': 'Block', 'workflow': 'generic-design-document', 'mode': mode, 'source': 'saved'}, 'toffee_ut': {'enabled': True}, 'common': {'agent': {'backend': {'key_name': 'blank'}, 'langfuse': {'enable': False}}}, 'template_overwrite': {'GENERIC_CONFIG': 'Configured'}, 'mission': {'name': 'DOCUMENT_ONLY'}, 'tools': {'selected_tools': ['RTL2SpecCommand']}}
+    data = {'rtl2spec': {'workspace': 'workspace', 'module': 'Block', 'workflow': 'generic-design-document', 'mode': mode, 'source': 'saved'}, 'toffee_ut': {'enabled': True}, 'common': {'agent': {'backend': {'key_name': 'langchain'}, 'langfuse': {'enable': False}}}, 'template_overwrite': {'GENERIC_CONFIG': 'Configured'}, 'mission': {'name': 'DOCUMENT_ONLY'}, 'tools': {'selected_tools': ['RTL2SpecCommand']}}
     data.update(updates)
     path = tmp_path / "run.yaml"
     path.write_text(yaml.safe_dump(data))
@@ -344,7 +344,7 @@ def test_two_missions_keep_the_explicit_toffee_workflow_isolated(tmp_path, monke
         assert cfg.single.direct.max_stalled_rounds == 2
         assert "ut_workers" not in data.get("runtime_options", {})
         assert "ut_case_followup" not in data.get("runtime_options", {})
-        assert cfg.agent.backend.key_name == "blank"
+        assert cfg.agent.backend.key_name == "langchain"
         assert selected_config.stat().st_mode & 0o077 == 0
         assert (Path(args.workspace) / "Block_Doc/Block_design_document_zh.md").read_bytes() == b"\xef\xbb\xbfdesign\r\n"
 
@@ -484,8 +484,13 @@ def test_full_generic_reuse_does_not_load_dotenv(tmp_path, monkeypatch):
     assert (verification / "Block_Doc/Child_spec.md").read_bytes() == b"spec\r\n\x00"
     assert (verification / "Block_RTL/Block.sv").is_file()
     command, = execs
-    from ucagent.launcher.entry import run
-    assert run([*command[4:], "--prepare-only"]) == 0
+    from ucagent.interfaces.cli.arguments import get_args
+    from ucagent.core.plugins import resolve_application_selection
+    from ucagent.runtime.task_workspaces import prepare_new_task
+    args = get_args(command[4:])
+    _, (loaded, workflow) = resolve_application_selection(args.applications)
+    prepare_new_task(workspace_root=args.workspace, source=args.source, dut=args.dut, workflow=workflow,
+                     workflow_ref=f"{loaded.plugin.name}:{workflow.name}", options=args.prepare_options)
     task, = verification.glob("task-*@Block@toffee-ut@ut")
     assert (task / "Block_Doc/Child_spec.md").read_bytes() == (verification / "Block_Doc/Child_spec.md").read_bytes()
     for name in ("Block/__init__.py", "Block_RTL/Block.sv", "Block/README.md"):
@@ -554,6 +559,19 @@ def test_reserved_downstream_names(tmp_path, monkeypatch, module, capsys):
     with pytest.raises(SystemExit):
         main(["--config", str(config)])
     assert "Reserved ToffeeUT" in capsys.readouterr().err
+
+
+def test_handoff_options_resolve_in_upstream_config(tmp_path):
+    """The upstream workflow accepts the declared downstream settings and rejects typos."""
+    from ucagent.core.agent.configuration import resolve_task_configuration
+
+    config = launch_config(tmp_path, runtime_options={"ut_workers": 2})
+    args = dict(workspace=str(tmp_path / "workspace"), dut_name="Block", config_file=str(config),
+                applications=["rtl2spec:generic-design-document"])
+    assert resolve_task_configuration(**args).cfg.runtime_options.ut_workers == 2
+    launch_config(tmp_path, runtime_options={"ut_unknown_option": 2})
+    with pytest.raises(ValueError, match="ut_unknown_option"):
+        resolve_task_configuration(**args)
 
 
 def test_handoff_preserves_compatible_options(tmp_path, monkeypatch):

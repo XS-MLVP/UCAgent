@@ -50,7 +50,7 @@ def _plan_body() -> str:
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="workflow_builder_stability_") as temp:
         root = Path(temp)
-        _write(root / "config.yaml", "applications: []\ntools: {}\nruntime_options:\n  guide_docs: []\n")
+        _write(root / "config.yaml", "applications: []\ntools: {}\ntemplate_overwrite:\n  guide_docs: []\n")
         (root / "tmp").mkdir()
 
         initial = generate_tools(
@@ -63,11 +63,14 @@ def main() -> int:
         pristine = source.read_text(encoding="utf-8")
         source.write_text(pristine + "\n# user implementation\n", encoding="utf-8")
 
-        preserved = generate_tools(
-            root,
-            tool_names=["run_command_tool"],
-            existing_policy="create_only",
-        )
+        for invalid in ("", "invalid", True, None):
+            try:
+                generate_tools(root, tool_names=["run_command_tool"], existing_policy=invalid)
+            except ToolGenerationError as exc:
+                assert exc.code == "TOOL-GEN-POLICY-001"
+            else:
+                raise AssertionError("An invalid replacement policy was accepted")
+        preserved = generate_tools(root, tool_names=["run_command_tool"])
         assert "tools/run_command_tool.py" in preserved.skipped_files
         assert source.read_text(encoding="utf-8").endswith("# user implementation\n")
 

@@ -81,17 +81,18 @@ class SuperAgentView(AgentView):
         return self.views.recover(snapshot, request)
 
     def cancel_operation(self):
-        """Pause only the execution displayed by this page."""
-        return self.views.pause(self.last_snapshot or self.initial_snapshot())
+        """Cancel only work submitted in this page's foreground."""
+        return self.views.cancel_foreground(self.last_snapshot or self.initial_snapshot(), self.session_id)
 
 
 class SubAgentView(AgentView):
     """Pin the page to an execution while following its current Sub attempt."""
 
-    def __init__(self, parent, sub_id, *, client_id=None):
+    def __init__(self, parent, sub_id, *, client_id=None, attempt=None):
         """Share the parent's query owner, never its event position."""
         super().__init__(parent.views, parent.task_id)
         self.parent, self.sub_id = parent, sub_id
+        self.attempt = attempt
         self.client_id = client_id
 
     def initial_snapshot(self):
@@ -106,7 +107,8 @@ class SubAgentView(AgentView):
         if self.client_id is None:
             self.client_id = parent["client_id"]
         self.last_snapshot = self.views.sub_snapshot(parent, self.sub_id, self.client_id,
-                                                     live=live, previous=self.last_snapshot)
+                                                     live=live and self.attempt is None, previous=self.last_snapshot,
+                                                     **({"attempt": self.attempt} if self.attempt is not None else {}))
         return self.last_snapshot
 
     def submit_input(self, text, *, command=False):

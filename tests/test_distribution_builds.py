@@ -83,7 +83,7 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
             assert references + "sources.md" in names
             # Compare complete shipped runtime trees, including hidden files, not just glob declarations.
             runtime_roots = [source / "ucagent" / path for path in (
-                "core/backends/assets", "core/locales", "launcher/presets", "scripts",
+                "core/backends/assets", "core/locales", "scripts",
                 "interfaces/server/static", "interfaces/server/templates", "interfaces/terminal/tui/styles",
                 "applications/ToffeeUT/src")]
             for directory in runtime_roots:
@@ -160,7 +160,7 @@ def copy_plugin_project(tmp_path, name):
 
 @pytest.mark.parametrize("name", ["Formal", "ToffeeUT", "ACT4", "RTL2Spec", "DesignWithPPA"])
 def test_standalone_launch_plugins_require_a_compatible_host(tmp_path, name):
-    """pip must reject old hosts before an entry point constructs a new PluginWorkflow."""
+    """The standard application wheel and its plugin must declare the same host range."""
     project = copy_plugin_project(tmp_path, name)
     wheel = build_artifact(project, "wheel")
     installed = tmp_path / "installed"
@@ -180,6 +180,7 @@ assert host == Requirement('UCAgent>=2.6.0,<4.0.0'), host
 entry, = (ep for ep in distribution.entry_points if ep.group == 'ucagent.plugins')
 plugin = entry.load()()
 assert plugin.root.is_relative_to(installed)
+assert plugin.version == distribution.version
 assert host == Requirement('UCAgent' + plugin.requires_ucagent)
 """
     result = subprocess.run([sys.executable, "-I", "-B", "-c", script, str(installed), str(ROOT)],
@@ -201,3 +202,56 @@ def test_standalone_plugin_builds_from_checkout_and_complete_sdist(tmp_path, nam
     build_artifact(standalone, "wheel")
     for policy in ("LICENSE", "NOTICE.md"):
         assert (standalone / policy).read_bytes() == (ROOT / policy).read_bytes()
+
+
+def test_local_wheels_pin_one_source_build_for_installation_and_execution(tmp_path):
+    """A development set loads together and rejects another build of the same public version."""
+    wheels = tmp_path / "wheels"
+    command = [sys.executable, str(ROOT / "make/build_local.py"), str(wheels)]
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, timeout=180)
+    assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
+    installed = tmp_path / "installed"
+    for path in wheels.glob("*.whl"):
+        with zipfile.ZipFile(path) as archive:
+            archive.extractall(installed)
+    script = """
+from importlib.metadata import distributions
+from pathlib import Path
+import sys
+from packaging.requirements import Requirement
+from packaging.version import Version
+
+installed = Path(sys.argv[1])
+sys.path.insert(0, str(installed))
+import ucagent
+from ucagent.core import plugins
+
+assert not ucagent.SOURCE_TREE_RUNTIME and Path(ucagent.__file__).is_relative_to(installed)
+packages = {dist.name.lower(): dist for dist in distributions(path=[str(installed)])}
+host = Version(packages.pop('ucagent').version)
+assert host.local.startswith('src.') and str(host) == ucagent.__version__
+assert set(packages) == {'ucagent-' + app for app in ('formal', 'rtl2spec', 'act4', 'design-with-ppa', 'toffee-ut')}
+other = host.public + '+src.other'
+for dist in packages.values():
+    assert Version(dist.version).local == host.local
+    req, = (req for req in map(Requirement, dist.requires) if req.name.lower() == 'ucagent')
+    assert req == Requirement('UCAgent==' + str(host)) and other not in req.specifier
+    entry, = (ep for ep in dist.entry_points if ep.group == 'ucagent.plugins')
+    plugin = plugins.load_plugin(entry.name, check_dependencies=False).plugin
+    assert plugin.root.is_relative_to(installed) and plugin.version == dist.version
+    assert plugin.requires_ucagent == '==' + str(host)
+    plugins.__version__ = other
+    try:
+        plugins.validate_plugin(plugin, check_dependencies=False)
+    except plugins.PluginError as exc:
+        assert str(host) in str(exc) and other in str(exc)
+    else:
+        raise AssertionError('A mismatched development host was accepted')
+    finally:
+        plugins.__version__ = str(host)
+"""
+    result = subprocess.run([sys.executable, "-I", "-B", "-c", script, str(installed)],
+                            cwd=tmp_path, capture_output=True, text=True, timeout=90)
+    assert result.returncode == 0, result.stdout + result.stderr
+    existing = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, timeout=15)
+    assert existing.returncode != 0 and "new output directory" in existing.stderr

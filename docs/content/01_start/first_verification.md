@@ -47,7 +47,7 @@ ls Adder
 ## 2. 启动 Global，提交任务
 
 ```bash
-ucagent --agent-mode multi --backend opencode --tui --log
+ucagent global --backend opencode --tui --log
 ```
 
 顶部显示 `Global · Idle`、右侧任务树为空时，Global 正在等你输入。可以输入 `/help` 看操作提示。在底部输入框键入下面这句话，按 **Enter** 提交：

@@ -64,7 +64,7 @@ def saved_task(root, path, *, task_id="", workspace_id=""):
         identity = read_workspace_identity(path)
     except (ValueError, OSError):
         return False
-    if not identity or identity["mode"] not in {"single", "super"} or identity.get("prepared") is not True:
+    if not identity or identity["kind"] != "workflow" or identity.get("prepared") is not True:
         return False
     if task_id and task_id != identity["task_id"]:
         return False

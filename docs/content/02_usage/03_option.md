@@ -7,16 +7,18 @@
 
 ```text
 ucagent [application] <workspace> <dut> [options]
-ucagent [workspace] --agent-mode multi [options]
+ucagent global [workspace] [dut] [options]
 ucagent [workspace] --as-master [options]
-ucagent attach <workspace> [--agent <task_id> [--sub <sub_id>]] [--execution <execution_id>]
+ucagent attach <workspace> [--agent <task_id> [--sub <sub_id>]] [--execution <execution_id>] [--attempt <number>]
+ucagent tasks <root>
+ucagent {pause,continue,stop,cancel} <root> <task-id>
+ucagent delete <root> <task-id> [--yes]
 ucagent clean-workspace [--workspace <workspace-dir>]
-ucagent prepare-workspace --application <app[:workflow]> --source <dir> --workspace <dir> --dut <name>
 ```
 
 新建直接任务默认选择 `toffee-ut:ut`，也可用 `ucagent toffee-ut <workspace> <dut>` 显式指定；可用 `ucagent --list-apps` 查看当前支持的应用。当工作目录与某个应用或子命令同名时，请使用带 `./` 的路径避免歧义。
 
-用 `--source <dir> --prepare-only` 创建[编号 Single 任务](../01_start/02_normal_mode.md)。独立子命令 `prepare-workspace` 只把输入准备到指定目录，不分配任务编号，要求工作流声明准备钩子。`clean-workspace` 用于彻底删除一个已停止的工作区（默认目标目录为 `workspace/`），详见[工作区清理](15_workspaces.md#清理工作区与开发缓存)。
+用 `--source <dir>` 新建并启动[编号任务](15_workspaces.md)。`clean-workspace` 用于彻底删除一个已停止的工作区（默认目标目录为 `workspace/`），详见[工作区清理](15_workspaces.md#清理工作区与开发缓存)。
 
 ### 输入
 
@@ -30,8 +32,8 @@ ucagent prepare-workspace --application <app[:workflow]> --source <dir> --worksp
 
 | 参数      | 必填 | 说明                                                         | 示例     |
 | :-------- | :--: | :----------------------------------------------------------- | :------- |
-| workspace | 位置参数；交互 multi/Master 可省略 | 任务工作区，也可传本地 `.tar.gz` 或 HTTP(S) 压缩包 URL；省略时使用启动目录下的 `workspace/` | ./workspace |
-| dut | 直接任务必填；交互 multi 可省略 | 任务目标名，在硬件工作流中通常是待测设计的名称 | Adder |
+| workspace | 位置参数；Global/Master 可省略 | 任务工作区，也可传本地 `.tar.gz` 或 HTTP(S) 压缩包 URL；省略时使用启动目录下的 `workspace/` | ./workspace |
+| dut | 直接任务必填；Global 可省略 | 任务目标名，在硬件工作流中通常是待测设计的名称 | Adder |
 
 | 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
@@ -57,15 +59,15 @@ ucagent prepare-workspace --application <app[:workflow]> --source <dir> --worksp
 | --sys-tips           |      | str                        | 空       | 覆盖系统提示词                                                |
 | --loop / --no-loop   | -l   | flag                       | 关闭     | 初始化时提交自动执行循环（可配合 --loop-msg） |
 | --loop-msg           |      | str                        | 空       | 进入循环时注入的首条消息                                      |
-| --agent-mode | | single / multi | 未指定 | 选择单 Agent 或 Global→Super→Sub 三层模式；覆盖配置。详见[多 Agent](11_multi_agent.md)与 [Global Agent](13_global_agent.md) |
+| --agent-mode | | single / multi | 未指定 | 选择单条工作流的执行方式。直接启动默认 Single，`ucagent global` 的初始任务默认 Multi。见[多 Agent](11_multi_agent.md) |
 | --source | | 路径 | 未指定 | 新任务的 DUT 来源目录 |
-| --prepare-only | | flag | 否 | 准备 Single 任务目录后退出 |
-| --prepare-options | | JSON 对象 | 未指定 | 传给新建 Single 或首个 Super 的工作区准备参数 |
+| --preview | | flag | 否 | 将新建工作流的脱敏预览以 JSON 输出，不分配任务 |
+| --prepare-options | | JSON 对象 | 未指定 | 新建工作流任务的工作区准备参数 |
 | --task-name | | str | 未指定 | 为新建 Single 或首个 Super 指定自定义任务名 |
 | --max-subs | | int | 未指定 | 每个 Super 的 Sub 并发上限，范围 1—128 |
 | --backend               |      | str                        | 无         | 指定后端（覆盖配置文件设置）                                    |
 | --icmd               |      | str（可多次）              | []       | 启动时执行的初始命令，可多次使用                              |
-| --exit-on-completion / --no-exit-on-completion | -eoc | flag                       | 关闭     | 在当前模式的任务收尾条件满足后自动退出；multi 条件见 [Global Agent](13_global_agent.md) |
+| --exit-on-completion / --no-exit-on-completion | -eoc | flag                       | 关闭     | 在当前模式的任务收尾条件满足后自动退出；multi 条件见 [Multi](11_multi_agent.md) |
 
 ### 界面与显示
 
@@ -75,13 +77,13 @@ ucagent prepare-workspace --application <app[:workflow]> --source <dir> --worksp
 | --human              | -hm  | flag                       | 关闭     | 启动普通 Console 交互入口                                   |
 | --tui                |      | flag                       | 关闭     | 启用终端 TUI 界面                                              |
 | --web-console        |      | [host[:port]] [password]   | 关闭     | 启用浏览器 Web UI（独立模式）。默认 `localhost:8000`。**注意：仅提供 Web 界面，不提供本地命令行交互** |
-| --web-terminal       |      | [host[:port]] [password]   | 关闭     | 启动 Web Terminal 服务器。默认 `127.0.0.1:8818`。**同时提供 Web 终端和本地命令行交互** |
+| --web-terminal | | [host[:port]] [password] | 关闭 | 启动 Web Terminal，同时保留本地交互。默认 `localhost:8000`，托管任务由 Master 分配端口。 |
 
 `--web-console` 提供独立 Web 会话；`--web-terminal` 可与本地终端同时使用。例如：
 
 ```bash
-ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --tui --web-console '127.0.0.1:8000 mysecret'
-ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --human --web-terminal '127.0.0.1:8818 mysecret'
+ucagent toffee-ut workspace Adder --source Adder --tui --web-console '127.0.0.1:8000 mysecret'
+ucagent toffee-ut workspace Adder --source Adder --human --web-terminal '127.0.0.1:8818 mysecret'
 ```
 
 Master 的 Dashboard、Launch、Task 和 Agent 页面见 [Web Master 使用指南](07_web_master.md)。
@@ -141,7 +143,6 @@ ToDo 工具用于记录计划，不替代阶段验收。步骤索引从 1 开始
 | --client-id         |      | str           | 无     | 连接 Master 时使用的客户端标识（配合 --master 使用）              |
 | --as-master-key     |      | str           | 无     | 客户端注册时需提供的访问密钥（配合 --as-master 使用）             |
 | --as-master-password|      | str           | 无     | HTTP Basic Auth 密码保护 Master API（配合 --as-master 使用）      |
-| --as-master-persist |      | [path]         | ./workspace | 指定 Master 的持久管理目录（配合 --as-master 使用）   |
 
 ### 日志与记录
 
@@ -170,26 +171,26 @@ ToDo 工具用于记录计划，不替代阶段验收。步骤索引从 1 开始
 打开 Global，等待输入任务：
 
 ```bash
-ucagent --agent-mode multi --backend opencode --tui
+ucagent global --backend opencode --tui
 ```
 
-以下示例均使用[准备好的 ToffeeUT 工作区](../01_start/02_normal_mode.md)，按需选择一条。用 LangChain 直连模型并开始执行：
+以下示例从[单任务指南](../01_start/02_normal_mode.md)中的 `Adder/` 新建任务，按需选择一条。使用 LangChain 直连模型并开始执行。
 
 ```bash
-ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --backend langchain --tui --loop
+ucagent toffee-ut workspace Adder --source Adder --backend langchain --tui --loop
 ```
 
 为手动连接的外部客户端启动 [MCP 服务](../01_start/03_mcp_mode.md)，自动选择端口：
 
 ```bash
-ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --backend blank \
+ucagent toffee-ut workspace Adder --source Adder --no-loop --no-embed-tools \
   --mcp-server --mcp-server-port -1 --tui
 ```
 
 临时覆盖配置：
 
 ```bash
-ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --config config.yaml \
+ucagent toffee-ut workspace Adder --source Adder --tui \
   --override 'runtime_options.ut_reference_model=True' \
   --override 'common.agent.conversation_summary.max_tokens=16384'
 ```

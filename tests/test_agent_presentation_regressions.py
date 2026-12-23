@@ -190,7 +190,7 @@ def test_real_task_pages_match_test_transport_boundaries(managed, count):
     """Use the production route to validate the fake's forward and reverse metadata."""
     from test_global_agent import Client
     server, _ = managed
-    fake = Client()
+    fake = Client(management_root=server.workspace)
     for index in range(count):
         key = f'page-{index:03d}'
         status = ('stopped', 'running', 'failed', 'starting')[index % 4]
@@ -337,8 +337,11 @@ async def test_scope_exit_removes_tree_row_before_failed_reload(global_session, 
     saved_output(runtime, task)
     app = GlobalApp(frontend)
     async with app.run_test(size=(120, 38)) as pilot:
-        await pilot.pause()
-        await app.refresh_global()
+        # The first asynchronous page may still be loading when Textual becomes idle.
+        app.global_timer.pause()
+        async with asyncio.timeout(5):
+            while app.refreshing or task not in app.agent_rows or task not in app.child_pages:
+                await pilot.pause(.02)
         assert task in app.agent_rows and task in app.child_pages
         runtime.client.rows[task]["source_workspace"] = "/outside"
 

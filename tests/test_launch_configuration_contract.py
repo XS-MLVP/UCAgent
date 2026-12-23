@@ -19,7 +19,7 @@ from ucagent.runtime.task_store import TaskStore
 from ucagent.util.config import Config, LAUNCH_CONFIG, get_config
 
 
-@pytest.mark.parametrize("scope", ["single", "multi.global", "multi.super", "multi.sub"])
+@pytest.mark.parametrize("scope", ["single", "global", "multi.super", "multi.sub"])
 @pytest.mark.parametrize("native_last", [True, False])
 def test_connection_and_provider_preserve_source_order(tmp_path, monkeypatch, scope, native_last):
     """A later source wins even when it uses a different spelling of the same model setting."""
@@ -52,7 +52,7 @@ def test_same_source_native_field_wins_and_descendant_provider_changes(tmp_path,
     """A source-local native override wins while inherited generic connection reaches a new provider."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     file = tmp_path / "settings.yaml"
-    file.write_text("applications: []\nmulti:\n  global:\n    agent:\n      connection: {model_name: generic}\n      openai: {model_name: native}\n  sub:\n    agent: {model_type: anthropic}\n")
+    file.write_text("applications: []\ncommon:\n  agent:\n    connection: {model_name: generic}\n    openai: {model_name: native}\nmulti:\n  sub:\n    agent: {model_type: anthropic}\n")
     cfg = get_config(str(file), workspace=str(tmp_path))
     assert resolve_agent_config(cfg, "global").agent.openai.model_name == "native"
     sub = resolve_agent_config(cfg, "sub")
@@ -71,13 +71,13 @@ def test_target_file_retains_descendant_declarations(tmp_path, monkeypatch, chil
     child_file = tmp_path / "child.yaml"
     child_file.write_text("applications: []\n" + ("multi:\n  super:\n    agent: {cmd_timeout: 19}\n" if child_override else ""))
     monkeypatch.setenv("GLOBAL_MODEL_NAME", "changed-after-parent-loaded")
-    token = LAUNCH_CONFIG.set(child_launch_config(parent))
+    token = LAUNCH_CONFIG.set(child_launch_config(parent, "multi"))
     try:
         cfg = resolve_agent_config(get_config(str(child_file), workspace=str(tmp_path)), "super")
     finally:
         LAUNCH_CONFIG.reset(token)
     assert cfg.agent.cmd_timeout == (19 if child_override else 17)
-    assert cfg.agent.openai.model_name == "global-environment-model"
+    assert cfg.agent.openai.model_name not in {"global-environment-model", "changed-after-parent-loaded"}
     assert cfg.get_value("multi.super.delegation.max_parallel_subs") == 2
     assert cfg.get_value("multi.super.launch.loop") is False
     sub = resolve_agent_config(cfg, "sub")
@@ -93,7 +93,7 @@ def test_profile_and_targeted_startup_overrides_follow_child_file(tmp_path, monk
     child.write_text("applications: []\nmulti:\n  super:\n    agent: {cmd_timeout: 17}\n")
     request = {"agent_role": "super", "profile": {"super": {"agent": {"cmd_timeout": 19}}},
                "task_id": "task", "client_id": "client", "workspace_id": "ws", "instruction": "work",
-               "execution_config": child_launch_config(parent)}
+               "execution_config": child_launch_config(parent, "multi")}
     request = ManagedWorkflowMixin._managed_launch_request(SimpleNamespace(_db_dir=str(tmp_path)), request)
     token = LAUNCH_CONFIG.set(request["launch_config"])
     try:
@@ -103,14 +103,11 @@ def test_profile_and_targeted_startup_overrides_follow_child_file(tmp_path, monk
     assert cfg.agent.cmd_timeout == 23
 
 
-@pytest.mark.parametrize("field", ["backend", "agent_models", "global_agent", "multi_agent", "model_type",
-    "openai", "anthropic", "google_genai", "embed", "cli_backend", "conversation_summary", "loop_settings",
-    "rate_limiter", "langfuse", "call_time_out", "cmd_timeout", "tool_block_log_count", "multi_agent_prompts",
-    "global_agent_prompts", "tool_block_log_min_interval", "tool_block_log_max_interval"])
-def test_removed_root_contracts_are_rejected(field):
-    """Superseded input is rejected through the current schema without production migration aliases."""
+@pytest.mark.parametrize("section", ["undeclared_extension", "misspelled_settings"])
+def test_unknown_root_sections_require_a_declaration(section):
+    """Unregistered sections cannot supply task settings."""
     with pytest.raises(ValueError, match="Unknown configuration sections"):
-        resolve_agent_config(Config({field: {}}), "single")
+        resolve_agent_config(Config({section: {}}), "single")
 
 
 def test_declared_plugin_business_sections_are_accepted():
@@ -137,8 +134,8 @@ def test_global_exit_setting_selects_same_interface(tmp_path, monkeypatch, sourc
     """Interface selection consumes resolved launch settings for both file and CLI input."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     file = tmp_path / "config.yaml"
-    file.write_text("applications: []\n" + ("multi:\n  global:\n    launch: {exit_on_completion: true}\n" if source == "file" else ""))
-    args = [str(tmp_path), "--agent-mode", "multi", "--config", str(file)]
+    file.write_text("applications: []\n" + ("global:\n  launch: {exit_on_completion: true}\n" if source == "file" else ""))
+    args = ["global", str(tmp_path), "--agent-mode", "multi", "--config", str(file)]
     if source == "cli":
         args.append("--exit-on-completion")
     _, plan, _ = prepare_launch(LaunchRequest(**parse_launch_options(get_args(args))))
@@ -150,8 +147,8 @@ def test_global_message_respects_explicit_loop_choice(tmp_path, monkeypatch, cho
     """Message-triggered work remains available unless an operator explicitly disables it."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     file = tmp_path / "config.yaml"
-    file.write_text("applications: []\nmulti:\n  global:\n    launch: {loop_msg: configured-work}\n")
-    args = [str(tmp_path), "--agent-mode", "multi", "--config", str(file), "--exit-on-completion"]
+    file.write_text("applications: []\nglobal:\n  launch: {loop_msg: configured-work}\n")
+    args = ["global", str(tmp_path), "--agent-mode", "multi", "--config", str(file), "--exit-on-completion"]
     if choice:
         args.append(choice)
     _, plan, _ = prepare_launch(LaunchRequest(**parse_launch_options(get_args(args))))
@@ -225,10 +222,10 @@ def test_explanation_reports_effective_message_triggered_loop(tmp_path, monkeypa
     """Explanation and actual Global startup agree when a message implicitly requests work."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     file = tmp_path / "config.yaml"
-    file.write_text("multi:\n  global:\n    launch: {loop_msg: private-test-message}\n")
+    file.write_text("global:\n  launch: {loop_msg: private-test-message}\n")
     report = explain_agent_config(get_config(str(file), workspace=str(tmp_path)), "global")
     rows = {row["field"]: row for row in report["settings"]}
-    assert rows["multi.global.launch.loop"]["value"] is True
-    assert rows["multi.global.launch.loop"]["source"] == str(file)
-    assert rows["multi.global.launch.loop"]["derived_from"] == "multi.global.launch.loop_msg"
-    assert rows["multi.global.launch.loop_msg"]["value"] == "<redacted>"
+    assert rows["global.launch.loop"]["value"] is True
+    assert rows["global.launch.loop"]["source"] == str(file)
+    assert rows["global.launch.loop"]["derived_from"] == "global.launch.loop_msg"
+    assert rows["global.launch.loop_msg"]["value"] == "<redacted>"

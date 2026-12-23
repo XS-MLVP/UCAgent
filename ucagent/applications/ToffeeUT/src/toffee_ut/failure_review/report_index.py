@@ -17,15 +17,13 @@ ISSUE_TEXT_FIELDS = ('evidence', 'next_action')
 
 
 def case_slug(path):
-    """Return the canonical directory name or the stem of a pre-existing flat report."""
+    """Identify the directory of a CASE report."""
     path = Path(path)
-    if path.name == 'report.md':
-        return path.parent.name
-    return path.stem if path.suffix == '.md' else ''
+    return path.parent.name if path.name == 'report.md' else ''
 
 
 def case_report_identity(path):
-    """Parse the BUG/CASE pair from the report's directory (or legacy filename)."""
+    """Parse the BUG/CASE pair from the report's directory."""
     match = CASE_REPORT_PATTERN.fullmatch(case_slug(path))
     if match is None:
         return None
@@ -40,12 +38,17 @@ def case_id(path):
 
 
 def case_reports(directory):
-    """Find direct CASEs, including incomplete directories and read-only flat history."""
+    """Require each entry to be a CASE directory with a report."""
     directory = direct_path(directory)
-    canonical = set(directory.glob('*/report.md'))
-    canonical.update(path / 'report.md' for path in directory.glob('BUG-*-CASE-*-*')
-                     if (path.is_dir() or path.is_symlink()) and case_id(path / 'report.md'))
-    return sorted(canonical | {path for path in directory.glob('*.md') if path.is_symlink() or path.is_file()})
+    if not directory.exists():
+        return []
+    reports = []
+    for folder in sorted(directory.iterdir()):
+        report = folder / 'report.md'
+        if folder.is_symlink() or not folder.is_dir() or not case_id(report):
+            raise ValueError(f"{folder}：每例须使用 BUG-<编号>-CASE-<编号>-<描述>/report.md。")
+        reports.append(report)
+    return reports
 
 
 def validate_rtl_issue(workspace, dut, project, checked, requirements, issue, path):
@@ -62,8 +65,7 @@ def validate_rtl_issue(workspace, dut, project, checked, requirements, issue, pa
 def scan_current_issues(workspace, dut, project, checked, requirements, *, nodeids=None, followup=False):
     """Validate current attribution, returning valid issues and actionable case-report problems.
 
-    A current failure needs a recorded CASE directory per exact nodeid. Flat records
-    stay readable as history but cannot publish a new failing-node delivery.
+    Each current failure requires a recorded CASE directory per exact nodeid.
     """
     root = project_layout(workspace, dut, project)["root"]
     cases = checked["cases"]["cases"]
@@ -82,16 +84,11 @@ def scan_current_issues(workspace, dut, project, checked, requirements, *, nodei
         if identifier := case_id(path):
             identities.setdefault(identifier, []).append(path)
     for state, paths in reports.items():
-        directory = bugs_root / state
         for path in paths:
-            canonical = path.parent != directory
             relative = path.relative_to(root).as_posix()
             try:
-                if canonical:
-                    origin = read_origin(workspace, project, path, verify_files=False)
-                    issue = origin['issue']
-                else:
-                    issue = read_spec(direct_path(path), "issue", required=False)
+                origin = read_origin(workspace, project, path, verify_files=False)
+                issue = origin['issue']
             except (ValueError, KeyError, TypeError, OSError, yaml.YAMLError) as error:
                 if followup and isinstance(error, PublicationEvidenceError):
                     if nodeids is None:
@@ -102,9 +99,6 @@ def scan_current_issues(workspace, dut, project, checked, requirements, *, nodei
                 elif nodeids is None:
                     detail = error.problem if isinstance(error, PublicationEvidenceError) else str(error)
                     problems.append(f'{relative}：{detail}')
-                continue
-            if issue is None:
-                # Historical notes cannot classify this workflow's current run.
                 continue
             nodes = issue.get("nodeids", [])
             if nodeids is not None and not (isinstance(nodes, list) and any(
@@ -119,7 +113,6 @@ def scan_current_issues(workspace, dut, project, checked, requirements, *, nodei
                     raise ValueError(f"问题记录引用了当前运行中不存在的节点：{path}")
                 continue
             if issue.get("run") != current:
-                # Older runs, including old-style multi-node reports, are history only.
                 continue
             for field in ISSUE_TEXT_FIELDS:
                 if not isinstance(issue.get(field), str) or not issue[field].strip():
@@ -128,23 +121,22 @@ def scan_current_issues(workspace, dut, project, checked, requirements, *, nodei
                 raise ValueError(f"当前失败不能由已关闭的问题记录定性：{path}")
             identity = case_report_identity(path)
             record = {**issue, "path": relative, "state": state}
-            if canonical:
-                try:
-                    if len(identities[case_id(path)]) > 1:
-                        other = next(p for p in identities[case_id(path)] if p != path)
-                        raise ValueError(f'{case_id(path)} 与 {other.relative_to(root)} 使用了同一个 BUG/CASE 编号；'
-                                         "请为每份当前报告分配唯一编号。")
-                    check_origin_binding(origin, project, dut, checked['record'], path, nodes[0])
-                    verify_origin_files(workspace, path, origin)
-                    record['report_sha256'] = origin['files']['report.md']
-                    verified_publications(workspace, project, checked['record'], record, nodes[0], originals=origin['files'])
-                except (ValueError, KeyError, TypeError, OSError) as error:
-                    # A follow-up needs the typed recovery; delivery still collects all issues.
-                    if followup and isinstance(error, PublicationEvidenceError):
-                        raise
-                    detail = error.problem if isinstance(error, PublicationEvidenceError) else str(error)
-                    problems.append(f'{relative}：{detail}')
-                    continue
+            try:
+                if len(identities[case_id(path)]) > 1:
+                    other = next(p for p in identities[case_id(path)] if p != path)
+                    raise ValueError(f'{case_id(path)} 与 {other.relative_to(root)} 使用了同一个 BUG/CASE 编号；'
+                                     "请为每份当前报告分配唯一编号。")
+                check_origin_binding(origin, project, dut, checked['record'], path, nodes[0])
+                verify_origin_files(workspace, path, origin)
+                record['report_sha256'] = origin['files']['report.md']
+                verified_publications(workspace, project, checked['record'], record, nodes[0], originals=origin['files'])
+            except (ValueError, KeyError, TypeError, OSError) as error:
+                # A follow-up needs the typed recovery; delivery still collects all issues.
+                if followup and isinstance(error, PublicationEvidenceError):
+                    raise
+                detail = error.problem if isinstance(error, PublicationEvidenceError) else str(error)
+                problems.append(f'{relative}：{detail}')
+                continue
             if state == "open" and any(node in failures for node in nodes):
                 if len(nodes) != 1:
                     problems.append(
@@ -152,11 +144,6 @@ def scan_current_issues(workspace, dut, project, checked, requirements, *, nodei
                         "请为每个精确 nodeid 分别发布 BUG-<2+ digits>-CASE-<2+ digits>-<description>/report.md")
                     continue
                 node = nodes[0]
-                if not canonical:
-                    problems.append(
-                        f"{relative}：该条目是只读的历史记录，不能用于本次交付；请为失败节点 {node} 新建 "
-                        "BUG-<2+ digits>-CASE-<2+ digits>-<无空白的描述>/report.md，并保留原记录作为历史")
-                    continue
                 if node in registered:
                     problems.append(
                         f"{relative}：失败节点 {node} 已由 {registered[node]} 登记为本轮开放的当前分类；"

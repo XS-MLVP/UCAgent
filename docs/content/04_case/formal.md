@@ -7,7 +7,7 @@ Formal（`formal:formal`）使用 SVA 和 FormalMC 对 RTL 做形式化验证；
 
 - **输入**：准备顶层 `<DUT>.v` 或 `<DUT>.sv` 和完整依赖，顶层模块名应与文件名一致，端口采用 ANSI 声明。建议另附 `README.md` 说明预期行为。CLI 准备输入时会把已有的 `<DUT>_Doc/` 复制到 `<DUT>/Doc/`。
 - **ROM 初始化文件**：用 `--source` 新建任务时，`$readmemh` 和 `$readmemb` 的文件名必须能在原始 RTL 目录内唯一定位。例如 `Adder.sv` 旁有 `logic/rom.hex`，写作 `$readmemh("logic/rom.hex", rom)`。仅从任务的 `formal_test/tests/` 才能找到文件的路径会在准备阶段报错。用 Web Launch 时，保留目录层次并把 ROM 文件标为 **Other Source**。
-- **依赖**：独立安装需要 Python ≥ 3.11 和 `UCAgent>=2.6.0,<4.0.0`（框架 wheel 包不含 Formal）。源码模式下会自动发现该应用，也可以在同一环境中手动安装并校验：
+- **依赖**：源码模式自动发现 Formal。要在仓库外使用开发版，按[同源码配套安装](../01_start/00_installation.md#local-wheels)。单独安装正式包需要 Python ≥ 3.11 和 `UCAgent>=2.6.0,<4.0.0`。
 
 ```bash
 python -m pip install ./ucagent/applications/Formal

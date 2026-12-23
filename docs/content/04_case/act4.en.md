@@ -17,8 +17,9 @@ Choose between the first two workflows based on whether the tests need traps or 
 
 You need Python 3.11+, Git, the `codex` CLI, and model authorization. Run the commands below from the UCAgent repository root. The example YAML sets `workspace: ../../../../output/act4-Sstc` relative to the configuration file. This selects `output/act4-Sstc/` in the repository as the run root.
 
+For development, install [matched development wheels](../01_start/00_installation.md#local-wheels) and start at the validation step. With a released `UCAgent>=2.6.0,<4.0.0`, use the following commands.
+
 ```bash
-python3 -m pip install .
 python3 -m pip install ./ucagent/applications/ACT4
 ucagent --validate-plugin act4
 act4-run ucagent/applications/ACT4/examples/generation.yaml --print-command

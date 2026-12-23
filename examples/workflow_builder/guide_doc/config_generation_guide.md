@@ -111,7 +111,7 @@ workspace 后面，解析成 `<child-root>/workflow/...`，从而指向不存在
 
 | 模式 | 说明 | 约束 |
 |------|------|------|
-| `default` | 根级 `config.yaml` 主工作流 | 包含所有业务阶段，不生成 `config/default.yaml` |
+| `default` | 根级 `config.yaml` 主工作流 | 包含所有业务阶段 |
 | `inc` | `config/inc.yaml` | 包含增量验证阶段 |
 | `eval` | 可选独立评估配置 | 输出路径与 manifest 中该阶段的 `config` 完全一致 |
 
@@ -153,10 +153,10 @@ workspace 后面，解析成 `<child-root>/workflow/...`，从而指向不存在
 默认 `preserve_registrations=true`，未在 spec 指定的注册从已有目标配置文件保留：
 
 - `tools`（包括 `GeneratedTools`）
-- `runtime_options.guide_docs`（来自 spec 的 `guide_docs`）
+- `template_overwrite.guide_docs`（来自 spec 的 `guide_docs`）
 - `template_overwrite`（写入时合并 `INPUT_ROOT` 和 `OUTPUT_ROOT`）
 
-生成配置使用 `applications: []`。`runtime_options.workflow_mode` 取自 spec 的 `mode`（`empty`、`default`、`inc` 或 `eval`）；工作流身份、目录和模型描述保留在规格中。阶段 Checker 由 workflow_spec 注入 `stage[].checker`，确保实现名与注册名一致。
+生成配置使用 `applications: []`。`template_overwrite.workflow_mode` 取自 spec 的 `mode`（`empty`、`default`、`inc` 或 `eval`）；工作流身份、目录和模型描述保留在规格中。阶段 Checker 由 workflow_spec 注入 `stage[].checker`，确保实现名与注册名一致。
 
 ## 完整 Config Spec 示例
 

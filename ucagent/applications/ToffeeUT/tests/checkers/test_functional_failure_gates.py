@@ -299,15 +299,15 @@ def test_each_case_report_needs_its_own_waveinfo_evidence(functional_evidence, a
 def test_directed_stage_requires_case_report_naming_for_current_failures(functional_evidence, phase):
     """Directed functional FAIL credit uses the same one-CASE-per-node report gate as delivery."""
     evidence = functional_evidence
-    legacy = evidence.root / "docs/bugs/open/legacy-directed.md"
-    evidence.writer(legacy, evidence.issue)
+    unregistered = evidence.root / "docs/bugs/open/unregistered.md"
+    evidence.writer(unregistered, evidence.issue)
     evidence.issue_path.unlink()
     evidence.issue_path.with_name('original.log').unlink()
     evidence.issue_path.parent.rmdir()
-    original = legacy.read_bytes()
+    original = unregistered.read_bytes()
     passed, result = check_gate(evidence, phase)
-    assert not passed and ("CASE 报告" in result["error"] or "case reports" in result.get("detail", ""))
-    assert legacy.read_bytes() == original
+    assert not passed and "unregistered.md" in result["error"]
+    assert unregistered.read_bytes() == original
     evidence.validator.assert_not_called()
 
 

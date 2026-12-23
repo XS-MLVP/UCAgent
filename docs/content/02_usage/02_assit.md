@@ -137,12 +137,13 @@ tool_invoke GoToStage {"index":2}
 | `hmcheck_set` | 设置人工审核 | `hmcheck_set 2 true` |
 | `hmcheck_pass` / `hmcheck_fail` | 通过或拒绝人工审核 | `hmcheck_pass 已确认` |
 | `skip_stage` / `unskip_stage` | 跳过或恢复阶段 | `skip_stage 3` |
-| `loop` | 继续模型循环 | `loop` |
+| `loop [说明]` | 启动或继续模型循环 | `loop 复查边界条件` |
+| `pause` | 请求在安全边界暂停 | `pause` |
 | `help` | 查看当前版本命令 | `help` |
-| `quit` | 普通 Console 关闭实例；TUI 仅退出界面 | `quit` |
+| `q` | 离开当前任务界面 | `q` |
 | `shutdown` | 明确关闭整个实例 | `shutdown` |
 
-普通 Console 中的 `q/exit/quit` 关闭整个实例；TUI 中的这些命令及 Ctrl+Q 仅退出界面，任务和服务继续运行。`shutdown` 在两种界面中都明确关闭整个实例。
+Console 和 TUI 中的 `q`、`exit`、`quit` 都离开当前视图，TUI 也可按 `Ctrl+Q`。用 `shutdown` 结束实例。详见[运行控制](10_runtime_control.md)。
 
 `tool_invoke` 的参数格式是：
 

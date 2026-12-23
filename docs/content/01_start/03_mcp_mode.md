@@ -10,9 +10,9 @@ MCP（模型上下文协议）让外部 AI 助手调用 UCAgent 提供的工作�
 
 ## 前置准备 {#31-前置准备}
 
-先[安装 UCAgent](00_installation.md)，按所用客户端的要求连接模型，按工作流要求准备输入。同一工作区只启动一个 UCAgent 进程。
+先[安装 UCAgent](00_installation.md)，按所用客户端的要求连接模型。以下两种接入方式任选一种。
 
-下方命令以 ToffeeUT 为例，要先按[单任务指南](02_normal_mode.md)准备 `workspace/task-1@Adder@toffee-ut@ut/`。若你使用[文档工作流](../03_develop/08_mini_example.md)，请用该示例的命令启动服务，再按本页说明连接客户端。
+以下命令从[单任务指南](02_normal_mode.md)的 `Adder/` 输入目录新建任务。预览不会创建任务目录。使用仓库示例时改用 `--source examples/Adder`。其他工作流请使用其启动命令，例如[文档工作流](../03_develop/08_mini_example.md)。
 
 ## 使用命令行后端 {#32-使用命令行后端}
 
@@ -25,7 +25,7 @@ export UC_ENV_CMD_BACKEND_EX_ARGS="--model <provider/model>"
 启动单元测试和 OpenCode：
 
 ```bash
-ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single \
+ucagent toffee-ut workspace Adder --source Adder --agent-mode single \
   --backend opencode --tui --loop
 ```
 
@@ -35,10 +35,12 @@ ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single 
 
 ## 手动双终端接入（以 Codex 为例） {#33-手动双终端接入以-codex-为例}
 
-在终端 A 启动单元测试任务和 MCP Server，等待终端 B 连接：
+任务正在运行时，先接入它的控制台，用 `mcp_server_status` 查看独立监听服务。尚未启动时输入 `start_mcp_server`，再检查状态。确认没有自动执行正在改写同一批文件后，直接进行终端 B 的连接步骤。
+
+要新建任务，在终端 A 运行以下命令并等待终端 B 连接。
 
 ```bash
-ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single \
+ucagent toffee-ut workspace Adder --source Adder --agent-mode single \
   --backend codex --no-embed-tools --mcp-server --tui
 ```
 
@@ -58,7 +60,7 @@ tool_timeout_sec = 600
 
 Codex 使用 `url` 配置 streamable HTTP MCP；不需要另写 `transport = "http"`。UCAgent 的测试和编译工具可能运行较久，客户端超时应设置得足够大。
 
-在终端 B 切换到同一工作区，再启动客户端：
+在终端 B 进入本次启动实际分配的任务目录，再启动客户端。下面假设这是空管理根下的第一个任务。
 
 ```bash
 cd workspace/task-1@Adder@toffee-ut@ut
@@ -90,4 +92,4 @@ MCP 调用走的是同一个实例的工具和阶段状态，但和 Console / HT
 
 `stop_mcp_server` 默认等待后台线程最多 5 秒。如果这时还有工具调用没退出，命令会返回 `still shutting down` 并暂不释放服务端口，避免直接起新服务引起冲突；等调用结束后再查状态或重跑一次 `stop_mcp_server` 即可。
 
-另外，启动独立的 `cmd_api_start` 不会停掉 MCP，几种 HTTP/API 服务彼此独立；退出 TUI 只是回到 Console，服务有没有停请以状态命令的结果为准。
+用 `cmd_api_start` 启动 CMD API 不影响 MCP。按 `Ctrl+Q` 只离开任务视图，输入 `shutdown` 才会关闭本次执行及其服务。

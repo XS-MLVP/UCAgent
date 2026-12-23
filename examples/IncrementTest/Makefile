@@ -8,17 +8,11 @@ CHANGED_NAME ?= changed
 export PROJECT_ROOT BASELINE_NAME CHANGED_NAME
 CONFIG := $(CURDIR)/toffee_ut.yaml
 BACKEND ?= opencode
-CHECK = PYTHONPATH="$(REPO_ROOT):$${PYTHONPATH:-}" $(PYTHON) workspace.py
+RUN = PYTHONPATH="$(REPO_ROOT):$${PYTHONPATH:-}" $(PYTHON) workspace.py
 VERIFY = Adder --application toffee-ut:ut --config "$(CONFIG)" --backend "$(BACKEND)" --tui --mcp-server --mcp-server-port -1 --loop $(ARGS)
 
-.PHONY: baseline resume_baseline prepare verify
+.PHONY: baseline resume_baseline verify
 .NOTPARALLEL:
 
-baseline resume_baseline:
-	@task_workspace="$$($(CHECK) $@)" && $(UCAGENT) "$$task_workspace" $(VERIFY)
-
-prepare:
-	@$(CHECK) prepare
-
-verify:
-	@task_workspace="$$($(CHECK) verify)" && $(UCAGENT) "$$task_workspace" $(VERIFY)
+baseline resume_baseline verify:
+	@$(RUN) $@ $(UCAGENT) -- $(VERIFY)

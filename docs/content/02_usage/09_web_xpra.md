@@ -13,10 +13,10 @@ CMD 服务和目标应用可部署在具备上述依赖的 Linux 主机或 Docke
 
 CMD 服务缺少 Xpra 时仍可启动，其他 API 继续可用。管理页会显示缺少程序或资源的提示。`status` 接口检查可执行程序、版本及显式配置的资源路径；实际创建会话时进一步检查服务端和 HTML5 服务是否能够启动。
 
-沿用 CMD 服务的启动和认证设置，例如在 Console 中执行：
+Xpra 沿用 CMD 服务的认证设置。通过 Master 进入时直接打开任务的 **Xpra** 页面。要为受管任务指定独立访问地址和密码，请在启动参数中加入以下选项。
 
 ```text
-cmd_api_start --passwd your-password
+--export-cmd-api "127.0.0.1:8765 your-password"
 ```
 
 直接访问 `http://127.0.0.1:8765/api/xpra/` 时，使用与其他 CMD API 相同的 Basic 认证（未配置密码时允许无密码访问）；HTML5 页面、静态资源和 WebSocket 同样遵守这一策略，且密码不会写入连接 URL。登录管理页后点击 **Open**，界面会根据 URL 中的会话 ID 自动校验权限并连接，无需再填 Xpra 主机、端口或账号密码；未登录的新浏览器访问时，仍需先完成当前入口的认证。
@@ -222,7 +222,7 @@ UCAGENT_RUN_XPRA_INTEGRATION=1 python -m pytest -q tests/test_api_xpra_full_runt
 
 该测试先用 Picker 和 Verilator 从 Adder RTL 导出并编译真实 DUT 包，再通过 UCAgent CLI 加载默认工作流，依次验证 Web Terminal、Web Console 模式与 CMD API、Xpra 的共存表现——包括真实 Console 命令执行、终端输入输出、心跳注册后的 Master 认证代理、GUI/Console 会话的创建与删除，以及正常退出 UCAgent 后的进程清理。
 
-测试采用自带的 `blank` 后端且不发起模型请求；仅在显式设置环境变量时运行，普通单元测试不要求本机安装 Xpra 服务端。
+测试不发起模型请求；仅在显式设置环境变量时运行，普通单元测试不要求本机安装 Xpra 服务端。
 
 ## 运行工作区与历史副本
 

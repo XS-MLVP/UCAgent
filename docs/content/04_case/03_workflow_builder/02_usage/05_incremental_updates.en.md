@@ -19,7 +19,7 @@ The plan includes only findings or user suggestions whose `decision` in `eval/ap
 
 Existing files are backed up before replacement under `tmp/inc_runs/<run-id>/history/<change-id>/before/<target>`. `eval/applied_changes.json` records the target, hashes, backups, and deployment authorization. Use the console to view records or restore from an available backup.
 
-A restore backs up the live file to `tmp/change_history/` if it exists, then atomically writes the selected version back. Run the affected checks afterward. Deleting a historical backup preserves its hash and deletion audit trail, while removing a deployment version from the list leaves the backup intact. See [Version Management Operations](../01_quickstart/04_console.md#version-management-operations).
+A restore backs up the live file to `tmp/inc_runs/<restore_id>/history/` if it exists, then atomically writes the selected version back. Run the affected checks afterward. Deleting a historical backup preserves its hash and deletion audit trail, while removing a deployment version from the list leaves the backup intact. See [Version Management Operations](../01_quickstart/04_console.md#version-management-operations).
 
 ## Regression Failure Handling
 
@@ -48,4 +48,4 @@ Static preflight on candidates and regression checks on the deployed workflow pr
 
 ## History and Failure Exit
 
-The Builder's `make clean` preserves `tmp/inc_runs/` and `tmp/change_history/`. If the report is `failed` or `blocked`, check the `run_id`, target file, actual exit code, and deployment records. The blocker determines whether to obtain a new approval, resolve a dependency, or restore a historical version.
+The Builder's `make clean` preserves `tmp/inc_runs/`. If the report is `failed` or `blocked`, check the `run_id`, target file, actual exit code, and deployment records. The blocker determines whether to obtain a new approval, resolve a dependency, or restore a historical version.

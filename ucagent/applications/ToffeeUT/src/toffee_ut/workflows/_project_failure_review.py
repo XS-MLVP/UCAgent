@@ -21,7 +21,7 @@ CASE_TOOLS = ('ReadTextFile', 'PathList', 'SearchText', 'FindFiles', 'GetFileInf
 
 def supports_case_tools(cfg):
     """Return whether the configured backend can enforce the CASE tool restrictions."""
-    return resolve_agent_config(cfg).get_value('agent.backend.key_name') in {'langchain', 'blank', 'opencode'}
+    return resolve_agent_config(cfg).get_value('agent.backend.key_name') in {'langchain', 'opencode'}
 
 
 def prepare_case_context(cfg, context, *, mode):

@@ -8,18 +8,21 @@ UCAgent defines tasks as workflows, executes them with an Agent and tools, and a
 | Directory | Responsibility |
 | --- | --- |
 | `core/agent/` | Task configuration, Agent-owned construction, execution, messages and statistics |
-| `core/backends/` | LangChain, command-line and blank backends; client configuration templates in `assets/` |
+| `core/backends/` | LangChain and command-line backends with client configuration templates in `assets/` |
 | `core/interaction/` | Enhanced execution, reflection and adaptive tool orchestration |
 | `core/stage/` | Stage progression, Check/Complete, history, human/model review |
 | `core/checkers/` | Checker lifecycle, diagnostics and BatchTask |
-| `core/multi_agent/` | Global/Super/Sub role definitions, delegation, authorization, and acceptance coordination |
+| `core/multi_agent/` | Super and Sub delegation, stage authorization and acceptance coordination |
 | `core/tools/` | Complete generic file, shell, planning, memory, context and Skill tools |
 | `core/workspace/` | Task documents/templates/skills, instruction generation and permission restoration |
 | `core/plugins.py` | Plugin declarations, discovery, validation and capability registries |
 | `core/locales/` | Framework language configuration; Chinese defaults are `zh.yaml` |
 | `launcher/` | Entry orchestration, launch requests/plans, workspace sources, logging and runtime wiring |
-| `launcher/presets/` | Application-mode presets, including `zh/master.yaml` |
+| `core/task/` | Workflow catalog, task contracts, configuration and result checks |
+| `core/orchestration/` | Global task selection, reuse and authorization rules |
+| `runtime/global_session/` | Global turns, notifications, references and recovery |
 | `runtime/` | Host lifetime, operation scheduling/cancellation, service ownership, sessions and output buffers |
+| `runtime/management/` | Master management root, writer lease, task admission, queue dispatch, preparation, monitoring and evidence |
 | `runtime/control/` | Controller, command schemas, dispatch and plugin command registration |
 | `interfaces/cli/` | CLI syntax, management actions and conversion to launch data |
 | `interfaces/terminal/` | Console and result formatting; TUI lives in `tui/` |
@@ -56,7 +59,7 @@ To keep dependencies one-way, the launcher injects service constructors, termina
 ## Startup, Execution and Shutdown
 
 1. `ucagent`, `python -m ucagent`, and source `ucagent.py` all enter `launcher/entry.py`, which parses CLI arguments and handles management commands before constructing an Agent.
-2. Parsed CLI options are turned into a `LaunchRequest` by `launcher`, which sets up the workspace and logging and then loads the core task configuration. Framework prompts come from `core/locales/<language>.yaml` and launch presets come from `launcher/presets/<language>/` (see [Configuration precedence](03_workflow.md#3-configuration-loading-and-template-variables)).
+2. For a direct workflow launch, `launcher/submission.py` submits the request to the Master for the management root. Master queues the task, prepares its workspace and dispatches Single or Super. Global runs independently and submits workflows to Master as needed. The execution process loads its task configuration from the launch request. Framework prompts come from `core/locales/<language>.yaml` (see [Configuration precedence](03_workflow.md#3-configuration-loading-and-template-variables)).
 3. `core/agent/construction.py` prepares the selected workflow's resources and builds stages, tools, backends, and execution state. Python callers using `from ucagent import VerifyAgent` go through the same path without importing `launcher/`.
 4. The launcher creates `RuntimeHost` and sessions, passes in service constructors and presentation callbacks, and hands off lifecycle cleanup to `RuntimeHost`. User or model startup commands run only after MCP and other requested services are ready.
 5. Startup commands run in configured order once TUI initialization releases the display gate, while the runtime handles scheduling. Headless batch tasks without services start immediately; launches with services or interactive UIs wait for an explicit work request.
@@ -104,7 +107,7 @@ Checkers verify actual artifacts and never pass solely because the Agent claims 
 
 The single-agent TUI and CMD share the `LocalViews` instance at `RuntimeHost.views`. Each TUI refresh samples `panel()` once for both the task panel and the status bar. Frequent `activity()` calls read only instance and operation metadata. File scans run separately. Web requests to `/api/runtime/status?details=false` omit stage outcomes but still read changed files and Sub data.
 
-CMD resolves the saved workspace selected by `sub_workspace` once per request. CMD and Master relaunch routes reject the misspelling `sub_worspace` with HTTP 400 to prevent accidental host selection. Saved views can query individual commands, batches, and batch results only for their own workspace sessions. They cannot access the host's live events, tools, or stage control revision. Sessions drain local output while Web event cursors advance independently. See [Multi-agent architecture](12_multi_agent_architecture.md) for query scope across agents.
+CMD resolves the saved workspace selected by `sub_workspace` once per request. CMD and Master relaunch routes return HTTP 400 for undeclared or repeated `sub_*` query parameters to prevent accidental host selection. Saved views can query individual commands, batches, and batch results only for their own workspace sessions. They cannot access the host's live events, tools, or stage control revision. Sessions drain local output while Web event cursors advance independently. See [Multi-agent architecture](12_multi_agent_architecture.md) for query scope across agents.
 
 ## Operation, Stage Control, and Persistence Boundaries
 
@@ -120,7 +123,7 @@ Plugins register tools, Checkers, resources, stage hooks, and commands through e
 
 `PUBLIC_API_NAMES` in `ucagent/api.py` takes all keys from `_EXPORTS` to list the root package's lazily imported public extension interfaces. Dependency boundary tests resolve these names to their defining modules (see [Public interfaces](09_plugins.md#python-imports-and-public-interfaces)).
 
-During Agent construction, the standard assembly path allocates tools and services by role: single keeps business tools; Global holds discovery, launch, and result tools; Super holds delegation tools and leaves business tools to authorized Subs. The outer layer injects process launchers, MCP endpoints, and presentation capabilities without reverse imports from core. Global handles cross-workflow orchestration in multi mode; see [Workflow Handoff](../02_usage/12_workflow_handoff.md).
+During Agent construction, the standard assembly path allocates tools and services by role: single keeps business tools; Global holds discovery, launch, and result tools; Super holds delegation tools and leaves business tools to authorized Subs. The outer layer injects process launchers, MCP endpoints, and presentation capabilities without reverse imports from core. Global handles cross-workflow orchestration across Single and Multi tasks. See [Workflow Handoff](../02_usage/12_workflow_handoff.md).
 
 ## Boundaries of Configuration and Resources
 

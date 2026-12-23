@@ -169,7 +169,7 @@ async def main():
                     except json.JSONDecodeError:
                         return result.content[0].text
 
-                if "StartSuper" in names:
+                if "StartWorkflowTask" in names:
                     agents = await call("ListAgents")
                     if "--sequence-fixture" in options:
                         assert all(agent["status"] == "succeeded" for agent in agents["agents"]), agents
@@ -179,7 +179,7 @@ async def main():
                             dut, workflow = schedule[index]
                             sources = await call("ListDUTs", query=dut)
                             source = next(row for row in sources["duts"] if row["dut_name"] == dut)
-                            result = await call("StartSuper", workflow=workflow, dut_name=dut,
+                            result = await call("StartWorkflowTask", workflow=workflow, dut_name=dut,
                                 source_workspace=source["source_workspace"], instruction="Complete sequential verification")
                             assert result["accepted"], result
                     elif any(flag in options for flag in ("--pause-fixture", "--restart-fixture")) and any(a["status"] != "succeeded" for a in agents["agents"]):
@@ -190,7 +190,7 @@ async def main():
                         workflows = await call("ListWorkflows")
                         duts = await call("ListDUTs", query="DUT")
                         assert len(duts["duts"]) == 1, duts
-                        await call("StartSuper", workflow=workflows["workflows"][0]["workflow"],
+                        await call("StartWorkflowTask", workflow=workflows["workflows"][0]["workflow"],
                                    dut_name="DUT", source_workspace=duts["duts"][0]["source_workspace"],
                                    instruction="Complete the requested evidence workflow")
                     else:

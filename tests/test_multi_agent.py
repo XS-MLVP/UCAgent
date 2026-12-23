@@ -26,7 +26,7 @@ def stage(name, **extra):
 def make_agent(tmp_path, *, stages=None, multi=True, config_overrides=None, no_history=True, **settings):
     """Use production construction with framework-only resources in a temporary workspace."""
     cfg = {
-        "applications": [], "common.agent.backend.key_name": "blank", "common.agent.langfuse.enable": False,
+        "applications": [], "common.agent.backend.key_name": "langchain", "common.agent.langfuse.enable": False,
         "skill.use_skill": False, "runtime_options.agent_mode": "multi" if multi else "single",
         "agent_run.agent_role": "super" if multi else None, "multi.super.delegation.max_parallel_subs": 1,
         "output": "out", "write_dirs": ["out"], "un_write_dirs": [], "template": None,
@@ -37,12 +37,6 @@ def make_agent(tmp_path, *, stages=None, multi=True, config_overrides=None, no_h
     cfg.update({("multi.sub.profiles" if key == "profiles" else "multi.super.delegation." + key): value
                 for key, value in settings.items()})
     cfg.update(config_overrides or {})
-    if cfg["common.agent.backend.key_name"] == "blank":
-        if "multi.sub.profiles" in cfg:
-            cfg["multi.sub.profiles"] = {name: {"agent": {"backend": {"key_name": "langchain"}}, **role}
-                                       for name, role in cfg["multi.sub.profiles"].items()}
-        else:
-            cfg["multi.sub.profiles.default.agent.backend.key_name"] = "langchain"
     config_file = tmp_path / "test-launch.yaml"
     config_file.write_text("applications: []\n")
     agent = VerifyAgent(str(tmp_path), "DUT", None, config_file=str(config_file), cfg_override=cfg,
@@ -123,7 +117,7 @@ def test_cli_override_and_max_limit(tmp_path):
     # Each mode declares a distinct project identity.
     args = get_args([str(tmp_path / "multi"), "DUT", "--config", str(config), "--max-subs", "2"])
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
-    assert prepared.cfg.get_value("multi.global.launch_profiles.standard.super.delegation.max_parallel_subs") == 2
+    assert prepared.cfg.get_value("multi.super.delegation.max_parallel_subs") == 2
     args = get_args([str(tmp_path), "DUT", "--agent-mode", "single", "--max-subs", "2"])
     with pytest.raises(ValueError, match="multi-agent execution"):
         parse_launch_options(args)

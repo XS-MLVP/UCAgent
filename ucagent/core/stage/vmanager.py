@@ -518,7 +518,8 @@ class StageManager(object):
         self.manager_tool_registry = dict(manager_tool_registry or {})
         self.agent = agent
         self._single = (cfg.get_value("runtime_options.agent_mode", "single") == "single"
-                        and getattr(agent, "multi_agent_settings", None) is None)
+                        and getattr(agent, "multi_agent_settings", None) is None
+                        and getattr(agent, "global_agent_settings", None) is None)
         self.stage_work = (StageWork(workspace, agent.dut_name)
                            if self._single and cfg.get_value("single.direct.autonomous_stage_work", False) else None)
         self.completion_callback = None
@@ -1046,6 +1047,7 @@ class StageManager(object):
         for i, stage in enumerate(self.stages):
             stage_status = {
                 "index": i,
+                "name": stage.name,
                 "title": stage.title(),
                 "reached": stage.is_reached(),
                 "fail_count": stage.fail_count,
@@ -1319,7 +1321,7 @@ class StageManager(object):
             stage.invalidate_acceptance()
         self.stage_index = index
         self._refresh_all_completed()
-        if self.time_end is not None and not self.all_completed:
+        if not self.all_completed and (self.time_end is not None or self.agent.is_exit()):
             self.time_end = None
             self.agent._is_exit = False
             if self.reopen_callback is not None:

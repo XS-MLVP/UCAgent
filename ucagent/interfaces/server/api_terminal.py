@@ -344,7 +344,7 @@ class _ManagedProcess:
                 env=env,
                 start_new_session=True,
                 close_fds=True,
-                pass_fds=((int(env["UCAGENT_LAUNCH_CONFIG_FD"]),) if "UCAGENT_LAUNCH_CONFIG_FD" in env else ()),
+                pass_fds=tuple(int(env[name]) for name in ("UCAGENT_LAUNCH_CONFIG_FD", "UCAGENT_WORKER_FD") if name in env),
             )
         except BaseException:
             os.close(master_fd)

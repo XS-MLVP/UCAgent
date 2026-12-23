@@ -194,7 +194,7 @@ CLI 不经过 UCAgent 的文件写策略，使用者负责只对授权工作区�
 
 ## 验证构建和波形证据的改动
 
-构建证据的分级由 [build_receipts.py](../src/toffee_ut/simulation/build_receipts.py) 维护。`package-files` 要求当前包与成功构建的输出、输入和配方相符；`legacy-input-recipe` 只核对输入与配方，没有当时的输出指纹；`receipt-free-adoption` 只检查接入包的结构。保留原始记录，用[构建证据测试](../tests/simulation/test_build_receipts.py)核对成功与失败构建并存、配方冲突和输出被替换的情况。
+构建证据的分级由 [build_receipts.py](../src/toffee_ut/simulation/build_receipts.py) 维护。`package-files` 要求当前包与成功构建的输出、输入和配方相符；`receipt-free-adoption` 只检查接入包的结构。保留原始记录，用[构建证据测试](../tests/simulation/test_build_receipts.py)核对成功与失败构建并存、配方冲突和输出被替换的情况。
 
 波形必须能追到运行 ID、精确 nodeid 和原生实例。多个用例共用一个实例时，不能把它的波形当作单例证据；原件缺失时也不能用文字摘录代替。核对报告中的信号、时间与值见 [waveform.py](../src/toffee_ut/simulation/waveform.py)，完整工件见[波形指南](../src/toffee_ut/guide_doc/ut_waveform.md)。
 

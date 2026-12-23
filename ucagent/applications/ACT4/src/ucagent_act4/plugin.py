@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ucagent import Plugin, PluginWorkflow
 
-from . import __version__
+from ._distribution import REQUIRES_UCAGENT, __version__
 from .checkers.act4_ai_review_checker import ACT4AIReviewChecker
 from .checkers.act4_asset_checker import ACT4AssetChecker
 from .checkers.act4_file_manifest_checker import ACT4FileManifestChecker
@@ -87,6 +87,6 @@ def get_plugin() -> Plugin:
                 template_context_factory=validate_input_paths,
             ),
         ),
-        requires_ucagent=">=2.6.0,<4.0.0",
+        requires_ucagent=REQUIRES_UCAGENT,
         python_requirements=("PyYAML>=6,<7", "jsonschema>=4.18,<5"),
     )

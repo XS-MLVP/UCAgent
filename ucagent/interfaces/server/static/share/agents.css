@@ -2,37 +2,20 @@
 #agent-drawer,#attention-dialog{color:#dae3f0;background:#171e2a;border:1px solid #3b475a;border-radius:10px;padding:18px;font:14px/1.5 system-ui;box-shadow:0 14px 60px #0008}
 #agent-drawer{margin:8px;width:min(400px,92vw);height:calc(100dvh - 16px);max-height:none;overflow:auto}
 #agent-drawer::backdrop,#attention-dialog::backdrop{background:#060b1466}
-#agent-drawer a,#agent-path a,#task-summary a,#attention a{color:#90baff;text-decoration:none}
-#agent-drawer header,#agent-path,#attention:not([hidden]),.agent-row,.agent-paging{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-#agent-drawer header{justify-content:space-between}
+#agent-drawer a,#agent-path a,#attention a{color:#90baff;text-decoration:none}
+#agent-path,#attention:not([hidden]),.agent-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 #agent-drawer input,#attention-dialog input,#attention-dialog textarea{display:block;width:100%;padding:8px 10px;background:#0f1520;color:inherit;border:1px solid #394557;border-radius:5px;margin:10px 0}
-#agent-drawer button,#agent-path button,#attention button,#attention-dialog button,.global-page button{background:#212d40;border:1px solid #40516a;border-radius:5px;padding:5px 9px;color:#dce9ff;cursor:pointer}
-#agent-drawer button:hover,#agent-path button:hover,#attention button:hover,.global-page button:hover{border-color:#77aaff}
-#agent-drawer [aria-current=page],.global-page button.active{background:#223d65;color:#fff;border-radius:5px}
+#agent-drawer button,#agent-path button,#attention button,#attention-dialog button{background:#212d40;border:1px solid #40516a;border-radius:5px;padding:5px 9px;color:#dce9ff;cursor:pointer}
+#agent-drawer button:hover,#agent-path button:hover,#attention button:hover{border-color:#77aaff}
+#agent-drawer [aria-current=page]{background:#223d65;color:#fff;border-radius:5px}
 .agent-row{padding:8px 2px;border-bottom:1px solid #273448;overflow-wrap:anywhere}
 .agent-row a{flex:1;padding:5px}
-.agent-children{padding-left:22px}
-.agent-paging{margin:12px 0}
 #agent-path{font:13px system-ui;flex-shrink:0}
 #attention:not([hidden]){padding:8px 12px;background:#352e20;color:#ffda87;font-size:13px}
 #attention span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #attention-dialog{margin:auto;width:min(580px,94vw);max-height:85vh}
 #attention-dialog pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0}
 #attention-dialog button{margin:10px 8px 0 0}
-#attention-dialog [role=alert],.agent-error{color:#ff978d}
+#attention-dialog [role=alert]{color:#ff978d}
 html[data-role=sub] :is(.stage-bulk-bar,#runtime-interrupt-btn,#console-chat-btn,#web-terminal-btn,#complete-btn,#workspace-change-btn){display:none!important}
-.global-page{margin:0;background:#0f131c;color:#dbe4f0;font:14px/1.5 system-ui;height:100dvh;display:flex;flex-direction:column}
-.global-page *{box-sizing:border-box}
-.global-page header,.global-page footer,.global-page .bar{display:flex;align-items:center;gap:10px;padding:12px 18px;border-bottom:1px solid #303a4a}
-.global-page header strong{font-size:17px}
-.global-page main{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,32%);flex:1;min-height:0}
-.global-page article{display:flex;min-height:0;flex-direction:column}
-.global-page #console-output{flex:1;overflow:auto;padding:0 20px}
-.global-page pre{white-space:pre-wrap;overflow-wrap:anywhere}
-.global-page .console-event-label,.global-page #counts{color:#8ba0bd;font-size:12px}
-.global-page .console-event{margin:16px 0}
-.global-page aside{padding:18px;border-left:1px solid #303a4a;background:#151c28;overflow:auto}
-.global-page footer input{flex:1;min-width:0;font:inherit;border-radius:6px;border:1px solid #3f5069;color:inherit;background:#171e2a;padding:10px}
-.global-page button:disabled{opacity:.55;cursor:default}
-.global-page #notice{color:#ffcc7b;padding:0 18px}
-@media(max-width:750px){.global-page main{display:flex;flex-direction:column}.global-page article{flex:1}.global-page aside{max-height:32vh}.global-page header{flex-wrap:wrap}#agent-path{max-width:40vw;overflow:auto;flex-wrap:nowrap}}
+@media(max-width:750px){#agent-path{max-width:40vw;overflow:auto;flex-wrap:nowrap}}

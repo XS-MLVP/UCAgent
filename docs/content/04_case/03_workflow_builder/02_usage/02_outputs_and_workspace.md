@@ -37,7 +37,7 @@
 
 ## eval 和 tmp
 
-`eval/` 保存按 run 追加的分项报告以及审批和部署记录；`eval/summary.json` 聚合各分项最新的报告。评估 Agent 的工作产物默认放入 `tmp/eval_agent_outputs/`，评估 CLI 日志默认放入 `tmp/eval_logs/`。`tmp/inc_runs/` 和 `tmp/change_history/` 还包含恢复所需的历史文件，需保留。
+`eval/` 保存按 run 追加的分项报告以及审批和部署记录；`eval/summary.json` 聚合各分项最新的报告。评估 Agent 的工作产物默认放入 `tmp/eval_agent_outputs/`，评估 CLI 日志默认放入 `tmp/eval_logs/`。`tmp/inc_runs/` 还包含恢复所需的历史文件，需保留。
 
 `run_inc` 启动前会清除之前的 `tmp/ui_validation/`；它是浏览器验证使用的临时目录。
 
@@ -61,4 +61,4 @@ Builder 的 `run` 会在运行和退出时恢复 `.ucagent/history/` 的用户�
 | `eval/incremental_report.json` | 增量工作流 | 阅读修复状态 |
 | `eval/applied_changes.json` | 部署器 | 阅读和版本操作 |
 
-手动编辑这些文件很容易破坏 revision、文件指纹和审计记录。先停止 Builder 和子任务。在 Builder 目录下执行 `make clean` 时，命令会用 `flock` 检查构建工作区是否被占用，拒绝通过符号链接清理工作区或 `tmp/`。清理会删掉构建工作区的 `.ucagent/`、生成的 `workflow/` 及其他临时目录，保留 `input/`、`wfgen/`、`eval/`、`res/`、`tmp/inc_runs/` 和 `tmp/change_history/`——它和生成工作流自带的 `make clean` 不是一回事。
+手动编辑这些文件很容易破坏 revision、文件指纹和审计记录。先停止 Builder 和子任务。在 Builder 目录下执行 `make clean` 时，命令会用 `flock` 检查构建工作区是否被占用，拒绝通过符号链接清理工作区或 `tmp/`。清理会删掉构建工作区的 `.ucagent/`、生成的 `workflow/` 及其他临时目录，保留 `input/`、`wfgen/`、`eval/`、`res/`、`tmp/inc_runs/`——它和生成工作流自带的 `make clean` 不是一回事。

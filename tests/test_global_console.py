@@ -9,7 +9,8 @@ from ucagent.runtime.control.commands import CommandResult
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("command", ["q", "quit", "exit", "shutdown", "/q", "/quit"])
-async def test_quit_after_global_tui_detaches_closes_host(global_session, command):
+async def test_global_console_detach_and_explicit_shutdown(global_session, command):
+    """Only an explicit shutdown closes the Global instance."""
     frontend, runtime, seen = global_session
     app = GlobalApp(frontend)
     async with app.run_test(size=(100, 30)) as pilot:
@@ -18,6 +19,9 @@ async def test_quit_after_global_tui_detaches_closes_host(global_session, comman
     assert frontend.host.snapshot()["instance"] == "ready"
     terminal = Console(frontend.host, session=frontend, output_stream=io.StringIO())
     terminal.display_result(terminal.execute_line(command))
+    if command != "shutdown":
+        assert terminal.detached and frontend.host.snapshot()["instance"] == "ready"
+        terminal.execute_line("shutdown")
     assert frontend.host.wait(3)["instance"] == "closed"
     assert not runtime.inbox.items and seen == []
 
@@ -32,8 +36,24 @@ def test_global_console_formats_message_receipts_and_reserves_force(global_sessi
     assert terminal.execute_line("   ") is None
     calls = []
     frontend.host.force_exit = calls.append
-    terminal.display_result(terminal.execute_line("q force"))
+    terminal.display_result(terminal.execute_line("shutdown force"))
     assert calls == [130] and len(runtime.inbox.items) == 1
+
+
+def test_global_console_interrupt_is_owned_and_loop_is_never_a_prompt(global_session):
+    """A view cannot cancel another Global terminal's turn or send task controls as messages."""
+    from ucagent.runtime.control.controller import ControlError
+    from unittest.mock import patch
+
+    frontend, runtime, _ = global_session
+    terminal = Console(frontend.host, session=frontend, output_stream=io.StringIO())
+    with pytest.raises(ControlError, match="Single or Super"):
+        terminal.execute_line("loop")
+    assert not runtime.inbox.items
+    with patch.object(runtime.views, "inbox_state", return_value={"active_operation": "turn-1"}), \
+            patch.object(runtime, "cancel_turn", return_value=True) as cancel:
+        assert frontend.cancel_foreground()
+        cancel.assert_called_once_with("turn-1", session_id=frontend.session.id)
 
 
 def test_non_operation_dictionary_is_not_formatted_as_operation():

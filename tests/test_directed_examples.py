@@ -26,7 +26,7 @@ def test_mini_workflow_assembly(tmp_path, monkeypatch):
     shutil.copytree(example / 'Calculator', tmp_path / 'Calculator')
     agent = VerifyAgent(str(tmp_path), 'Calculator', None, config_file=str(example / 'mini.yaml'),
                         guide_doc_path=[str(example / 'guide_doc')], no_embed_tools=True, no_history=True,
-                        cfg_override=[{'common.agent.backend.key_name': 'blank'},
+                        cfg_override=[{'common.agent.backend.key_name': 'langchain'},
                                       {'common.agent.langfuse.enable': False}])
     host = RuntimeHost(agent)
     host.start()
@@ -100,7 +100,7 @@ def test_custom_checker_stage(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(example))
     agent = VerifyAgent(str(tmp_path), 'fish', None, config_file=str(example / 'joke.yaml'),
                         no_embed_tools=True, no_history=True,
-                        cfg_override=[{'common.agent.backend.key_name': 'blank'},
+                        cfg_override=[{'common.agent.backend.key_name': 'langchain'},
                                       {'common.agent.langfuse.enable': False}])
     host = RuntimeHost(agent)
     host.start()
@@ -135,7 +135,7 @@ def test_gencov_checks_the_task_workspace_from_another_directory(tmp_path, monke
     monkeypatch.chdir(tmp_path)
     agent = VerifyAgent(str(workspace), 'IFU', 'checks', config_file=str(example / 'gencov.yaml'),
                         no_embed_tools=True, no_history=True,
-                        cfg_override=[{'common.agent.backend.key_name': 'blank'},
+                        cfg_override=[{'common.agent.backend.key_name': 'langchain'},
                                       {'common.agent.langfuse.enable': False}])
     try:
         stage = next(s for s in agent.stage_manager.stages if s.name == 'consistency_check')
@@ -184,11 +184,26 @@ def test_increment_projects(tmp_path, monkeypatch, isolated_make, custom):
     standard.mkdir(parents=True)
     (standard / 'keep').write_text('standard project')
     project_root = tmp_path / 'workspace/increment-test'
-    command = ['make', '-j1', '-C', str(example), f'PYTHON={sys.executable}', 'UCAGENT=true']
+    runner = tmp_path / 'client.py'
+    runner.write_text("""
+from pathlib import Path
+import sys
+from ucagent.interfaces.cli.arguments import get_args
+from ucagent.core.plugins import resolve_application_selection
+from ucagent.runtime.task_workspaces import prepare_new_task
+args = get_args()
+if args.source:
+    _, (_, workflow) = resolve_application_selection(args.applications)
+    prepare_new_task(workspace_root=args.workspace, source=args.source, dut=args.dut,
+                     workflow_ref='toffee-ut:ut', workflow=workflow, task_name=args.task_name)
+else:
+    assert Path(args.workspace, '.ucagent/workspace.json').is_file()
+""")
+    command = ['make', '-j1', '-C', str(example), f'PYTHON={sys.executable}', f'UCAGENT={sys.executable} "{runner}"']
     if custom:
         project_root = tmp_path / 'custom root'
     command.append(f'PROJECT_ROOT={project_root}')
-    for action in ('baseline', 'prepare', 'verify'):
+    for action in ('baseline', 'verify'):
         subprocess.run([*command, action], check=True, timeout=45)
     baseline = next(project_root.glob('task-*@Adder@toffee-ut@ut@baseline'))
     changed = next(project_root.glob('task-*@Adder@toffee-ut@ut@changed'))
@@ -199,7 +214,7 @@ def test_increment_projects(tmp_path, monkeypatch, isolated_make, custom):
     assert (baseline / 'result').read_text() == 'saved state'
     (baseline / 'Adder/README.md').write_text('local spec')
     (changed / 'Adder/Adder.v').write_text('local edits')
-    for action in ('baseline', 'resume_baseline', 'prepare', 'verify'):
+    for action in ('baseline', 'resume_baseline', 'verify'):
         assert subprocess.run([*command, action], timeout=20).returncode != 0
     assert (baseline / 'Adder/README.md').read_text() == 'local spec'
     assert (changed / 'Adder/Adder.v').read_text() == 'local edits'
@@ -218,7 +233,7 @@ def test_increment_rejects_unsafe_paths(tmp_path, isolated_make, override):
     for name in ('Makefile', 'workspace.py'):
         shutil.copyfile(ROOT / 'examples/IncrementTest' / name, example / name)
     (example / 'link').symlink_to(tmp_path, target_is_directory=True)
-    result = subprocess.run(['make', 'prepare', f'PYTHON={sys.executable}', override], cwd=example,
+    result = subprocess.run(['make', 'verify', f'PYTHON={sys.executable}', override], cwd=example,
                             text=True, capture_output=True, timeout=15)
     assert result.returncode != 0 and 'Traceback' not in result.stderr
     assert not (tmp_path / 'sub').exists() and not (example / 'changed').exists()
@@ -240,7 +255,7 @@ def test_builder_starts_and_creates_a_sibling_candidate(tmp_path, isolated_make,
     shutil.copytree(example / 'wfgen', tmp_path / 'wfgen')
     agent = VerifyAgent(str(tmp_path), 'workflow', output, config_file=str(example / 'config.yaml'),
                         guide_doc_path=[str(example / 'guide_doc')], no_embed_tools=True,
-                        cfg_override=[{'common.agent.backend.key_name': 'blank'},
+                        cfg_override=[{'common.agent.backend.key_name': 'langchain'},
                                       {'common.agent.langfuse.enable': False}])
     try:
         assert (tmp_path / '.ucagent/history/wfgen/workflow_build_schema.yaml').is_file()

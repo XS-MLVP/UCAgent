@@ -338,5 +338,5 @@ clean:
 	exec 9<.; flock -n 9 || { echo "Builder workspace in use: $$root" >&2; exit 1; }; \
 	mkdir -p tmp; \
 	rm -rf .ucagent workflow; \
-	find tmp -mindepth 1 -maxdepth 1 ! -name inc_runs ! -name change_history -exec rm -rf -- {} +; \
+	find tmp -mindepth 1 -maxdepth 1 ! -name inc_runs -exec rm -rf -- {} +; \
 	echo "[PASS] removed generated workflow and disposable runtime files; preserved eval/, res/, input/, and incremental version history"

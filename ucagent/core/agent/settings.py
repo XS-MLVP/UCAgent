@@ -16,10 +16,10 @@ from ucagent.util.config import Config, flatten_config_values
 
 CONFIG_SECTIONS = frozenset({
     "agent_run", "cmd_api", "common", "guide_doc", "hist_ignore_pattern", "hooks", "init_cmds",
-    "lang", "launch", "markdown", "master_api", "mcp_server", "multi", "plugin", "runtime_options",
+    "lang", "global", "management", "launch", "markdown", "master_api", "mcp_server", "multi", "plugin", "runtime_options",
     "single", "skill", "template", "template_overwrite", "tools", "tui", "un_write_dirs", "vibe_coding",
     "vmanager", "write_dirs", "mission", "applications", "workflow_config_file", "output", "stage", "manager_tools", "include",
-    "stage_groups", "stages", "seed", "_temp_cfg", "ex_tools",
+    "seed", "_temp_cfg", "ex_tools",
 })
 
 
@@ -163,22 +163,38 @@ def validate_scopes(cfg, *, config_sections=()):
     unknown = set(cfg.as_dict()) - allowed
     if unknown:
         raise ValueError("Unknown configuration sections: " + ", ".join(sorted(unknown))
-                         + ". Declare Agent settings under common.agent, single or multi; "
+                         + ". Declare Agent settings under common.agent, single, global or multi; "
                            "plugin business sections must be declared by the plugin.")
     from ucagent.core.multi_agent.super_agent.contracts import DelegationSettings, SubProfile
-    from ucagent.core.multi_agent.global_agent.session_contracts import GlobalSettings
+    from ucagent.core.task.catalog import CatalogSettings
+    from ucagent.core.task.launch import DeploymentSettings
+    from ucagent.core.task.profiles import ManagementPolicy, WorkflowLaunchSettings
+    DeploymentSettings(master_api=plain(cfg.get_value("master_api", {})), launch=plain(cfg.get_value("launch", {})))
     scopes = {
         "common": {"agent"}, "single": {"agent", "direct", "launch"},
-        "multi": {"global", "super", "sub"},
-        "multi.global": {"agent", "policy", "launch_profiles", "prompts", "launch"},
+        "multi": {"super", "sub"},
+        "global": {"agent", "policy", "prompts", "launch"},
+        "global.policy": {"allowed_workflows", "max_parallel_supers", "max_runs_per_request"},
         "multi.super": {"agent", "delegation", "prompt", "launch"},
         "multi.sub": {"agent", "profiles", "prompt"},
         "agent_run": {"agent_role", "task_id", "workspace_id", "client_id", "result_path", "session_dir"},
     }
+    runtime = plain(cfg.get_value("runtime_options", {}))
+    declared = cfg.__dict__.get("_runtime_option_names", {"agent_mode", "agent_model_enabled", "required_mcp_tools"})
+    if not isinstance(runtime, dict):
+        raise ValueError("runtime_options must be a mapping")
+    if type(runtime.get("agent_model_enabled", True)) is not bool:
+        raise ValueError("runtime_options.agent_model_enabled must be a boolean")
+    unknown_options = set(runtime) - declared
+    if unknown_options:
+        raise ValueError("Unknown runtime_options fields: " + ", ".join(sorted(unknown_options)))
+    agent_scope(cfg)
     for path, fields in scopes.items():
         value = plain(cfg.get_value(path, {}))
-        if not isinstance(value, dict) or set(value) - fields:
-            raise ValueError(f"{path} accepts only: {', '.join(sorted(fields))}")
+        if not isinstance(value, dict):
+            raise ValueError(f"{path} must be a mapping")
+        if unknown := set(value) - fields:
+            raise ValueError(f"Unknown {path} fields: {', '.join(sorted(unknown))}")
         if "agent" in value:
             agent_patch(value["agent"])
         if "launch" in value:
@@ -197,9 +213,10 @@ def validate_scopes(cfg, *, config_sections=()):
         SubProfile.model_validate(value)
         if unsupported & value.get("agent", {}).keys():
             raise ValueError("Sub profile agent settings do not support loop_settings or embed")
-    if cfg.get_value("multi.global.launch_profiles") is not None:
-        GlobalSettings.model_validate({**plain(cfg.get_value("multi.global.policy", {})),
-            "launch_profiles": plain(cfg.get_value("multi.global.launch_profiles"))})
+    CatalogSettings.model_validate(plain(cfg.get_value("launch.catalog", {})))
+    policy = ManagementPolicy.from_config(cfg)
+    if cfg.get_value("launch.profiles") is not None:
+        WorkflowLaunchSettings.from_config(cfg, policy)
 
 
 def plain(value):
@@ -220,16 +237,13 @@ def merge_settings(base, patch):
 
 def agent_scope(cfg):
     """Select a configuration scope independently of shared execution classes."""
-    from ucagent.core.multi_agent.mode import agent_role
-    role = agent_role(cfg)
-    if cfg.get_value("runtime_options.agent_mode", "single") == "single":
-        return "single"
-    return "super" if role == "super" else "global"
+    from ucagent.core.agent.mode import agent_role
+    return agent_role(cfg)
 
 
 def scope_path(scope):
     """Locate a mode or multi role in the declarative configuration."""
-    return "single" if scope == "single" else f"multi.{scope}"
+    return scope if scope in {"single", "global"} else f"multi.{scope}"
 
 
 def launch_settings(cfg):
@@ -250,10 +264,22 @@ def agent_patch(value):
     return AgentSettings.model_validate(plain(value)).model_dump(exclude_unset=True)
 
 
-def child_launch_config(cfg):
-    """Carry descendant declarations and ordered startup overrides into a new child process."""
+def worker_scopes(agent_mode):
+    """Limit inherited settings to the roles that can execute this workflow."""
+    if agent_mode == "single":
+        return ("common.agent", "single.agent", "single.direct", "single.launch")
+    if agent_mode == "multi":
+        return ("common.agent", "multi.super", "multi.sub")
+    raise ValueError("Choose single or multi for a workflow worker")
+
+
+def child_launch_config(cfg, agent_mode):
+    """Carry only applicable declarations and ordered startup overrides to a child process."""
     layers = []
-    paths = ("common.agent", "multi.global.agent", "multi.super", "multi.sub")
+    scopes = worker_scopes(agent_mode)
+    # Single loads its own file. A distinct target inherits only common defaults,
+    # plus operator overrides explicitly addressed to Single.
+    paths = scopes if agent_mode == "multi" else ("common.agent",)
     for layer in cfg.__dict__.get("_config_layers", [{"source": "programmatic configuration", "kind": "file", "values": cfg.as_dict()}]):
         if layer["kind"] == "override":
             continue
@@ -268,7 +294,7 @@ def child_launch_config(cfg):
     overrides = []
     for item in cfg.__dict__.get("_explicit_overrides", []):
         selected = {key: deepcopy(value) for key, value in flatten_config_values(item).items()
-                    if key.startswith(("common.agent.", "multi.global.agent.", "multi.super.", "multi.sub."))}
+                    if any(key == scope or key.startswith(scope + ".") for scope in scopes)}
         if selected:
             overrides.append(selected)
     return {"layers": layers, "overrides": overrides}
@@ -314,17 +340,19 @@ def resolve_agent_config(cfg, scope=None, *, profile_agent=None):
         raise ValueError("Sub agent settings do not support loop_settings or embed")
     data = cfg.as_dict()
     data.pop("agent", None)
+    if scope == "sub":
+        data.setdefault("runtime_options", {})["agent_model_enabled"] = True
+    if scope == "global":
+        data.get("runtime_options", {}).pop("agent_mode", None)
     # Resolved template values are a plain mapping consumed by checkers and runtime snapshots.
     templates = data.pop("_temp_cfg", None)
     result = Config(deepcopy(data))
     if templates is not None:
         result._temp_cfg = deepcopy(templates)
     paths = ["common.agent"]
-    if scope == "single":
-        paths.append("single.agent")
-    else:
-        paths.extend(f"multi.{name}.agent" for name in ("global", "super", "sub")[:
-            ("global", "super", "sub").index(scope) + 1])
+    if scope == "sub":
+        paths.append("multi.super.agent")
+    paths.append(scope_path(scope) + ".agent")
     declarations = [{**layer, "path": path} for path in paths for layer in scope_declarations(cfg, path)]
     if profile_agent is not None:
         declarations.append({"path": "profile.agent", "source": "profile.agent", "values": profile_agent})
@@ -350,7 +378,7 @@ def resolve_agent_config(cfg, scope=None, *, profile_agent=None):
     if values["loop_settings"]["retry_delay_end"] < values["loop_settings"]["retry_delay_start"]:
         raise ValueError("loop_settings.retry_delay_end must not be below retry_delay_start")
     result.set_value("agent", values)
-    for key in ("_config_sources", "_loaded_config_files", "_explicit_overrides", "_config_layers", "_plugin_config_sections"):
+    for key in ("_config_sources", "_loaded_config_files", "_explicit_overrides", "_config_layers", "_plugin_config_sections", "_runtime_option_names"):
         if key in cfg.__dict__:
             object.__setattr__(result, key, deepcopy(cfg.__dict__[key]))
     object.__setattr__(result, "_execution_scope", scope)
@@ -395,7 +423,7 @@ def explain_agent_config(cfg, scope=None):
     if selected == "single":
         sections.append("single.direct")
     elif selected == "global":
-        sections.append("multi.global.policy")
+        sections.append("global.policy")
         report["child_configuration"] = "Resolved when a workflow, target config and profile are selected"
     elif selected == "super":
         sections.append("multi.super.delegation")

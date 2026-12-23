@@ -440,7 +440,7 @@ resource_paths:
 
 - 所有根级字段都存在。
 - `runtime_contract.required_input` 只包含真实必需输入。
-- `files.public` 包含 `requirements.txt`、六份固定 `docs/*.md`、`config.yaml`、`config/inc.yaml`、`install.py` 和全部 `guide_doc/*.md`；`eval.yaml` 仅按需加入，禁止 `config/default.yaml` 与 `config/empty.yaml`。
+- `files.public` 包含 `requirements.txt`、六份固定 `docs/*.md`、`config.yaml`、`config/inc.yaml`、`install.py` 和全部 `guide_doc/*.md`；`eval.yaml` 仅按需加入。
 - `files.internal` 包含工具、checker 和 MCP 直接测试基础设施。
 - `directories.internal` 包含 `.workflow/tool_tests/logs`；不得依赖首个工具测试执行后才临时创建。
 - `workflow_spec.checkers` 与 manifest 的 Checker 名称完全一致，且每项源码接口、

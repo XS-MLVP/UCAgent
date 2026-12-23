@@ -19,7 +19,7 @@
 
 部署前存在的文件备份在 `tmp/inc_runs/<run-id>/history/<change-id>/before/<target>`。`eval/applied_changes.json` 记录目标路径、文件哈希、备份和本次授权。控制台可查看这些记录，或从可用备份恢复。
 
-恢复时，如果当前正式文件还在，会先归档到 `tmp/change_history/`，再原子写回选中的旧版本；恢复后请手动运行相应检查。删除历史备份会保留哈希和删除审计记录，从列表移除部署版本记录不会删掉备份。操作说明见[控制台版本管理](../01_quickstart/04_console.md#版本管理操作)。
+恢复时，如果当前正式文件还在，会先归档到 `tmp/inc_runs/<restore_id>/history/`，再原子写回选中的旧版本；恢复后请手动运行相应检查。删除历史备份会保留哈希和删除审计记录，从列表移除部署版本记录不会删掉备份。操作说明见[控制台版本管理](../01_quickstart/04_console.md#版本管理操作)。
 
 ## 回归失败处理
 
@@ -48,4 +48,4 @@
 
 ## 历史和失败退出
 
-Builder 的 `make clean` 保留 `tmp/inc_runs/` 与 `tmp/change_history/`。如报告为 `failed` 或 `blocked`，先检查本轮 `run_id`、目标文件、真实返回码和部署记录，再根据阻塞原因处理新批准、外部依赖或历史恢复。
+Builder 的 `make clean` 保留 `tmp/inc_runs/`。如报告为 `failed` 或 `blocked`，先检查本轮 `run_id`、目标文件、真实返回码和部署记录，再根据阻塞原因处理新批准、外部依赖或历史恢复。

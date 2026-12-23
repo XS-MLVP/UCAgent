@@ -12,7 +12,7 @@ When selecting an application or plugin by ID, the loader checks installed distr
 
 The `ucagent/applications/RTL2Spec/` directory provides a documentation generation application. `ucagent/applications/DesignWithPPA/` demonstrates custom Tools, Checkers, templates, Skills, and workflows.
 
-An application can set `default_workflow="review"` on its `Plugin` descriptor. The value must name a workflow in that application's `workflows` list. Launches and `prepare-workspace --application` use an explicit workflow name in the selector first, then the declared default, then the workflow matching the application ID, then the first declared workflow. For `prepare-workspace`, the selected workflow must declare `PluginWorkflow.prepare_workspace`. The `default_workflow` field in `--validate-plugin` shows the effective default.
+An application can set `default_workflow="review"` on its `Plugin` descriptor. The value must name a workflow in that application's `workflows` list. Launches use an explicit workflow name in the selector first, then the declared default, then the workflow matching the application ID, then the first declared workflow. The `default_workflow` field in `--validate-plugin` shows the effective default.
 
 ## Application selection and composition { #application-selection }
 
@@ -41,7 +41,7 @@ plugin:
 
 Additional applications contribute application-level capabilities such as Tools, Checkers, shared guide_docs, Skills, commands, and hooks. Their workflow YAML, stages, templates, workflow-specific resources, and dependencies are not activated. Shared capabilities must satisfy their own configuration and dependency requirements. Task tool filters still apply. Choose names distinct from built-ins and other active extensions.
 
-The internal `workflow_ref` is the resolved identity such as `toffee-ut:ut`, used for recovery checks and Global task-result validation. It is not an additional user option. `workflow_config_file` is a separate file-baseline interface and cannot select a different workflow alongside application selection. Global's `multi.global.policy.application_selectors` supplies catalog sources, not execution selections; the unique-workflow rule applies to individual tasks.
+The internal `workflow_ref` is the resolved identity such as `toffee-ut:ut`, used for recovery checks and Global task-result validation. It is not an additional user option. `workflow_config_file` is a separate file-baseline interface and cannot select a different workflow alongside application selection. `launch.catalog.application_selectors` supplies catalog sources, not execution selections; the unique-workflow rule applies to individual tasks.
 
 ## Python imports and public interfaces
 
@@ -49,7 +49,7 @@ Framework internals import their own modules directly, while plugins should rely
 
 The package root exports:
 
-`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `prepare_new_task`, `read_workspace_identity`, `task_directory`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`.
+`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `prepare_new_task`, `read_workspace_identity`, `task_directory`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`.
 
 A dedicated application launcher can call `prepare_new_task(workspace_root=..., source=..., dut=..., workflow_ref=..., workflow=...)` once to prepare a numbered Single. Keep the returned path. For a restart, resolve the saved identity with `task_directory(root, task_id, dut_name, workflow, task_name=None)` and check the mode, DUT, workflow and prepared state with `read_workspace_identity(path)`. Use `atomic_json(path, value)` for an application-owned binding and close each `DirectoryLease(lock_path)` after use.
 
@@ -65,7 +65,7 @@ from ucagent.util.file_policy import is_file_writeable
 from ucagent.util.log import info, warning
 ```
 
-`BlankBackend` is the supported no-model backend type. Plugin commands use
+Plugin commands use
 `OperationCancelled` and `OperationFailure` for runtime cancellation and failure;
 these are the exact types handled by the runtime. Root exports load on demand;
 basic extension imports must not initialize application, UI, or model providers.
@@ -141,7 +141,7 @@ The table lists the current co-located applications. See each README for runtime
 | [RTL2Spec](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) | `rtl2spec:xiangshan-design-document` / `rtl2spec:generic-design-document` and their `-fmagent` variants | Generate design and functional checkpoint documents from evidence for XiangShan or a generic RTL project |
 | [ACT4](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ACT4/README.md) | `act4:privileged-suite-generation` / `act4:unprivileged-suite-generation` / `act4:xiangshan-v3-handoff` | Generate, validate, and hand off RISC-V ACT4 test assets |
 
-The framework wheel bundles the ToffeeUT workflows. The `toffee-ut prepare-review` command for preparing a separate `toffee-ut:bug_review` workspace comes from the standalone `ucagent-toffee-ut` package. For the remaining plugins, first install the core, then install the plugin from the repository root, for example:
+The framework wheel bundles the ToffeeUT workflows. The `toffee-ut prepare-review` command for preparing a separate `toffee-ut:bug_review` workspace comes from the standalone `ucagent-toffee-ut` package. For a development checkout, use [matched development wheels](../01_start/00_installation.md#local-wheels). With a released `UCAgent>=2.6.0,<4.0.0`, install an independent application from the repository root.
 
 ```bash
 python -m pip install ./ucagent/applications/RTL2Spec
@@ -718,18 +718,15 @@ First, prepare external tools declared by the plugin. The following commands ver
 python3 -m pip install -e .
 python3 -m pip install build pytest
 python3 -m pip install 'vcdvcd>=2.3.5,<3'
-cd ucagent/applications/DesignWithPPA
-python3 -m pip install --no-deps -e .
-cd ../../..
 python3 -m py_compile ucagent/applications/DesignWithPPA/src/design_with_ppa/*.py
-python3 -m pytest -q ucagent/applications/DesignWithPPA/tests
-ucagent --validate-plugin ./ucagent/applications/DesignWithPPA
+PYTHONPATH=ucagent/applications/DesignWithPPA/src python3 -m pytest -q ucagent/applications/DesignWithPPA/tests
+python3 -m ucagent --validate-plugin ./ucagent/applications/DesignWithPPA
 python3 -m build ./ucagent/applications/DesignWithPPA
 ```
 
-The `vcdvcd` and `--no-deps` steps are specific to this example with the framework and its dependencies installed from the same checkout. For other plugins, install their own `pyproject.toml` dependencies and substitute the correct project paths. By default, `python3 -m build` builds an sdist and then a wheel from that sdist to avoid stale files from the checkout's `build/` cache. The default `uv build` process is equivalent. Avoid running only `python3 -m build --wheel` on a tree with old caches.
+This example also needs `vcdvcd`. For other plugins, install their own `pyproject.toml` dependencies and substitute the correct project paths. By default, `python3 -m build` builds an sdist and then a wheel from that sdist to avoid stale files from the checkout's `build/` cache. The default `uv build` process is equivalent. Avoid running only `python3 -m build --wheel` on a tree with old caches.
 
-Also verify the wheel outside the checkout. Set `UCAGENT_WHEEL` to the absolute path of a framework wheel that meets the version constraint in DesignWithPPA’s `pyproject.toml`. If none is available, report source validation only.
+Also verify the wheel outside the checkout. Set `UCAGENT_WHEEL` to the absolute path of a framework wheel that meets the version constraint in DesignWithPPA’s `pyproject.toml`. For local integration tests use [matched development wheels](../01_start/00_installation.md#local-wheels) in a separate environment. Release verification still requires a framework in the declared range.
 
 ```bash
 python3 -m venv /tmp/design-with-ppa-verify
@@ -806,4 +803,4 @@ For selected inputs, use `ctx.includes(path)` during layout discovery. `ctx.sour
 
 The context supplies `source`, a fresh `workspace`, `dut_name`, validated `options`, `progress(text)`, `check_cancelled()`, and `run_command(argv, cwd=...)`. Use the context's `copy(source, destination)` for cancellable copying. Write only inside the destination, check cancellation in loops, and run child commands through the supplied runner. Raise an exception on failure. Preparation only creates the workspace; normal Check/Complete gates still apply.
 
-Global executes preparation asynchronously under the Super profile's timeout and resource budget. `make init_Adder` uses `--source` and `--prepare-only` to create a numbered Single task and run the preparation hook. See ToffeeUT's `prepare_toffee_workspace` and Formal's `prepare_formal` for examples. Test success, malformed options, source boundaries, failure, cancellation, and retry. See the [Global guide](../02_usage/13_global_agent.md) for operational behavior.
+For new tasks submitted through the CLI, Web or Global, Master runs the workflow’s `PluginWorkflow.prepare_workspace` hook before dispatch. See ToffeeUT's `prepare_toffee_workspace` and Formal's `prepare_formal` for examples. Test success, malformed options, source boundaries, failure, cancellation, and retry. See the [Global guide](../02_usage/13_global_agent.md) for operational behavior.

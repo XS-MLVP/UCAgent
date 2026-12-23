@@ -67,9 +67,8 @@ UCAgent/ucagent/applications/RTL2Spec/
 从 UCAgent 仓库根目录执行，使核心和插件都使用当前源码：
 
 ```bash
-python -m pip install -e .
+python -m pip install -e . 'pyslang>=9.1,<10' 'tomlkit>=0.13,<1' 'pytest>=8' 'build>=1'
 cd ucagent/applications/RTL2Spec
-python -m pip install -e '.[dev]'
 make repo-lint
 make plugin-check
 make test

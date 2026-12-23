@@ -45,19 +45,19 @@ except ImportError:  # Direct package execution from examples/workflow_builder.
     )
 
 
-def _runtime_options(config: dict[str, Any], expected_mode: str | None = None) -> dict[str, Any]:
+def _workflow_metadata(config: dict[str, Any], expected_mode: str | None = None) -> dict[str, Any]:
     """Require the generated mode and exact path list before looking up registered documents."""
-    options = config.get("runtime_options")
+    options = config.get("template_overwrite")
     if not isinstance(options, dict):
-        raise WorkflowBuildError("CFG-003", "runtime_options must be a mapping")
+        raise WorkflowBuildError("CFG-003", "template_overwrite must be a mapping")
     mode = options.get("workflow_mode")
     if mode not in ("empty", "default", "inc", "eval"):
-        raise WorkflowBuildError("CFG-003", "runtime_options.workflow_mode must be empty/default/inc/eval")
+        raise WorkflowBuildError("CFG-003", "template_overwrite.workflow_mode must be empty/default/inc/eval")
     if expected_mode is not None and mode != expected_mode:
-        raise WorkflowBuildError("CFG-003", f"runtime_options.workflow_mode is {mode}; expected {expected_mode}")
+        raise WorkflowBuildError("CFG-003", f"template_overwrite.workflow_mode is {mode}; expected {expected_mode}")
     docs = options.get("guide_docs")
     if not isinstance(docs, list) or any(not isinstance(path, str) or not path.strip() for path in docs):
-        raise WorkflowBuildError("CFG-003", "runtime_options.guide_docs must be a list of nonempty paths")
+        raise WorkflowBuildError("CFG-003", "template_overwrite.guide_docs must be a list of nonempty paths")
     return options
 
 
@@ -741,7 +741,7 @@ class WorkflowMinimalInitChecker(WorkflowBuildConfigChecker):
         config_path = root / "config.yaml"
         try:
             config = load_yaml_config(config_path)
-            _runtime_options(config)
+            _workflow_metadata(config)
         except WorkflowBuildError as exc:
             return False, {"error": str(exc), "config_path": str(config_path)}
 
@@ -1350,7 +1350,7 @@ class WorkflowGeneratedConfigChecker(WorkflowBuildConfigChecker):
         try:
             spec = load_yaml_config(root / self.spec_path)
             config = load_yaml_config(root / "config.yaml")
-            _runtime_options(config, spec.get("mode"))
+            _workflow_metadata(config, spec.get("mode"))
         except WorkflowBuildError as exc:
             return False, {"error": str(exc), "config_path": "config.yaml"}
         missing = [key for key in REQUIRED_CONFIG_FIELDS if key not in config]
@@ -1383,9 +1383,7 @@ class WorkflowRuntimeConfigAuditChecker(WorkflowBuildConfigChecker):
     CONFIG_CANDIDATES = (
         "config.yaml",
         "config/inc.yaml",
-        "inc.yaml",
         "eval.yaml",
-        "config/eval.yaml",
     )
 
     def __init__(self, workflow_root: str, manifest_path: str, **kwargs):
@@ -1608,7 +1606,7 @@ class WorkflowGeneratedGuideDocChecker(WorkflowBuildConfigChecker):
             return False, {"error": "Declare the required GuideDoc paths in required_guidedocs",
                            "manifest_path": self.manifest_path}
         try:
-            registered = _runtime_options(load_yaml_config(root / "config.yaml"))["guide_docs"]
+            registered = _workflow_metadata(load_yaml_config(root / "config.yaml"))["guide_docs"]
         except WorkflowBuildError as exc:
             return False, {"error": str(exc), "config_path": "config.yaml"}
         missing_files = [path for path in required if not (root / path).is_file()]
@@ -2652,7 +2650,7 @@ def validate_runtime_contract(root: Path) -> tuple[bool, dict[str, Any]]:
                 if isinstance(reference, str) and Path(reference).suffix.lower() in binary_reference_suffixes:
                     reference_file_errors.append(f"{cfg_rel}:{stage.get('name')}:{reference}")
         try:
-            _runtime_options(cfg, expected_mode)
+            _workflow_metadata(cfg, expected_mode)
         except WorkflowBuildError as exc:
             mode_errors.append(f"{cfg_rel}: {exc.message}")
         write_dirs = cfg.get("write_dirs", []) if isinstance(cfg, dict) else []
@@ -2673,7 +2671,7 @@ def validate_runtime_contract(root: Path) -> tuple[bool, dict[str, Any]]:
     root_config_path = root / "config.yaml"
     try:
         root_config = load_yaml_config(root_config_path)
-        _runtime_options(root_config, "default")
+        _workflow_metadata(root_config, "default")
     except WorkflowBuildError as exc:
         root_config_errors.append(f"config.yaml: {exc.message}")
         root_config = {}
@@ -2783,7 +2781,7 @@ def validate_runtime_contract(root: Path) -> tuple[bool, dict[str, Any]]:
     if (root / "example").exists() or (root / "example").is_symlink():
         standard_path_errors.append("example: root runtime symlink/directory is forbidden")
     if (root / "examples").exists():
-        standard_path_errors.append("examples/: obsolete root examples directory is forbidden")
+        standard_path_errors.append("examples/: place runnable samples under input/example/ and test fixtures under .workflow/")
     if (root / "check_example_inputs.py").exists():
         standard_path_errors.append("check_example_inputs.py: root ad-hoc checker script is forbidden")
     for pattern in ("run_checks*.py", "run_checks*.sh", "run_tool_checks*.sh", "_test_*"):
@@ -2791,9 +2789,6 @@ def validate_runtime_contract(root: Path) -> tuple[bool, dict[str, Any]]:
             standard_path_errors.append(
                 f"{path.name}: root ad-hoc or temporary script must be removed or placed under tmp/"
             )
-    for obsolete in ("config/default.yaml", "config/empty.yaml"):
-        if (root / obsolete).exists():
-            standard_path_errors.append(f"{obsolete}: obsolete duplicate runtime config is forbidden")
     if (root / "guide_doc" / "tool_generation_guide.md").exists():
         standard_path_errors.append("guide_doc/tool_generation_guide.md: WFB reference doc leaked into child workflow")
     if (root / "guide_doc" / "checker_generation_guide.md").exists():
@@ -3407,15 +3402,6 @@ class WorkflowRequirementCoverageChecker(WorkflowBuildConfigChecker):
                     "required_shape": {"path": "relative/file/path"},
                 }
 
-        strict_paths = [
-            path
-            for key in self.STRICT_PATH_LISTS
-            for path in self._paths(manifest.get(key, []), fallback_name=False)
-        ]
-        forbidden_user_docs = [
-            path for path in strict_paths
-            if Path(path).name.casefold() == "quickstart.md"
-        ]
         minimum_count_floors = {
             "user_docs": len(self.FIXED_USER_DOCS),
             "configs": len(self.FIXED_CONFIGS),
@@ -3437,7 +3423,6 @@ class WorkflowRequirementCoverageChecker(WorkflowBuildConfigChecker):
             "count_failures": count_failures,
             "fixed_contract_errors": fixed_contract_errors,
             "item_shape_errors": item_shape_errors,
-            "forbidden_user_docs": forbidden_user_docs,
             "understated_minimums": understated_minimums,
             "guidedoc_coverage": {key: value for key, value in guidedoc_coverage.items() if value},
             "required_stage_config_errors": required_stage_config_errors,
@@ -3493,23 +3478,16 @@ class WorkflowRequirementCoverageChecker(WorkflowBuildConfigChecker):
                 "missing": sorted(set(required_checker_names) - set(planned_checker_names)),
                 "unexpected": sorted(set(planned_checker_names) - set(required_checker_names)),
             }
-            forbidden_build_paths = [
-                path
-                for path in declared_files
-                if Path(path).name.casefold() == "quickstart.md"
-            ]
             if (
                 missing_stages
                 or missing_p
                 or any(checker_plan_mismatch.values())
-                or forbidden_build_paths
             ):
                 return False, {
                     "error": "workflow build plan does not cover requirements",
                     "missing_stages": missing_stages,
                     "missing_declared_paths": missing_p,
                     "checker_plan_mismatch": checker_plan_mismatch,
-                    "forbidden_quickstart_paths": forbidden_build_paths,
                 }
             return True, {"message": "workflow build plan covers requirements", "stages": len(required_stages)}
         if self.mode != "final":
@@ -3517,16 +3495,6 @@ class WorkflowRequirementCoverageChecker(WorkflowBuildConfigChecker):
         root = self._resolve(self.workflow_root)
         if not root.is_dir():
             return False, {"error": f"workflow root not found: {root}"}
-        forbidden_final_paths = [
-            path.relative_to(root).as_posix()
-            for path in root.rglob("*")
-            if path.is_file() and path.name.casefold() == "quickstart.md"
-        ]
-        if forbidden_final_paths:
-            return False, {
-                "error": "generated workflow contains cancelled quickstart.md",
-                "forbidden_quickstart_paths": forbidden_final_paths,
-            }
         normalized_deliverables = []
         for p in required_deliverables:
             n = p.rstrip("/")
@@ -4192,7 +4160,7 @@ class WorkflowUserDocsChecker(WorkflowBuildConfigChecker):
         config_path = root / "config.yaml"
         try:
             config = load_yaml_config(config_path)
-            registered = _runtime_options(config)["guide_docs"]
+            registered = _workflow_metadata(config)["guide_docs"]
         except WorkflowBuildError as exc:
             return False, {"error": str(exc), "config_path": "config.yaml"}
         component_paths = {

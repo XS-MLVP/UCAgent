@@ -61,7 +61,7 @@ launch:
 子 Agent 会直接使用准备好的任务目录，录制、覆盖率数据库和签名查看元数据保留在实际运行路径。然后从已配置的终端启动：
 
 ```bash
-ucagent --as-master-persist --as-master
+ucagent ./workspace --as-master
 ```
 
 打开 `http://localhost:8800`。远程部署与认证配置见 [Web Master 使用指南](07_web_master.md)。注意，在另一个终端执行 `export` 不会影响已经启动的进程；需要更新环境变量时，请先妥善处理运行中的任务再重启服务。

@@ -34,7 +34,7 @@ docker run -it --rm --name ucagent-server \
 使用 UCAgent 已配置的后端时，运行 `make formal_Adder` 打开 TUI，输入 `loop` 开始执行。使用外部 Code Agent 时，固定本次 MCP 端口并开启控制面板：
 
 ```bash
-make formal_Adder ARGS="--backend blank --no-loop --mcp-server --mcp-server-port 5000 --export-cmd-api"
+make formal_Adder ARGS="--no-loop --override runtime_options.agent_model_enabled=False --mcp-server --mcp-server-port 5000 --export-cmd-api"
 ```
 
 保持 UCAgent 运行。在另一个终端启动已配好模型的 Code Agent，并连接 `http://127.0.0.1:5000/mcp`；形式化检查可能耗时较长，按任务调整客户端超时。在 Docker 中使用 `docker exec -it ucagent-server bash` 进入同一个容器再启动 Code Agent：

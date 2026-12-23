@@ -11,25 +11,14 @@ from pathlib import Path
 from ucagent.core.plugins import PluginError, PluginLaunchContext
 from ucagent.launcher.preparation import prepare_launch
 from ucagent.launcher.plan import LaunchRequest
-from ucagent.launcher.global_agent import configure_agent_sessions
-from ucagent.interfaces.server.api_master.server import MasterApiServer
+from ucagent.launcher.master import management_settings
 
 
 def run_application(request: LaunchRequest):
     """Prepare one task and retain startup cleanup until its host accepts ownership."""
-    if request.master:
-        from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
-        existing = MasterTaskClient.discover(request.task_options["workspace"])
-        if existing:
-            print(f"Master already serves this workspace at {existing.url}/task/. "
-                  "Use the existing Master credentials from .ucagent/master_db/connection.json.")
-            return 0
     with ExitStack() as workspace_cleanup:
         prepared, plan, agent_options = prepare_launch(request, cleanup=workspace_cleanup)
-        if request.prepare_only:
-            print(prepared.workspace)
-            return 0
-        request = replace(request, interface=plan.interface)
+        request = replace(request, interface=plan.interface if request.managed_interface is None else "none")
         if not request.emulate_config:
             for loaded in prepared.plugins:
                 plugin = loaded.plugin
@@ -51,9 +40,9 @@ def run_application(request: LaunchRequest):
                     raise PluginError(
                         f"Plugin {plugin.name!r} before_launch must return None or an exit code from 0 to 255"
                     )
-                # A managed Super must produce the workflow result through the runtime stage gates.
+                # A managed workflow must produce the workflow result through the runtime stage gates.
                 if prepared.cfg.get_value("agent_run.result_path", None):
-                    raise PluginError(f"Plugin {plugin.name!r} before_launch must return None for a managed Super run")
+                    raise PluginError(f"Plugin {plugin.name!r} before_launch must return None for a managed workflow run")
                 return exit_code
 
         from ucagent.core.agent.execution import VerifyAgent
@@ -64,6 +53,8 @@ def run_application(request: LaunchRequest):
         from ucagent.interfaces.terminal.presentation import format_result, format_operation
         from ucagent.interfaces.server.api_cmd.server import ControlApiServer
         from ucagent.interfaces.terminal.tui import enter_tui
+        if request.global_session:
+            from ucagent.launcher.global_agent import configure_agent_sessions
 
         agent = VerifyAgent(**agent_options)
         # The workspace is released last, after backend and file-policy cleanup.
@@ -75,33 +66,43 @@ def run_application(request: LaunchRequest):
                 agent.web_console_session_info = dict(request.web_console_session)
 
             mode = plan.mode
-            host = RuntimeHost(agent, mode=mode, exit_on_completion=agent._exit_on_completion, force_exit=os._exit)
+            owner_url = request.workflow_owner_url if prepared.cfg.get_value("agent_run.result_path") else None
+            restored_workflow = owner_url and agent.is_exit()
+            host = RuntimeHost(agent, mode=mode, exit_on_completion=agent._exit_on_completion, force_exit=os._exit,
+                               workflow_owner_url=owner_url)
             try:
                 configure_services(host.services, no_file_ops=request.mcp_no_file_tools)
-                if request.master:
-                    # The control Agent lives in .ucagent/master, beside the database, not the tasks.
-                    host.controller.workspace_access.task_root = Path(prepared.launch_root)
-
-                    def create_master(**kwargs):
-                        """Bind saved workspace views to the current Master's execution records."""
-                        master = MasterApiServer(**{**kwargs, "workspace": prepared.launch_root})
-                        host.controller.workspace_queries.task_status = master.saved_task_status
-                        return master
-
-                    host.services.master_factory = create_master
-                configure_agent_sessions(agent, prepared)
+                if request.global_session:
+                    configure_agent_sessions(agent, prepared, settings=management_settings(request, prepared.cfg))
+                else:
+                    configure_workflow_execution(agent)
                 local_owner = False
-                if not request.master and not request.emulate_config:
+                if not request.emulate_config:
                     local_owner = prepare_run(host, prepared.launch_root or agent.workspace)
                 session = RuntimeSession(host, result_formatter=format_result, operation_formatter=format_operation)
+                local_console = (request.managed_interface is None and (mode == "console" or "terminal" in plan.services))
                 console = (Console(host, session=session, tui_factory=enter_tui)
-                           if mode == "console" or (request.interface == "tui") or (mode == "master" and sys.stdin.isatty()) else None)
+                           if local_console or request.interface == "tui" else None)
                 host.services.command_factory = lambda **options: ControlApiServer(
                     host.controller, registry=host.registry, operations=host.operations,
                     services=host.services, host_control=host, **options)
                 host.services.console_input = lambda line: session.execute_line(line, foreground=False)
                 host.services.last_command = lambda: session.session.last_command
-                host.services.terminal_prepare = lambda server: server.enter_pty_mode()
+                if request.managed_interface is not None:
+                    # The submitting terminal is a separate client. Its worker has no stdin reader.
+                    # Attach a second, independently scoped Console to the browser's PTY.
+                    terminal_factory = host.services.terminal_factory
+
+                    def browser_terminal(command, console_input_callback, **options):
+                        identity = host.events.identity
+                        argv = [sys.executable, "-P", "-m", "ucagent.interfaces.terminal.remote",
+                                str(agent.workspace), identity["task_id"], identity["client_id"],
+                                "tui" if request.managed_interface == "tui" else "console"]
+                        return terminal_factory(command=shlex.join(argv), **options)
+
+                    host.services.terminal_factory = browser_terminal
+                else:
+                    host.services.terminal_prepare = lambda server: server.enter_pty_mode()
                 if host.start()["instance"] != "ready":
                     # A restored, completed mission may already be closing under this launch policy.
                     return host.wait()["exit_code"]
@@ -124,13 +125,18 @@ def run_application(request: LaunchRequest):
                         host.output.emit(session.format_result(result) + "\n")
                         if isinstance(result.data, dict) and result.data.get("ok") is False:
                             raise RuntimeError(result.data.get("message", "Service startup failed"))
+                    if restored_workflow:
+                        # A new execution needs its own receipt even when no model turn remains.
+                        host.complete_mission()
+                        if host.snapshot()["instance"] != "ready":
+                            return host.wait()["exit_code"]
                     commands = [command for command in plan.commands if command != "tui"]
                     commands.extend(agent.cfg.get_value("init_cmds", []))
                     if getattr(host, "agent_sessions", None) is not None:
                         remaining = []
                         for command in commands:
                             words = shlex.split(command)
-                            if words and words[0] in {"chat", "loop", "continue_with_message", "next_round_with_message"}:
+                            if words and words[0] in {"chat", "loop", "continue", "c", "cont", "next_round_with_message"}:
                                 if len(words) > 1:
                                     host.agent_sessions.submit_input(" ".join(words[1:]))
                             else:
@@ -138,11 +144,11 @@ def run_application(request: LaunchRequest):
                         commands = remaining
                     if prepared.initial_workflow and not request.emulate_config:
                         host.agent_sessions.start_initial_task(
-                            workflow=prepared.initial_workflow, task_name=request.task_name,
+                            workflow=prepared.initial_workflow, agent_mode=request.initial_agent_mode or "multi", task_name=request.task_name,
                             preparation=request.preparation, source_workspace=request.source,
                             applications=prepared.initial_applications, plugins=prepared.initial_plugins,
                             dut_name=prepared.dut_name,
-                            instruction=request.initial_instruction or prepared.cfg.get_value("multi.global.launch.loop_msg"),
+                            instruction=request.initial_instruction or prepared.cfg.get_value("global.launch.loop_msg"),
                         )
                     if request.emulate_config:
                         agent.emulate_config()
@@ -150,12 +156,12 @@ def run_application(request: LaunchRequest):
                     else:
                         agent.pre_run()
                         host.startup.start(commands, session, wait_for_display=(request.interface == "tui"),
-                                           interactive=mode in {"console", "service", "master"},
+                                           interactive=mode in {"console", "service"},
                                            default_model=plan.default_model)
                         if request.interface == "tui":
                             console.output.write(enter_tui(session))
                             console.output.flush()
-                        if mode == "console" or (mode == "master" and sys.stdin.isatty()):
+                        if local_console:
                             console.run()
                             # EOF is a launch-policy decision; detaching a view never shuts down its host.
                             if host.snapshot()["instance"] == "ready" and host.services.status("cmd")["state"] != "ready":
@@ -183,7 +189,7 @@ def configure_services(services, *, no_file_ops=False):
     session = getattr(services.agent, "execution_session", None)
     if getattr(services.agent, "multi_agent", None) is not None:
         services.agent.multi_agent.endpoint_factory = sub_endpoint
-    elif session is not None and services.agent.backend.requires_mcp:
+    elif session is not None and services.agent.backend_class.requires_mcp:
         def endpoint(tools, cfg):
             """Apply workflow tool requirements before exposing the private endpoint."""
             visible = _collect_mcp_tools(services.agent, no_file_ops)
@@ -195,5 +201,36 @@ def configure_services(services, *, no_file_ops=False):
     services.mcp_factory = lambda host, port, no_file_ops: McpServer(
         _collect_mcp_tools(services.agent, no_file_ops), cfg=services.agent.cfg,
         host=host, port=port, no_file_ops=no_file_ops,
-        logger=getattr(services.agent, "_mcps_logger", None),
     )
+
+
+def configure_workflow_execution(agent):
+    """Bind managed execution receipts and reserve capacity before a resumed run."""
+    import threading
+
+    host = agent.runtime_host
+    result_path = agent.cfg.get_value("agent_run.result_path", None)
+    if result_path:
+        path = Path(result_path).resolve()
+        if path.is_relative_to(Path(agent.workspace).resolve()):
+            raise ValueError("Runtime receipts must be outside the business workspace")
+        host.events.identity = {"task_id": agent.cfg.get_value("agent_run.task_id"),
+                                "client_id": agent.cfg.get_value("agent_run.client_id")}
+        multi = getattr(agent, "multi_agent", None)
+        owner = multi if multi is not None else host.operations
+        gate_lock = threading.RLock()
+        def execution_gate():
+            """Fence pause heartbeats and reserve capacity before each resumed execution."""
+            with gate_lock:
+                if multi is not None and getattr(owner, "execution_reservation", None) and multi.issue is None:
+                    return
+                import requests
+                client = host.workflow_owner(agent.cfg.get_value("agent_run.client_id"))
+                reservation = secrets.token_hex(16)
+                response = requests.post(client.master_url + "/api/execution/reserve", headers=client._headers(),
+                    json={"task_id": agent.cfg.get_value("agent_run.task_id"), "agent_id": client.agent_id,
+                          "reservation": reservation}, timeout=10)
+                if not response.ok:
+                    raise RuntimeError(f"Master denied execution admission: {response.text[:1000]}")
+                owner.execution_reservation = reservation
+        owner.execution_gate = execution_gate

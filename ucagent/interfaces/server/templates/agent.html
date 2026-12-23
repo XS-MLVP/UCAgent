@@ -338,10 +338,6 @@ textarea#edit-content{flex:1;background:var(--bg);color:var(--text);border:none;
 #view-body .file-image{max-height:540px}
 .stage-task-meta{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 12px}
 .stage-task-pill{display:inline-flex;align-items:center;border:1px solid var(--border);border-radius:12px;color:var(--text-dim);font-size:11px;line-height:1.4;padding:2px 8px}
-#relaunch-modal .modal-box{width:min(620px,96vw)}
-#relaunch-modal .modal-body{display:grid;gap:14px}
-#relaunch-modal label{display:grid;gap:6px}
-#relaunch-modal input{width:100%;padding:8px;background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:6px}
 /* ── hljs override ── */
 pre code.hljs,code.hljs{background:transparent!important;padding:0!important}
 .console-tabs{display:flex;gap:3px;flex-wrap:wrap}
@@ -450,7 +446,7 @@ pre code.hljs,code.hljs{background:transparent!important;padding:0!important}
         <input type="checkbox" id="show-file-delete-controls" style="accent-color:var(--accent)"> Show delete
       </label>
       <button class="fm-btn" id="workspace-change-btn" onclick="changeWorkspaceFromCurrent()" style="display:none">Change Workspace</button>
-      <button class="fm-btn primary" id="workspace-relaunch-btn" onclick="openRelaunchDialog()" style="display:none">Relaunch</button>
+      <button class="fm-btn primary" id="workspace-relaunch-btn" onclick="openTaskInLaunch()" style="display:none">Open in Launch</button>
       <button class="fm-btn danger" id="workspace-exit-btn" onclick="exitSubWorkspace()" style="display:none">Exit Workspace</button>
       <button class="fm-btn" onclick="refreshFiles()">&#8635;</button>
       <button class="fm-btn" onclick="downloadWorkspace()" title="Download whole workspace as DUT tar.gz">&#8681; Workspace</button>
@@ -517,6 +513,7 @@ pre code.hljs,code.hljs{background:transparent!important;padding:0!important}
                  onkeydown="handleCmdKeydown(event)" onblur="setTimeout(_acHide,150)" style="flex:1">
         </div>
         <button id="runtime-cmd-send" onclick="sendRuntimeCmd()">Send</button>
+        <button id="runtime-finish-btn" class="con-btn" hidden>Finish &amp; verify</button>
         <button id="runtime-interrupt-btn" onclick="sendRuntimeInterrupt()" title="Pause after the current call">&#9632; Pause</button>
       </div>
     </div>
@@ -655,23 +652,6 @@ pre code.hljs,code.hljs{background:transparent!important;padding:0!important}
     </div>
   </div>
 </div>
-<div class="modal-backdrop hidden" id="relaunch-modal">
-  <div class="modal-box">
-    <div class="modal-hdr">
-      <h2>Relaunch Task</h2>
-      <button class="modal-close" onclick="closeRelaunchDialog()">&times;</button>
-    </div>
-    <div class="modal-body">
-      <p id="relaunch-target"></p>
-      <label>Backend<input id="relaunch-backend" placeholder="Keep saved settings"></label>
-      <label>Configuration file<input id="relaunch-config" placeholder="Keep saved settings"></label>
-      <label>Stage index<input id="relaunch-stage" type="number" min="0" placeholder="Resume saved progress"></label>
-      <label>Instruction<input id="relaunch-instruction" placeholder="Required when reopening Super stages"></label>
-      <p id="relaunch-result" role="status"></p>
-    </div>
-    <div class="modal-footer"><button class="fm-btn primary" id="relaunch-submit" onclick="submitRelaunch()">Resume task</button></div>
-  </div>
-</div>
 <footer id="uc-shell-footer" class="uc-shell-footer"></footer>
 
 <script>
@@ -690,6 +670,24 @@ let _masterBaseUrl = "";
 let _relaunchTaskId = String(_initialParams.get("task_id") || "").trim();
 
 /* ── helpers ── */
+// Each panel owns its newest request. Clearing the map invalidates every
+// outstanding render, even when navigating back to the same workspace.
+let _panelRequests = new Map();
+let _missionRevision = null;
+let _missionClient = null;
+let _runtimeClient = null;
+function _beginPanelRequest(panel){
+  const current=()=>_panelRequests.get(panel)===current;
+  _panelRequests.set(panel,current);
+  return current;
+}
+async function _pollPanel(load){
+  const scope=_panelRequests;
+  if(scope.has(load))return;
+  scope.set(load,true);
+  try{await load();}
+  finally{scope.delete(load);}
+}
 function qs(s){return document.querySelector(s)}
 function esc(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")}
 function jsq(s){return String(s??"").replace(/\\/g,"\\\\").replace(/'/g,"\\'").replace(/\r?\n/g," ")}
@@ -766,7 +764,10 @@ function _updateSubWorkspaceUrl(){
   const url=new URL(window.location.href);
   if(_subWorkspace)url.searchParams.set("sub_workspace",_subWorkspace);
   else url.searchParams.delete("sub_workspace");
-  if(!_relaunchTaskId)url.searchParams.delete("task_id");
+  if(!_relaunchTaskId){
+    url.searchParams.delete("task_id");
+    url.searchParams.delete("progress_client_id");
+  }
   window.history.replaceState(null,"",url.pathname+url.search+url.hash);
   _updateSubWorkspaceModeUi();
 }
@@ -855,8 +856,10 @@ async function apiFetch(path,opts){
 
 /* ── status ── */
 async function fetchStatus(){
+  const currentRequest=_beginPanelRequest("status");
   try{
     const j=await apiFetch("/api/status");
+    if(!currentRequest())return;
     // Saved workspaces return lines; live agents return structured statistics.
     const entries=typeof j.data === "string"
       ? _stripAnsi(j.data).split(/\r?\n/).filter(line=>line.trim()).map(line=>{
@@ -886,6 +889,7 @@ async function fetchStatus(){
     const firstLine=entries.length?entries[0].filter(Boolean).join(": "):"";
     qs("#status-bar").innerHTML='<span class="dot"></span>'+esc(firstLine.slice(0,80));
   }catch(e){
+    if(!currentRequest())return;
     qs("#status-text").textContent="(unavailable)";
     qs("#status-bar").innerHTML='<span class="dot err"></span>Agent unreachable';
   }
@@ -995,8 +999,10 @@ function _proxyTerminalUrl(source){
 }
 
 async function fetchServerInfo(){
+  const currentRequest=_beginPanelRequest("server");
   try{
     const j=await apiFetch("/api/server_info");
+    if(!currentRequest())return;
     const data=j.data||{};
     _updateMasterAndCompleteBtns(data);
     _updateWorkspaceControls(_lastFileMeta||{});
@@ -1051,6 +1057,7 @@ async function fetchServerInfo(){
       btn.onclick=null;
     }
   }catch(e){
+    if(!currentRequest())return;
     const btn=qs("#web-terminal-btn");
     btn.disabled=true;
     btn.classList.remove("active");
@@ -1155,7 +1162,7 @@ function _updateStageSelectionUi(){
   const meta=qs("#stage-select-meta");
   if(meta){
     meta.textContent=_subWorkspace
-      ? (selected.length?`Relaunch stage ${selected[0]}`:"Select one stage for relaunch")
+      ? (selected.length?`Selected stage ${selected[0]} for Launch`:"Optionally select one stage for Launch")
       : `${selected.length} selected`;
   }
   document.querySelectorAll(".stage-select").forEach(el=>{
@@ -1188,7 +1195,7 @@ function toggleStageSelectionAll(selectAll){
     _updateStageSelectionUi();
     return;
   }
-  if(selectAll){
+  if(selectAll&&_missionRevision!==null){
     _selectedStages=new Set((window._missionStages||[]).filter(stage=>stage.can_edit_flags).map(stage=>stage.index));
   }else{
     _selectedStages.clear();
@@ -1213,24 +1220,27 @@ function _setStageFeatureVisibility(enableFail,enablePass){
 
 async function _postStageUpdate(payload){
   if(_subWorkspace)return;
-  if(_stageActionBusy)return;
+  if(_stageActionBusy||_missionRevision===null)return;
+  const currentRequest=_beginPanelRequest("stageUpdate");
+  const target=_missionClient?"?expected_client_id="+encodeURIComponent(_missionClient):"";
   _stageActionBusy=true;
   _updateStageSelectionUi();
   try{
-    const snapshot = await apiFetch("/api/stages/state");
-    payload.expected_revision = snapshot.data.control_revision;
-    await apiFetch("/api/stages/update",{
+    await apiFetch("/api/stages/update"+target,{
       method:"POST",
       headers:{"Content-Type":"application/json"},
-      body:JSON.stringify(payload)
+      body:JSON.stringify({...payload,expected_revision:_missionRevision})
     });
-    await fetchMission();
-    await fetchStatus();
+    if(currentRequest())await Promise.all([fetchMission(),fetchStatus()]);
   }catch(e){
+    if(!currentRequest())return;
     showErr(e.message);
+    if(e.code==="stale_revision")await fetchMission();
   }finally{
-    _stageActionBusy=false;
-    _updateStageSelectionUi();
+    if(currentRequest()){
+      _stageActionBusy=false;
+      _updateStageSelectionUi();
+    }
   }
 }
 
@@ -1424,6 +1434,7 @@ function _stageTaskDetailToMarkdown(data,stageIndex){
 }
 
 async function openStageTask(stageIndex){
+  const currentRequest=_beginPanelRequest("preview");
   const body=qs("#view-body");
   qs("#view-title").textContent=`Stage ${stageIndex} Task`;
   qs("#view-raw-btn").style.display="none";
@@ -1436,6 +1447,7 @@ async function openStageTask(stageIndex){
   openModal("view-modal");
   try{
     const j=await apiFetch("/api/stage/"+stageIndex+"/task");
+    if(!currentRequest())return;
     const data=j.data;
     if(typeof data==="string")throw new Error(data);
     qs("#view-title").textContent=_stageTaskTitle(data,stageIndex);
@@ -1444,15 +1456,24 @@ async function openStageTask(stageIndex){
     _viewCurrentContent=_stageTaskDetailToMarkdown(data,stageIndex);
     _renderViewMarkdown(body,_viewCurrentContent);
   }catch(e){
+    if(!currentRequest())return;
     body.innerHTML=`<div style="color:var(--red);padding:20px">${esc(e.message)}</div>`;
   }
   _applyStoredModalResize('view-modal');
 }
 
 async function fetchMission(){
+  const currentRequest=_beginPanelRequest("mission");
   try{
     const j=await apiFetch("/api/mission");
+    if(!currentRequest())return;
     const data=j.data||{};
+    const revision=Number.isSafeInteger(data.control_revision)?data.control_revision:null;
+    const client=data.client_id??null;
+    if(revision!==_missionRevision||client!==_missionClient)_selectedStages.clear();
+    _missionRevision=data.readonly||_subWorkspace?null:revision;
+    _missionClient=client;
+    const editable=_missionRevision!==null;
     const missionName=data.mission_name||"Mission";
     const stages=data.stages||[];
     const enableLlmFailSuggestion=!!data.enable_llm_fail_suggestion;
@@ -1465,8 +1486,8 @@ async function fetchMission(){
     const showGitDiff=qs("#show-git-diff")?.checked===true;
     let html=`<div class="mission-name">${esc(missionName)}</div>`;
     for(const stage of stages){
-      const canEditFlags=!!stage.can_edit_flags;
-      const canQuickEditFlags=!data.readonly&&!_subWorkspace&&(canEditFlags||!!stage.is_current);
+      const canEditFlags=editable&&!!stage.can_edit_flags;
+      const canQuickEditFlags=editable&&(canEditFlags||!!stage.is_current);
       const outcome=stage.outcome;
       const outputFiles=outcome?.output_files||{};
       const outputSet=new Set(Object.values(outputFiles).flat().filter(Boolean));
@@ -1479,7 +1500,7 @@ async function fetchMission(){
       html+=`<div class="stage-text-wrap">`;
       const canSelectStage=_subWorkspace||canEditFlags;
       if(canSelectStage){
-        const selectTitle=_subWorkspace?`Select stage ${stage.index} as relaunch start`:`Select stage ${stage.index}`;
+        const selectTitle=_subWorkspace?`Select stage ${stage.index} to prefill Launch`:`Select stage ${stage.index}`;
         html+=`<input class="stage-select" type="checkbox" data-stage-index="${stage.index}" onchange="toggleStageSelection(${stage.index},this.checked)" ${_selectedStages.has(stage.index)?"checked":""} title="${esc(selectTitle)}">`;
       }else{
         html+=`<span class="stage-select-slot"></span>`;
@@ -1533,7 +1554,13 @@ async function fetchMission(){
     qs("#mission-list").innerHTML=html||"(no tasks)";
     _updateStageSelectionUi();
     if(showGitDiff)fetchWorkspaceGitStatus();
-  }catch(e){qs("#mission-list").textContent="(unavailable)";}
+  }catch(e){
+    if(!currentRequest())return;
+    _missionRevision=null;
+    _selectedStages.clear();
+    qs("#mission-list").textContent="(unavailable)";
+    _updateStageSelectionUi();
+  }
 }
 
 function getOutcomeShowCount(){
@@ -1675,12 +1702,15 @@ function _renderWorkspaceGitFile(file,kind){
 }
 
 async function fetchWorkspaceGitStatus(){
+  const currentRequest=_beginPanelRequest("git");
   const el=qs("#workspace-git-status");
   if(!el)return;
   try{
     const j=await apiFetch("/api/workspace_git_status");
+    if(!currentRequest())return;
     el.innerHTML=_renderWorkspaceGitStatus(j.data||{});
   }catch(e){
+    if(!currentRequest())return;
     el.innerHTML=`<div class="workspace-git-hdr"><span class="workspace-git-title">Workspace Git Changes</span><button class="workspace-git-refresh" onclick="fetchWorkspaceGitStatus()">Refresh</button></div><div class="workspace-git-msg warn">${esc(e.message)}</div>`;
   }
 }
@@ -1688,6 +1718,7 @@ async function fetchWorkspaceGitStatus(){
 let _viewCurrentPath="",_viewCurrentExt="",_viewCurrentContent="",_viewCurrentDiff="",_viewStageIndex=0,_viewFilePath="",_viewFileName="",_viewIsStageFile=false,_viewIsCurrentStageFile=false,_stageDiffRefreshing=false;
 
 async function openStageFile(stageIndex,filePath,name,ext){
+  const currentRequest=_beginPanelRequest("preview");
   try{
     const showCurrent=qs("#show-current-content")?.checked||false;
     const stageInfo=(window._missionStages||[]).find(stage=>stage.index===stageIndex);
@@ -1696,6 +1727,7 @@ async function openStageFile(stageIndex,filePath,name,ext){
     const useCurrent=showCurrent||forceCurrent;
     const apiPath=useCurrent?"/api/stage/"+stageIndex+"/file_current":"/api/stage/"+stageIndex+"/file";
     const j=await apiFetch(apiPath+"?file_path="+encodeURIComponent(filePath));
+    if(!currentRequest())return;
     const data=j.data||{};
     if(data.error){
       showErr(data.error);
@@ -1723,10 +1755,11 @@ async function openStageFile(stageIndex,filePath,name,ext){
     _renderStageFileContent(body,ext,false);
     openModal("view-modal");
     _applyStoredModalResize('view-modal');
-  }catch(e){showErr(e.message);}
+  }catch(e){if(currentRequest())showErr(e.message);}
 }
 
 async function openWorkspaceGitFile(filePath,name,ext){
+  const currentRequest=_beginPanelRequest("preview");
   const body=qs("#view-body");
   qs("#view-title").textContent=name+" - Git";
   qs("#view-raw-btn").style.display="none";
@@ -1737,6 +1770,7 @@ async function openWorkspaceGitFile(filePath,name,ext){
   openModal("view-modal");
   try{
     const j=await apiFetch("/api/workspace_git_file?file_path="+encodeURIComponent(filePath));
+    if(!currentRequest())return;
     const data=j.data||{};
     if(data.error){
       body.style.padding="14px";
@@ -1765,6 +1799,7 @@ async function openWorkspaceGitFile(filePath,name,ext){
     _renderStageFileContent(body,ext,!!diff.trim()&&!content.trim());
     _applyStoredModalResize('view-modal');
   }catch(e){
+    if(!currentRequest())return;
     body.style.padding="14px";
     body.style.overflow="auto";
     body.innerHTML=`<div style="color:var(--red);line-height:1.6">${esc(e.message)}</div>`;
@@ -1821,10 +1856,12 @@ async function refreshStageDiff(){
   if(!_viewIsStageFile||!_viewIsCurrentStageFile||!Number.isInteger(_viewStageIndex)||_viewStageIndex<0||!_viewFilePath)return;
   const body=qs("#view-body");
   if(!body||_stageDiffRefreshing)return;
+  const currentRequest=_beginPanelRequest("preview");
   _stageDiffRefreshing=true;
   _renderStageFileContent(body,_viewCurrentExt,true);
   try{
-    const j=await apiFetch("/api/stage/"+_viewStageIndex+"/file_current?file_path="+encodeURIComponent(_viewFilePath)+"&sync_history=true");
+    const j=await apiFetch("/api/stage/"+_viewStageIndex+"/file_current/sync?file_path="+encodeURIComponent(_viewFilePath),{method:"POST"});
+    if(!currentRequest())return;
     const data=j.data||{};
     if(data.error){
       showErr(data.error);
@@ -1838,10 +1875,12 @@ async function refreshStageDiff(){
       fetchMission();
     }
   }catch(e){
-    showErr(e.message);
+    if(currentRequest())showErr(e.message);
   }finally{
-    _stageDiffRefreshing=false;
-    _renderStageFileContent(body,_viewCurrentExt,true);
+    if(currentRequest()){
+      _stageDiffRefreshing=false;
+      _renderStageFileContent(body,_viewCurrentExt,true);
+    }
   }
 }
 
@@ -1913,15 +1952,19 @@ function _renderStageUnifiedDiff(diff){
 
 /* ── tools ── */
 async function fetchTools(){
+  const currentRequest=_beginPanelRequest("tools");
   try{
     const j=await apiFetch("/api/tools");
+    if(!currentRequest())return;
     let html="";
     for(const t of (j.data||[])){
       const hot=t.is_hot?"hot":"";
       html+=`<div class="tool-chip ${hot}" title="${esc(t.name)}: ${t.call_count} calls">${esc(t.name)}<span style="opacity:.6;font-size:10px"> ×${t.call_count}</span></div>`;
     }
     qs("#tools-list").innerHTML=html||"(no tools)";
-  }catch(e){qs("#tools-list").textContent="(unavailable)";}
+  }catch(e){
+    if(currentRequest())qs("#tools-list").textContent="(unavailable)";
+  }
 }
 
 async function _syncConsoleWorkspace(){
@@ -1935,7 +1978,41 @@ async function _syncConsoleWorkspace(){
 }
 
 function _refreshWorkspaceViews(){
+  _panelRequests=new Map();
+  _missionRevision=null;
+  _missionClient=null;
+  _runtimeClient=null;
   _selectedStages.clear();
+  _stageActionBusy=false;
+  _stageDiffRefreshing=false;
+  _lastFileMeta={};
+  window._missionStages=[];
+  window._missionOutcomeData={};
+  document.querySelectorAll(".modal-backdrop").forEach(el=>closeModal(el.id));
+  _editPath=_renamePath="";
+  _uploadFiles=[];
+  qs("#upload-do-btn").disabled=false;
+  qs("#upload-do-btn").textContent="Upload";
+  qs("#workspace-relaunch-btn").disabled=false;
+  qs("#workspace-relaunch-btn").textContent="Open in Launch";
+  for(const id of ["status-bar","status-text","mission-list","tools-list","runtime-status-badge"]){
+    qs("#"+id).textContent="Loading…";
+  }
+  for(const id of ["cf-title","cf-chips","fm-body","runtime-running-cmds","view-body"]){
+    qs("#"+id).replaceChildren();
+  }
+  qs("#runtime-running").classList.remove("visible");
+  qs("#runtime-finish-btn").hidden=true;
+  qs("#runtime-cmd-input").value="";
+  _acHide();
+  _runtimeFocusAfterBusy=false;
+  qs("#attention-dialog")?.close();
+  window.renderAttention?.({});
+  _renderBreadcrumb("");
+  _updateWorkspaceControls({});
+  _updateStageSelectionUi();
+  fetchConsole();
+  fetchServerInfo();
   fetchStatus();
   fetchMission();
   fetchTools();
@@ -1977,62 +2054,33 @@ function _relaunchQueryParams(){
   return params;
 }
 
-// Keep Master requests outside the CMD proxy's rewrite of absolute Agent API paths.
-const relaunchApi = "/" + "api/relaunch";
-
+/** Resolve only the selected workspace. A mounted dashboard rewrites absolute CMD paths. */
 async function _fetchRelaunchStatus(){
-  const params=_relaunchQueryParams();
-  return await masterFetch(relaunchApi+"/status?"+params.toString());
+  return masterFetch("/"+"api/relaunch/status?"+_relaunchQueryParams());
 }
 
-let _relaunchTarget = null;
-
-/** Close the task recovery form. */
-function closeRelaunchDialog(){
-  closeModal("relaunch-modal");
-  _relaunchTarget = null;
-}
-
-/** Present existing task identity and explicit execution overrides. */
-function _openRelaunchDialog(data){
-  _relaunchTarget = data;
-  qs("#relaunch-target").textContent = data.workspace.workspace_dir;
-  for(const id of ["relaunch-backend", "relaunch-config", "relaunch-instruction"])qs("#"+id).value = "";
-  const superTask = data.task?.agent_role === "super";
-  const allowStage = !superTask || data.task.evidence_status === "accepted";
-  qs("#relaunch-backend").closest("label").style.display = superTask ? "none" : "";
-  qs("#relaunch-config").closest("label").style.display = superTask ? "none" : "";
-  qs("#relaunch-instruction").closest("label").style.display = superTask ? "" : "none";
-  qs("#relaunch-stage").closest("label").style.display = allowStage ? "" : "none";
-  const stage = _selectedStageIndexes()[0];
-  qs("#relaunch-stage").value = allowStage && Number.isInteger(stage) ? String(stage) : "";
-  qs("#relaunch-result").textContent = allowStage ? "" : "This Super task will resume saved progress. Reopening a specific stage requires accepted evidence.";
-  openModal("relaunch-modal");
-}
-
-/** Resume the same task through Master, preserving execution fencing. */
-async function submitRelaunch(){
-  const button = qs("#relaunch-submit");
-  button.disabled = true;
-  try{
-    const body = {task_id:_relaunchTarget.task_id, workspace_id:_relaunchTarget.workspace_id};
-    if(_relaunchTarget.task)body.expected_client_id = _relaunchTarget.task.client_id;
-    for(const [id,key] of [["relaunch-backend","backend"],["relaunch-config","config"],["relaunch-instruction","instruction"]]){
-      const value = qs("#"+id).value.trim();
-      if(value)body[key] = value;
+function _launchTarget(data){
+  const params=new URLSearchParams({action:data.can_retry_preparation?"retry_preparation":"resume",
+    task_id:data.task_id});
+  const expected=new URLSearchParams(window.location.search).get("progress_client_id");
+  if(expected||data.task?.client_id){
+    params.set("expected_client_id",expected||data.task.client_id);
+  }else{
+    // A prepared Single can exist without a registered execution. Only pass its direct child name.
+    if(!_subWorkspace||/[\\/]/.test(_subWorkspace)||!_subWorkspace.startsWith(data.task_id+"@")){
+      throw Error("Select a saved task directly under the management root.");
     }
-    const stage = qs("#relaunch-stage").value.trim();
-    if(stage)body.force_stage_index = Number(stage);
-    const result = await masterFetch(relaunchApi, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
-    if(result.status === "failed")throw new Error(result.task.error || "Task recovery failed");
-    window.location.href = _masterPath("/task/?task_id="+encodeURIComponent(result.task.task_id));
-  }catch(error){qs("#relaunch-result").textContent = error.message;}
-  finally{button.disabled = false;}
+    params.set("sub_workspace",_subWorkspace);
+  }
+  const [stage]=_selectedStageIndexes();
+  if(Number.isInteger(stage)&&!data.can_retry_preparation)params.set("force_stage_index",stage);
+  return _masterPath("/launch/?"+params);
 }
 
-async function openRelaunchDialog(){
+async function openTaskInLaunch(){
+  const currentRequest=_beginPanelRequest("relaunch");
   if(!_subWorkspace){
-    showErr("Relaunch is available only in sub workspace mode.");
+    showErr("Launch is available only in sub workspace mode.");
     return;
   }
   const btn=qs("#workspace-relaunch-btn");
@@ -2040,34 +2088,34 @@ async function openRelaunchDialog(){
   if(btn){btn.disabled=true;btn.textContent="Checking...";}
   try{
     const status=await _fetchRelaunchStatus();
-    const data=status.data||{};
-    if(!data.can_relaunch){
-      showErr(data.message||"Refresh the task and check its execution status before resuming.");
-      return;
-    }
-    _openRelaunchDialog(data);
+    if(!currentRequest())return;
+    window.location.href=_launchTarget(status.data);
   }catch(e){
+    if(!currentRequest())return;
     showErr(e.message||String(e));
   }finally{
-    if(btn){btn.disabled=false;btn.textContent=oldText||"Relaunch";}
+    if(currentRequest()&&btn){btn.disabled=false;btn.textContent=oldText||"Open in Launch";}
   }
 }
 
 /* ── file manager ── */
 async function fetchFiles(path){
-  await _waveViewersReady;
+  const currentRequest=_beginPanelRequest("files");
   _curPath=path||"";
+  await _waveViewersReady;
+  if(!currentRequest())return;
   qs("#fm-loading").style.display="block";
   qs("#fm-empty").style.display="none";
   qs("#fm-table").style.display="none";
   try{
     const j=await apiFetch("/api/files?path="+encodeURIComponent(_curPath));
+    if(!currentRequest())return;
     _lastFileMeta=j||{};
     _renderBreadcrumb(j.path||"");
     _updateWorkspaceControls(j||{});
     _renderFiles(j.data||[]);
-  }catch(e){showErr(e.message);}
-  finally{qs("#fm-loading").style.display="none";}
+  }catch(e){if(currentRequest())showErr(e.message);}
+  finally{if(currentRequest())qs("#fm-loading").style.display="none";}
 }
 
 function refreshFiles(){fetchFiles(_curPath);}
@@ -2087,7 +2135,7 @@ function _updateWorkspaceControls(meta){
   if(relaunchBtn){
     const canRelaunch=!!_subWorkspace&&!!_masterRootUrl();
     relaunchBtn.style.display=canRelaunch?"":"none";
-    relaunchBtn.title=canRelaunch?"Resume this task in its existing workspace":"Relaunch is available only inside a sub workspace connected to master";
+    relaunchBtn.title=canRelaunch?"Review this task and any selected stage in Launch":"Launch is available only inside a sub workspace connected to master";
   }
   if(exitBtn){
     exitBtn.style.display=_subWorkspace?"":"none";
@@ -2195,22 +2243,26 @@ function _renderFiles(entries){
 
 /* ── edit ── */
 async function openEdit(path,name){
+  const currentRequest=_beginPanelRequest("edit");
   try{
     const j=await apiFetch("/api/file?path="+encodeURIComponent(path));
+    if(!currentRequest())return;
     _editPath=path;
     qs("#edit-title").textContent="Edit — "+name;
     qs("#edit-content").value=j.content||"";    _updateEditGutter();    openModal("edit-modal");
     _applyStoredModalResize('edit-modal');
-  }catch(e){showErr(e.message);}
+  }catch(e){if(currentRequest())showErr(e.message);}
 }
 
 async function saveFile(){
+  const currentRequest=_beginPanelRequest("edit");
   const content=qs("#edit-content").value;
   try{
     await apiFetch("/api/file/edit",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:_editPath,content})});
+    if(!currentRequest())return;
     closeModal("edit-modal");
     refreshFiles();
-  }catch(e){showErr(e.message);}
+  }catch(e){if(currentRequest())showErr(e.message);}
 }
 
 /* ── new file ── */
@@ -2248,6 +2300,7 @@ function openNewFile(){
 }
 
 async function doNewFile(){
+  const currentRequest=_beginPanelRequest("new");
   const nameEl=qs("#newfile-name");
   const path=nameEl.value.trim();
   if(!path){qs("#newfile-err").textContent="Please enter a file name.";return;}
@@ -2255,10 +2308,11 @@ async function doNewFile(){
   const content=qs("#newfile-content").value;
   try{
     await apiFetch("/api/file/new",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path,content})});
+    if(!currentRequest())return;
     closeModal("newfile-modal");
     const parts=path.split("/");parts.pop();
     fetchFiles(parts.join("/"));
-  }catch(e){qs("#newfile-err").textContent=e.message;}
+  }catch(e){if(currentRequest())qs("#newfile-err").textContent=e.message;}
 }
 
 (function(){
@@ -2285,10 +2339,12 @@ function _fmtTimeDelta(sec){
   return String(h).padStart(2,'0')+':'+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');
 }
 async function fetchChangedFiles(){
+  const currentRequest=_beginPanelRequest("changes");
   try{
     const countEl=qs("#cf-count-input");
     const count=Math.max(1,Math.min(99,parseInt(countEl?countEl.value:5)||5));
     const j=await apiFetch("/api/changed_files?count="+count);
+    if(!currentRequest())return;
     const data=j.data||[];
     const titleEl=qs("#cf-title");
     const chipsEl=qs("#cf-chips");
@@ -2344,6 +2400,7 @@ function _renderViewMarkdown(root,content){
 }
 
 async function openView(path,name,ext){
+  const currentRequest=_beginPanelRequest("preview");
   _viewCurrentPath=path;_viewCurrentExt=ext;_viewCurrentContent="";_viewIsRaw=false;
   qs("#view-title").textContent=name;
   const rawButton=qs("#view-raw-btn");
@@ -2362,6 +2419,7 @@ async function openView(path,name,ext){
       UCAgentFilePreview.renderMedia(body,kind,path,name,_subWorkspace,_lastFileMeta.sub_workspace);
     }else{
       const j=await apiFetch("/api/file?path="+encodeURIComponent(path));
+      if(!currentRequest())return;
       if(body.firstElementChild!==loading)return;
       _viewCurrentContent=j.content||"";
       if(_MD_EXTS.has(ext)){
@@ -2373,6 +2431,7 @@ async function openView(path,name,ext){
       }
     }
   }catch(e){
+    if(!currentRequest())return;
     if(body.firstElementChild!==loading)return;
     body.innerHTML=`<div style="color:var(--red);padding:20px">${esc(e.message)}</div>`;
   }
@@ -2390,6 +2449,7 @@ function toggleViewRaw(){
 
 /* ── waveform viewer ── */
 async function openWaveform(path){
+  const currentRequest=_beginPanelRequest("wave");
   const tab=window.open("about:blank","_blank");
   if(tab)tab.opener=null;
   try{
@@ -2397,11 +2457,12 @@ async function openWaveform(path){
       method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({waveform_file:path})
     });
+    if(!currentRequest()){tab?.close();return;}
     const url=_waveUrlForMeta(result.meta);
     if(tab)tab.location.replace(url);else window.open(url,"_blank","noopener,noreferrer");
   }catch(error){
     if(tab)tab.close();
-    alert("Cannot open waveform: "+error.message);
+    if(currentRequest())alert("Cannot open waveform: "+error.message);
   }
 }
 
@@ -2425,12 +2486,15 @@ function downloadWorkspace(){
 function confirmDelete(path,name){
   if(!_requireFileDeleteControls())return;
   qs("#delete-name").textContent=name;
+  const currentRequest=_beginPanelRequest("delete");
   qs("#delete-confirm-btn").onclick=async()=>{
+    if(!currentRequest())return;
     try{
       await apiFetch("/api/file?path="+encodeURIComponent(path),{method:"DELETE"});
+      if(!currentRequest())return;
       closeModal("delete-modal");
       refreshFiles();
-    }catch(e){showErr(e.message);}
+    }catch(e){if(currentRequest())showErr(e.message);}
   };
   openModal("delete-modal");
 }
@@ -2452,6 +2516,7 @@ function openRename(path,name){
 }
 
 async function doRename(){
+  const currentRequest=_beginPanelRequest("rename");
   const newName=qs("#rename-input").value.trim();
   if(!newName){qs("#rename-err").textContent="Name cannot be empty.";return;}
   if(newName.includes("/")||newName.includes("\\")){
@@ -2460,9 +2525,10 @@ async function doRename(){
   }
   try{
     await apiFetch("/api/file/rename",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:_renamePath,new_name:newName})});
+    if(!currentRequest())return;
     closeModal("rename-modal");
     refreshFiles();
-  }catch(e){qs("#rename-err").textContent=e.message;}
+  }catch(e){if(currentRequest())qs("#rename-err").textContent=e.message;}
 }
 
 /* ── upload ── */
@@ -2489,18 +2555,22 @@ function handleDrop(ev){
 
 async function doUpload(){
   if(!_uploadFiles.length)return;
+  const currentRequest=_beginPanelRequest("upload");
+  const destination=_withSubWorkspaceParam("/api/file/upload?path="+encodeURIComponent(_curPath));
   const btn=qs("#upload-do-btn");
   btn.disabled=true;
   btn.textContent="Uploading…";
   let ok=0,fail=0;
   for(const f of _uploadFiles){
+    if(!currentRequest())return;
     const fd=new FormData();
     fd.append("file",f);
     try{
-      const r=await fetch(_withSubWorkspaceParam("/api/file/upload?path="+encodeURIComponent(_curPath)),{method:"POST",body:fd});
+      const r=await fetch(destination,{method:"POST",body:fd});
       if(r.ok)ok++;else{const j=await r.json().catch(()=>({detail:"failed"}));fail++;console.warn(f.name,j.detail);}
     }catch(e){fail++;}
   }
+  if(!currentRequest())return;
   btn.disabled=false;
   btn.textContent="Upload";
   qs("#upload-list").innerHTML+=`<div style="color:${fail?"var(--red)":"var(--green)"};margin-top:8px">Done: ${ok} uploaded${fail?", "+fail+" failed":""}</div>`;
@@ -2640,6 +2710,7 @@ function _acPick(idx) {
 }
 
 async function _acComplete() {
+  const currentRequest=_beginPanelRequest("completion");
   const input = qs("#runtime-cmd-input");
   // Use the raw value; trimStart removes only leading whitespace so a
   // trailing space ("tool_invoke ") is preserved, which signals arg mode.
@@ -2649,6 +2720,7 @@ async function _acComplete() {
   const isArgMode = cmdVal.includes(" ");  // space present → argument completion
   try {
     const j = await apiFetch("/api/cmds?prefix="+encodeURIComponent(cmdVal)+"&session_id="+encodeURIComponent(_commandSession));
+    if(!currentRequest()||input.value.trimStart()!==val)return;
     const completions = j.completions || j.data || [];
     const items = _consoleChatMode ? completions.map(t => "/" + t) : completions;
     if (items.length === 1) {
@@ -2664,7 +2736,7 @@ async function _acComplete() {
       // Strip the typed prefix from dropdown display (show only the completion part)
       _acShow(items, isArgMode ? val : "");
     } else { _acHide(); }
-  } catch(e) { _acHide(); }
+  } catch(e) {if(!currentRequest())return; _acHide(); }
 }
 
 function handleCmdKeydown(event) {
@@ -2725,12 +2797,37 @@ function _setRuntimeBusy(busy) {
   }
 }
 
+function renderFinalization(state, scope) {
+  const button = qs("#runtime-finish-btn");
+  button.hidden = !state.awaiting_finalization || !state.client_id || document.documentElement.dataset.role === "sub";
+  button.onclick = null;
+  if (button.hidden) return;
+  qs("#runtime-status-badge").textContent = "Stages complete · awaiting shutdown";
+  button.onclick = async () => {
+    if (scope !== _panelRequests || state.client_id !== _runtimeClient ||
+        !window.confirm("Close this execution and submit its evidence to Master for verification?")) return;
+    button.disabled = true;
+    try {
+      await apiFetch("/api/cmd?expected_client_id=" + encodeURIComponent(state.client_id), {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({cmd: "shutdown", session_id: _commandSession, confirmed: true})
+      });
+    } catch (error) {
+      if (scope === _panelRequests && state.client_id === _runtimeClient) showErr(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  };
+}
+
 async function fetchRuntimeStatus() {
-  const workspace=_subWorkspace;
+  const currentRequest=_beginPanelRequest("runtime");
+  const scope=_panelRequests;
   try {
     const j = await apiFetch("/api/runtime/status?details=false");
-    if(workspace!==_subWorkspace)return;
+    if(!currentRequest())return;
     const d = j.data || {};
+    _runtimeClient=d.client_id??null;
     if(document.documentElement.dataset.role==="super" && d.display_name){
       qs("#super-title").textContent=d.display_name;
       qs("#super-title").hidden=false;
@@ -2743,6 +2840,7 @@ async function fetchRuntimeStatus() {
     const operations = d.operations || [];
     const busy = operations.some(op => !["succeeded", "failed", "cancelled"].includes(op.state));
     _setRuntimeBusy(busy);
+    renderFinalization(d, scope);
     // running commands
     const running = operations.filter(op => !["succeeded", "failed", "cancelled"].includes(op.state));
     const runEl = qs("#runtime-running");
@@ -2756,8 +2854,12 @@ async function fetchRuntimeStatus() {
         cancel.className = "con-btn cdanger";
         cancel.textContent = "Cancel";
         cancel.onclick = async () => {
-          try { await apiFetch("/api/operations/" + encodeURIComponent(op.id) + "/cancel", {method: "POST"}); await fetchRuntimeStatus(); }
-          catch (error) { showErr(error.message); }
+          if(scope!==_panelRequests)return;
+          try {
+            const target=d.client_id?"?expected_client_id="+encodeURIComponent(d.client_id):"";
+            await apiFetch("/api/operations/"+encodeURIComponent(op.id)+"/cancel"+target,{method:"POST"});
+            if(scope===_panelRequests)await fetchRuntimeStatus();
+          }catch(error){if(scope===_panelRequests)showErr(error.message);}
         };
         runCmds.append(label, cancel);
       }
@@ -2765,16 +2867,18 @@ async function fetchRuntimeStatus() {
     } else {
       runEl.classList.remove("visible");
     }
-  } catch(e) {qs("#runtime-status-badge").textContent=e.message;}
+  } catch(e) {if(currentRequest())qs("#runtime-status-badge").textContent=e.message;}
 }
 
 async function sendRuntimeCmd() {
+  const scope=_panelRequests;
   const input = qs("#runtime-cmd-input");
   const rawCmd = input.value.trim();
   if (!rawCmd) return;
   try {
     if(document.documentElement.dataset.role==="sub"){
       await window.agentNavigation.guide(rawCmd);
+      if(scope!==_panelRequests)return;
       input.value="";
       return;
     }
@@ -2783,21 +2887,26 @@ async function sendRuntimeCmd() {
     input.value = "";
     _runtimeFocusAfterBusy = true;
     _focusRuntimeCmdInputSoon(true);
-    const submit = confirmed => apiFetch("/api/cmd", {
+    const client=_runtimeClient??_missionClient;
+    const target=client?"?expected_client_id="+encodeURIComponent(client):"";
+    const submit = confirmed => apiFetch("/api/cmd"+target, {
       method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({cmd, session_id: _commandSession, confirmed})
     });
     try { await submit(false); }
     catch (error) {
+      if(scope!==_panelRequests)return;
       if (error.code !== "confirmation_required" || !window.confirm("Run this command?\n" + cmd)) throw error;
       await submit(true);
     }
+    if(scope!==_panelRequests)return;
     // Record in local history (dedup consecutive)
     if (!_cmdHistory.length || _cmdHistory[_cmdHistory.length - 1] !== rawCmd) _cmdHistory.push(rawCmd);
     _cmdHistoryIdx = -1;
     _setRuntimeBusy(true);
     _focusRuntimeCmdInputSoon(true);
   } catch(e) {
+    if(scope!==_panelRequests)return;
     showErr(e.message);
     _runtimeFocusAfterBusy = false;
     if (!String(input.value || "").trim()) input.value = rawCmd;
@@ -2806,9 +2915,11 @@ async function sendRuntimeCmd() {
 }
 
 async function sendRuntimeInterrupt() {
+  const scope=_panelRequests;
   try {
-    await apiFetch("/api/runtime/pause", {method: "POST"});
-  } catch(e) { showErr(e.message); }
+    await apiFetch("/api/runtime/pause", {method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({expected_client_id:_runtimeClient??_missionClient})});
+  } catch(e) { if(scope===_panelRequests)showErr(e.message); }
 }
 
 /* ── console panel ── */
@@ -3232,11 +3343,11 @@ document.addEventListener("keydown",function(e){
 /* ── init ── */
 _updateSubWorkspaceModeUi();_initMissionSettings();_initFileDeleteControls();_initMasterBtn();fetchStatus();fetchMission();fetchTools();fetchFiles("");fetchChangedFiles();fetchConsole();fetchRuntimeStatus();fetchServerInfo();
 if(_subWorkspace)_syncConsoleWorkspace();
-setInterval(()=>{fetchStatus();fetchMission();fetchTools();},8000);
-setInterval(fetchChangedFiles,15000);
+setInterval(()=>{_pollPanel(fetchStatus);_pollPanel(fetchMission);_pollPanel(fetchTools);},8000);
+setInterval(()=>_pollPanel(fetchChangedFiles),15000);
 setInterval(fetchConsole,2000);
-setInterval(fetchRuntimeStatus,2000);
-setInterval(fetchServerInfo,5000);
+setInterval(()=>_pollPanel(fetchRuntimeStatus),2000);
+setInterval(()=>_pollPanel(fetchServerInfo),5000);
 </script>
 <script src="/static/share/ucagent-shell.js"></script>
 <script>

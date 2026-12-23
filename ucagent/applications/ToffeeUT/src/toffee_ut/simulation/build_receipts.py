@@ -1,4 +1,4 @@
-"""Audit native receipts at their explicit output-bound or legacy input/recipe level."""
+"""Audit native receipts against the current package and input/recipe level."""
 
 from hashlib import sha256
 from io import StringIO
@@ -142,12 +142,13 @@ def _current_contract(workspace, layout, receipt, record, recorded_at):
         raise ValueError(
             f"匹配的构建回执的 options 必须是对象，实际为 {type(options).__name__}。"
             "没有结构化选项就无法复算构建命令和输入闭包。请重新生成回执，或修正登记。")
-    if set(options) - {"simulator"} != keys:
+    keys.add("simulator")
+    if set(options) != keys:
         raise ValueError(
             "匹配的构建回执的 options 字段不完整或含多余键："
-            f"实际 {sorted(options)}，期望 {sorted(keys)}，另可含 simulator。"
+            f"实际 {sorted(options)}，期望 {sorted(keys)}。"
             "缺少这些字段就无法复算构建命令与输入闭包。请按生成端格式重建回执。")
-    simulator = options.get("simulator", "verilator")
+    simulator = options["simulator"]
     if not isinstance(simulator, str) or simulator not in PICKER_SIMULATORS:
         raise ValueError(
             f"匹配的构建回执声明的 simulator 为 {simulator!r}，"
@@ -232,38 +233,25 @@ def _current_contract(workspace, layout, receipt, record, recorded_at):
             f"但回执位于 {receipt.parent.relative_to(root).as_posix()!r}；两者必须一致。"
             "否则无法把日志与这次构建对应起来。请保留原日志，并按实际目录重建回执。")
 
-    def original_path(path):
-        """Expand the historical location as text, not a filesystem target."""
-        return str(recorded_at / path.relative_to(workspace))
-
-    path_format = record.get("path_format", "legacy")
-    if path_format not in {"legacy", "workspace-relative"}:
+    if record.get("cwd") != root.relative_to(workspace).as_posix():
         raise ValueError(
-            f"构建回执的 path_format 为 {path_format!r}，只支持 legacy 或 workspace-relative。"
-            "无法解释回执中命令与路径的相对基准，构建证据不可核对。"
-            "请保留原回执，并按支持格式重建。")
-    relative = path_format == "workspace-relative"
-    if relative:
-        if record.get("cwd") != root.relative_to(workspace).as_posix():
-            raise ValueError(
-                f"匹配的构建回执的 cwd 为 {record.get('cwd')!r}，"
-                f"应为 {root.relative_to(workspace).as_posix()!r}。"
-                "工作目录不同会使相对输入的解析基准不同。请按工程目录重新构建。")
-        origin = workspace_origin(recorded_at)
-        if record.get("workspace_origin") != origin:
-            raise ValueError(
-                f"匹配的构建回执的 workspace_origin 为 {record.get('workspace_origin')!r}，"
-                f"与本工作区计算出的 {origin!r} 不同。"
-                "这说明回执来自另一个工作区，不能作为本工程当前构建的证明。"
-                "请保留原回执，在目标工作区重新构建。")
+            f"匹配的构建回执的 cwd 为 {record.get('cwd')!r}，"
+            f"应为 {root.relative_to(workspace).as_posix()!r}。"
+            "工作目录不同会使相对输入的解析基准不同。请按工程目录重新构建。")
+    origin = workspace_origin(recorded_at)
+    if record.get("workspace_origin") != origin:
+        raise ValueError(
+            f"匹配的构建回执的 workspace_origin 为 {record.get('workspace_origin')!r}，"
+            f"与本工作区计算出的 {origin!r} 不同。"
+            "这说明回执来自另一个工作区，不能作为本工程当前构建的证明。"
+            "请保留原回执，在目标工作区重新构建。")
 
     recipe = None
     generated = {}
     if sources[1:] or includes:
         recipe = receipt.parent / "inputs.f"
         local_path(workspace, recipe.relative_to(workspace).as_posix())
-        filelist_path = (lambda path: os.path.relpath(path, receipt.parent)) if relative else original_path
-        content = _filelist_text(includes, sources[1:], filelist_path)
+        content = _filelist_text(includes, sources[1:], lambda path: os.path.relpath(path, receipt.parent))
         revision = file_revision(recipe)
         raw = recipe.read_bytes()
         if file_revision(recipe) != revision:
@@ -288,10 +276,12 @@ def _current_contract(workspace, layout, receipt, record, recorded_at):
             f"实际为 {command!r}。"
             "没有命令就无法证明调用了哪个编译器、读取了哪些参数。"
             "请保留原回执，并按实际命令重建。")
-    command_path = (lambda path: path.relative_to(workspace).as_posix()) if relative else original_path
+    def command_path(path):
+        return path.relative_to(workspace).as_posix()
+
     suffix = PICKER_SIMULATORS[simulator]["waveform_suffix"]
     wave = receipt.parent / f"layout.{suffix}" if suffix else None
-    expected = _picker_command("picker" if relative else command[0], sources[0], recipe,
+    expected = _picker_command("picker", sources[0], recipe,
                                 root / record["package"], wave, options, command_path)
     if command != expected:
         raise ValueError(
@@ -346,14 +336,7 @@ def latest_build_failure(workspace, layout, expected_options):
 
 
 def validate_package_receipts(workspace, layout, *, recorded_at=None, expected_options=None):
-    """Return explicit credit and checkable receipt references without upgrading legacy trust.
-
-    Any same-package package_files field selects the strong mode, even on a failed
-    attempt. Legacy-only success retains the original wrapper input/recipe level;
-    it cannot rule out a same-class, same-input partial replacement. Neither mode
-    sorts attempts by time, changes historical files, or proves hardware behavior.
-    A former workspace path is diagnostic only and cannot earn current credit.
-    """
+    """Bind successful receipts to the current package bytes, inputs and build recipe."""
     workspace = Path(workspace).resolve()
     recorded_at = workspace if recorded_at is None else Path(recorded_at)
     if not recorded_at.is_absolute() or '..' in recorded_at.parts:
@@ -398,8 +381,10 @@ def validate_package_receipts(workspace, layout, *, recorded_at=None, expected_o
                     f"构建回执的 ok 必须是布尔值，实际为 {type(record.get('ok')).__name__}"
                     f"（{record.get('ok')!r}）。非布尔值无法判定构建成败。"
                     "请保留原回执，并按实际结果重写。")
-            if "package_files" in record:
-                _hash_map(record["package_files"], "package_files")
+            if record.get("path_format") != "workspace-relative":
+                raise ValueError("构建回执需要 path_format=workspace-relative，请按当前工程路径重建。")
+            if record["ok"] or "package_files" in record:
+                _hash_map(record.get("package_files"), "package_files")
                 if "__init__.py" not in record["package_files"] or any(Path(name).name != name for name in record["package_files"]):
                     raise ValueError(
                         "构建回执的 package_files 必须是以文件名（不含目录）为键的包资产映射，且包含 __init__.py，"
@@ -418,31 +403,20 @@ def validate_package_receipts(workspace, layout, *, recorded_at=None, expected_o
                 "请按登记配方构建以生成回执，保留原有回执，不要用占位或改名放行。")
         return {"credit": "receipt-free-adoption", "package": f"dut/{dut}", "receipts": [],
                 "limitations": ["仅核对原生类/路径结构；没有工具构建回执、构建时输出 SHA 或硬件证明。"]}
-    output_bound = any("package_files" in record for _, record in records)
-    if expected_options is not None and not output_bound:
-        raise ValueError(
-            "已登记构建配方，但现有回执只有 legacy 输入/配方级别，缺少 package_files（原生包文件哈希）。"
-            "这种回执无法排除“同类同输入但包被部分替换”的情况。"
-            "请按登记配方重新构建以生成带包指纹的回执，并保留原回执。")
-    credit = "package-files" if output_bound else "legacy-input-recipe"
-    current = package_files(workspace, package) if output_bound else None
+    credit = "package-files"
+    current = package_files(workspace, package)
     contracts, errors, accepted = set(), [], []
     for receipt, record in records:
-        if not record["ok"] or output_bound and record.get("package_files") != current:
+        if not record["ok"] or record["package_files"] != current:
             continue
         try:
             contract = _current_contract(workspace, layout, receipt, record, recorded_at)
             check_main_source(workspace, dut, record["options"]["source_file"])
             if expected_options is not None:
-                if record.get("path_format") != "workspace-relative":
-                    raise ValueError(
-                        f"已登记构建配方，但回执的 path_format 为 {record.get('path_format')!r}，"
-                        "不是 workspace-relative。legacy 路径无法绑定到当前工作区，不能作为当前配方证据。"
-                        "请按登记配方重建为 workspace-relative 回执。")
-                if any(record["options"].get(key, "verilator" if key == "simulator" else None)
+                if any(record["options"].get(key)
                        != (layout["top"] if key == "top" and value is None else value)
                        for key, value in expected_options.items()):
-                    actual = {key: record["options"].get(key, "verilator" if key == "simulator" else None)
+                    actual = {key: record["options"].get(key)
                               for key in expected_options}
                     expected = {key: (layout["top"] if key == "top" and value is None else value)
                                 for key, value in expected_options.items()}
@@ -458,10 +432,9 @@ def validate_package_receipts(workspace, layout, *, recorded_at=None, expected_o
     if not contracts:
         detail = " ".join(errors) or ("没有符合条件的成功回执：" +
                                       ", ".join(str(path) for path, _ in records) + "。")
-        boundary = " 已存在新格式回执：不会回退到 legacy 输入/配方凭据。" if output_bound else ""
         raise ValueError(
             f"未找到可用于当前验收的原生构建证据（No current native build evidence，"
-            f"dut/{dut}，凭据级别 {credit}）：{detail}{boundary}"
+            f"dut/{dut}，凭据级别 {credit}）：{detail}"
             "请保留全部 results/build-*/ 历史回执，按指出的输入或配方修复后重新构建。")
     if len(contracts) != 1:
         raise ValueError(
@@ -469,8 +442,6 @@ def validate_package_receipts(workspace, layout, *, recorded_at=None, expected_o
             + "、".join(row["path"] for row in accepted)
             + "。它们对应不同的 top/宏/输入/选项配方；目录名或时间都不能决定哪一份代表当前设计。"
             "请保留全部回执，核对并只保留一份与登记配方一致的构建；不要通过删除回执来消除冲突。")
-    limitations = (["仅核对静态原生标识资产和当前输入/配方；不是 ABI 或硬件证明。"]
-                   if output_bound else ["没有构建时输出 SHA；沿用原 wrapper 的类/路径与输入/配方级别。",
-                   "同类的后续部分替换包在 legacy 级别下无法区分；不是硬件证明。"])
+    limitations = ["仅核对静态原生标识资产和当前输入/配方，不能证明 ABI 或硬件行为。"]
     return {"credit": credit if recorded_at == workspace else 'historical-' + credit, "package": f"dut/{dut}",
             "receipts": accepted, "limitations": limitations}

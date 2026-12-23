@@ -593,7 +593,7 @@ class VerifyStage(object):
         self.time_end = time.time()
         self.is_complete = True
         self.hist_commit(msg="Stage completed.")
-        if self.vmanager:
+        if self.vmanager and self.vmanager.agent.backend is not None:
             self.vmanager.agent.backend.on_stage_complete(self)
         self._run_on_complete_callbacks()
 

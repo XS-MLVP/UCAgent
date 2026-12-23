@@ -1,13 +1,13 @@
 
 # 认识 ToffeeUT 验证工程
 
-接手一个验证目录时，先找 `workspace.json`——它所在的目录就是 **Toffee 工程**，里面保存着测试、规格和运行结果。而启动 `ucagent` 时传入的目录是**任务工作区**，除了工程外还放着原始输入、运行指南和任务进度。默认情况下，工程位于工作区下的 `ut_project/`。
+接手一个验证目录时，先找 `workspace.json`——它所在的目录就是 **Toffee 工程**，里面保存着测试、规格和运行结果。Master 为每个新任务分配一个**任务工作区**，除了工程外还放着原始输入、运行指南和任务进度。默认情况下，工程位于工作区下的 `ut_project/`。
 
 ## 先找到任务工作区 {#workspace}
 
 | 启动方式 | 去哪里找 |
 | --- | --- |
-| [直接启动 single](../../01_start/02_normal_mode.md) | 启动命令里传入的工作区，例如 `workspace/task-1@Adder@toffee-ut@ut/` |
+| [直接启动 single](../../01_start/02_normal_mode.md) | 管理根下按编号分配的任务目录，例如 `workspace/task-1@Adder@toffee-ut@ut/` |
 | [Global 提交](../../01_start/first_verification.md) | 按任务编号进入项目下对应的 Super 工作区（默认示例为 `workspace/task-1@Adder@toffee-ut@ut/`） |
 | Web Master | 在 **Tasks** 查看任务目录。`.ucagent/workspace.json` 保存任务身份，`ut_project/workspace.json` 描述 Toffee 工程。 |
 
@@ -33,7 +33,9 @@ workspace/task-1@Adder@toffee-ut@ut/             # 任务工作区
 
 ## 路径相对哪里？ {#paths}
 
-以 `ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --output ut_project` 为例：
+假设已有的 Adder 任务已停止，用以下命令继续该任务。请替换为实际任务目录。
+
+`ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --output ut_project`
 
 | 在哪里看到路径 | 相对哪个目录 | 示例 |
 | --- | --- | --- |

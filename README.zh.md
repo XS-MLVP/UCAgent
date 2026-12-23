@@ -72,7 +72,7 @@ my-project/
 在包含 `Adder/` 的项目目录运行：
 
 ```bash
-ucagent --agent-mode multi --backend opencode --tui --log  # 打开 Global 对话界面，使用 OpenCode 并记录日志
+ucagent global --backend opencode --tui --log  # 打开 Global 对话界面，使用 OpenCode 并记录日志
 ```
 
 在 Global 对话框输入：
@@ -107,14 +107,14 @@ python -m pip install .  # 从当前源码安装 UCAgent 及依赖，并注册 u
 下面验证仓库自带的 64 位加法器 **Adder**：RTL 位于 [examples/Adder/Adder.v](examples/Adder/Adder.v)，接口与验证要求见 [examples/Adder/README.md](examples/Adder/README.md)。两种启动方式使用同一个示例。
 
 ```bash
-make multi  # 打开 Global 对话界面，等待输入验证任务
+make global  # 打开 Global 对话界面，等待输入验证任务
 ```
 
 在 Global 对话框输入：
 
 > 对 examples/Adder 进行 ToffeeUT 验证。
 
-`make multi` 默认在仓库根目录下创建 `workspace/`，首个任务的结果位于 `workspace/task-1@Adder@toffee-ut@ut/ut_project/`（以实际目录为准）。运行时，在 Global 终端界面右侧的 Agent 树中点击对应任务（Super），即可打开该任务的阶段进度、消息和日志。
+`make global` 默认在仓库根目录下创建 `workspace/`，首个任务的结果位于 `workspace/task-1@Adder@toffee-ut@ut/ut_project/`（以实际目录为准）。运行时，在 Global 终端界面右侧的 Agent 树中点击对应任务（Super），即可打开该任务的阶段进度、消息和日志。
 
 也可以直接以单任务模式运行仓库自带的 Adder：
 
@@ -157,13 +157,13 @@ Formal、RTL2Spec、DesignWithPPA、ACT4 等扩展在源码仓库中提供，不
 
 Global 中输入“继续任务 task-1”（替换为实际任务 ID）可恢复暂停任务。单任务控制台使用 `task_status` 查看进度，`loop` 继续。
 
-相同 workspace 用于恢复原项目。另建项目可指定新目录：pip 使用 `ucagent workspace_B --agent-mode multi --backend opencode --tui --log`；源码使用 `make multi WORKSPACE=workspace_B`。
+相同 workspace 用于恢复原项目。另建项目可指定新目录：pip 使用 `ucagent global workspace_B --backend opencode --tui --log`；源码使用 `make global WORKSPACE=workspace_B`。
 
 ## TUI 界面与基本操作
 
 ### Global 首页与任务界面
 
-`make multi` 或前面的 pip 启动命令会打开 **Global 首页**：在对话区输入验证需求，右侧 Agent 树显示任务及其状态。点击 Super（任务负责人）或 Sub（子任务执行者）查看执行详情，按 `Esc` 返回上一级；切换页面不会停止任务。
+`make global` 或前面的 pip 启动命令会打开 **Global 首页**：在对话区输入验证需求，右侧 Agent 树显示任务及其状态。点击 Super（任务负责人）或 Sub（子任务执行者）查看执行详情，按 `Esc` 返回上一级；切换页面不会停止任务。
 
 单任务及 Super/Sub 的执行界面主要包含：
 
@@ -180,14 +180,14 @@ Global 中输入“继续任务 task-1”（替换为实际任务 ID）可恢复
 - `Tab`：补全 Console 命令；`↑/↓`：浏览命令历史。
 - `PageUp / PageDown`：翻阅 Console 输出，翻到末尾恢复跟随。单任务输入行获焦时，`Esc` 会清空草稿；帮助打开时先关闭帮助。
 - `F1` / `Ctrl+T`：在执行界面查看快捷键 / 切换主题。
-- `Ctrl+C`：在 Global 首页取消当前请求，在单任务界面请求取消前台操作，在 Super 页面请求暂停任务。Sub 需返回所属 Super 操作。
-- `Ctrl+Q`：在首页或单任务 TUI 返回 Console，任务继续运行；在 Super/Sub 页面返回上一级。
+- `Ctrl+C`：只取消本会话最近的前台操作。要暂停任务，在 Single 或 Super 中输入 `pause`。
+- `Ctrl+Q`：离开 Global 首页或普通任务 TUI，任务继续运行。在 Global 的任务详情中返回上一级。
 
 ### 常用交互命令
 
-在 **Global 对话框**中直接描述任务，也可输入 `/agents` 查看 Agent 状态、`/help` 查看命令。输入 `/quit` 退出 Global 并回收子进程。
+在 **Global 对话框**中直接描述任务，也可输入 `/agents` 查看 Agent 状态、`/help` 查看命令。输入 `/quit` 离开 Global，已提交的任务继续运行。
 
-在 **单任务或 Super 的 Console** 中，`task_status` 查看阶段进度，`status` 查看运行统计，`tool_list` 列出工具，`loop` 继续任务，`help` 查看命令。单任务 TUI 中输入 `q` 返回普通 Console，输入 `tui` 可重新进入界面；结束整个单任务实例使用 `shutdown`。
+在 **单任务或 Super 的 Console** 中，`task_status` 查看阶段进度，`status` 查看运行统计，`tool_list` 列出工具，`loop` 继续任务，`help` 查看命令。在任务 TUI 中输入 `q` 离开界面，用 `ucagent attach <任务目录>` 重新接入。输入 `shutdown` 结束此次执行。
 
 更多操作见 [TUI 使用说明](https://ucagent.open-verify.cc/content/02_usage/04_tui/)和 [Global Agent 指南](https://ucagent.open-verify.cc/content/02_usage/13_global_agent/)。
 
@@ -196,7 +196,7 @@ Global 中输入“继续任务 task-1”（替换为实际任务 ID）可恢复
 pip 安装后运行：
 
 ```bash
-ucagent --as-master-persist --as-master  # 启动 Web 管理服务，项目保存在 ./workspace
+ucagent ./workspace --as-master  # 启动 Web 管理服务，项目保存在 ./workspace
 ```
 
 源码仓库中运行：
@@ -213,7 +213,7 @@ make as_master  # 从源码启动同一 Web 管理服务
 2. 选择输入文件，核对 DUT、后端和命令预览，点击 **Launch Task**。同一工作区里已启动的命令行任务可以直接从任务列表打开。
 3. 在 **Task** 页面查看执行状态、准备日志和运行日志；需要中断时使用停止操作。
 4. 在 Dashboard 的 Agent 列表中点击 **Open** 进入 Agent 控制页，查看阶段进度和产物。点击 **Web Terminal** 打开在线终端；按钮不可用时，先在该 Agent 的命令输入框执行 `terminal_api_start` 启用终端服务。
-5. 再次启动 Master 时使用原工作区。从 **Task** 打开任务详情，查看历史或选择可用的 **Resume task**。
+5. 再次启动 Master 时使用原工作区。从 **Tasks** 打开任务详情，查看历史或通过 **Resume task in Launch** 进入 **Resume Task** 确认续跑。
 
 ### 文件上传与结果查看
 

@@ -16,7 +16,7 @@ from typing import Any
 
 import yaml
 
-from .json_store import JsonStoreError, load_document, mutate_document
+from .json_store import JsonStoreError, backup_location, load_document, mutate_document
 from .approvals import approval_is_current
 from .incremental_runs import (
     IncrementalRunError,
@@ -122,7 +122,7 @@ def _validate_projected_semantics(
         )
         contract_files = {
             "config.yaml",
-            "inc.yaml",
+            "eval.yaml",
             "config/inc.yaml",
             ".workflow/workflow_spec.yaml",
         }
@@ -247,7 +247,7 @@ def deploy_incremental_changes(
     }
     if not approval_ids or any(item not in approved for item in approval_ids):
         raise IncrementalDeploymentError(
-            "every deployment requires a current provenance-bound approval; legacy or stale approvals must be renewed"
+            "every deployment requires a current provenance-bound approval"
         )
     if any(item.get("id") == change_id for item in applied_document.get("entries", [])):
         raise IncrementalDeploymentError(f"change_id already exists: {change_id}")
@@ -324,7 +324,7 @@ def deploy_incremental_changes(
                 break
         supersedes = None
         if prior_change:
-            prior_operation = prior_entry.get("operation", "deploy") if prior_entry else "deploy"
+            prior_operation = prior_entry["operation"] if prior_entry else "deploy"
             expected_hash = str(prior_change.get("sha256", ""))
             actual_hash = _sha256(target) if target.is_file() else ""
             supersedes = {
@@ -408,18 +408,6 @@ def deploy_incremental_changes(
     return {"manifest_path": manifest_path, "receipt_path": receipt_path, **payload, "store": result}
 
 
-def _history_path_is_allowed(workspace: Path, path: Path) -> bool:
-    """Accept current run-scoped archives and legacy change_history archives."""
-    legacy = (workspace / "tmp" / "change_history").resolve()
-    if legacy in path.parents:
-        return True
-    runs = (workspace / "tmp" / "inc_runs").resolve()
-    if runs not in path.parents:
-        return False
-    relative = path.relative_to(runs)
-    return len(relative.parts) >= 3 and relative.parts[1] == "history"
-
-
 def _find_recorded_change(
     document: dict[str, Any],
     repair_id: str,
@@ -457,20 +445,21 @@ def restore_incremental_backup(
     if backup.get("deleted_at"):
         raise IncrementalDeploymentError("the selected historical file was deleted")
     backup_path = _resolve_under(workspace, str(backup.get("path", "")), "history backup")
-    if not _history_path_is_allowed(workspace, backup_path) or not backup_path.is_file():
+    if backup_path != workspace / backup_location(entry, change["target"]) or not backup_path.is_file():
         raise IncrementalDeploymentError("historical file is missing or outside protected incremental history")
     if _sha256(backup_path) != backup.get("sha256"):
         raise IncrementalDeploymentError("historical file SHA256 does not match its record")
     _validate_candidate(backup_path, "history backup")
 
-    target_root = _resolve_under(workspace, str(entry.get("workflow_root", "workflow")), "workflow_root")
+    target_root = _resolve_under(workspace, str(entry["workflow_root"]), "workflow_root")
     target = _resolve_under(target_root, str(change.get("target", "")), "restore target")
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
     restore_id = f"restore-{timestamp}"
-    history_base = (workspace / "tmp" / "change_history").resolve()
-    history_root = (history_base / restore_id).resolve()
+    history_root = workspace / "tmp" / "inc_runs" / restore_id / "history"
+    if history_root.resolve() != history_root or history_root.parent.exists():
+        raise IncrementalDeploymentError("Restore history must use a fresh directory inside tmp/inc_runs")
     current_backup = _archive_target(workspace, history_root, target_root, target)
-    approval_ids = list(change.get("approval_ids") or entry.get("approval_ids") or [])
+    approval_ids = list(change["approval_ids"])
     if not approval_ids:
         shutil.rmtree(history_root, ignore_errors=True)
         raise IncrementalDeploymentError("historical deployment has no approval provenance")
@@ -491,6 +480,7 @@ def restore_incremental_backup(
     }
     payload = {
         "id": restore_id,
+        "run_id": restore_id,
         "status": "applied",
         "operation": "restore",
         "workflow_root": target_root.relative_to(workspace).as_posix(),
@@ -538,7 +528,7 @@ def delete_incremental_backup(
     if backup.get("deleted_at"):
         raise IncrementalDeploymentError("the selected historical file was already deleted")
     backup_path = _resolve_under(workspace, str(backup.get("path", "")), "history backup")
-    if not _history_path_is_allowed(workspace, backup_path) or not backup_path.is_file():
+    if backup_path != workspace / backup_location(entry, change["target"]) or not backup_path.is_file():
         raise IncrementalDeploymentError("historical file is missing or outside protected incremental history")
     if _sha256(backup_path) != backup.get("sha256"):
         raise IncrementalDeploymentError("historical file SHA256 does not match its record")

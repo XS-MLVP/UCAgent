@@ -126,7 +126,7 @@ def test_capacity_blocked_first_page_does_not_starve_later_waiters(tmp_path, mon
     """A resource-blocked hundred-task page advances to eligible work on the next tick."""
     from ucagent.interfaces.server.api_master.server import MasterApiServer
     from ucagent.util.config import Config
-    cfg = Config({'launch': {'file_browser_roots': []}, 'master_api': {'max_task_count': 1}}).freeze()
+    cfg = Config({'launch': {'file_browser_roots': []}, 'management': {'max_task_count': 1}}).freeze()
     server = MasterApiServer(workspace=str(tmp_path), cfg=cfg)
     try:
         for number in range(101):
@@ -134,7 +134,7 @@ def test_capacity_blocked_first_page_does_not_starve_later_waiters(tmp_path, mon
             server._tasks[key] = {'task_id': key, 'process_status': 'waiting', 'queue_seq': number,
                                   'waiting_request': {'task_id': key, 'eligible': number == 100}}
         server._save_db()
-        monkeypatch.setattr(server, '_workflow_capacity', lambda request: request['eligible'])
+        monkeypatch.setattr(server.management, 'capacity', lambda request: request['eligible'])
         monkeypatch.setattr(server, '_normalized_launch_request', lambda request: request)
         monkeypatch.setattr(server, '_validated_launch_context', lambda request: ({}, {}))
         started = []
@@ -196,20 +196,30 @@ def test_display_history_cache_and_summary_reads_stay_bounded(tmp_path):
         store.db.close()
 
 
-@pytest.mark.parametrize("collection,row", [
-    ("workers", {"worker_id": "old-sub", "task_id": "parent", "client_id": "run"}),
-    ("tasks", {"task_id": "parent", "role": "super", "client_id": "run"}),
-])
-def test_superseded_multi_history_is_rejected_without_rewriting_rows(tmp_path, collection, row):
-    """Old names cannot hide history or silently change the meaning of a saved Agent."""
-    database = RecordDatabase(tmp_path / "management.sqlite3")
-    database.collection(collection)["saved"] = row
-    database.close()
-    with pytest.raises(ValueError, match="superseded Multi Agent contract"):
+def test_incompatible_store_read_check_preserves_bytes_permissions_and_backup(tmp_path):
+    """A rejected startup cannot upgrade a database, change its permissions or consume a backup."""
+    from contextlib import closing
+    import sqlite3
+    import shutil
+    db = tmp_path / "management.sqlite3"
+    store = TaskStore(tmp_path)
+    store.tasks["task-1"] = {"task_id": "task-1", "client_id": "one", "process_status": "stopped"}
+    store.flush()
+    store.db.close()
+    backup = tmp_path.parent / (tmp_path.name + "-snapshot")
+    shutil.copytree(tmp_path, backup)
+    with closing(sqlite3.connect(db)) as connection:
+        connection.execute("PRAGMA user_version=999")
+        connection.commit()
+    db.chmod(0o640)
+    before = db.read_bytes(), db.stat().st_mode
+    with pytest.raises(ValueError, match="Unsupported record database version"):
         TaskStore(tmp_path)
-    database = RecordDatabase(tmp_path / "management.sqlite3")
+    assert (db.read_bytes(), db.stat().st_mode) == before
+    restored = tmp_path / "restored"
+    shutil.copytree(backup, restored)
+    reopened = TaskStore(restored)
     try:
-        assert database.collection(collection)["saved"] == row
-        assert not list(database.collection("subs"))
+        assert reopened.tasks["task-1"]["client_id"] == "one"
     finally:
-        database.close()
+        reopened.db.close()

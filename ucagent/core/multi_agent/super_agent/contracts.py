@@ -159,8 +159,8 @@ def profile_backend_config(cfg, profile):
 
 def load_settings(cfg, workspace):
     """Resolve delegation settings for a Super that can dispatch Subs."""
-    from ucagent.core.multi_agent.mode import agent_role
-    if agent_role(cfg) != "super" or cfg.get_value("runtime_options.agent_mode", "single") == "single":
+    from ucagent.core.agent.mode import agent_role
+    if agent_role(cfg) != "super":
         return None
     cfg = execution_config(cfg)
     raw = cfg.get_value("multi.super.delegation", {})
@@ -172,13 +172,11 @@ def load_settings(cfg, workspace):
     selected = cfg.get_value("agent.backend.key_name", "opencode")
     from ucagent.core.backends import get_backend_class
     from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
-    if selected != "blank" and not get_backend_class(cfg).capabilities.managed_sessions:
+    if not get_backend_class(cfg).capabilities.managed_sessions:
         raise ValueError(f"Super backend {selected!r} does not implement managed Agent sessions")
     for name, profile in settings.profiles.items():
         resolved = profile_backend_config(cfg, profile)
         profile.agent.setdefault("backend", {})["key_name"] = resolved.agent.backend.key_name
-        if profile.backend == "blank":
-            raise ValueError(f"Sub profile {name}: blank cannot execute a sub")
         backend_class = UCAgentCmdLineBackend if profile.command else get_backend_class(resolved)
         if not backend_class.capabilities.managed_sessions:
             raise ValueError(f"Backend {profile.backend!r} does not implement managed Agent sessions")

@@ -1,35 +1,37 @@
 
 # UCAgent Execution Modes Overview
 
-Choose how to divide the work. Use **single** when you have selected a workflow and want one agent to run it. Use **multi** to assign tasks in conversation and let agents share the work. Web Master’s **Launch** creates standalone Single tasks or Multi tasks coordinated by a Super.
+A task runs one workflow. In **Single**, one Agent performs the work. In **Multi**, a Super delegates work to Subs and collects the results. Start either mode directly from the terminal or select it in Web **Launch**. Master manages task IDs, the queue and execution status.
 
-To resume an existing task, reuse the original project's mode and [workspace](../02_usage/15_workspaces.md). See the [task lifecycle](../02_usage/00_lifecycle.md) to check status, pause or resume work.
-
-## Multi-agent mode (multi)
-
-Start [Global Agent](../02_usage/13_global_agent.md). This command creates or opens `workspace/` in the current directory and waits for your request:
-
-```bash
-ucagent --agent-mode multi --backend opencode --tui
-```
-
-Tell Global what you need and where to find the inputs. Global selects a workflow from the available applications and starts a supervisor (Super) to delegate the work. After the task finishes, you can review results or submit another task in the same conversation. See [Multi-Agent](../02_usage/11_multi_agent.md) for roles and permissions.
+Choose one example below. Follow the [single-task guide](02_normal_mode.md) to put RTL and specifications in `Adder/` under the project directory. From the repository root, use `--source examples/Adder` for the bundled example.
 
 ## Single-agent mode (single) {#normal-mode}
 
-In the default `single` mode, one agent runs one workflow. Prepare the workspace and inputs as described in the [application guide](../04_case/applications.md), then specify the target and workflow. Replace the angle-bracketed placeholders in this syntax with your own values:
-
-```text
-ucagent <workspace> <target> --application <app-id>:<workflow> --backend opencode --tui
-```
-
-For example, when [verifying a circuit with ToffeeUT](02_normal_mode.md), `toffee-ut:ut` is the workflow, `workspace/task-1@Adder@toffee-ut@ut` is the workspace and `Adder` is the target:
+When you know the DUT and workflow, create a Single task directly. The application prefix selects its default workflow. This example verifies Adder with ToffeeUT.
 
 ```bash
-ucagent workspace/task-1@Adder@toffee-ut@ut Adder --application toffee-ut:ut --backend opencode --tui
+ucagent toffee-ut workspace Adder --source Adder --agent-mode single --backend opencode --tui
 ```
 
-Enter `loop` in the terminal UI to start. Add `--loop` (`-l`) to the command to start execution immediately in single mode. See [Runtime Control](../02_usage/10_runtime_control.md) for service launches without a local interface.
+Enter `loop` in the TUI to start, or add `--loop` to start immediately. To resume a task, keep its original mode and [workspace](../02_usage/15_workspaces.md). You can attach to a running task. See the [task lifecycle](../02_usage/00_lifecycle.md).
+
+## Multi-agent mode (multi)
+
+Choose [Multi](../02_usage/11_multi_agent.md) for the same workflow to have a Super coordinate Subs.
+
+```bash
+ucagent toffee-ut workspace Adder --source Adder --agent-mode multi --backend opencode --tui --loop
+```
+
+## Optional cross-workflow orchestration
+
+Open [Global](../02_usage/13_global_agent.md) in a terminal to choose workflows through conversation, coordinate multiple tasks or follow up on results.
+
+```bash
+ucagent global --backend opencode --tui
+```
+
+Tell Global where the inputs are and what you want to accomplish. Each workflow submission can use Single or Multi independently.
 
 ## How do I connect a model?
 
@@ -57,6 +59,6 @@ See [Parameter Description](../02_usage/03_option.md) for details on each parame
 
 ## Master Mode
 
-Master manages tasks in a browser, usually at `http://127.0.0.1:8800` locally. Use **Launch** to create tasks and **Tasks** to inspect or resume them. Start Global from a terminal. Run `--as-master` and `--agent-mode multi` separately.
+Open [Web Master](../02_usage/07_web_master.md) in a browser (usually `http://127.0.0.1:8800` locally). Use **Launch** to create or resume tasks and **Tasks** to inspect executions and history. Start Global in a terminal for cross-workflow orchestration.
 
 Follow the [illustrated tutorial](04_master_mode.md) to start Master and open a task. To manage running tasks, inspect logs or configure the execution environment, see the [Web Master guide](../02_usage/07_web_master.md).

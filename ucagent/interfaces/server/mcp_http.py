@@ -112,7 +112,7 @@ class McpHttpServer(uvicorn.Server):
         await super().shutdown(sockets=sockets)
 
 
-def create_verify_mcps(mcp_tools: list, host: str, port: int, logger=None, bearer_token=None):
+def create_verify_mcps(mcp_tools: list, host: str, port: int, bearer_token=None):
     """Build an instance-drained MCP server while honoring host logging."""
     from mcp.server.mcpserver import MCPServer
 
@@ -141,54 +141,24 @@ def create_verify_mcps(mcp_tools: list, host: str, port: int, logger=None, beare
         timeout_keep_alive=300,
         timeout_graceful_shutdown=60,
     )
-    server = McpHttpServer(config)
-    server.ui_logger = logger
-    return server
+    return McpHttpServer(config)
 
 
 def start_verify_mcps(server):
-    """Serve MCP and forward only this thread's Uvicorn logs to its UI."""
-
-    thread_id = threading.get_ident()
-
-    class _BridgeHandler(logging.Handler):
-        """Forward this server's Uvicorn records to its configured UI."""
-
-        def emit(self, record):
-            """Route only records emitted by the owning server thread."""
-            if record.thread == thread_id:
-                try:
-                    server.ui_logger.log(record.levelno, record.getMessage(), exc_info=record.exc_info)
-                except Exception:
-                    # A TUI may have exited while the server is still running.
-                    pass
-
+    """Route service output through the active runtime while serving MCP."""
     from ucagent.runtime.output import OUTPUT_OWNER
     from ucagent.util.output import OUTPUT_SINK, SERVICE_ACTOR
-    output = getattr(server.ui_logger, "runtime_output", None) or OUTPUT_OWNER.get()
+    output = OUTPUT_OWNER.get()
     actor_token = SERVICE_ACTOR.set(getattr(server, "log_actor", None))
-    owner_token = OUTPUT_OWNER.set(output)
     sink_token = OUTPUT_SINK.set(output.events.append if output is not None else None)
-    # Runtime captures service records before formatting; legacy custom UI loggers
-    # still receive diagnostics, but never HTTP access records as model messages.
-    bridge = _BridgeHandler() if server.ui_logger is not None and output is None else None
-    loggers = [logging.getLogger(name) for name in ("uvicorn.error",)]
-    if bridge is not None:
-        for logger in loggers:
-            logger.addHandler(bridge)
     try:
         anyio.run(server.serve)
     except Exception as error:
         info(f"MCP server exit with: {error}")
         raise
     finally:
-        if bridge is not None:
-            for logger in loggers:
-                logger.removeHandler(bridge)
-            bridge.close()
         info("MCP server stopped.")
         OUTPUT_SINK.reset(sink_token)
-        OUTPUT_OWNER.reset(owner_token)
         SERVICE_ACTOR.reset(actor_token)
 
 

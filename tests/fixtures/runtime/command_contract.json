@@ -5,9 +5,6 @@
     "command_symbols": [
       "do_add_un_write_path",
       "do_add_write_path",
-      "do_agent_break",
-      "do_agent_is_break",
-      "do_agent_unbreak",
       "do_cd",
       "do_changed_files",
       "do_chat",
@@ -22,7 +19,6 @@
       "do_connect_master_list",
       "do_connect_master_to",
       "do_continue",
-      "do_continue_with_message",
       "do_current_tips",
       "do_del_un_write_path",
       "do_del_write_path",
@@ -179,63 +175,6 @@
       "contract": "Preserve the domain operation and file/stage restrictions through a structured control interface.",
       "symbol_reference_files": [],
       "dispatch": "control"
-    },
-    {
-      "name": "agent_break",
-      "source_symbol": "do_agent_break",
-      "source_kind": "method",
-      "disposition": "remap",
-      "canonical_name": "agent_break",
-      "owner": "ucagent/runtime/operations.py",
-      "target_tests": [
-        "tests/test_runtime_operations.py"
-      ],
-      "entrypoints": [
-        "console",
-        "tui",
-        "http_commands"
-      ],
-      "contract": "Preserve model work and progress-aware retry rules; execute through one shared operation owner.",
-      "symbol_reference_files": [],
-      "dispatch": "operations"
-    },
-    {
-      "name": "agent_is_break",
-      "source_symbol": "do_agent_is_break",
-      "source_kind": "method",
-      "disposition": "remap",
-      "canonical_name": "agent_is_break",
-      "owner": "ucagent/runtime/operations.py",
-      "target_tests": [
-        "tests/test_runtime_operations.py"
-      ],
-      "entrypoints": [
-        "console",
-        "tui",
-        "http_commands"
-      ],
-      "contract": "Preserve model work and progress-aware retry rules; execute through one shared operation owner.",
-      "symbol_reference_files": [],
-      "dispatch": "operations"
-    },
-    {
-      "name": "agent_unbreak",
-      "source_symbol": "do_agent_unbreak",
-      "source_kind": "method",
-      "disposition": "remap",
-      "canonical_name": "agent_unbreak",
-      "owner": "ucagent/runtime/operations.py",
-      "target_tests": [
-        "tests/test_runtime_operations.py"
-      ],
-      "entrypoints": [
-        "console",
-        "tui",
-        "http_commands"
-      ],
-      "contract": "Retain explicit pause-state control; clearing a flag must not silently create a second model operation.",
-      "symbol_reference_files": [],
-      "dispatch": "operations"
     },
     {
       "name": "cd",
@@ -494,26 +433,7 @@
       "source_symbol": "do_continue",
       "source_kind": "method",
       "disposition": "remap",
-      "canonical_name": "continue",
-      "owner": "ucagent/runtime/operations.py",
-      "target_tests": [
-        "tests/test_runtime_operations.py"
-      ],
-      "entrypoints": [
-        "console",
-        "tui",
-        "http_commands"
-      ],
-      "contract": "Preserve model work and progress-aware retry rules; execute through one shared operation owner.",
-      "symbol_reference_files": [],
-      "dispatch": "operations"
-    },
-    {
-      "name": "continue_with_message",
-      "source_symbol": "do_continue_with_message",
-      "source_kind": "method",
-      "disposition": "remap",
-      "canonical_name": "continue_with_message",
+      "canonical_name": "loop",
       "owner": "ucagent/runtime/operations.py",
       "target_tests": [
         "tests/test_runtime_operations.py"
@@ -590,17 +510,16 @@
       "source_kind": "method",
       "disposition": "remap",
       "canonical_name": "quit",
-      "owner": "ucagent/runtime/host.py",
+      "owner": "ucagent/interfaces/terminal/console.py",
       "target_tests": [
-        "tests/test_runtime_host.py",
-        "tests/test_runtime_shutdown.py"
+        "tests/test_runtime_frontends.py",
+        "tests/test_console_runtime.py"
       ],
       "entrypoints": [
         "console",
-        "tui",
-        "http_commands"
+        "tui"
       ],
-      "contract": "In TUI, bare q/quit/exit detach the view and preserve all tasks and services. Console/HTTP retain instance shutdown; shutdown explicitly closes the instance from any frontend.",
+      "contract": "Leave this terminal view. Explicit shutdown closes the instance.",
       "symbol_reference_files": []
     },
     {
@@ -1388,17 +1307,16 @@
       "source_kind": "method",
       "disposition": "remap",
       "canonical_name": "quit",
-      "owner": "ucagent/runtime/host.py",
+      "owner": "ucagent/interfaces/terminal/console.py",
       "target_tests": [
-        "tests/test_runtime_host.py",
-        "tests/test_runtime_shutdown.py"
+        "tests/test_runtime_frontends.py",
+        "tests/test_console_runtime.py"
       ],
       "entrypoints": [
         "console",
-        "tui",
-        "http_commands"
+        "tui"
       ],
-      "contract": "In TUI, bare q/quit/exit detach the view and preserve all tasks and services. Console/HTTP retain instance shutdown; shutdown explicitly closes the instance from any frontend.",
+      "contract": "Leave this terminal view. Explicit shutdown closes the instance.",
       "symbol_reference_files": []
     },
     {
@@ -1407,19 +1325,18 @@
       "source_kind": "method",
       "disposition": "remap",
       "canonical_name": "quit",
-      "owner": "ucagent/runtime/host.py",
+      "owner": "ucagent/interfaces/terminal/console.py",
       "target_tests": [
-        "tests/test_runtime_host.py",
-        "tests/test_runtime_shutdown.py"
+        "tests/test_runtime_frontends.py",
+        "tests/test_console_runtime.py"
       ],
       "entrypoints": [
         "console",
-        "tui",
-        "http_commands"
+        "tui"
       ],
-      "contract": "In TUI, bare q/quit/exit detach the view and preserve all tasks and services. Console/HTTP retain instance shutdown; shutdown explicitly closes the instance from any frontend.",
+      "contract": "Leave this terminal view. Explicit shutdown closes the instance.",
       "symbol_reference_files": [],
-      "dispatch": "host"
+      "dispatch": "view"
     },
     {
       "name": "render_template",
@@ -2132,7 +2049,7 @@
     {
       "name": "c",
       "source_symbol": "do_c",
-      "canonical_name": "continue",
+      "canonical_name": "loop",
       "disposition": "remap",
       "owner": "ucagent/runtime/control/commands.py",
       "target_tests": [
@@ -2187,7 +2104,7 @@
     {
       "name": "cont",
       "source_symbol": "do_cont",
-      "canonical_name": "continue",
+      "canonical_name": "loop",
       "disposition": "remap",
       "owner": "ucagent/runtime/control/commands.py",
       "target_tests": [
@@ -2857,7 +2774,7 @@
       "debugger_control": "\\b(?:check_pdb_trace|BdbQuit|PyThreadState_SetAsyncExc)\\b",
       "legacy_http": "/api/(?:pdb_status|interrupt)\\b",
       "pdb_mention": "\\bpdb\\b",
-      "business_command": "\\b(?:add_un_write_path|add_write_path|agent_break|agent_is_break|agent_unbreak|changed_files|chcwd|checker_attr|cmd_api_start|cmd_api_status|cmd_api_stop|cmd_timeout|config_detail|connect_master_close|connect_master_list|connect_master_to|continue_with_message|current_tips|del_un_write_path|del_write_path|exit_unset|export_agent|export_checker|export_stage_manager|get_sys_tips|hmcheck_cstat|hmcheck_fail|hmcheck_list|hmcheck_pass|hmcheck_pass_and_continue|hmcheck_set|list_checkers|list_demo_cmds|list_rw_paths|lmcheck_flist|lmcheck_fset|lmcheck_plist|lmcheck_pset|logo_and_version|master_api_list|master_api_start|master_api_status|master_api_stop|mcp_server_status|message_config|messages_config|messages_info|messages_print|messages_reset|messages_summary|mission_info|next_round|next_round_with_message|protect_files_off|protect_files_on|render_template|repeat_mode|set_sys_tips|short_prompt|short_prompt_del|short_prompt_list|short_prompt_set|show_web_session|skip_stage|stop_tasks|stage_cfile_content|stage_commit|stage_diff|stage_file_content|stage_outcome|start_mcp_server|start_mcp_server_no_file_ops|stop_mcp_server|sync_workspace_back|task_detail|task_status|terminal_api_list|terminal_api_start|terminal_api_status|terminal_api_stop|tool_invoke|tool_list|tool_timeout_list|tool_timeout_set|unskip_stage)\\b"
+      "business_command": "\\b(?:add_un_write_path|add_write_path|pause_status|clear_pause|changed_files|chcwd|checker_attr|cmd_api_start|cmd_api_status|cmd_api_stop|cmd_timeout|config_detail|connect_master_close|connect_master_list|connect_master_to|current_tips|del_un_write_path|del_write_path|exit_unset|export_agent|export_checker|export_stage_manager|get_sys_tips|hmcheck_cstat|hmcheck_fail|hmcheck_list|hmcheck_pass|hmcheck_pass_and_continue|hmcheck_set|list_checkers|list_demo_cmds|list_rw_paths|lmcheck_flist|lmcheck_fset|lmcheck_plist|lmcheck_pset|logo_and_version|master_api_list|master_api_start|master_api_status|master_api_stop|mcp_server_status|message_config|messages_config|messages_info|messages_print|messages_reset|messages_summary|mission_info|next_round|next_round_with_message|protect_files_off|protect_files_on|render_template|repeat_mode|set_sys_tips|short_prompt|short_prompt_del|short_prompt_list|short_prompt_set|show_web_session|skip_stage|stop_tasks|stage_cfile_content|stage_commit|stage_diff|stage_file_content|stage_outcome|start_mcp_server|start_mcp_server_no_file_ops|stop_mcp_server|sync_workspace_back|task_detail|task_status|terminal_api_list|terminal_api_start|terminal_api_status|terminal_api_stop|tool_invoke|tool_list|tool_timeout_list|tool_timeout_set|unskip_stage)\\b"
     },
     "reference_kind_note": "Markers record static references/mentions, not proof that a command executes. Dynamic command surfaces are recorded under entrypoints. Business-name-only matches require inspection, not automatic modification; some are unrelated function names."
   },
@@ -3686,6 +3603,32 @@
       "review_scope": "inspect_command_usage"
     },
     {
+      "path": "tests/test_management_runtime.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Reject an attempt to override the orchestration command timeout during workflow submission."
+    },
+    {
+      "path": "tests/test_manual_launch.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Reject an attempt to override the orchestration command timeout during workflow submission."
+    },
+    {
+      "path": "tests/test_execution_boundaries.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage"
+    },
+    {
       "path": "tests/test_master_runtime.py",
       "markers": [
         "business_command",
@@ -3757,14 +3700,6 @@
       ],
       "kind": "test",
       "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "tests/test_workspace_attachment.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "inspect_command_usage"
     },
     {
       "path": "tests/test_runtime_frontends.py",
@@ -3946,7 +3881,23 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
+      "path": "tests/test_workflow_isolation.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage"
+    },
+    {
       "path": "tests/test_workspace_access.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "tests/test_workspace_attachment.py",
       "markers": [
         "business_command"
       ],
@@ -4214,6 +4165,13 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
+      "path": "ucagent/interfaces/server/api_cmd/management.py",
+      "markers": [
+        "business_command"
+      ],
+      "review_scope": "inspect_command_usage"
+    },
+    {
       "path": "ucagent/interfaces/server/api_cmd/server.py",
       "markers": [
         "business_command",
@@ -4232,6 +4190,14 @@
         "business_command"
       ],
       "kind": "production",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/interfaces/server/api_cmd/terminal_session.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
       "review_scope": "inspect_command_usage"
     },
     {
@@ -4337,7 +4303,22 @@
       "review_scope": "inspect_command_usage"
     },
     {
+      "path": "ucagent/interfaces/terminal/management.py",
+      "markers": [
+        "business_command"
+      ],
+      "review_scope": "inspect_command_usage"
+    },
+    {
       "path": "ucagent/interfaces/terminal/presentation.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
+    },
+    {
+      "path": "ucagent/interfaces/terminal/remote.py",
       "markers": [
         "business_command"
       ],
@@ -4426,12 +4407,27 @@
       "review_scope": "inspect_command_usage"
     },
     {
+      "path": "ucagent/launcher/management.py",
+      "markers": [
+        "business_command"
+      ],
+      "review_scope": "inspect_command_usage"
+    },
+    {
       "path": "ucagent/launcher/preparation.py",
       "markers": [
         "business_command"
       ],
       "kind": "source_or_configuration",
       "review_scope": "migrate_dependency_or_documentation"
+    },
+    {
+      "path": "ucagent/launcher/submission.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage"
     },
     {
       "path": "ucagent/runtime/agent_view.py",
@@ -4458,6 +4454,14 @@
       "review_scope": "inspect_command_usage"
     },
     {
+      "path": "ucagent/runtime/executions.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "production",
+      "review_scope": "inspect_command_usage"
+    },
+    {
       "path": "ucagent/runtime/host.py",
       "markers": [
         "business_command"
@@ -4466,15 +4470,14 @@
       "review_scope": "inspect_command_usage"
     },
     {
-      "path": "ucagent/runtime/operations.py",
+      "path": "ucagent/runtime/management/console.py",
       "markers": [
         "business_command"
       ],
-      "kind": "production",
       "review_scope": "inspect_command_usage"
     },
     {
-      "path": "ucagent/runtime/executions.py",
+      "path": "ucagent/runtime/operations.py",
       "markers": [
         "business_command"
       ],
@@ -4595,9 +4598,10 @@
   "additional_commands": [
     {
       "name": "shutdown",
-      "canonical_name": "quit",
+      "canonical_name": "shutdown",
       "owner": "ucagent/runtime/host.py",
-      "contract": "Explicit instance shutdown in every frontend; bare q/quit/exit detach only when entered in TUI."
+      "contract": "Close the instance from any command interface.",
+      "dispatch": "host"
     },
     {
       "name": "stop_tasks",
@@ -4626,6 +4630,55 @@
       "owner": "ucagent/runtime/control/controller.py",
       "contract": "Queue operator guidance for the next Super workflow planning boundary through the existing instruction contract.",
       "dispatch": "control"
+    },
+    {
+      "name": "pause",
+      "canonical_name": "pause",
+      "owner": "ucagent/runtime/host.py",
+      "target_tests": [
+        "tests/test_runtime_host.py",
+        "tests/test_runtime_operations.py"
+      ],
+      "entrypoints": [
+        "console",
+        "tui",
+        "http_commands"
+      ],
+      "contract": "Pause execution on the next safe boundary.",
+      "symbol_reference_files": [],
+      "dispatch": "host"
+    },
+    {
+      "name": "pause_status",
+      "canonical_name": "pause_status",
+      "owner": "ucagent/runtime/operations.py",
+      "target_tests": [
+        "tests/test_runtime_operations.py"
+      ],
+      "entrypoints": [
+        "console",
+        "tui",
+        "http_commands"
+      ],
+      "contract": "Read the current pause flag.",
+      "symbol_reference_files": [],
+      "dispatch": "operations"
+    },
+    {
+      "name": "clear_pause",
+      "canonical_name": "clear_pause",
+      "owner": "ucagent/runtime/operations.py",
+      "target_tests": [
+        "tests/test_runtime_operations.py"
+      ],
+      "entrypoints": [
+        "console",
+        "tui",
+        "http_commands"
+      ],
+      "contract": "Retain explicit pause-state control; clearing a flag must not silently create a second model operation.",
+      "symbol_reference_files": [],
+      "dispatch": "operations"
     }
   ]
 }

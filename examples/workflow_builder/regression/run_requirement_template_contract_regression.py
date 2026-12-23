@@ -98,15 +98,8 @@ def main() -> None:
         _write_yaml(build_path, build)
 
         weakened = copy.deepcopy(manifest)
-        weakened["required_user_docs"] = [
-            "docs/README.md",
-            "docs/QUICKSTART.md",
-        ]
-        weakened["required_configs"] = [
-            {"path": "config/default.yaml"},
-            {"path": "config/inc.yaml"},
-            {"path": "config/empty.yaml"},
-        ]
+        weakened["required_user_docs"] = ["docs/README.md"]
+        weakened["required_configs"] = [{"path": "config/inc.yaml"}]
         weakened["required_deliverables"] = [
             "完整工作流代码和配置",
             "所有 Checker 及其正反测试",
@@ -127,7 +120,7 @@ def main() -> None:
         assert not passed, result
         assert result["fixed_contract_errors"], result
         assert result["item_shape_errors"], result
-        assert result["forbidden_user_docs"] == ["docs/QUICKSTART.md"], result
+        assert result["fixed_contract_errors"]["required_configs"]["missing"] == ["config.yaml"], result
         assert result["understated_minimums"], result
 
         stdlib_manifest = copy.deepcopy(manifest)
@@ -153,7 +146,7 @@ def main() -> None:
         ), result
 
         undeclared_stage_config = copy.deepcopy(manifest)
-        undeclared_stage_config["required_stages"][0]["config"] = "config/eval.yaml"
+        undeclared_stage_config["required_stages"][0]["config"] = "eval.yaml"
         _write_yaml(manifest_path, undeclared_stage_config)
         passed, result = manifest_checker.do_check()
         assert not passed, result
@@ -165,18 +158,6 @@ def main() -> None:
         _write_yaml(manifest_path, manifest)
         passed, result = _check(workspace)
         assert passed, result
-
-        build["files"]["public"].append(
-            {"path": "docs/quickstart.md", "template": "empty"}
-        )
-        _write_yaml(build_path, build)
-        passed, result = _check(workspace)
-        assert not passed, result
-        assert result["forbidden_quickstart_paths"] == [
-            "docs/quickstart.md"
-        ], result
-        build["files"]["public"].pop()
-        _write_yaml(build_path, build)
 
         manifest["required_templates"] = ["templates/request.yaml"]
         _write_yaml(manifest_path, manifest)

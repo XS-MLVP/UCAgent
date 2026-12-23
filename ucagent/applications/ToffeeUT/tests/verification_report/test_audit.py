@@ -488,7 +488,7 @@ def test_report_population_and_provenance_are_projected_without_copying_source_m
 
 
 @pytest.mark.parametrize("change", ["requested_seed", "runtime", "phase", "contract", "issue"])
-def test_final_rejects_a_summary_of_previous_projection_inputs(project, synthetic_report_evidence, contract_writer, change):
+def test_final_rejects_a_summary_of_previous_projection_inputs(project, synthetic_report_evidence, contract_writer, audit_case_writer, change):
     """Current evidence or maintained-contract changes require regeneration, not stale human views."""
     summarize(project, "Block", "ut_project")
     if change == "requested_seed":
@@ -503,7 +503,7 @@ def test_final_rejects_a_summary_of_previous_projection_inputs(project, syntheti
         plan["scenarios"][0]["completion"] = "Changed planned obligation, not actual completion"
         contract_writer(path, plan)
     else:
-        contract_writer(project / "ut_project/docs/bugs/open/BUG-001-CASE-001-review.md", {
+        audit_case_writer(project / "ut_project/docs/bugs/open/BUG-001-CASE-001-review/report.md", {
             "kind": "issue", "run": synthetic_report_evidence["record"]["run"],
             "nodeids": list(synthetic_report_evidence["cases"]["cases"]), "classification": "unconfirmed",
             "evidence": "New synthetic review claim", "next_action": "Review source"})
@@ -692,15 +692,10 @@ def test_unknown_phase_and_damaged_contract_return_bounded_diagnostics(project):
     assert not result["ok"] and len(result["error"]) <= 2000 and result["next_action"]
 
 
-def test_untyped_historical_issue_notes_are_preserved_but_not_current_triage(project, checked_evidence):
-    """Existing Markdown history/indexes need not be rewritten into the new issue schema."""
-    path = project / "ut_project/docs/bugs/open/README.md"
-    path.parent.mkdir(parents=True)
-    text = "\n# Existing historical notes\n\nPreserve the original evidence.\n"
-    path.write_text(text)
-    assert delivery_data(project, "Block", "ut_project")["status"] == "PASS"
-    node, case = next(iter(checked_evidence["cases"]["cases"].items()))
-    case["status"] = "FAIL"
-    case["phases"]["call"]["outcome"] = "failed"
-    assert delivery_data(project, "Block", "ut_project")["unclassified_failures"] == [node]
-    assert path.read_text() == text
+def test_unregistered_issue_files_cannot_be_silently_ignored(project, checked_evidence):
+    path = project / "ut_project/docs/bugs/open/unregistered.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("Missing registration")
+    with pytest.raises(ValueError, match="unregistered.md"):
+        delivery_data(project, "Block", "ut_project")
+    assert path.read_text() == "Missing registration"

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from ucagent import CommandRequirement, Plugin, PluginWorkflow
 
-from . import __version__
+from ._distribution import REQUIRES_UCAGENT, __version__
 from .checkers import RTL2SpecArtifactsChecker, RTL2SpecGenericArtifactsChecker
 from .documents import require_clean_output
 from .preparation import check_generation_output, prepare_xiangshan
@@ -78,7 +78,7 @@ def get_plugin() -> Plugin:
             "design-document generation with auditable source evidence."
         ),
         root=root,
-        requires_ucagent=">=2.6.0,<4.0.0",
+        requires_ucagent=REQUIRES_UCAGENT,
         python_requirements=("markdown-it-py>=3,<5", "pyslang>=9.1,<10"),
         tool_factories=(create_tools,),
         checkers=(RTL2SpecArtifactsChecker, RTL2SpecGenericArtifactsChecker,

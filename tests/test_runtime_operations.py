@@ -114,7 +114,7 @@ def test_cancellation_keeps_busy_until_uncancellable_model_returns(runtime):
                 owner.execute(command, {"message": "hello", "name": "Tool"}, session)
             assert caught.value.code == "busy"
         with pytest.raises(ControlError, match="Cancellation"):
-            owner.execute("agent_unbreak", {}, session)
+            owner.execute("clear_pause", {}, session)
         pending = owner.close(0)
         assert pending == {"closed": False, "pending": [accepted["id"]]}
     finally:
@@ -182,7 +182,7 @@ def test_failure_releases_slot_and_result_snapshots_are_independent(runtime):
 
 
 def test_pause_and_resume_only_start_work_when_explicitly_requested(runtime):
-    """Pause waits for a safe boundary; unbreak does not create another worker."""
+    """Pause waits for a safe boundary; clearing the pause flag does not create another worker."""
     control, owner, session = runtime
     entered, release = threading.Event(), threading.Event()
 
@@ -195,12 +195,13 @@ def test_pause_and_resume_only_start_work_when_explicitly_requested(runtime):
     operation = owner.execute("loop", {"message": ""}, session)
     try:
         assert entered.wait(2)
-        assert owner.execute("agent_break", {}, session) == {"is_break": True}
+        assert owner.request_pause() and control.agent.is_break()
         assert owner.get(operation["id"])["state"] == "running"
     finally:
         release.set()
     assert owner.wait(operation["id"], 2)["result"]["reason"] == "paused"
-    assert owner.execute("agent_unbreak", {}, session) == {"is_break": False}
+    assert owner.execute("pause_status", {}, session) == {"pause_requested": True}
+    assert owner.execute("clear_pause", {}, session) == {"pause_requested": False}
     assert len(owner.list()) == 1
     control.agent.round_hook = None
     owner.wait(owner.execute("next_round", {}, session)["id"], 2)
@@ -216,7 +217,7 @@ def test_loop_preserves_stall_detection_and_human_wait_reason(runtime):
         agent._need_human = True
 
     control.agent.round_hook = require_human
-    result = owner.wait(owner.execute("continue_with_message", {"message": "review"}, session)["id"], 2)
+    result = owner.wait(owner.execute("loop", {"message": "review"}, session)["id"], 2)
     assert result["state"] == "succeeded"
     assert result["result"] == {"reason": "waiting_human", "invoke_round": 1}
     assert control.agent.stall_updates == [(0, 0)]
@@ -363,7 +364,7 @@ def test_completed_loop_reports_domain_completion_without_an_extra_round(runtime
         agent.exited = True
 
     control.agent.round_hook = finish
-    result = owner.wait(owner.execute("continue", {}, session)["id"], 2)
+    result = owner.wait(owner.execute("loop", {}, session)["id"], 2)
     assert result["state"] == "succeeded"
     assert result["result"] == {"reason": "completed", "invoke_round": 1}
     assert len(control.agent.round_messages) == 1
@@ -426,7 +427,7 @@ def test_pause_or_cancel_before_worker_start_is_not_lost(runtime, cancel):
         if cancel:
             owner.cancel(operation["id"])
         else:
-            owner.execute("agent_break", {}, session)
+            owner.request_pause()
     result = owner.wait(operation["id"], 2)
     assert result["state"] == ("cancelled" if cancel else "succeeded")
     if not cancel:

@@ -58,6 +58,7 @@ class AgentTaskPanel(TaskPanel):
         self.watch(self.screen, "task_width", self._apply_task_width)
         self._apply_task_width(self.screen.task_width)
         self.child_rows = None
+        self._clock_label = self.query_one("#task-list", Static)
         self._clock_snapshot = {}
         self._clock_received = time.monotonic()
         self._clock_timer = None
@@ -76,10 +77,10 @@ class AgentTaskPanel(TaskPanel):
         """Advance a connected stage clock without waiting for remote file or event queries."""
         snapshot = self._clock_snapshot
         mission = snapshot.get("mission")
-        if mission:
+        if mission and self._clock_label.is_attached:
             live = snapshot.get("connected") and snapshot.get("status") in {"running", "validating", "cancelling"}
             delta = max(0, time.monotonic() - self._clock_received) if live else 0
-            self.query_one("#task-list", Static).update(Text.from_ansi("\n".join(format_mission(
+            self._clock_label.update(Text.from_ansi("\n".join(format_mission(
                 mission, use_skills=snapshot.get("use_skills", False), elapsed_delta=delta))))
 
     def update_snapshot(self, snapshot):
@@ -193,7 +194,7 @@ class AgentScreen(Screen):
 
     BINDINGS = [Binding("escape", "back", "Back", priority=True, key_display="ESC",
                         tooltip="Return to the previous screen"),
-                Binding("ctrl+c", "interrupt", "Pause execution", priority=True),
+                Binding("ctrl+c", "interrupt", "Cancel foreground operation", priority=True),
                 Binding("ctrl+q", "back", "Back", priority=True, show=False),
                 Binding("f1", "toggle_help", "Help"),
                 Binding("ctrl+t", "choose_theme", "Theme")]
@@ -440,6 +441,7 @@ class AgentScreen(Screen):
             return
         self.events_refreshing = True
         stream_id = self.stream_id
+        live_events = self.snapshot_data.get("live_events")
         cursors = dict(self.cursors)
         try:
             pages = dict(zip(cursors, await asyncio.gather(*(
@@ -448,9 +450,14 @@ class AgentScreen(Screen):
             latest = self.view.last_snapshot
             if not self._is_current_page() or self.snapshot_data.get("connection_error"):
                 return
-            if stream_id != self.stream_id or (latest and latest.get("stream_id") != stream_id):
+            # Preparation and live output can share one client ID. If the source
+            # changed between the two channel reads, retry both before advancing
+            # either cursor or showing one channel alongside stale diagnostics.
+            if (stream_id != self.stream_id or self.snapshot_data.get("live_events") != live_events
+                    or (latest and (latest.get("stream_id") != stream_id
+                                    or latest.get("live_events") != live_events))):
                 if self.messages_panel.is_attached:
-                    self.call_after_refresh(self.start_event_refresh)
+                    self.call_next(self.start_event_refresh)
                 return
             snapshot = self.snapshot_data
             role = snapshot.get("agent_role", "super").capitalize()
@@ -561,7 +568,7 @@ class AgentScreen(Screen):
             self.console_panel.echo_command(text, sync_to_console=False)
             history_help = ("/subs-next · /subs-previous · /subs-first: Sub history pages\n"
                             if isinstance(self.view, SuperAgentView) else "")
-            self.console_panel.append_output("Enter a registered command or supplemental instruction. Sub guidance goes to its Super.\n" + history_help + "Esc/back: return · Ctrl-C: pause · Ctrl-arrows: resize · F1: shortcuts\n" + ", ".join(sorted(self.command_names())) + "\n", sync_to_console=False)
+            self.console_panel.append_output("Enter a registered command or supplemental instruction. Sub guidance goes to its Super.\n" + history_help + "Esc/back: return · Ctrl-C: cancel foreground operation · pause: pause execution · Ctrl-arrows: resize · F1: shortcuts\n" + ", ".join(sorted(self.command_names())) + "\n", sync_to_console=False)
             return
         try:
             if not self.snapshot_data or self.snapshot_data.get("readonly"):

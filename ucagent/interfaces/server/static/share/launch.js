@@ -6,8 +6,18 @@ const state = {path:'', search:'', selectedPath:null, selectedRoot:null, roots:[
 
 /** Call the authenticated Master API and surface request errors. */
 async function api(path, options={}) {
-  const response=await fetch(path,options), data=await response.json();
-  if(!response.ok) throw new Error(typeof data.detail==='string'?data.detail:JSON.stringify(data.detail||data));
+  const response=await fetch(path,options);
+  if(response.status===401||response.status===403){
+    const error=new Error('Access denied. Check your login and permissions.');
+    error.status=response.status;
+    throw error;
+  }
+  const data=await response.json();
+  if(!response.ok){
+    const error=new Error(typeof data.detail==='string'?data.detail:JSON.stringify(data.detail||data));
+    error.status=response.status;
+    throw error;
+  }
   return data;
 }
 
@@ -35,6 +45,7 @@ async function loadDefinitions(){
   const [config, definitions, roots, env]=await Promise.all([
     api('/api/launch/config'), api('/api/launch/workflows'), api('/api/launch/file-roots'), api('/api/launch/env-preview')
   ]);
+  progress.restore(config.management_root);
   state.workflows=definitions.workflows;
   state.environments=env.items.map(item=>({...item, value:item.masked?'':item.mode==='reference'?item.raw_value:item.value, edited:false}));
   state.roots=roots.roots;
@@ -162,7 +173,7 @@ function updateSelectedDut(){
 function missingRequirements(){
   const missing=[];
   if(byId('batch-mode').checked){
-    if(!state.batchItems.some(item=>item.status!=='success'))missing.push('add YAML files to the Batch queue');
+    if(!state.batchItems.some(item=>!item.receipt))missing.push('add YAML files to the Batch queue');
   }else{
     if(state.selectedPath===null)missing.push('select a DUT directory');
     if(!state.selectedFiles.size)missing.push('select DUT files');
@@ -183,7 +194,7 @@ function missingRequirements(){
   if(!batch&&selectedAgentMode()==='multi'&&!byId('launch-profile').value)missing.push('select a Multi launch profile');
   const env=state.environments.filter(item=>
     !item.key.trim() ||
-    (item.mode==='required' && item.present!=='yes' && !(item.edited && item.value.trim())) ||
+    (item.mode==='required' && (item.edited ? !item.value.trim() : item.present!=='yes')) ||
     (!item.mode && item.source==='custom' && !item.value.trim()));
   if(env.length)missing.push(`configure environment variables: ${env.map(item=>item.key||'unnamed variable').join(', ')}`);
   return missing;
@@ -259,8 +270,17 @@ function collectLaunchSettings(){
   const result={};
   for(const input of document.querySelectorAll('[data-launch-key]')){
     const kind=input.dataset.launchType;
-    if(kind==='boolean')result[input.dataset.launchKey]=input.checked;
-    else if(kind==='array')result[input.dataset.launchKey]=input.value.split('\n').filter(Boolean);
+    if(kind==='optional-boolean'){
+      if(input.value!=='')result[input.dataset.launchKey]=input.value==='true';
+    }else if(kind==='boolean')result[input.dataset.launchKey]=input.checked;
+    else if(kind==='array'){
+      const key=input.dataset.launchKey;
+      const entries=input.value.split('\n').filter(value=>value.trim());
+      if(key==='skip'||key==='unskip'){
+        if(entries.some(value=>!/^[-+]?\d+$/.test(value.trim())))throw new Error(`${key} requires one stage index per line.`);
+        result[key]=entries.map(Number);
+      }else result[key]=entries;
+    }
     else if(kind==='json')result[input.dataset.launchKey]=JSON.parse(input.value);
     else if(kind==='number')result[input.dataset.launchKey]=input.value.trim()?Number(input.value):null;
     else result[input.dataset.launchKey]=input.value;
@@ -338,6 +358,7 @@ function renderDynamicLaunchSettings(config) {
   }
   if(normalEntries.length){
     parts.push(`<div class="grid">${normalEntries.map(([key,value])=>{
+      if(['use_skill','force_todo','use_todo_tools','no_embed_tools'].includes(key)&&value==null)return `<label>${key==='use_skill'?'Use Skill':esc(launchSettingLabel(key))}<select data-launch-key="${esc(key)}" data-launch-type="optional-boolean"><option value="">Use workflow setting</option><option value="true">Enabled</option><option value="false">Disabled</option></select></label>`;
       if(Array.isArray(value))return `<label>${esc(launchSettingLabel(key))}<textarea data-launch-key="${esc(key)}" data-launch-type="array">${esc(value.join('\n'))}</textarea></label>`;
       if(value&&typeof value==='object')return `<label>${esc(launchSettingLabel(key))}<textarea data-launch-key="${esc(key)}" data-launch-type="json">${esc(JSON.stringify(value,null,2))}</textarea></label>`;
       const type=typeof value==='number'||key==='force_stage_index'?'number':'string';
@@ -378,12 +399,24 @@ function addEnvironmentOverride(){
   state.envExpanded=true;renderEnvironmentTable();updatePreview();
 }
 
+/** A batch may replace workflow-specific settings while retaining the operator's model policy. */
+function withModelPolicy(workflowSettings,enabled){
+  if(enabled){
+    if('runtime_options.agent_model_enabled' in workflowSettings||'agent_model_enabled' in (workflowSettings.runtime_options||{})){
+      throw new Error('Set current Agent model in one place only.');
+    }
+    workflowSettings['runtime_options.agent_model_enabled']=enabled==='true';
+  }
+  return workflowSettings;
+}
+
 /** Snapshot settings shared by the preview, individual launch and Batch queue. */
 function sharedLaunchFields(){
+  const workflowSettings=withModelPolicy(objectField('workflow-settings'),byId('agent-model-enabled').value);
   return {agent_mode:selectedAgentMode(),workflow:byId('workflow').value,launch_profile:byId('launch-profile').value,
     backend:byId('backend').value,launch_mode:byId('launch-mode').value,config:byId('config').value.trim(),
     output:byId('output').value.trim(),workspace_base:byId('workspace-base').value.trim(),master:byId('master').disabled?'':byId('master').value.trim(),
-    env:JSON.stringify(collectEnvironmentOverrides()),workflow_settings:JSON.stringify(objectField('workflow-settings')),
+    env:JSON.stringify(collectEnvironmentOverrides()),workflow_settings:JSON.stringify(workflowSettings),
     preparation:JSON.stringify(objectField('preparation')),inputs:JSON.stringify(objectField('inputs')),
     launch_options:JSON.stringify(collectLaunchSettings())};
 }
@@ -442,6 +475,8 @@ function updatePreview(){
   clearTimeout(state.previewTimer);
   const version=++state.previewVersion;
   state.previewFields=null;
+  state.previewDigest=null;
+  if(byId('launch-effective'))byId('launch-effective').textContent='';
   if(byId('batch-mode').checked){
     const missing=updateReadiness();
     byId('launch-preview').textContent=missing.length?'Waiting for required inputs…':'Batch submits each queued YAML as a separate task.';
@@ -476,6 +511,8 @@ function updatePreview(){
       const data=await api('/api/launch/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(fields)});
       if(version!==state.previewVersion)return;
       byId('launch-preview').textContent=data.command;
+      state.previewDigest=data.effective?.source_digest;
+      if(data.effective)byId('launch-effective').textContent=JSON.stringify(data.effective,null,2);
       state.previewFields=JSON.stringify(fields);
       updateReadiness();
       byId('launch').disabled=state.submitting;
@@ -537,6 +574,8 @@ async function applyYaml(rootId,path){
   clearTimeout(state.previewTimer);
   state.previewVersion++;
   state.previewFields=null;
+  state.previewDigest=null;
+  if(byId('launch-effective'))byId('launch-effective').textContent='';
   byId('launch').disabled=true;
   const data=await readYaml(rootId,path);
   if(version!==state.browseVersion)return;
@@ -564,49 +603,98 @@ function selectedYamlPaths(){
 function renderBatchQueue(){
   const busy=state.submitting||state.addingBatch;
   byId('batch-queue').innerHTML=state.batchItems.length?`Batch queue (${state.batchItems.length})<div class="batch-items">${state.batchItems.map((item,index)=>
-    `<span>${esc(item.path)} [${esc(item.status||'queued')}${item.task_id?`: ${esc(item.task_id)}`:''}] ${esc(item.error||'')}
-    <button type="button" data-remove-batch="${index}" ${busy||item.status==='success'?'disabled':''}>×</button></span>`).join('')}</div>`:'Batch queue is empty.';
+    `<span>${esc(item.path)} [${esc(item.status||'queued')}${item.receipt?
+      ` · <a href="${esc(taskReceiptPath(item.receipt))}">${esc(item.receipt.task_id)} · ${esc(item.receipt.client_id)}</a>`:''}] ${esc(item.error||'')}
+    <button type="button" data-remove-batch="${index}" ${busy||item.receipt?'disabled':''}>×</button></span>`).join('')}</div>`:'Batch queue is empty.';
   byId('clear-batch').disabled=busy||!state.batchItems.length;
 }
+/** Keep a key only until the server acknowledges this exact form or batch entry. */
+function pendingSubmission(fields, owner){
+  const snapshot=JSON.stringify(fields);
+  if(owner.pendingLaunch?.snapshot!==snapshot){
+    const bytes=crypto.getRandomValues(new Uint8Array(16));
+    owner.pendingLaunch={snapshot,digest:owner.previewDigest,key:Array.from(bytes,n=>n.toString(16).padStart(2,'0')).join('')};
+  }
+  return owner.pendingLaunch;
+}
+
+async function submitLaunch(fields, owner){
+  pendingSubmission(fields,owner);
+  const form=new FormData();
+  for(const [key,value] of Object.entries(fields))form.append(key,value??'');
+  if(owner.pendingLaunch.digest)form.append('source_digest',owner.pendingLaunch.digest);
+  form.append('submission_key',owner.pendingLaunch.key);
+  let result;
+  try{
+    result=await api('/api/launch/start',{method:'POST',body:form});
+  }catch(error){
+    // An explicit form rejection allows a corrected request. A transport
+    // failure or missing receipt leaves admission uncertain.
+    if(error.status===400||error.status===422)delete owner.pendingLaunch;
+    throw error;
+  }
+  if(!result.task?.task_id||!result.task.client_id)throw new Error('Missing task receipt. Inspect Tasks or retry this submission.');
+  delete owner.pendingLaunch;
+  return result;
+}
+
+function taskReceiptPath(task){
+  return '/task/?task_id='+encodeURIComponent(task.task_id)+'&expected_client_id='+encodeURIComponent(task.client_id);
+}
+
+const progress=createLaunchProgress({get:api, panel:byId('launch-progress'),linkFor:taskReceiptPath,
+  storage:{getItem:key=>sessionStorage.getItem(key),setItem:(key,value)=>sessionStorage.setItem(key,value)},document});
+byId('dismiss-progress').onclick=()=>progress.clear();
+byId('agent-model-enabled').onchange=()=>updatePreview();
+
 async function launchTask(){
   if(state.submitting||state.addingBatch)return;
   const button=byId('launch');button.disabled=true;
+  let submittedFields=null;
   try{
     if(byId('batch-mode').checked){
       if(!state.batchItems.length)throw new Error('Add YAML files to the Batch queue first');
       state.submitting=true;
       // Use one snapshot for the entire batch, even if the form changes during a request.
-      const shared=sharedLaunchFields();
-      const failures=[];
+      const shared=sharedLaunchFields(), modelPolicy=byId('agent-model-enabled').value;
       for(let index=0;index<state.batchItems.length;index++){
-        const item=state.batchItems[index];if(item.status==='success')continue;
+        const item=state.batchItems[index];if(item.receipt)continue;
         const retry=item.status==='failed';
         item.status='running';item.error='';renderBatchQueue();
         try{
-          if(retry)Object.assign(item,await readYaml(item.root_id,item.path),{status:'running'});
+          if(retry&&!item.pendingLaunch)Object.assign(item,await readYaml(item.root_id,item.path),{status:'running'});
           const settings=item.fields.workflow&&item.fields.workflow!==shared.workflow
             ?{workflow_settings:'{}',inputs:'{}',preparation:'{}'}:{};
           const request={...shared,...settings,...item.fields,dut_name:item.fields.dut_name||'',
             source_root:item.root_id,source_path:item.source_path,
             source_files:JSON.stringify(item.source_files),source_categories:JSON.stringify(item.source_categories),upload_id:''};
+          if(settings.workflow_settings||item.fields.workflow_settings){
+            request.workflow_settings=JSON.stringify(withModelPolicy(JSON.parse(request.workflow_settings),modelPolicy));
+          }
           if(request.agent_mode==='multi'&&!item.fields.launch_mode)request.launch_mode='process';
           if(request.agent_mode!==shared.agent_mode&&!item.fields.backend)request.backend='';
           if(request.agent_mode==='single')request.launch_profile='';
-          const form=new FormData();
-          for(const [key,value] of Object.entries(request))form.append(key,value??'');
           setResult(`Submitting Batch ${index+1}/${state.batchItems.length} · ${item.path}`);
-          const data=await api('/api/launch/start',{method:'POST',body:form});
+          if(!item.pendingLaunch){
+            const preview=await api('/api/launch/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)});
+            item.previewDigest=preview.effective?.source_digest;
+            if(preview.effective)byId('launch-effective').textContent=JSON.stringify(preview.effective,null,2);
+          }
+          const data=await submitLaunch(item.pendingLaunch?JSON.parse(item.pendingLaunch.snapshot):request,item);
+          // Even a failed execution has been admitted. Only Launch → Resume Task can retry it.
+          item.receipt={task_id:data.task.task_id,client_id:data.task.client_id};
+          progress.track(data.task,true);
           if(data.status==='failed')throw new Error(data.task.error||data.task.process_status);
           item.status='success';
-          item.task_id=data.task.task_id;
         }catch(error){
-          item.status='failed';item.error=error.message;
-          failures.push(`${item.path}: ${error.message}`);
+          item.status='failed';item.error=error.message+(item.pendingLaunch?' Submission unconfirmed. Retry unchanged to check the same request.':'');
         }
         renderBatchQueue();
       }
-      const task_ids=state.batchItems.filter(item=>item.status==='success').map(item=>item.task_id);
-      byId('launch-response').textContent=JSON.stringify({task_ids,failures},null,2);
+      const failures=state.batchItems.filter(item=>item.status==='failed').map(item=>`${item.path}: ${item.error}`);
+      const receipts=state.batchItems.filter(item=>item.receipt).map(item=>item.receipt);
+      const task_ids=receipts.map(row=>row.task_id);
+      byId('launch-response').textContent=JSON.stringify({task_ids,receipts,failures},null,2);
       if(failures.length)setResult(failures.join('\n'),'failure');
       else setResult(`Batch accepted · ${task_ids.join(', ')}`,'success');
       return;
@@ -614,12 +702,13 @@ async function launchTask(){
     if(state.selectedPath===null)throw new Error('Select a DUT directory from the source path');
     if(missingRequirements().length)throw new Error(`Complete required settings: ${missingRequirements().join('; ')}`);
     state.submitting=true;
-    const fields=launchFields(),form=new FormData();
+    const fields=launchFields();
     if(JSON.stringify(fields)!==state.previewFields)throw new Error('Wait for the current command preview and review it before launching.');
-    for(const [key,value] of Object.entries(fields))form.append(key,value??'');
-    setResult('Submitting task…');const data=await api('/api/launch/start',{method:'POST',body:form});
+    setResult('Submitting task…');
+    const data=await submitLaunch(fields,state);
+    progress.track(data.task);
+    submittedFields=JSON.stringify(fields);
     byId('launch-response').textContent=JSON.stringify(data,null,2);const task=data.task,taskId=task.task_id;
-    if(data.status==='failed')throw new Error(task.error||task.process_status||'Task launch failed');
     if(fields.upload_id){
       state.roots=state.roots.filter(root=>root.id!==fields.source_root);
       const select=byId('source-root');
@@ -627,13 +716,22 @@ async function launchTask(){
       fillSourceRoots(selected);
       if(selected===fields.source_root)select.onchange();
     }
-    setResult(`Task ${taskId} accepted · ${task.process_status}`,'success');
-    const link=document.createElement('a');link.href=`/task/?task_id=${encodeURIComponent(taskId)}`;link.textContent='Open task';byId('result').append(document.createTextNode(' · '),link);
-  }catch(error){byId('launch-response').textContent=error.message;setResult(error.message,'failure');}
+    if(data.status==='failed')setResult(`Task ${taskId} · ${task.client_id} · ${task.error||task.process_status||'Task launch failed'}`,'failure');
+    else setResult(`Task ${taskId} accepted · ${task.client_id} · ${task.process_status}`,'success');
+    const link=document.createElement('a');link.href=taskReceiptPath(task);link.textContent='Open task';byId('result').append(document.createTextNode(' · '),link);
+  }catch(error){byId('launch-response').textContent=error.message;setResult(error.message+(state.pendingLaunch?' Submission unconfirmed. Retry unchanged to check the same request.':''),'failure');}
   finally{
     state.submitting=false;
     renderBatchQueue();
-    updatePreview();
+    // An upload may already be consumed. Allow reconciliation using the
+    // reviewed fields, while any intervening edit still requires a preview.
+    if(state.pendingLaunch&&state.previewFields===state.pendingLaunch.snapshot&&!byId('batch-mode').checked){
+      button.disabled=false;
+    }else if(submittedFields && state.previewFields===submittedFields){
+      state.previewFields=null;
+      button.disabled=true;
+      byId('launch-readiness').textContent='Task submitted. Edit the inputs to preview another task.';
+    }else updatePreview();
   }
 }
 
@@ -726,7 +824,7 @@ byId('upload-files-input').onchange=async event=>{
 };
 byId('apply-yaml').onclick=async()=>{try{const paths=selectedYamlPaths();if(paths.length!==1)throw new Error('Select exactly one YAML file to apply');await applyYaml(state.currentRoot.id,paths[0]);}catch(error){byId('yaml-status').textContent=error.message;}};
 byId('batch-queue').addEventListener('click',event=>{const index=event.target.dataset.removeBatch;if(index===undefined||state.submitting||state.addingBatch)return;state.batchItems.splice(Number(index),1);renderBatchQueue();updatePreview();});
-byId('clear-batch').onclick=()=>{if(state.submitting||state.addingBatch)return;state.batchItems=[];byId('yaml-status').textContent='';renderBatchQueue();updatePreview();};
+byId('clear-batch').onclick=()=>{if(state.submitting||state.addingBatch)return;progress.clear(true);state.batchItems=[];byId('yaml-status').textContent='';renderBatchQueue();updatePreview();};
 byId('add-batch-yaml').onclick=async()=>{
   const root=state.currentRoot,button=byId('add-batch-yaml');
   if(state.submitting||button.disabled)return;
@@ -781,5 +879,3 @@ for(const field of document.querySelectorAll('#task-name,#dut-name,#config,#outp
 for(const field of document.querySelectorAll('#backend,#launch-profile')){
   field.addEventListener('change',updatePreview);
 }
-
-loadDefinitions().catch(error=>setResult(error.message,'failure'));

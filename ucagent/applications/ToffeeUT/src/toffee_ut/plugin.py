@@ -5,7 +5,7 @@ from pathlib import Path
 import ucagent
 from ucagent import Plugin
 
-from . import __version__
+from ._distribution import REQUIRES_UCAGENT, __version__
 from .checkers import (ToffeeUTAdoptionAssetChecker, ToffeeUTAdoptionHandoffChecker,
                        ToffeeUTAdoptionTaskChecker, ToffeeUTCandidateFixChecker,
                        ToffeeUTCaseReproductionChecker, ToffeeUTChecker, ToffeeUTCoverageBatchChecker,
@@ -24,7 +24,7 @@ def get_plugin():
     root = Path(__file__).resolve().parent
     # The bundled copy ships with its exact host, including untagged development wheels.
     bundled = Path(ucagent.__file__).resolve().parent / "applications/ToffeeUT/src/toffee_ut"
-    host_requirement = ">=2.6.0,<4.0.0"
+    host_requirement = REQUIRES_UCAGENT
     if not ucagent.SOURCE_TREE_RUNTIME and root == bundled:
         host_requirement = f"=={ucagent.__version__}"
     return Plugin(

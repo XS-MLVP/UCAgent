@@ -190,7 +190,14 @@ class VerifyAgent:
 
 
 
+    def require_backend(self):
+        """Only model-facing actions acquire the current execution session."""
+        if getattr(self, "execution_session", None) is not None:
+            return self.execution_session.acquire()
+        return self.backend
+
     def get_current_tips(self):
+        self.require_backend()
         if self._tool__call_error:
             return {"messages": copy.deepcopy(self._tool__call_error)}
         tips = self._continue_msg
@@ -264,9 +271,7 @@ class VerifyAgent:
             "version": self.__version__,
             "seed": self.seed,
             "dut_name": self.dut_name,
-            "DUT": self.dut_name,
             "config_file": self.config_file,
-            "config_arg": self.config_file,
             "workflow_config_file": self.workflow_config_file,
             "workflow_ref": self.workflow_ref,
             "applications": list(self.applications),
@@ -343,7 +348,7 @@ class VerifyAgent:
 
 
     def get_work_config(self):
-        return self.backend.get_work_config()
+        return self.require_backend().get_work_config()
 
     def pre_run(self):
         time_start = self._time_start = time.time()
@@ -493,7 +498,7 @@ class VerifyAgent:
         if service is not None:
             service.chat(msg)
             return
-        self.do_work({"messages": [self.backend.get_human_message(msg)]}, self.get_work_config())
+        self.do_work({"messages": [self.require_backend().get_human_message(msg)]}, self.get_work_config())
 
     def get_interaction_status(self):
         """Get the status of the interaction logic"""
@@ -590,6 +595,8 @@ class VerifyAgent:
             else:
                 self.do_work_values(instructions, config)
         except Exception as work_error:
+            if self.backend is None:
+                raise
             recovered_tool_calls = 0
             try:
                 recovered_tool_calls = self.backend.recover_pending_tool_calls(work_error)
@@ -610,7 +617,7 @@ class VerifyAgent:
 
     def messages_get_raw(self):
         """Get the messages from the agent's state."""
-        return self.backend.messages_get_raw()
+        return self.backend.messages_get_raw() if self.backend is not None else []
 
     def messages_count(self):
         """Get the count of messages in the agent's state."""
@@ -625,7 +632,7 @@ class VerifyAgent:
                 "count": len(messages),
                 "size": sum(len(m.text) for m in messages),
                 "last_20type": ">".join([m.type for m in messages[-20:]]),
-                "to_llm": self.backend.get_statistics(),
+                "to_llm": self.backend.get_statistics() if self.backend is not None else {},
             }
         )
 
@@ -642,14 +649,14 @@ class VerifyAgent:
         messages = self.messages_get_raw()
         if not messages:
             return
-        self.backend.prepare()
+        self.require_backend().prepare()
         self.message_manage_node.force_summary(messages)
 
     def status_info(self):
-        messages = self.backend.messages_get_status()
+        messages = self.backend.messages_get_status() if self.backend is not None else []
         msg_c = len(messages)
         msg_s = sum(len(message.text) for message in messages)
-        msg_stat = self.backend.get_statistics()
+        msg_stat = self.backend.get_statistics() if self.backend is not None else {}
         provider_usage_by_source = msg_stat.get("provider_usage", {})
         provider_usage = provider_usage_by_source.get("all", {})
         provider_usage_available = provider_usage.get("responses_with_usage", 0) > 0
@@ -708,8 +715,9 @@ class VerifyAgent:
         stats = OrderedDict(
             {
                 "UCAgent": self.__version__,
-                "LLM": self.backend.model_name(),
-                "Temperature": self.backend.temperature(),
+                "LLM": self.backend.model_name() if self.backend is not None else self.cfg.agent.backend.key_name,
+                "ModelState": self.execution_session.state,
+                "Temperature": self.backend.temperature() if self.backend is not None else None,
                 "IsBreak": self.is_break(),
                 "Stream": self.stream_output,
                 "Seed": self.seed,
@@ -717,9 +725,9 @@ class VerifyAgent:
                 "MessageCount": msg_c,
                 "MessageSize": msg_s,
                 "Interaction Mode": self.interaction_mode,
-                "AI-Message": self.backend._stat_msg_count_ai,
-                "Tool-Message": self.backend._stat_msg_count_tool,
-                "Sys-Message": self.backend._stat_msg_count_system,
+                "AI-Message": getattr(self.backend, "_stat_msg_count_ai", None),
+                "Tool-Message": getattr(self.backend, "_stat_msg_count_tool", None),
+                "Sys-Message": getattr(self.backend, "_stat_msg_count_system", None),
                 "ProviderTokens": provider_tokens,
                 "Context": context_status,
                 "Compression": compression_status,

@@ -40,11 +40,10 @@ def _available_port() -> int:
         sock.close()
 
 
-def _mcp_options(*, file_tools=None, plugin_tools=None, logger=None):
-    """Supply explicit tool, configuration and log dependencies without a debugger."""
+def _mcp_options(*, file_tools=None, plugin_tools=None):
+    """Supply the tools and configuration used by a standalone service."""
     return {"tools": list(plugin_tools or []) + list(file_tools or []),
-            "cfg": Config({"mcp_server": {"init_prompt": "lifecycle test"}, "tools": {}}),
-            "logger": logger}
+            "cfg": Config({"mcp_server": {"init_prompt": "lifecycle test"}, "tools": {}})}
 
 
 def test_mcp_start_waits_until_http_endpoint_is_reachable():
@@ -472,29 +471,39 @@ def short_socket_dir():
         yield Path(directory)
 
 
-def test_mcp_logging_bridge_is_thread_scoped_and_removed_on_stop(caplog):
-    """MCP never patches getLogger, and a stopped TUI logger cannot accumulate handlers."""
-    received = []
-    get_logger = logging.getLogger
-    loggers = [get_logger(name) for name in ('uvicorn.error', 'uvicorn.access')]
+def test_mcp_logging_is_owned_by_runtime_and_restored_on_shutdown(caplog):
+    """Each service inherits its own output context and does not add logger handlers."""
+    from ucagent.runtime.events import EventBuffer
+    from ucagent.runtime.output import OUTPUT_OWNER, OutputBuffer
+
+    loggers = [logging.getLogger(name) for name in ("uvicorn.error", "uvicorn.access")]
     for logger in loggers:
         caplog.set_level(logging.DEBUG, logger=logger.name)
-    before = [tuple(logger.handlers) for logger in loggers]
-    logger = SimpleNamespace(log=lambda *args, **kwargs: received.append(args))
-    server = McpServer(**_mcp_options(logger=logger), port=_available_port())
+    original = [tuple(logger.handlers) for logger in loggers]
+    owners = [OutputBuffer(events=EventBuffer()) for _ in range(2)]
+    server = McpServer(**_mcp_options(), port=_available_port())
     try:
-        for _ in range(2):
-            ok, message = server.start(timeout=3)
-            assert ok, message
-            assert logging.getLogger is get_logger
-            # Custom UI sinks receive service diagnostics only; access logs stay system output.
-            assert len(loggers[0].handlers) == len(before[0]) + 1
-            assert tuple(loggers[1].handlers) == before[1]
-            loggers[0].warning('different-server-thread')
-            assert not any('different-server-thread' in str(record) for record in received)
-            assert server.stop(timeout=2)[0] is True
-            assert [tuple(logger.handlers) for logger in loggers] == before
-        assert any('Uvicorn running' in str(record) for record in received)
+        for owner in owners:
+            owner.install()
+        installed = [tuple(logger.handlers) for logger in loggers]
+        for owner in owners:
+            token = OUTPUT_OWNER.set(owner)
+            try:
+                ok, message = server.start(timeout=5)
+                assert ok, message
+            finally:
+                OUTPUT_OWNER.reset(token)
+            assert [tuple(logger.handlers) for logger in loggers] == installed
+            assert server.stop(timeout=3)[0]
+            assert [tuple(logger.handlers) for logger in loggers] == installed
+        for owner in owners:
+            rows = owner.events.read("system")["data"]
+            started = [row for row in rows if "Uvicorn running" in row["text"]]
+            assert len(started) == 1
+            assert started[0]["source"] == "service" and started[0]["scope"] == "instance"
     finally:
         if server.is_running:
-            server.stop(timeout=2)
+            server.stop(timeout=3)
+        for owner in owners:
+            owner.close()
+    assert [tuple(logger.handlers) for logger in loggers] == original

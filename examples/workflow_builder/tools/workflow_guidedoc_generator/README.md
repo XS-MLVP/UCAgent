@@ -4,7 +4,7 @@
 ## 作用
 
 该组件把 `.workflow/guidedoc_specs/*.yaml` 转换为 Agent 使用的 `guide_doc/*.md`
-或用户使用的 `docs/*.md`。开启注册时，先在 `config.yaml` 中确认 `runtime_options.guide_docs`
+或用户使用的 `docs/*.md`。开启注册时，先在 `config.yaml` 中确认 `template_overwrite.guide_docs`
 是路径列表（初始可为 `[]`），每项为非空字符串。生成器只追加尚未登记的 `guide_doc` 路径，
 不注册 `user_doc`。若报 `GUIDEDOC-GEN-CONFIG-001`，修正列表后再生成。
 
@@ -80,7 +80,7 @@ python -m examples.workflow_builder.tools.workflow_guidedoc_generator.cli exampl
 
 ## 验证
 
-生成后运行 `make check_docs`，检查产物和章节；如果开启注册，确认 GuideDoc 路径出现在 `config.yaml` 的 `runtime_options.guide_docs` 中。
+生成后运行 `make check_docs`，检查产物和章节；如果开启注册，确认 GuideDoc 路径出现在 `config.yaml` 的 `template_overwrite.guide_docs` 中。
 
 固定用户文档还必须满足格式契约：README 提供文档地图和快速入口，快速启动提供
 `make configure`、`make check`、`make run`，输入输出文档覆盖

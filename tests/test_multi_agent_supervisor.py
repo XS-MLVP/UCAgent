@@ -370,14 +370,15 @@ def test_dynamic_split_cannot_drop_configured_output_rules(tmp_path):
         value._startup_cleanup.close()
 
 
-def test_blank_super_fails_explicitly_without_automatic_fallback(tmp_path):
+def test_disabled_super_fails_explicitly_without_automatic_fallback(tmp_path):
     """A status-only server never pretends that fixed framework dispatch is model planning."""
-    value = make_agent(tmp_path)
+    value = make_agent(tmp_path, config_overrides={"runtime_options.agent_model_enabled": False})
     try:
-        with pytest.raises(ValueError, match="non-blank"):
+        with pytest.raises(ValueError, match="disabled"):
             value.get_tool_by_name("StartWorkflow").invoke({})
-        value.one_loop()
-        assert value.multi_agent.workflow_state == "failed"
+        with pytest.raises(ValueError, match="disabled"):
+            value.one_loop()
+        assert value.backend is None
         assert not value.multi_agent.plans
     finally:
         value._startup_cleanup.close()

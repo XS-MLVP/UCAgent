@@ -38,7 +38,6 @@ SWARM_OVERRIDE := --override launch.default_args.launch_mode=docker_swarm \
                   --override launch.cluster.docker_network=$(SWARM_NETWORK) \
                   --override launch.cluster.image=$(subst @,@@,$(SWARM_IMAGE)) \
                   --override launch.cluster.master_ip=$(SWARM_MASTER_SERVICE)
-#                 --override launch.default_args.extra_args[0:0]=@base64:LS1vdmVycmlkZQpzdGFnZVstMV0ubmVlZF9odW1hbl9jaGVjaz1UcnVl
 
 # Forward names only; Docker obtains the values from the environment.
 SWARM_FORWARD_ENV := OPENAI_MODEL OPENAI_API_KEY OPENAI_API_BASE \
@@ -134,7 +133,7 @@ swarm_master: swarm_init ## Deploy Master as a Docker Swarm service
 		$(SWARM_MASTER_UCAGENT_MOUNT) \
 		--workdir /workspace/UCAgent \
 		$(SWARM_IMAGE) \
-		sh -c "tail -f /dev/null | $(SWARM_MASTER_CMD) --export-cmd-api --as-master-persist $(SWARM_MASTER_PERSIST) --as-master 0.0.0.0:$(SWARM_MASTER_PORT) $(SWARM_OVERRIDE) $(ARGS)"
+		sh -c "tail -f /dev/null | $(SWARM_MASTER_CMD) $(SWARM_MASTER_PERSIST) --export-cmd-api --as-master 0.0.0.0:$(SWARM_MASTER_PORT) $(SWARM_OVERRIDE) $(ARGS)"
 	@echo "Waiting for $(SWARM_MASTER_SERVICE) to start..."
 	@host="$(SWARM_MASTER_HOST)"; \
 	if [ -z "$$host" ]; then \

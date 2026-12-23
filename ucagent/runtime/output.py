@@ -175,21 +175,6 @@ class StreamBridge:
         return getattr(self._original, name)
 
 
-class MessageHandler(logging.Handler):
-    """Forward MCP diagnostic records through an injected runtime sink."""
-
-    def __init__(self, sink):
-        """Bind the callback without changing process-global logging configuration."""
-        super().__init__()
-        self.sink = sink
-        self.setFormatter(logging.Formatter("[%(levelname)s] %(message)s"))
-
-    def emit(self, record):
-        """Preserve record formatting and exception details in the message transcript."""
-        with output_context(level=record.levelname):
-            self.sink(self.format(record))
-
-
 class ServiceLogHandler(logging.Handler):
     """Route Uvicorn records before formatting while preserving existing terminal handlers."""
 

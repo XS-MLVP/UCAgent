@@ -5,17 +5,19 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from ucagent import UCTool
 
-from .core import ToolGenerationError, generate_tools, generate_tools_from_specs
+from .core import ExistingPolicy, ToolGenerationError, generate_tools, generate_tools_from_specs
 
 
-class WorkflowToolGeneratorArgs(BaseModel):
+class WorkflowToolGeneratorArgs(BaseModel, extra="forbid"):
+    """Request an explicit mode and file replacement policy."""
     workflow_root: str = Field(description="Generated workflow root, relative to UCAgent workspace by default.")
-    mode: str = Field(
+    mode: Literal["base", "from_spec"] = Field(
         default="base",
         description="Generation mode: 'base' generates explicitly named built-in tools; 'from_spec' generates tool code from tool_spec files.",
     )
@@ -27,9 +29,8 @@ class WorkflowToolGeneratorArgs(BaseModel):
         default_factory=list,
         description="Tool spec paths to consume in from_spec mode, relative to workflow_root unless absolute.",
     )
-    overwrite: bool = Field(default=False, description="Overwrite existing tool spec/code files.")
-    existing_policy: str | None = Field(
-        default=None,
+    existing_policy: ExistingPolicy = Field(
+        default="create_only",
         description=(
             "Existing source policy: create_only preserves all existing files; "
             "refresh_scaffold replaces only an unchanged generator-owned scaffold; "
@@ -65,15 +66,13 @@ class WorkflowToolGenerator(UCTool):
         mode: str = "base",
         tools: list[str] | None = None,
         spec_paths: list[str] | None = None,
-        overwrite: bool = False,
-        existing_policy: str | None = None,
+        existing_policy: ExistingPolicy = "create_only",
         update_config: bool = True,
         run_manager=None,
     ) -> str:
         root = self._resolve_workflow_root(workflow_root)
         try:
-            mode_value = (mode or "base").strip().lower()
-            if mode_value in {"base", "builtin", "builtins"}:
+            if mode == "base":
                 if not tools:
                     return (
                         "TOOL-GEN-NAME-002: base mode requires explicit tools. "
@@ -82,15 +81,13 @@ class WorkflowToolGenerator(UCTool):
                 report = generate_tools(
                     root,
                     tool_names=tools,
-                    overwrite=overwrite,
                     existing_policy=existing_policy,
                     update_config=update_config,
                 )
-            elif mode_value in {"from_spec", "spec", "tool_spec"}:
+            elif mode == "from_spec":
                 report = generate_tools_from_specs(
                     root,
                     spec_paths=spec_paths or [],
-                    overwrite=overwrite,
                     existing_policy=existing_policy,
                     update_config=update_config,
                 )

@@ -3,6 +3,8 @@
 from importlib import import_module
 from typing import Any
 
+from ._distribution import __version__
+
 
 _EXPORT_GROUPS = {
     "performance": (
@@ -69,7 +71,6 @@ _EXPORTS = {
 }
 
 __all__ = sorted(_EXPORTS)
-__version__ = "0.4.7"
 
 
 def __getattr__(name: str) -> Any:

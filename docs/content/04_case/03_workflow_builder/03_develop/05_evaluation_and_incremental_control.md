@@ -30,7 +30,7 @@
 
 `IncrementalCandidateStager` 把正式文件复制到本轮 attempt 的 `candidate/` 目录。部署器随后校验候选与预期改动效果、备份旧版本，并用同目录临时文件原子替换正式文件。最终的静态审计、`make check` 与专项测试都在部署后的 `workflow/` 上执行。
 
-被替换的旧版本归档在 `tmp/inc_runs/<run_id>/history/<change_id>/before/<target>`，`eval/applied_changes.json` 记录目标路径、备份路径、哈希、时间和 run ID。执行显式恢复时，被替换的当前正式版本则会另存到 `tmp/change_history/<restore_id>/before/<target>`（该目录下也可能留有早先归档）。
+被替换的旧版本归档在 `tmp/inc_runs/<run_id>/history/<change_id>/before/<target>`，`eval/applied_changes.json` 记录目标路径、备份路径、哈希、时间和 run ID。执行显式恢复时，被替换的当前正式版本则会另存到 `tmp/inc_runs/<restore_id>/history/before/<target>`。
 
 ## 状态机终止条件
 

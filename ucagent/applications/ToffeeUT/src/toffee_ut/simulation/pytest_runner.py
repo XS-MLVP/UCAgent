@@ -37,13 +37,9 @@ def runtime_info():
     except (ImportError, metadata.PackageNotFoundError) as error:
         raise ValueError("无法导入 toffee 或读取 Toffee 版本，测试运行环境不可用；"
                          "请让运维人员修复 ToffeeUT 环境后重试。") from error
-    for legacy in ("pytoffee", "toffee-test"):
-        try:
-            metadata.version(legacy)
-        except metadata.PackageNotFoundError:
-            continue
-        raise ValueError("测试运行环境同时安装了冲突的旧发行包，无法确定实际生效的 Toffee；"
-                         "请让运维人员移除冲突包并修复 ToffeeUT 环境后重试。")
+    expected = metadata.distribution("uc-toffee").locate_file("toffee/__init__.py")
+    if not toffee.__file__ or Path(toffee.__file__).resolve() != Path(expected).resolve():
+        raise ValueError("Toffee 的加载路径与当前安装的发行包冲突，请让运维人员检查测试环境后重试。")
     if (version not in SUPPORTED_TOFFEE
             or not all(hasattr(toffee, key) for key in ("Execution", "CoverGroupDef", "Scoreboard"))):
         raise ValueError("当前测试运行环境不兼容（Toffee 版本不在受支持范围，或缺少 Execution/CoverGroupDef/Scoreboard）；"

@@ -821,3 +821,49 @@ def test_sub_viewer_belongs_to_one_attempt(manager):
             with pytest.raises(XpraError, match="does not exist"):
                 operation(key, actor=other)
     assert manager.delete(key, actor=actor)["deleted"]
+
+
+@pytest.mark.parametrize("proxied", [False, True])
+def test_sub_viewer_keeps_its_attempt_in_browser_links(cmd_server, tmp_path, proxied):
+    """Bind waveform navigation and Xpra browser grants to the visible Sub URL."""
+    from ucagent.util.waveform_viewer import build_waveform_metadata, write_waveform_metadata
+
+    child = tmp_path / "worker"
+    child.mkdir()
+    (child / "signal.vcd").write_bytes(b"waveform")
+    meta, payload, _ = build_waveform_metadata(child, "signal.vcd")
+    write_waveform_metadata(child, meta, payload)
+    cmd_server._console_capture.events.identity.update(agent_role="super", client_id="run-A")
+    cmd_server.agent.multi_agent = SimpleNamespace(sub_workspace=lambda actor, attempt: (child, True))
+    prefix = "/api/local-actors/run-A/worker/1"
+    service = cmd_server
+    if proxied:
+        port = _start_listener(cmd_server)
+        service = MasterApiServer(workspace=str(tmp_path / "master"), host="127.0.0.1", port=0, sock="",
+            password="master-test", cfg=Config({"launch": {"file_browser_roots": []}}))
+        service._tasks["task-1"] = dict(task_id="task-1", client_id="run-A", launch_mode="process",
+            cmd_api=dict(status="running", base_url_internal=f"http://127.0.0.1:{port}", password=cmd_server.password))
+        prefix = "/task/task-1/execution/run-A/cmd" + prefix
+    try:
+        with TestClient(service._app) as client:
+            client.auth = ("user", service.password)
+            dispatch = client.get(prefix + "/wave/", params={"meta": meta}, follow_redirects=False)
+            assert dispatch.status_code == 303 and dispatch.headers["location"].startswith("../surfer/?meta=")
+            redirect = client.get(prefix + "/surfer", follow_redirects=False)
+            assert redirect.status_code == 307 and redirect.headers["location"] == prefix + "/surfer/"
+            assert client.get(prefix + "/api/waveform/metadata", params={"meta": meta}).json() == payload
+            session = cmd_server._xpra.create(sys.executable, actor=("worker", 1))
+            base = prefix + "/api/xpra/sessions/" + session["id"]
+            grant = client.post(base + "/connect")
+            assert grant.status_code == 204, grant.text
+            assert "Path=" + base + "/client/" in grant.headers["set-cookie"]
+            client.auth = None
+            with client.websocket_connect(base + "/client/", headers={"origin": "http://testserver"},
+                                          subprotocols=["binary"]) as ws:
+                ws.send_bytes(b"sub-viewer")
+                assert ws.receive_bytes() == b"sub-viewer"
+    finally:
+        if proxied:
+            for session in list(service._proxy_sessions.values()):
+                asyncio.run(session.close())
+            service.stop()

@@ -46,7 +46,7 @@ def test_global_payload_digest_matches_master_recomputation(runtime, sample, tmp
     runtime.catalog.plugins = {"sample-app": sample, "toffee-ut": helper}
     runtime.catalog.entries["sample-app:analyze"] = SimpleNamespace(
         owner=sample, workflow=sample.plugin.workflows[0], unavailable=None)
-    runtime.start_super(dict(workflow="sample-app:analyze", dut_name="dut",
+    runtime.start_workflow(dict(workflow="sample-app:analyze", dut_name="dut",
         source_workspace=str(runtime.workspace), instruction="Verify"), applications=applications)
     req = next(body for _, path, body in runtime.client.calls if path == "/api/tasks")
     master = MasterApiServer(workspace=str(tmp_path / "master"), cfg=Config({}).freeze())
@@ -181,5 +181,27 @@ def test_cluster_keeps_installed_provider_without_host_mount(sample, tmp_path, m
             {"workspace_dir": str(tmp_path), "use_zip_workspace": True}, "docker")
         assert json.loads(context["env"][CONFIG_APPLICATION_SOURCES_ENV]) == {"installed-app": "installed-app"}
         assert context["mounts"] == []
+    finally:
+        server.stop()
+
+
+@pytest.mark.parametrize("mode", ["docker", "docker_swarm", "k8s"])
+def test_cluster_worker_grant_stays_out_of_commands_and_diagnostics(tmp_path, mode):
+    server = MasterApiServer(workspace=str(tmp_path / "master"), cfg=Config({"launch": {}}).freeze())
+    try:
+        workspace = tmp_path / "task"
+        workspace.mkdir()
+        grant = {"task_id": "task-1", "client_id": "run-1", "agent_role": "single",
+                 "master": "master:8000 fixture-grant", "workspace": str(workspace),
+                 "launch_config": {"layers": [], "overrides": [{"skill.use_skill": False}]}}
+        log = tmp_path / "diagnostic.txt"
+        task = {"task_id": "task-1", "cli_args_structured": {"worker": grant},
+                "stdout_log_path": str(log), "resolved_command": [
+                    "python", "ucagent.py", str(workspace), "DUT", "--master", "observer:8765", "fixture-observer"]}
+        context = server._cluster_launch_context(task, {}, {"workspace_dir": str(workspace)}, mode)
+        assert json.loads(context["env"]["UCAGENT_CLUSTER_WORKER"]) == grant
+        assert "fixture-grant" not in str(context["command"])
+        assert "observer:8765" in str(context["command"])
+        assert "fixture-grant" not in log.read_text() and "fixture-observer" not in log.read_text()
     finally:
         server.stop()
