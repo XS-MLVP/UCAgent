@@ -8,6 +8,7 @@ import ucagent.util.functions as fc
 
 from ucagent.core.tools.skill import _list_skills, list_skills_in_format
 from ucagent.core.backends.base import NonRetryableBackendError
+from ucagent.core.process import ProcessDispatcher
 
 import time
 import math
@@ -63,10 +64,14 @@ class VerifyAgent:
         ] = None,
         plugin_runtime_config_keys: Optional[List[str]] = None,
         *,
+        processes: ProcessDispatcher | None = None,
         _task_configuration=None,
         _run_backend_startup=True,
     ):
-        """Construct a task through the shared preparation and component assembly path."""
+        """Construct a task with an optional dispatcher for process calls from tools.
+
+        Each Agent gets its own local default when processes is omitted.
+        """
         parameters = locals().copy()
         from ucagent.core.agent.construction import initialize_agent
         del parameters["self"]
