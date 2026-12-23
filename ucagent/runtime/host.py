@@ -1,7 +1,6 @@
 """Application lifetime, human waiting and ordered resource shutdown without a UI."""
 
 from contextlib import ExitStack, contextmanager
-import logging
 import signal
 import threading
 import time
@@ -9,7 +8,7 @@ import time
 from ucagent.runtime.control.commands import create_registry, SessionCommands
 from ucagent.runtime.control.controller import Controller, ControlError, public_data
 from ucagent.runtime.operations import OperationExecutor, TERMINAL_STATES
-from ucagent.runtime.output import OutputBuffer, MessageHandler, OUTPUT_OWNER
+from ucagent.runtime.output import OutputBuffer, OUTPUT_OWNER
 from ucagent.runtime.events import EventBuffer
 from ucagent.runtime.views.local import LocalViews
 from ucagent.util.output import OUTPUT_METADATA, OUTPUT_RECORDED, OUTPUT_SINK
@@ -23,9 +22,10 @@ class RuntimeHost:
     """Own one agent and coordinate controls, execution, services and final cleanup."""
 
     def __init__(self, agent, *, controller=None, operations=None, services=None,
-                 mode="console", exit_on_completion=False, shutdown_timeout=5, force_exit=None):
+                 mode="console", exit_on_completion=False, shutdown_timeout=5, force_exit=None,
+                 workflow_owner_url=None):
         """Assemble injected owners without starting workers or touching terminal state."""
-        if mode not in {"console", "service", "master", "once"}:
+        if mode not in {"console", "service", "once"}:
             raise ValueError("Unknown runtime mode")
         if getattr(agent, "runtime_host", None) is not None:
             raise ControlError("already_attached", "Agent already belongs to a runtime host.")
@@ -39,6 +39,7 @@ class RuntimeHost:
         self.services.controller = self.controller
         self.force_exit = force_exit
         self.mode = mode
+        self.workflow_owner_url = workflow_owner_url
         self.exit_on_completion = exit_on_completion
         self.shutdown_timeout = lifecycle_timeout(shutdown_timeout)
         self.instance_state = "starting"
@@ -62,16 +63,16 @@ class RuntimeHost:
         from ucagent.util.log import multi_log_settings
         from uuid import uuid4
         from ucagent.util.config import Config
-        multi = agent.cfg.get_value("runtime_options", Config({})).get_value("agent_mode", "single") == "multi"
-        self.log_settings = multi_log_settings() if multi else {}
+        split_logs = (agent.cfg.get_value("agent_run.agent_role") == "global"
+                      or agent.cfg.get_value("runtime_options", Config({})).get_value("agent_mode", "single") == "multi")
+        self.log_settings = multi_log_settings() if split_logs else {}
         if self.log_settings:
             self.log_settings["run_id"] = uuid4().hex
-        self.events = EventBuffer(log_output=multi)
+        self.events = EventBuffer(log_output=split_logs)
         self.output = OutputBuffer(events=self.events)
         self.messages = OutputBuffer()
         self.startup = StartupCommands(self)
         self._previous_message_handler = None
-        self._previous_mcps_logger = None
         self._message_handler_installed = False
         self._cleanup = [self.output.close, self.restore_messages]
         self._close_requested = False
@@ -122,6 +123,13 @@ class RuntimeHost:
                 self._interrupt_handlers.pop(name, None)
                 self._interrupt_handlers[name] = interrupt
             if messages:
+                if not self._message_views:
+                    self._prior_suppression = (
+                        getattr(self.agent, "suppress_tool_result_messages", False),
+                        getattr(self.agent, "suppress_human_message_echo", False))
+                    self.agent.suppress_tool_result_messages = True
+                    if getattr(self, "agent_sessions", None) is not None:
+                        self.agent.suppress_human_message_echo = True
                 self._message_views.add(name)
         self._wake.set()
 
@@ -130,7 +138,11 @@ class RuntimeHost:
         with self._lock:
             self._controls.discard(name)
             self._interrupt_handlers.pop(name, None)
-            self._message_views.discard(name)
+            if name in self._message_views:
+                self._message_views.remove(name)
+                if not self._message_views:
+                    (self.agent.suppress_tool_result_messages,
+                     self.agent.suppress_human_message_echo) = self._prior_suppression
         self._wake.set()
 
     @property
@@ -166,25 +178,14 @@ class RuntimeHost:
                 OUTPUT_OWNER.reset(owner)
                 OUTPUT_RECORDED.reset(recorded)
 
-    def service_message(self, text):
-        """Retain MCP diagnostics as system output instead of model messages."""
-        from ucagent.util.output import output_context
-        owner = OUTPUT_OWNER.set(self.output)
-        try:
-            with output_context(source="service", kind="log", level=OUTPUT_METADATA.get().get("level", "INFO")):
-                self.output.emit(str(text) + "\n")
-        finally:
-            OUTPUT_OWNER.reset(owner)
-
     def restore_messages(self):
-        """Release the agent message and MCP logger bindings during instance shutdown."""
+        """Release the agent message binding during instance shutdown."""
         if self._message_handler_installed:
             if self._previous_message_handler is None:
                 self.agent.unset_message_echo_handler()
             else:
                 self.agent.set_message_echo_handler(self._previous_message_handler)
             self._message_handler_installed = False
-        self.agent._mcps_logger = self._previous_mcps_logger
 
     def add_cleanup(self, callback):
         """Register instance-owned terminal or log restoration in reverse acquisition order."""
@@ -197,20 +198,15 @@ class RuntimeHost:
                 raise ControlError("invalid_state", "Runtime has already started or closed.")
             self.output.install()
             self._previous_message_handler = getattr(self.agent, "message_echo_handler", None)
-            self._previous_mcps_logger = getattr(self.agent, "_mcps_logger", None)
             setter = getattr(self.agent, "set_message_echo_handler", None)
             if setter is not None:
                 setter(self.message_echo)
                 self._message_handler_installed = True
-            logger = logging.Logger("ucagent.messages", level=logging.INFO)
-            logger.addHandler(MessageHandler(self.service_message))
-            logger.runtime_output = self.output
-            logger.propagate = False
-            self.agent._mcps_logger = logger
             self.instance_state = "ready"
             self._thread = threading.Thread(target=self._supervise, name="ucagent-runtime", daemon=True)
             self._thread.start()
-        if self.agent.is_exit():
+        # Managed launches must connect to the scheduling Master before finalizing a restored run.
+        if not self.workflow_owner_url and self.agent.is_exit():
             self.complete_mission()
         self._wake.set()
         return self.snapshot()
@@ -219,6 +215,9 @@ class RuntimeHost:
         """Detach instance, execution and mission state without waiting for domain calls."""
         with self._lock:
             return public_data({"instance": self.instance_state, "execution": self.execution_state,
+                                "awaiting_finalization": bool(self.workflow_owner_url and self.instance_state == "ready"
+                                    and self.task_outcome == "completed" and not self.exit_on_completion
+                                    and self.mode != "once"),
                                 "stop_reason": self.stop_reason,
                                 "task_outcome": self.task_outcome, "close_reason": self.close_reason,
                                 "exit_code": self.exit_code, "errors": self.errors, "warnings": self.warnings,
@@ -234,9 +233,7 @@ class RuntimeHost:
         with self._lock:
             if self.instance_state in {"closing", "closed", "failed"} or self.task_outcome == "completed":
                 return self.snapshot()
-        self.agent.set_break(True)
-        service = getattr(self.agent, "multi_agent", None)
-        active = bool(self.operations._model_id or (service is not None and service.has_active()))
+        active = self.operations.request_pause()
         with self._lock:
             self.execution_state = "pausing" if active else "paused"
             self.stop_reason = None
@@ -252,11 +249,15 @@ class RuntimeHost:
             self.agent._is_exit = True
         if self.exit_on_completion or self.mode == "once":
             self.request_shutdown("mission_completed")
+        elif self.workflow_owner_url:
+            self.output.emit("Workflow stages complete. Run shutdown to finish and submit evidence to Master.\n")
         self._wake.set()
 
     def reopen_mission(self):
         """Resume tracking after completed stages have been invalidated."""
         with self._lock:
+            if self.task_outcome != "completed" or self.instance_state != "ready":
+                return
             self.task_outcome = None
             self.execution_state = "idle"
             self.stop_reason = None
@@ -289,9 +290,9 @@ class RuntimeHost:
             return
         status = self.shutdown_status()
         self.output.emit("Shutdown grace period expired; waiting for: " + "; ".join(status["pending"])
-                         + ". Continue waiting or enter q force to terminate without further cleanup.\n")
+                         + ". Continue waiting or enter shutdown force to terminate without further cleanup.\n")
 
-    def request_shutdown(self, reason="quit", *, exit_code=0):
+    def request_shutdown(self, reason="shutdown", *, exit_code=0):
         """Stop admission once and start one grace deadline without blocking the caller."""
         with self._lock:
             first = not self._close_requested
@@ -308,7 +309,7 @@ class RuntimeHost:
             self.operations.stop_accepting()
             self.services.stop_accepting()
             self.output.emit(f"Shutting down: cancelling tasks; grace period {self.shutdown_timeout:g}s. "
-                             "Console remains available for q / q force.\n")
+                             "Console remains available for shutdown / shutdown force.\n")
             self._shutdown_timer.start()
         self._wake.set()
         # Failed startup still closes in the background so force-exit remains usable.
@@ -321,7 +322,9 @@ class RuntimeHost:
 
     def execute(self, command, arguments, session):
         """Handle lifetime commands through the same registry as other entrypoints."""
-        if command == "quit":
+        if command == "pause":
+            return self.pause()
+        if command == "shutdown":
             if arguments.get("force"):
                 if self.force_exit is None:
                     raise ControlError("unavailable", "This runtime does not own process termination.")
@@ -436,29 +439,33 @@ class RuntimeHost:
 
     def _finalize_workflow_receipt(self):
         """Write a final receipt only after all workflow writers and operations have drained."""
-        from ucagent.core.multi_agent.global_agent.result import write_workflow_run_result
+        from ucagent.core.task.result import write_workflow_run_result
         state = self.snapshot()
         complete = state.get("task_outcome") == "completed" or self.close_reason == "mission_completed"
         status = "succeeded" if complete and not self.errors else "failed"
-        if not complete and not self.errors and state.get("task_outcome") != "failed" and self.close_reason in {"quit", "signal", "forced_exit", "console_eof"}:
+        if not complete and not self.errors and state.get("task_outcome") != "failed" and self.close_reason in {"shutdown", "signal", "forced_exit", "console_eof"}:
             status = "cancelled"
         failure = "; ".join(f"{row['step']}: {row['message']}" for row in self.errors)
         self._workflow_receipt = write_workflow_run_result(
             self.agent, status, error=None if status == "succeeded" else failure or self.close_reason)
+
+    def workflow_owner(self, client_id):
+        """Use the scheduling endpoint and execution identity for both reservation and delivery."""
+        owner = self.services.connections().get(self.workflow_owner_url)
+        if owner is None or owner.agent_id != client_id:
+            raise RuntimeError("No connection to the scheduled workflow owner")
+        return owner
 
     def _report_workflow_receipt(self):
         """Require durable Master acceptance before sending the final exit heartbeat."""
         receipt = getattr(self, "_workflow_receipt", None)
         if receipt is None:
             return
-        clients = self.services.connections()
-        if not clients:
-            raise RuntimeError("Managed workflow has no Master connection for its final receipt")
-        for client in clients.values():
-            ok, message = client.report_records({"record_type": "workflow_result", "data_key": receipt.client_id,
-                                                 "payload": receipt.model_dump()})
-            if not ok:
-                raise RuntimeError(message)
+        owner = self.workflow_owner(receipt.client_id)
+        ok, message = owner.report_records({"record_type": "workflow_result", "data_key": receipt.client_id,
+                                            "payload": receipt.model_dump()})
+        if not ok:
+            raise RuntimeError(message)
 
     def _shutdown(self):
         """Drain operations before persistence, sync, services and restoration; retain pending owners."""

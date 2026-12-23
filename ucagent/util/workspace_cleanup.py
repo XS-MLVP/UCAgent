@@ -1,6 +1,6 @@
 """Remove workspaces and repository artifacts for Make and the clean-workspace CLI."""
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import fcntl
 import os
 from pathlib import Path
@@ -33,10 +33,13 @@ def _walk_error(error):
     raise error
 
 
-def _remove_workspace(root, *, scope, force=False):
+@contextmanager
+def removal_guard(root, *, scope, force=False):
     """Apply the selected root, task or CLI policy while holding all deletion locks."""
+    root = _workspace_path(root)
     if not root.exists():
-        return False
+        yield False
+        return
     with ExitStack() as locks:
         if not force:
             locked = locks.enter_context(directory_scope(root, exclusive=True, create=False))
@@ -47,7 +50,7 @@ def _remove_workspace(root, *, scope, force=False):
                 raise ValueError(f"Not a managed workspace: {root}. Expected a real .ucagent directory")
             try:
                 identity = read_workspace_identity(root)  # Prepared directories may have no identity yet.
-                if scope == 'task' and identity and identity['mode'] == 'multi':
+                if scope == 'task' and identity and identity['kind'] == 'global':
                     raise ValueError("Expected a Single or Super task")
             except ValueError as error:
                 raise ValueError(f"Invalid workspace identity at {root}: {error}") from error
@@ -58,10 +61,10 @@ def _remove_workspace(root, *, scope, force=False):
             current = Path(current)
             if (directories or files) and not os.access(current, os.W_OK | os.X_OK):
                 raise PermissionError(f"Cannot clean protected directory: {current}. Restore its original permissions first.")
-            if scope == 'cli' and current != root and '.ucagent' in directories:
+            if scope != 'root' and current != root and '.ucagent' in directories:
                 identity = current / '.ucagent/workspace.json'
                 if ((current / 'global/.ucagent/global.json').exists() or identity.is_symlink()
-                        or (identity.exists() and read_workspace_identity(current)['mode'] != 'super')):
+                        or (identity.exists() and (scope == 'task' or read_workspace_identity(current).get('agent_mode') != 'multi'))):
                     raise ValueError(f"Nested workspace must be cleaned separately first: {current}")
             if force:
                 continue
@@ -78,17 +81,39 @@ def _remove_workspace(root, *, scope, force=False):
                     raise RuntimeError(f"Workspace is in use: {lock}. Stop its controllers and tasks before cleaning") from error
                 if not os.path.samestat(os.fstat(fd), lock.lstat()):
                     raise RuntimeError(f"Runtime lease changed during cleanup: {lock}")
-        shutil.rmtree(root)
-    return True
+        yield True
+
+
+def _remove_workspace(root, *, scope, force=False):
+    """Delete only while the directory and all nested writer leases are held."""
+    with removal_guard(root, scope=scope, force=force) as present:
+        if present:
+            shutil.rmtree(root)
+        return present
+
+
+def has_task_store(root):
+    """Route numbered tasks with durable management state through the sole writer."""
+    path = Path(root) / '.ucagent/master_db/management.sqlite3'
+    if any(entry.is_symlink() for entry in (path, path.parent, path.parent.parent)):
+        raise ValueError(f"Management metadata must not contain symlinks: {path}")
+    if path.is_file() and path.stat().st_size > 0:
+        return True
+    if any((path.parent / name).exists() for name in ('writer.lock', 'connection.json')):
+        raise ValueError(f"Management database unavailable: {path}")
+    return False
 
 
 def clean_workspace(workspace):
     """Delete one stopped, managed workspace without deleting independent nested workspaces."""
-    return _remove_workspace(_workspace_path(workspace), scope='cli')
+    target = _workspace_path(workspace)
+    if is_numbered_task_id(target.name.partition('@')[0]) and has_task_store(target.parent):
+        raise ValueError(f"Use ucagent delete {target.parent} {target.name} for a managed task")
+    return _remove_workspace(target, scope='cli')
 
 
-def clean_task(workspace, name):
-    """Delete one unambiguous numbered task, optionally requiring its full directory name."""
+def task_cleanup_target(workspace, name):
+    """Resolve a single canonical directory without accepting a path or ambiguous task number."""
     root = _workspace_path(workspace)
     task_id = name.partition('@')[0]
     if not is_numbered_task_id(task_id) or '/' in name:
@@ -102,12 +127,12 @@ def clean_task(workspace, name):
     # Preparation can leave a directory without identity metadata. Its name must
     # still satisfy the same contract as a newly allocated task.
     if target.name == task_id:
-        return False, target
+        return target
     parts = target.name.split('@')
     if len(parts) not in (4, 5):
         raise ValueError(f"Invalid task directory name: {target.name}")
     target = task_directory(root, task_id, parts[1], f"{parts[2]}:{parts[3]}", *parts[4:])
-    return _remove_workspace(_workspace_path(target), scope='task'), target
+    return _workspace_path(target)
 
 
 _CACHE_DIRS = {'__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache'}
@@ -206,7 +231,14 @@ def main(argv=None):
             raise ValueError(f"Not a UCAgent source repository: {root}")
         if args.command != 'cache':
             if args.command == 'task':
-                removed, target = clean_task(args.workspace, args.name)
+                import sys
+                target = task_cleanup_target(args.workspace, args.name)
+                if has_task_store(target.parent):
+                    # The standalone cleaner starts with -S. Re-enter the checkout with
+                    # normal dependencies for an authenticated request to its Master.
+                    os.execv(sys.executable, [sys.executable, "-B", "-m", "ucagent", "delete",
+                                              str(target.parent), args.name, "--yes"])
+                removed = target.name != args.name.partition('@')[0] and _remove_workspace(target, scope='task')
             else:
                 target = _workspace_path(args.workspace)
                 removed = _remove_workspace(target, scope='root', force=args.force)

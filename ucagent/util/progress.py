@@ -48,7 +48,7 @@ def switch_progress_config(info_path, target_config, *, launch_root, identity=No
     """Switch only the resolved checkpoint, under the caller's controller lease."""
     info = Path(info_path)
     current = read_progress(info)
-    previous = str(current.get("config_file") or current.get("config_arg") or "").strip()
+    previous = str(current.get("config_file") or "").strip()
     target = str(target_config or "").strip()
     source_key = _config_path(launch_root, previous)
     target_key = _config_path(launch_root, target)
@@ -60,13 +60,13 @@ def switch_progress_config(info_path, target_config, *, launch_root, identity=No
         saved = read_progress(restore) if restore else {}
         if saved:
             restored = True
-            saved_config = saved.get("config_file") or saved.get("config_arg") or ""
+            saved_config = saved.get("config_file") or ""
             if _config_path(launch_root, saved_config) != target_key:
                 raise ValueError(f"Configuration mismatch in progress backup: {restore}")
         if backup:
             atomic_json(backup, current)
         if not restored and not clear:
-            saved = {"config_file": target, "config_arg": target}
+            saved = {"config_file": target}
         if not clear:
             for key, value in (identity or {}).items():
                 saved.setdefault(key, value)

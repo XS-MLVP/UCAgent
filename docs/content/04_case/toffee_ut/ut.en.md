@@ -27,7 +27,7 @@ Scoped tasks track progress separately from the full workflow while sharing proj
 
 ## 3. Launch and check evidence for this run
 
-Skip `prepare-workspace` for an existing single project. The command below launches the default workflow—add `--config` as needed for your scope and original project settings. To enable automatic failure reproduction after delivery, [configure follow-up](options.md#case-followup) before launching.
+The command below launches the default workflow—add `--config` as needed for your scope and original project settings. To enable automatic failure reproduction after delivery, [configure follow-up](options.md#case-followup) before launching.
 
 ```bash
 ucagent toffee-ut /abs/workspace MyDUT --output ut_project \

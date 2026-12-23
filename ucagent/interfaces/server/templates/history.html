@@ -29,25 +29,21 @@ async function load() {
   const params = new URLSearchParams(location.search);
   const task = params.get('task'), client = params.get('client'), sub_id = params.get('sub');
   if (!task || !client) throw new Error('Task and execution identities are required.');
-  const scoped=location.pathname?.endsWith('/'+'api/session/history/');
-  const root=scoped?location.pathname.slice(0,-'api/session/history/'.length):'';
-  if(scoped){
-    document.getElementById('back').textContent='Back to Global';
-    document.getElementById('back').href=root;
-  }else document.getElementById('back').href = `/task/#task-${encodeURIComponent(task)}`;
+  document.getElementById('back').href = `/task/#task-${encodeURIComponent(task)}`;
   const path = `/api/task/${encodeURIComponent(task)}/` + (sub_id
     ? `sub/${encodeURIComponent(client)}/${encodeURIComponent(sub_id)}` : `execution/${encodeURIComponent(client)}`);
-  const actor=new URLSearchParams({task_id:task,client_id:client,sub_id:sub_id||'',live:'false'});
-  const response = await fetch(scoped?root+'api/session/actor?'+actor:path);
+  const attempt=params.get('attempt');
+  if(sub_id && !/^[1-9][0-9]*$/.test(attempt||''))throw Error('Select a specific Sub attempt from history.');
+  const response = await fetch(path+(sub_id?'?attempt='+attempt:''));
   if (!response.ok) throw new Error(`Unable to read execution: HTTP ${response.status}`);
   const data = await response.json();
-  const base = scoped?data:data.sub || data.task;
+  const base = data.sub || data.task;
   const row = base.display_snapshot ?? base.runtime_snapshot ?? base;
   const byId=id=>document.getElementById(id);
   for(const row of [...(base.agents||[]),...(base.children||[])]){
     const link=element('a',row.display_name||row.sub_id||row.task_id);
     const next=new URLSearchParams(params);
-    if(row.sub_id)next.set('sub',row.sub_id);
+    if(row.sub_id){next.set('sub',row.sub_id);next.set('attempt',row.sub_attempt);}
     link.href='?'+next;
     byId('actors').append(link,' · ');
   }
@@ -57,13 +53,12 @@ async function load() {
       query.set('client_id',client);
       if(!query.has('after'))query.set('recent','true');
       if(sub_id){query.set('sub_id',sub_id);query.set('sub_attempt',base.sub_attempt);}
-      if(scoped)query.set('task_id',task);
-      const endpoint=scoped?root+'api/session/events':`/api/task/${encodeURIComponent(task)}/events`;
+      const endpoint=`/api/task/${encodeURIComponent(task)}/events`;
       const response=await fetch(endpoint+'?'+query);
       if(!response.ok)throw Error('Execution transcript unavailable');
       return response.json();
     }});
-  const copies=!scoped&&Array.isArray(base.saved_files);
+  const copies=Array.isArray(base.saved_files);
   const files=copies?base.saved_files:Object.keys(base.artifacts||{});
   for(const name of files){
     const entry=element('div','');
@@ -74,9 +69,9 @@ async function load() {
   if(!files.length)byId('artifacts').textContent=base.archive_error||'No saved artifacts available.';
   byId('viewer').disabled=!files.length;
   byId('viewer').onclick=async()=>{
-    const response=await fetch((scoped?root+'api/session/viewer?':'/api/history/viewer?')+params,{method:'POST'});
+    const response=await fetch('/api/history/viewer?'+params,{method:'POST'});
     const data=await response.json();
-    if(response.ok)location.assign(scoped?root+data.url.slice(1):data.url);
+    if(response.ok)location.assign(data.url);
     else byId('viewer-status').textContent=data.detail;
   };
   document.getElementById('title').textContent = base.display_name || `${task} · ${sub_id || client}`;

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ucagent.runtime.task_queue import WAITING_TASK_STATUS
-from ucagent.runtime.task_contracts import TaskNotFound
+from ucagent.runtime.task_contracts import StaleExecution, TaskNotFound, TaskUnavailable, task_controls
 
 import asyncio
 import copy
@@ -13,6 +13,7 @@ import base64
 import json
 import mimetypes
 import os
+import time
 import pathlib
 import shutil
 import shlex
@@ -22,8 +23,10 @@ from urllib.parse import quote, urlencode
 from fastapi import WebSocketException
 from ucagent.util.log import warning
 from ucagent.util.workspace_archive import WorkspaceArchiveError
+from ucagent.util.workspace_identity import IDENTITY_VERSION, is_numbered_task_id
 
 from ucagent.interfaces.server.api_master.common import (
+    validate_task_arguments,
     BaseModel,
     Body,
     Depends,
@@ -35,7 +38,6 @@ from ucagent.interfaces.server.api_master.common import (
     Query,
     Request,
     Response,
-    StaleExecution,
     WebSocket,
     WebSocketDisconnect,
     _CONTAINER_LAUNCH_MODES,
@@ -45,12 +47,10 @@ from ucagent.interfaces.server.api_master.common import (
     _fix_reported_tcp_url,
     _is_text_file,
     _master_log,
-    _normalize_launch_mode_list,
     _now,
     _path_is_under,
     _plain_config_value,
     _rewrite_html,
-    _strip_ansi,
     _sync_reported_service_tcp_url,
     _task_logs_for_display,
 )
@@ -60,132 +60,70 @@ class RoutesMixin:
     """Master HTTP and WebSocket routes, authentication, and UI resources."""
 
     def _stop_managed_task(self, task_id, *, expected_client_id=None, force=False):
-        """Request graceful shutdown and fall back to executor termination when needed."""
-        with self._launch_lock:
-            try:
-                task = self._get_task(task_id)
-            except KeyError as error:
-                raise HTTPException(status_code=404, detail=str(error)) from error
-            if expected_client_id is not None and task["client_id"] != expected_client_id:
-                raise HTTPException(409, "Stale client_id; inspect the current task before stopping")
-            if task["process_status"] in {"stopped", "failed"}:
-                return {"status": "ok", "task": self._task_public(task), "message": "Task already stopped"}
-            if task.get("observed"):
-                from ucagent.runtime.task_contracts import TaskUnavailable
-                try:
-                    result = self._single_endpoint(task).request("POST", "/api/cmd",
-                        params={"expected_client_id": task["client_id"]}, body={"cmd": "shutdown"})
-                except (ValueError, TaskUnavailable) as error:
-                    raise HTTPException(409, str(error)) from error
-                if result["data"]["state"] in {"failed", "cancelled"}:
-                    raise HTTPException(409, "Single rejected shutdown")
-                return {"status": "ok", "task": self._task_public(task), "message": "Shutdown requested"}
-            task["stop_requested"] = True
-            if task["process_status"] == "preparing":
-                self._preparation_jobs[task_id].cancelled.set()
-                return {"status": "ok", "task": self._task_public(task), "message": "Preparation is draining"}
-            if task["process_status"] == WAITING_TASK_STATUS:
-                task["process_status"] = "stopped"
-                task["task_outcome"] = "cancelled"
-                workspace = self._workspaces.get(task["workspace_id"], {})
-                if workspace.get("workflow_preparation", {}).get("status") == "pending":
-                    task["preparation_failure"] = {"phase": "queued", "next_action": "Retry preparation to start the task."}
-                task["finished_at"] = _now()
-                self._mark_task_services_stopped(task)
-                self._append_task_log(task["stderr_log_path"], "Task removed from the waiting queue before it started.")
-                self._save_db()
-                return {"status": "ok", "task": self._task_public(task), "message": "Task removed from waiting queue"}
-            if task["process_status"] == "stopping" and not force:
-                return {"status": "ok", "task": self._task_public(task), "message": "Task is still draining"}
-            graceful = False
-            if (not force and task.get("agent_role") in {"single", "super"}
-                    and task.get("cmd_api", {}).get("status") == "running"):
-                import requests
-                try:
-                    response = requests.post(self._cmd_proxy_url(task, "api/cmd"), json={"cmd": "shutdown"},
-                        params={"expected_client_id": task["client_id"]},
-                        headers=self._build_proxy_headers(task["cmd_api"].get("password", ""), {}), timeout=5)
-                    if response.status_code == 409:
-                        task.pop("stop_requested", None)
-                        raise HTTPException(409, "Execution changed. Refresh the task before stopping.")
-                    response.raise_for_status()
-                    result = response.json()
-                    graceful = (isinstance(result, dict) and result.get("status") == "accepted"
-                                and isinstance(result.get("data"), dict)
-                                and result["data"].get("state") in ("queued", "running", "succeeded"))
-                except (requests.RequestException, ValueError) as error:
-                    self._append_task_log(task["stderr_log_path"], f"Graceful shutdown unavailable: {error}")
-            task["process_status"] = "stopping"
-            if graceful:
-                # Allow the child to restore protected paths and publish its final snapshot.
-                task["shutdown_deadline"] = _now() + 30
-            else:
-                task.pop("shutdown_deadline", None)
-                self._terminate_task(task, force=force)
-            self._mark_dirty()
-            return {"status": "ok", "task": self._task_public(task)}
+        """Translate transport-independent shutdown decisions to the operator API."""
+        try:
+            task, message = self.management.stop_task(
+                task_id, expected_client_id=expected_client_id, force=force,
+                shutdown=self._request_child_shutdown, terminate=self._terminate_task)
+        except KeyError as error:
+            raise HTTPException(404, str(error)) from error
+        except (StaleExecution, TaskUnavailable) as error:
+            raise HTTPException(409, str(error)) from error
+        result = {"status": "ok", "task": self._task_public(task)}
+        if message:
+            result["message"] = message
+        return result
 
-    def _orphan_task_id(self, agent):
-        """Read the task prefix from a live Agent workspace below this Master's root."""
-        workspace = str((agent.get("extra") or {}).get("workspace") or "").strip()
-        if not workspace:
-            return ""
-        path = pathlib.Path(os.path.abspath(workspace))
-        if path.parent != pathlib.Path(self.workspace):
-            return ""
-        task_id = path.name.split("@", 1)[0]
-        return task_id if re.fullmatch(r"task-[1-9][0-9]*", task_id) else ""
+    def _request_child_shutdown(self, task):
+        """Send a fenced control request without changing the task record."""
+        if task.get("observed"):
+            try:
+                result = self._single_endpoint(task).request("POST", "/api/cmd",
+                    params={"expected_client_id": task["client_id"]}, body={"cmd": "shutdown"})
+            except ValueError as error:
+                raise TaskUnavailable(str(error)) from error
+            if result["data"]["state"] in {"failed", "cancelled"}:
+                raise TaskUnavailable("Single rejected shutdown")
+            return True
+        import requests
+        try:
+            response = requests.post(self._cmd_proxy_url(task, "api/cmd"), json={"cmd": "shutdown"},
+                params={"expected_client_id": task["client_id"]},
+                headers=self._build_proxy_headers(task["cmd_api"].get("password", ""), {}), timeout=5)
+            if response.status_code == 409:
+                raise StaleExecution("Execution changed. Refresh the task before stopping.")
+            response.raise_for_status()
+            result = response.json()
+            return (isinstance(result, dict) and result.get("status") == "accepted"
+                    and isinstance(result.get("data"), dict)
+                    and result["data"].get("state") in ("queued", "running", "succeeded"))
+        except StaleExecution:
+            raise
+        except (requests.RequestException, ValueError) as error:
+            self._append_task_log(task["stderr_log_path"], f"Graceful shutdown unavailable: {error}")
+            return False
 
     def stop_verification_tasks(self, task_id=None):
-        """Stop active managed tasks and live task Agents whose records were removed."""
-        if task_id is not None and not re.fullmatch(r"task-[1-9][0-9]*", str(task_id)):
+        """Only stop executions selected from this Master's managed task records."""
+        if task_id is not None and not is_numbered_task_id(task_id):
             raise ValueError("Expected a task ID such as task-2")
         with self._launch_lock:
-            process_statuses = ("unknown", "pending", "waiting", "preparing", "starting", "running", "stopping")
-            tasks = {task["task_id"]: task for task in self._tasks.select(status=process_statuses)
-                     if task.get("agent_role") in {"single", "super"}}
-            for task in self._tasks.select(status=("running",)):
-                if task.get("observed") and task.get("agent_role") == "single":
-                    tasks[task["task_id"]] = task
-            target_ids = [task_id] if task_id else list(tasks)
-            results = []
-            handled = set()
-            for current_id in target_ids:
-                task = tasks.get(current_id)
-                if task is not None:
-                    try:
-                        result = self._stop_managed_task(current_id)
-                        results.append({"task_id": current_id, "state": "stop_requested",
-                                        "message": result.get("message", "Shutdown requested")})
-                    except HTTPException as error:
-                        results.append({"task_id": current_id, "state": "failed", "message": str(error.detail)})
-                    except Exception as error:
-                        results.append({"task_id": current_id, "state": "failed", "message": str(error)})
-                    handled.add(current_id)
-            with self._agents_lock:
-                agents = [dict(agent) for agent in self._agents.values()
-                          if agent.get("id") != "self" and self._agent_is_online(agent)]
-            for agent in agents:
-                orphan_id = self._orphan_task_id(agent)
-                if not orphan_id or orphan_id in handled or (task_id and orphan_id != task_id):
-                    continue
-                handled.add(orphan_id)
-                try:
-                    import requests
-                    response = requests.post(self._agent_cmd_proxy_url(agent, "api/cmd"),
-                        json={"cmd": "shutdown"}, params={"expected_client_id": agent["id"]},
-                        headers=self._build_proxy_headers(agent.get("cmd_api_password", ""), {}), timeout=5)
-                    response.raise_for_status()
-                    payload = response.json()
-                    if payload.get("status") != "accepted" or payload.get("data", {}).get("state") not in {
-                            "queued", "running", "succeeded"}:
-                        raise ValueError("Agent rejected shutdown")
-                    results.append({"task_id": orphan_id, "state": "stop_requested", "message": "Shutdown requested"})
-                except (HTTPException, requests.RequestException, ValueError) as error:
-                    results.append({"task_id": orphan_id, "state": "failed", "message": str(error)})
-            if task_id and not handled:
+            statuses = ("unknown", "pending", "waiting", "preparing", "starting", "running", "stopping")
+            targets = [(row["task_id"], row["client_id"]) for row in self._tasks.select(status=statuses)
+                       if row.get("agent_role") in {"single", "super"} and task_id in (None, row["task_id"])]
+            if task_id and not targets:
                 raise ValueError(f"No running verification task found for '{task_id}'")
-            return {"requested": len(results), "tasks": results}
+        results = []
+        for key, client in targets:
+            try:
+                result = self._stop_managed_task(key, expected_client_id=client)
+                results.append({"task_id": key, "state": "stop_requested",
+                                "message": result.get("message", "Shutdown requested")})
+            except HTTPException as error:
+                results.append({"task_id": key, "state": "failed", "message": str(error.detail)})
+            except (ValueError, RuntimeError, OSError) as error:
+                results.append({"task_id": key, "state": "failed", "message": str(error)})
+        return {"requested": len(results), "tasks": results}
 
     def _build_app(self):  # noqa: C901
         """Build the authenticated Master application and its HTTP and WebSocket routes."""
@@ -214,7 +152,7 @@ class RoutesMixin:
         security = HTTPBasic(auto_error=False)
         proxy_timeout = aiohttp.ClientTimeout(total=120, connect=3, sock_connect=3, sock_read=120)
         from ucagent.interfaces.server.api_cmd.transport import (
-            XpraBrowserAccess, validate_workspace_query, validate_workspace_selector,
+            XpraBrowserAccess, validate_workspace_query,
         )
         xpra_browser_access = XpraBrowserAccess(password)
 
@@ -282,7 +220,7 @@ class RoutesMixin:
                              and _secrets.compare_digest(row["child_access_key"], x_access_key)), None)
                 if task:
                     allowed = {"/api/register", "/api/records", "/api/workspace-sync/status",
-                               "/api/workspace-sync/back", "/api/execution/reserve"}
+                               "/api/workspace-sync/back", "/api/execution/reserve", "/api/execution/claim"}
                     if request.url.path not in allowed:
                         raise HTTPException(403, "Child credential cannot access this operation")
                     request.state.managed_client = task["client_id"]
@@ -685,7 +623,6 @@ class RoutesMixin:
                     "mcp_running": bool(body.get("mcp_running")),
                     "is_break": bool(body.get("is_break")),
                     "last_cmd": str(body.get("last_cmd") or "") or existing.get("last_cmd", ""),
-                    "mission_info_ansi": str(body.get("mission_info_ansi") or "") or existing.get("mission_info_ansi", ""),
                     "run_time": str(body.get("run_time") or "") or existing.get("run_time", ""),
                     "meta": meta,
                     "extra": body.get("extra") or existing.get("extra", {}),
@@ -719,12 +656,10 @@ class RoutesMixin:
                 },
             }
 
-        def registered_agent(agent, status, task, strip_ansi=False):
-            """Attach endpoint links and terminal formatting to a registration projection."""
+        def registered_agent(agent, status, task):
+            """Attach a command link to the structured registration view."""
             task_id = task["task_id"] if task else self._agent_cached_launch_task_id(agent)
             data = self.views.agent(agent, status, task, task_id, self._agent_completed_sub_workspace(agent, task))
-            raw = agent.get("mission_info_ansi", "")
-            data["mission_info_ansi"] = _strip_ansi(raw) if strip_ansi else raw
             data["cmd_api_proxy"] = f"/task/{task_id}/cmd/" if task else f"/agent/{agent['id']}/cmd/"
             return data
 
@@ -732,7 +667,9 @@ class RoutesMixin:
             """Expose execution-specific links and check recovery eligibility only for the selected task."""
             key, client = task["task_id"], task["client_id"]
             finished = self._task_is_finished(task)
-            actions = {}
+            actions = task_controls(task) if detail else dict(task["actions"])
+            if task.get("deleting"):
+                return actions
             if not finished and task.get("cmd_api", {}).get("status") == "running":
                 actions["connect"] = f"/task/{quote(key, safe='')}/execution/{quote(client, safe='')}/cmd/"
             if not finished:
@@ -741,7 +678,8 @@ class RoutesMixin:
             progress = self._task_completed_sub_workspace(task) if detail else task.get("completed_sub_workspace")
             controller = self._agents.get("self")
             if progress and controller and controller.get("cmd_api_tcp") and self._agent_status(controller) == "online":
-                actions["progress"] = "/agent/self/cmd/?" + urlencode({"sub_workspace": progress, "task_id": key})
+                actions["progress"] = "/agent/self/cmd/?" + urlencode({
+                    "sub_workspace": progress, "task_id": key, "progress_client_id": client})
             if detail:
                 try:
                     status = self._relaunch_status(task_id=key, refresh=False)
@@ -751,21 +689,26 @@ class RoutesMixin:
                         actions["retry_preparation"] = True
                     else:
                         actions["blockers"] = status["blockers"]
+                    if actions.get("resume") or actions.get("retry_preparation"):
+                        actions["launch"] = "/launch/?" + urlencode({
+                            "action": "resume" if actions.get("resume") else "retry_preparation",
+                            "task_id": key, "expected_client_id": client})
                 except (KeyError, ValueError, OSError) as error:
                     actions["blockers"] = [str(error)]
             return actions
 
         @app.get("/api/dashboard", summary="List tasks and independent clients", dependencies=[Depends(_check_password)])
         def dashboard(
+            scope: Literal["tasks", "clients"] = "tasks",
             page: int = Query(default=1, ge=1), page_size: int = Query(default=20, ge=1, le=100),
             sort_by: Literal["id", "host", "status", "last_seen", "first_seen", "current_stage_index"] = "last_seen",
             sort_desc: bool = True, include_self: bool = False, include_offline: bool = True,
-            client_status: Literal["all", "online", "offline", "unregistered"] = "all", q: str = "",
+            client_status: Literal["all", "online", "offline"] = "all", q: str = "",
         ):
             """Publish a single page without registering discovered tasks or modifying client records."""
             with self._launch_lock, self._agents_lock:
                 self._save_db()
-                result = self.views.dashboard(page=page, page_size=page_size, sort_by=sort_by, sort_desc=sort_desc,
+                result = self.views.dashboard(scope=scope, page=page, page_size=page_size, sort_by=sort_by, sort_desc=sort_desc,
                     include_self=include_self, include_offline=include_offline, client_status=client_status,
                     cutoff=_now() - self.offline_timeout, q=q.strip(), registered_agent=registered_agent)
                 for row in result["rows"]:
@@ -781,7 +724,6 @@ class RoutesMixin:
         def list_agents(
             include_offline: bool = True,
             include_self: bool = True,
-            strip_ansi: bool = True,
             page: int = 1,
             page_size: int = 20,
             sort_by: str = "last_seen",
@@ -802,31 +744,34 @@ class RoutesMixin:
                     st = self._agent_status(agent)
                     if not include_offline and st != "online":
                         continue
-                    data.append(registered_agent(agent, st, self._launched_task_for_agent_id(key), strip_ansi))
+                    data.append(registered_agent(agent, st, self._launched_task_for_agent_id(key)))
             return {"status": "ok", **selection, "agents": data}
 
         @app.get("/api/agent/{agent_id}", summary="Agent detail", dependencies=[Depends(_check_password)])
-        def get_agent(agent_id: str, strip_ansi: bool = True):
+        def get_agent(agent_id: str):
             with self._agents_lock:
                 agent = self._agents.get(agent_id)
             if agent is None:
                 raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
             st = self._agent_status(agent)
-            data = registered_agent(agent, st, self._launched_task_for_agent_id(agent_id), strip_ansi)
+            data = registered_agent(agent, st, self._launched_task_for_agent_id(agent_id))
             return {"status": "ok", "agent_status": st, "data": data}
 
         @app.delete("/api/agent/{agent_id}", summary="Remove an agent", dependencies=[Depends(_check_password)])
         def delete_agent(agent_id: str, block_rejoin: bool = True):
-            with self._agents_lock:
+            with self._launch_lock, self._agents_lock:
+                self._save_db()
+                if agent_id == "self" or self.store.agent_is_managed(agent_id):
+                    raise HTTPException(409, "Only independent clients can be unregistered")
                 if agent_id not in self._agents:
                     raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
                 del self._agents[agent_id]
-            if block_rejoin:
-                self._removed[agent_id] = {}
-            else:
-                self._removed.pop(agent_id, None)
-            self._mark_dirty()
-            action = "unregistered" if block_rejoin else "deleted"
+                if block_rejoin:
+                    self._removed[agent_id] = {}
+                else:
+                    self._removed.pop(agent_id, None)
+                self._save_db()
+            action = "unregistered" if block_rejoin else "removed"
             _master_log(f"Agent '{agent_id}' {action} by operator")
             return {"status": "ok", "message": f"Agent '{agent_id}' {action}.", "block_rejoin": block_rejoin}
 
@@ -907,24 +852,12 @@ class RoutesMixin:
                 warning("Cannot list child backends from the default configuration. Check the Launch configuration.")
                 names = []
             launch_modes = self._launch_mode_options()
-            enabled_launch_modes = self._enabled_launch_modes()
-            default_launch_mode = enabled_launch_modes[0] if enabled_launch_modes else "process"
-            if isinstance(default_args, dict):
-                try:
-                    enabled_launch_modes = _normalize_launch_mode_list(default_args.get("launch_mode", ["process"]))
-                except ValueError:
-                    enabled_launch_modes = ["process"]
-                default_args["launch_mode"] = enabled_launch_modes
-            first_available = next(
-                (item["value"] for item in launch_modes if item["value"] in enabled_launch_modes and item["enabled"]),
-                "",
-            )
-            if first_available:
-                default_launch_mode = first_available
-            elif not any(item["value"] == default_launch_mode and item["enabled"] for item in launch_modes):
-                default_launch_mode = "process"
+            configured = [item["value"] for item in launch_modes if item["configured"]]
+            default_args["launch_mode"] = configured
+            default_launch_mode = self._default_launch_mode(launch_modes)
             return {
                 "status": "ok",
+                "management_root": os.path.realpath(self.workspace),
                 "default_args": default_args,
                 "backend_options": [{"name": name, "value": name} for name in names],
                 "launch_modes": launch_modes,
@@ -1015,7 +948,7 @@ class RoutesMixin:
         def archived_files(row):
             """Resolve only immutable copies authorized by the exact task execution."""
             task, client = row["task_id"], row["client_id"]
-            if row.get("agent_role") != "single":
+            if row.get("agent_role") != "single" or row.get("evidence_status") == "accepted":
                 return accepted_files(self.evidence, task, client, row)
             root = pathlib.Path(row["workspace_dir"])
             if root.parent != pathlib.Path(self.workspace) or root.is_symlink():
@@ -1043,11 +976,11 @@ class RoutesMixin:
             return FileResponse(file, filename=pathlib.Path(file).name)
 
         @app.post("/api/history/viewer", dependencies=[Depends(_check_password)])
-        def viewer(task: str, client: str, sub: str = ""):
+        def viewer(task: str, client: str, sub: str = "", attempt: int | None = Query(None, ge=1)):
             """Launch a viewer using copies from this execution or Sub only."""
             try:
                 if sub:
-                    row = self.views.sub_detail(task, client, sub)
+                    row = self.views.sub_detail(task, client, sub, attempt)
                     sources = accepted_files(self.evidence, task, client, row)
                 else:
                     sources = archived_files(self.store.resolve_execution(task, client))
@@ -1065,8 +998,24 @@ class RoutesMixin:
             return {mark + "/" + name: mark + prefix + "/" + name
                     for mark in ('"', "'") for name in ("api/", "workspace", "view/", "complete", "static/", "wave", "surfer")}
 
+        def check_public_launch(body):
+            try:
+                validate_task_arguments(body.get("extra_args", []))
+            except ValueError as error:
+                raise HTTPException(400, str(error)) from error
+            if {"client_launch", "task_environment", "worker", "child_access_key", "launch_config", "auxiliary_workflow"} & body.keys():
+                raise HTTPException(400, "Private worker launch fields cannot be supplied through Web")
+            if body.get("override"):
+                from ucagent.core.task.profiles import is_protected_override
+                overrides = body["override"]
+                if not isinstance(overrides, dict) or any(is_protected_override(key) for key in overrides):
+                    raise HTTPException(400, "Cannot override task identity or management settings")
+            if body.get("submission_source") == "cli":
+                raise HTTPException(400, "CLI submissions require the local management endpoint")
+
         @app.post("/api/tasks", summary="Create and start a managed task", dependencies=[Depends(_check_password)])
         def create_task(body: Dict[str, Any] = Body(default_factory=dict)):
+            check_public_launch(body)
             try:
                 task = self._run_task_launch(dict(body))
             except (KeyError, ValueError) as exc:
@@ -1115,7 +1064,7 @@ class RoutesMixin:
         @app.post("/api/relaunch", summary="Relaunch a completed managed task", dependencies=launch_dependencies)
         def relaunch_task(body: Dict[str, Any] = Body(default_factory=dict)):
             """Resume a completed task in its existing workspace."""
-            validate_workspace_selector(body)
+            check_public_launch(body)
             try:
                 task = self._run_relaunch(body, require_client=True)
             except StaleExecution as exc:
@@ -1127,6 +1076,22 @@ class RoutesMixin:
             self._save_db()
             return {"status": "ok" if task["process_status"] != "failed" else "failed", "task": self._task_public(task, include_logs=True)}
 
+        @app.post("/api/execution/claim", dependencies=[Depends(_check_access_key)])
+        def claim_worker(request: Request, body: Dict[str, Any]):
+            """Only the scheduled child may consume a single-use dispatch identity."""
+            with self._launch_lock:
+                task = self._tasks.get(body.get("task_id"))
+                if (not task or not request.state.managed_client or task.get("worker_claimed")
+                        or task["client_id"] != request.state.managed_client
+                        or task["client_id"] != body.get("client_id")
+                        or task["process_status"] not in {"starting", "running"}
+                        or task["workspace_dir"] != body.get("workspace")
+                        or task["agent_role"] != body.get("agent_role")):
+                    raise HTTPException(409, "Worker scheduling identity is stale or already claimed")
+                task["worker_claimed"] = True
+                self._save_db()
+                return {"accepted": True}
+
         @app.post("/api/execution/reserve", dependencies=[Depends(_check_access_key)])
         def reserve_execution(body: Dict[str, Any] = Body(default_factory=dict)):
             """Reserve resumed execution atomically across every Web/Multi control path."""
@@ -1136,7 +1101,7 @@ class RoutesMixin:
                     raise HTTPException(409, "Stale execution client")
                 if task.get("process_status") not in {"starting", "running"}:
                     raise HTTPException(409, "Task process is not running")
-                if not task.get("execution_reserved") and not self._workflow_capacity(task["cli_args_structured"], exclude=task["task_id"]):
+                if not task.get("execution_reserved") and not self.management.capacity(task["cli_args_structured"], exclude=task["task_id"]):
                     raise HTTPException(409, "No session execution/resource capacity is available")
                 reservation = body.get("reservation")
                 if not isinstance(reservation, str) or not reservation:
@@ -1149,8 +1114,54 @@ class RoutesMixin:
         @app.get("/api/management", dependencies=[Depends(_check_password)])
         def management_identity():
             """Identify a management root before another frontend attaches to it."""
+            if self.local_host:
+                with self._launch_lock:
+                    if self.local_host.stop.is_set():
+                        raise HTTPException(503, "Master is draining")
+                    self.local_host.last_use = time.monotonic()
             return {"workspace": os.path.realpath(self.workspace),
+                    "protocol": 1, "generation": self.generation, "ready": self.is_ready,
+                    "capabilities": ["workflow", "relaunch", "history"],
+                    "workspace_identity_version": IDENTITY_VERSION,
+                    "resources": _plain_config_value(self.cfg.get_value("management.resources", {})),
+                    "allowed_workflows": self.cfg.get_value("launch.catalog.allowed_workflows", []),
+                    "workspace_roots": self.cfg.get_value("management.workspace_roots", []),
                     "source_roots": [str(path) for path in self.workflow_source_roots()]}
+
+        @app.post("/api/management/local", dependencies=[Depends(_check_password)], include_in_schema=False)
+        def local_management(body: Dict[str, Any]):
+            """Require a private discovery capability in addition to browser authentication."""
+            if (body.get("generation") != self.generation or not isinstance(body.get("key"), str)
+                    or not _secrets.compare_digest(body["key"], self.local_key)):
+                raise HTTPException(403, "Local management identity mismatch")
+            action, options = body.get("action"), body.get("options", {})
+            if not isinstance(options, dict):
+                raise HTTPException(400, "Local management options must be a mapping")
+            try:
+                if action in {"submit", "preview", "relaunch"}:
+                    with self._launch_lock:
+                        if self.local_host and self.local_host.stop.is_set():
+                            raise HTTPException(503, "Master is draining")
+                        if self.local_host:
+                            self.local_host.last_use = time.monotonic()
+                        if action == "relaunch":
+                            return self._task_public(self._run_relaunch(options, require_client=True))
+                        req = self._normalized_launch_request(options)
+                        if action == "preview":
+                            return self.management.preview(req, local_source=True)
+                        return self._task_public(self.management.submit(req, local_source=True))
+                if action == "check-settings":
+                    for key, expected in options.items():
+                        value = self.cfg.get_value(key)
+                        if (value.as_dict() if hasattr(value, "as_dict") else value) != expected:
+                            raise ValueError(f"Running Master has different {key} settings. "
+                                             "Use its current policy or drain it before restarting.")
+                    return {"matched": True}
+                if self.local_host is None:
+                    raise HTTPException(409, "Explicit Master lifetime belongs to its host")
+                return self.local_host.control(action, options)
+            except (ValueError, KeyError, RuntimeError, OSError) as error:
+                raise HTTPException(409, str(error)) from error
 
         @app.get("/api/workspace/{workspace_id}/files", dependencies=[Depends(_check_password)])
         def task_workspace_files(workspace_id: str):
@@ -1222,10 +1233,10 @@ class RoutesMixin:
                 raise HTTPException(400, str(error)) from error
 
         @app.get("/api/task/{task_id}/sub/{client_id}/{sub_id}", dependencies=[Depends(_check_password)])
-        def sub_detail(task_id: str, client_id: str, sub_id: str):
+        def sub_detail(task_id: str, client_id: str, sub_id: str, attempt: int | None = Query(None, ge=1)):
             """Read one final Sub by its full execution identity."""
             try:
-                return {"sub": self.views.sub_detail(task_id, client_id, sub_id)}
+                return {"sub": self.views.sub_detail(task_id, client_id, sub_id, attempt)}
             except TaskNotFound as error:
                 raise HTTPException(404, str(error)) from error
 
@@ -1272,7 +1283,8 @@ class RoutesMixin:
                 raise HTTPException(400, str(error)) from error
             for task in page["tasks"]:
                 task["actions"] = task_actions(task)
-            return {"status": "ok", **page, "max_task_count": self._max_task_count()}
+            return {"status": "ok", **page, "max_task_count": self._max_task_count(),
+                    "management_root": os.path.realpath(self.workspace)}
 
         @app.get("/api/task-counts", dependencies=[Depends(_check_password)])
         def task_counts(roots: list[str] = Query(default=[]), workflows: list[str] = Query(default=[])):
@@ -1300,7 +1312,7 @@ class RoutesMixin:
                         order = self.store.reorder_window(task_ids)
                         self._save_db()
                 else:
-                    order = self._reorder_waiting_tasks(task_ids)
+                    order = self.management.reorder(task_ids)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             return {"status": "ok", "task_ids": order, "count": len(order)}
@@ -1359,7 +1371,7 @@ class RoutesMixin:
                           sub_id: str = "", sub_attempt: int = Query(default=1, ge=1),
                           backup: int = Query(default=0, ge=0, le=5), download: bool = False):
             """Read or download a registered actor's text log, never an arbitrary caller path."""
-            from ucagent.core.multi_agent.global_agent.session_contracts import ID_PATTERN
+            from ucagent.core.task.contracts import ID_PATTERN
             if not re.fullmatch(ID_PATTERN, task_id) or (client_id and not re.fullmatch(ID_PATTERN, client_id)):
                 raise HTTPException(400, "Invalid task/client identity")
             try:
@@ -1387,48 +1399,31 @@ class RoutesMixin:
             return self._stop_managed_task(task_id,
                 expected_client_id=(body or {}).get("expected_client_id"), force=bool((body or {}).get("force")))
 
-        @app.delete("/api/task/{task_id}", summary="Delete managed task record", dependencies=[Depends(_check_password)])
-        def delete_task(task_id: str, expected_client_id: str):
-            """Archive and remove a drained task while excluding concurrent queue dispatch."""
-            with self._launch_lock:
-                task_snapshot: Dict[str, Any] = {}
-                with self._tasks_lock:
-                    task = self._tasks.get(task_id)
-                    if task is None:
-                        raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
-                    if not expected_client_id or expected_client_id != task["client_id"]:
-                        raise HTTPException(409, "Execution changed. Refresh the task before deleting.")
-                    if task.get("process_status") in {"preparing", "starting", "running", "stopping", "unknown"}:
-                        raise HTTPException(status_code=400, detail="Running or unresolved task cannot be deleted")
-                    task_snapshot = dict(task)
-                    # Cancelling a queued Single resume removes only the new reservation.
-                    # Restore the full archived launch, including its original service choices.
-                    if task_snapshot["process_status"] == WAITING_TASK_STATUS and task_snapshot.get("resume_client_id"):
-                        previous = self.store.execution(task_id, task_snapshot["resume_client_id"])
-                        if previous is None:
-                            raise HTTPException(409, "Previous execution unavailable. Refresh the task before cancelling.")
-                        task_snapshot.update(process_status="stopped", task_outcome="cancelled", finished_at=_now())
-                        self._tasks[task_id] = previous
-                        self.store.archive(task_snapshot)
-                        return {"status": "ok", "removed_workspace_dir": ""}
-                    self.store.archive(task_snapshot)
-                    del self._tasks[task_id]
-                workspace = self._workspaces.get(task_snapshot["workspace_id"], {})
-                if workspace.get("agent_role") == "single":
-                    workspace["removed_client_id"] = task_snapshot["client_id"]
-                self._save_db()
-                self._cleanup_manual_upload(workspace)
-                if (task_snapshot["process_status"] == WAITING_TASK_STATUS
-                        or workspace.get("workflow_preparation", {}).get("status") in {"pending", "failed", "interrupted"}):
-                    # Drop unused reservations, including a task stopped before preparation.
-                    removed_dir = self._purge_waiting_task_workspace(task_snapshot)
-                    self._close_task_runtime(task_id)
-                    self._save_db()
-                    return {"status": "ok", "removed_workspace_dir": removed_dir}
-                self._remember_task_launch_agent(task_snapshot)
-                self._close_task_runtime(task_id)
-                self._save_db()
-                return {"status": "ok"}
+        @app.post("/api/task/{task_id}/cancel", summary="Withdraw a queued submission", dependencies=[Depends(_check_password)])
+        def cancel_task(task_id: str, body: Dict[str, Any] = Body(...)):
+            """Never turn a late queue cancellation into deletion or process shutdown."""
+            try:
+                self.management.cancel_task(task_id, expected_client_id=body.get("expected_client_id"))
+            except TaskNotFound as error:
+                raise HTTPException(404, str(error)) from error
+            except (StaleExecution, OSError) as error:
+                raise HTTPException(409, str(error)) from error
+            return {"status": "ok", "cancelled": task_id}
+
+        @app.delete("/api/task/{task_id}", summary="Permanently delete a stopped task", dependencies=[Depends(_check_password)])
+        def delete_task(task_id: str, expected_client_id: str, permanent: bool = False):
+            """Require explicit destructive intent and the execution that the operator reviewed."""
+            try:
+                if not permanent:
+                    raise StaleExecution("Confirm permanent removal of the task, workspace, history and logs")
+                self.management.delete_task(task_id, expected_client_id=expected_client_id)
+            except TaskNotFound as error:
+                raise HTTPException(404, str(error)) from error
+            except (StaleExecution, RuntimeError, OSError) as error:
+                raise HTTPException(409, str(error)) from error
+            except ValueError as error:
+                raise HTTPException(400, str(error)) from error
+            return {"status": "ok", "deleted": task_id}
 
         @app.api_route("/task/{task_id}/cmd", methods=_PROXY_METHODS, dependencies=[Depends(_check_password)], include_in_schema=False)
         @app.api_route("/task/{task_id}/cmd/{subpath:path}", methods=_PROXY_METHODS, dependencies=[Depends(_check_password)], include_in_schema=False)
@@ -1439,8 +1434,11 @@ class RoutesMixin:
                 task = self._get_task(task_id)
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
-            if client_id and task["client_id"] != client_id:
+            if any(value and value != task["client_id"] for value in
+                   (client_id, request.query_params.get("expected_client_id"))):
                 raise HTTPException(409, "Execution changed. Reopen this task.")
+            if self._task_is_finished(task):
+                raise HTTPException(503, "This execution ended. Open Tasks to review its history or continue in Launch.")
             if task["cmd_api"].get("status") not in {"running", "starting", "unavailable"}:
                 raise HTTPException(status_code=503, detail="CMD API service is not available")
 
@@ -1499,7 +1497,8 @@ class RoutesMixin:
                 task = self._get_task(task_id)
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
-            if client_id and task["client_id"] != client_id:
+            if any(value and value != task["client_id"] for value in
+                   (client_id, request.query_params.get("expected_client_id"))):
                 raise HTTPException(409, "Execution changed. Reopen this task.")
             if task["terminal_api"].get("status") not in {"running", "starting", "unavailable"}:
                 raise HTTPException(status_code=503, detail="Terminal API service is not available")
@@ -1575,7 +1574,8 @@ class RoutesMixin:
                 task = self._get_task(task_id)
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
-            if client_id and task["client_id"] != client_id:
+            if any(value and value != task["client_id"] for value in
+                   (client_id, request.query_params.get("expected_client_id"))):
                 raise HTTPException(409, "Execution changed. Reopen this task.")
             web_console = task.get("web_console") or {}
             if self._task_is_finished(task) or not web_console.get("enabled") or web_console.get("status") != "running":

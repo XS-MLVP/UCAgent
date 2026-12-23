@@ -20,7 +20,7 @@
    不等于其余检查自动通过；它只决定后续源码深读的优先顺序和范围。
 4. 所有表述性文字使用中文；规则 ID、字段、路径、命令、类名、函数名和真实源码保持原文。
 5. 按 `StructuredJsonStore` 的 `finding_template` 填写发现。证据须包含精确的 `path`、`location` 和
-   `observation`；对于转录的静态审计发现，保留原始 `rule_id`、`path` 和 `location`。
+   `observation`；对于转录的静态审计发现，将原始 `rule_id` 写入 `finding.rule_id`，并在同一条 `evidence` 中保留原始 `path` 和 `location`。
    无法证实的问题只能作为 `info/suspected` 观察项。
 
 ## 上下文预算与批处理

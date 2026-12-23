@@ -18,7 +18,7 @@ def test_completed_mission_distinguishes_display_warning_from_save_failure(tmp_p
     """Optional final display cannot change success; required progress persistence still can."""
     host, runtime = make_host(tmp_path, exit_on_completion=True)
     write = Mock(return_value=None)
-    monkeypatch.setattr('ucagent.core.multi_agent.global_agent.result.write_workflow_run_result', write)
+    monkeypatch.setattr('ucagent.core.task.result.write_workflow_run_result', write)
     fault = Mock(side_effect=OSError(step + ' unavailable'))
     if step == 'display':
         monkeypatch.setattr(host.services, 'capture_display', fault)
@@ -86,17 +86,16 @@ def test_sub_completion_preserves_validation_and_optional_warnings(agent, monkey
         raise OSError(fault + ' unavailable')
     def run(sub):
         """Use actual tools and submission gates before injecting a finishing fault."""
+        if fault == 'backend':
+            monkeypatch.setattr(sub.backend_class, "close", lambda self: fail())
+            sub.execution_session.acquire()
         tool(sub, 'EditTextFile', path='out/result.md', content='real evidence')
         submit_ready(sub, summary='Produced result')
         if fault == 'trace':
             sub._release_trace = fail
         elif fault == 'display':
             monkeypatch.setattr(sub.display, 'snapshot', Mock(side_effect=OSError('display unavailable')))
-        elif fault == 'backend':
-            from ucagent.core.backends.blank import BlankBackend
-            sub.backend = BlankBackend(sub, sub.cfg)
-            monkeypatch.setattr(sub.backend, 'exit', fail)
-        else:
+        elif fault == 'artifact':
             (Path(agent.workspace) / 'out/result.md').unlink()
     service.runner_factory = run
     service.submit({'plan_id': 'one', 'tasks': [{"task_ref": 'work', 'instruction': 'Write evidence', 'outputs': ['out/result.md']}]})
@@ -176,8 +175,8 @@ def save(self):
 MultiAgentService.save_state = save
 '''}
     provider.write_text(provider.read_text() + injections[fault])
-    command = [sys.executable, str(ROOT / 'ucagent.py'), str(workspace), 'DUT', '--agent-mode', 'multi',
-        '--override', 'multi.global.policy.application_selectors=' + json.dumps([str(plugin)]),
+    command = [sys.executable, str(ROOT / 'ucagent.py'), 'global', str(workspace), 'DUT', '--agent-mode', 'multi',
+        '--override', 'launch.catalog.application_selectors=' + json.dumps([str(plugin)]),
         '--config', str(config), '--application', 'multi-evidence:verify',
         '--exit-on-completion', '--no-embed-tools', '--no-history']
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=70)

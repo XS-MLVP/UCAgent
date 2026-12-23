@@ -69,41 +69,48 @@ def test_existing_workspace_keeps_registered_relative_paths(tmp_path, kind):
     assert not (workspace / "DUT" / path.relative_to(source)).exists()
 
 
-def test_existing_flat_inputs_recover_empty_inventory_without_moving_files(tmp_path):
-    """Old raw-copy tasks find their actual sources and README on the next inspection."""
-    (tmp_path / "DUT.v").write_text("module DUT; endmodule")
-    (tmp_path / "helper.scala").write_text("// source")
-    (tmp_path / "README.md").write_text("Independent input")
+@pytest.mark.parametrize("field", ["document_paths", "rtl_paths"])
+@pytest.mark.parametrize("malformed", ["missing", "DUT", {}, [False], ["../outside"]])
+def test_invalid_input_selectors_cannot_be_inferred_from_hashes(tmp_path, field, malformed):
+    """A saved selection must be explicit, valid and confined to the workspace."""
     saved = tmp_path / "ut_project/results/input_inventory.json"
     saved.parent.mkdir(parents=True)
-    saved.write_text(json.dumps({"dut": "DUT", "project": "ut_project", "documents": {}, "rtl": {}}))
     inventory = inspect_inputs(tmp_path, "DUT")
-    assert set(inventory["rtl"]) == {"DUT.v", "helper.scala"}
-    assert set(inventory["documents"]) == {"README.md"}
-    assert inventory["document_mode"] == "provided"
-    assert not (tmp_path / "DUT").exists()
-    explicit = inspect_inputs(tmp_path, "DUT", documents=[], rtl_dirs=[])
-    assert explicit["documents"] == {} and explicit["rtl"] == {}
+    if malformed == "missing":
+        del inventory[field]
+    else:
+        inventory[field] = malformed
+    saved.write_text(json.dumps(inventory))
+    with pytest.raises(ValueError):
+        inspect_inputs(tmp_path, "DUT", documents=[], rtl_dirs=[])
+    assert json.loads(saved.read_text()) == inventory
 
 
-@pytest.mark.parametrize("saved_inventory", [False, True])
-def test_flat_workspace_excludes_maintained_specs_from_original_documents(tmp_path, saved_inventory):
-    """Legacy flat discovery keeps upstream provenance rules on both fresh and resumed scans."""
-    (tmp_path / "DUT.v").write_text("module DUT; endmodule")
-    (tmp_path / "README.md").write_text("Independent original specification")
+@pytest.mark.parametrize("explicit", [False, True])
+def test_registered_inputs_exclude_maintained_specs_on_reinspection(tmp_path, explicit):
+    """Automatic and explicit selectors exclude maintained specifications from evidence."""
+    (tmp_path / "DUT").mkdir()
+    (tmp_path / "DUT/DUT.v").write_text("module DUT; endmodule")
+    (tmp_path / "DUT/README.md").write_text("Independent original specification")
     specs = ["ut_project/docs/spec/design/DUT.md", "ut_project/docs/spec/verification/DUT.md"]
     for name in specs:
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("Maintained specification, not an independent input")
-    if saved_inventory:
-        saved = tmp_path / "ut_project/results/input_inventory.json"
-        saved.parent.mkdir(parents=True)
-        saved.write_text(json.dumps({"dut": "DUT", "project": "ut_project", "rtl": {},
-                                     "documents": {name: "old-digest" for name in specs}}))
+        path.write_text("Maintained specification")
+    saved = tmp_path / "ut_project/results/input_inventory.json"
+    saved.parent.mkdir(parents=True)
+    documents = ["DUT/README.md", *specs] if explicit else None
+    rtl = ["DUT/DUT.v"] if explicit else None
+    first = inspect_inputs(tmp_path, "DUT", documents=documents, rtl_dirs=rtl)
+    saved.write_text(json.dumps(first))
     inventory = inspect_inputs(tmp_path, "DUT")
-    assert set(inventory["documents"]) == {"README.md"}
-    assert set(inventory["rtl"]) == {"DUT.v"}
+    assert inventory["document_paths"] == documents and inventory["rtl_paths"] == rtl
+    assert set(inventory["documents"]) == {"DUT/README.md"}
+    assert set(inventory["rtl"]) == {"DUT/DUT.v"}
+    empty = inspect_inputs(tmp_path, "DUT", documents=[], rtl_dirs=[])
+    saved.write_text(json.dumps(empty))
+    resumed = inspect_inputs(tmp_path, "DUT")
+    assert resumed["documents"] == {} and resumed["rtl"] == {}
 
 
 def _stage_selection(tmp_path, categories):
@@ -225,12 +232,10 @@ def test_web_dut_name_checked_before_task_allocation(tmp_path, monkeypatch, mode
     _register_shared_testbench(source, "custom")
     cfg = Config({
         "applications": ["toffee-ut:ut"],
-        "launch": {"file_browser_roots": [str(source)], "default_args": {"launch_mode": ["process"]}},
-        "multi": {"global": {
-            "policy": {"application_selectors": [str(Path(__file__).resolve().parents[2])],
-                       "allowed_workflows": ["toffee-ut:ut"]},
-            "launch_profiles": {"standard": {}},
-        }},
+        "launch": {"file_browser_roots": [str(source)], "default_args": {"launch_mode": ["process"]},
+                   "catalog": {"application_selectors": [str(Path(__file__).resolve().parents[2])],
+                               "allowed_workflows": ["toffee-ut:ut"]},
+                   "profiles": {"standard": {}}},
     })
     server = MasterApiServer(workspace=str(tmp_path / "management"), cfg=cfg, password="operator")
     try:

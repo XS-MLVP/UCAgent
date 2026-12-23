@@ -10,7 +10,7 @@ import yaml
 
 from ucagent.core.plugins import load_plugin
 from ucagent.core.agent.configuration import resolve_task_configuration
-from ucagent.launcher.prepare_workspace import prepare_workflow_workspace
+from ucagent.runtime.workspace_preparation import PreparationJob
 
 
 EXAMPLES = Path(__file__).resolve().parent.parent
@@ -33,7 +33,7 @@ def main():
     workspace = args.workspace.resolve()
     if args.workspace.is_symlink() or workspace.exists():
         parser.error("Choose a new workspace path")
-    load_plugin("toffee-ut")
+    application = load_plugin("toffee-ut").plugin
     from toffee_ut.simulation.dut_build import build_dut
     from toffee_ut.workspace.layout import project_layout
     from toffee_ut.workspace.project_setup import scaffold
@@ -41,8 +41,12 @@ def main():
     from toffee_ut.tools import UTProject
 
     dut = args.dut
-    workspace.mkdir(parents=True)
-    prepare_workflow_workspace(application="toffee-ut:ut", source=EXAMPLES / dut, workspace=workspace, dut=dut)
+    workflow = next(item for item in application.workflows if item.name == "ut")
+    job = PreparationJob(workflow, EXAMPLES / dut, workspace, dut, {},
+                         log_path=workspace / ".ucagent/preparation.log")
+    job.execute()
+    if job.error:
+        raise RuntimeError(f"Could not prepare {dut}: {job.error}") from job.error
     cfg = resolve_task_configuration(workspace, dut, applications=["toffee-ut:ut"]).cfg
     inventory = UTProject(workspace=str(workspace), dut=dut, project="ut_project", cfg=cfg).invoke({"action": "inspect"})
     if not inventory["ok"]:

@@ -14,7 +14,7 @@ from test_runtime_stage_control import build_runtime
 from ucagent.interfaces.server.api_cmd import ControlApiServer
 from ucagent.interfaces.terminal.tui.app import VerifyApp
 from ucagent.interfaces.terminal.tui.widgets.status_bar import StatusBar
-from ucagent.runtime.agent_events import GlobalInbox
+from ucagent.runtime.global_session.events import GlobalInbox
 from ucagent.runtime.events import EventBuffer
 from ucagent.runtime.task_contracts import TaskNotFound, TaskUnavailable
 from ucagent.runtime.task_queue import TaskQueue
@@ -141,17 +141,18 @@ def test_inbox_snapshots_and_interrupt_are_turn_specific(runtime):
     """A delayed Ctrl-C must neither interrupt the next turn nor expose prompts."""
     host = SimpleNamespace(events=EventBuffer(), operations=Mock(), _wake=Mock())
     runtime.inbox = GlobalInbox(host, runtime.root)
-    runtime.inbox.submit("first prompt")
-    runtime.inbox.submit("second prompt")
+    runtime.inbox.submit("first prompt", session_id="one")
+    runtime.inbox.submit("second prompt", session_id="two")
     runtime.inbox.active = runtime.inbox.items[0]
     runtime.inbox.active.update(state="running", operation_id="first")
     observed = runtime.views.inbox_state()
     assert observed == {"queued": 1, "active_operation": "first", "latest": {"state": "queued", "error": None}}
     runtime.inbox.active = runtime.inbox.items[1]
     runtime.inbox.active.update(state="running", operation_id="second")
-    assert not runtime.cancel_turn(observed["active_operation"])
+    assert not runtime.cancel_turn(observed["active_operation"], session_id="one")
+    assert not runtime.cancel_turn("second", session_id="one")
     host.operations.cancel.assert_not_called()
-    assert runtime.cancel_turn("second")
+    assert runtime.cancel_turn("second", session_id="two")
     host.operations.cancel.assert_called_once_with("second")
 
 

@@ -214,32 +214,37 @@ const dashboardSignal = (() => {
     .time-cell{max-width:112px}
     .id-cell{max-width:120px}
   }
+  body[data-scope="tasks"] .clients-only,
+  body[data-scope="clients"] .tasks-only,
+  body[data-scope="tasks"] .table-wrap tr:not(.empty-row) > :is(:nth-child(1), :nth-child(3), :nth-child(4), :nth-child(5), :nth-child(7), :nth-child(12)),
+  body[data-scope="clients"] .table-wrap tr:not(.empty-row) > :is(:nth-child(2), :nth-child(6)) {display:none!important}
 </style>
 </head>
-<body>
+<body data-scope="tasks">
 <header>
   <div class="logo uc-shell-brand"><span class="uc-shell-brand-mark">UC</span><span>UC<span>Agent</span> Master</span></div>
   <div class="refresh-info">Auto-refresh in <span id="countdown">5</span>s</div>
   <div class="header-actions" id="uc-shell-header-actions">
     <a class="btn btn-secondary btn-sm" href="/task/">Tasks</a>
+
     <a href="/launch/" class="btn btn-secondary btn-sm">Launch</a>
     <a id="completed-task-btn" href="/agent/self/cmd/complete/" class="btn btn-secondary btn-sm" style="display:none">Saved Workspaces</a>
-    <label class="header-toggle" title="Display the local self client in the agent list and statistics">
+    <label class="header-toggle clients-only" title="Display the local self client in the agent list and statistics">
       <input type="checkbox" id="show-self-client" style="accent-color:var(--accent)"> Show self
     </label>
-    <label class="header-toggle" title="Display unregister/delete controls">
+    <label class="header-toggle clients-only" title="Show controls for removing external registrations">
       <input type="checkbox" id="show-unregister-controls" style="accent-color:var(--accent)"> Show remove
     </label>
-    <label class="header-toggle" title="Display managed task stop controls">
-      <input type="checkbox" id="show-stop-controls" style="accent-color:var(--accent)"> Show stop
+    <label class="header-toggle tasks-only" title="Show Stop, Cancel and permanent Delete Task controls">
+      <input type="checkbox" id="show-task-controls" style="accent-color:var(--accent)"> Show delete
     </label>
-    <label class="header-toggle" title="Display offline agents (not removed from database)">
+    <label class="header-toggle clients-only" title="Display offline agents (not removed from database)">
       <input type="checkbox" id="show-offline" checked style="accent-color:var(--accent)"> Show offline
     </label>
-    <label class="header-toggle" title="Automatically delete agents that have been offline for the configured duration">
+    <label class="header-toggle clients-only" title="Automatically delete agents that have been offline for the configured duration">
       <input type="checkbox" id="auto-delete-offline" style="accent-color:var(--accent)"> Auto-delete offline
     </label>
-    <button class="btn btn-ghost btn-sm" onclick="openSettings()" title="Configure auto-delete settings">⚙ Settings</button>
+    <button class="btn btn-ghost btn-sm clients-only" onclick="openSettings()" title="Configure auto-delete settings">⚙ Settings</button>
     <button class="btn btn-ghost btn-sm" onclick="refreshNow()">⟳ Refresh</button>
     <a href="/docs" target="_blank" class="btn btn-primary btn-sm">📖 API Docs</a>
   </div>
@@ -248,18 +253,20 @@ const dashboardSignal = (() => {
   <div id="multi-client-alert" class="multi-client-alert" role="alert"></div>
   <div class="stats">
     <div class="stat-card"><div class="stat-label">Total</div><div class="stat-value stat-total" id="stat-total">—</div></div>
-    <div class="stat-card"><div class="stat-label">Online</div><div class="stat-value stat-online" id="stat-online">—</div></div>
-    <div class="stat-card"><div class="stat-label">Offline</div><div class="stat-value stat-offline" id="stat-offline">—</div></div>
-    <div class="stat-card"><div class="stat-label">No heartbeat</div><div class="stat-value" id="stat-unregistered">—</div></div>
-    <div class="stat-card" title="Tasks queued because the parallel task limit (master_api.max_task_count) is reached"><div class="stat-label">Waiting</div><div class="stat-value stat-waiting" id="stat-waiting">—</div></div>
+    <div class="stat-card clients-only"><div class="stat-label">Online</div><div class="stat-value stat-online" id="stat-online">—</div></div>
+    <div class="stat-card clients-only"><div class="stat-label">Offline</div><div class="stat-value stat-offline" id="stat-offline">—</div></div>
+    <div class="stat-card tasks-only" title="Tasks queued because the parallel task limit (management.max_task_count) is reached"><div class="stat-label">Waiting</div><div class="stat-value stat-waiting" id="stat-waiting">—</div></div>
   </div>
   <div class="toolbar">
+    <select class="filter-select" id="dashboard-scope" aria-label="Dashboard list">
+      <option value="tasks">Managed tasks</option>
+      <option value="clients">External clients</option>
+    </select>
     <input type="search" class="search-box" id="search-box" placeholder="Filter by task / DUT / client / host / mission…" oninput="onSearchChange()"/>
-    <select class="filter-select" id="filter-status" onchange="onSearchChange()">
+    <select class="filter-select clients-only" id="filter-status" onchange="onSearchChange()">
       <option value="all">All client states</option>
       <option value="online">Online only</option>
       <option value="offline">Offline / exit only</option>
-      <option value="unregistered">No heartbeat</option>
     </select>
     <select class="filter-select" id="sort-by" onchange="onSortChange()" title="Sort tasks and clients">
       <option value="id">Sort by: Client ID</option>
@@ -270,8 +277,8 @@ const dashboardSignal = (() => {
       <option value="current_stage_index">Sort by: Stage position</option>
     </select>
     <button class="btn btn-ghost btn-sm" id="sort-order-btn" onclick="toggleSortOrder()" title="Toggle ascending/descending">↓ Desc</button>
-    <button class="btn btn-ghost btn-sm" id="select-all-btn" onclick="toggleSelectAll()" style="display:none">☐ Select all</button>
-    <button class="btn btn-danger btn-sm" id="batch-delete-btn" onclick="confirmBatchDelete()" disabled style="display:none">&#x2298; Remove (0)</button>
+    <button class="btn btn-ghost btn-sm clients-only" id="select-all-btn" onclick="toggleSelectAll()" style="display:none">☐ Select all</button>
+    <button class="btn btn-danger btn-sm clients-only" id="batch-delete-btn" onclick="confirmBatchDelete()" disabled style="display:none">&#x2298; Remove (0)</button>
   </div>
   <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap;font-size:12px">
     <span style="color:var(--text-dim)">Per page:</span>
@@ -286,7 +293,7 @@ const dashboardSignal = (() => {
     <span id="page-num" style="color:var(--text-dim);min-width:40px;text-align:center">0/0</span>
     <button class="btn btn-ghost btn-sm" id="page-next" onclick="nextPage()" disabled>Next →</button>
   </div>
-  <h2 class="section-title">Task &amp; Client list</h2>
+  <h2 class="section-title" id="dashboard-title">Managed tasks</h2>
   <div class="table-wrap">
     <table>
       <thead>
@@ -302,7 +309,7 @@ const dashboardSignal = (() => {
           <th>Run Time</th>
           <th>Last Active</th>
           <th>MCP</th>
-          <th>Break</th>
+          <th>Pause requested</th>
           <th>Last CMD</th>
           <th>Mission</th>
           <th>Actions</th>
@@ -407,18 +414,17 @@ let _totalPages = 1;          // total pages (from server)
 let _totalCount = 0;          // total count (from server)
 let _onlineCount = 0;         // online count (from server)
 let _offlineCount = 0;
-let _unregisteredCount = 0;
 let _waitingTaskCount = 0;    // queued managed tasks waiting for a free task slot
 let _sortBy = 'last_seen';    // current sort field: id, host, status, last_seen, first_seen, current_stage_index
 let _sortDesc = true;         // sort descending by default
 let _showSelfClient = false;
 let _showUnregisterControls = false;
-let _showStopControls = false;
+let _showTaskControls = false;
 let _selfAgent = null;
 let _taskDuplicateWarnings = [];
 /** Restrict client actions to registrations on the visible page. */
 function pageAgents() {
-  return _dashboardRows.map(row => row.agent).filter(Boolean);
+  return _dashboardRows.filter(row => !row.task).map(row => row.agent).filter(Boolean);
 }
 // ── Toast ──────────────────────────────────────────────────────────────────
 function toast(msg, ok = true) {
@@ -437,6 +443,7 @@ async function dashboardFetch(url, options) {
 }
 function buildAgentsParams() {
   const params = {
+    'scope': document.getElementById('dashboard-scope').value,
     'include_offline': document.getElementById('show-offline').checked,
     'client_status': document.getElementById('filter-status').value,
     'include_self': _showSelfClient ? 'true' : 'false',
@@ -459,14 +466,13 @@ async function loadAgentPage() {
   const d = await r.json();
   if (generation !== agentLoadGeneration) return false;
   _dashboardRows = d.rows;
-  _taskDuplicateWarnings = duplicateOnlineWarnings(pageAgents());
+  _taskDuplicateWarnings = duplicateOnlineWarnings(_dashboardRows.map(row => row.agent).filter(Boolean));
   // Update pagination info from server response
   _currentPage = d.page || 1;
   _totalPages = d.total_pages || 1;
   _totalCount = d.count || 0;
   _onlineCount = d.online_count || 0;
   _offlineCount = d.offline_count || 0;
-  _unregisteredCount = d.unregistered_count || 0;
   _waitingTaskCount = d.waiting_task_count || 0;
   return true;
 }
@@ -492,12 +498,11 @@ function updateStats() {
   document.getElementById('stat-total').textContent   = _totalCount;
   document.getElementById('stat-online').textContent  = _onlineCount;
   document.getElementById('stat-offline').textContent = _offlineCount;
-  document.getElementById('stat-unregistered').textContent = _unregisteredCount;
   document.getElementById('stat-waiting').textContent = _waitingTaskCount;
 }
 async function fetchSelfAgentInfo() {
   try {
-    const r = await dashboardFetch('/api/agent/self?strip_ansi=true');
+    const r = await dashboardFetch('/api/agent/self');
     if (!r.ok) {
       _selfAgent = null;
       updateCompletedTaskButton();
@@ -545,11 +550,6 @@ function updateUnregisterControlsUi() {
   if (!_showUnregisterControls) _selectedIds.clear();
   updateBatchBtn();
 }
-function managedTaskStopAction(task) {
-  if (!_showStopControls || !task?.client_id || !['starting', 'running'].includes(task.process_status)) return '';
-  return `<button class="btn btn-danger btn-sm" type="button" data-task="${esc(task.task_id)}" data-client="${esc(task.client_id)}"
-    onclick="confirmStopManagedTask(this.dataset.task,this.dataset.client)" title="Stop managed task">Stop</button>`;
-}
 function agentById(id) {
   return pageAgents().find((item) => item.id === id) || null;
 }
@@ -557,19 +557,15 @@ function clientRemovalAction(agentOrId) {
   const agent = typeof agentOrId === 'string' ? agentById(agentOrId) : agentOrId;
   const online = isOnlineAgent(agent);
   return {
-    label: online ? 'Unregister' : 'Delete',
-    doneLabel: online ? 'Unregistered' : 'Deleted',
-    title: online ? 'Unregister client' : 'Delete client record',
+    label: online ? 'Unregister' : 'Remove client',
+    doneLabel: online ? 'Unregistered' : 'Removed',
+    title: online ? 'Unregister client' : 'Remove client record',
     blockRejoin: online,
   };
 }
 function batchRemovalLabel(ids) {
   const actions = ids.map(id => clientRemovalAction(id));
-  if (actions.length === 0) return 'Remove';
-  const unregisterCount = actions.filter(action => action.blockRejoin).length;
-  if (unregisterCount === actions.length) return 'Unregister';
-  if (unregisterCount === 0) return 'Delete';
-  return 'Remove';
+  return actions.length && actions.every(action => action.blockRejoin) ? 'Unregister' : 'Remove';
 }
 /** Open the current execution or its saved workspace, independently of client registration. */
 function openTarget(task, agent) {
@@ -650,7 +646,7 @@ function duplicateOnlineWarnings(agents) {
 }
 // ── Auto-delete offline agents ─────────────────────────────────────────────
 function checkAutoDeleteOffline() {
-  if (dashboardSignal.aborted) return;
+  if (dashboardSignal.aborted || document.body.dataset.scope !== 'clients') return;
   const autoDeleteSwitch = document.getElementById('auto-delete-offline');
   if (!autoDeleteSwitch || !autoDeleteSwitch.checked) return;
   const now = Math.floor(Date.now() / 1000);
@@ -697,7 +693,11 @@ function renderTable() {
   if (!_showUnregisterControls) _selectedIds.clear();
   updateBatchBtn();
   if (!_dashboardRows.length) {
-      tbody.innerHTML = '<tr class="empty-row"><td colspan="15"><div style="display:flex;flex-direction:column;align-items:center;gap:12px"><div>No tasks or clients found.</div><a href="/launch/" class="btn btn-primary" style="text-decoration:none;font-size:24px;padding:6px 18px" title="Launch a new managed task">＋</a></div></td></tr>';
+    const tasks = document.getElementById('dashboard-scope').value === 'tasks';
+    const message = tasks
+      ? 'No managed tasks found. <a href="/launch/" class="btn btn-primary" title="Launch a new managed task">Launch</a>'
+      : 'No external clients found.';
+    tbody.innerHTML = '<tr class="empty-row"><td colspan="15">' + message + '</td></tr>';
     syncHeaderCheckbox();
     updatePaginationControls(_currentPage, _totalPages, _totalCount);
     return;
@@ -705,8 +705,7 @@ function renderTable() {
   tbody.innerHTML = _dashboardRows.map(({task, agent}) => {
     const a = agent || {};
     const taskId = task?.task_id || '';
-    const taskStatus = task?.status && task.status !== task.process_status
-      ? `${task.status} · ${task.process_status}` : task?.process_status;
+    const taskStatus = task?.status || task?.process_status;
     const taskUrl = `/task/?task_id=${encodeURIComponent(taskId)}`;
     const mission = a.mission || [task?.dut_name, task?.workflow].filter(Boolean).join(' · ');
     const progress = UCAgentStageView.progress(agent || {
@@ -719,9 +718,9 @@ function renderTable() {
     const checked = _selectedIds.has(a.id) ? 'checked' : '';
     const rowClass = (task ? ['stopped', 'failed'].includes(task.process_status) : !isOnlineAgent(a))
       ? 'style="opacity:.65"' : '';
-    const canUnregister = agent && _showUnregisterControls && a.id !== 'self';
+    const canUnregister = !task && agent && _showUnregisterControls && a.id !== 'self';
     const removeAction = clientRemovalAction(a);
-    const stopAction = managedTaskStopAction(task);
+    const taskActions = task ? UCAgentShell.taskButtons(task, _showTaskControls) : "";
     const target = openTarget(task, agent);
     const lastActive = formatTimestamp(a.last_seen || task?.finished_at || task?.created_at);
     return `<tr ${rowClass}>
@@ -730,7 +729,7 @@ function renderTable() {
       <td><span class="id-cell" title="${esc(a.id || task?.client_id)}">${esc(a.id || task?.client_id || '—')}</span></td>
       <td><span class="host-cell" title="${esc(a.host)}">${esc(a.host || '—')}</span></td>
       <td><span class="badge ${agent ? agentBadgeClass(a) : 'badge-exit'}">${esc(a.status || (task?.actions.connect ? 'local' : '—'))}</span></td>
-      <td>${task ? `<span class="badge badge-yes" title="Process: ${esc(task.process_status)}">${esc(taskStatus)}</span>` : '—'}</td>
+      <td>${task ? `<span class="badge badge-yes" title="Process: ${esc(task.process_status)}">${esc(taskStatus)}</span><div class="muted" style="white-space:pre-line;overflow-wrap:anywhere" title="${esc(task.management_root || '')}">${esc(globalThis.UCAgentShell?.taskSummary?.(task) || '')}</div>` : 'External'}</td>
       <td><span class="version-cell" title="${esc(a.version || '—')}">${esc(a.version || '—')}</span></td>
       <td>
         ${tot > 0
@@ -745,10 +744,11 @@ function renderTable() {
       <td><span class="cmd-cell" title="${esc(a.last_cmd || '')}">${esc(a.last_cmd || '—')}</span></td>
       <td><span class="mission-cell" title="${esc(mission)}">${esc(mission || '—')}</span></td>
       <td style="white-space:nowrap;display:flex;gap:4px">
-        ${agent ? `<button class="btn btn-ghost btn-sm" data-id="${esc(a.id)}" onclick="openDetail(this.dataset.id)">👁 Detail</button>`
+        ${agent && !task ? `<button class="btn btn-ghost btn-sm" data-id="${esc(a.id)}" onclick="openDetail(this.dataset.id)">👁 Detail</button>`
           : `<a class="btn btn-ghost btn-sm" href="${taskUrl}">Detail</a>`}
         ${target ? `<a class="btn btn-secondary btn-sm" href="${esc(target)}" target="_blank" rel="noopener">Open</a>` : ''}
-        ${stopAction}
+        ${task && agent ? `<button class="btn btn-ghost btn-sm" data-client="${esc(a.id)}" onclick="openDetail(this.dataset.client)">Connection</button>` : ''}
+        ${taskActions}
         ${canUnregister ? `<button class="btn btn-danger btn-sm" data-id="${esc(a.id)}" onclick="confirmDelete(this.dataset.id)" title="${esc(removeAction.title)}">&#x2298; ${esc(removeAction.label)}</button>` : ''}
       </td>
     </tr>`;
@@ -905,15 +905,15 @@ function ansiToHtml(text) {
 }
 // ── Detail modal ───────────────────────────────────────────────────────────
 function openDetail(id) {
-  const a = agentById(id);
+  const a = _dashboardRows.find(row => row.agent?.id === id)?.agent;
   if (!a) return;
   _currentDetailId = id;
   document.getElementById('detail-modal-title').textContent = `Agent: ${id}`;
   const detailDeleteBtn = document.getElementById('detail-delete-btn');
   if (detailDeleteBtn) {
     const action = clientRemovalAction(a);
-    detailDeleteBtn.style.display = (_showUnregisterControls && id !== 'self') ? '' : 'none';
-    detailDeleteBtn.innerHTML = `&#x2298; ${esc(action.label)} this client`;
+    detailDeleteBtn.style.display = (_showUnregisterControls && agentById(id) && id !== 'self') ? '' : 'none';
+    detailDeleteBtn.innerHTML = `&#x2298; ${action.blockRejoin ? "Unregister" : "Remove"} this client`;
     detailDeleteBtn.title = action.title;
   }
   const fields = [
@@ -932,7 +932,7 @@ function openDetail(id) {
     ['Task Status',  a.launch_task_status || '—'],
     ['Saved Workspace', a.completed_sub_workspace || '—'],
     ['MCP Running',  a.mcp_running ? 'Yes' : 'No'],
-    ['Break',        a.is_break    ? 'Yes' : 'No'],
+    ['Pause requested', a.is_break    ? 'Yes' : 'No'],
     ['Last CMD',     a.last_cmd || '—'],
     ['CMD API Sock', a.cmd_api_sock || '—'],
     ['First Seen',   a.first_seen  ? new Date(a.first_seen  * 1000).toLocaleString() : '—'],
@@ -946,7 +946,6 @@ function openDetail(id) {
   const grid = fields.map(([k, v]) =>
     `<div class="detail-field"><div class="detail-field-label">${esc(k)}</div><div class="detail-field-value">${esc(String(v))}</div></div>`
   ).join('') + cmdApiHtml;
-  // ── Structured stage timeline (legacy ANSI fallback) ────────────────────────
   const stageHtml = buildMissionInfo(a);
   document.getElementById('detail-modal-body').innerHTML =
     `<div class="detail-grid">${grid}</div>
@@ -958,7 +957,6 @@ function openDetail(id) {
   document.getElementById('detail-modal').classList.add('open');
 }
 function buildMissionInfo(a) {
-  const mi = a.mission_info_ansi || '';
   const progress = UCAgentStageView.progress(a);
   const tot = progress.total;
   const pct = progress.percent;
@@ -981,7 +979,7 @@ function buildMissionInfo(a) {
   const stages = a.task_list?.task_list?.stage_list;
   const rendered = Array.isArray(stages) && stages.length
     ? stages.map(stage => UCAgentStageView.renderStage(stage,a.current_stage_index)).join("\n")
-    : ansiToHtml(mi);
+    : '';
   if (!rendered) return bar ? `<div class="section-label">Task Progress</div>${bar}` : '';
   return `<div class="section-label">Task Progress</div>
     ${bar}
@@ -1102,13 +1100,13 @@ function confirmDelete(id) {
     toast('Enable Show remove first', false);
     return;
   }
-  if (id === 'self') {
-    toast('The self client cannot be removed here', false);
+  if (id === 'self' || !agentById(id)) {
+    toast('Select an external client to remove its registration', false);
     return;
   }
   const action = clientRemovalAction(id);
   const note = action.blockRejoin ? ' It will be blocked from rejoining unless it registers with force.' : '';
-  showConfirm(action.title, `${action.label} client "${id}" from the master?${note}`, () => deleteAgent(id), action.label);
+  showConfirm(action.title, `${action.blockRejoin ? "Unregister" : "Remove"} client "${id}" from the master?${note}`, () => deleteAgent(id), action.label);
 }
 function confirmBatchDelete() {
   if (!_showUnregisterControls) return;
@@ -1117,20 +1115,9 @@ function confirmBatchDelete() {
   const label = batchRemovalLabel(ids);
   showConfirm(`${label} selected clients`, `${label} ${ids.length} selected client(s)?`, () => batchDelete(ids), label);
 }
-function confirmStopManagedTask(taskId, clientId='') {
-  if (!taskId) return;
-  const clientText = clientId ? ` for client "${clientId}"` : '';
-  showConfirm(
-    'Stop managed task',
-    `Stop task "${taskId}"${clientText}? The task record and Task ID will remain visible on this page.`,
-    () => stopManagedTask(taskId, clientId),
-    'Stop'
-  );
-}
-// ── Agent remove / managed task stop APIs ─────────────────────────────────
 async function deleteAgent(id) {
-  if (id === 'self') {
-    toast('The self client cannot be removed here', false);
+  if (id === 'self' || !agentById(id)) {
+    toast('Select an external client to remove its registration', false);
     return;
   }
   const action = clientRemovalAction(id);
@@ -1163,21 +1150,20 @@ async function batchDelete(ids) {
   toast(`${label} ${ok} client(s)${fail ? `, ${fail} failed` : ''}.`, fail === 0);
   fetchAgents();
 }
-async function stopManagedTask(taskId, clientId) {
+async function runTaskAction(button) {
   try {
-    const r = await dashboardFetch(`/api/task/${encodeURIComponent(taskId)}/stop`, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({force: false, expected_client_id: clientId})
+    const changed = await UCAgentShell.runTaskAction(button, async (url, options) => {
+      const response = await dashboardFetch(url, options);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || response.statusText);
+      return data;
     });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.detail || d.message || r.statusText);
-    toast(`Stop requested: ${taskId}`);
-    await fetchAgents();
-  } catch (e) {
-    toast(`Error: ${e.message || e}`, false);
+    if (changed) await fetchAgents();
+  } catch (error) {
+    if (!dashboardSignal.aborted) toast(error.message, false);
   }
 }
+
 // ── Countdown + auto-refresh ───────────────────────────────────────────────
 function startCountdown() {
   clearInterval(_countdownTimer);
@@ -1192,6 +1178,27 @@ function startCountdown() {
 }
 function refreshNow() { clearInterval(_countdownTimer); fetchAgents().then(startCountdown); }
 // ── Show-offline toggle ────────────────────────────────────────────────────
+function selectDashboardScope() {
+  const selector = document.getElementById('dashboard-scope');
+  document.body.dataset.scope = selector.value;
+  document.getElementById('dashboard-title').textContent = selector.selectedOptions[0].text;
+  const clients = selector.value === 'clients';
+  const sort = document.getElementById('sort-by');
+  sort.querySelector('[value="id"]').textContent = clients ? 'Sort by: Client ID' : 'Sort by: Task ID';
+  sort.querySelector('[value="status"]').textContent = clients ? 'Sort by: Client status' : 'Sort by: Process status';
+  sort.querySelector('[value="host"]').hidden = !clients;
+  if (!clients && _sortBy === 'host') sort.value = _sortBy = 'last_seen';
+}
+document.getElementById('dashboard-scope').addEventListener('change', () => {
+  _currentPage = 1;
+  _selectedIds.clear();
+  _dashboardRows = [];
+  closeDetailModal();
+  document.getElementById('search-box').value = '';
+  document.getElementById('agents-tbody').replaceChildren();
+  selectDashboardScope();
+  refreshNow();
+});
 document.getElementById('show-offline').addEventListener('change', onSearchChange);
 document.getElementById('show-self-client').addEventListener('change', e => {
   _showSelfClient = e.target.checked;
@@ -1206,9 +1213,9 @@ document.getElementById('show-unregister-controls').addEventListener('change', e
   updateUnregisterControlsUi();
   renderTable();
 });
-document.getElementById('show-stop-controls').addEventListener('change', e => {
-  _showStopControls = e.target.checked;
-  localStorage.setItem('master-show-stop-controls', _showStopControls ? '1' : '0');
+document.getElementById('show-task-controls').addEventListener('change', e => {
+  _showTaskControls = e.target.checked;
+  localStorage.setItem('ucagent-task-show-delete-controls', _showTaskControls ? '1' : '0');
   renderTable();
 });
 // ── Auto-delete toggle ─────────────────────────────────────────────────
@@ -1273,9 +1280,9 @@ const savedShowUnregister = localStorage.getItem('master-show-unregister-control
 _showUnregisterControls = savedShowUnregister === '1';
 document.getElementById('show-unregister-controls').checked = _showUnregisterControls;
 updateUnregisterControlsUi();
-const savedShowStop = localStorage.getItem('master-show-stop-controls');
-_showStopControls = savedShowStop === '1';
-document.getElementById('show-stop-controls').checked = _showStopControls;
+const savedShowTaskControls = localStorage.getItem('ucagent-task-show-delete-controls');
+_showTaskControls = savedShowTaskControls === '1';
+document.getElementById('show-task-controls').checked = _showTaskControls;
 // Restore auto-delete check interval from localStorage
 const savedInterval = localStorage.getItem('master-auto-delete-check-interval');
 if (savedInterval) {
@@ -1291,6 +1298,7 @@ const savedAutoDelete = localStorage.getItem('master-auto-delete-offline');
 if (savedAutoDelete === '1') {
   document.getElementById('auto-delete-offline').checked = true;
 }
+selectDashboardScope();
 fetchAgents().then(startCountdown);
 window.UCAgentShell.init({actionsSelector:'#uc-shell-header-actions',metaUrl:'/api/ui-meta',signal:dashboardSignal});
 </script>

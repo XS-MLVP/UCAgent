@@ -37,7 +37,7 @@ The generated workflow includes an `output/` directory. A complete business run 
 
 ## eval and tmp
 
-`eval/` stores per-run reports, approvals, and deployment records. `eval/summary.json` aggregates the latest report of each type. Evaluation Agent work goes to `tmp/eval_agent_outputs/` and evaluation CLI logs go to `tmp/eval_logs/` by default. Keep `tmp/inc_runs/` and `tmp/change_history/`, which contain files needed for restoration.
+`eval/` stores per-run reports, approvals, and deployment records. `eval/summary.json` aggregates the latest report of each type. Evaluation Agent work goes to `tmp/eval_agent_outputs/` and evaluation CLI logs go to `tmp/eval_logs/` by default. Keep `tmp/inc_runs/`, which contains files needed for restoration.
 
 Before an incremental run starts, `run_inc` clears `tmp/ui_validation/`, a temporary directory for browser validation.
 
@@ -61,4 +61,4 @@ Public files of the generated workflow include the README, docs, configs, Makefi
 | `eval/incremental_report.json` | Incremental workflow | Read repair status |
 | `eval/applied_changes.json` | Deployer | Read and version operations |
 
-Manual edits can break revisions, fingerprints, and audit trails. Stop the Builder and its tasks first. In the Builder directory, `make clean` uses `flock` to check for active users and rejects symlinked workspace or `tmp/` paths. It removes the build workspace's `.ucagent/`, generated `workflow/`, and disposable temporary contents. It preserves `input/`, `wfgen/`, `eval/`, `res/`, `tmp/inc_runs/`, and `tmp/change_history/`. The generated workflow has its own `make clean` target.
+Manual edits can break revisions, fingerprints, and audit trails. Stop the Builder and its tasks first. In the Builder directory, `make clean` uses `flock` to check for active users and rejects symlinked workspace or `tmp/` paths. It removes the build workspace's `.ucagent/`, generated `workflow/`, and disposable temporary contents. It preserves `input/`, `wfgen/`, `eval/`, `res/`, `tmp/inc_runs/`. The generated workflow has its own `make clean` target.

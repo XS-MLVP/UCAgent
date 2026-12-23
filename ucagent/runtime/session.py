@@ -41,18 +41,12 @@ def append_console_entry(entries, entry):
         size -= len(entries.pop(0).payload)
 
 
-class RuntimeSession:
-    """Keep input preferences and display state without owning execution or terminal I/O."""
+class TerminalState:
+    """Per-display buffers, history and completion formatting shared by local and remote sessions."""
 
-    def __init__(self, host, *, result_formatter, operation_formatter, session=None):
-        """Subscribe to the runtime's output without changing shared command or signal handlers."""
-        self.host = host
+    def __init__(self, *, result_formatter, operation_formatter):
         self._result_formatter = result_formatter
         self._operation_formatter = operation_formatter
-        self.agent = host.agent
-        self.controller = host.controller
-        self.registry = host.registry
-        self.session = session or CommandSession(Path(self.agent.workspace))
         self.prompt = "(UnityChip) "
         self.history = []
         self.tui_console_state = ConsoleState([])
@@ -62,40 +56,6 @@ class RuntimeSession:
         self._model_messages = TextBuffer()
         self._completion_cursor = 0
         self._console_position = 0
-        self._history_file = Path(self.agent.workspace) / ".ucagent" / "command_history.json"
-        self._history_writable = True
-        try:
-            history = json.loads(self._history_file.read_text(encoding="utf-8"))
-            if not isinstance(history, list) or any(not isinstance(item, str) for item in history):
-                raise ValueError("Expected a list of command strings")
-            self.history = history
-        except FileNotFoundError:
-            pass
-        except (OSError, ValueError) as error:
-            try:
-                self._history_file.replace(self._history_file.with_name(
-                    f"command_history.corrupt-{uuid4().hex}.json"))
-            except OSError:
-                self._history_writable = False
-            logging.getLogger(__name__).warning(
-                "Command history could not be loaded (%s); starting with empty history. "
-                "Original data retained; persistence %s.", type(error).__name__,
-                "enabled" if self._history_writable else "disabled")
-        self.host.output.subscribe(self.queue_output, replay=True)
-        self.host.messages.subscribe(self.queue_message, replay=True)
-        self.host.events.subscribe_commands(self._receive_command)
-        self.host.add_cleanup(self.close)
-
-    def _receive_command(self, row):
-        """Local submissions render inline, other sessions publish a shared receipt."""
-        if row["session_id"] != self.session.id and not row.get("sub_id"):
-            self.queue_output(row["text"])
-
-    def close(self):
-        """Release only this session's subscriptions, leaving tasks and services untouched."""
-        self.host.events.unsubscribe_commands(self._receive_command)
-        self.host.output.unsubscribe(self.queue_output)
-        self.host.messages.unsubscribe(self.queue_message)
 
     def record_console_output(self, text):
         """Append output once to the persistent session transcript."""
@@ -146,6 +106,28 @@ class RuntimeSession:
         with self._lock:
             return list(self.history)
 
+    def load_cmd_history(self, path):
+        """Load one terminal's history and quarantine unreadable data before any writes."""
+        self._history_file = path
+        self._history_writable = True
+        try:
+            history = json.loads(self._history_file.read_text(encoding="utf-8"))
+            if not isinstance(history, list) or any(not isinstance(item, str) for item in history):
+                raise ValueError("Expected a list of command strings")
+            self.history = history
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as error:
+            try:
+                self._history_file.replace(self._history_file.with_name(
+                    f"command_history.corrupt-{uuid4().hex}.json"))
+            except OSError:
+                self._history_writable = False
+            logging.getLogger(__name__).warning(
+                "Command history could not be loaded (%s); starting with empty history. "
+                "Original data retained; persistence %s.", type(error).__name__,
+                "enabled" if self._history_writable else "disabled")
+
     def save_cmd_history(self):
         """Atomically persist UTF-8 history without replacing an unrecoverable original."""
         with self._lock:
@@ -187,34 +169,30 @@ class RuntimeSession:
             text = self._model_messages.read()
         return text
 
-    @property
-    def foreground_id(self):
-        """Select the latest live foreground operation, including continuation children."""
-        rows = [row for row in self.host.operations.list(session_id=self.session.id, details=False)
-                if row["foreground"]]
-        active = [row for row in rows if row["state"] not in TERMINAL_STATES]
-        return (active or rows)[-1]["id"] if rows else None
-
     def get_running_commands(self, rows=None):
         """Display all runtime work even when another frontend submitted it."""
         return [row["input_line"] or row["command"] for row in (
-            self.host.operations.list(active=True, details=False) if rows is None else rows)
+            self.host.views.activity()["operations"] if rows is None else rows)
                 if row["state"] not in TERMINAL_STATES and row["command"] != "initial_commands"]
 
     def get_background_commands(self, rows=None):
         """List this session's background work using executor-owned identity and timestamps."""
         return [{**row, "line": row["input_line"] or row["command"]}
-                for row in (self.host.operations.list(active=True, details=False) if rows is None else rows)
+                for row in (self.host.views.activity()["operations"] if rows is None else rows)
                 if row["session_id"] == self.session.id and not row["foreground"]
                 and row["state"] not in TERMINAL_STATES]
 
-    def cancel_foreground(self):
-        """Request cancellation of the newest live operation from this session only."""
-        operation_id = self.foreground_id
-        if operation_id is None or self.host.operations.get(operation_id)["state"] in TERMINAL_STATES:
-            return False
-        self.host.operations.cancel(operation_id)
-        return True
+    def format_completions(self, rows):
+        notices = []
+        for row in rows:
+            if (row["result_kind"] == "command" and row["state"] == "succeeded"
+                    and row["result"] is not None and not row.get("display_omitted")):
+                result = CommandResult(row["command"], row["result"])
+                notices.append(f"[{row['id']}] {row['input_line']}: succeeded\n" + self.format_result(result))
+            else:
+                notices.append(self._operation_formatter(row, row["input_line"]))
+        return "\n".join(notices) + ("\n" if notices else "")
+
 
     def execute_line(self, line, *, foreground=True, confirmed=False):
         """Submit via the shared runtime policy and commit only changed session preferences."""
@@ -233,19 +211,62 @@ class RuntimeSession:
             self.record_cmd_history(request.last_command)
         return result
 
+
+class RuntimeSession(TerminalState):
+    """Keep input preferences and display state without owning execution or terminal I/O."""
+
+    def __init__(self, host, *, result_formatter, operation_formatter, session=None):
+        """Subscribe to the runtime's output without changing shared command or signal handlers."""
+        self.host = host
+        super().__init__(result_formatter=result_formatter, operation_formatter=operation_formatter)
+        self.agent = host.agent
+        self.controller = host.controller
+        self.registry = host.registry
+        self.session = session or CommandSession(Path(self.agent.workspace))
+        self.load_cmd_history(Path(self.agent.workspace) / ".ucagent" / "command_history.json")
+        self.host.output.subscribe(self.queue_output, replay=True)
+        self.host.messages.subscribe(self.queue_message, replay=True)
+        self.host.events.subscribe_commands(self._receive_command)
+        self.host.add_cleanup(self.close)
+
+    def release_startup(self):
+        """Release the startup barrier when the first local display becomes ready."""
+        self.host.startup.release()
+
+    def _receive_command(self, row):
+        """Local submissions render inline, other sessions publish a shared receipt."""
+        if row["session_id"] != self.session.id and not row.get("sub_id"):
+            self.queue_output(row["text"])
+
+    def close(self):
+        """Release only this session's subscriptions, leaving tasks and services untouched."""
+        self.host.events.unsubscribe_commands(self._receive_command)
+        self.host.output.unsubscribe(self.queue_output)
+        self.host.messages.unsubscribe(self.queue_message)
+
+    @property
+    def foreground_id(self):
+        """Select the latest live foreground operation, including continuation children."""
+        rows = [row for row in self.host.operations.list(session_id=self.session.id, details=False)
+                if row["foreground"]]
+        active = [row for row in rows if row["state"] not in TERMINAL_STATES]
+        return (active or rows)[-1]["id"] if rows else None
+
+    def cancel_foreground(self):
+        """Request cancellation of the newest live operation from this session only."""
+        if self.host.operations.cancel_foreground(self.session.id):
+            return True
+        sessions = getattr(self.host, "agent_sessions", None)
+        if sessions is None:
+            return False
+        active = sessions.views.inbox_state()["active_operation"]
+        return bool(active and sessions.cancel_turn(active, session_id=self.session.id))
+
     def completed_output(self):
         """Report each terminal result once, including operations created by approval commands."""
-        notices = []
         self._completion_cursor, rows = self.host.operations.completed_since(
             self._completion_cursor, session_id=self.session.id, limit=8, max_payload_bytes=DISPLAY_CHARS)
-        for row in rows:
-            if (row["result_kind"] == "command" and row["state"] == "succeeded"
-                    and row["result"] is not None and not row.get("display_omitted")):
-                result = CommandResult(row["command"], row["result"])
-                notices.append(f"[{row['id']}] {row['input_line']}: succeeded\n" + self.format_result(result))
-            else:
-                notices.append(self._operation_formatter(row, row["input_line"]))
-        return "\n".join(notices) + ("\n" if notices else "")
+        return self.format_completions(rows)
 
     def format_result(self, result):
         """Render the same command result for either local display."""

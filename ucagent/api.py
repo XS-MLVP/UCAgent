@@ -12,7 +12,6 @@ _EXPORTS = {
     'Argument': ('ucagent.runtime.control.commands', 'Argument'),
     'BaseReadWrite': ('ucagent.core.tools.fileops', 'BaseReadWrite'),
     'BatchTask': ('ucagent.core.checkers.base', 'BatchTask'),
-    'BlankBackend': ('ucagent.core.backends.blank', 'BlankBackend'),
     'Checker': ('ucagent.core.checkers.base', 'Checker'),
     'CommandRequirement': ('ucagent.core.plugins', 'CommandRequirement'),
     'CommandSpec': ('ucagent.runtime.control.commands', 'CommandSpec'),

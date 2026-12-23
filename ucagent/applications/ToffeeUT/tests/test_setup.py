@@ -8,8 +8,8 @@ import sys
 import pytest
 
 
-@pytest.mark.parametrize("legacy_present", [False, True])
-def test_installer_uses_toffee2_requirements_and_refuses_a_mixed_venv(tmp_path, monkeypatch, legacy_present):
+@pytest.mark.parametrize("conflict", [False, True])
+def test_installer_uses_toffee2_requirements_and_refuses_a_mixed_venv(tmp_path, monkeypatch, conflict):
     """Install from both manifests and reject overlapping Toffee distributions."""
     script_path = Path(__file__).resolve().parents[1] / "scripts/setup_env.py"
     spec = importlib.util.spec_from_file_location("setup_toffee_ut_test", script_path)
@@ -32,8 +32,8 @@ def test_installer_uses_toffee2_requirements_and_refuses_a_mixed_venv(tmp_path, 
 
     def run(command, **kwargs):
         """Capture install input while replacing every external command with a controlled result."""
-        if "distributions;" in command[-1]:
-            return subprocess.CompletedProcess(command, int(legacy_present))
+        if "packages_distributions" in command[-1]:
+            return subprocess.CompletedProcess(command, int(conflict))
         if "-r" in command:
             installed.extend(Path(command[index + 1]) for index, arg in enumerate(command) if arg == "-r")
         return subprocess.CompletedProcess(command, 0)
@@ -42,7 +42,7 @@ def test_installer_uses_toffee2_requirements_and_refuses_a_mixed_venv(tmp_path, 
     monkeypatch.setattr(script.subprocess, "run", run)
     monkeypatch.setattr(script.subprocess, "check_output", lambda *args, **kwargs: str(purelib))
     monkeypatch.setattr(sys, "argv", [str(script_path), "--ucagent", str(source), "--venv", str(environment)])
-    if legacy_present:
+    if conflict:
         with pytest.raises(SystemExit) as raised:
             script.main()
         assert raised.value.code == 2 and not installed

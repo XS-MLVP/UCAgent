@@ -7,16 +7,18 @@ Run `ucagent --help` for options supported by your version. In the syntax below,
 
 ```text
 ucagent [application] <workspace> <dut> [options]
-ucagent [workspace] --agent-mode multi [options]
+ucagent global [workspace] [dut] [options]
 ucagent [workspace] --as-master [options]
-ucagent attach <workspace> [--agent <task_id> [--sub <sub_id>]] [--execution <execution_id>]
+ucagent attach <workspace> [--agent <task_id> [--sub <sub_id>]] [--execution <execution_id>] [--attempt <number>]
+ucagent tasks <root>
+ucagent {pause,continue,stop,cancel} <root> <task-id>
+ucagent delete <root> <task-id> [--yes]
 ucagent clean-workspace [--workspace <workspace-dir>]
-ucagent prepare-workspace --application <app[:workflow]> --source <dir> --workspace <dir> --dut <name>
 ```
 
 New direct tasks default to `toffee-ut:ut`, or you can select it explicitly with `ucagent toffee-ut <workspace> <dut>`. Run `ucagent --list-apps` to list available applications. If a workspace directory shares its name with an application or subcommand, prefix it with `./` to avoid ambiguity.
 
-Use `--source <dir> --prepare-only` to create a [numbered Single task](../01_start/02_normal_mode.md). The separate `prepare-workspace` subcommand prepares inputs in a specified directory without allocating a task ID. It requires a workflow preparation hook. `clean-workspace` removes a stopped workspace completely (defaulting to `workspace/`); see [Workspace cleanup](15_workspaces.md#cleaning-workspaces-and-development-caches).
+Use `--source <dir>` to create and start a [numbered task](15_workspaces.md). `clean-workspace` removes a stopped workspace completely (defaulting to `workspace/`); see [Workspace cleanup](15_workspaces.md#cleaning-workspaces-and-development-caches).
 
 ### Input
 
@@ -30,8 +32,8 @@ Use `--source <dir> --prepare-only` to create a [numbered Single task](../01_sta
 
 | Parameter | Required | Description | Example |
 | :-------- | :--: | :----------------------------------------------------------- | :------- |
-| workspace | Positional; optional for idle multi/Master | Task workspace or local `.tar.gz` / HTTP(S) archive URL; defaults to `workspace/` under the launch directory | ./workspace |
-| dut | Required for direct tasks; optional for interactive multi | Target name, typically the design under test in hardware workflows | Adder |
+| workspace | Positional; optional for Global/Master | Task workspace or local `.tar.gz` / HTTP(S) archive URL; defaults to `workspace/` under the launch directory | ./workspace |
+| dut | Required for direct tasks; optional for Global | Target name, typically the design under test in hardware workflows | Adder |
 
 | Option | Short | Value/Type | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -57,15 +59,15 @@ Use `--source <dir> --prepare-only` to create a [numbered Single task](../01_sta
 | --sys-tips | | str | Empty | Override system prompt |
 | --loop / --no-loop | -l | flag | Off | Submit or disable the automatic loop during initialization (supports --loop-msg) |
 | --loop-msg | | str | Empty | The first message injected when entering the loop |
-| --agent-mode | | single / multi | Unset | Select single Agent or three-layer Global/Super/Sub execution; overrides configuration. See [Multi-agent](11_multi_agent.md) and [Global Agent](13_global_agent.md). |
+| --agent-mode | | single / multi | Unset | Select the executor for one workflow. Defaults to Single for direct launches and Multi for the initial `ucagent global` task. See [Multi-agent](11_multi_agent.md). |
 | --source | | Path | Unset | DUT source directory for a new task |
-| --prepare-only | | flag | No | Prepare a Single task directory and exit |
-| --prepare-options | | JSON object | Unset | Pass preparation options to a new Single or initial Super |
+| --preview | | flag | No | Print the redacted plan for a new direct workflow as JSON without allocating a task |
+| --prepare-options | | JSON object | Unset | Pass preparation options to a new workflow task |
 | --task-name | | str | Unset | Name a new Single or initial Super task |
 | --max-subs | | int | Unset | Per-Super limit for concurrently running Sub agents (1–128) |
 | --backend | | str | None | Specify backend (overrides configuration file settings) |
 | --icmd | | str (repeatable) | [] | Initial commands to execute at startup, can be used multiple times |
-| --exit-on-completion / --no-exit-on-completion | -eoc | flag | Off | Exit when the current mode's task finalization conditions are met; see [Global Agent](13_global_agent.md) for multi |
+| --exit-on-completion / --no-exit-on-completion | -eoc | flag | Off | Exit when the current mode's task finalization conditions are met; see [Multi](11_multi_agent.md) for multi |
 
 ### Interface and display
 
@@ -75,13 +77,13 @@ Use `--source <dir> --prepare-only` to create a [numbered Single task](../01_sta
 | --human | -hm | flag | Off | Start the ordinary interactive Console |
 | --tui | | flag | Off | Enable terminal TUI interface |
 | --web-console | | [host[:port]] [password] | Off | Enable browser Web UI (standalone mode). Default `localhost:8000`. **Note: Provides only the Web interface, not local command-line interaction** |
-| --web-terminal | | [host[:port]] [password] | Off | Start Web Terminal server. Default `127.0.0.1:8818`. **Provides both Web terminal and local command-line interaction** |
+| --web-terminal | | [host[:port]] [password] | Off | Start Web Terminal alongside the local console. Defaults to `localhost:8000`. Master allocates the port for managed tasks. |
 
 `--web-console` provides a standalone Web session; `--web-terminal` can be used simultaneously with the local terminal. For example:
 
 ```bash
-ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --tui --web-console '127.0.0.1:8000 mysecret'
-ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --human --web-terminal '127.0.0.1:8818 mysecret'
+ucagent toffee-ut workspace Adder --source Adder --tui --web-console '127.0.0.1:8000 mysecret'
+ucagent toffee-ut workspace Adder --source Adder --human --web-terminal '127.0.0.1:8818 mysecret'
 ```
 
 See [Web Master User Guide](07_web_master.md) for the Master's Dashboard, Launch, Task, and Agent pages.
@@ -141,7 +143,6 @@ The ToDo tool is used to record plans and does not replace stage verification. S
 | --client-id         |      | str           | None     | Client identifier used when connecting to the Master (used with --master)              |
 | --as-master-key     |      | str           | None     | Access key required for client registration (used with --as-master)             |
 | --as-master-password|      | str           | None     | HTTP Basic Auth password to protect the Master API (used with --as-master)      |
-| --as-master-persist |      | [path]         | ./workspace | Select the persistent Master management directory (with --as-master)   |
 
 ### Logs and recording
 
@@ -170,26 +171,26 @@ The ToDo tool is used to record plans and does not replace stage verification. S
 Open Global and wait for a task request:
 
 ```bash
-ucagent --agent-mode multi --backend opencode --tui
+ucagent global --backend opencode --tui
 ```
 
-Choose one of these examples for a [prepared ToffeeUT workspace](../01_start/02_normal_mode.md). To start execution using LangChain for direct model access:
+Each example starts a new task from the `Adder/` inputs in the [single-task guide](../01_start/02_normal_mode.md). Choose one. This command starts a LangChain task.
 
 ```bash
-ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --backend langchain --tui --loop
+ucagent toffee-ut workspace Adder --source Adder --backend langchain --tui --loop
 ```
 
 Start an [MCP server](../01_start/03_mcp_mode.md) on an automatically assigned port for a manually connected client:
 
 ```bash
-ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --backend blank \
+ucagent toffee-ut workspace Adder --source Adder --no-loop --no-embed-tools \
   --mcp-server --mcp-server-port -1 --tui
 ```
 
 Temporarily override configuration:
 
 ```bash
-ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --config config.yaml \
+ucagent toffee-ut workspace Adder --source Adder --tui \
   --override 'runtime_options.ut_reference_model=True' \
   --override 'common.agent.conversation_summary.max_tokens=16384'
 ```

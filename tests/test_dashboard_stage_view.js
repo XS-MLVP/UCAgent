@@ -8,6 +8,9 @@ const server = path.join(__dirname, '../ucagent/interfaces/server');
 const agentHtml = fs.readFileSync(path.join(server, 'templates/agent.html'), 'utf8');
 const masterHtml = fs.readFileSync(path.join(server, 'templates/master.html'), 'utf8');
 const shared = fs.readFileSync(path.join(server, 'static/share/stage-view.js'), 'utf8');
+const shellContext=vm.createContext({window:{}});
+vm.runInContext(fs.readFileSync(path.join(server,'static/share/ucagent-shell.js'),'utf8'),shellContext);
+const UCAgentShell=shellContext.window.UCAgentShell;
 const styles = fs.readFileSync(path.join(server, 'static/share/ucagent-shell.css'), 'utf8');
 
 /** Load real template functions and the shared renderer with a small DOM surface. */
@@ -21,6 +24,7 @@ function page(html, start, end, extras = {}) {
       '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;',
     })[char]),
   });
+  vm.runInContext(agentHtml.slice(agentHtml.indexOf('/* ── helpers ── */'), agentHtml.indexOf('function qs(s)')), context);
   vm.runInContext(shared, context);
   const begin = html.indexOf(start);
   const finish = html.indexOf(end, begin);
@@ -59,18 +63,16 @@ for (const saved of [false, true]) {
   });
 }
 
-test('Master Detail uses structured rows and retains legacy ANSI fallback', () => {
+test('Master Detail renders structured rows and handles a missing snapshot', () => {
   const p=page(masterHtml,'function buildMissionInfo(a)', '\nasync function refreshDetail', {
-    agent:{current_stage_index:1,total_stage_count:4,mission_info_ansi:'obsolete summary',task_list:{task_list:{stage_list:stages}}},
-    ansiToHtml:value=>`legacy:${value}`,
+    agent:{current_stage_index:1,total_stage_count:4,task_list:{task_list:{stage_list:stages}}},
   });
   const markup=p.run('buildMissionInfo(agent)');
   assert.match(markup,/1\/4 completed · 1 skipped/);
   assert.match(markup,/width:50%/);
   assert.match(markup,/uc-stage-current/);
   assert.match(markup,/3 Later/);
-  assert.doesNotMatch(markup,/obsolete summary/);
-  assert.match(p.run('buildMissionInfo({mission_info_ansi:"old colored stages"})'),/legacy:old colored stages/);
+  assert.equal(p.run('buildMissionInfo({})'),'');
 });
 
 test('Master list uses completed and skipped counts instead of stage position', () => {
@@ -78,7 +80,7 @@ test('Master list uses completed and skipped counts instead of stage position', 
   const p=page(masterHtml,'function renderTable()', '\nfunction updatePaginationControls', {
     _dashboardRows:[{agent,task:null}],pageAgents:()=>[agent],updateMultiClientAlert(){}, _totalPages:1,_totalCount:1,
     _selectedIds:new Set(), _showUnregisterControls:false, updateBatchBtn(){}, _currentPage:1,
-    isOnlineAgent:()=>true, clientRemovalAction:()=>({}), managedTaskStopAction:()=>null,
+    isOnlineAgent:()=>true, clientRemovalAction:()=>({}),
     formatTimestamp:()=>'', agentBadgeClass:()=>'', openTarget:()=>'',
     syncHeaderCheckbox(){}, updatePaginationControls(){},
   });
@@ -90,61 +92,83 @@ test('Master list uses completed and skipped counts instead of stage position', 
 test('Dashboard includes discovered tasks without exposing client-only controls', async () => {
   const rows=[
     {task:{task_id:'task-2',client_id:'local',process_status:'stopped',status:'cancelled',
-      dut_name:'<Adder>',stages,actions:{history:'/task/history/?task=task-2&client=local'}},agent:null},
+      dut_name:'<Adder>',stages,actions:{delete:true,history:'/task/history/?task=task-2&client=local'}},agent:null},
     {task:{task_id:'task-3',client_id:'live',process_status:'running',status:'running',
-      cmd_api:{status:'running'},actions:{connect:'/task/task-3/execution/live/cmd/'}},agent:null},
-    {task:null,agent:{id:'external',status:'online'}},
+      cmd_api:{status:'running'},actions:{stop:true,connect:'/task/task-3/execution/live/cmd/'}},agent:null},
+
   ];
   const requests=[];
   const p=page(masterHtml,'let _dashboardRows =','// ── ANSI', {
-    dashboardSignal:new AbortController().signal,
+    dashboardSignal:new AbortController().signal, UCAgentShell,
     fetch:async url=>{
       requests.push(url);
-      return {ok:true,json:async()=>({rows,count:3,total_pages:2,page:1,online_count:1,unregistered_count:2})};
+      return {ok:true,json:async()=>({rows:url.includes('scope=clients')
+        ? [{task:null,agent:{id:'external',status:'online'}}] : rows,count:2,total_pages:2,page:1,online_count:1})};
     },
     localStorage:{setItem(){}},
   });
+  p.context.document.body={dataset:{scope:'tasks'}};
+  p.elements['dashboard-scope']={value:'tasks'};
   p.elements['show-offline']={checked:true};
   p.elements['filter-status']={value:'all'};
   p.elements['search-box']={value:'Adder'};
   p.elements['multi-client-alert']={style:{}};
   p.elements['completed-task-btn']={style:{}};
-  await p.run('_showUnregisterControls=true; _showStopControls=true; loadAgentPage()');
+  await p.run('_showUnregisterControls=true; _showTaskControls=true; loadAgentPage()');
   p.run('renderTable(); toggleSelectAll(); updateStats()');
   const markup=p.elements['agents-tbody'].innerHTML;
   assert.match(requests[0],/^\/api\/dashboard\?/);
   assert.match(requests[0],/q=adder/);
   assert.match(markup,/href="\/task\/\?task_id=task-2"/);
   assert.match(markup,/&lt;Adder&gt;/);
-  assert.match(markup,/cancelled · stopped/);
+  assert.match(markup,/title="Process: stopped">cancelled</);
   assert.doesNotMatch(markup,/running · running/);
   assert.match(markup,/1\/4 completed · 1 skipped/);
   assert.match(markup,/href="\/task\/task-3\/execution\/live\/cmd\/"/);
   assert.match(markup,/data-task="task-3" data-client="live"/);
-  assert.doesNotMatch(markup,/data-task="task-2"|data-id="(?:local|live)"/);
-  assert.equal(p.run('Array.from(_selectedIds).join()'),'external');
-  assert.equal(p.elements['stat-unregistered'].textContent,2);
+  assert.match(markup,/data-action="delete" data-task="task-2" data-client="local"/);
+  assert.doesNotMatch(markup,/data-id=|row-cb/);
+  assert.equal(p.run('_selectedIds.size'),0);
+  assert.match(requests[0],/scope=tasks/);
   assert.equal(p.elements['page-next'].disabled,false);
   await p.run('nextPage()');
   assert.match(requests[1],/page=2/);
+  p.elements['dashboard-scope'].value='clients';
+  await p.run('loadAgentPage()');
+  p.run('renderTable(); toggleSelectAll()');
+  assert.equal(p.run('Array.from(_selectedIds).join()'),'external');
+  assert.doesNotMatch(p.elements['agents-tbody'].innerHTML,/data-task=/);
 });
 
-test('Dashboard stop targets the execution shown when the user opened confirmation', async () => {
+test('Both task lists confirm destructive actions and bind every control to the displayed execution', async () => {
   const requests=[];
-  let confirm;
-  const p=page(masterHtml,'function confirmStopManagedTask(', '// ── Countdown', {
-    showConfirm(title,message,callback){confirm=callback;},
-    dashboardFetch:async (url,options)=>{
-      requests.push({url,method:options.method,body:JSON.parse(options.body)});
-      return {ok:true,json:async()=>({})};
-    },
-    toast(){}, fetchAgents:async()=>{},
-  });
-  p.run("confirmStopManagedTask('task-2','local')");
-  assert.equal(requests.length,0);
-  await confirm();
-  assert.deepEqual(requests,[{url:'/api/task/task-2/stop',method:'POST',
-    body:{force:false,expected_client_id:'local'}}]);
+  const request=async (url,options)=>{
+    requests.push([url,options.method,options.body && JSON.parse(options.body)]);
+    return {};
+  };
+  const buttons=UCAgentShell.taskButtons({task_id:'task-2',client_id:'local',workspace_dir:'<DUT>"',
+    actions:{stop:true,delete:true,continue:true}},true);
+  assert.doesNotMatch(buttons,/<DUT>/);
+  assert.match(buttons,/&lt;DUT&gt;&quot;/);
+  for (const action of ['stop','cancel','delete','pause','continue']) {
+    const button={dataset:{task:'task-2',client:'local',workspace:'/work/task-2',action}};
+    if (['stop','cancel','delete'].includes(action)) {
+      shellContext.window.confirm=message=>{assert.match(message,/task-2/);return false;};
+      assert.equal(await UCAgentShell.runTaskAction(button,request),false);
+      assert.equal(requests.length,['stop','cancel','delete'].indexOf(action));
+    }
+    shellContext.window.confirm=()=>true;
+    assert.equal(await UCAgentShell.runTaskAction(button,request),true);
+    assert.equal(button.disabled,false);
+  }
+  const base='/task/task-2/execution/local/cmd/api/';
+  assert.deepEqual(requests,[
+    ['/api/task/task-2/stop','POST',{expected_client_id:'local'}],
+    ['/api/task/task-2/cancel','POST',{expected_client_id:'local'}],
+    ['/api/task/task-2?expected_client_id=local&permanent=true','DELETE',undefined],
+    [base+'runtime/pause?expected_client_id=local','POST',{expected_client_id:'local'}],
+    [base+'cmd?expected_client_id=local','POST',{cmd:'continue'}],
+  ]);
 });
 
 test('Progress handles initial, last, skipped, complete, absent, and returned stages', () => {
@@ -252,23 +276,11 @@ for (const saved of [null, '[0,1,2,3]', '[]']) {
   });
 }
 
-test('Global offers controls for the observed process, execution and acceptance state', () => {
+test('Super and Sub navigation stays within workflow dashboards', () => {
   const tree=fs.readFileSync(path.join(server,'static/share/agents.js'),'utf8');
-  const context=vm.createContext({});
-  vm.runInContext(tree.slice(tree.indexOf('function taskActions('),tree.indexOf('function entry(')),context);
-  const actions=(process_status,status,extra={})=>Array.from(context.taskActions({
-    process_status,status,cmd_api:{status:'running'},...extra,
-  }));
-  assert.deepEqual(actions('waiting','queued'),['cancel']);
-  assert.deepEqual(actions('preparing','preparing'),['cancel']);
-  assert.deepEqual(actions('running','running'),['pause','cancel']);
-  assert.deepEqual(actions('running','paused'),['continue','cancel']);
-  assert.deepEqual(actions('running','waiting_human'),['cancel']);
-  assert.deepEqual(actions('running','pausing'),['cancel']);
-  assert.deepEqual(actions('stopping','stopping'),[]);
-  assert.deepEqual(actions('failed','failed'),['continue']);
-  assert.deepEqual(actions('stopped','cancelled',{continuation:{status:'pending'}}),[]);
-  assert.deepEqual(actions('stopped','succeeded',{task_outcome:'succeeded',evidence_status:'accepted'}),[]);
+  assert.match(tree,/api\/local-actors\//);
+  assert.match(tree,/runtime\/guide-sub/);
+  assert.doesNotMatch(tree+masterHtml,/api\/session\/actors|api\/global|open-global/);
 });
 
 test('Sub guidance keeps Tab navigation and cannot enter runtime chat mode', () => {
@@ -301,43 +313,29 @@ test('Open follows task execution state even without a current heartbeat', () =>
   assert.equal(p.context.openTarget(null, stale), stale.cmd_api_proxy);
 });
 
-test('proxied recovery checks and resumes the same task through Master without rewinding', async () => {
-  const requests = [], window = {location:{}};
+test('saved progress resolves a target without submitting from a mounted CMD page', async () => {
+  const requests = [], window = {location:{search:'?progress_client_id=previous'}};
   const mounted = agentHtml.replace(/(["'])\/api\//g, '$1/agent/self/cmd/api/');
-  const p = page(mounted, 'function _relaunchQueryParams()', 'async function openRelaunchDialog()', {
-    _subWorkspace: 'task-2@DUT@toffee-ut@ut', _relaunchTaskId: 'task-2',
-    _selectedStageIndexes: () => [4], openModal(){}, _masterPath: path => path, window,
-    masterFetch: async (url, options) => {
-      requests.push([url, options]);
-      return {status:'ok', task:{task_id:'task-2'}};
-    }
+  const data={task_id:'task-2',task:{client_id:'newer'}};
+  const p = page(mounted, 'function _relaunchQueryParams()', '/* ── file manager', {
+    _subWorkspace:'task-2@DUT@toffee-ut@ut', _relaunchTaskId:'task-2',
+    _selectedStageIndexes:()=>[0], _masterPath:path=>path, window,
+    _beginPanelRequest:()=>()=>true, showErr:assert.fail,
+    masterFetch:async (url,options)=>{requests.push([url,options]);return {data};}
   });
-  const labels = {};
-  for (const field of ['backend','config','stage','instruction']) {
-    const label = labels[field] = {style:{}};
-    p.elements['#relaunch-' + field] = {closest:() => label};
-  }
-  await p.run('_fetchRelaunchStatus()');
+  await p.run('openTaskInLaunch()');
+  assert.equal(requests.length,1);
   const status = new URL(requests[0][0], 'http://localhost');
-  assert.equal(status.pathname, '/api/relaunch/status');
-  assert.equal(status.searchParams.get('task_id'), 'task-2');
-  assert.equal(status.searchParams.get('sub_workspace'), p.context._subWorkspace);
-  const data = {task_id:'task-2', workspace_id:'task-2', workspace:{workspace_dir:'/tmp/task-2'},
-    task:{agent_role:'super', client_id:'previous', evidence_status:'missing'}};
-  p.context._openRelaunchDialog(data);
-  assert.equal(labels.stage.style.display, 'none');
-  assert.equal(labels.backend.style.display, 'none');
-  await p.run('submitRelaunch()');
-  assert.equal(requests[1][0], '/api/relaunch');
-  assert.equal(requests[1][1].method, 'POST');
-  assert.deepEqual(JSON.parse(requests[1][1].body), {task_id:'task-2',workspace_id:'task-2',expected_client_id:'previous'});
-  assert.equal(window.location.href, '/task/?task_id=task-2');
-  data.task.evidence_status = 'accepted';
-  p.context._openRelaunchDialog(data);
-  assert.equal(p.elements['#relaunch-stage'].value, '4');
-  assert.equal(labels.stage.style.display, '');
-  data.task.agent_role = 'single';
-  p.context._openRelaunchDialog(data);
-  assert.equal(labels.backend.style.display, '');
-  assert.equal(labels.instruction.style.display, 'none');
+  assert.equal(requests[0][1],undefined);
+  assert.equal(status.pathname,'/api/relaunch/status');
+  assert.equal(status.searchParams.get('task_id'),'task-2');
+  assert.equal(status.searchParams.get('sub_workspace'),p.context._subWorkspace);
+  assert.equal(window.location.href,'/launch/?action=resume&task_id=task-2&expected_client_id=previous&force_stage_index=0');
+  window.location.search='';
+  data.can_retry_preparation=true;
+  assert.equal(p.context._launchTarget(data),'/launch/?action=retry_preparation&task_id=task-2&expected_client_id=newer');
+  assert.match(p.context._launchTarget({task_id:'task-2'}),/sub_workspace=task-2%40DUT%40toffee-ut%40ut/);
+  p.context._subWorkspace='/home/private/workspace';
+  assert.throws(()=>p.context._launchTarget({task_id:'task-2'}),/saved task/);
+  assert.doesNotMatch(agentHtml,/submitRelaunch|relaunch-modal/);
 });

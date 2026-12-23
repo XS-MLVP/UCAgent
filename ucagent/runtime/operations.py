@@ -637,6 +637,23 @@ class OperationExecutor:
             before = min(row["completion_cursor"] for row in rows)
         yield from [row for row in self.list(active=True, details=False) if row["parent_id"] == operation_id]
 
+    def request_pause(self):
+        """Fence the cooperative break against model-slot admission and check work still draining."""
+        with self._lock:
+            self.agent.set_break(True)
+            active = bool(self._model_id)
+        service = getattr(self.agent, "multi_agent", None)
+        return active or (service is not None and service.has_active())
+
+    def cancel_foreground(self, session_id):
+        """Cancel only the newest still-active foreground operation belonging to this session."""
+        rows = self.list(active=True, session_id=session_id, details=False)
+        for row in reversed(rows):
+            if row["foreground"]:
+                self.cancel(row["id"])
+                return True
+        return False
+
     def cancel(self, operation_id):
         """Request cancellation idempotently while retaining the model reservation."""
         with self._lock:
@@ -689,15 +706,15 @@ class OperationExecutor:
     def execute(self, command, arguments, session: CommandSession):
         """Dispatch registered runtime commands or submit domain work to the slot."""
         arguments = public_data(arguments)
-        if command == "agent_is_break":
-            return {"is_break": self.agent.is_break()}
-        if command in ("agent_break", "agent_unbreak"):
+        if command == "pause_status":
+            return {"pause_requested": self.agent.is_break()}
+        if command == "clear_pause":
             with self._lock:
                 active = self._records.get(self._model_id)
-                if command == "agent_unbreak" and active is not None and active.cancel.is_set():
+                if active is not None and active.cancel.is_set():
                     raise ControlError("busy", "Cancellation is still in progress.", operation_id=active.id)
-                self.agent.set_break(command == "agent_break")
-                return {"is_break": self.agent.is_break()}
+                self.agent.set_break(False)
+                return {"pause_requested": self.agent.is_break()}
         if command == "cmd_timeout":
             if arguments["timeout"] is not None:
                 session.shell_timeout = self.parse_timeout(arguments["timeout"])
@@ -739,6 +756,9 @@ class OperationExecutor:
                 return {"seconds": seconds}
 
             return self.submit(command, sleep)
+        if command != "tool_invoke" and not getattr(self.agent, "agent_model_enabled", True):
+            raise ControlError("unsupported_mode", "Model execution is disabled by runtime_options.agent_model_enabled.")
+
         if command in ("tool_invoke", "messages_summary"):
             def business(context):
                 """Run existing domain handlers inside the shared model reservation."""
@@ -748,12 +768,9 @@ class OperationExecutor:
                 return self.controller.messages_summary()
 
             return self.submit(command, business, model=True)
-        if command not in {"continue", "continue_with_message", "loop", "next_round",
+        if command not in {"loop", "next_round",
                            "next_round_with_message", "chat", "short_prompt"}:
             raise ControlError("unknown_command", f"Unknown operation '{command}'.")
-        from ucagent.core.backends.blank import BlankBackend
-        if isinstance(getattr(self.agent, "backend", None), BlankBackend):
-            raise ControlError("unsupported_mode", "Model work is not supported by BlankBackend.")
         message = arguments.get("message", "")
         if command == "short_prompt":
             prompts = self.controller.short_prompt_list()
@@ -762,13 +779,13 @@ class OperationExecutor:
                 raise ControlError("not_found", f"Short prompt '{name}' not found.")
             prompt = str(prompts[name])
             message = prompt.rstrip() + "\n" + message if message else prompt
-        if command in ("continue_with_message", "next_round_with_message", "chat") and not message.strip():
+        if command in ("next_round_with_message", "chat") and not message.strip():
             raise ControlError("invalid_argument", "Message cannot be empty.")
 
         def model(context):
             """Call the domain only after this operation owns the model slot."""
             context.checkpoint()
-            if command in ("continue", "continue_with_message", "loop"):
+            if command == "loop":
                 return self._loop(context, message)
             if command in ("chat", "short_prompt"):
                 self.agent.custom_chat(message)

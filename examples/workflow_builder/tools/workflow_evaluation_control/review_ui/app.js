@@ -362,7 +362,6 @@ function renderRepairDetail(item, panel) {
         </div>`).join("") : "<p>尚无完整增量检查报告。</p>"}
       </div>
     </section>
-    ${item.legacy_review || item.legacy_stale_review ? `<section class="detail-section"><h3>旧版验收元数据</h3><p>该记录保留旧系统的验收信息，仅供审计，不影响后继版本部署。</p></section>` : ""}
     <div class="detail-actions">
       ${item.backup_status === "available" ? `
         <button class="secondary-button" id="restoreHistoryButton"><i data-lucide="history"></i>恢复旧版本</button>

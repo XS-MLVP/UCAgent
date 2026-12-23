@@ -80,7 +80,12 @@ tbody tr:last-child td{border-bottom:0}
 .env-table td code{overflow-wrap:anywhere}
 .preview{margin:0;padding:12px;border:1px solid var(--border);border-radius:9px;background:var(--surface2);color:var(--text);font:12px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto}
 .launch-footer{display:flex;align-items:center;gap:12px}
-.launch-footer #result{flex:1}
+.launch-footer .status{flex:1}
+#new-task{min-width:0;gap:18px}
+#existing-summary{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 18px;margin:0}
+#existing-summary dt{color:var(--text-dim)}
+#existing-summary dd{margin:0;overflow-wrap:anywhere}
+#launch-progress a,#existing-result a,#batch-queue a{color:var(--accent);overflow-wrap:anywhere}
 footer.uc-shell-footer{margin-top:0}
 @media(max-width:1050px){.fields{grid-template-columns:repeat(2,minmax(0,1fr))}.dynamic-settings .grid{grid-template-columns:repeat(2,minmax(0,1fr))}.bottom-grid{grid-template-columns:1fr}}
 @media(max-width:650px){header{padding:12px 14px;flex-wrap:wrap}header .spacer{flex:1}main{padding:14px 12px 22px;gap:12px}.section{padding:13px}.source-path-actions,.fields,.advanced-grid,.grid,.dynamic-settings .grid,.browser{grid-template-columns:1fr}.fields .span2{grid-column:auto}.launch-footer{align-items:stretch;flex-direction:column}.table-wrap table{min-width:500px}.env-table{min-width:430px}}
@@ -97,6 +102,46 @@ footer.uc-shell-footer{margin-top:0}
   </div>
 </header>
 <main>
+  <nav class="actions" aria-label="Launch action">
+    <button id="new-tab" type="button" aria-controls="new-task">New Task</button>
+    <button id="existing-tab" type="button" aria-controls="existing-task">Resume Task</button>
+  </nav>
+  <section class="section" id="launch-progress" aria-label="Execution progress" hidden>
+    <div class="section-head"><h2>Execution progress</h2><button type="button" id="dismiss-progress">Dismiss</button></div>
+    <div data-note class="muted small" role="status"></div>
+    <div data-rows aria-live="polite" style="max-height:17rem;overflow:auto;overflow-wrap:anywhere"></div>
+  </section>
+  <section class="section" id="existing-task" hidden aria-labelledby="existing-title">
+    <div class="section-head">
+      <h2 id="existing-title">Resume Task</h2>
+      <a href="/task/" class="button">Inspect tasks and logs</a>
+    </div>
+    <div class="fields">
+      <label class="span2">Managed task<select id="existing-list"></select></label>
+      <label>Task ID<input id="existing-id" placeholder="task-1" autocomplete="off"></label>
+      <div class="actions"><button id="existing-review" type="button">Review current task</button></div>
+    </div>
+    <div class="actions">
+      <button id="existing-previous" type="button" disabled>Previous</button>
+      <button id="existing-next" type="button" disabled>Next</button>
+      <span class="help" id="existing-page"></span>
+    </div>
+    <div class="stack" id="existing-details" hidden>
+      <dl id="existing-summary"></dl>
+      <div id="existing-note" class="status"></div>
+      <div class="fields" id="existing-options">
+        <label>Backend<input id="resume-backend" placeholder="Keep saved settings"></label>
+        <label>Configuration file<input id="resume-config" placeholder="Keep saved settings"></label>
+        <label>Stage index<input id="resume-stage" type="number" min="0" step="1" placeholder="Resume saved progress" list="resume-stages"><datalist id="resume-stages"></datalist></label>
+        <label>Instruction<textarea id="resume-instruction" placeholder="Required when reopening Super stages"></textarea></label>
+      </div>
+    </div>
+    <div class="launch-footer">
+      <button type="button" id="existing-submit" class="primary" disabled>Resume Task</button>
+      <div id="existing-result" class="status" role="status">Select a task or enter a task ID.</div>
+    </div>
+  </section>
+  <div class="stack" id="new-task" hidden>
   <section class="section" aria-labelledby="workflow-title">
     <div class="section-head"><h2 id="workflow-title">Workflow</h2><div class="mode-picker" role="radiogroup" aria-label="Run mode">
         <span class="caption">Run mode</span>
@@ -138,7 +183,7 @@ footer.uc-shell-footer{margin-top:0}
       <label>Launch Mode<select id="launch-mode"></select></label>
       <label>Output Directory<input id="output" placeholder="Workflow default"></label>
       <label>Workspace Base<input id="workspace-base" placeholder="Archive extraction only"><small>Only used to unpack archives. Numbered tasks stay under the Master root.</small></label>
-      <label class="span2">Master Override<input id="master" placeholder="host:port [access_key]"></label>
+      <label class="span2">Master Override<input id="master" placeholder="host:port [access_key]"><small>Optional heartbeat observer for Single. This Master still schedules and verifies the task.</small></label>
       <label class="span2">Launch Mode Availability<div id="launch-mode-status" class="status"></div></label>
     </div>
     <div id="dynamic-launch-settings" class="dynamic-settings"></div>
@@ -146,6 +191,10 @@ footer.uc-shell-footer{margin-top:0}
       <summary>Advanced task options</summary>
       <div class="advanced-grid">
         <div class="stack">
+          <label>Current Agent model
+            <select id="agent-model-enabled"><option value="">Use configuration</option><option value="true">Enabled</option><option value="false">Disabled</option></select>
+            <span class="help">Disable Loop for external control. Sub agents and required reviews can still use models.</span>
+          </label>
           <label>Workflow settings, JSON object<textarea id="workflow-settings">{}</textarea></label>
         </div>
         <div class="stack">
@@ -165,6 +214,7 @@ footer.uc-shell-footer{margin-top:0}
     </section>
     <section class="section" aria-labelledby="preview-title">
       <div class="section-head"><h2 id="preview-title">Launch Preview</h2></div>
+      <label>Effective settings<pre id="launch-effective" class="preview"></pre></label>
       <label>Resolved Command Preview<pre id="launch-preview" class="preview">Waiting for launch settings…</pre></label>
       <div class="help">Task paths and service ports are assigned on launch. Credentials are masked in the preview.</div>
       <div id="launch-readiness" class="readiness" aria-live="polite">Choose a DUT to launch.</div>
@@ -172,9 +222,12 @@ footer.uc-shell-footer{margin-top:0}
       <details><summary>Latest Response</summary><pre id="launch-response" class="preview">No response yet.</pre></details>
     </section>
   </div>
+  </div>
 </main>
 <footer id="uc-shell-footer" class="uc-shell-footer"></footer>
+<script src="/static/share/launch-progress.js"></script>
 <script src="/static/share/launch.js"></script>
+<script src="/static/share/launch-existing.js"></script>
 <script src="/static/share/ucagent-shell.js"></script>
 <script>window.UCAgentShell.init({actionsSelector:'#uc-shell-header-actions',metaUrl:'/api/ui-meta'});</script>
 </body>

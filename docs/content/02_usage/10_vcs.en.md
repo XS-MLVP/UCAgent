@@ -61,7 +61,7 @@ launch:
 Child Agents use the prepared task directory directly, preserving the actual run paths of recordings, coverage databases, and signed viewer metadata. Then start Master from the configured terminal:
 
 ```bash
-ucagent --as-master-persist --as-master
+ucagent ./workspace --as-master
 ```
 
 Open `http://localhost:8800`. For remote deployment and authentication, see the [Web Master Guide](07_web_master.md). Running `export` in another terminal does not change an existing process's environment; coordinate running tasks before restarting the affected services.

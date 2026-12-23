@@ -1,0 +1,6 @@
+applications: []
+stage: []
+template: null
+guide_doc:
+  enable: false
+un_write_dirs: []

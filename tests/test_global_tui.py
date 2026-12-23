@@ -1,6 +1,7 @@
 """Interactive Global layout, persistent Agent pages and message identity routing."""
 import asyncio
 import json
+import logging
 from pathlib import Path
 import pytest
 from textual.widgets import Input, Tree, Static, RichLog
@@ -11,7 +12,7 @@ from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView, SubAgentV
 from ucagent.interfaces.terminal.tui.widgets.messages_panel import MessagesPanel
 from ucagent.interfaces.terminal.presentation import format_result, format_operation
 from ucagent.runtime.session import RuntimeSession
-from ucagent.runtime.agent_events import GlobalInbox, atomic_json
+from ucagent.runtime.global_session.events import GlobalInbox, atomic_json
 from test_runtime_host import make_host
 from test_global_agent import runtime, start
 
@@ -21,7 +22,7 @@ def global_session(runtime, tmp_path):
     host.agent_sessions = runtime
     runtime.host = host
     runtime.events = host.events
-    runtime.inbox = GlobalInbox(host, runtime.root, service=runtime.service)
+    runtime.inbox = GlobalInbox(host, runtime.root, delivering=runtime.delivering)
     seen = []
     host.agent.one_loop = lambda text=None: seen.append(text)
     frontend = RuntimeSession(host, result_formatter=format_result, operation_formatter=format_operation)
@@ -30,7 +31,7 @@ def global_session(runtime, tmp_path):
     host.request_shutdown(); host.wait(3)
 
 def test_global_shutdown_before_mount(global_session):
-    """A Web stop may close a Global view before its refresh timer exists."""
+    """Shutdown can close a Global view before its refresh timer exists."""
     session, _, _ = global_session
     app = GlobalApp(session)
     app.on_unmount()
@@ -329,7 +330,7 @@ async def test_interrupt_targets_the_visible_agent(global_session):
     class View(SuperAgentView):
         def cancel_operation(self):
             calls.append(self.task_id)
-            return {"state": "paused"}
+            return {"cancelled": True}
     app = GlobalApp(frontend)
     async with app.run_test(size=(120, 38)) as pilot:
         app.open_view(View(runtime.task_views, agent_id))
@@ -732,7 +733,8 @@ def test_super_live_events_keep_generation_per_view():
     view.events_since(0, view="activity")
     view.events_since(0, view="raw")
     view.events_since(7, view="activity")
-    assert calls[-1] == {"view": "activity", "after": 7, "sub_id": "", "generation": "activity-generation"}
+    assert calls[-1] == {"view": "activity", "after": 7, "sub_id": "", "generation": "activity-generation",
+                         "expected_client_id": "client-1"}
 
 
 @pytest.mark.asyncio
@@ -838,7 +840,8 @@ async def test_global_messages_only_include_conversation_and_published_thinking(
             info("TOOL DIAGNOSTIC")
         with output_context(source="backend", kind="log"):
             info("BACKEND DIAGNOSTIC")
-        frontend.host.service_message("SERVICE DIAGNOSTIC")
+        with frontend.host.capture_output():
+            logging.getLogger("uvicorn.error").warning("SERVICE DIAGNOSTIC")
         with output_context(source="backend", kind="reasoning"):
             frontend.host.message_echo("[Thinking] inspect the requirements", end="")
         with output_context(source="backend", kind="message"):
@@ -1579,7 +1582,7 @@ async def test_global_pause_continue_and_end_have_distinct_states(global_session
         field.value = '/continue ' + task_id
         await pilot.press('enter')
         assert task['execution'] == 'running' and task['client_id'] == original_client
-        field.value = '/cancel ' + task_id
+        field.value = '/stop ' + task_id
         await pilot.press('enter')
         assert task['process_status'] == 'stopping'
         await app.refresh_global()

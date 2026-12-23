@@ -12,13 +12,11 @@ DUT ?= fish
 
 default: mcp_joke
 
-init: clean
-	mkdir -p output
-
 clean:
 	@PYTHONPATH="../..:$${PYTHONPATH}" $(PYTHON) -B -m ucagent.util.workspace_cleanup output '$(lastword $(MAKEFILE_LIST))'
 
-mcp_joke: init
-	$(CMD) output/ $(DUT) --config ./joke.yaml --backend blank --tui --mcp-server --mcp-server-port -1 --no-embed-tools -app "$(CURDIR)"
+mcp_joke:
+	mkdir -p output
+	$(CMD) output/ $(DUT) --config ./joke.yaml --no-loop --override runtime_options.agent_model_enabled=False --tui --mcp-server --mcp-server-port -1 --no-embed-tools -app "$(CURDIR)"
 
-.PHONY: init clean
+.PHONY: mcp_joke clean

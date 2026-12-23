@@ -13,7 +13,7 @@ python3 -m pip install .
 python3 -m ucagent --validate-plugin formal
 ```
 
-若要在仓库之外用已安装的 `ucagent`，在同一 Python 环境中安装应用（UCAgent 核心 wheel 不包含 Formal）：
+在仓库外使用开发版时，按[同源码配套安装](../../../docs/content/01_start/00_installation.md#local-wheels)。已安装满足版本要求的正式版核心时，在同一 Python 环境中单独安装 Formal。
 
 ```bash
 python3 -m pip install ./ucagent/applications/Formal

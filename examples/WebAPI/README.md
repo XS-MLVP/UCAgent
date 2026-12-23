@@ -24,12 +24,10 @@ cmd_api_start --sock none              # 仅 TCP，不启用 Socket
 cmd_api_start --no-tcp                 # 仅 Unix Socket
 ```
 
-也可用 `--export-cmd-api` 随 Agent 启动。在本仓库根目录准备本例的单元测试工作区：
+也可用 `--export-cmd-api` 随 Agent 启动。在本仓库根目录执行以下命令。
 
 ```bash
-ucagent prepare-workspace --application toffee-ut:ut \
-  --source examples/Adder --workspace output/webapi_Adder --dut Adder
-ucagent toffee-ut output/webapi_Adder Adder --human --backend blank --export-cmd-api
+ucagent toffee-ut output/webapi_Adder Adder --source examples/Adder --human --no-loop --override runtime_options.agent_model_enabled=False --export-cmd-api
 ```
 
 `Adder` 是工作区中的 DUT 名称。此示例只使用控制 API。
@@ -192,7 +190,7 @@ connect_master_to 127.0.0.1 --id my-agent # 指定 Agent ID
 命令行参数形式（启动 UCAgent 时自动连接）：
 
 ```bash
-ucagent toffee-ut output/webapi_Adder Adder --human --backend blank \
+ucagent toffee-ut output/webapi_Adder Adder --human --no-loop --override runtime_options.agent_model_enabled=False \
   --master 192.168.1.10:8800
 ```
 
@@ -229,7 +227,7 @@ Master 服务端会在终端打印带时间戳的运行日志：
 
 ```bash
 # 启动 Agent 并自动开启 CMD API
-ucagent toffee-ut output/webapi_Adder Adder --human --backend blank --export-cmd-api
+ucagent toffee-ut output/webapi_Adder Adder --human --no-loop --override runtime_options.agent_model_enabled=False --export-cmd-api
 
 # 另一个终端：查询 Mission 进度
 curl http://127.0.0.1:8765/api/mission
@@ -247,7 +245,7 @@ curl -X POST http://127.0.0.1:8765/api/cmd \
 ucagent --as-master 0.0.0.0:8800 --as-master-password your-password --as-master-key your-key
 
 # 每台验证机用各自准备好的工作区连接 Master；替换地址为机器 A 的实际地址
-ucagent toffee-ut output/webapi_Adder Adder --human --backend blank \
+ucagent toffee-ut output/webapi_Adder Adder --human --no-loop --override runtime_options.agent_model_enabled=False \
   --export-cmd-api '0.0.0.0:8765 child-password' --master 192.168.1.10:8800 your-key
 
 # 在浏览器打开面板
@@ -258,7 +256,7 @@ ucagent toffee-ut output/webapi_Adder Adder --human --backend blank \
 
 ```bash
 # 使用第一节准备的工作区，从启动命令开启服务并连接
-ucagent toffee-ut output/webapi_Adder Adder --human --backend blank \
+ucagent toffee-ut output/webapi_Adder Adder --human --no-loop --override runtime_options.agent_model_enabled=False \
   --icmd "master_api_start" --icmd "connect_master_to 127.0.0.1"
 
 # 或分两步在 UCAgent 终端输入

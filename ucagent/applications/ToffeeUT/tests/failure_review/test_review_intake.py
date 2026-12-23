@@ -10,7 +10,7 @@ import yaml
 
 from toffee_ut.simulation.dut_build import build_dut
 from toffee_ut.failure_review.publication_records import select_history
-from toffee_ut.failure_review.report_documents import export_case, reader_report, write_original_files
+from toffee_ut.failure_review.report_documents import export_case, write_original_files
 from toffee_ut.checkers import ToffeeUTFollowupChecker
 from toffee_ut.tools.review_ut_case import ReviewUTCase
 from toffee_ut.workspace.paths import digest, file_revision, source_identity, write_json
@@ -26,7 +26,7 @@ FIRST = TEST + '::test_assertion[exact::one]'
 SECOND = TEST + '::test_cleanup'
 
 
-def report_at(workspace, run, node=FIRST, name='BUG-001-CASE-001-assertion', *, project='ut_project', legacy=False):
+def report_at(workspace, run, node=FIRST, name='BUG-001-CASE-001-assertion', *, project='ut_project'):
     """Use the shipped reader layout and preserve the original nodeid verbatim."""
     root = workspace / project
     issue = {'kind': 'issue', 'run': run, 'nodeids': [node], 'classification': 'verification',
@@ -34,11 +34,6 @@ def report_at(workspace, run, node=FIRST, name='BUG-001-CASE-001-assertion', *, 
     base = root / 'docs/bugs/open'
     front = (root / 'docs/bugs/issue_template.md').read_text().split('```yaml\n', 1)[0]
     markdown = front + '```yaml\n' + yaml.safe_dump(issue, sort_keys=False) + '```\n'
-    if legacy:
-        base.mkdir(parents=True, exist_ok=True)
-        path = base / f'{name}.md'
-        path.write_text(markdown)
-        return path
     report = base / name / 'report.md'
     export_case(workspace, project, 'Block', report.relative_to(root).as_posix(), markdown)
     return report
@@ -160,33 +155,18 @@ def test_folder_binds_verified_handoff_to_its_in_place_report(original):
         prepare_review(folder, 'ut_project', 'Block', [folder], parent / 'no-source')
 
 
-def test_legacy_report_and_delivery_remain_unchanged_alongside_new_case(original):
-    """Read an existing flat issue and package without appending to or migrating either of them."""
-    root = original / 'ut_project'
-    run = run_tests(original, 'Block', seed=37, line_coverage_required=False)['run']
-    old = report_at(original, run, SECOND, 'BUG-001-CASE-002-teardown', legacy=True)
-    archive = root / 'docs/case-packs' / Path(run).name / old.stem
-    prose, issue = reader_report(old)
-    write_original_files(original, 'ut_project', 'Block', old, prose, issue,
-                         archived_run(original, 'ut_project', run), archive, historical=True)
-    before = {p: digest(p) for p in [old, *archive.iterdir()]}
-    new = report_at(original, run)
-    assert new.is_file() and prepare_review(original, 'ut_project', 'Block', [archive], original.parent / 'legacy')['ok']
-    found = select_history(original, 'ut_project', 'Block', ['BUG-001-CASE-001', 'BUG-001-CASE-002'])
-    assert found[FIRST][1]['path'] == new.relative_to(root).as_posix()
-    assert found[SECOND][1]['path'] == old.relative_to(root).as_posix()
+def test_case_registration_rejects_unexpected_entries_and_duplicate_nodes(original):
+    first, second = failing_reports(original)
+    run = json.loads((original / 'ut_project/results/case-reviews' / first.parent.name / 'original.json').read_text())['issue']['run']
     with pytest.raises(ValueError, match='编号重复'):
         report_at(original, run, SECOND, 'BUG-001-CASE-002-renamed')
     with pytest.raises(ValueError, match='本轮 CASE'):
         report_at(original, run, SECOND, 'BUG-001-CASE-007-duplicate')
-    with pytest.raises(ValueError, match='/report.md'):
-        export_case(original, 'ut_project', 'Block', old.relative_to(root).as_posix())
-    cfg = Config({'runtime_options': {'ut_review_standalone': True, 'ut_review_cases': ['BUG-001-CASE-002'],
-                                      'ut_case_followup': 'reproduce'}, 'write_dirs': ['ut_project']})
-    tool = ReviewUTCase(workspace=str(original), project='ut_project', dut='Block', cfg=cfg)
-    assert tool.invoke({'action': 'list'})['cases'][0]['availability'] == 'historical_only'
-    assert not tool.invoke({'action': 'reproduce', 'nodeid': SECOND})['ok']
-    assert {p: digest(p) for p in [old, *archive.iterdir()]} == before
+    invalid = second.parent.parent / 'unexpected.md'
+    invalid.write_text('incomplete')
+    with pytest.raises(ValueError, match='unexpected.md'):
+        select_history(original, 'ut_project', 'Block', ['BUG-001-CASE-002'])
+    assert invalid.read_text() == 'incomplete'
 
 
 def test_followup_selection_requires_its_own_original_receipt(original, monkeypatch):
@@ -221,7 +201,7 @@ def test_followup_selection_requires_its_own_original_receipt(original, monkeypa
     monkeypatch.setenv('HOME', str(original.parent / 'home'))
     launch = {'workspace': str(original), 'dut_name': 'Block', 'output': 'ut_project', 'no_embed_tools': True,
               'plugins': [LoadedPlugin(get_plugin(), 'toffee-ut', 'test')], 'applications': ['toffee-ut:ut']}
-    options = {'common.agent.backend.key_name': 'blank', 'skill.use_skill': False, 'common.agent.langfuse.enable': False}
+    options = {'common.agent.backend.key_name': 'langchain', 'skill.use_skill': False, 'common.agent.langfuse.enable': False}
     # Simulate an interrupted full delivery with follow-up disabled, using the real progress writer.
     full = VerifyAgent(**launch, cfg_override=options)
     try:
@@ -415,7 +395,7 @@ def test_independent_workflow_binds_authority_and_preserves_ut_progress(original
     before = ut_progress.read_bytes()
     selector = ['BUG-001-CASE-001']
     plugin = [LoadedPlugin(get_plugin(), 'toffee-ut', 'test')]
-    override = {'common.agent.backend.key_name': 'blank', 'common.agent.langfuse.enable': False, 'runtime_options.ut_review_cases': selector}
+    override = {'common.agent.backend.key_name': 'langchain', 'common.agent.langfuse.enable': False, 'runtime_options.ut_review_cases': selector}
     for extra, msg in (({}, 'ut_authorize_fix'), ({'runtime_options.ut_authorize_fix': True}, '只有证实')):
         with pytest.raises(ValueError, match=msg):
             resolve_task_configuration(str(original), 'Block', plugins=plugin,
@@ -494,7 +474,7 @@ def test_super_delegates_followup_to_a_tool_enabled_sub(original, monkeypatch):
     monkeypatch.setenv('HOME', str(original.parent / 'home'))
     agent = VerifyAgent(workspace=str(original), dut_name='Block', output='ut_project',
         plugins=[LoadedPlugin(get_plugin(), 'toffee-ut', 'test')], applications=['toffee-ut:ut'],
-        cfg_override={'runtime_options.agent_mode': 'multi', 'agent_run.agent_role': 'super', 'multi.super.delegation.max_parallel_subs': 1, 'runtime_options.ut_case_followup': 'reproduce', 'runtime_options.ut_task': 'Reproduce the recorded CASE', 'runtime_options.ut_task_stages': ['follow_up_failed_cases'], 'common.agent.backend.key_name': 'blank', 'multi.sub.profiles.default.agent.backend.key_name': 'langchain', 'multi.sub.profiles.toffee_ut_runner.agent.backend.key_name': 'langchain', 'multi.sub.profiles.toffee_case_reviewer.agent.backend.key_name': 'langchain', 'skill.use_skill': False, 'common.agent.langfuse.enable': False, 'vmanager.llm_suggestion.check_fail_refinement.enable': False, 'vmanager.llm_suggestion.check_pass_refinement.enable': False}, no_embed_tools=True, no_history=True)
+        cfg_override={'runtime_options.agent_mode': 'multi', 'agent_run.agent_role': 'super', 'multi.super.delegation.max_parallel_subs': 1, 'runtime_options.ut_case_followup': 'reproduce', 'runtime_options.ut_task': 'Reproduce the recorded CASE', 'runtime_options.ut_task_stages': ['follow_up_failed_cases'], 'common.agent.backend.key_name': 'langchain', 'multi.sub.profiles.default.agent.backend.key_name': 'langchain', 'multi.sub.profiles.toffee_ut_runner.agent.backend.key_name': 'langchain', 'multi.sub.profiles.toffee_case_reviewer.agent.backend.key_name': 'langchain', 'skill.use_skill': False, 'common.agent.langfuse.enable': False, 'vmanager.llm_suggestion.check_fail_refinement.enable': False, 'vmanager.llm_suggestion.check_pass_refinement.enable': False}, no_embed_tools=True, no_history=True)
     service = agent.multi_agent
 
     def run(sub):
@@ -578,7 +558,7 @@ def test_original_bundle_excludes_same_class_helper_waveforms(original):
     assert (folder / name).read_text() == '$comment selected $end\n'
 
 
-def test_case_conflicts_and_receipts_fail_closed_without_rewriting(original, contract_writer):
+def test_case_conflicts_and_receipts_fail_closed_without_rewriting(original):
     """Reject hand-authored, redirected and ambiguous CASEs even when their bytes look plausible."""
     first, second = failing_reports(original)
     root = original / 'ut_project'
@@ -606,17 +586,17 @@ def test_case_conflicts_and_receipts_fail_closed_without_rewriting(original, con
     with pytest.raises(ValueError, match='符号链接'):
         export_case(original, 'ut_project', 'Block', (alias / 'report.md').relative_to(root).as_posix())
     alias.unlink()
-    legacy = first.parent.with_suffix('.md')
-    contract_writer(legacy, {'kind': 'issue', 'run': 'results/older', 'nodeids': [FIRST], 'classification': 'unconfirmed'})
-    before = {p: p.read_bytes() for p in (first, second, legacy, receipt)}
+    duplicate = first.parent.with_name('BUG-001-CASE-001-duplicate')
+    shutil.copytree(first.parent, duplicate)
+    before = {p: p.read_bytes() for p in (first, second, duplicate / 'report.md', receipt)}
     with pytest.raises(ValueError, match='唯一'):
         select_history(original, 'ut_project', 'Block', ['BUG-001-CASE-001'])
     with pytest.raises(ValueError, match='编号重复'):
         export_case(original, 'ut_project', 'Block', relative)
     assert {p: p.read_bytes() for p in before} == before
-    closed = legacy.parent.with_name('closed')
+    closed = duplicate.parent.with_name('closed')
     closed.mkdir(exist_ok=True)
-    legacy.rename(closed / legacy.name)
+    duplicate.rename(closed / duplicate.name)
     with pytest.raises(ValueError, match='冲突'):
         select_history(original, 'ut_project', 'Block', [first.parent.name])
     with pytest.raises(ValueError, match='编号重复'):
@@ -797,7 +777,7 @@ def test_fix_recipe_uses_only_recorded_build_rtl_closure(original, monkeypatch):
     bad_receipt = json.loads(receipt.read_bytes())
     del bad_receipt['package_files']
     write_json(receipt, bad_receipt)
-    with pytest.raises(ValueError, match='package-files'):
+    with pytest.raises(ValueError, match='package_files'):
         prepare_review(original, 'ut_project', 'Block', reports, original.parent / 'weak', 'fix')
 
 

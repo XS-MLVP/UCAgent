@@ -637,14 +637,14 @@ def test_raw_sheet_shape_cannot_bypass_canonical_source_item_schema(
     )
 
 
-def test_obsolete_string_generator_fails_current_api_and_split(tmp_path: Path) -> None:
+def test_wrong_generator_return_type_and_missing_split_threshold(tmp_path: Path) -> None:
     generator = tmp_path / "H.py"
     generator.write_text(
         """from testgen.priv.registry import add_priv_test_generator
 
 @add_priv_test_generator("H")
-def make_h(test_data) -> list[str]:
-    return [test_data.add_testcase("one", "cp_one", "H_cg")]
+def make_h(test_data) -> list[int]:
+    return [1]
 """,
         encoding="utf-8",
     )

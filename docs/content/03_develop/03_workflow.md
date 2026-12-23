@@ -71,7 +71,7 @@ stage:
 6. `--config` 指定的文件（未指定时会查找 `config.yaml`）
 7. CLI 参数和 `--override`
 
-查找用户配置时，会按启动目录、`~/.ucagent/`、包内 `ucagent/launcher/presets/<lang>/` 的顺序搜索；相对路径的 `--config` 以启动目录为基准，而不是工作区。如果未指定 `--config` 且找不到 `config.yaml`，则直接沿用其他配置层；显式指定的文件必须存在。无论是源码运行还是安装包运行，都遵循同一套搜索规则，不会额外向上搜索包的父目录，读取其他位置的配置时请传入明确路径。
+查找用户配置时，会按启动目录、`~/.ucagent/` 的顺序搜索；相对路径的 `--config` 以启动目录为基准，而不是工作区。如果未指定 `--config` 且找不到 `config.yaml`，则直接沿用其他配置层；显式指定的文件必须存在。无论是源码运行还是安装包运行，都遵循同一套搜索规则，不会额外向上搜索包的父目录，读取其他位置的配置时请传入明确路径。
 
 `applications` 是启动期应用选择列表，详见[应用选择与组合](09_plugins.md#application-selection)。语言层默认值为 `[toffee-ut]`。纯框架运行时，可省略应用前缀和 `--application`，在工作区配置或 `--config` 文件中设置 `applications: []`，或传 `--override 'applications=[]'`；通过 CLI 显式指定的应用列表会替换配置文件中的列表。
 

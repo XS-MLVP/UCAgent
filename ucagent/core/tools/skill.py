@@ -18,7 +18,6 @@ from pydantic import Field, BaseModel, field_validator
 import subprocess
 from ucagent.core.tools.uctool import UCTool, ArgsSchema, EmptyArgs
 from ucagent.util.config import load_runtime_config
-from ucagent.util.log import warning
 import ucagent.util.functions as fc
 
 # Security: Maximum size for SKILL.md files to prevent DoS attacks (10MB)
@@ -144,7 +143,7 @@ def _validate_skill_name(name: str, directory_name: str) -> tuple[bool, str]:
     if len(name) > MAX_SKILL_NAME_LENGTH:
         return False, "name exceeds 64 characters"
     # Pattern: lowercase alphanumeric, single hyphens between segments, no start/end hyphen
-    if not re.match(r"^[a-z0-9]+(-[a-z0-9]+)*$", name):
+    if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", name):
         return False, "name must be lowercase alphanumeric with single hyphens only"
     if name != directory_name:
         return False, f"name '{name}' must match directory name '{directory_name}'"
@@ -154,118 +153,40 @@ def _validate_metadata(
     raw: object,
     skill_path: str,
 ) -> dict[str, str]:
-    """Validate and normalize the metadata field from YAML frontmatter.
+    """Validate the optional string-to-string metadata mapping."""
+    if not isinstance(raw, dict) or any(not isinstance(key, str) or not isinstance(value, str)
+                                       for key, value in raw.items()):
+        raise ValueError(f"{skill_path}: metadata must map strings to strings")
+    return raw
 
-    YAML `safe_load` can return any type for the `metadata` key. This
-    ensures the values in `SkillMetadata` are always a `dict[str, str]` by
-    coercing via `str()` and rejecting non-dict inputs.
 
-    Args:
-        raw: Raw value from `frontmatter_data.get("metadata", {})`.
-        skill_path: Path to the `SKILL.md` file (for warning messages).
-
-    Returns:
-        A validated `dict[str, str]`.
-    """
-    if not isinstance(raw, dict):
-        if raw:
-            warning(
-                f"Ignoring non-dict metadata in {skill_path} (got {type(raw).__name__})",
-            )
-        return {}
-    return {str(k): str(v) for k, v in raw.items()}
-
-def _parse_skill_metadata(
-    content: str,
-    skill_path: str,
-    directory_name: str,
-# ) -> SkillMetadata | None:
-) -> Optional[SkillMetadata]:
-    """Parse YAML frontmatter from SKILL.md content.
-    Extracts metadata per Agent Skills specification from YAML frontmatter delimited
-    by --- markers at the start of the content.
-    Args:
-        content: Content of the SKILL.md file
-        skill_path: Path to the SKILL.md file (for error messages and metadata)
-        directory_name: Name of the parent directory containing the skill
-    Returns:
-        SkillMetadata if parsing succeeds, None if parsing fails or validation errors occur
-    """
-    if len(content) > MAX_SKILL_FILE_SIZE:
-        warning(f"Skipping {skill_path}: content too large ({len(content)} bytes)")
-        return None
-
-    # Match YAML frontmatter between --- delimiters
-    frontmatter_pattern = r"^---\s*\n(.*?)\n---\s*\n"
-    match = re.match(frontmatter_pattern, content, re.DOTALL)
-
+def _parse_skill_metadata(content: str, skill_path: str, directory_name: str) -> SkillMetadata:
+    """Validate a skill declaration before exposing it to an Agent."""
+    if len(content.encode("utf-8")) > MAX_SKILL_FILE_SIZE:
+        raise ValueError(f"{skill_path}: file exceeds {MAX_SKILL_FILE_SIZE} bytes")
+    match = re.match(r"^---[ \t]*\n(.*?)^---[ \t]*(?:\n|$)", content, re.DOTALL | re.MULTILINE)
     if not match:
-        warning(f"Skipping {skill_path}: no valid YAML frontmatter found")
-        return None
-
-    frontmatter_str = match.group(1)
-
-    # Parse YAML using safe_load for proper nested structure support
+        raise ValueError(f"{skill_path}: expected YAML frontmatter")
     try:
-        frontmatter_data = yaml.safe_load(frontmatter_str)
-    except yaml.YAMLError as e:
-        warning(f"Invalid YAML in {skill_path}: {e}")
-        return None
-
-    if not isinstance(frontmatter_data, dict):
-        warning(f"Skipping {skill_path}: frontmatter is not a mapping")
-        return None
-
-    # Validate required fields
-    name = frontmatter_data.get("name")
-    description = frontmatter_data.get("description")
-
-    if not name or not description:
-        warning(f"Skipping {skill_path}: missing required 'name' or 'description'")
-        return None
-
-    # Validate name format per spec (warn but continue loading for backwards compatibility)
-    is_valid, error = _validate_skill_name(str(name), directory_name)
-    if not is_valid:
-        warning(
-            f"Skill '{name}' in {skill_path} does not follow Agent Skills specification: {error}. Consider renaming for spec compliance."
-        )
-
-    # Validate description length per spec (max 1024 chars)
-    description_str = str(description).strip()
-    if len(description_str) > MAX_SKILL_DESCRIPTION_LENGTH:
-        warning(
-            f"Description exceeds {MAX_SKILL_DESCRIPTION_LENGTH} characters in {skill_path}, truncating"
-        )
-        description_str = description_str[:MAX_SKILL_DESCRIPTION_LENGTH]
-
-    return SkillMetadata(
-        name=str(name),
-        description=description_str,
-        path=skill_path,
-        metadata=_validate_metadata(frontmatter_data.get("metadata", {}), skill_path),
-    )
+        data = yaml.safe_load(match.group(1))
+    except yaml.YAMLError as error:
+        raise ValueError(f"{skill_path}: invalid YAML frontmatter") from error
+    if not isinstance(data, dict):
+        raise ValueError(f"{skill_path}: frontmatter must be a mapping")
+    name, description = data.get("name"), data.get("description")
+    if not isinstance(name, str):
+        raise ValueError(f"{skill_path}: name must be a string")
+    valid, reason = _validate_skill_name(name, directory_name)
+    if not valid:
+        raise ValueError(f"{skill_path}: {reason}")
+    if not isinstance(description, str) or not 1 <= len(description.strip()) <= MAX_SKILL_DESCRIPTION_LENGTH:
+        raise ValueError(f"{skill_path}: description must contain 1 to {MAX_SKILL_DESCRIPTION_LENGTH} characters")
+    return SkillMetadata(name=name, description=description.strip(), path=skill_path,
+                         metadata=_validate_metadata(data.get("metadata", {}), skill_path))
 
 
 def _scan_skills(workspace: str) -> list[SkillMetadata]:
-    """List all skills from a directory.
-    Scans directory recursively for SKILL.md files, reads their content,
-    parses YAML frontmatter, and returns skill metadata.
-    Expected structure:
-        skill_path/
-        ├── group-a/
-        │   ├── skill-1-name/
-        │   │   ├── SKILL.md    # Required
-        │   │   ├── scripts
-        │   │   │   └── __init__.py   # Optional
-        │   │   │   └── script_1.py   # Optional
-        ├── skill-2-name/
-        │   ├── SKILL.md        # Required
-    Args:
-        workspace: Path to the workspace directory containing skills
-    Returns:
-        List of skill metadata from successfully parsed SKILL.md files
-    """
+    """Read every SKILL.md below the workspace skill root, failing on invalid declarations."""
     skills: list[SkillMetadata] = []
 
     # Convert to Path objects for easier manipulation
@@ -274,54 +195,22 @@ def _scan_skills(workspace: str) -> list[SkillMetadata]:
     base_path = Path(source_path)
     base_path_resolved = base_path.resolve()
 
-    # Check if source path exists
     if not base_path.exists():
-        warning(f"Skills source path does not exist: {source_path}")
         return []
-
     if not base_path.is_dir():
-        warning(f"Skills source path is not a directory: {source_path}")
-        return []
-
-    # Iterate through all skill directories recursively by SKILL.md marker file
-    try:
-        for skill_md_path in sorted(base_path.rglob("SKILL.md")):
-            if not skill_md_path.is_file():
-                continue
-            skill_dir = skill_md_path.parent
-
-            # Read SKILL.md content
-            try:
-                with open(skill_md_path, 'r', encoding='utf-8') as f:
-                    content = f.read()
-            except UnicodeDecodeError as e:
-                warning(f"Error decoding {skill_md_path}: {e}")
-                continue
-            except IOError as e:
-                warning(f"Error reading {skill_md_path}: {e}")
-                continue
-
-            # Parse metadata
-            skill_metadata = _parse_skill_metadata(
-                content=content,
-                skill_path=skill_md_path.resolve().relative_to(workspace_path).as_posix(),
-                directory_name=skill_dir.name
-            )
-            if skill_metadata:
-                skill_metadata['name'] = skill_dir.resolve().relative_to(base_path_resolved).as_posix()
-                skill_metadata['script'] = {}
-                script_dir = skill_dir / "scripts"
-                if script_dir.exists() and script_dir.is_dir():
-                    for f in sorted(script_dir.iterdir()):
-                        if f.is_file() and f.name not in SCRIPT_NON_EXECUTABLE_FILES:
-                            skill_metadata['script'][f.name] = f.resolve().relative_to(workspace_path).as_posix()
-                skills.append(skill_metadata)
-
-    except PermissionError as e:
-        warning(f"Permission denied accessing {source_path}: {e}")
-    except Exception as e:
-        warning(f"Error scanning skills directory {source_path}: {e}")
-
+        raise ValueError(f"Skills path must be a directory: {source_path}")
+    for skill_md_path in sorted(base_path.rglob("SKILL.md")):
+        skill_dir = skill_md_path.parent
+        skill_path = skill_md_path.resolve().relative_to(workspace_path).as_posix()
+        metadata = _parse_skill_metadata(skill_md_path.read_text(encoding="utf-8"), skill_path, skill_dir.name)
+        metadata["name"] = skill_dir.resolve().relative_to(base_path_resolved).as_posix()
+        metadata["script"] = {}
+        script_dir = skill_dir / "scripts"
+        if script_dir.is_dir():
+            for script in sorted(script_dir.iterdir()):
+                if script.is_file() and script.name not in SCRIPT_NON_EXECUTABLE_FILES:
+                    metadata["script"][script.name] = script.resolve().relative_to(workspace_path).as_posix()
+        skills.append(metadata)
     return skills
 
 

@@ -12,11 +12,11 @@ from ucagent.interfaces.cli.arguments import get_args
 from ucagent.interfaces.cli.options import parse_launch_options
 from ucagent.launcher.plan import LaunchRequest
 from ucagent.launcher.preparation import prepare_launch
-from ucagent.core.multi_agent.mode import agent_role
+from ucagent.core.agent.mode import agent_role
 from ucagent.core.agent.settings import child_launch_config
 from ucagent.util.config import LAUNCH_CONFIG
 from ucagent.core.multi_agent.super_agent.contracts import load_settings
-from ucagent.core.multi_agent.global_agent.session_contracts import load_global_settings, SuperSpec
+from ucagent.core.orchestration.session_contracts import load_global_settings
 from ucagent.interfaces.server.api_master.server import MasterApiServer
 from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
 from ucagent.util.workspace_identity import allocate_task_workspace, write_workspace_identity
@@ -31,16 +31,16 @@ def stored_records(path, collection):
             "SELECT key,data FROM records WHERE collection=? ORDER BY key", (collection,))}
 
 
-def request(tmp_path, *flags, config=None):
+def request(tmp_path, *flags, config=None, orchestrate=True):
     """Use isolated explicit configuration without changing operator settings."""
     file = tmp_path / "launch.yaml"
     file.write_text(yaml.safe_dump(config or {'common': {'agent': {'backend': {'key_name': 'langchain'}}}}))
-    return LaunchRequest(**parse_launch_options(get_args([str(tmp_path), *flags, "--config", str(file)])))
+    return LaunchRequest(**parse_launch_options(get_args([*(["global"] if orchestrate else []), str(tmp_path), *flags, "--config", str(file)])))
 
 
 @pytest.mark.parametrize("source", ["cli", "config", "workspace"])
-def test_idle_multi_has_global_only_and_no_business_resources(tmp_path, source):
-    """Resolve every public mode source into an idle, isolated Global."""
+def test_explicit_global_has_no_business_resources(tmp_path, source):
+    """Mode selection from any layer keeps an explicit Global isolated."""
     config = {'common': {'agent': {'backend': {'key_name': 'langchain'}}}, 'stage': [{'name': 'must-not-run'}]}
     flags = ["--agent-mode", "multi"] if source == "cli" else []
     if source == "config": config["runtime_options"] = {"agent_mode": "multi"}
@@ -54,7 +54,7 @@ def test_idle_multi_has_global_only_and_no_business_resources(tmp_path, source):
     assert prepared.initial_workflow is None and not prepared.plugins
     assert prepared.cfg.get_value("stage") == [] and prepared.template_dir is None
     assert "toffee-ut:ut" in prepared.global_catalog.entries
-    assert load_global_settings(prepared.cfg).allowed_workflows == []
+    assert load_global_settings(prepared.cfg).policy.allowed_workflows == []
 
 
 @pytest.mark.parametrize("continuation", [False, True])
@@ -71,8 +71,8 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path, continua
     assert launch.initial_instruction == "Keep exact instruction"
     assert not any(c.startswith(("chat ", "loop")) for c in plan.commands)
     settings = load_global_settings(prepared.cfg)
-    assert settings.launch_profiles["standard"].super.agent.backend["key_name"] == "codex"
-    assert settings.launch_profiles["standard"].super.delegation.max_parallel_subs == 3
+    assert settings.launch.profiles["standard"].super.agent.backend["key_name"] == "codex"
+    assert settings.launch.profiles["standard"].super.delegation.max_parallel_subs == 3
     assert plan.backend == "opencode"
     assert prepared.output == "mission" and "mcp" not in plan.services
     server = MasterApiServer(workspace=str(tmp_path), cfg=prepared.cfg)
@@ -80,10 +80,10 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path, continua
     child.mkdir()
     write_workspace_identity(child, "super", "Adder", task_id=task_id, workflow="toffee-ut:ut", prepared=True)
     ws = {"workspace_id": task_id, "task_id": task_id}
-    profile = settings.launch_profiles["standard"]
+    profile = settings.launch.profiles["standard"]
     req = {"agent_role": "super", "task_id": ws["task_id"], "workspace_id": ws["workspace_id"], "client_id": "test-client",
            "profile": profile.model_dump(exclude_unset=True), "workflow": prepared.initial_workflow,
-           "execution_config": child_launch_config(prepared.cfg),
+           "execution_config": child_launch_config(prepared.cfg, "multi"),
            "applications": ["toffee-ut:ut"], "application_sources": [str(ROOT / "ucagent/applications/ToffeeUT")], "dut_name": "Adder",
            "config": str(tmp_path / "launch.yaml"), "instruction": launch.initial_instruction}
     if continuation:
@@ -123,9 +123,9 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path, continua
 def test_explicit_profile_backend_and_sub_limit(tmp_path, flags, configured, expected):
     """Apply only explicit CLI embedding choices to independently configured child backends."""
     launch = request(tmp_path, "--agent-mode", "multi", "--backend", "codex", "--max-subs", "4", *flags,
-        config={'multi': {'global': {'launch_profiles': {'special': {'super': {'agent': {'backend': {'key_name': 'langchain'}}, 'launch': {'no_embed_tools': configured}}}}}}})
+        config={'launch': {'profiles': {'special': {'super': {'agent': {'backend': {'key_name': 'langchain'}}, 'launch': {'no_embed_tools': configured}}}}}})
     prepared, _, _ = prepare_launch(launch)
-    profiles = load_global_settings(prepared.cfg).launch_profiles
+    profiles = load_global_settings(prepared.cfg).launch.profiles
     assert prepared.cfg.agent.backend.key_name == "codex"
     assert "key_name" not in profiles["standard"].super.agent.backend
     assert profiles["special"].super.agent.backend["key_name"] == "langchain"
@@ -138,32 +138,23 @@ def test_explicit_profile_backend_and_sub_limit(tmp_path, flags, configured, exp
     (["DUT", "--agent-mode", "single", "--max-subs", "2"], "multi-agent execution"),
     (["--agent-mode", "multi", "--max-subs", "129"], "1..128"),
     (["DUT", "--internal-super"], "agent_run.task_id"),
-    (["--agent-mode", "multi", "--as-master"], "Master"),
 ])
 def test_invalid_launch_fails_before_execution(tmp_path, flags, error):
     """Reject incomplete or conflicting launch requests before starting agents."""
-    with pytest.raises(ValueError, match=error): request(tmp_path, *flags)
+    with pytest.raises(ValueError, match=error): request(tmp_path, *flags, orchestrate="--internal-super" not in flags)
 
 
 def test_global_is_not_a_public_mode():
-    """Expose only single and three-layer multi as public modes."""
+    """Expose only single and multi as public modes."""
     with pytest.raises(SystemExit): get_args(["workspace", "--agent-mode", "global"])
-
-
-@pytest.mark.parametrize("key", ["multi_agent_enabled", "global_agent_enabled"])
-@pytest.mark.parametrize("value", [True, False, None])
-def test_replaced_mode_fields_are_rejected(tmp_path, key, value):
-    """Reject superseded keys even when their values are false or null."""
-    with pytest.raises(ValueError, match="remove runtime_options\\." + key):
-        request(tmp_path, "--agent-mode", "multi", config={"runtime_options": {key: value}})
 
 
 @pytest.mark.parametrize("allowed", ["toffee-ut:ut", ["toffee-ut:adopt"]])
 def test_startup_workflow_obeys_catalog_policy(tmp_path, allowed):
     """Reject malformed policy and exact startup tasks outside the allowed catalog."""
     launch = request(tmp_path, "Adder", "--agent-mode", "multi", "--application", "toffee-ut:ut",
-                     config={'multi': {'global': {'policy': {'allowed_workflows': allowed}}}})
-    with pytest.raises(ValueError, match="multi.global.policy.allowed_workflows"):
+                     config={'launch': {'catalog': {'allowed_workflows': allowed}}})
+    with pytest.raises(ValueError, match="launch.catalog.allowed_workflows"):
         prepare_launch(launch)
 
 
@@ -221,8 +212,8 @@ def get_plugin():
 def test_real_cli_global_super_sub_completion(process_fixture, direct, max_parallel_subs, logged):
     """Use real processes, MCP, delegation, Checker receipts and final Global delivery."""
     workspace, plugin, config = process_fixture
-    command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
-        "--override", "multi.global.policy.application_selectors=" + json.dumps([str(plugin)]), "--config", str(config), "--override", 'multi.global.policy.allowed_workflows=["multi-evidence:verify"]', "--exit-on-completion", "--no-embed-tools", "--no-history"]
+    command = [sys.executable, str(ROOT / "ucagent.py"), "global", str(workspace), "DUT", "--agent-mode", "multi",
+        "--override", "launch.catalog.application_selectors=" + json.dumps([str(plugin)]), "--config", str(config), "--override", 'launch.catalog.allowed_workflows=["multi-evidence:verify"]', "--exit-on-completion", "--no-embed-tools", "--no-history"]
     command += ["--application", "multi-evidence:verify"] if direct else ["--loop-msg", "Verify DUT using the evidence workflow"]
     if logged:
         command += ["--task-name", "DUT-UT", "--log-file", str(workspace / "logs/system.log"),
@@ -250,7 +241,7 @@ def test_real_cli_global_super_sub_completion(process_fixture, direct, max_paral
     assert run["task_id"] == "task-1"
     assert json.loads((child / ".ucagent/workspace.json").read_text())["task_id"] == run["task_id"]
     assert (child / "out/result.txt").read_text() == "evidence"
-    assert len(list(child.glob(".ucagent/multi_agent/**/invocations.jsonl"))) == 2
+    assert len(list(child.glob(".ucagent/sessions/**/invocations.jsonl"))) == 2
     accepted = workspace / ".ucagent/master_db/task_history" / run["task_id"] / run["client_id"] / "accepted"
     assert (accepted / "out/result.txt").read_text() == "evidence"
     inbox = json.loads(session.with_name("inbox.json").read_text())
@@ -274,14 +265,14 @@ def test_global_without_positionals_separates_project_and_session(tmp_path, monk
     monkeypatch.chdir(tmp_path)
     (tmp_path / "config.yaml").write_text('common:\n  agent:\n    backend:\n      key_name: langchain\n')
     (tmp_path / "workspace/.ucagent").mkdir(parents=True)
-    (tmp_path / "workspace/.ucagent/setting.yaml").write_text('multi:\n  global:\n    policy:\n      max_parallel_supers: 3\n')
-    request = LaunchRequest(**parse_launch_options(get_args(["--agent-mode", "multi"])))
+    (tmp_path / "workspace/.ucagent/setting.yaml").write_text('management:\n  max_parallel_supers: 3\n')
+    request = LaunchRequest(**parse_launch_options(get_args(["global", "--agent-mode", "multi"])))
     prepared, plan, options = prepare_launch(request)
     assert prepared.launch_root == str(tmp_path / "workspace")
     assert Path(prepared.workspace) == tmp_path / "workspace/global"
     assert Path(prepared.workspace).name == "global" and prepared.workspace != prepared.launch_root
     assert options["workspace"] == prepared.workspace
-    assert prepared.cfg.get_value("multi.global.policy.max_parallel_supers") == 3
+    assert prepared.cfg.get_value("management.max_parallel_supers") == 3
     assert prepared.initial_workflow is None and not plan.model_requested
     assert not (tmp_path / "mission").exists()
 
@@ -308,7 +299,7 @@ def test_broken_discovered_plugin_does_not_block_other_workflows(tmp_path):
 
 def test_whitelist_is_explicit_policy_not_a_discovery_default(tmp_path):
     """Operators can restrict a general catalog to Formal without activating it on Global."""
-    launch = request(tmp_path, "--agent-mode", "multi", config={'multi': {'global': {'policy': {'allowed_workflows': ['formal:formal']}}}})
+    launch = request(tmp_path, "--agent-mode", "multi", config={'global': {'policy': {'allowed_workflows': ['formal:formal']}}})
     prepared, _, _ = prepare_launch(launch)
     assert set(prepared.global_catalog.entries) == {"formal:formal"}
     assert not prepared.plugins
@@ -329,10 +320,10 @@ def test_real_process_session_switches_workflow_and_dut(process_fixture):
     (other / "ALU.v").write_text("module ALU; endmodule")
     cfg = yaml.safe_load(config.read_text())
     cfg["common"]["agent"]["backend"]["fixture_multi"]["args"]["argv"].append("--sequence-fixture")
-    cfg["multi"] = {"global": {"policy": {"allowed_workflows": ["multi-evidence:verify", "multi-evidence:review"]}}}
+    cfg["launch"] = {"catalog": {"allowed_workflows": ["multi-evidence:verify", "multi-evidence:review"]}}
     config.write_text(yaml.safe_dump(cfg))
-    command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "--agent-mode", "multi",
-        "--override", "multi.global.policy.application_selectors=" + json.dumps([str(plugin)]), "--config", str(config),
+    command = [sys.executable, str(ROOT / "ucagent.py"), "global", str(workspace), "--agent-mode", "multi",
+        "--override", "launch.catalog.application_selectors=" + json.dumps([str(plugin)]), "--config", str(config),
         "--loop-msg", "Verify DUT, review the same DUT, then verify ALU", "--exit-on-completion", "--no-history"]
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=100)
     assert result.returncode == 0, result.stdout[-12000:] + result.stderr[-6000:]
@@ -351,6 +342,8 @@ def test_real_process_session_switches_workflow_and_dut(process_fixture):
 def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
     """Real MCP/Sub failure, live Super transport, preflight and final accepted receipt."""
     import time
+    from ucagent.interfaces.server.api_client import ApiClient, RequestError
+    from ucagent.launcher.master import WebPublication
     from ucagent.interfaces.server.workspace_client import WorkspaceClient
     from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView
     workspace, plugin, config = process_fixture
@@ -361,8 +354,8 @@ def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
     data = yaml.safe_load(workflow.read_text())
     data["stage"][0]["reference_files"] = ["operator-ready.txt"]
     workflow.write_text(yaml.safe_dump(data))
-    command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
-               "--override", "multi.global.policy.application_selectors=" + json.dumps([str(plugin)]), "--application", "multi-evidence:verify", "--config", str(config),
+    command = [sys.executable, str(ROOT / "ucagent.py"), "global", str(workspace), "DUT", "--agent-mode", "multi",
+               "--override", "launch.catalog.application_selectors=" + json.dumps([str(plugin)]), "--application", "multi-evidence:verify", "--config", str(config),
                "--exit-on-completion", "--no-history"]
     log = workspace.parent / "process-test.log"
     with log.open("w") as output:
@@ -386,10 +379,22 @@ def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
             assert run and run.get("status") == "waiting_human", log.read_text()[-10000:]
             project = WorkspaceClient(workspace)
             view = SuperAgentView(project, run["task_id"])
-            mount = f"session/actors/{run['task_id']}/{run['client_id']}/-/0/"
-            assert project.request(mount + "api/runtime/status")["data"]["client_id"] == run["client_id"]
-            with pytest.raises(ValueError, match="409"):
-                project.request(mount.replace(run["client_id"], "stale") + "api/files")
+            mount = f"/task/{run['task_id']}/execution/{run['client_id']}/cmd/"
+            web = WebPublication(client, host="127.0.0.1", port=0, sock="", password="fixture-web")
+            assert web.start()[0]
+            try:
+                operator = ApiClient(web.url(), web.password)
+                tasks = operator.request("GET", "/api/tasks")["tasks"]
+                assert {row["agent_role"] for row in tasks} == {"super"}
+                assert operator.request("GET", mount + "api/runtime/status")["data"]["client_id"] == run["client_id"]
+                with pytest.raises(RequestError, match="409"):
+                    operator.request("GET", mount.replace(run["client_id"], "stale") + "api/files")
+            finally:
+                assert web.stop()[0]
+            for path in ("/", "/complete/", "/api/session/history/", "/api/session/actors/child/run/-/0/"):
+                with pytest.raises(ValueError, match="404"):
+                    project.transport.request("GET", path)
+            assert project.initial_snapshot(run["task_id"])["client_id"] == run["client_id"]
             snapshot = view.snapshot()
             issue = snapshot["recovery"]["issue"]
             assert issue["kind"] == "environment"
@@ -413,8 +418,8 @@ def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
 def test_real_reopen_named_super_reuses_accepted_task(process_fixture):
     """A second Global process reopens the same session and delivers existing evidence without rerunning it."""
     workspace, plugin, config = process_fixture
-    command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
-               "--application", "multi-evidence:verify", "--override", "multi.global.policy.application_selectors=" + json.dumps([str(plugin)]), "--config", str(config),
+    command = [sys.executable, str(ROOT / "ucagent.py"), "global", str(workspace), "DUT", "--agent-mode", "multi",
+               "--application", "multi-evidence:verify", "--override", "launch.catalog.application_selectors=" + json.dumps([str(plugin)]), "--config", str(config),
                "--task-name", "Adder", "--exit-on-completion"]
     first = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
     assert first.returncode == 0, first.stdout[-4000:] + first.stderr[-2000:]
@@ -455,8 +460,8 @@ def test_real_process_relaunch_preserves_completed_stage_and_pending_decision(pr
     cfg = yaml.safe_load(config.read_text())
     cfg["common"]["agent"]["backend"]["fixture_multi"]["args"]["argv"].append("--restart-fixture")
     config.write_text(yaml.safe_dump(cfg))
-    command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
-        "--application", "multi-evidence:verify", "--override", "multi.global.policy.application_selectors=" + json.dumps([str(plugin)]), "--config", str(config), "--exit-on-completion"]
+    command = [sys.executable, str(ROOT / "ucagent.py"), "global", str(workspace), "DUT", "--agent-mode", "multi",
+        "--application", "multi-evidence:verify", "--override", "launch.catalog.application_selectors=" + json.dumps([str(plugin)]), "--config", str(config), "--exit-on-completion"]
     previous, timestamp, accepted_file = None, None, None
     for invocation in range(2):
         if invocation == 1 and repair_before_restart:
@@ -501,6 +506,13 @@ def test_real_process_relaunch_preserves_completed_stage_and_pending_decision(pr
                     timestamp = accepted_file.stat().st_mtime_ns
                     process.terminate()
                     process.wait(timeout=20)
+                    # Closing the orchestration session preserves its worker. End this run explicitly.
+                    assert client.task(row["task_id"])["client_id"] == row["client_id"]
+                    assert client.task(row["task_id"])["process_status"] == "running"
+                    client.stop_task(row["task_id"], expected_client_id=row["client_id"])
+                    while client.task(row["task_id"])["process_status"] not in {"stopped", "failed"}:
+                        assert time.monotonic() < deadline
+                        time.sleep(.1)
                 else:
                     assert row["task_id"] == previous["task_id"] and row["workspace_id"] == previous["workspace_id"]
                     assert row["workspace_dir"] == previous["workspace_dir"]
@@ -530,8 +542,8 @@ def test_real_global_reuses_running_web_master(process_fixture):
     try:
         client = MasterTaskClient.discover(workspace)
         original_url = client.url
-        command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
-            "--application", "multi-evidence:verify", "--override", "multi.global.policy.application_selectors=" + json.dumps([str(plugin)]), "--config", str(config), "--exit-on-completion"]
+        command = [sys.executable, str(ROOT / "ucagent.py"), "global", str(workspace), "DUT", "--agent-mode", "multi",
+            "--application", "multi-evidence:verify", "--override", "launch.catalog.application_selectors=" + json.dumps([str(plugin)]), "--config", str(config), "--exit-on-completion"]
         result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
         assert result.returncode == 0, result.stdout[-8000:] + result.stderr[-2000:]
         assert server.is_ready and MasterTaskClient.discover(workspace).url == original_url
@@ -611,7 +623,8 @@ def test_real_child_config_inherits_private_execution_settings(process_fixture):
     child_config.write_text(yaml.safe_dump({"common": {"agent": {"cmd_timeout": 71}},
         "multi": {"super": {"agent": {"cmd_timeout": 53}}, "sub": {"agent": {"cmd_timeout": 99}}}}))
     values = yaml.safe_load(config.read_text())
-    values["multi"] = {"global": {"policy": {"target_configs": {"multi-evidence:verify": str(child_config)}}},
+    values["launch"] = {"target_configs": {"multi-evidence:verify": str(child_config)}}
+    values["multi"] = {
         "super": {"agent": {"cmd_timeout": 43, "connection": {"api_key": marker}}}}
     config.write_text(yaml.safe_dump(values))
     provider = next((plugin / "src").glob("*/__init__.py"))
@@ -622,8 +635,8 @@ def test_real_child_config_inherits_private_execution_settings(process_fixture):
         '        assert resolve_agent_config(self.cfg, "sub").agent.cmd_timeout == 17\n'
         '        path = Path(self.workspace)')
     provider.write_text(content)
-    command = [sys.executable, str(ROOT / "ucagent.py"), str(workspace), "DUT", "--agent-mode", "multi",
-        "--override", "multi.global.policy.application_selectors=" + json.dumps([str(plugin)]), "--config", str(config), "--application", "multi-evidence:verify",
+    command = [sys.executable, str(ROOT / "ucagent.py"), "global", str(workspace), "DUT", "--agent-mode", "multi",
+        "--override", "launch.catalog.application_selectors=" + json.dumps([str(plugin)]), "--config", str(config), "--application", "multi-evidence:verify",
         "--override", "multi.sub.agent.cmd_timeout=17", "--exit-on-completion", "--no-embed-tools", "--no-history"]
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
     assert marker not in result.stdout + result.stderr
@@ -692,6 +705,12 @@ def test_real_stop_running_sub_preserves_final_presentation(process_fixture, pau
             return client.cmd(task["task_id"], path, params=params, **options)
         assert sub_request("runtime/status")["data"]["workspace_mode"] in {"shared", "isolated"}
         assert sub_request("mission")["data"]["readonly"]
+        mount = f"/task/{task['task_id']}/execution/{task['client_id']}/cmd/api/local-actors/{task['client_id']}/{child['sub_id']}/"
+        live = mount + str(child["sub_attempt"]) + "/api/"
+        assert client.request("GET", live + "runtime/status")["data"]["sub_id"] == child["sub_id"]
+        assert client.request("GET", live + "mission")["data"]["readonly"]
+        with pytest.raises(ValueError, match="409"):
+            client.request("GET", mount + str(child["sub_attempt"] + 1) + "/api/runtime/status")
         # The fixture waits after its second tool call. Compare two settled snapshots
         # so the one-second live activity indicator cannot expire between requests.
         assert not any(tool["is_hot"] for tool in selected["tools"])
@@ -699,10 +718,10 @@ def test_real_stop_running_sub_preserves_final_presentation(process_fixture, pau
         assert sub_request("file/new", method="POST", body={"path": "operator.txt", "content": "sample"})["status"] == "ok"
         assert client.cmd(task["task_id"], "file", params={**params, "path": "operator.txt"})["content"] == "sample"
         with pytest.raises(ValueError, match="403"):
-            sub_request("cmd", method="POST", body={"cmd": "quit"})
+            sub_request("cmd", method="POST", body={"cmd": "shutdown"})
         with pytest.raises(ValueError, match="409"):
             client.cmd(task["task_id"], "files", params={**params, "attempt": child["sub_attempt"] + 1})
-        guidance = client.guide(task['task_id'], 'Preserve the current verification artifacts.')
+        guidance = client.guide(task['task_id'], 'Preserve the current verification artifacts.', expected_client_id=task['client_id'])
         operation = client.operation(task['task_id'], guidance['operation_id'])
         assert operation['state'] == 'succeeded'
         assert operation['result']['state'] == 'queued'
@@ -729,7 +748,7 @@ def test_real_stop_running_sub_preserves_final_presentation(process_fixture, pau
             assert client.task(task['task_id'])['execution'] == 'paused'
             issue = paused['recovery']['issue']
             assert issue['kind'] == 'operator'
-            response = client.recover(task['task_id'], {'issue_id': issue['id'], 'action': 'resume'})
+            response = client.recover(task['task_id'], {'issue_id': issue['id'], 'action': 'resume'}, expected_client_id=task['client_id'])
             assert response['status'] == 'accepted'
             deadline = time.monotonic() + 20
             resumed_child = None
@@ -746,18 +765,21 @@ def test_real_stop_running_sub_preserves_final_presentation(process_fixture, pau
         shutdown_calls = []
         closing_started = time.monotonic()
         if pause_first:
-            from ucagent.core.multi_agent.global_agent.session_contracts import GlobalSettings
-            from ucagent.runtime.agent_sessions import AgentSessions
-            service = SimpleNamespace(settings=GlobalSettings(launch_profiles={"standard": {}}), catalog=None, delivery=None)
-            sessions = AgentSessions(service, workspace, client=client)
-            sessions.owns_master = True
+            from ucagent.core.orchestration.session_contracts import GlobalSettings
+            from ucagent.runtime.global_session.sessions import GlobalSession
+            service = SimpleNamespace(settings=GlobalSettings(launch={"profiles": {"standard": {}}}, management={}), catalog=None, delivery=None)
+            sessions = GlobalSession(workspace, settings=service.settings, catalog=service.catalog, client=client)
             request_method = client.request
             def observed(method, path, **kwargs):
                 """Count real shutdown requests while retaining the production HTTP transport."""
                 shutdown_calls.append((method, path, kwargs.get('params', {})))
                 return request_method(method, path, **kwargs)
             monkeypatch.setattr(client, 'request', observed)
-            assert not sessions.close()['closed']
+            assert sessions.close()['closed']
+            assert not any(path.endswith('/stop') for _, path, _ in shutdown_calls)
+            assert client.task(task['task_id'])['process_status'] == 'running'
+            response = client.stop_task(task['task_id'], expected_client_id=task['client_id'])
+            assert response['process_status'] == 'stopping'
         else:
             response = client.stop_task(task['task_id'], expected_client_id=task['client_id'])
             assert response['process_status'] == 'stopping'
@@ -797,7 +819,6 @@ def test_real_stop_running_sub_preserves_final_presentation(process_fixture, pau
         assert tree[0]['status'] == final['status']
     finally:
         if sessions:
-            sessions.owns_master = False
             sessions.close()
         for row in list(server._tasks.values()):
             if row.get('process_status') not in {'stopped', 'failed'}:

@@ -57,7 +57,7 @@ def test_checker_stall_does_not_request_human_review(tmp_path):
     assert not runtime.agent._need_human
 
 
-@pytest.mark.parametrize("mode", ["console", "service", "master"])
+@pytest.mark.parametrize("mode", ["console", "service"])
 def test_review_entry_keeps_host_alive_and_domain_gates_still_apply(tmp_path, mode):
     """Human review does not equate to Complete, and premature Exit cannot close the host."""
     host, runtime = make_host(tmp_path, mode=mode)
@@ -79,7 +79,7 @@ def test_review_entry_keeps_host_alive_and_domain_gates_still_apply(tmp_path, mo
 
 
 @pytest.mark.parametrize("mode,exit_on_completion,closes", [
-    ("once", False, True), ("service", False, False), ("master", False, False), ("console", True, True)])
+    ("once", False, True), ("service", False, False), ("console", True, True)])
 def test_completed_task_and_instance_lifetime_are_independent(tmp_path, mode, exit_on_completion, closes):
     """A completed mission stays available unless its explicit mode requests closure."""
     host, runtime = make_host(tmp_path, mode=mode, exit_on_completion=exit_on_completion)
@@ -163,5 +163,33 @@ def test_last_complete_stops_single_loop_and_revalidation_reopens_it(tmp_path, m
         assert host.snapshot()["task_outcome"] == "completed"
     finally:
         release.set()
+        host.request_shutdown()
+        host.wait(3)
+
+
+def test_interactive_completion_waits_for_explicit_shutdown_before_verification(tmp_path):
+    host, _ = make_host(tmp_path, mode="service", workflow_owner_url="http://owner")
+    host.start()
+    assert not host.snapshot()["awaiting_finalization"]
+    host.complete_mission()
+    assert host.snapshot()["awaiting_finalization"] and host.snapshot()["instance"] == "ready"
+    host.registry.execute("shutdown", CommandSession(tmp_path))
+    assert host.wait(3)["instance"] == "closed"
+    assert not host.snapshot()["awaiting_finalization"]
+
+
+def test_reopening_a_stage_clears_the_pending_completion(tmp_path):
+    """Changed evidence invalidates Exit until all reopened stages pass again."""
+    host, runtime = make_host(tmp_path, mode="service", workflow_owner_url="http://owner")
+    host.start()
+    try:
+        host.complete_mission()
+        assert host.snapshot()["awaiting_finalization"]
+        runtime.manager.invalidate_from(0)
+        state = host.snapshot()
+        assert not state["awaiting_finalization"] and state["task_outcome"] is None
+        assert state["execution"] != "completed" and not runtime.agent._is_exit
+        assert not runtime.manager.exit()["exit"]
+    finally:
         host.request_shutdown()
         host.wait(3)

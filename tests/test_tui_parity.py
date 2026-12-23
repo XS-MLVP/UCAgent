@@ -236,7 +236,7 @@ async def test_model_and_mcp_messages_during_detach_are_replayed_once(console):
         app.action_detach()
     console.agent.message_echo_handler("between", end="")
     console.agent.message_echo_handler(" views")
-    console.agent._mcps_logger.info("mcp-between")
+    console.host.output.write("mcp-between\n")
     console.host.output.write("output-between\n")
     restored = VerifyApp(console)
     async with restored.run_test() as pilot:
@@ -349,7 +349,7 @@ async def test_detach_replays_new_output_appended_to_existing_entry(console):
 async def test_pending_messages_before_mount_are_not_cleared_by_restore(console):
     """Buffered model messages and system logs survive restoration in their own views."""
     console.agent.message_echo_handler("before-mount-message")
-    console.agent._mcps_logger.info("before-mount-service")
+    console.host.output.write("before-mount-service\n")
     console.host.output.write("before-mount-output\n")
     app = VerifyApp(console)
     async with app.run_test() as pilot:

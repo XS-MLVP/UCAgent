@@ -197,7 +197,7 @@ def test_sync_fallback_keeps_ownership_until_actual_return():
 
 
 def test_total_grace_deadline_does_not_reset_and_pending_work_is_visible(tmp_path):
-    """Repeated q cannot grant more grace or prematurely save while a tool is still writing."""
+    """Repeated shutdown cannot grant more grace or prematurely save while a tool is still writing."""
     host, runtime = make_host(tmp_path, shutdown_timeout=0.04)
     entered, release = threading.Event(), threading.Event()
     runtime.manager.save_stage_info = Mock()
@@ -257,7 +257,7 @@ def test_blocking_cleanup_does_not_hide_grace_expiry_or_disable_force(tmp_path, 
         assert host.snapshot()["instance"] == "closing"
         assert host.shutdown_status()["pending"] == ["Langfuse shutdown"]
         assert "grace period expired; waiting for: Langfuse shutdown." in "\n".join(host.output.get_lines())
-        host.registry.execute("q force", runtime.session)
+        host.registry.execute("shutdown force", runtime.session)
         forced.assert_called_once_with(130)
     finally:
         release.set()
@@ -265,12 +265,12 @@ def test_blocking_cleanup_does_not_hide_grace_expiry_or_disable_force(tmp_path, 
 
 
 def test_console_accepts_second_quit_and_force_during_pending_shutdown(tmp_path):
-    """The normal terminal loop remains active after q instead of falling into host.wait()."""
+    """The normal terminal loop remains active after shutdown instead of falling into host.wait()."""
     release, entered = threading.Event(), threading.Event()
     forced = Mock(side_effect=lambda code: release.set())
     host, runtime = make_host(tmp_path, shutdown_timeout=0.02, force_exit=forced)
     output = io.StringIO()
-    console = Console(host, input_stream=io.StringIO("q\nq\nq force\n"), output_stream=output)
+    console = Console(host, input_stream=io.StringIO("shutdown\nshutdown\nshutdown force\n"), output_stream=output)
 
     def pending(ctx):
         """Keep graceful shutdown pending while the console reads force-exit input."""
@@ -283,7 +283,7 @@ def test_console_accepts_second_quit_and_force_during_pending_shutdown(tmp_path)
     try:
         console.run()
         forced.assert_called_once_with(130)
-        assert "closing: q=status" in output.getvalue()
+        assert "closing: shutdown=status" in output.getvalue()
         assert "pending-network" in output.getvalue()
     finally:
         release.set()
@@ -292,7 +292,7 @@ def test_console_accepts_second_quit_and_force_during_pending_shutdown(tmp_path)
 
 
 def test_real_console_keeps_force_exit_available_after_grace(tmp_path):
-    """An actual PTY accepts q force after the deadline while an uninterruptible task runs."""
+    """An actual PTY accepts shutdown force after the deadline while an uninterruptible task runs."""
     import os
     from pathlib import Path
     import pty
@@ -338,11 +338,11 @@ host.wait()
 
     try:
         read_until(b"(UnityChip)", timeout=30)
-        os.write(master, b"q\n")
+        os.write(master, b"shutdown\n")
         read_until(b"grace period expired")
         read_until(b"uninterruptible-tool")
         assert process.poll() is None
-        os.write(master, b"q force\n")
+        os.write(master, b"shutdown force\n")
         assert process.wait(timeout=3) == 130
         assert not (tmp_path / "saved").exists()
     finally:

@@ -294,19 +294,27 @@ def test_console_prompt_follows_terminal_input_readiness(console, monkeypatch, c
     output = Mock()
     output.write.side_effect = lambda text: events.append(("output", text))
     frontend = Console(console.host, session=console, input_stream=stream, output_stream=output)
-    monkeypatch.setattr("termios.tcgetattr", lambda fd: ["original"])
+    import termios
+    attrs = [0] * 6 + [[b"\x03"] * termios.NCCS]
+    monkeypatch.setattr("termios.tcgetattr", lambda fd: [*attrs[:6], attrs[6].copy()])
+    monkeypatch.setattr("os.fpathconf", lambda fd, name: 0)
     monkeypatch.setattr("termios.tcsetattr", lambda *args: events.append(("restore", args[2])))
     monkeypatch.setattr("tty.setcbreak", lambda *args: events.append(("ready", args[0])))
     monkeypatch.setattr("select.select", lambda *args: ([37], [], []))
     monkeypatch.setattr("os.get_terminal_size", lambda fd: os.terminal_size((columns, 24)))
-    keys = iter([b"p", b"w", b"d", b"\n"])
+    cancel = Mock(return_value=False)
+    monkeypatch.setattr(console, "cancel_foreground", cancel)
+    keys = iter([b"x", b"\x03", b"p", b"w", b"d", b"\n"])
     monkeypatch.setattr("os.read", lambda *args: next(keys))
-    monkeypatch.setattr(frontend, "_flush_output", lambda **kwargs: False)
+    monkeypatch.setattr(frontend, "flush_output", lambda **kwargs: False)
     assert frontend._readline("READY> ") == "pwd\n"
-    assert events[:2] == [("ready", 37), ("output", visible_prompt)]
+    cancel.assert_called_once_with()
+    assert events[0] == ("ready", 37)
+    assert events[1][1][6][termios.VINTR] == 0
+    assert events[2] == ("output", visible_prompt)
     if columns == 5:
         assert ("output", "REApwd") in events
-    assert events[-1] == ("restore", ["original"])
+    assert events[-1] == ("restore", attrs)
 
 
 def test_console_redirected_input_uses_plain_prompt(console, monkeypatch):

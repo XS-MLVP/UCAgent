@@ -69,6 +69,7 @@ def test_codex_setup_override_installs_home_config(tmp_path, monkeypatch, existi
     overrides = get_override_dict("common.agent.backend.key_name=codex,common.agent.backend.codex.args.cfg_bash_enable=True")
     agent = make_agent(tmp_path, multi=False, config_overrides=overrides)
     try:
+        agent.require_backend()
         if existing:
             assert home_config.read_text() == initial
         else:
@@ -82,7 +83,7 @@ def test_codex_setup_override_installs_home_config(tmp_path, monkeypatch, existi
 
 
 @pytest.mark.parametrize("enabled", [False, True])
-def test_sub_backend_startup_script_runs_once_before_any_sub(tmp_path, enabled):
+def test_sub_backend_startup_script_runs_once_when_used(tmp_path, enabled):
     """Two Codex profiles under an OpenCode Super share startup work."""
     log = tmp_path / "startup-runs"
     agent = make_agent(tmp_path, config_overrides={
@@ -91,7 +92,10 @@ def test_sub_backend_startup_script_runs_once_before_any_sub(tmp_path, enabled):
         "common.agent.backend.codex.args.startup_bash_cmd": ["echo codex >> {CWD}/startup-runs"],
     }, profiles={'default': {'agent': {'backend': {'key_name': 'codex'}}, 'system': 'Work'}, 'reviewer': {'agent': {'backend': {'key_name': 'codex'}}, 'system': 'Review'}})
     try:
-        assert not agent.multi_agent.records
+        assert not agent.multi_agent.records and not log.exists()
+        from ucagent.core.multi_agent.super_agent.contracts import profile_backend_config
+        for profile in agent.multi_agent.settings.profiles.values():
+            agent.backend_startup.run(agent.workspace, profile_backend_config(agent.cfg, profile))
         if enabled:
             assert log.read_text().splitlines() == ["codex"]
         else:
@@ -153,6 +157,8 @@ def test_managed_cli_super_and_subtree_resume_without_langchain(tmp_path, monkey
         assert len(records) == 2 and all(r["sub_attempt"] == 1 for r in records)
         assert len({r["sub_id"] for r in records}) == 2
         assert all(r["state"] == "verified" for r in records)
+        assert len(created) == 3 and created[0] is agent.backend
+        created = created[1:]
         calls = [json.loads(line) for line in (created[0].vagent.session_dir / "invocations.jsonl").read_text().splitlines()]
         assert len(calls) == 2 and [call["resumed"] for call in calls] == [False, True]
         assert calls[0]["session_id"] == calls[1]["session_id"]

@@ -1,42 +1,22 @@
 
-# 多 Agent：Global / Super / Sub
+# Multi 执行模式与 Super / Sub 委派
 
-用 `multi` 让多个 Agent 分工执行任务。你与 Global 对话；有任务时，Global 启动或复用负责该工作流的 Super。Super 根据当前阶段分派工作给 Sub。只需一个 Agent 直接运行工作流时，用默认的 `single`。
+`multi` 让一个 Super 负责一条工作流，并按阶段委派 Sub。`single` 由一个 Agent 运行这条工作流。两者均可直接提交，也可由 Global 根据对话安排。
 
-## 两种启动方式
+## 启动 Multi 工作流
 
-新验证优先选择 ToffeeUT。可以先启动 Global 再输入任务，也可以用 `--loop-msg` 随启动命令提交请求；下面第二条使用仓库中的 ToffeeUT 示例。
+在源码仓库中任选一条命令提交 Adder 验证。每次提交都会新建一个任务。
 
 ```bash
-# 只启动 Global，进入窗口后输入任务
-ucagent --agent-mode multi --backend opencode --tui
+ucagent workspace Adder --application toffee-ut:ut --source examples/Adder \
+  --agent-mode multi --backend opencode --max-subs 2 --tui --loop
 
-# 在源码仓库中直接提交 Adder 验证
-ucagent --agent-mode multi --backend opencode --max-subs 2 --tui \
-  --loop-msg "对 examples/Adder 进行 ToffeeUT 验证"
-
-# 在源码仓库中用 Make 启动交互入口
-make multi MULTI_BACKEND=opencode
-
-# 第二套独立项目
-make multi MULTI_BACKEND=opencode WORKSPACE=workspace_B
+make test_multi_Adder BACKEND=opencode
 ```
 
-CLI 和 Make 会自动创建 `./workspace`。执行 `make multi MULTI_BACKEND=opencode` 后，输入“对 examples/Adder 进行 ToffeeUT 验证”即可；Global 使用原始源码并自动准备任务工作区，无需手动复制 DUT。项目内 `global/.ucagent/` 保存 Global 会话，Adder 的 ToffeeUT 任务使用 `task-1@Adder@toffee-ut@ut/`，无需覆盖输出根。换 workspace 即可另起独立项目；`--output` 选择工作流产物目录，不是项目根。详见[任务工作区](15_workspaces.md)。
+Master 准备[任务工作区](15_workspaces.md)并启动 Super。空工作区中的首个任务使用 `workspace/task-1@Adder@toffee-ut@ut/`。`--output` 选择工作流产物目录。通过 [Web Launch](07_web_master.md) 提交时，选择 Multi 和启动 Profile 后确认。需要对话选型或跨工作流交付时，可以在终端开启 [Global](13_global_agent.md)。
 
-启动行为按是否指定初始任务区分：
-
-- **无初始任务**：只启动 Global 并默认进入 TUI（`--human` 改用 Console），此时不调用模型，也不会创建 Super 或 Sub。可用 `--loop-msg "任务"` 传入一条初始自然语言指令；只传 `--loop` 而不指定工作流时，会提交一条验证当前 DUT 的请求。
-- **同时指定 DUT 和 `--application`**：Global 会直接按指定工作流复用或新建任务，跳过输入等待和模型选型，此时 `--loop-msg` 作为该任务的补充要求。任务结束后 Global 默认保持等待后续指令；若加上 `--exit-on-completion`，会在子任务完成、结果验收且 Global 给出最终回复后退出（失败返回非零退出码）。
-
-工作流目录与多 Agent 协同机制如下：
-
-- `multi.global.policy.application_selectors` 用于扩展 Global 的工作流目录（不会在 Global 上直接启用业务工具、模板或阶段）。启动时会自动发现已安装插件、仓库插件及配置搜索路径内的插件；每个 Super 会加载其选中应用对应的插件并运行其中一个工作流。`multi.global.policy.allowed_workflows` 可进一步限定允许使用的工作流范围。
-- single 模式直接由单个 Agent 执行工作流；multi 模式由 Global 启动 Super，再由 Super 向下派发 Sub。
-- `--backend` 指定当前 single 或 Global 的后端；Super 使用 `multi.super.agent.backend.key_name` 或启动 profile，Sub 使用 `multi.sub.agent.backend.key_name`（未设置的字段自动继承父级）。`--max-subs` 的取值范围为 1–128；`multi.global.policy.max_parallel_supers` 控制同时运行的 Super 上限。
-- 外部 CLI 后端通过带认证的会话专属 MCP 端点调用工具，运行前需准备好对应 CLI 的模型连接或登录凭据；`--mcp-server` 则另外为独立启动的客户端开放工具服务。
-
-`make multi` 支持的 `MULTI_*` 变量可通过 `make multi_help` 查看：其中 `MULTI_DUT` 和 `MULTI_TASK_WORKFLOW` 用于指定首个任务，`MULTI_WORKFLOW` 仅限制可选工作流目录，`MULTI_UI=--human` 切换到 Console，`MULTI_OVERRIDES` 传入配置覆盖（可用 `make -n multi ...` 预览实际执行的命令）。关于工作流目录、profile、界面操作和产物管理，详见 [Global Agent](13_global_agent.md)。
+直接启动 Multi 时，`--backend` 选择 Super 后端，Sub 后端由 `multi.sub.agent` 设置。`--max-subs` 可设为 1–128。每个外部 CLI 需准备好模型连接或登录凭据，通过带认证的会话专属 MCP 端点调用工具。`--mcp-server` 可另外为独立启动的客户端开放工具服务。
 
 ## 架构与职责
 
@@ -44,9 +24,13 @@ CLI 和 Make 会自动创建 `./workspace`。执行 `make multi MULTI_BACKEND=op
 flowchart TB
     U[用户 · TUI / Console / CLI 任务] --> A[Global：自然语言与工作流编排]
     A -->|ListDUTs / ListWorkflows| D[DUT 来源与工作流目录]
-    A -->|StartSuper| P[Master：查找、续跑或准备工作区]
+    A -->|StartWorkflowTask| P[Master：查找、续跑或准备工作区]
+    U -->|CLI / Web| P
+    P --> I[Single AgentSession]
     P --> S[Super AgentSession]
-    S -->|经校验的工作流结果| A
+    P -->|任务状态和已验收结果| A
+    I -->|提交回执| P
+    S -->|提交回执| P
     S -->|SubAgentTool：规划与选择 profile| Q[MultiAgentService：队列 · 依赖 · 并发 · 预算]
     Q --> W[Sub AgentSession × N]
     S --> F[同一个 get_backend 工厂与执行契约]
@@ -62,9 +46,9 @@ flowchart TB
 ```
 
 - `core/agent/session.py` 组合 owner 和 backend 来统一执行轮次，并复用唯一 StageManager，避免重复准备工作区。
-- `core/multi_agent/global_agent` 负责工作流目录、启动参数校验与结果验收；应用层与 runtime 负责 Super 进程的生命周期。
+- `core/task` 定义目录、启动参数和回执。`core/orchestration` 负责可选的 Global 编排。Master 管理 Single 与 Super 进程并验收两者的结果。
 - `core/multi_agent/super_agent` 管理阶段授权、profile、Sub 任务队列、依赖与预算，不直接启动 CLI 或访问 LangChain 图。
-- `core/multi_agent/mode.py` 统一解析公开运行模式与内部角色。
+- `core/agent/mode.py` 统一解析公开运行模式与内部角色。
 - `AgentBackendBase` 统一提供 `run_turn / cancel / wait_idle / close` 和能力声明：每次只运行一轮，收到取消通知后后台会等待实际进程退出。
 - LangChain backend 管理模型图、中间件、上下文与模型取消；`UCAgentCmdLineBackend` 管理 argv、进程组、私有文件与端点生命周期。CLI 的启动、恢复、MCP 配置和公开事件字段由 YAML/模板声明，接入新 CLI 无需编写新的 Python 后端类。
 - `launcher` 负责注入端点工厂，`interfaces/server/sub_mcp.py` 负责传输，`runtime` 负责统一退出；core 层不依赖外层包。
@@ -75,7 +59,7 @@ flowchart TB
 
 ## 配置与 Sub profile
 
-把以下配置写入 `--config` 指定的文件，Global 启动 Super 时会使用该文件。需要给某个 Super 单独指定文件时，可设置 `multi.global.launch_profiles.<name>.config`，也可用 `multi.global.policy.target_configs.<workflow>` 为工作流指定优先级更高的文件。
+将以下设置写入 `--config` 指定的文件。直接启动 Multi 会读取 `multi.super` 和 `multi.sub`。Web Multi 或 Global 选用的 `launch.profiles` 还可覆盖 Super 设置。
 
 ```yaml
 runtime_options:
@@ -84,17 +68,16 @@ common:
   agent:
     backend:
       key_name: opencode
+launch:
+  profiles:
+    standard:
+      super:
+        agent:
+          backend:
+            key_name: codex
+        delegation:
+          max_parallel_subs: 2
 multi:
-  global:
-    policy: {}
-    launch_profiles:
-      standard:
-        super:
-          agent:
-            backend:
-              key_name: codex
-          delegation:
-            max_parallel_subs: 2
   super:
     delegation:
       default_profile: analyst
@@ -133,7 +116,7 @@ vmanager:
   checker_repeat_failures: 8
 ```
 
-Agent 层级使用 `agent_role`（`global`、`super`、`sub`）；Sub 的能力配置通过 `profile` 声明，可用 `ListSubProfiles` 查看。运行时标识使用 `sub_id`，单次执行尝试编号为 `sub_attempt`，计划内的依赖引用名使用 `task_ref`。
+`agent_role` 区分 `single`、`super`、`sub` 和编排会话 `global`；Sub 的能力配置通过 `profile` 声明，可用 `ListSubProfiles` 查看。运行时标识使用 `sub_id`，单次执行尝试编号为 `sub_attempt`，计划内的依赖引用名使用 `task_ref`。
 
 为 Sub profile 选择后端时，在 `multi.sub.profiles.<profile>.agent.backend.key_name` 中指定；提示词可在 `system`（内联文本）或 `system_file`（相对任务工作区的路径）之间二选一。运行时按任务指定的 `profile` → `stage_profiles` → `default_profile` 的顺序匹配。
 
@@ -145,9 +128,9 @@ Agent 层级使用 `agent_role`（`global`、`super`、`sub`）；Sub 的能力�
 
 工具权限取 profile 白名单与当前工作流工具的交集，生命周期工具由框架按会话身份自动绑定：Super 拥有规划、状态查询和有限的只读工具，Sub 不具备再次委派或全局跳阶段权限。每个 Sub 拥有各自独立的工具实例、backend、会话和取消状态。
 
-Global 启动外部 CLI Super 时默认关闭内部 embedding 工具；阶段级 LLM 辅助审核由 StageManager 通过 `vmanager.llm_suggestion` 单独控制。
+使用外部 CLI 的 Super 默认关闭内部 embedding 工具；阶段级 LLM 辅助审核由 StageManager 通过 `vmanager.llm_suggestion` 单独控制。
 
-最小三层启动配置示例见 [multi-agent.yaml](../../examples/multi-agent.yaml)，具体阶段与验收条件由选定的插件工作流提供。
+工作流启动配置示例见 [multi-agent.yaml](../../examples/multi-agent.yaml)，具体阶段与验收条件由选定的插件工作流提供。
 
 ### 参数归属、继承和覆盖
 
@@ -156,9 +139,11 @@ Global 启动外部 CLI Super 时默认关闭内部 embedding 工具；阶段级
 | `common.agent` | backend 定义、`model_type`、`connection`、各 provider、`embed`、`cli_backend`、`conversation_summary`、`rate_limiter`、`langfuse`、`cmd_timeout`、`call_time_out`、工具心跳限制、`session`、`loop_settings`、`recursion_limit` |
 | `single.agent` | 公共 Agent 字段在 single 中的局部覆盖 |
 | `single.direct` | `interaction_mode`、`force_todo`、`use_todo_tools`、`autonomous_stage_work`、`max_stalled_rounds` |
-| `single.launch` / `multi.global.launch` / `multi.super.launch` | `no_embed_tools`、`loop`、`loop_msg`、`exit_on_completion` |
-| `multi.global` | `agent`；发现、资源和并发策略 `policy`；启动模板 `launch_profiles`；`prompts` |
-| `multi.super` | `agent`；并发、profile 选择、执行额度和任务规范 `delegation`；`prompt` 和 `prompts` |
+| `single.launch` / `global.launch` / `multi.super.launch` | `no_embed_tools`、`loop`、`loop_msg`、`exit_on_completion` |
+| `global` | 编排会话的 `agent`、`launch`、`prompts` 和会话限制 `policy` |
+| `launch` | 共享的 `catalog`、`profiles` 和 `target_configs` |
+| `management` | 同根的来源目录、任务槽位、具名资源和执行上限 |
+| `multi.super` | `agent`；并发、profile 选择、执行额度和任务规范 `delegation`；`prompt` |
 | `multi.sub` | `agent`、`profiles`、`prompt`；每个 profile 可声明 `agent` 局部覆盖、提示词、工具白名单和自定义命令 |
 
 工作流自身的 `stage`、`mission`、`tools`、`skill`、文件权限、模板以及应用 `runtime_options` 仍归属工作流；服务地址、TUI 布局和 Master 启动表单属于入口配置，不会作为 Agent 公共字段向下继承；`vmanager.checker_repeat_failures` 则由共享阶段验收引擎使用。
@@ -166,13 +151,13 @@ Global 启动外部 CLI Super 时默认关闭内部 embedding 工具；阶段级
 配置文件按「包默认 → 用户配置 → 语言 → 所选工作流 → 工作区配置 → 显式配置文件 → 启动覆盖」的顺序加载，各作用域在解析字段前会保留各自的来源层次：
 
 - single：`common.agent` → `single.agent`。
-- Global：`common.agent` → `multi.global.agent`。
-- Super：继承的公共默认 → 自身工作流/配置中的公共字段声明 → 父 Global 覆盖 → `multi.super.agent` → profile 的 Super 覆盖 → 针对该作用域的显式启动覆盖。
-- Sub：Super 的公共设置 → 父级覆盖 → `multi.sub.agent` → `profiles.<name>.agent`。
+- Global：`common.agent` → `global.agent`。
+- Super 从 `common.agent` 继承，依次应用 `multi.super.agent`、所选启动 Profile 的 `super.agent` 和显式 Super 启动覆盖。
+- Sub 从 Super 的可继承声明出发，依次应用 `multi.sub.agent` 和 `multi.sub.profiles.<name>.agent`。
 
 字段继承和合并遵循以下规则：
 
-- **父子继承**：跨文件启动时，父级公共配置作为子任务的默认值（包自带默认值不会重置已继承的值），子任务工作流、工作区、配置文件或 CLI 中明确声明的公共字段可覆盖默认值，随后再依次叠加父级和当前层的专属覆盖。
+- **跨文件继承**。若子任务另选配置文件，Single 继承公共设置，Multi 还继承 Super/Sub 声明。显式指定的角色覆盖只传给对应的执行器。目标工作流、工作区和配置文件可覆盖同一作用域的值。`global.agent`、`GLOBAL_*` 和 `make global GLOBAL_BACKEND=…` 只选择编排会话自身的模型或后端。要共用连接请配置 `common.agent`。
 - **缺省与合并**：每个实例使用独立配置副本。省略字段表示继承，明确写入的 `false`、`0` 和空列表会生效；字典递归合并，列表整体替换。
 - **连接配置**：`connection` 中的空值或 `null` 表示继承，如需明确清空连接字段请设置对应的 provider 原生字段。连接简写在所属作用域的每个来源层生效；同一来源中原生 provider 字段优先级高于简写，后加载文件或启动覆盖则两种写法均可覆盖前层。
 - **子配置传递**：父级声明的 Super/Sub 设置、profile、提示词、`delegation` 与 `launch` 配置也会传递到独立子配置中，子配置内的同作用域声明继续按加载顺序覆盖。
@@ -192,8 +177,8 @@ Global 启动外部 CLI Super 时默认关闭内部 embedding 工具；阶段级
 
 ```bash
 ucagent ./workspace DUT --agent-mode single --override single.agent.cmd_timeout=1800
-ucagent ./project --agent-mode multi --override multi.super.agent.backend.key_name=codex --override multi.sub.agent.call_time_out=900
-ucagent ./project --agent-mode multi --explain-config sub
+ucagent ./project Adder --source examples/Adder --agent-mode multi --override multi.super.agent.backend.key_name=codex --override multi.sub.agent.call_time_out=900
+ucagent ./project Adder --agent-mode multi --explain-config sub
 ```
 
 `--explain-config [single|global|super|sub]` 只加载并解析配置，不创建运行时资源或启动模型：它会输出最终生效字段、适用范围、作用域和来源文件，以及当前层的 launch、direct/policy/delegation 和 profile 覆盖（密钥、消息正文及任意 backend/provider 参数会脱敏；省略作用域则默认查看当前 Agent；尚未选定的未来子任务 workflow/profile 不在预览范围内）。Python 调用方也可直接从 `ucagent` 导入 `resolve_agent_config(cfg, scope)` 和 `explain_agent_config(cfg, scope)`，运行时统一读取 `cfg.agent`。
@@ -207,7 +192,7 @@ ucagent ./project --agent-mode multi --explain-config sub
 | 调用者 | `Check` | `Complete` | `CompleteSubStage` | `SubmitTaskResult` |
 | --- | --- | --- | --- | --- |
 | single Agent | 检查当前阶段，可推进批次 | 最终验收并推进阶段 | 不提供 | 不提供 |
-| multi Global / Super | 不作为模型业务工具提供 | 不作为模型业务工具提供 | 不提供 | 不提供 |
+| Global / Super | 不作为模型业务工具提供 | 不作为模型业务工具提供 | 不提供 | 不提供 |
 | multi 单阶段 Sub | 同一 Sub 连续检查所有批次 | 不提供 | 不提供 | 检查及收尾证据就绪后显式提交 |
 | multi 子树 Sub | 检查授权的当前子阶段 | 不提供 | 用最新 `step_token` 验收并推进当前子阶段 | 授权子阶段全部完成后显式提交 |
 | multi 文件任务 Sub | 不提供 | 不提供 | 不提供 | 按输入/输出契约提交 |
@@ -224,7 +209,7 @@ Super 必须实际调用模型并通过 `SubAgentTool` 提交计划。提交后�
 
 - **阶段编号与名称**：编号为工作流展开后的阶段索引加 1；阶段名取自工作流定义，转为小写并将非英数字字符归一为 `-`（最多 40 字符，无可用字符时回退为 `task`）。子树委派沿用起始阶段的编号和名称，推进子阶段时不改 ID。
 - **累计序号**：末尾三位数字为该 Super 工作区内该阶段累计派发的 Sub 序号（从 `001` 起），入队即分配，即便后续未启动或取消也不回收；同一 Sub 内部重试沿用原 ID，新计划派发或恢复新建的收尾 Sub 使用下一序号。计数随检查点保存，重启 Super 不归零（不同 Super 以各自的 `task_id` 区分）。
-- **`task_ref` 与实际 ID 映射**：`tasks[].task_ref` 是计划内的依赖引用名（省略时补为 `sub-01`、`sub-02`），供 `depends_on` 引用。提交结果与 `TaskStatus` 的 `tasks[].sub_id` 返回实际 Sub ID，`plans[plan_id].task_refs` 提供引用名到实际 ID 的映射（界面与消息统一使用实际 ID，请勿自行拼接 `plan_id/task_ref`）。内部执行文件放在 `.ucagent/multi_agent/<session>/<Sub ID>/<sub_attempt>/`，业务文件仍留在原工作区；标准快照与事件以 `sub_id` 标识 Sub，以 `task_id` 标识父 Super。
+- **`task_ref` 与实际 ID 映射**：`tasks[].task_ref` 是计划内的依赖引用名（省略时补为 `sub-01`、`sub-02`），供 `depends_on` 引用。提交结果与 `TaskStatus` 的 `tasks[].sub_id` 返回实际 Sub ID，`plans[plan_id].task_refs` 提供引用名到实际 ID 的映射（界面与消息统一使用实际 ID，请勿自行拼接 `plan_id/task_ref`）。内部执行文件放在 `.ucagent/sessions/<session>/<Sub ID>/<sub_attempt>/`，业务文件仍留在原工作区；标准快照与事件以 `sub_id` 标识 Sub，以 `task_id` 标识父 Super。
 
 托管 MCP 提交需要携带 `CurrentTips.planning_token`，每次规划只有一个有效 token，避免迟到或重复调用越权派发。
 
@@ -249,7 +234,7 @@ Super 必须实际调用模型并通过 `SubAgentTool` 提交计划。提交后�
 
 ## 外部执行、取消与输出
 
-会话资料存放在 `.ucagent/multi_agent/<session>/super/` 或 `.ucagent/multi_agent/<session>/<sub_id>/<sub_attempt>/`。每个 CLI 拥有独立的 prompt、stdout/stderr、MCP URL/凭据和进程组。业务 `cwd` 与会话目录分开：独占任务直接在真实工作区执行，并行文件任务则在声明输入和已有输出的私有副本上执行，退出后校验并发布声明产物。
+会话资料存放在 `.ucagent/sessions/<session>/super/` 或 `.ucagent/sessions/<session>/<sub_id>/<sub_attempt>/`。每个 CLI 拥有独立的 prompt、stdout/stderr、MCP URL/凭据和进程组。业务 `cwd` 与会话目录分开：独占任务直接在真实工作区执行，并行文件任务则在声明输入和已有输出的私有副本上执行，退出后校验并发布声明产物。
 
 所有外部 CLI 共用 `UCAgentCmdLineBackend`，通过配置文件描述启动和协议细节，无需新增专属 Python 类：
 
@@ -308,7 +293,7 @@ common:
 
 提交后，系统先等 MCP 响应收拢，再结束通用 CLI 后端的当前轮次；取消 CLI 时信号作用于其整个进程组。只要实际模型请求、子进程或在途工具尚未退出，状态就保持 pending，不会提前释放资源（Console 的退出超时与强退见[运行控制](10_runtime_control.md)）。
 
-启用 `--log` 后（`make multi` 默认开启），`<project>/log/global/ucagent-log.log` 记录调度事件，`<project>/log/global/ucagent-msg.log` 记录消息文本，可用 `--log-file/--msg-file` 覆盖。事件关联 backend/session/sub_id/sub_attempt，消息正文保持文本过滤，外部事件的原始字典和未知 CLI 事件分别留在调试通道与私有 stdout 中；必要的 planning_token/step_token 会保留在实际协议内。
+启用 `--log` 后（`make global` 默认开启），`<project>/log/global/ucagent-log.log` 记录调度事件，`<project>/log/global/ucagent-msg.log` 记录消息文本，可用 `--log-file/--msg-file` 覆盖。事件关联 backend/session/sub_id/sub_attempt，消息正文保持文本过滤，外部事件的原始字典和未知 CLI 事件分别留在调试通道与私有 stdout 中；必要的 planning_token/step_token 会保留在实际协议内。
 
 `TaskStatus` 返回累计 backend 轮次、受管工具次数和剩余时间；如果外部 CLI 的内部模型轮次不可观测，该字段显示 `null`。`SubAgentTool.call_count` 统计实际工具调用数，Sub 执行启动次数另见 `metrics.sub_attempt_starts`。
 
@@ -318,16 +303,16 @@ LangChain 版本的 Super 与 Sub 使用各自独立的 Langfuse callback，并�
 
 ## 验收边界
 
-Sub 显示 **Verified** 表示分配给它的子任务已经通过；要确认整个工作流是否成功完成，请由 Global 核对 Master 返回的 `task_outcome=succeeded` 和 `evidence_status=accepted`，再[检查交付文件](00_lifecycle.md)。
+Sub 显示 **Verified** 表示分配给它的子任务已经通过；要确认整个工作流是否成功完成，请核对 Master 返回的 `task_outcome=succeeded` 和 `evidence_status=accepted`，再[检查交付文件](00_lifecycle.md)。
 
-进程重启后不会原样重放中断前的 Sub 队列，而是由 Super 根据已保存进度重新派发（若子树步骤已全部通过但缺少最终提交，恢复流程会新建一个收尾 Sub 来提交并验收已有结果）。目前尚不支持嵌套 Sub，也不支持将 multi 模式与 Master 联用。
+进程重启后不会原样重放中断前的 Sub 队列，而是由 Super 根据已保存进度重新派发（若子树步骤已全部通过但缺少最终提交，恢复流程会新建一个收尾 Sub 来提交并验收已有结果）。Sub 不能继续委派。Master 负责管理执行进程，`--as-master` 与 `--agent-mode multi` 不能用于同一次启动。
 
-跨工作流串联由 Global 在上游验收通过后启动后续 Super，详见[工作流接力](12_workflow_handoff.md)。
+跨工作流串联由 Global 在上游验收通过后启动后续 Single 或 Multi 任务，详见[工作流接力](12_workflow_handoff.md)。
 
 
 ## 分类处理、暂停与恢复
 
-Super 在规划时如发现疑似阶段定义、Checker 或验收约定本身存在问题，可调用 `ReportStageIssue` 连同证据和建议上报给 Global（Global 可在 `AgentStatus.stage_issues` 查看）。上报后 Super 可以继续派发，若确需外部决策，再另行调用 `PauseWorkflow`。
+Super 在规划时如发现疑似阶段定义、Checker 或验收约定本身存在问题，可调用 `ReportStageIssue` 记录证据和建议。关联的 Global 会话可在 `AgentStatus.stage_issues` 查看。上报后 Super 可以继续派发，若确需外部决策，再另行调用 `PauseWorkflow`。
 
 系统仅在同时满足以下三个条件时才允许暂停工作流：依赖对当前任务确实必需、运行时已核实缺失，且整个已授权系统内部没有恢复路径。问题类别仅用于说明原因，不能替代事实校验。
 
@@ -379,7 +364,7 @@ Super 需对照 `user_instruction`、`task_contract` 和 `delegation_guidance` �
 
 Super 的四类操作入口语义如下：
 
-- 普通文本或 `MessageSuper`：投递补充指导，在下一次规划边界生效，不会自动恢复已暂停的任务。
+- 普通文本或 `MessageWorkflowTask`：投递补充指导，在下一次规划边界生效，不会自动恢复已暂停的任务。
 - `chat "问题"`：只读讨论，不提交计划、不改变暂停原因也不消耗阶段规划次数（单次调用仍受时长和次数限制）。
 - Global 与 Super 界面：在 Global 首页输入 `/open TASK_ID` 打开对应 Super；遇到恢复提示时，在状态卡使用 `Resume`、`Reply`、`Add budget` 或 `Review`（前三项也可在 Super 页输入 `/resume`、`/reply 回复内容`、`/budget`；Global 首页不识别这三条命令）。
 - Console 命令：`workflow_recovery` 查看当前问题、额度和可用操作；`workflow_recover` 提交结构化恢复请求，例如：
@@ -394,7 +379,7 @@ workflow_recover {"issue_id":"从当前状态读取的ID","action":"grant","gran
 
 - **声明的输入和产物未变**：继续停留在原阶段。
 - **仅当前阶段文件有变化**：在当前阶段重新检查。
-- **已完成阶段的文件有变化**：回退到最早受影响的阶段重新验收，并清除该阶段及后续阶段的旧审核、读取与 Skill 完成证据（已有文件和批次进度保留，由原 Checker 核对；恢复结果会列出变化文件和重新验收起点，遇到无法读取的文件则保持暂停并给出修复提示）。重启恢复已进入的阶段时，不再重复执行阶段进入命令和钩子。Global 的 `ContinueSuper` 会自动处理原进程恢复或原工作区重拉起。
+- **已完成阶段的文件有变化**：回退到最早受影响的阶段重新验收，并清除该阶段及后续阶段的旧审核、读取与 Skill 完成证据（已有文件和批次进度保留，由原 Checker 核对；恢复结果会列出变化文件和重新验收起点，遇到无法读取的文件则保持暂停并给出修复提示）。重启恢复已进入的阶段时，不再重复执行阶段进入命令和钩子。Global 的 `ContinueWorkflowTask` 会自动处理原进程恢复或原工作区重拉起。
 
 Super 的原始任务、最近执行反馈、未验收委派、预算、人工待办和指导均持久化在原工作区中。重启后首轮规划会收到已保存的反馈和本次续跑指导（后续指导作为原始任务的补充，不会覆盖它）。取消或重启都不能跳过完成所有子阶段后的最终提交与验收，也不会自动批准审核或重置额度。Global 与 Web 共用 Master 的启动、队列、relaunch、日志和结果历史，TUI 布局与交互保持不变（默认会话与续跑规则见 [Global Agent](13_global_agent.md)）。如果启动报告缺少恢复验收证据，请保留原 checkpoint 与历史并新建独立任务重新验收，不要强行补字段绕过校验。
 

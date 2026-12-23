@@ -25,9 +25,9 @@ ucagent toffee-ut workspace Mux --source examples/Mux --backend langchain --tui 
 
 ```bash
 # 终端 1
-make test_Adder WORKSPACE=workspace/multirun/adder BACKEND=blank LOOP= ARGS='--mcp-server-port -1'
+make test_Adder WORKSPACE=workspace/multirun/adder LOOP= ARGS='--no-loop --override runtime_options.agent_model_enabled=False --mcp-server-port -1'
 # 终端 2
-make test_Mux WORKSPACE=workspace/multirun/mux BACKEND=blank LOOP= ARGS='--mcp-server-port -1'
+make test_Mux WORKSPACE=workspace/multirun/mux LOOP= ARGS='--no-loop --override runtime_options.agent_model_enabled=False --mcp-server-port -1'
 ```
 
 在每个任务的控制台输入 `mcp_server_status`。等 `state` 为 `ready` 后，将该任务的 `endpoint.url` 加上 `/mcp` 作为客户端地址，并把客户端工作目录设为对应的编号任务目录，例如 `workspace/multirun/adder/task-1@Adder@toffee-ut@ut/`。

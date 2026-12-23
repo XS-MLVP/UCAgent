@@ -14,11 +14,10 @@ Python 发行包名为 `ucagent-design-with-ppa`，插件 ID 为 `design-with-pp
 
 ## 构建与安装
 
-使用同一检出的配套源码时，从 UCAgent 仓库根目录安装和验证。核心已声明 `uc-toffee[runner]` 和 `pylibfst`，另装 `vcdvcd`。若源码的核心版本号尚未达到应用声明的下限，这里的 `--no-deps` 可避免 pip 换成另一份核心：
+仓库中的 Make 示例通过搜索路径加载应用源码。在独立环境中从 UCAgent 仓库根目录安装框架和额外依赖，避免同一应用 ID 同时命中安装包和源码。要在仓库外运行开发版，请另用一个环境按[同源码配套安装](../../../docs/content/01_start/00_installation.md#local-wheels)。
 
 ```bash
 python3 -m pip install -e . 'vcdvcd>=2.3.5,<3'
-python3 -m pip install --no-deps -e ./ucagent/applications/DesignWithPPA
 make -C ucagent/applications/DesignWithPPA validate
 ```
 

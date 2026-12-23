@@ -49,7 +49,7 @@ Stage 0，`01_design_workflow_build_config.md` 对应 Stage 1。每个阶段都�
 
 | 可观察现象 | 原始失败信息或证据 | 已确认根因 | 正确修改位置与回归 |
 |---|---|---|---|
-| 同一个业务工具在后续阶段反复从真实实现退化成 `_default_value` 骨架 | `make test_tools` 的原用例在再次调用生成器后失败，源码摘要发生变化 | 旧流程使用 `overwrite=true`，把“根据新 spec 更新实现”错误理解为“重新渲染整个源码” | 在 `WorkflowToolGenerator` 使用 `create_only`；仅生成状态摘要匹配的未修改骨架可用 `refresh_scaffold`。运行稳定性回归和完整 `make test_tools` |
+| 同一个业务工具在后续阶段反复从真实实现退化成 `_default_value` 骨架 | `make test_tools` 的原用例在再次调用生成器后失败，源码摘要发生变化 | 使用 `force_replace` 时，把“根据新 spec 更新实现”错误理解为“重新渲染整个源码” | 在 `WorkflowToolGenerator` 使用 `create_only`；仅生成状态摘要匹配的未修改骨架可用 `refresh_scaffold`。运行稳定性回归和完整 `make test_tools` |
 | Agent 为运行 `make check_docs` 创建 `wfgen/run_checks.py`、根级 shell 脚本或迁移包脚本 | 发布清理报告发现非交付脚本，或迁移包包含运行期文件 | 外层 Agent 只有通用测试工具，没有受限的子工作流命令入口 | 使用外层 `WorkflowCommandRunner` 执行白名单 Make 目标；确需批处理时脚本只放子工作流根级 `tmp/`，完成后删除并运行 `make clean` |
 | GuideDoc generator 要求英文标题，而文档 Checker 或中文写作要求使用中文标题 | spec 检查提示缺 `Purpose`，改成英文后又偏离中文交付要求 | 机器语义错误地绑定在展示标题字符串上 | 新 spec 为七个章节写固定 `id`，`heading` 使用中文；运行 guidedoc 生成与最终覆盖回归 |
 | config spec 看似正确，但保留旧注册后最终 config 出现父工作流路径或未知变量 | 最终静态审查发现 `.//workflow/`、`{TARGET}` 或阶段契约与 workflow_spec 不一致 | 生成器只验证输入 spec，没有复核合并后的最终对象 | `WorkflowConfigGenerator` 在落盘前审查最终配置；修正权威 workflow_spec/config spec 后重新生成，禁止只改最终 YAML |

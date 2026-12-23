@@ -485,3 +485,50 @@ async def test_sub_result_follows_backlog_once_and_survives_reopening():
         text = displayed(pilot.app.screen.messages_panel)
         assert text.endswith("\nResult\nFinal verification result\n")
         assert text.count("Final verification result") == 1
+
+
+@pytest.mark.asyncio
+async def test_event_pair_is_discarded_when_preparation_becomes_live(monkeypatch):
+    """A late preparation diagnostic must not be painted next to a live message."""
+    import threading
+
+    view = View(EventBuffer())
+    app = AttachApp(view)
+    async with app.run_test(size=(120, 38)) as pilot:
+        await pilot.pause()
+        page = app.screen
+        page.view_timer.pause()
+        page.snapshot_timer.pause()
+        deadline = asyncio.get_running_loop().time() + 3
+        while not page.snapshot_data or page.events_refreshing or page.refreshing:
+            assert asyncio.get_running_loop().time() < deadline
+            await pilot.pause(.01)
+        initial = {**page.snapshot_data, "live_events": False, "connected": False}
+        view.last_snapshot = initial
+        page.apply_snapshot(initial)
+        reading, release = threading.Event(), threading.Event()
+        scheduled = []
+
+        def events(cursor=None, *, view):
+            if view == "console":
+                reading.set()
+                assert release.wait(3)
+                return {"available": False, "message": "old preparation", "data": [], "cursor": 0}
+            return {"data": [{"id": 5, "text": "new message\n", "kind": "message",
+                              "view": "activity", "source": "model"}], "cursor": 5}
+
+        monkeypatch.setattr(view, "events_since", events)
+        monkeypatch.setattr(page, "start_event_refresh", lambda: scheduled.append(True))
+        pending = asyncio.create_task(page.refresh_events())
+        try:
+            assert await asyncio.to_thread(reading.wait, 2)
+            view.last_snapshot = {**initial, "live_events": True, "connected": True}
+            page.apply_snapshot(view.last_snapshot)
+        finally:
+            release.set()
+            await pending
+        await pilot.pause()
+        assert "old preparation" not in displayed(page.console_panel._output_log())
+        assert "new message" not in displayed(page.messages_panel)
+        assert not any(page.cursors.values())
+        assert scheduled

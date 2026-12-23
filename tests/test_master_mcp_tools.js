@@ -5,14 +5,16 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
-const script = fs.readFileSync(path.join(__dirname, '../ucagent/interfaces/server/static/share/launch.js'), 'utf8');
+const script = ['launch-progress.js','launch.js'].map(file => fs.readFileSync(
+  path.join(__dirname, '../ucagent/interfaces/server/static/share',file), 'utf8')).join('\n');
 
 /** Run the production form with minimal DOM controls and captured HTTP submissions. */
-function launchPage(backend = 'blank', disabled = false) {
+function launchPage(backend = 'langchain', disabled = false) {
   const elements = new Map(), fields = new Map(), requests = [];
   const getElementById = id => {
     if (!elements.has(id)) {
       const element = {id, value: '', textContent: '', disabled: false, options: [], files: [], classList: {toggle() {}},
+        querySelector(selector) {return getElementById(selector);},
         append(option) {
           this.options.push(option);
           option.remove=()=>{this.options=this.options.filter(entry=>entry!==option);};
@@ -45,9 +47,9 @@ function launchPage(backend = 'blank', disabled = false) {
     return elements.get(id);
   };
   let preview;
-  const context = vm.createContext({console, FormData, setTimeout:callback=>{preview=callback;return 1;}, clearTimeout:()=>{},
+  const context = vm.createContext({console, FormData, crypto:require("node:crypto").webcrypto, setTimeout:callback=>{preview=callback;return 1;}, clearTimeout:()=>{},
     fetch: () => new Promise(() => {}),
-    document: {getElementById, querySelector: () => getElementById(getElementById('agent-mode-multi').checked ? 'agent-mode-multi' : 'agent-mode'),
+    document: {hidden:true,addEventListener(){},getElementById, querySelector: () => getElementById(getElementById('agent-mode-multi').checked ? 'agent-mode-multi' : 'agent-mode'),
       querySelectorAll: selector => selector.startsWith('#') ? selector.split(',').map(id=>getElementById(id.slice(1))) : selector.includes('agent-mode')
         ? [getElementById('agent-mode'), getElementById('agent-mode-multi')] : [...fields.values()],
       createElement: () => ({dataset: {}, append() {}, setAttribute() {}}), createTextNode: text => text},
@@ -57,7 +59,7 @@ function launchPage(backend = 'blank', disabled = false) {
   context.api = async (url, options) => {
     requests.push({url, body: options.body});
     if(url==='/api/launch/backends')return {backend_options:[{value:'opencode'}]};
-    return {status: 'ok', task: {task_id: 'task-1', process_status: 'waiting'}};
+    return {status: 'ok', task: {task_id: 'task-1', client_id: 'run-1', process_status: 'waiting'}};
   };
   for (const [key, value] of Object.entries({'backend': backend, 'source-root': 'root-1',
     'agent-mode': 'single', 'workflow': 'toffee-ut:ut', 'dut-name': 'Adder', 'launch-mode': 'process', 'launch-profile':'standard'})) getElementById(key).value = value;
@@ -80,7 +82,7 @@ function launchPage(backend = 'blank', disabled = false) {
   return {evaluate, fields, getElementById, requests, context, checkPreview, submit, tick};
 }
 
-for (const backend of ['codex', 'opencode', 'claude', 'langchain', 'blank']) {
+for (const backend of ['codex', 'opencode', 'claude', 'langchain']) {
   for (const disabled of [false, true]) {
     test(`${backend} preserves the MCP file-tool choice ${disabled} through submission`, async () => {
       const page = launchPage(backend, disabled);
@@ -156,7 +158,7 @@ for (const backend of ['opencode', undefined]) {
     const page = launchPage();
     page.context.api = async url => ({
       '/api/launch/config': {default_args: {backend},
-        backend_options: [{value: 'blank'}, {value: 'opencode'}],
+        backend_options: [{value: 'langchain'}, {value: 'opencode'}],
         launch_modes: [{value: 'process', enabled: true}], default_launch_mode: 'process'},
       '/api/launch/workflows': {workflows: [{workflow: 'toffee-ut:ut', inputs: {}}], profiles: ['standard']},
       '/api/launch/file-roots': {roots: []}, '/api/launch/env-preview': {items: []},
@@ -279,9 +281,13 @@ test('Batch submits one task for each YAML entry and preserves per-YAML fields',
   const page = launchPage();
   const submitted = [];
   page.context.api = async (url, options) => {
+    if(url==='/api/launch/preview'){
+      const {dut_name}=JSON.parse(options.body);
+      return {effective:{source_digest:'digest-'+dut_name}};
+    }
     submitted.push({url, body: options.body});
     page.getElementById('workflow').value='formal:formal';
-    return {status: 'ok', task: {task_id: `task-${submitted.length}`, process_status: 'waiting'}};
+    return {status: 'ok', task: {task_id: `task-${submitted.length}`, client_id: `run-${submitted.length}`, process_status: 'waiting'}};
   };
   page.evaluate(`byId('config').value='/operator/shared.yaml';byId('output').value='shared';
     byId('master').value='localhost:8700';byId('workspace-base').value='/scratch';state.uploadId='old';
@@ -291,7 +297,12 @@ test('Batch submits one task for each YAML entry and preserves per-YAML fields',
   ];`);
   await page.evaluate('launchTask()');
   assert.equal(submitted.length, 2);
+  for(const i of [1,2]){
+    assert.ok(page.getElementById('batch-queue').innerHTML.includes(
+      `href="/task/?task_id=task-${i}&amp;expected_client_id=run-${i}">task-${i} · run-${i}</a>`));
+  }
   assert.equal(submitted[0].body.get('dut_name'), 'A');
+  assert.deepEqual(submitted.map(item=>item.body.get('source_digest')),['digest-A','digest-B']);
   assert.equal(submitted[0].body.get('task_name'), 'alpha');
   for(const [key, shared, own] of [['output','shared','item'],['config','/operator/shared.yaml','own.yaml'],
     ['workspace_base','/scratch','/b'],['master','localhost:8700','localhost:8701'],['upload_id','','']]){
@@ -330,12 +341,16 @@ test('Batch gates on its queue, preserves YAML settings and releases rejected it
     {dataset:{yaml:'true',filePath:'first.yaml'}},{dataset:{yaml:'true',filePath:'second.yaml'}}];
   const attempts=[];
   page.context.api=async (url,options)=>{
+    if(url==='/api/launch/preview'){
+      const {dut_name}=JSON.parse(options.body);
+      return {effective:{source_digest:'digest-'+dut_name}};
+    }
     if(url.includes('apply-yaml'))return {source_path:'demo',source_files:['DUT.v'],source_categories:{'DUT.v':'main_verilog'},
       fields:{dut_name:'DUT',backend:'opencode',task_name:JSON.parse(options.body).path}};
     attempts.push(options.body.get('task_name'));
     assert.equal(options.body.get('backend'),'opencode');
     if(attempts.length===1)throw new Error('Needs file missing');
-    return {status:'ok',task:{task_id:'task-'+attempts.length}};
+    return {status:'ok',task:{task_id:'task-'+attempts.length,client_id:'run-'+attempts.length}};
   };
   await page.getElementById('add-batch-yaml').onclick();
   assert.equal(page.getElementById('launch').disabled,false);
@@ -369,8 +384,8 @@ test('a late YAML response cannot replace a new selection under the same root', 
 test('changing YAML restores form defaults, retains operator edits and accepts config backends', async () => {
   const page=launchPage();
   const backend=page.getElementById('backend');
-  let selected='blank';
-  backend.options=[{value:'blank'}];
+  let selected='langchain';
+  backend.options=[{value:'langchain'}];
   Object.defineProperty(backend,'value',{get:()=>selected,set:value=>{selected=backend.options.some(o=>o.value===value)?value:'';}});
   page.evaluate(`state.roots=[state.currentRoot];byId('output').value='default-out'`);
   page.context.api=async (url,options)=>url.includes('apply-yaml')?{
@@ -386,7 +401,7 @@ test('changing YAML restores form defaults, retains operator edits and accepts c
   const fields=page.evaluate('launchFields()');
   assert.equal(backend.options.some(option=>option.value==='custom'),false);
   assert.deepEqual([fields.dut_name,fields.config,fields.task_name,fields.backend,fields.output,fields.master],
-    ['Second','','','blank','default-out','edited']);
+    ['Second','','','langchain','default-out','edited']);
 });
 
 test('changing Multi profile invalidates the preview until the same request is approved', async () => {
@@ -410,13 +425,17 @@ test('Batch keeps parse failures, reloads corrections and allows a fresh queue',
   const started=[];
   let fixed=false;
   page.context.api=async (url,options)=>{
+    if(url==='/api/launch/preview'){
+      const {dut_name}=JSON.parse(options.body);
+      return {effective:{source_digest:'digest-'+dut_name}};
+    }
     if(url.includes('apply-yaml')){
       const path=JSON.parse(options.body).path;
       if(!fixed&&['bad','broken'].includes(path))throw new Error('missing source '+path);
       return {status:'ok',fields:{dut_name:path+(fixed?'Fixed':'')},source_files:[],source_categories:{}};
     }
     started.push(options.body.get('dut_name'));
-    return {task:{task_id:'task-'+started.length}};
+    return {task:{task_id:'task-'+started.length,client_id:'run-'+started.length}};
   };
   await page.getElementById('add-batch-yaml').onclick();
   assert.equal(page.evaluate('state.batchItems.map(x=>x.status).join()'),'failed,queued,failed,queued');
@@ -472,7 +491,7 @@ test('the workflow declares file requirements independently of its help text', a
 });
 
 test('the current workflow, mode, profile and selected config determine backend choices', async () => {
-  const page=launchPage('blank'), backend=page.getElementById('backend');
+  const page=launchPage('langchain'), backend=page.getElementById('backend');
   const scopes=[];
   page.context.api=async (url,options)=>{
     if(url==='/api/launch/preview')return {command:JSON.parse(options.body).backend};
@@ -531,7 +550,7 @@ test('out-of-order backend replies cannot replace newer choices or approve an in
 });
 
 test('manifest backends survive refresh and an unknown explicit choice cannot silently fall back', async () => {
-  const page=launchPage('blank');
+  const page=launchPage('langchain');
   page.context.api=async (url,options)=>{
     if(url==='/api/launch/backends')return {backend_options:[{value:'fixture'}]};
     const request=JSON.parse(options.body);
@@ -583,7 +602,7 @@ test('Switching workflows recomputes roles and submits only the new preparation 
 });
 
 test('Mixed YAML batch keeps its own mode, workflow and options across form changes', async () => {
-  const page=launchPage('blank');
+  const page=launchPage('langchain');
   page.evaluate(`byId('batch-mode').checked=true;byId('launch-mode').value='docker';
     byId('workflow-settings').value='{"skill.use_skill":false}';byId('preparation').value='{"old":1}';
     state.backendScope=null;state.batchItems=[
@@ -593,7 +612,7 @@ test('Mixed YAML batch keeps its own mode, workflow and options across form chan
        fields:{agent_mode:'single',dut_name:'B',backend:'custom'}}];updatePreview()`);
   assert.equal(page.getElementById('launch').disabled,false);
   await page.evaluate('launchTask()');
-  const [first,second]=page.requests.map(item=>item.body);
+  const [first,second]=page.requests.filter(item=>item.url==='/api/launch/start').map(item=>item.body);
   assert.equal(first.get('workflow'),'formal:formal');
   assert.equal(first.get('launch_mode'),'process');
   assert.equal(first.get('backend'),'');
@@ -620,11 +639,105 @@ test('YAML mode and workflow reset to the pre-import form and unsupported roles 
 
 
 test('changing Output or DUT refreshes the same file selectors used by preview', async () => {
-  const page=launchPage('blank');
+  const page=launchPage('langchain');
   page.evaluate("byId('output').value='custom';updatePreview()");
   await page.checkPreview();
   page.evaluate("byId('dut-name').value='Second';updatePreview()");
   await page.checkPreview();
   const scopes=page.requests.filter(row=>row.url==='/api/launch/backends').map(row=>JSON.parse(row.body));
   assert.deepEqual(scopes.map(fields=>[fields.output,fields.dut_name]),[['custom','Adder'],['custom','Second']]);
+});
+
+test('lost launch receipt retries the same submission, acknowledged launches get a new key', async () => {
+  const page=launchPage(), keys=[];
+  const api=page.context.api;
+  page.context.api=async (path,opts)=>{
+    if(path==='/api/launch/start'){
+      keys.push(opts.body.get('submission_key'));
+      if(keys.length===1)throw new TypeError('Connection lost');
+      if(keys.length===2)return {task:{task_id:'task-1'}};
+    }
+    return api(path,opts);
+  };
+  await page.submit();
+  assert.match(page.getElementById('result').textContent,/Connection lost/);
+  await page.evaluate('launchTask()');
+  assert.match(page.getElementById('result').textContent,/Missing task receipt/);
+  await page.evaluate('launchTask()');
+  await page.submit();
+  assert.match(keys[0],/^[a-f0-9]{32}$/);
+  assert.equal(keys[0],keys[1]);
+  assert.equal(keys[1],keys[2]);
+  assert.notEqual(keys[2],keys[3]);
+});
+
+test('Batch never resubmits an admitted execution that has already failed', async () => {
+  const page=launchPage(), attempts=[];
+  page.evaluate(`byId('batch-mode').checked=true;state.batchItems=[{
+    root_id:'root-1',source_path:'A',path:'A.yaml',source_files:['A.v'],
+    source_categories:{'A.v':'main_verilog'},fields:{dut_name:'A'}}]`);
+  page.context.api=async (url,options)=>{
+    if(url==='/api/launch/preview')return {effective:{source_digest:'digest-A'}};
+    attempts.push(options.body.get('submission_key'));
+    return {status:'failed',task:{task_id:'task-1',client_id:'run-1',error:'Preparation failed'}};
+  };
+  await page.evaluate('launchTask()');
+  assert.match(page.getElementById('batch-queue').innerHTML,/expected_client_id=run-1.*Preparation failed/);
+  await page.evaluate('launchTask()');
+  assert.equal(attempts.length,1);
+  assert.match(page.getElementById('result').textContent,/Preparation failed/);
+});
+
+test('Batch reconciles a missing receipt from its reviewed fields without rereading changed YAML', async () => {
+  const page=launchPage(), attempts=[];
+  page.evaluate(`byId('batch-mode').checked=true;state.batchItems=['A','B'].map(name=>({
+    root_id:'root-1',source_path:name,path:name+'.yaml',source_files:[name+'.v'],
+    source_categories:{[name+'.v']:'main_verilog'},fields:{dut_name:name}}));updatePreview()`);
+  page.context.api=async (url,options)=>{
+    if(url==='/api/launch/preview'){
+      const {dut_name}=JSON.parse(options.body);
+      return {effective:{source_digest:'digest-'+dut_name}};
+    }
+    assert.equal(url,'/api/launch/start');
+    attempts.push(Object.fromEntries(options.body.entries()));
+    if(attempts.length===1)throw new TypeError('Connection lost');
+    return {status:'ok',task:{task_id:'task-'+attempts.length,client_id:'run-'+attempts.length}};
+  };
+  await page.evaluate('launchTask()');
+  assert.equal(page.evaluate('state.batchItems[0].status'),'failed');
+  page.getElementById('output').value='a different choice';
+  await page.evaluate('launchTask()');
+  assert.equal(page.evaluate('state.batchItems.every(item=>item.status==="success")'),true);
+  assert.equal(attempts.length,3);
+  assert.deepEqual(attempts[2],attempts[0]);
+  assert.notEqual(attempts[0].submission_key,attempts[1].submission_key);
+});
+
+test('a rejected Launch request requires a fresh preview before a new submission', async () => {
+  const page=launchPage(), api=page.context.api;
+  page.context.api=async (url,options)=>{
+    if(url==='/api/launch/start')throw Object.assign(new Error('Choose a different source'),{status:400});
+    return api(url,options);
+  };
+  await page.submit();
+  assert.match(page.getElementById('result').textContent,/Choose a different source/);
+  assert.equal(page.evaluate('state.pendingLaunch'),undefined);
+  assert.equal(page.getElementById('launch').disabled,true);
+  await page.checkPreview();
+});
+
+test('Explicit model permission follows mixed-workflow Batch items',async()=>{
+  const page=launchPage();
+  page.getElementById('agent-model-enabled').value='false';
+  page.evaluate(`byId('batch-mode').checked=true;
+    state.batchItems=['formal:formal','toffee-ut:ut'].map((workflow,i)=>({
+      root_id:'root-1',source_path:'a',path:i+'.yaml',source_files:['d.v'],
+      source_categories:{'d.v':'main_verilog'},fields:{workflow,dut_name:'D',
+      ...(i?{workflow_settings:'{"skill.use_skill":false}'}:{})}}));updatePreview()`);
+  await page.evaluate('launchTask()');
+  const submitted=page.requests.filter(item=>item.url==='/api/launch/start');
+  assert.equal(submitted.length,2);
+  assert.deepEqual(JSON.parse(submitted[0].body.get('workflow_settings')),{'runtime_options.agent_model_enabled':false});
+  assert.deepEqual(JSON.parse(submitted[1].body.get('workflow_settings')),{
+    'runtime_options.agent_model_enabled':false,'skill.use_skill':false});
 });

@@ -122,7 +122,7 @@ def test_parallel_mcp_subs_keep_tools_files_and_logs_separate(tmp_path, monkeypa
         task = sub.record.spec.task_ref
         original = sub.invoke
         def logged(action, delegate, arguments):
-            host.service_message(f"MCP execution {task}")
+            logging.getLogger("uvicorn.error").warning("MCP execution %s", task)
             return original(action, delegate, arguments)
         sub.invoke = logged
         barrier.wait(timeout=5)
@@ -146,7 +146,8 @@ def test_parallel_mcp_subs_keep_tools_files_and_logs_separate(tmp_path, monkeypa
     plan = parallel_plan(count=2)
     plan["tasks"][1].update(depends_on=[], inputs=[])
     try:
-        host.service_message("SUPER DIAGNOSTIC")
+        with host.capture_output():
+            logging.getLogger("uvicorn.error").warning("SUPER DIAGNOSTIC")
         agent.multi_agent.submit(plan)
         result = finish(agent.multi_agent, "parallel", 20)
         assert result["plans"]["parallel"]["state"] == "completed", result

@@ -35,15 +35,15 @@ ucagent --list-apps
 ucagent toffee-ut --help
 ```
 
-当前源码默认将新单任务指向 `toffee-ut:ut`（可通过用户配置覆盖）；pip 安装版以帮助输出和可用工作流为准。首次运行时建议直接写明应用前缀 `ucagent toffee-ut ...`，这样会选用该应用的默认工作流。例如下面两条命令等价（假设已按[普通模式](02_normal_mode.md)准备好 `workspace/task-1@Adder@toffee-ut@ut`）：
+应用前缀会选择该应用的默认工作流。按[单任务指南](02_normal_mode.md)准备 `Adder/` 输入目录后，以下两条命令任选一条，都将创建一个 `toffee-ut:ut` 任务。
 
 ```bash
-ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single \
+ucagent toffee-ut workspace Adder --source Adder --agent-mode single \
   --backend opencode --mcp-server --mcp-server-port -1 --tui --loop
 ```
 
 ```bash
-ucagent workspace/task-1@Adder@toffee-ut@ut Adder --application toffee-ut:ut --agent-mode single \
+ucagent workspace Adder --source Adder --application toffee-ut:ut --agent-mode single \
   --backend opencode --mcp-server --mcp-server-port -1 --tui --loop
 ```
 

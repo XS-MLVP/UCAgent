@@ -1,16 +1,16 @@
 
 # Console, TUI, and HTTP Runtime Control
 
-You can view and control the same single-mode task from three interfaces: enter commands in the Console, monitor live progress in the TUI, or query and cancel operations over HTTP from a browser or script. Switching interfaces keeps the task running. For multi-agent control commands, see [Global Agent](13_global_agent.md).
+Console, TUI and Web can control the same Single or Super execution concurrently. The terminal reads Runtime Views over a local connection. Browser HTTP requests read the same state. The execution controller owns commands and keeps background work running after a UI closes. See [Global Agent](13_global_agent.md) for cross-task control.
 
 External agents invoke tools through the MCP protocol. MCP shares the running instance's tools and stage state, though it does not expose Console commands. If you are using an automatic loop alongside a manual MCP client, pause the loop and wait for the active operation to finish before taking over so they do not advance the same stage at once. For managing multiple instances and tasks, see the [Web Master guide](07_web_master.md).
 
 ## 1. Open Multiple Interfaces for One Instance
 
-If a single-mode instance is already running, enter commands directly in its Console. To try this with the [ToffeeUT example](../01_start/02_normal_mode.md), prepare `workspace/task-1@Adder@toffee-ut@ut/` and launch an instance:
+If a Single instance is running, use its Console. For a new instance, start from the `Adder/` inputs in the [ToffeeUT example](../01_start/02_normal_mode.md).
 
 ```bash
-ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --human --loop
+ucagent toffee-ut workspace Adder --source Adder --human --loop --export-cmd-api 127.0.0.1:8765
 ```
 
 Run these commands in that Console, checking each service with its status command once started:
@@ -18,7 +18,6 @@ Run these commands in that Console, checking each service with its status comman
 ```text
 start_mcp_server 127.0.0.1 5000
 mcp_server_status
-cmd_api_start 127.0.0.1 8765
 cmd_api_status
 tui
 ```
@@ -26,20 +25,20 @@ tui
 You can then connect an MCP client to `http://127.0.0.1:5000/mcp` or open `http://127.0.0.1:8765/` in a browser. Pressing `q` in the TUI returns to the same Console, and running `tui` again reuses the local session. You can also enable all of these interfaces at startup:
 
 ```bash
-ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --human --tui --loop \
+ucagent toffee-ut workspace Adder --source Adder --human --tui --loop \
   --mcp-server --mcp-server-host 127.0.0.1 --mcp-server-port 5000 \
   --export-cmd-api 127.0.0.1:8765
 ```
 
-Pick one launch approach. Starting another process against an occupied [workspace](15_workspaces.md) fails with `active controller`: add services from the running instance's Console, or use a separate workspace for an independent instance.
+Use one of these launch approaches. For a running task, reconnect with `ucagent attach workspace/task-1@Adder@toffee-ut@ut` or open its execution in [Master](07_web_master.md). Use a separate [workspace](15_workspaces.md) for an independent task.
 
-Stop either service with `stop_mcp_server` or `cmd_api_stop`. Once a status command returns `state: ready`, check `endpoint` for the active listening address and port.
+Once `mcp_server_status` or `cmd_api_status` returns `state: ready`, check `endpoint` for the actual address. Use `stop_mcp_server` to stop MCP independently. Managed workflows need the command service and their owning Master connection for terminal access and result delivery. They reject `cmd_api_stop` and any `connect_master_close` that would disconnect the owner. To remove an extra observer, specify its address alone.
 
 Default execution behavior depends on how the single-mode instance starts:
 
 - **Interactive or service launches** (Console, TUI, HTTP, or MCP): Wait for commands by default. Enter `loop` or `continue` once ready, or trigger execution at startup with `--loop` or a model command in `--icmd` / `init_cmds`.
 - **Headless runs without services**: Execute automatically even if no startup loop is configured.
-- **Model initialization**: Status queries and deterministic tool calls do not initialize the main model. The `blank` backend rejects model execution; if embedding, model review, failure suggestions, or a tool/Checker require a separate model, configure those models individually.
+- **Model initialization** — The first model action initializes the backend. Manual TUI, status, MCP discovery and deterministic tools can run while it is idle. `--no-loop` leaves interactive model commands available. To disable the current Single, Super or Global model, use `--no-loop --override runtime_options.agent_model_enabled=False` with a TUI, Console or MCP service. This boolean defaults to `true` and conflicts with automatic model work. A Global CLI override applies only to Global itself. Submitted workflows use their own configuration and launch profiles. Sub profiles, embedding, model-assisted checks and required review retain their own settings.
 
 ## 2. Commands, Arguments, and Long Operations
 
@@ -72,25 +71,25 @@ After making manual fixes, follow [Human intervention and stage review](02_assit
 
 | Action | Effect |
 | --- | --- |
-| Press `Ctrl+C` in local Console/TUI | Request cancellation of this session's latest active foreground operation (including continuation children); keep the interface open when idle |
-| `agent_break` | Request a pause at the next execution boundary; any active tool call finishes first |
-| `agent_unbreak` | Clear the pause flag without starting work; run `loop` or `continue` to resume |
-| Enter `q` / `quit` / `exit` or press `Ctrl+Q` in TUI | Close the TUI and return to the Console while tasks and services keep running |
-| Enter `q` / `quit` / `exit` in ordinary Console | Request shutdown of the entire instance |
+| `Ctrl+C` | Cancel this session's latest active foreground operation and its children. Stay in the view when idle. Background work and other sessions continue. |
+| `pause` | Pause the current execution at a safe boundary. Let any running tool finish first. |
+| `pause_status` and `clear_pause` | Check or clear the pause flag. Clearing it starts no work. |
+| `loop [instruction]` | Start or continue the current task's model loop. `continue`, `c` and `cont` invoke the same command with the same optional instruction. Use `next_round` for one round. |
+| `q`, `quit` or `exit` | Leave the current task Console or TUI. Direct managed sessions return to the invoking terminal. A TUI opened from Console returns to that Console. `Ctrl+Q` also detaches the TUI. |
 | `shutdown` | Request instance shutdown from Console, TUI, or the HTTP command API |
 | `shutdown force` | Terminate the process immediately without waiting for saves or cleanup; use only when forced exit is necessary |
 
 After a cancellation request, an operation may stay in `cancelling` briefly while tools or subprocesses finish unwinding. Wait until it reaches `cancelled`, `failed`, or `succeeded` before starting conflicting work. To cancel work from another HTTP session, target its operation ID; stop manually launched external MCP clients using that client's own controls.
 
-A normal `shutdown` stops accepting new work, cancels active model requests, waits for running tools to return safely, then saves stage state, syncs the workspace, notifies connected clients, and closes services. The entire shutdown sequence shares a default 5-second timeout; repeating `q` does not reset it.
+A normal `shutdown` stops accepting new work, cancels active model requests, waits for running tools to return safely, then saves stage state, syncs the workspace, notifies connected clients and closes services. The entire shutdown sequence shares a default 5-second timeout. Repeating `shutdown` leaves that timer unchanged.
 
-If cleanup is still in progress when the timeout expires, the instance stays in `closing` and reports which task, tool, or cleanup step is still running. In the Console, `q` refreshes shutdown status and `q force` exits immediately (pending saves or logs may be lost). Normal shutdown leaves active file-writing tools and running tasks in their real state until they finish safely.
+If cleanup exceeds the timeout, the instance stays in `closing` and reports which task, tool or cleanup step is still running. Enter `shutdown` to refresh the status. Use `shutdown force` only if losing pending saves or logs is acceptable.
 
 The LangChain backend cancels main model calls, summaries, and protocol probes asynchronously, while synchronous tools and Checkers finish at safe boundaries. Custom providers that only support synchronous calls cannot be interrupted mid-request; status output notes this limitation. For OS signals, `SIGTERM` triggers shutdown, while `SIGINT` cancels the local foreground operation (or requests a pause if no local interface is attached).
 
-Closing the terminal or sending EOF differs from leaving the TUI: on Console EOF, the CLI requests shutdown unless the HTTP command service is ready. If you need headless background execution without a local terminal, launch directly in service mode.
+EOF and `q` detach a managed Console. Reconnect with `ucagent attach <task-directory>`. Leaving a standalone local Console requests shutdown if its command service is unavailable. To close an instance over HTTP, use `shutdown`.
 
-In Single mode, the last required stage’s successful `Complete` finishes the mission and stops its timer. Calling `Exit` again preserves the original end time. In Multi mode, Super must still collect the task results and finish its final turn. Interactive and service launches keep the instance alive for inspection unless `--exit-on-completion` is set; headless one-shot runs exit according to their completion policy.
+In Single mode, the last required stage’s successful `Complete` finishes the mission and stops its timer. Calling `Exit` again preserves the original end time. In Multi mode, Super must still collect the task results and finish its final turn. One-shot runs and instances with `--exit-on-completion` finish automatically. With `--no-exit-on-completion` in interactive or service mode, a managed workflow remains available for inspection and reports that it is awaiting shutdown. Enter `shutdown` or confirm **Finish & verify** on the Web Agent page. Master marks `evidence_status=accepted` only after it receives the final receipt, confirms execution exit and validates the evidence. Reopening stages clears the pending completion until the checks pass again.
 
 ## 4. HTTP Queries and Control {#4-http-queries-and-control}
 
@@ -108,7 +107,9 @@ After `cmd_api_start` starts a TCP listener, UCAgent attempts to open the dashbo
 | `GET /api/operations` | Page through completed operation metadata; pass the returned `cursor` as `after` on the next call |
 | `GET /api/operations/{operation_id}` | Query an operation's state, result, error, and cancellation flag |
 | `POST /api/operations/{operation_id}/cancel` | Request cancellation of an operation and its children |
+| `POST /api/operations/foreground/cancel-session?session_id=SESSION_ID&expected_client_id=CLIENT_ID` | Cancel the selected session's active foreground operation |
 | `POST /api/runtime/pause` | Request a cooperative pause once the active call finishes |
+| `GET /api/mission` | Read the stage list. The live parent workspace also returns the displayed `control_revision` and execution identifier `client_id` |
 | `GET /api/stages/state` | Query stage state and `control_revision` |
 | `POST /api/stages/review` | Submit a stage review against the observed revision, optionally resuming on approval |
 | `POST /api/stages/update` | Update stage flags against the observed revision |
@@ -136,6 +137,8 @@ Keep these details in mind when calling the HTTP API:
 - **Session IDs and working directory**: Reuse `session_id` across calls in the same interactive session to preserve state such as `cd` (omitting it generates a new session per request). Optional `cwd` must point to an existing directory inside the workspace. For shell commands that require confirmation, pass `confirmed: true`.
 - **Stage write revisions**: Both `review` and `update` require the latest observed `control_revision` in `expected_revision`. A review payload includes `index`, `expected_revision`, and `approved` (plus optional `message`, and `resume: true` to continue after approval). A flag update includes `indices`, `expected_revision`, and the target flags (`hmcheck_needed`, `skip`, `llm_fail_suggestion`, or `llm_pass_suggestion`, where `null` restores inheritance for the two LLM flags). On `stale_revision`, reread stage state first; on `busy`, wait or cancel the conflicting operation.
 - **Interface boundaries**: HTTP rejects local display commands, and sub-workspace views cannot control the parent workspace through command or cancellation endpoints. MCP tool calls are also independent of these HTTP operation IDs; see [Architecture](../03_develop/02_architecture.md).
+
+The Web dashboard refreshes status, stages, tools, files, and recent changes for the selected workspace. Switching workspaces clears the stage selection and closes file dialogs. Writes already sent may finish in the original workspace. Pending uploads stop before sending the next file. Bulk changes use the revision shown in the list. If another operator changes it, check the refreshed state and select the stages again. When the list supplies an execution ID, include it as the `expected_client_id` query parameter on `POST /api/stages/update` to avoid editing a replacement execution.
 
 ### Workspace files and stage history
 

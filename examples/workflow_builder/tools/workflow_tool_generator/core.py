@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 import hashlib
 from pathlib import Path
 import stat
-from typing import Any
+from typing import Any, Literal, get_args
 
 import yaml
 
@@ -37,7 +37,8 @@ class ToolGenerationReport:
     warnings: list[str] = field(default_factory=list)
 
 GENERATION_STATE_PATH = ".workflow/tool_generation_state.yaml"
-EXISTING_POLICIES = {"create_only", "refresh_scaffold", "force_replace"}
+ExistingPolicy = Literal["create_only", "refresh_scaffold", "force_replace"]
+EXISTING_POLICIES = get_args(ExistingPolicy)
 
 
 def _safe_resolve(root: Path, rel_path: str) -> Path:
@@ -136,21 +137,13 @@ def _record_test_baseline(state: dict[str, Any], spec: dict[str, Any]) -> None:
     tool_baseline.update(current)
 
 
-def _normalize_existing_policy(existing_policy: str | None, overwrite: bool) -> str:
-    if existing_policy is None or not str(existing_policy).strip():
-        return "force_replace" if overwrite else "create_only"
-    policy = str(existing_policy).strip().lower()
+def _validate_existing_policy(policy: ExistingPolicy) -> None:
+    """Require a deliberate policy before creating or replacing generated files."""
     if policy not in EXISTING_POLICIES:
         raise ToolGenerationError(
             "TOOL-GEN-POLICY-001",
-            f"existing_policy must be one of {sorted(EXISTING_POLICIES)}; got {existing_policy}",
+            f"existing_policy must be one of {sorted(EXISTING_POLICIES)}",
         )
-    if overwrite and policy != "force_replace":
-        raise ToolGenerationError(
-            "TOOL-GEN-POLICY-002",
-            "overwrite=true conflicts with existing_policy; remove overwrite or use force_replace",
-        )
-    return policy
 
 
 def _write_generated_file(
@@ -340,8 +333,8 @@ def _register_tools(root: Path, tool_names: list[str], report: ToolGenerationRep
 def generate_tools(
     workflow_root: str | Path,
     tool_names: list[str] | None = None,
-    overwrite: bool = False,
-    existing_policy: str | None = None,
+    *,
+    existing_policy: ExistingPolicy = "create_only",
     update_config: bool = True,
 ) -> ToolGenerationReport:
     """Generate built-in tool specs/code into an existing workflow root."""
@@ -353,17 +346,13 @@ def generate_tools(
     if unknown:
         raise ToolGenerationError("TOOL-GEN-NAME-001", "unknown built-in tool(s): " + ", ".join(unknown))
 
-    policy = _normalize_existing_policy(existing_policy, overwrite)
+    _validate_existing_policy(existing_policy)
     report = ToolGenerationReport(workflow_root=str(root))
-    if overwrite:
-        report.warnings.append(
-            "overwrite is deprecated; use existing_policy='force_replace' after explicit review"
-        )
     state = _load_generation_state(root)
     for tool_name in selected:
         template = BUILTIN_TOOLS[tool_name]
-        _write_generated_file(root, template["spec_path"], template["spec"], policy, report, state)
-        _write_generated_file(root, template["tool_path"], template["tool"], policy, report, state)
+        _write_generated_file(root, template["spec_path"], template["spec"], existing_policy, report, state)
+        _write_generated_file(root, template["tool_path"], template["tool"], existing_policy, report, state)
         report.generated_tools.append(tool_name)
 
     _save_generation_state(root, state)
@@ -375,8 +364,8 @@ def generate_tools(
 def generate_tools_from_specs(
     workflow_root: str | Path,
     spec_paths: list[str],
-    overwrite: bool = False,
-    existing_policy: str | None = None,
+    *,
+    existing_policy: ExistingPolicy = "create_only",
     update_config: bool = True,
 ) -> ToolGenerationReport:
     """Generate tool implementations from existing tool_spec.yaml files."""
@@ -386,12 +375,8 @@ def generate_tools_from_specs(
     if not spec_paths:
         raise ToolGenerationError("TOOL-GEN-SPEC-012", "spec_paths cannot be empty")
 
-    policy = _normalize_existing_policy(existing_policy, overwrite)
+    _validate_existing_policy(existing_policy)
     report = ToolGenerationReport(workflow_root=str(root))
-    if overwrite:
-        report.warnings.append(
-            "overwrite is deprecated; use existing_policy='force_replace' after explicit review"
-        )
     state = _load_generation_state(root)
     records: list[dict[str, Any]] = []
     for spec_path_text in spec_paths:
@@ -401,7 +386,7 @@ def generate_tools_from_specs(
         _record_test_baseline(state, spec)
         record = _tool_record_from_spec(root, spec_path, spec)
         code = render_tool_from_spec(spec)
-        _write_generated_file(root, record["file"], code, policy, report, state)
+        _write_generated_file(root, record["file"], code, existing_policy, report, state)
         report.generated_tools.append(record["name"])
         report.source_specs.append(record["spec"])
         records.append(record)

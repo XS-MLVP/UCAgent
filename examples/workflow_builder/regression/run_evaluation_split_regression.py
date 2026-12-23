@@ -8,6 +8,7 @@ import os
 import shutil
 import stat
 import tempfile
+from unittest.mock import patch
 from pathlib import Path
 
 import yaml
@@ -31,7 +32,6 @@ from examples.workflow_builder.tools.workflow_evaluation_control.incremental_run
 from examples.workflow_builder.tools.workflow_evaluation_control.approvals import (
     create_suggestion,
     decide_item,
-    decide_repair,
     review_items,
 )
 from examples.workflow_builder.tools.workflow_evaluation_control.rules import (
@@ -60,6 +60,7 @@ from examples.workflow_builder.tools.workflow_config_generator.core import (
 from examples.workflow_builder.tools.workflow_evaluation_control.json_store import (
     JsonStoreError,
     aggregate_summary,
+    document_record_template,
     initialize_workspace,
     load_document,
     mutate_document,
@@ -84,7 +85,7 @@ def deploy_incremental_changes(
     change_id: str,
     manifest_path: str = "eval/applied_changes.json",
 ):
-    """Stage legacy test fixtures in a real isolated attempt before deployment."""
+    """Stage test inputs in a real isolated attempt before deployment."""
     try:
         run = current_incremental_run(workspace)
     except IncrementalRunError:
@@ -137,7 +138,7 @@ def check_configs() -> None:
         "incremental startup must create and export an isolated run id",
     )
     require(
-        "! -name inc_runs ! -name change_history" in makefile,
+        "! -name inc_runs" in makefile,
         "normal clean must preserve incremental version history",
     )
     static = ("tools", "checkers", "flow", "env")
@@ -567,12 +568,6 @@ def check_approved_deployment() -> None:
             (workspace / "workflow/README.md").read_text(encoding="utf-8") == "reworked approved update\n",
             "a pending deployment incorrectly blocked a same-scope repair attempt",
         )
-        decide_repair(
-            workspace,
-            "change-review-reworked::README.md",
-            "approved",
-            "Keep this legacy acceptance metadata for compatibility testing.",
-        )
         passed, details = verify_incremental_application(workspace, "workflow")
         require(passed, f"latest reworked deployment did not supersede historical hashes: {details}")
         same_approval_candidate = workspace / "tmp/inc_candidates/run-2/repeat-README.md"
@@ -591,7 +586,7 @@ def check_approved_deployment() -> None:
         )
         require(
             (workspace / "workflow/README.md").read_text(encoding="utf-8") == "repeat old authorization\n",
-            "legacy accepted review metadata incorrectly blocked a successor attempt",
+            "a current approval failed to authorize a successor attempt",
         )
 
         next_finding = dict(finding)
@@ -757,6 +752,23 @@ def check_approved_deployment() -> None:
             restore_entry["applied_changes"][0]["backup"]["existed"],
             "restore did not preserve the displaced current version",
         )
+        restore_path = restore_entry["applied_changes"][0]["backup"]["path"]
+        require(restore_path == f"tmp/inc_runs/{restored['id']}/history/before/config.yaml",
+                "restoration history must be scoped to this run")
+        restore_ref = f"{restored['id']}::config.yaml"
+        with patch(
+            restore_incremental_backup.__module__ + ".mutate_document", side_effect=JsonStoreError("write failed")
+        ):
+            try:
+                restore_incremental_backup(workspace, restore_ref, "Test rollback on record failure")
+            except IncrementalDeploymentError as exc:
+                require("rolled back" in str(exc), str(exc))
+            else:
+                raise AssertionError("a failed history write must roll back the restored target")
+        require(original_target.read_text() == "stage: []\n", "failed restore left a modified target")
+        repeated = restore_incremental_backup(workspace, restore_ref, "Restore the approved configuration")
+        require(original_target.read_text() == "stage:\n  - name: approved\n", "repeated restore failed")
+        require(repeated["user_authorization"]["source_repair_id"] == restore_ref, "missing restore source")
         deleted = delete_incremental_backup(
             workspace,
             "change-4::config.yaml",
@@ -825,11 +837,11 @@ stage:
         coverage.workspace = str(workspace)
         covered, details = coverage.do_check()
         require(not covered, f"flow report was allowed to omit deterministic high-risk evidence: {details}")
-        audit_finding = next(
-            item
-            for item in audit["findings"]
-            if item.get("severity") in {"critical", "high"}
-        )
+        for kind in ("flow", "incremental"):
+            template = document_record_template(f"eval/{kind}_report.json")["finding_template"]
+            require("rule_id" in template and {"path", "location"} <= template["evidence"][0].keys(),
+                    f"missing audit identity in {kind} report template")
+        high_risk = [item for item in audit["findings"] if item.get("severity") in {"critical", "high"}]
         mutate_document(
             workspace,
             "create",
@@ -845,13 +857,12 @@ stage:
                     for item in REQUIRED_CHECK_IDS["flow"]
                 ],
                 "findings": [{
-                    "id": "finding-direct-audit-identity",
+                    "id": f"finding-direct-audit-{index}",
                     "rule_id": audit_finding["rule_id"],
-                    "fingerprint": "direct-audit-identity",
+                    "fingerprint": f"direct-audit-{index}",
                     "severity": audit_finding["severity"],
                     "category": "configuration",
                     "component": audit_finding["path"],
-                    "path": audit_finding["path"],
                     "title": "Deterministic audit finding",
                     "description": "The deterministic audit finding is preserved by identity.",
                     "expected": audit_finding.get("expected", "valid configuration"),
@@ -869,14 +880,21 @@ stage:
                     "recommendation": "Correct the audited configuration.",
                     "repro": ["Run StaticEvaluationAudit."],
                     "status": "open",
-                }],
+                } for index, audit_finding in enumerate(high_risk)],
             },
         )
         covered, details = coverage.do_check()
         require(
             covered,
-            f"direct finding.rule_id/path audit identity was rejected: {details}",
+            f"matching rule and source evidence were rejected: {details}",
         )
+        # A second occurrence of the same rule in the same file needs its own location.
+        other = dict(high_risk[0], location="another.stage")
+        audit_path.write_text(json.dumps({"findings": [*high_risk, other]}), encoding="utf-8")
+        covered, details = coverage.do_check()
+        require(not covered and other["location"] in json.dumps(details),
+                f"distinct audit locations were merged: {details}")
+        audit_path.write_text(json.dumps(audit), encoding="utf-8")
         (root / "config.yaml").write_text(
             """
 template_overwrite:
@@ -1321,7 +1339,7 @@ def check_incremental_receipt_gate() -> None:
         (root / "config").mkdir()
         (root / "config/inc.yaml").write_text("stage: []\n", encoding="utf-8")
         (root / "Makefile").write_text("check:\n\t@true\n", encoding="utf-8")
-        candidate = workspace / "tmp/legacy/README.md"
+        candidate = workspace / "tmp/untracked/README.md"
         candidate.parent.mkdir(parents=True)
         candidate.write_text("version one\n", encoding="utf-8")
         suggestion_id = create_suggestion(

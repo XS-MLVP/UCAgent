@@ -170,7 +170,7 @@ async def test_offline_global_tree_opens_saved_actors_without_a_master(tmp_path,
 
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     root = tmp_path / "multi"
-    write_workspace_identity(root, "multi")
+    write_workspace_identity(root, "global")
     execution, task, client = "b" * 32, "task-1", "c" * 32
     saved = run_directory(root, execution)
     atomic_json(saved.parent / "owner.json", {"workspace": str(root), "client_id": execution, "role": "global"})
@@ -192,12 +192,16 @@ async def test_offline_global_tree_opens_saved_actors_without_a_master(tmp_path,
         project.initial_snapshot("other")
     app = GlobalApp(remote=project)
     async with app.run_test(size=(130, 40)) as pilot:
-        await pilot.pause(.3)
+        deadline = time.monotonic() + 3
+        while not app.agent_rows and time.monotonic() < deadline:
+            await pilot.pause(.02)
         assert app.readonly and list(app.agent_rows) == [task]
         branch = app.agents_tree.root.children[0]
         assert branch.children[0].data == (task, client, child["sub_id"])
         app.open_agent(task)
-        await pilot.pause(.3)
+        deadline = time.monotonic() + 3
+        while not getattr(app.screen, "snapshot_data", None) and time.monotonic() < deadline:
+            await pilot.pause(.02)
         assert app.screen.snapshot_data["readonly"]
         assert app.screen.snapshot_data["stream_id"] == Stream(task, client).id
 
@@ -224,7 +228,10 @@ def test_web_history_survives_workspace_removal(web_master, tmp_path, monkeypatc
     (directory / "artifacts").mkdir()
     (directory / "artifacts/out.txt").write_text("archived output")
     server._discover_singles()
-    assert clean_workspace(root)
+    with pytest.raises(ValueError, match="ucagent delete"):
+        clean_workspace(root)
+    # An out-of-band disk loss must not erase the independent frozen history.
+    root.rename(tmp_path / "detached-task")
     assert browser.get(f"/api/task/{key}/history").json()["history"][0]["client_id"] == client
     archive = f"/api/task/{key}/execution/{client}"
     assert browser.get(archive).json()["task"]["runtime_snapshot"]["readonly"]
@@ -246,8 +253,10 @@ def test_global_attach_routes_single_actions_to_the_selected_client():
     row = {"agent_role": "single", "task_id": "task-1", "client_id": "execution", "control_revision": 2}
     client.send(row, "pwd", command=True, session_id="page")
     client.pause(row)
+    client.cancel_foreground(row, "page")
+    assert calls[-1][1]["session_id"] == "page"
     client.recover(row, {"action": "review"})
-    assert [body["action"] for _, body in calls] == ["command", "pause", "recover"]
+    assert [body["action"] for _, body in calls] == ["command", "pause", "cancel_foreground", "recover"]
     assert all(path == "session/action" and (body["task_id"], body["client_id"]) == ("task-1", "execution")
                for path, body in calls)
 

@@ -27,7 +27,7 @@ Workflows can add custom folders, though standard artifacts follow the layout be
 | `tools/` | Python business Tools, shared libraries, and `tools/mcp_adapters.py` | Tool spec, `tools.GeneratedTools` in `config.yaml`, Makefile `--ex-tools`, fixtures/tests, requirements, GuideDoc, and `docs/04开发者文档-tools.md`. |
 | `checkers/` | Business invariants, output integrity, and stage acceptance | Checker spec, `stage[].checker` in config, args, fixtures/tests, GuideDoc, and `docs/05开发者文档-checkers.md`. |
 | `.workflow/` | Generator specs, fixtures, generation state, and deterministic test support; maintainable metadata | Sync central specs and state policies when editing real source so future generator runs don't overwrite or skip changes. |
-| `guide_doc/` | Sub-agent stage operation guidance, business constraints, and failure recovery | `runtime_options.guide_docs`, real Tool/Checker signatures, inputs/outputs, and business knowledge index. |
+| `guide_doc/` | Sub-agent stage operation guidance, business constraints, and failure recovery | `template_overwrite.guide_docs`, real Tool/Checker signatures, inputs/outputs, and business knowledge index. |
 | `docs/` | Documentation for human users and downstream developers | README directory, quick start, inputs/outputs, stage checks, and real source code analysis for Tools/Checkers. |
 | `knowledge_base/` or business knowledge directory | General business knowledge delivered by the workflow, read by Agents via index | Index, source/license, version, GuideDoc read strategy, and related Checkers; avoid injecting the full database into every stage. |
 | `Makefile`, `setup.py`, `ucagent_setup.sh`, `requirements.txt` | Runtime entry, cross-system configuration, controlled environment updates, and dependency installation | Environment schema, variable precedence, Make help/check/test/migration, non-Python installation notes, and eval_env. |
@@ -117,7 +117,7 @@ After extending a generated workflow, run `make check` and `make check_example` 
 
 While the artifact sits under `workflow/` at the build workspace root, you can run `make run_eval_tools`, `make run_eval_checkers`, `make run_eval_flow`, or `make run_eval_env` from the outer Builder root using the same `WS`. To fix items incrementally, approve findings or suggestions first and run `make run_inc`; `IncrementalChangeDeployer` deploys changes within approved scope, and final checks run against the deployed `workflow/`.
 
-After editing deployed files directly, verify that generation state, specs, regressions, and recorded hashes still align—never alter old hashes to hide drift. Deployment backups live in the outer `tmp/inc_runs/<run_id>/history/`, and restore backups live in `tmp/change_history/`; use Git or another dedicated VCS for long-term source history.
+After editing deployed files directly, verify that generation state, specs, regressions, and recorded hashes still align—never alter old hashes to hide drift. Deployment backups live in the outer `tmp/inc_runs/<run_id>/history/`, and restore backups live in `tmp/inc_runs/<restore_id>/history/`; use Git or another dedicated VCS for long-term source history.
 
 ## Complete Order of Secondary Development on One Product
 

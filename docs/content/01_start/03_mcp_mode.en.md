@@ -10,9 +10,9 @@ The Model Context Protocol (MCP) lets an external AI agent call UCAgent workflow
 
 ## Prerequisites {#31-prerequisites}
 
-[Install UCAgent](00_installation.md), connect a model in your chosen client and prepare the workflow inputs. Start only one UCAgent process per workspace.
+[Install UCAgent](00_installation.md) and configure your client’s model. Choose one of the two approaches below.
 
-The ToffeeUT commands below require `workspace/task-1@Adder@toffee-ut@ut/` as described in the [single-task guide](02_normal_mode.md). For the [documentation workflow](../03_develop/08_mini_example.md), start the service using that example's command, then follow the client connection instructions here.
+These commands start a new task from the `Adder/` inputs in the [single-task guide](02_normal_mode.md). Preview leaves the task uncreated. Use `--source examples/Adder` for the bundled example. For another workflow, use its own launch command, as in the [documentation example](../03_develop/08_mini_example.md).
 
 ## Using the Command-line Backend {#32-using-the-command-line-backend}
 
@@ -25,7 +25,7 @@ export UC_ENV_CMD_BACKEND_EX_ARGS="--model <provider/model>"
 Start unit testing with OpenCode:
 
 ```bash
-ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single \
+ucagent toffee-ut workspace Adder --source Adder --agent-mode single \
   --backend opencode --tui --loop
 ```
 
@@ -35,10 +35,12 @@ With the Codex backend, UCAgent budgets 32 KiB of UTF-8 text for `AGENTS.md`. If
 
 ## Manual Dual-Terminal Integration (Using Codex as an Example) {#33-manual-dual-terminal-integration-using-codex-as-an-example}
 
-In Terminal A, start the unit testing task and its MCP Server, then wait for Terminal B to connect:
+For a running task, attach to its console and check the standalone listener with `mcp_server_status`. If stopped, run `start_mcp_server` and check again. Once no automation is editing the same files, proceed to Terminal B.
+
+For a new task, run the following in Terminal A and wait for Terminal B to connect.
 
 ```bash
-ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single \
+ucagent toffee-ut workspace Adder --source Adder --agent-mode single \
   --backend codex --no-embed-tools --mcp-server --tui
 ```
 
@@ -58,7 +60,7 @@ tool_timeout_sec = 600
 
 Codex uses `url` to configure streamable HTTP MCP; there is no need to write `transport = "http"` separately. UCAgent's testing and compilation tools may take a long time to run, so the client timeout should be set sufficiently large.
 
-In Terminal B, switch to the same workspace and start the client:
+In Terminal B, change to the directory allocated to this task and start the client. This example assumes the first task in a fresh management root.
 
 ```bash
 cd workspace/task-1@Adder@toffee-ut@ut
@@ -90,4 +92,4 @@ Run `stop_mcp_server` in the Console or TUI to stop the standalone MCP listener,
 
 `stop_mcp_server` waits up to five seconds for its background thread to exit. If a tool call is still active, it returns `still shutting down` and holds off releasing the service so you don't accidentally start a duplicate listener. Once active calls wrap up, check status again or rerun `stop_mcp_server`.
 
-Starting the separate CMD API with `cmd_api_start` leaves MCP running. Leaving the TUI drops you back into the Console without stopping background services—use the status commands to see what is still up.
+Starting the CMD API with `cmd_api_start` leaves MCP running. Press `Ctrl+Q` to detach the task view. Enter `shutdown` to close the execution and its services.

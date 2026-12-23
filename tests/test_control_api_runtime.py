@@ -235,11 +235,12 @@ def test_invalid_workspace_selector_never_defaults_to_host(api, tmp_path):
     client, host, _ = api
     (tmp_path / "child/.ucagent").mkdir(parents=True)
     (tmp_path / "child/.ucagent/ucagent_info.json").write_text("{}")
-    params = {"sub_worspace": "child"}
+    params = {"sub_unrecognized": "child"}
     for path in ("/", "/surfer/", "/api/runtime/status", "/api/events"):
         response = client.get(path, params=params)
         assert response.status_code == 400 and "sub_workspace" in response.json()["detail"]
-    for selector in (params, {**params, "sub_workspace": "child"}):
+    for selector in (params, {**params, "sub_workspace": "child"},
+                     [("sub_workspace", "child"), ("sub_workspace", "")]):
         response = client.post("/api/cmd", params=selector, json={"cmd": "pwd"})
         assert response.status_code == 400 and "sub_workspace" in response.json()["detail"]
     assert not host.operations.list()
@@ -310,3 +311,31 @@ def test_display_status_omits_completed_payloads_but_detail_query_preserves_them
         assert client.get(f"/api/operations?after={history['cursor']}").json()["operations"] == []
     finally:
         host.operations.cancel(active)
+
+
+def test_mission_revision_fences_stage_actions_during_render(api, monkeypatch):
+    """A concurrent change during outcome collection cannot authorize editing a prior view."""
+    client, host, runtime = api
+    host.events.identity["client_id"] = "run-A"
+    manager = runtime.manager
+    first = manager.control_revision
+    original = manager.stages[0].get_stage_outcome
+
+    def interleaved():
+        """Simulate a second operator updating the flags after mission rows were read."""
+        runtime.control.update_stage_flags([1], first, hmcheck_needed=True)
+        return original()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(manager.stages[0], "get_stage_outcome", interleaved)
+        mission = client.get("/api/mission").json()["data"]
+    assert mission["client_id"] == "run-A"
+    assert mission["control_revision"] == first < manager.control_revision
+    body = {"indices": [1], "expected_revision": first, "hmcheck_needed": False}
+    response = client.post("/api/stages/update?expected_client_id=run-A", json=body)
+    assert response.status_code == 409 and response.json()["error"]["code"] == "stale_revision"
+    body["expected_revision"] = manager.control_revision
+    assert client.post("/api/stages/update?expected_client_id=old", json=body).status_code == 409
+    assert manager.stages[1].is_hmcheck_needed()
+    assert client.post("/api/stages/update?expected_client_id=run-A", json=body).status_code == 200
+    assert not manager.stages[1].is_hmcheck_needed()

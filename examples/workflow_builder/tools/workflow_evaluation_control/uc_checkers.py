@@ -288,27 +288,19 @@ class EvaluationGuideCoverageChecker(Checker):
         }
 
 
-def _finding_covers_audit(
-    report_finding: Any,
-    rule_id: str,
-    path: str,
-) -> bool:
-    """Match audit identity fields directly while accepting legacy requirement refs."""
-    if not isinstance(report_finding, dict):
+def _finding_covers_audit(report_finding: Any, audit: dict[str, Any]) -> bool:
+    """Require the same rule and one evidence item at the exact audited source location."""
+    if not isinstance(report_finding, dict) or report_finding.get("rule_id") != audit.get("rule_id"):
         return False
-    finding_rule_id = str(
-        report_finding.get("rule_id")
-        or report_finding.get("id")
-        or ""
+    evidence = report_finding.get("evidence")
+    if not isinstance(evidence, list) or any(
+        not isinstance(audit.get(field), str) or not audit[field] for field in ("rule_id", "path", "location")
+    ):
+        return False
+    return any(
+        isinstance(item, dict) and item.get("path") == audit["path"] and item.get("location") == audit["location"]
+        for item in evidence
     )
-    refs = report_finding.get("requirement_refs", [])
-    if not isinstance(refs, list):
-        refs = []
-    rule_matches = finding_rule_id == rule_id or rule_id in refs
-    finding_path = str(report_finding.get("path", ""))
-    serialized = json.dumps(report_finding, ensure_ascii=False, sort_keys=True)
-    path_matches = finding_path == path or path in serialized
-    return rule_matches and path_matches
 
 
 class StaticAuditCoverageChecker(Checker):
@@ -325,7 +317,7 @@ class StaticAuditCoverageChecker(Checker):
         self.report_path = report_path
 
     def do_check(self, timeout=0, **kwargs) -> tuple[bool, Any]:
-        """Cross-check static audit rule/path evidence against the latest flow findings."""
+        """Cross-check each audited rule, path and location against the latest flow findings."""
         workspace = Path(self.workspace or os.environ.get("UCAGENT_WORKSPACE", os.getcwd())).resolve()
         audit_path = (workspace / self.audit_path).resolve()
         allowed = (workspace / "tmp" / "eval_static_audit").resolve()
@@ -349,7 +341,7 @@ class StaticAuditCoverageChecker(Checker):
             path = str(audit_finding.get("path", ""))
             matched = False
             for report_finding in report_findings:
-                if _finding_covers_audit(report_finding, rule_id, path):
+                if _finding_covers_audit(report_finding, audit_finding):
                     matched = True
                     break
             if not matched:
@@ -360,7 +352,7 @@ class StaticAuditCoverageChecker(Checker):
                         "location": audit_finding.get("location", ""),
                         "expected_identity": (
                             "copy audit rule_id into finding.rule_id and preserve the "
-                            "audited path in finding.path or structured evidence"
+                            "audited path and location together in one evidence item"
                         ),
                     }
                 )
@@ -437,7 +429,7 @@ class IncrementalAuditCoverageChecker(Checker):
             matched = [
                 finding
                 for finding in report_findings
-                if _finding_covers_audit(finding, rule_id, path)
+                if _finding_covers_audit(finding, audit_finding)
             ]
             if not matched:
                 missing.append(
@@ -447,7 +439,7 @@ class IncrementalAuditCoverageChecker(Checker):
                         "location": audit_finding.get("location", ""),
                         "expected_identity": (
                             "copy audit rule_id into finding.rule_id and preserve the "
-                            "audited path in finding.path or structured evidence"
+                            "audited path and location together in one evidence item"
                         ),
                     }
                 )
@@ -705,8 +697,6 @@ class IncrementalApprovalChecker(Checker):
         def valid_provenance(
             cited: list[str],
             snapshots: Any,
-            *,
-            allow_legacy: bool,
         ) -> bool:
             if isinstance(snapshots, list):
                 indexed = {
@@ -721,20 +711,10 @@ class IncrementalApprovalChecker(Checker):
                     and "source_run_id" in item
                     for item in indexed.values()
                 ) and len(indexed) == len(snapshots)
-            if not allow_legacy:
-                return False
-            return all(
-                item in approvals_by_id
-                and approvals_by_id[item].get("decision") == "approved"
-                and provenance_fields.issubset(approvals_by_id[item])
-                and all(approvals_by_id[item].get(field) for field in provenance_fields)
-                and "source_run_id" in approvals_by_id[item]
-                for item in cited
-            )
+            return False
 
         failures = []
         covered_approval_ids: set[str] = set()
-        legacy_entries = 0
         for entry in changes.get("entries", []):
             cited = entry.get("approval_ids", [])
             is_restore = entry.get("operation") == "restore"
@@ -755,14 +735,11 @@ class IncrementalApprovalChecker(Checker):
                     and not valid_provenance(
                         cited,
                         entry.get("approval_provenance"),
-                        allow_legacy=True,
                     )
                 )
             ):
                 failures.append({"id": entry.get("id"), "approval_ids": cited})
                 continue
-            if not is_restore and entry.get("approval_provenance") is None:
-                legacy_entries += 1
             mapping_failures = []
             mapping_citations: set[str] = set()
             for index, change in enumerate(entry.get("applied_changes", [])):
@@ -782,7 +759,6 @@ class IncrementalApprovalChecker(Checker):
                         and not valid_provenance(
                             mapping_ids,
                             change.get("approval_provenance"),
-                            allow_legacy=entry.get("approval_provenance") is None,
                         )
                     )
                 ):
@@ -826,7 +802,6 @@ class IncrementalApprovalChecker(Checker):
         return True, {
             "message": "all applied changes retain valid deployment-time authorization",
             "applied_count": len(changes["entries"]),
-            "legacy_entry_count": legacy_entries,
             "require_all_current": self.require_all_current,
             "current_approved_ids": sorted(current_approved_ids),
             "covered_approval_ids": sorted(covered_approval_ids),

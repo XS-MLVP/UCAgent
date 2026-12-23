@@ -3,9 +3,9 @@ import json
 from pathlib import Path
 import shutil
 
-from ucagent.core.multi_agent.global_agent.contracts import WorkflowRunResult
-from ucagent.core.multi_agent.global_agent.session_contracts import SuperSpec, AgentArtifactRef
-from ucagent.core.multi_agent.global_agent.result import _artifact_path, sha256_file, verify_workflow_run_result
+from ucagent.core.task.contracts import WorkflowRunResult
+from ucagent.core.task.contracts import WorkflowSpec, AgentArtifactRef
+from ucagent.core.task.result import _artifact_path, sha256_file, verify_workflow_run_result
 from ucagent.util.persistence import atomic_json
 from ucagent.runtime.workspace_preparation import resolve_task_workflow
 
@@ -20,14 +20,20 @@ class WorkflowEvidence:
     def report(self, task, client_id, payload, *, registered):
         """Persist one immutable final receipt fenced to the registered current execution."""
         result = WorkflowRunResult.model_validate(payload)
+        if task.get("auxiliary_workflow"):
+            raise ValueError("An in-place auxiliary workflow cannot report acceptance for the primary workflow")
         if (task["task_id"] != result.task_id or task["client_id"] != client_id or result.client_id != client_id
                 or task["workspace_id"] != result.workspace_id or task.get("workflow") != result.workflow):
             raise ValueError("Receipt does not belong to the current task/client/workspace")
         if not registered:
             raise ValueError("Receipt client is not registered")
         path = self.root / task["task_id"] / client_id / "reported_result.json"
-        if path.exists() and json.loads(path.read_text()) != result.model_dump():
-            raise ValueError("Conflicting final receipt for this client")
+        if path.exists():
+            if json.loads(path.read_text()) != result.model_dump():
+                raise ValueError("Conflicting final receipt for this client")
+            return
+        if task.get("evidence_status") in {"accepted", "rejected", "missing"}:
+            raise ValueError("The execution has already settled without this receipt")
         atomic_json(path, result.model_dump())
 
     def finalize(self, task, workspace, client):
@@ -48,7 +54,7 @@ class WorkflowEvidence:
                 raise ValueError("Workflow has no final exit heartbeat")
             req = task["cli_args_structured"]
             ws = workspace
-            spec = SuperSpec(task_id=task["task_id"], workflow=req["workflow"], applications=req["applications"],
+            spec = WorkflowSpec(agent_mode="single" if task.get("agent_role") == "single" else "multi", task_id=task["task_id"], workflow=req["workflow"], applications=req["applications"],
                              application_sources=req.get("application_sources", []),
                              instruction=req["instruction"], dut_name=req["dut_name"])
             archive = history / "accepted"
@@ -61,8 +67,10 @@ class WorkflowEvidence:
             if (len(final_stages) != len(result.stages)
                     or client.get("total_stage_count") != len(result.stages)
                     or not client.get("is_mission_complete")
-                    or any(row.get("index") != index or not (row.get("is_completed") or row.get("is_skipped"))
-                           for index, row in enumerate(final_stages))):
+                    or any(row.get("index") != stage.index or row.get("name") != stage.name
+                           or row.get("is_completed") is not stage.completed
+                           or row.get("is_skipped") is not stage.skipped
+                           for row, stage in zip(final_stages, result.stages))):
                 raise ValueError("Receipt stages do not match the completed workflow's final heartbeat")
             if not archive.exists():
                 staging = history / "accepting"
@@ -92,6 +100,8 @@ class WorkflowEvidence:
         ref = AgentArtifactRef(task_id=task_id, client_id=client_id, path=path)
         root = self.root / ref.task_id / ref.client_id / "accepted"
         result = WorkflowRunResult.model_validate_json((root / "receipt.json").read_text())
+        if result.task_id != ref.task_id or result.client_id != ref.client_id or result.status != "succeeded":
+            raise ValueError("Artifact receipt does not match the accepted execution")
         receipt = next((row for row in result.artifacts if row.path == path), None)
         if receipt is None:
             raise ValueError("Path is not an accepted artifact")

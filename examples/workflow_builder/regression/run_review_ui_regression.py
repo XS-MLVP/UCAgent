@@ -113,16 +113,23 @@ def main() -> None:
             "notes:\n  - This file has no fixed WFB contract.\n", encoding="utf-8"
         )
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
-        backup = workspace / "tmp/change_history/deploy-config/before/config.yaml"
+        backup = workspace / "tmp/inc_runs/incremental-1/history/deploy-config/before/config.yaml"
         backup.parent.mkdir(parents=True)
         backup.write_text("stage:\n  - name: previous\n", encoding="utf-8")
         backup_digest = hashlib.sha256(backup.read_bytes()).hexdigest()
+        provenance = [{"id": "decision-flow-1", "decision": "approved", "source_kind": "finding",
+                       "source_report": "eval/flow_report.json", "source_id": "finding-1",
+                       "source_fingerprint": digest, "source_run_id": "flow-1",
+                       "decided_at": "2026-07-29T00:00:00+00:00"}]
         mutate_document(
             workspace,
             "create",
             "eval/applied_changes.json",
             record={
                 "id": "deploy-config",
+                "run_id": "incremental-1",
+                "operation": "deploy",
+                "approval_provenance": provenance,
                 "status": "applied",
                 "workflow_root": "workflow",
                 "approval_ids": ["decision-flow-1"],
@@ -132,10 +139,11 @@ def main() -> None:
                     "target": "config.yaml",
                     "sha256": digest,
                     "approval_ids": ["decision-flow-1"],
+                    "approval_provenance": provenance,
                     "rationale": "Apply the approved configuration contract correction.",
                     "backup": {
                         "existed": True,
-                        "path": "tmp/change_history/deploy-config/before/config.yaml",
+                        "path": "tmp/inc_runs/incremental-1/history/deploy-config/before/config.yaml",
                         "sha256": backup_digest,
                         "created_at": "2026-07-29T00:00:00+00:00",
                     },
@@ -236,16 +244,11 @@ def main() -> None:
             )
             assert state["result"]["incremental"]["latest_run_id"] == "incremental-1"
             assert state["result"]["repairs"][0]["integrity"] == "verified"
-            assert state["result"]["repairs"][0]["run_id"] == "legacy"
+            assert state["result"]["repairs"][0]["run_id"] == "incremental-1"
             workflow_plan = request_json(base_url, "/api/workflow-plan")["result"]
             assert workflow_plan["exists"] and "工作流实施计划" in workflow_plan["content"]
-            artifacts = request_json(base_url, "/api/wfgen-artifacts")["result"]
-            assert {item["path"] for item in artifacts["files"]} == {
-                "input_example_manifest.yaml", "workflow_build.yaml",
-                "requirements_manifest.yaml", "workflow_implementation_plan.md",
-            }
-            assert all(item.get("modified_at") for item in artifacts["files"])
             design = request_json(base_url, "/api/design")["result"]
+            assert all(item.get("modified_at") for item in design["monitored_files"] if item["path"].startswith("wfgen/"))
             assert [item["path"] for item in design["monitored_files"]] == [
                 "wfgen/input_example_manifest.yaml",
                 "wfgen/workflow_build.yaml",
@@ -265,7 +268,7 @@ def main() -> None:
             assert input_editor["schema"]["kind"] == "input_example"
             assert input_editor["save_allowed"] is False
             assert "content" not in input_editor and input_editor["draft"]["source_dir"] == "input/test_input"
-            manifest = request_json(base_url, "/api/wfgen-artifacts/requirements_manifest.yaml")["result"]
+            manifest = request_json(base_url, "/api/design-files/wfgen%2Frequirements_manifest.yaml")["result"]
             assert manifest["parsed"]["required_stages"][0]["name"] == "validate"
             assert manifest["size"] > 0 and manifest["modified_at"]
             expected_kinds = {
@@ -275,7 +278,7 @@ def main() -> None:
                 "workflow_implementation_plan.md": "workflow_implementation_plan",
             }
             for artifact_path, expected_kind in expected_kinds.items():
-                artifact = request_json(base_url, f"/api/wfgen-artifacts/{artifact_path}")["result"]
+                artifact = request_json(base_url, f"/api/design-files/wfgen%2F{artifact_path}")["result"]
                 assert artifact["artifact_kind"] == expected_kind
                 assert artifact["specialized_view"] is True
                 assert isinstance(artifact["structure_issues"], list)
@@ -300,7 +303,7 @@ def main() -> None:
                 else:
                     raise AssertionError(f"unsafe preview unexpectedly passed: {unsafe_path}")
             try:
-                request_json(base_url, "/api/wfgen-artifacts/operator_notes.yaml")
+                request_json(base_url, "/api/design-files/wfgen%2Foperator_notes.yaml")
             except HTTPError as exc:
                 assert exc.code == 400
             else:

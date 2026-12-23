@@ -51,7 +51,7 @@ def archive_response(directory, name):
                         background=BackgroundTask(os.unlink, archive))
 
 
-def register_file_routes(app, access, queries, request_workspace, *, dut_name):
+def register_file_routes(app, access, queries, request_workspace, *, dut_name, readonly=False):
     """Adapt authenticated HTTP requests to operator file and child-workspace operations."""
 
     @app.get("/api/files", summary="List workspace directory")
@@ -61,6 +61,41 @@ def register_file_routes(app, access, queries, request_workspace, *, dut_name):
         for entry in result["data"]:
             entry["mtime_str"] = datetime.fromtimestamp(entry["mtime"]).strftime("%Y-%m-%d %H:%M:%S")
         return {"status": "ok", **result}
+
+    @app.get("/api/file/download", summary="Download file or directory as attachment")
+    def download_file(request: Request, path: str = Query(...)):
+        """Serve a validated target, owning temporary directory archives in HTTP."""
+        target = WorkspaceFiles(request_workspace(request).root).path(path)
+        if not os.path.exists(target):
+            raise HTTPException(404, f"Path '{path}' not found")
+        if os.path.isdir(target):
+            return archive_response(target, Path(target).name)
+        media_type, _ = mimetypes.guess_type(target)
+        return FileResponse(target, filename=Path(target).name, media_type=media_type or "application/octet-stream",
+                            headers={"Content-Disposition": f'attachment; filename="{Path(target).name}"'})
+
+    @app.get("/api/workspace/download", summary="Download the whole workspace as {DUT}.tar.gz")
+    def download_workspace(request: Request):
+        """Download the selected workspace using its existing archive-root name."""
+        target = request_workspace(request)
+        return archive_response(target.root, Path(target.root).name if target.is_sub else dut_name)
+
+    @app.get("/api/sub_workspaces", summary="List UCAgent sub-workspace summaries")
+    def list_sub_workspaces(request: Request, page: int = Query(default=1, ge=1),
+                            page_size: int = Query(default=20, ge=1, le=100), q: str = "",
+                            state: str = "all", sort_by: str = "info_mtime", sort_desc: bool = True):
+        """Expose the runtime's paginated saved-workspace query."""
+        result = queries.list_subworkspaces(request_workspace(request), page=page,
+                    page_size=page_size, q=q, state=state, sort_by=sort_by, sort_desc=sort_desc)
+        return {"status": "ok", **result}
+
+    @app.get("/api/sub_workspace", summary="Get a UCAgent sub workspace summary")
+    def get_sub_workspace(path: str = "", task_id: str = "", workspace_id: str = ""):
+        """Find a child by path or managed workspace/task reference."""
+        return {"status": "ok", "data": queries.find_subworkspace(path=path, task_id=task_id, workspace_id=workspace_id)}
+
+    if readonly:
+        return
 
     @app.post("/api/file/new", summary="Create a new text file (fails if already exists)")
     def new_file(body: FileNewBody, request: Request):
@@ -97,38 +132,6 @@ def register_file_routes(app, access, queries, request_workspace, *, dut_name):
                 size += len(chunk)
         return {"status": "ok", "message": f"Uploaded '{Path(relative).name}'",
                 "path": relative, "size": size}
-
-    @app.get("/api/file/download", summary="Download file or directory as attachment")
-    def download_file(request: Request, path: str = Query(...)):
-        """Serve a validated target, owning temporary directory archives in HTTP."""
-        target = WorkspaceFiles(request_workspace(request).root).path(path)
-        if not os.path.exists(target):
-            raise HTTPException(404, f"Path '{path}' not found")
-        if os.path.isdir(target):
-            return archive_response(target, Path(target).name)
-        media_type, _ = mimetypes.guess_type(target)
-        return FileResponse(target, filename=Path(target).name, media_type=media_type or "application/octet-stream",
-                            headers={"Content-Disposition": f'attachment; filename="{Path(target).name}"'})
-
-    @app.get("/api/workspace/download", summary="Download the whole workspace as {DUT}.tar.gz")
-    def download_workspace(request: Request):
-        """Download the selected workspace using its existing archive-root name."""
-        target = request_workspace(request)
-        return archive_response(target.root, Path(target.root).name if target.is_sub else dut_name)
-
-    @app.get("/api/sub_workspaces", summary="List UCAgent sub-workspace summaries")
-    def list_sub_workspaces(request: Request, page: int = Query(default=1, ge=1),
-                            page_size: int = Query(default=20, ge=1, le=100), q: str = "",
-                            state: str = "all", sort_by: str = "info_mtime", sort_desc: bool = True):
-        """Expose the runtime's paginated saved-workspace query."""
-        result = queries.list_subworkspaces(request_workspace(request), page=page,
-                    page_size=page_size, q=q, state=state, sort_by=sort_by, sort_desc=sort_desc)
-        return {"status": "ok", **result}
-
-    @app.get("/api/sub_workspace", summary="Get a UCAgent sub workspace summary")
-    def get_sub_workspace(path: str = "", task_id: str = "", workspace_id: str = ""):
-        """Find a child by path or managed workspace/task reference."""
-        return {"status": "ok", "data": queries.find_subworkspace(path=path, task_id=task_id, workspace_id=workspace_id)}
 
     @app.delete("/api/sub_workspace", summary="Delete a UCAgent sub workspace")
     def delete_sub_workspace(path: str = Query(...), cleanup_parents: bool = Query(default=True,

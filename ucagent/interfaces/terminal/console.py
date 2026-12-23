@@ -32,7 +32,9 @@ class Console:
         while isinstance(self.output, StreamBridge):
             self.output = self.output._original
         self.prompt = self.frontend.prompt
+        self.has_operations = hasattr(self.frontend, "completed_output")
         self.tui_factory = tui_factory
+        self.detached = False
         self._control_id = "console:" + uuid4().hex
 
     def execute_line(self, line, *, confirmed=False):
@@ -42,13 +44,21 @@ class Console:
         if sessions is not None:
             if not line:
                 return None
+            if line.removeprefix("/").partition(" ")[0] == "loop":
+                raise ControlError("unsupported_mode", "Open a Single or Super task to run loop. Enter a message for Global.")
             if line.startswith("/"):
                 line = line[1:]
             elif line.split(maxsplit=1)[0] not in {"q", "quit", "exit", "shutdown", "stop_tasks", "tui", "clear", "help"}:
-                return CommandResult("message", sessions.submit_input(line))
+                return CommandResult("message", sessions.submit_input(line, session_id=self.frontend.session.id))
         name, *tail = line.strip().split(maxsplit=1) or [""]
+        if self.has_operations and name.lower() in {"q", "quit", "exit"}:
+            if tail:
+                raise ControlError("invalid_argument", "Use q to leave the view or shutdown [force] to close the instance.")
+            self.detached = True
+            return None
         if name in {"tui", "clear"}:
-            self.frontend.registry.resolve(name).parse(tail[0] if tail else "")
+            if tail:
+                raise ControlError("invalid_argument", f"{name} takes no arguments.")
             if name == "tui":
                 if self.tui_factory is None:
                     raise ControlError("unavailable", "No TUI frontend is configured.")
@@ -86,9 +96,9 @@ class Console:
             self.output.write(f"\x1b[{remaining}D")
         self.output.flush()
 
-    def _flush_output(self, *, clear_input=None):
+    def flush_output(self, *, clear_input=None):
         """Display streamed output and operation results between input keystrokes."""
-        text = self.frontend.drain_output() + self.frontend.completed_output()
+        text = self.frontend.drain_output() + (self.frontend.completed_output() if self.has_operations else "")
         if not text:
             return False
         self.frontend.record_console_output(text)
@@ -112,7 +122,7 @@ class Console:
             self.output.write(prompt)
             self.output.flush()
             while self.host.snapshot()["instance"] in {"ready", "closing"}:
-                self._flush_output()
+                self.flush_output()
                 if select.select([fd], [], [], 0.1)[0]:
                     return self.input.readline()
             return ""
@@ -138,7 +148,7 @@ class Console:
             prompt = set_cell_size(prompt, prompt_width)
 
         def running_status():
-            if spinner is None or not (commands := self.frontend.get_running_commands()):
+            if not self.has_operations or spinner is None or not (commands := self.frontend.get_running_commands()):
                 return ()
             frame = spinner.render(monotonic()).plain
             capacity = max(1, rows - 2)
@@ -169,13 +179,17 @@ class Console:
         history_index = history_length = len(self.frontend.history)
         try:
             tty.setcbreak(fd, termios.TCSANOW)
+            # Read the key in this terminal, independently of process-group signal delivery.
+            settings = termios.tcgetattr(fd)
+            settings[6][termios.VINTR] = os.fpathconf(fd, "PC_VDISABLE")
+            termios.tcsetattr(fd, termios.TCSANOW, settings)
             # A visible prompt promises that control keys will reach our reader.
             displayed_status = running_status()
             show_status()
             self.output.write(prompt)
             self.output.flush()
             while self.host.snapshot()["instance"] in {"ready", "closing"}:
-                had_output = self._flush_output(clear_input=clear_input)
+                had_output = self.flush_output(clear_input=clear_input)
                 status = running_status()
                 if had_output or status != displayed_status:
                     if not had_output:
@@ -196,7 +210,11 @@ class Console:
                         self.output.write(prompt + text)
                     self.output.write("\n")
                     return text + "\n"
-                if value in (b"\x7f", b"\x08"):
+                if value == b"\x03":
+                    if not self.has_operations or not self.frontend.cancel_foreground():
+                        text, cursor = "", 0
+                        decoder.reset()
+                elif value in (b"\x7f", b"\x08"):
                     if cursor:
                         text = text[:cursor - 1] + text[cursor:]
                         cursor -= 1
@@ -272,14 +290,16 @@ class Console:
         """Read a TTY or pipe until EOF or host shutdown; UI never installs process signals."""
         if self.host.snapshot()["instance"] not in {"ready", "closing"}:
             return
-        if self.host.snapshot()["instance"] == "ready":
+        if self.has_operations and self.host.snapshot()["instance"] == "ready":
             self.host.attach_control(self._control_id, interrupt=self.frontend.cancel_foreground)
+        self.detached = False
         self.host.output.install()
         self.host.output.terminal_attached = True
-        self.host.startup.release()
+        if self.has_operations:
+            self.frontend.release_startup()
         try:
             while self.host.snapshot()["instance"] in {"ready", "closing"}:
-                prompt = "(closing: q=status, q force=terminate) " if self.host.snapshot()["instance"] == "closing" else self.frontend.prompt
+                prompt = "(closing: shutdown=status, shutdown force=terminate) " if self.host.snapshot()["instance"] == "closing" else self.frontend.prompt
                 self.prompt = prompt
                 line = self._readline(prompt)
                 if not line:
@@ -295,10 +315,13 @@ class Console:
                     else:
                         self.output.write(f"{error.code}: {error}\n")
                         continue
+                if self.detached:
+                    return
                 self.display_result(result)
                 self.output.flush()
         finally:
-            self._flush_output()
+            self.flush_output()
             self.host.output.terminal_attached = False
             self.frontend.save_cmd_history()
-            self.host.detach_control(self._control_id)
+            if self.has_operations:
+                self.host.detach_control(self._control_id)

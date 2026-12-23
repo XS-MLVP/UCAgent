@@ -1,7 +1,6 @@
 """TUI input dispatch and history; operations remain owned by the runtime host."""
 
 from ucagent.runtime.control.controller import ControlError
-from ucagent.runtime.control.commands import CommandResult
 from ucagent.interfaces.terminal.tui.widgets.console import ConsoleWidget
 from ucagent.interfaces.terminal.tui.screens.confirmation import ConfirmationScreen
 
@@ -42,23 +41,6 @@ class KeyHandler:
             self.app.query_one(ConsoleWidget).echo_command(cmd)
         try:
             result = self.app.frontend.execute_line(cmd, foreground=not daemon, confirmed=confirmed)
-            if result is not None and result.command == "help":
-                rows = result.data if isinstance(result.data, list) else [result.data]
-                described = []
-                for row in rows:
-                    if row["name"] == "quit":
-                        shutdown = {**row, "name": "shutdown", "aliases": [], "usage": "shutdown [force]",
-                                    "summary": "Close the instance and stop tasks and services."}
-                        if tail and tail[0] == "shutdown":
-                            described.append(shutdown)
-                        else:
-                            described.append({**row, "aliases": ["q", "exit"], "usage": "quit",
-                                              "summary": "Leave TUI; keep tasks and services running."})
-                            if not tail:
-                                described.append(shutdown)
-                    else:
-                        described.append(row)
-                result = CommandResult("help", described)
             self._add_to_history(cmd)
             self.app.console_output(self.app.frontend.format_result(result) + "\n" if result else "")
         except ControlError as error:

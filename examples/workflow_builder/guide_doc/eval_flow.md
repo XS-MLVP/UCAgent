@@ -27,8 +27,7 @@
 - checks必须包含本评估类型全部强制ID。
 - 每个check必须包含id、status、summary和非空evidence。
 - finding必须包含expected、actual、severity_reason、confidence、requirement_refs和结构化evidence。
-- 确定性审计 finding 必须把 `StaticEvaluationAudit` 输出的 `rule_id` 原样写入报告 finding 的 `rule_id`，并保留审计 `path`。`rule_id` 表示审计身份；`requirement_refs` 表示被违反的用户需求或指导规则，二者不得互相替代。
-- `StaticAuditCoverageChecker` 优先按 finding.rule_id 与 finding.path 匹配审计结果；旧报告把审计规则写入 requirement_refs 的形式仅作为兼容路径。字段顺序、JSON 包装层级和附加分析字段不会改变 finding 身份。
+- 转录静态审计发现时，`finding.rule_id` 填写审计原始规则编号，在同一条 `evidence` 中填写原始 `path` 和 `location`。同一文件的不同位置要逐一覆盖。`requirement_refs` 只记录对应的需求或指导规则。
 - source证据至少包含kind、path、location、observation；command证据至少包含kind、command、returncode、observation。
 - artifact证据至少包含kind、path、observation；timeline证据至少包含kind、time、observation。
 - 报告终态按 `guide_doc/evaluation_contract.md` 的「报告字段与终态」判定。
@@ -421,7 +420,7 @@
 
 ### 25. FLOW-MODE-001：主增量模式混淆
 
-- FLOW-MODE-001检查对象：runtime_options.workflow_mode、Make目标和配置路径。
+- FLOW-MODE-001检查对象：template_overwrite.workflow_mode、Make目标和配置路径。
 - FLOW-MODE-001风险说明：如果该规则失败，可能出现“运行错误流程或修改错误对象”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - FLOW-MODE-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
 - FLOW-MODE-001操作步骤一：从中心规划或用户需求定位声明，再向配置绑定、源码实现、测试和实际产物正向追踪。
@@ -429,7 +428,7 @@
 - FLOW-MODE-001通过条件：声明、实现、调用、产物与验证相互一致，并有独立证据证明不会发生“运行错误流程或修改错误对象”。
 - FLOW-MODE-001失败条件：发现确定矛盾、最小反例可复现，或者关键证据缺失到无法证明工作流可正确完成。
 - FLOW-MODE-001正确示例：报告列出精确文件和字段、预期行为、实际结果、受控命令返回码，并解释为什么满足“主增量模式混淆”。
-- FLOW-MODE-001常见错误示例：仅写“看起来正常”或只引用搜索片段；这种记录不能证明“runtime_options.workflow_mode、Make目标和配置路径”已经得到验证。
+- FLOW-MODE-001常见错误示例：仅写“看起来正常”或只引用搜索片段；这种记录不能证明“template_overwrite.workflow_mode、Make目标和配置路径”已经得到验证。
 - FLOW-MODE-001证据要求：至少给出一个可定位源码或配置证据；涉及行为时再给出独立fixture、命令结果或产物内容证据。
 - FLOW-MODE-001默认严重程度：critical；若会导致无法启动、卡死、破坏或假成功，升级为critical；若证据不足则标blocked或suspected。
 - FLOW-MODE-001误报排除：检查框架允许的适配器、路径归一化、明确的顺序refinement和用户声明的支持边界，不得把架构偏好当缺陷。

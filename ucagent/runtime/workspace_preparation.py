@@ -10,7 +10,7 @@ import traceback
 
 from ucagent.core.plugins import load_plugin, resolve_application_selection
 from ucagent.core.workspace.preparation import WorkspacePreparation, PreparationOptions, preparation_manifest
-from ucagent.core.multi_agent.global_agent.result import sha256_file, _artifact_path
+from ucagent.core.task.result import sha256_file, _artifact_path
 
 
 def resolve_task_workflow(request):

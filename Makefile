@@ -41,9 +41,10 @@ init: ## Install project dependencies
 	$(PYTHON) -m pip install -r requirements.txt
 
 # Workflow rules (keep the default target above all includes).
+include make/parameters.mk
 include make/workspace.mk
 include make/clean.mk
 include make/master.mk
 -include docs/Makefile
 include make/formal.mk
-include make/multi.mk
+include make/global.mk

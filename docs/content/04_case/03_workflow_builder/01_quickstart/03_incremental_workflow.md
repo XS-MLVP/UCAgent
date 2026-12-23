@@ -54,7 +54,7 @@ make check_example
 - `eval/applied_changes.json`：已部署的目标路径、文件哈希、授权和备份位置。
 - `tmp/inc_runs/current.json`：当前运行的 ID 和目录。
 - `tmp/inc_runs/<run-id>/`：本轮候选和部署前的文件备份；在 `checks/` 中核对检查命令的回执。
-- `tmp/change_history/`：控制台恢复前的备份，也可能包含较早的归档。
+- `tmp/inc_runs/<restore_id>/history/`：控制台恢复前的备份。
 
 增量改完后记得重跑受影响的评估分项——旧 finding 不会因为文件改过就自动更新状态，聚合报告必须读到新一轮的评估结果才算形成闭环。
 

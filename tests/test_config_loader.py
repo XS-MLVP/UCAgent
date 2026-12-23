@@ -466,7 +466,7 @@ plain_text: not enabled
 
         self.assertEqual(cfg.get_value("a.b"), "hello@example.com")
 
-    def test_override_rejects_legacy_base64_prefix(self):
+    def test_override_rejects_unescaped_at_sign(self):
         cfg = Config({
             "a": {
                 "b": "",
@@ -474,7 +474,7 @@ plain_text: not enabled
         })
 
         with self.assertRaises(ValueError):
-            cfg.set_value("a.b", "base64@aGVsbG8=")
+            cfg.set_value("a.b", "unknown@value")
 
     def test_override_accepts_unquoted_base64_directive_with_padding(self):
         override = get_override_dict(

@@ -18,11 +18,21 @@ class TaskSummary(TypedDict):
 
     task_id: str
     client_id: str
+    agent_mode: NotRequired[str]
+    submission_source: NotRequired[str]
+    orchestrated: NotRequired[bool]
     display_name: NotRequired[str]
     status: str
     process_status: str
+    progress: NotRequired[dict]
     stage_count: int
     stage_index: NotRequired[int]
+    management_root: NotRequired[str]
+    queue_position: NotRequired[int]
+    agent_model_enabled: NotRequired[bool]
+    deleting: NotRequired[bool]
+    actions: NotRequired[dict]
+    awaiting_finalization: NotRequired[bool]
     child_count: int
     recovery: dict
 
@@ -32,6 +42,8 @@ class TaskSnapshot(TypedDict):
 
     task_id: str
     client_id: str
+    agent_mode: NotRequired[str]
+    submission_source: NotRequired[str]
     display_name: NotRequired[str]
     stream_id: str
     connected: bool

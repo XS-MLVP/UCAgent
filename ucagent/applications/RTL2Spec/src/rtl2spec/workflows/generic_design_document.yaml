@@ -1,3 +1,4 @@
+include: verification_options.yaml
 template: null
 fmagent:
   enabled: false

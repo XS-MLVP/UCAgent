@@ -9,9 +9,10 @@ import os
 import pathlib
 import re
 import shlex
-import socket
 import time
 from typing import Any, Deque, Dict, List, Optional, Tuple
+from ucagent.core.task.launch import normalize_launch_mode as _normalize_launch_mode
+from ucagent.runtime.task_contracts import safe_task_name as _safe_name  # noqa: F401
 from ucagent.util.config import load_yaml_with_env_vars
 from ucagent.util.functions import find_available_port, is_port_free, replace_bash_var
 from ucagent.util.log import echo_g
@@ -27,11 +28,19 @@ except ImportError:  # pragma: no cover - optional dependency checked at runtime
     _Header = HTMLResponse = JSONResponse = HTTPBasic = HTTPBasicCredentials = BaseModel = Field = None
 
 
-class StaleExecution(ValueError):
-    """The requested operation conflicts with the task's current execution or controller."""
+def validate_task_arguments(args):
+    """Extra form arguments cannot replace the validated workflow, its role or private channel."""
+    if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
+        raise ValueError("launch_options.extra_args must be an array of command-line arguments")
+    reserved = ("--override", "--agent-mode", "--application", "--plugin", "--config", "--internal-super",
+                "--internal-switch-config", "--as-master", "--client-id", "--master", "--export-cmd-api")
+    for arg in args:
+        flag = arg.partition("=")[0]
+        # Keep private and dedicated options out of the free-form argument list.
+        if flag.startswith("--") and any(option.startswith(flag) for option in reserved):
+            raise ValueError("Use the dedicated launch fields instead of extra_args for task configuration or identity")
 
 
-_ANSI_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"}
 _TEXT_EXTS = {
     ".txt", ".md", ".rst", ".py", ".js", ".ts", ".css", ".html", ".htm",
@@ -43,7 +52,6 @@ _TEXT_EXTS = {
 }
 _LAUNCH_CLEANUP_INTERVAL_SECONDS = 30
 _PROXY_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"]
-_LAUNCH_MODES = ("process", "docker", "docker_swarm", "k8s")
 _LAUNCH_MODE_LABELS = {
     "process": "Process",
     "docker": "Docker",
@@ -78,10 +86,6 @@ _SWARM_SERVICE_EXITED_STATES = {
 }
 
 
-def _strip_ansi(text: str) -> str:
-    return _ANSI_RE.sub("", text)
-
-
 def _master_log(msg: str) -> None:
     ts = time.strftime("%Y-%m-%d %H:%M:%S")
     echo_g(f"[Master {ts}] {msg}")
@@ -89,11 +93,6 @@ def _master_log(msg: str) -> None:
 
 def _now() -> float:
     return time.time()
-
-
-def _safe_name(name: str, fallback: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (name or "").strip())
-    return cleaned or fallback
 
 
 def _as_bool(value: Any, default: bool = False) -> bool:
@@ -268,15 +267,6 @@ def _rewrite_html(content: str, replacements: Dict[str, str]) -> str:
     return content
 
 
-def _split_master_spec(spec: str) -> Tuple[str, str]:
-    parts = spec.strip().split()
-    if not parts:
-        return "", ""
-    host_port = parts[0]
-    access_key = parts[1] if len(parts) > 1 else ""
-    return host_port, access_key
-
-
 def _parse_service_spec(spec: str, default_host: str, default_port: int) -> Tuple[str, int, str]:
     raw = (spec or "").strip()
     if not raw:
@@ -438,83 +428,18 @@ def _normalize_cluster_master_ip_config(value: Any) -> Any:
     return host or default_hosts
 
 
-def _normalize_launch_mode(value: Any) -> str:
-    """Validate the executor identifier shared by configuration and launch requests."""
-    mode = str(value).strip()
-    if mode not in _LAUNCH_MODES:
-        raise ValueError(
-            f"Unsupported launch_mode '{value}'. Supported values: {', '.join(_LAUNCH_MODES)}"
-        )
-    return mode
-
-
-def _normalize_launch_mode_list(value: Any) -> List[str]:
-    if value in (None, ""):
-        raw_items: List[Any] = ["process"]
-    elif isinstance(value, str):
-        raw_items = [value]
-    elif isinstance(value, (list, tuple, set)):
-        raw_items = list(value)
-    else:
-        raw_items = [value]
-    modes: List[str] = []
-    for item in raw_items:
-        mode = _normalize_launch_mode(item)
-        if mode not in modes:
-            modes.append(mode)
-    return modes or ["process"]
-
-
 def _valid_env_name(name: str) -> bool:
     return bool(re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", str(name or "")))
 
 
-def _launch_env_reference_key(value: Any) -> str:
-    match = re.match(r"^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$", str(value or "").strip())
-    return match.group(1) if match else ""
-
-
-def _resolve_launch_env_references(values: Dict[str, Any], base_env: Dict[str, Any]) -> Dict[str, str]:
-    raw_values = {
-        str(key): str(value)
-        for key, value in (values or {}).items()
-        if str(key).strip()
-    }
-    base_values = {str(key): str(value) for key, value in (base_env or {}).items()}
-    resolved: Dict[str, str] = {}
-
-    def resolve_key(key: str, seen: set) -> Optional[str]:
-        if key in resolved:
-            return resolved[key]
-        if key not in raw_values:
-            return base_values.get(key)
-        value = raw_values[key]
-        ref_key = _launch_env_reference_key(value)
-        if not ref_key:
-            resolved[key] = value
-            return value
-        if ref_key in seen:
-            resolved[key] = value
-            return value
-        ref_value = resolve_key(ref_key, seen | {key})
-        if ref_value is None:
-            resolved[key] = value
-            return value
-        resolved[key] = ref_value
-        return ref_value
-
-    for key in raw_values:
-        resolve_key(key, set())
-    return resolved
-
-
 def _parse_web_terminal_spec(spec: str) -> Tuple[str, int, str]:
-    return _parse_service_spec(spec, "127.0.0.1", 8818)
+    from ucagent.runtime.services import DEFAULT_WEB_TERMINAL
+    return _parse_service_spec(spec, *DEFAULT_WEB_TERMINAL)
 
 
 def _resolve_web_console_spec(spec: Any, *, bind_automatically: bool = False) -> Tuple[str, int, str]:
     """Resolve the requested address, deferring automatic binds to managed child listeners."""
-    raw = "" if spec in (None, True, "__default__", "__bare__", "__enabled__") else str(spec).strip()
+    raw = "" if spec in (None, True) else str(spec).strip()
     if not raw or raw == "-1":
         host = "localhost"
         port = 8000

@@ -80,7 +80,7 @@ def test_web_switch_to_scoped_workflow_preserves_default_progress(web_master, tm
         client = None
         for options in ({"force_stage_index": 1}, {"config": str(scoped)}, {"config": None}):
             response = browser.post("/api/relaunch", json={"task_id": task_id,
-                "expected_client_id": client, "backend": "blank", "loop": False,
+                "expected_client_id": client, "backend": "langchain", "loop": False,
                 "no_embed_tools": True, "web_console": False, **options})
             assert response.status_code == 200, response.text
             task = response.json()["task"]

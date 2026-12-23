@@ -288,8 +288,8 @@ def test_reopened_workflow_does_not_map_its_own_design_spec(tmp_path, monkeypatc
     design.write_text("# Maintained design specification\n")
     inventory = tmp_path / "ut_project/results/input_inventory.json"
     inventory.parent.mkdir()
-    saved = json.dumps({"dut": "Block", "project": "ut_project", "rtl": {},
-                        "documents": {design.relative_to(tmp_path).as_posix(): "old digest"}})
+    from toffee_ut.workspace.project_setup import inspect_inputs
+    saved = json.dumps(inspect_inputs(tmp_path, "Block", documents=[design.relative_to(tmp_path).as_posix()]))
     inventory.write_text(saved)
     loaded = LoadedPlugin(get_plugin(), "toffee-ut", "test")
     result = resolve_task_configuration(str(tmp_path), "Block", plugins=[loaded], applications=["toffee-ut:ut"])
@@ -312,7 +312,7 @@ def test_model_free_agent_requires_real_stage_artifacts_with_or_without_skills(
     monkeypatch.setenv("HOME", str(project / "home"))
     agent = VerifyAgent(workspace=str(project), dut_name="Block", output="ut_project",
         plugins=[LoadedPlugin(get_plugin(), "toffee-ut", "test")], applications=["toffee-ut:ut"],
-        cfg_override=[{"common.agent.backend.key_name": "blank"}, {"skill.use_skill": skills}, {"common.agent.langfuse.enable": False},
+        cfg_override=[{"common.agent.backend.key_name": "langchain"}, {"skill.use_skill": skills}, {"common.agent.langfuse.enable": False},
                       {"runtime_options.ut_rtl_dirs": ["inputs/Block.sv"]},
                       {"runtime_options.ut_simulator": "verilator"},
                       {"runtime_options.ut_documents": ["inputs/interface.md"]},

@@ -54,7 +54,7 @@ If the change touched tools or Checkers, check their unit tests too. `make check
 - `eval/applied_changes.json`: Deployed target paths, file hashes, approvals, and backup locations.
 - `tmp/inc_runs/current.json`: Current run ID and directory.
 - `tmp/inc_runs/<run-id>/`: This run's candidates and pre-deployment backups. Look in `checks/` for command receipts.
-- `tmp/change_history/`: Backups made before a console restore; may also contain older archives.
+- `tmp/inc_runs/<restore_id>/history/`: Backups made before a console restore.
 
 Re-run the affected evaluation components after an incremental fix. Editing files does not update old findings on its own; aggregated reports only close the loop once they read a fresh evaluation run.
 

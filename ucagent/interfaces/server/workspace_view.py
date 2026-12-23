@@ -68,9 +68,9 @@ def register_workspace_view_routes(app, request_workspace, *, dependencies=(), r
 
     @app.get("/workspace", include_in_schema=False, dependencies=dependencies)
     @app.get("/workspace/", include_in_schema=False, dependencies=dependencies)
-    def serve_workspace_root():
+    def serve_workspace_root(request: Request):
         """Keep the raw workspace root linked to the dashboard."""
-        return RedirectResponse(url="/")
+        return RedirectResponse(url=request.scope.get("actor_mount", "") + "/")
 
     @app.api_route("/workspace/{path:path}", methods=["GET", "HEAD"], dependencies=dependencies,
                    summary="Serve workspace file as static asset")
@@ -99,26 +99,27 @@ def register_workspace_view_routes(app, request_workspace, *, dependencies=(), r
         files = WorkspaceFiles(workspace.root)
         target = view_target(files, path)
         url = request.url
-        if request.headers.get("X-UCAgent-Actor-Proxy") == "1":
+        mount = request.scope.get("actor_mount", "")
+        if mount:
             # The public URL already binds this execution and actor. Replaying selectors is rejected.
             url = url.remove_query_params(["expected_client_id", "actor", "attempt"])
         query = "?" + url.query if url.query else ""
         if os.path.isdir(target):
             relative = Path(target).relative_to(files.root)
             parent = relative.parent.as_posix()
-            parent_url = "/view/" + quote("" if parent == "." else parent, safe="/") + query
+            parent_url = mount + "/view/" + quote("" if parent == "." else parent, safe="/") + query
             entries = [entry for entry in files.list_directory(path, regular_entries_only=True)
                        if not is_private(Path(files.root, entry["path"]))]
             for entry in entries:
-                entry["url"] = "/view/" + quote(entry["path"], safe="/") + query
+                entry["url"] = mount + "/view/" + quote(entry["path"], safe="/") + query
             content = directory_template.render(
                 path="/" + relative.as_posix() if relative.parts else "/",
-                parent_url=parent_url if relative.parts else None, entries=entries, **view_assets,
+                parent_url=parent_url if relative.parts else None, entries=entries, mount=mount, **view_assets,
             )
         else:
             if path.endswith("/") or not os.path.isfile(target):
                 raise HTTPException(404, f"'{path}' not found or is a directory")
-            raw_url = "/workspace/" + quote(path, safe="/") + query
+            raw_url = mount + "/workspace/" + quote(path, safe="/") + query
             extension = Path(target).suffix.lower()
             if extension in _MARKDOWN_EXTS:
                 kind = "markdown"
@@ -132,7 +133,7 @@ def register_workspace_view_routes(app, request_workspace, *, dependencies=(), r
                 return RedirectResponse(raw_url)
             content = file_template.render(path=path, name=Path(path).name, kind=kind,
                                            extension=extension.lstrip("."),
-                                           sub_root=workspace.relative, raw_url=raw_url, **view_assets)
+                                           sub_root=workspace.relative, raw_url=raw_url, mount=mount, **view_assets)
 
         response = HTMLResponse(content, headers={"Cache-Control": "no-cache"})
         if request.method == "HEAD":

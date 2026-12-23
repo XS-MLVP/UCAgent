@@ -89,8 +89,10 @@ class ControlApiServer:
         from ucagent.runtime.operations import OperationExecutor
 
         self.controller = controller
-        self.agent = controller.agent
-        self.operations = operations or controller.operations or OperationExecutor(controller)
+        self.agent = getattr(controller, "agent", None)
+        self.operations = operations
+        if self.agent is not None and self.operations is None:
+            self.operations = controller.operations or OperationExecutor(controller)
         self.services = services or getattr(self.agent, "services", None)
         self.host_control = host_control
         self.registry = registry or create_registry(controller, executors={
@@ -116,8 +118,7 @@ class ControlApiServer:
         self.sock = sock
         self.tcp = tcp
         self.password = password
-        self._xpra = self._new_xpra_manager()
-        self.history_viewers = None
+        self._xpra = self._new_xpra_manager() if self.agent is not None else None
         self._lifecycle_lock = threading.RLock()
         self._listener_sockets = []
         self._listener_errors = []
@@ -153,9 +154,8 @@ class ControlApiServer:
 
     def close_sessions(self):
         """Clean up owned GUI applications without closing terminal services."""
-        self._xpra.close()
-        if self.history_viewers:
-            self.history_viewers.close()
+        if self._xpra is not None:
+            self._xpra.close()
 
     def _build_app(self):  # noqa: C901 – intentionally long; each section is self-contained
         import mimetypes
@@ -201,6 +201,8 @@ class ControlApiServer:
                     expected = request.query_params.get("expected_client_id")
                     if expected and identity.get("client_id") != expected:
                         return _JSONResponse(status_code=409, content={"detail": "Execution changed. Reopen the task."})
+                    if "actor" in request.query_params and server.agent is None:
+                        return _JSONResponse(status_code=403, content={"detail": "Select a task execution first"})
                     if "actor" in request.query_params:
                         try:
                             request.state.actor_target = live_target(server, request.query_params)
@@ -218,12 +220,11 @@ class ControlApiServer:
                 )
 
         app.add_middleware(_AuthMiddleware)
+        from ucagent.interfaces.server.api_cmd.actor_workspace import SubDashboard
+        app.add_middleware(SubDashboard, identity=identity)
         if hasattr(self.host_control, "execution_root"):
             from ucagent.interfaces.server.api_cmd.session_routes import register_session_routes
             register_session_routes(app, self)
-            if hasattr(self.host_control, "agent_sessions"):
-                from ucagent.interfaces.server.api_cmd.actor_proxy import register_actor_proxy
-                register_actor_proxy(app, self, self.host_control.agent_sessions)
 
         from ucagent.core.workspace.files import WorkspaceAccessError
         from ucagent.runtime.control.controller import ControlError
@@ -234,6 +235,11 @@ class ControlApiServer:
             code = 409 if error.code in {"busy", "stale_revision", "stale_stage", "closing"} else 404 if error.code in {"unknown_command", "unknown_operation", "not_found"} else 400
             return _JSONResponse(status_code=code, content={"status": "error", "error": error.as_dict()})
 
+
+        if self.agent is None:
+            from ucagent.interfaces.server.api_cmd.management import register_management_routes
+            register_management_routes(app, self, _strip_ansi)
+            return app
 
         from ucagent.interfaces.server.api_cmd.xpra_routes import register_xpra_routes
         register_xpra_routes(app, self)
@@ -309,6 +315,10 @@ class ControlApiServer:
                 session.confirmed = confirmed
             return session, is_sub
 
+        if self.host_control is not None:
+            from ucagent.interfaces.server.api_cmd.terminal_session import register_terminal_session
+            register_terminal_session(app, self, _request_workspace)
+
         def submit_command(line, session, is_sub):
             """Record synchronous results and return existing IDs for real background operations."""
             from ucagent.runtime.control.controller import ControlError
@@ -339,15 +349,39 @@ class ControlApiServer:
         # ── index: HTML dashboard ───────────────────────────────────────
         @app.get("/", summary="HTML dashboard", response_class=HTMLResponse)
         def index(request: Request):
-            """Choose a Global overview or one reusable execution dashboard."""
+            """Serve dashboards for workflow executions only."""
+            if identity.get("agent_role") == "global":
+                raise HTTPException(404, "No workflow dashboard for this controller")
             role = "sub" if "actor" in request.query_params else identity.get("agent_role", "single")
-            if role == "global":
-                return HTMLResponse((_TEMPLATE_DIR / "global.html").read_text(encoding="utf-8"))
-            return HTMLResponse(content=_HTML.replace('<html lang="zh-CN">', f'<html lang="zh-CN" data-role="{role}">'))
+            html = _HTML.replace('<html lang="zh-CN">', f'<html lang="zh-CN" data-role="{role}">')
+            if mount := request.scope.get("actor_mount"):
+                for mark in ('"', "'"):
+                    for name in ("api/", "workspace", "view/", "complete", "static/", "wave", "surfer"):
+                        html = html.replace(mark + "/" + name, mark + mount + "/" + name)
+            return HTMLResponse(content=html)
+
+        @app.post("/api/runtime/guide-sub")
+        def guide_sub(request: Request, body: dict):
+            """Validate an operator's selected attempt before passing guidance to the parent."""
+            import shlex
+            if "actor" in request.query_params:
+                raise HTTPException(403, "Send guidance through the parent")
+            message = body.get("message")
+            if not isinstance(message, str) or not message.strip() or len(message) > 32000:
+                raise HTTPException(400, "Supply a guidance message")
+            if not request.query_params.get("guide_sub"):
+                raise HTTPException(400, "Select a Sub")
+            live_target(self, {**request.query_params, "actor": request.query_params["guide_sub"]})
+            session, is_sub = command_session(request, body.get("session_id") or uuid4().hex)
+            text = "Regarding Sub " + request.query_params["guide_sub"] + ": " + message
+            operation = submit_command("workflow_message " + shlex.quote(text), session, is_sub)
+            return {"status": "accepted", "operation_id": operation["id"], "data": operation}
 
         @app.get("/complete", summary="Sub-workspace completion dashboard", response_class=HTMLResponse)
         @app.get("/complete/", include_in_schema=False, response_class=HTMLResponse)
         def complete_page():
+            if identity.get("agent_role") == "global":
+                raise HTTPException(404, "No workflow dashboard for this controller")
             return HTMLResponse(content=_COMPLETE_HTML)
 
         @app.get("/api/ui-meta", summary="UI metadata")
@@ -434,6 +468,16 @@ class ControlApiServer:
             if _request_workspace(request).is_sub:
                 raise HTTPException(403, "Parent operations cannot be cancelled from a sub-workspace")
             return {"status": "ok", "data": control.cancel_operation(operation_id)}
+
+        @app.post("/api/operations/foreground/cancel-session")
+        def cancel_foreground(request: Request, session_id: str, expected_client_id: str):
+            """Never interrupt a different page or create a session on a stray Ctrl+C."""
+            target = _request_workspace(request)
+            if target.is_sub or not expected_client_id or expected_client_id != identity.get("client_id"):
+                raise HTTPException(409, "Select the current parent execution")
+            with self._lifecycle_lock:
+                session = self._sessions.get((session_id, target.root))
+            return {"cancelled": bool(session and self.operations.cancel_foreground(session.id))}
 
         @app.post("/api/runtime/pause")
         def pause_runtime(request: Request, body: dict = Body(default={})):
@@ -719,9 +763,9 @@ class ControlApiServer:
             )
 
         @app.get("/surfer", include_in_schema=False)
-        def serve_surfer_redirect():
+        def serve_surfer_redirect(request: Request):
             from fastapi.responses import RedirectResponse
-            return RedirectResponse(url="/surfer/")
+            return RedirectResponse(url=request.scope.get("actor_mount", "") + "/surfer/")
 
         @app.api_route(
             "/surfer/",
@@ -764,8 +808,8 @@ class ControlApiServer:
 
     def start(self, timeout=10) -> Tuple[bool, str]:
         """Use the common readiness lifecycle while retaining current command routes."""
-        if self._xpra._closed:
-            self._xpra = self._new_xpra_manager()
+        if self._xpra is not None and self._xpra._closed:
+            self._xpra = self._new_xpra_manager() if self.agent is not None else None
         atexit.unregister(self.close_sessions)
         atexit.register(self.close_sessions)
         return start_http_listeners(self, timeout=timeout, name="command", lifespan="off")

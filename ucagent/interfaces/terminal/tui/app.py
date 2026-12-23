@@ -25,8 +25,8 @@ class VerifyApp(App):
     """Present shared state without owning services, signals or business workers."""
 
     CSS_PATH = "styles/default.tcss"
-    BINDINGS = [Binding("ctrl+c", "interrupt", "Cancel operation", priority=True),
-                Binding("ctrl+q", "detach", "Return to console", priority=True),
+    BINDINGS = [Binding("ctrl+c", "interrupt", "Cancel foreground operation", priority=True),
+                Binding("ctrl+q", "detach", "Detach", priority=True),
                 Binding("f1", "toggle_help_panel", "Help"),
                 Binding("escape", "hide_help_panel", "Close help", show=False, priority=True)]
     _split_step = 2
@@ -113,8 +113,6 @@ class VerifyApp(App):
         """Restore display state and subscribe through existing agent message callbacks."""
         self._console_widget = self.query_one(ConsoleWidget)
         self._messages_widget = self.query_one(MessagesPanel)
-        self._previous_tool_suppression = getattr(self.host.agent, "suppress_tool_result_messages", False)
-        self.host.agent.suppress_tool_result_messages = True
         self.host.attach_control(self._control_id, interrupt=self.frontend.cancel_foreground, messages=True)
         self._stream_capture = self.host.output.capture()
         self._stream_capture.__enter__()
@@ -203,9 +201,9 @@ class VerifyApp(App):
     def on_ready(self):
         """Size the initial split from the terminal, matching the original layout."""
         self.task_width = self.query_one(TaskPanel).size.width
-        mission = getattr(self.host.agent, "global_service", None)
+        mission = getattr(self.host, "agent_sessions", None)
         self.console_height = self.size.height // (4 if mission is not None else 2)
-        self.host.startup.release()
+        self.frontend.release_startup()
         self.refresh_runtime_state()
 
     def check_action(self, action, parameters):
@@ -240,8 +238,7 @@ class VerifyApp(App):
             self.session_output = self.frontend.render_console_since(self._replay_position)
         finally:
             self._cleaned = True
-            self.host.agent.suppress_tool_result_messages = self._previous_tool_suppression
-            self.host.startup.release()
+            self.frontend.release_startup()
             self.host.detach_control(self._control_id)
 
     def action_choose_theme(self) -> None:

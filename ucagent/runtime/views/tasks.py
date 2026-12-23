@@ -72,7 +72,8 @@ def disconnected(previous, error):
 def project_super(row, previous=None) -> TaskSnapshot:
     """Copy display facts for the same execution and freeze unavailable clocks."""
     fields = ("task_id", "client_id", "workspace_id", "workspace_dir", "source_workspace", "dut_name", "task_name", "workflow",
-              "display_name", "agent_role", "process_status", "execution", "instance", "task_outcome",
+              "display_name", "agent_role", "agent_mode", "submission_source",
+              "process_status", "execution", "instance", "task_outcome",
               "status", "evidence_status", "evidence_revision", "artifacts", "stages", "stage_count",
               "stage_index", "stage_issues", "control_revision", "revision", "captured_at", "final",
               "partial", "history_complete", "recovery", "summary", "warnings", "error", "errors",
@@ -91,7 +92,7 @@ def project_super(row, previous=None) -> TaskSnapshot:
     connected = (row.get("process_status") not in {"stopped", "failed"}
                  and row.get("cmd_api", {}).get("status") == "running" and not row.get("connection_error"))
     # A stopped process can still expose its final buffered events through CMD.
-    result.update(connected=connected, readonly=not connected, stream_id=identity.id,
+    result.update(connected=connected, readonly=not connected or row.get("orchestrated") is False, stream_id=identity.id,
                   live_events=row.get("cmd_api", {}).get("status") == "running")
     if not connected:
         freeze_display(result)
@@ -153,11 +154,24 @@ class TaskViews:
         label_sub_agents(result["children"])
         return result, cache
 
-    def sub_snapshot(self, parent, sub_id, client_id, *, live, previous=None) -> TaskSnapshot:
+    def sub_snapshot(self, parent, sub_id, client_id, *, live, previous=None, attempt=None) -> TaskSnapshot:
         """Select one execution and attempt without borrowing Super or sibling telemetry."""
         task_id = parent["task_id"]
         if self.session:
             self.session.require_visible(parent)
+        if attempt is not None and not live:
+            current = next((item for item in parent.get("children", [])
+                            if item.get("client_id") == client_id and item["sub_id"] == sub_id
+                            and item.get("sub_attempt") == attempt and not item.get("historical")), None)
+            if current and parent.get("live_events") and client_id == parent["client_id"]:
+                return self.project_child(parent, current, client_id, sub_id)
+            child = self.client.history(task_id, kind="subs", client_id=client_id, sub_id=sub_id,
+                                        sub_attempt=attempt)["sub"]
+            if child.get("sub_attempt") != attempt:
+                raise ValueError("Requested Sub attempt is unavailable")
+            frozen = self.project_child(parent, {**child, "historical": True}, client_id, sub_id)
+            frozen["live_events"] = False
+            return frozen
         # A final attempt can still be retried until its owning execution ends.
         if (previous and previous.get("historical") and previous.get("final") and not previous.get("partial")
                 and (client_id != parent["client_id"] or previous.get("history_complete"))
@@ -179,6 +193,14 @@ class TaskViews:
             if previous and (previous["task_id"], previous["client_id"], previous["sub_id"]) != (task_id, client_id, sub_id):
                 raise
             return disconnected(previous, error)
+        if attempt is not None and child.get("sub_attempt") != attempt:
+            raise ValueError("Sub attempt changed. Reopen the selected attempt from history.")
+        return self.project_child(parent, child, client_id, sub_id, previous)
+
+    @staticmethod
+    def project_child(parent, child, client_id, sub_id, previous=None):
+        """Project exactly the requested Sub without borrowing its parent's presentation."""
+        task_id = parent["task_id"]
         if (child["client_id"], child["sub_id"]) != (client_id, sub_id):
             raise ValueError("Sub record belongs to another execution")
         stream = Stream(task_id, client_id, sub_id, child.get("sub_attempt", 1))
@@ -208,7 +230,7 @@ class TaskViews:
     def events(self, stream: Stream, snapshot, *, view, after, generation) -> EventPage:
         """Reject even empty pages from a replacement execution before applying its cursor."""
         if self.session:
-            self.session.require_visible(snapshot)
+            self.session.require_visible(snapshot, sub_id=stream.sub_id)
         if snapshot["stream_id"] != stream.id:
             raise ValueError("Event selection does not match the selected execution")
         if snapshot.get("connection_error"):
@@ -229,6 +251,8 @@ class TaskViews:
     def _verify_target(self, row):
         """Reauthorize a rendered selection before dispatching an operator action."""
         current = self.initial_snapshot(row["task_id"])
+        if self.session and current["readonly"] and current["connected"]:
+            raise ValueError("This task is visible only. Open its own operator controls.")
         if current["client_id"] != row["client_id"] or current["readonly"]:
             raise ValueError("Execution changed or ended. Reopen the task.")
 
@@ -249,6 +273,12 @@ class TaskViews:
         body = {**request, "client_id": row["client_id"], "expected_revision": row["control_revision"],
                 "session_id": uuid4().hex}
         return self.client.cmd(row["task_id"], "runtime/recover", method="POST", body=body)
+
+    def cancel_foreground(self, row, session_id):
+        """Keep Ctrl+C local to this interactive page and its pinned execution."""
+        self._verify_target(row)
+        return self.client.cmd(row["task_id"], "operations/foreground/cancel-session", method="POST",
+                               params={"expected_client_id": row["client_id"], "session_id": session_id})
 
     def pause(self, row):
         """Fence a local pause to the observed child process."""

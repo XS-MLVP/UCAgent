@@ -9,15 +9,15 @@ Start with RTL and requirements, use the default `ut` workflow to create a local
 
 Keep the top RTL, auxiliary sources, headers and independent requirements under one source directory. Describe port widths, clocks and resets, sampling time, legal inputs, boundary behavior and acceptance scope in `README.md`. [Copy the two example files](first_verification.md#adder-input) for `Adder/` or substitute your own module name for `Adder` throughout.
 
-## 2. Prepare the Unit Testing Workspace {#22-prepare-the-unit-testing-workspace}
+## 2. Preview the task {#22-prepare-the-unit-testing-workspace}
 
-In this command, `--source` is the original input directory, `workspace` is the management root and `Adder` is the DUT name. The preparation command allocates the task number and prints the created directory as its final line. After installing the prerequisites, run this from the project directory:
+Use `--source` for the input directory, `workspace` for the management root and `Adder` for the DUT name. You can preview the launch from the project directory without allocating a task ID.
 
 ```bash
-ucagent workspace Adder --source Adder --application toffee-ut:ut --prepare-only
+ucagent workspace Adder --source Adder --application toffee-ut:ut --preview
 ```
 
-To use the bundled example instead, run the command from the source repository root and replace `--source Adder` with `--source examples/Adder`. For example, the first allocated task has this layout:
+For the bundled example, run from the repository root and use `--source examples/Adder` here and in step 4. After you launch in step 4, the first task has the following layout.
 
 ```text
 workspace/task-1@Adder@toffee-ut@ut/
@@ -35,16 +35,18 @@ Step 4 reuses the [OpenCode model you configured during installation](00_install
 
 ## 4. Start Verification {#24-start-verification}
 
-Pass the complete path printed by the preparation command to the launch command. This example uses the first allocated task, `workspace/task-1@Adder@toffee-ut@ut`:
+Submit the task once. Master assigns a task ID, prepares the inputs and starts the workflow when preparation succeeds.
 
 ```bash
-ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single \
+ucagent toffee-ut workspace Adder --source Adder --agent-mode single \
   --backend opencode --tui --loop
 ```
 
 If the top name differs or you need multiple source files, register a build recipe as shown in the [simulator guide](../02_usage/15_simulators.md). Add `--config <file>` to the `ucagent toffee-ut` launch command above.
 
-`--loop` starts execution after the TUI is ready. If you omit it, enter `loop` or `loop "additional requirements"` in the console. To resume, repeat the launch command with the same workspace, DUT, workflow, configuration, and output directory. Skip preparation to preserve local input edits. For the source example, use `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'` with your [original Make overrides](../02_usage/15_workspaces.md).
+`--loop` starts execution when the TUI is ready. If you omit it, enter `loop` or `loop "additional requirements"` in the console. To resume, replace `workspace` with the actual task directory (for example `workspace/task-1@Adder@toffee-ut@ut`), omit `--source Adder` and keep the original DUT, workflow, configuration and output directory. For the source example, use `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'` with your [original Make overrides](../02_usage/15_workspaces.md).
+
+For a running task, reconnect with `ucagent attach workspace --agent task-1`, substituting the actual ID. Pressing `Ctrl+Q` detaches the task view. To restart, enter `shutdown` in the task console and wait for that execution to stop before resuming.
 
 ## 5. Intervention During Execution {#25-intervention-during-execution}
 

@@ -47,11 +47,12 @@ class WorkspaceClient:
 
     def submit_input(self, text):
         """Queue one Global message."""
-        return self.request("session/action", body={"action": "message", "message": text})
+        return self.request("session/action", body={"action": "message", "message": text, "session_id": self.session_id})
 
     def cancel_turn(self, operation_id):
         """Interrupt only the observed conversation turn."""
-        return self.request("session/action", body={"action": "interrupt", "operation_id": operation_id})
+        return self.request("session/action", body={"action": "interrupt", "operation_id": operation_id,
+                                                     "session_id": self.session_id})
 
     def control(self, action, task_id, client_id, **fields):
         """Send one explicit action scoped to the selected execution."""
@@ -118,6 +119,12 @@ class WorkspaceClient:
         if self._direct_single(row):
             return self.request("runtime/recover", body=payload)
         return self.control("recover", row["task_id"], row["client_id"], recovery=payload)
+
+    def cancel_foreground(self, row, session_id):
+        """Forward the page identity unchanged through either attachment transport."""
+        if self._direct_single(row):
+            return self.request("operations/foreground/cancel-session", session_id=session_id, body={})
+        return self.control("cancel_foreground", row["task_id"], row["client_id"], session_id=session_id)
 
     def pause(self, row):
         """Target the observed single or managed execution."""

@@ -53,7 +53,7 @@ mission:
         8. 按文件所有权和副作用安排并发：互不依赖的只读操作，以及分别只写入不同工具源码、不同测试夹具、不同文档 spec 或不同 Markdown 的生成操作，允许在同一 assistant 回复中并行调用工具。发起前必须确认每个调用的输入和输出路径互不重叠，并在回复中列出本批次的文件集合。禁止并发修改或同时由多个调用修改 config.yaml、config/inc.yaml、eval.yaml、workflow_spec.yaml、requirements_manifest.yaml、workflow_implementation_plan.md、同一个注册表、同一份 spec、同一测试日志或同一目录的聚合索引。会更新注册表的 WorkflowToolGenerator/WorkflowGuideDocGenerator 必须每个批次只调用一次，并传入该批次全部 spec_paths；全量检查、WorkflowPlanAppender、SetCurrentStageJournal、Check 和 Complete 是必须等待前序并行任务全部结束后的串行收敛点。若后端报告 missing tool responses，立即停止并改为较小批次或单调用恢复，不得重放可能已部分写入的整批操作。
         9. 主工作流不得运行生成工作流的完整 default/inc 子流程；需要运行时评估时使用外层独立 eval_run.yaml，其子流程必须通过 ChildWorkflowSupervisor 启动和观察。
         10. 每个阶段的 reference_files 都是必须读取的输入证据；必须逐项用 ReadTextFile 精确读取配置中声明的路径，不能用搜索、替代路径、复制文件或产物字段代替。
-        11. 生成或修改子工作流 config.yaml、config/inc.yaml 或可选 eval.yaml 时，每个阶段 task 至少包含 100 个有效中英文或数字字符；标点、空白、Markdown、YAML 和路径符号不计入。禁止生成重复的 config/default.yaml 或 config/empty.yaml。reference_files、output_files 和 Checker 注册必须来自 workflow_spec，不得在 config spec 中另行设计。
+        11. 生成或修改子工作流 config.yaml、config/inc.yaml 或可选 eval.yaml 时，每个阶段 task 至少包含 100 个有效中英文或数字字符；标点、空白、Markdown、YAML 和路径符号不计入。reference_files、output_files 和 Checker 注册必须来自 workflow_spec，不得在 config spec 中另行设计。
         12. workflow_spec 与运行配置中的 reference_files、output_files 只能声明具体文件，禁止目录和目录形状路径；reference_files 还必须能够证明是固定交付文件、用户明确必需的输入文件或前序阶段已经生成的文件，不确定是否存在的路径不得填写。
         13. 需要运行子工作流内的 make、pytest 或批处理验证时，必须调用 WorkflowCommandRunner。只允许执行其白名单目标；Python/Shell 临时脚本必须创建在 {TEST_WORKFLOW_ROOT}/tmp/ 下，验证后删除。禁止在 wfgen、子工作流根目录、.workflow 或迁移包中创建临时脚本。
         14. `.ucagent/` 是外层运行时私有状态，运行 Agent 禁止使用 PathList、ReadTextFile、EditTextFile、DeleteFile 或其他工具读取、修改、删除其中任何内容。历史权限、恢复和清理由父 Makefile 管理；`Complete` 报历史权限错误时不得自行修理 `.ucagent/history`，应保留业务产物并等待外层监督者重启。
@@ -66,7 +66,7 @@ stage:
   task:
   - 第1步（必须首先执行）：只调用 ReadTextFile 读取 {DESC_FILE}；它是唯一需求入口。在成功读取前禁止读取其他参考文档、搜索、测试或 Check。
   - 第2步：读取 guide_doc/stages/00_extract_requirements_and_plan.md，严格按其中的最小通过版本、完整示例、输入路径规则和常见问题处理流程执行；随后用 PathList(path='{TEST_INPUT_DIR}', depth=-1) 枚举示例输入并用 GetFileInfo 建立完整路径、类型和大小清单，禁止调用不存在的 ListFiles。只全文读取运行契约要求的文本文件、示例入口和直接引用文件；知识库、大型文本、素材说明和代码按相关性每批最多 2 个文件读取并立即记录摘要，禁止为建立清单而全文读取全部输入。
-  - 第3步：创建 {WFGEN_DIR}/requirements_manifest.yaml、{WFGEN_DIR}/input_example_manifest.yaml 和 {WFGEN_DIR}/workflow_implementation_plan.md。requirements_manifest 的每个 required_stages 条目必须同时写精确 name、非空 label 和具体 config；标准、评估、增量阶段分别绑定 config.yaml、config/eval.yaml、config/inc.yaml，config 必须逐字匹配 required_configs 中已声明的具体文件，禁止省略后依赖 config.yaml 默认值。计划必须把用户需求扩展成可实施的工程设计而不是复述原文：每个 required_stage 使用精确英文名三级标题并至少写 200 个有效字符；每个 required_tool、固定基础设施 run_command_tool 与 required_checker 使用精确名称三级标题并至少 300 个有效正文字符。组件正文内部禁止再使用二级至六级标题，解析器从当前组件标题读取到下一个二级至六级标题为止，否则会在子标题处截断；内部结构统一使用加粗行内标记。Checker 正文必须逐字出现“使用阶段、检查对象、检查内容或验证内容、通过条件、失败条件、实现文件或入口类或 do_check、关键分支或判定流程或检查流程、异常或错误处理或失败传播、测试或 fixture 或回归、扩展点或调整方式或可配置”。“关键判定分支”不等于连续的“关键分支”，不得用它替代必需标记。Python 标准库不得列入 required_python_dependencies；禁止生成 quickstart.md、config/default.yaml 或 config/empty.yaml。
+  - 第3步：创建 {WFGEN_DIR}/requirements_manifest.yaml、{WFGEN_DIR}/input_example_manifest.yaml 和 {WFGEN_DIR}/workflow_implementation_plan.md。requirements_manifest 的每个 required_stages 条目必须同时写精确 name、非空 label 和具体 config；标准、评估、增量阶段分别绑定 config.yaml、eval.yaml、config/inc.yaml，config 必须逐字匹配 required_configs 中已声明的具体文件，禁止省略后依赖 config.yaml 默认值。计划必须把用户需求扩展成可实施的工程设计而不是复述原文：每个 required_stage 使用精确英文名三级标题并至少写 200 个有效字符；每个 required_tool、固定基础设施 run_command_tool 与 required_checker 使用精确名称三级标题并至少 300 个有效正文字符。组件正文内部禁止再使用二级至六级标题，解析器从当前组件标题读取到下一个二级至六级标题为止，否则会在子标题处截断；内部结构统一使用加粗行内标记。Checker 正文必须逐字出现“使用阶段、检查对象、检查内容或验证内容、通过条件、失败条件、实现文件或入口类或 do_check、关键分支或判定流程或检查流程、异常或错误处理或失败传播、测试或 fixture 或回归、扩展点或调整方式或可配置”。“关键判定分支”不等于连续的“关键分支”，不得用它替代必需标记。Python 标准库不得列入 required_python_dependencies。
   - 第4步：严格仿照阶段指导中的 workflow_implementation_plan.md 最小可通过示例，对每个 manifest 阶段、工具和 Checker 逐项完成标题边界、有效字符数和精确标记自审；全部架构正文最终定稿后，才调用 WorkflowPlanAppender 为 extract_requirements_and_plan 追加包含五个必需三级标题的 Stage 00 记录。Appender 生成的 SHA256 覆盖此前全部字节，追加后禁止修改记录之前的任何正文，也禁止手填或替换摘要。在三份产物齐全且追加成功前禁止 Check，也不得创建 workflow_build.yaml 或 Checker 源码。
   - 第5步：运行本阶段 Check，读取并处理全部结构化结果；通过后用 SetCurrentStageJournal 记录需求数量、输入语义、示例来源、规划路径和 Checker 证据，再 Complete。
   reference_files:
@@ -415,7 +415,7 @@ stage:
     启动 UCAgent。不得写成 $(UCAGENT) ./ $(TARGET)，不得建立根目录 TARGET 软链接，不得要求用户输入包含
     data/__init__.py 或 Python/DUT 包。run、run_inc 和 run_tui 必须依赖 prepare_runtime。
   - >-
-    第4步：修改 {TEST_WORKFLOW_ROOT}/config.yaml，保留 applications: []、runtime_options.workflow_mode、runtime_options.guide_docs 和 common.agent.loop_settings，并补充 mission、template、stage、write_dirs、un_write_dirs、tools.GeneratedTools。
+    第4步：修改 {TEST_WORKFLOW_ROOT}/config.yaml，保留 applications: []、template_overwrite.workflow_mode、template_overwrite.guide_docs 和 common.agent.loop_settings，并补充 mission、template、stage、write_dirs、un_write_dirs、tools.GeneratedTools。
     tools 顶层必须是 mapping，但 tools.GeneratedTools 必须是由 name/spec/file/enabled 记录组成的 list，禁止改成以工具名为键的
     mapping；该列表由 WorkflowToolGenerator(update_config=true) 维护。
     un_write_dirs 必须设为空列表 []。生成的工作流不得设置任何写保护目录（子工作流被强制停止时权限无法恢复，
@@ -553,9 +553,9 @@ stage:
   - 第0步：读取本阶段静态指导文档和配置列出的全部 reference_files；该指导文档由维护者维护，运行中禁止修改。
   - 读取 requirements_manifest、原始需求和 .workflow/workflow_spec.yaml。
   - 对每个业务输入区分“用户提供的原始输入”和“工作流生成的派生信息”。阶段 task 必须明确如何从原始输入提取、归纳、规划或设计派生结果；禁止假设用户已经提供最终结构、逐项方案、分析结果或设计配置。
-  - 生成 config.yaml、config/inc.yaml 以及按需生成的 eval.yaml 时，每个阶段的 task 合计至少包含 100 个有效正文字符，并具体说明输入、操作顺序、调用工具、生成产物、Checker 检查内容和失败处理。禁止为了兼容旧结构再生成 config/default.yaml 或 config/empty.yaml。
+  - 生成 config.yaml、config/inc.yaml 以及按需生成的 eval.yaml 时，每个阶段的 task 合计至少包含 100 个有效正文字符，并具体说明输入、操作顺序、调用工具、生成产物、Checker 检查内容和失败处理。
   - 如果输入包含可用资源清单，配置必须把它描述为候选资源而非强制使用清单；资源选择、处理方式和新增图形需求由业务阶段决定，除非原始需求明确规定。
-  - '创建 .workflow/config_specs/main.yaml 和 inc.yaml；main 声明 mode: default 并直接生成根级 config.yaml，inc 声明 mode: inc 并生成 config/inc.yaml。只有需求确实需要独立评估流程时才增加 .workflow/config_specs/eval.yaml 和根级 eval.yaml，并在 manifest、Makefile 与文档中同步登记。最终配置的阶段必须位于 YAML 根级 stage，禁止写成 workflow.stages。'
+  - '创建 .workflow/config_specs/main.yaml 和 inc.yaml；main 声明 mode: default 并直接生成根级 config.yaml，inc 声明 mode: inc 并生成 config/inc.yaml。只有需求确实需要独立评估流程时才增加 .workflow/config_specs/eval.yaml 和根级 eval.yaml，并在 manifest、Makefile 与文档中同步登记。最终配置的阶段必须位于 YAML 根级 stage。'
   - 按 guide_doc/config_generation_guide.md 的路径示例，在子工作流的 task、reference_files、output_files 和 checker 参数中保留单层花括号包裹的 DUT、OUT 变量。附加路径变量通过 template_overwrite 声明。
   - 子工作流配置中的所有路径都以生成后的 {TEST_WORKFLOW_ROOT} 自身为根。内部静态文件必须写成
     .workflow/workflow_spec.yaml、guide_doc/... 或 config/...，严禁把 Builder 访问候选目录时使用的
@@ -591,7 +591,7 @@ stage:
   desc: 生成并检查主流程、增量流程和可选评估配置
   task:
   - 第0步：读取本阶段静态指导文档和配置列出的全部 reference_files；该指导文档由维护者维护，运行中禁止修改。
-  - 分别调用 WorkflowConfigGenerator，并明确传入 workflow_spec_path='.workflow/workflow_spec.yaml'，由 main spec 直接生成 config.yaml，由 inc spec 生成 config/inc.yaml；仅在 manifest 明确登记时才生成 eval.yaml。禁止先生成 config/default.yaml 再复制，也禁止生成 config/empty.yaml。
+  - 分别调用 WorkflowConfigGenerator，并明确传入 workflow_spec_path='.workflow/workflow_spec.yaml'，由 main spec 直接生成 config.yaml，由 inc spec 生成 config/inc.yaml；仅在 manifest 明确登记时才生成 eval.yaml。
   - 确认主配置和增量配置均使用根级 stage，并分别覆盖 manifest 中对应 config 路径的阶段；main/inc 每个 task 的有效正文长度必须至少 100，Checker、
     reference_files、output_files 必须与 workflow_spec 的同名阶段完全一致；工具注册和 template_overwrite 仍由 config spec 提供。
   - 搜索全部生成配置，确认不存在 {TARGET}；使用 example 作为示例目标实际启动时，所有输入路径必须展开到 input/example/，所有输出与

@@ -23,13 +23,12 @@ from ucagent.interfaces.server.api_master.common import (
 from ucagent.util.config import Config
 
 
-@pytest.mark.parametrize("field", ["launch_type", "runtime"])
-def test_rejects_unknown_executor_fields(tmp_path, field):
-    """An obsolete executor field cannot accidentally select the default process."""
+def test_rejects_unknown_executor_fields(tmp_path):
+    """A typo cannot accidentally select the default executor."""
     server = MasterApiServer(workspace=str(tmp_path))
     try:
-        with pytest.raises(ValueError, match="launch_mode"):
-            server._normalized_launch_request({field: "docker"})
+        with pytest.raises(ValueError, match="launch_mdoe"):
+            server._normalized_launch_request({"launch_mdoe": "docker"})
         assert not server._tasks
     finally:
         server.stop()
@@ -302,6 +301,26 @@ def test_launch_request_env_resolves_references_from_same_payload():
         assert env["ENABLE_LLM_SUGGESTION"] == "true"
         assert env["ENABLE_LLM_FAIL_SUGGESTION"] == "true"
         assert env["ENABLE_LLM_PASS_SUGGESTION"] == "true"
+
+
+def test_launch_env_preview_resolves_ordered_references_like_workers(tmp_path, monkeypatch):
+    """Default references must agree with the child and keep indirect credentials masked."""
+    monkeypatch.delenv("LABEL", raising=False)
+    monkeypatch.delenv("JOB_TOKEN", raising=False)
+    cfg = Config({"launch": {"default_env": [
+        {"LABEL": "Example"}, {"COPY": "$LABEL"},
+        {"JOB_TOKEN": "private-example"}, {"FIRST": "$JOB_TOKEN"}, {"SECOND": "$FIRST"},
+    ]}}).freeze()
+    server = MasterApiServer(workspace=str(tmp_path), cfg=cfg)
+    try:
+        preview = {item["key"]: item for item in server._launch_env_preview()}
+        env = server._launch_environment({})
+        assert preview["COPY"]["value"] == env["COPY"] == "Example"
+        assert env["SECOND"] == "private-example"
+        for key in ("JOB_TOKEN", "FIRST", "SECOND"):
+            assert preview[key]["masked"] and "private-example" not in str(preview[key])
+    finally:
+        server.stop()
 
 
 def test_launch_env_preview_preserves_default_env_bool_literal_case():
@@ -1087,7 +1106,8 @@ def test_relaunch_ucagent_info_switches_between_config_backups():
         assert restored_b["b_state"] is True
 
 
-def test_agent_list_keeps_cached_launch_task_id_after_task_record_delete():
+def test_unbound_registration_cannot_authorize_task_directory_deletion():
+    """An Agent registration alone cannot prove ownership of a task directory."""
     with tempfile.TemporaryDirectory() as master_ws:
         server = MasterApiServer(workspace=master_ws)
         client = TestClient(server._app)
@@ -1098,15 +1118,15 @@ def test_agent_list_keeps_cached_launch_task_id_after_task_record_delete():
         task = server._create_task_record({"task_id": "task-1", "client_id": "agent-1"})
         task["process_status"] = "stopped"
 
-        removed = client.delete("/api/task/task-1", params={"expected_client_id": "agent-1"})
-        assert removed.status_code == 200
+        removed = client.delete("/api/task/task-1", params={"expected_client_id": "agent-1", "permanent": True})
+        assert removed.status_code == 400
 
         response = client.get("/api/agents")
         assert response.status_code == 200
         agents = response.json()["agents"]
         agent = next(item for item in agents if item["id"] == "agent-1")
         assert agent["launch"] is True
-        assert agent["launch_task_exists"] is False
+        assert agent["launch_task_exists"] is True
         assert agent["launch_task_id"] == "task-1"
 
 

@@ -55,7 +55,7 @@ def test_adoption_accepts_unregistered_project_and_has_no_execution_tools(tmp_pa
     save_ucagent_info(str(tmp_path), {"stage_index": 10})
     agent = VerifyAgent(workspace=str(tmp_path), dut_name="Block", output="ut_project",
         plugins=[LoadedPlugin(get_plugin(), "toffee-ut", "test")], applications=["toffee-ut:adopt"],
-        cfg_override=[{"common.agent.backend.key_name": "blank", "common.agent.langfuse.enable": False, "skill.use_skill": skills}],
+        cfg_override=[{"common.agent.backend.key_name": "langchain", "common.agent.langfuse.enable": False, "skill.use_skill": skills}],
         no_embed_tools=True, no_history=True)
     try:
         assert agent.stage_manager.get_current_stage().name == "adoption_task_scope"
@@ -139,7 +139,7 @@ def test_selected_task_progress_follows_scope_and_only_pins_consumed_runs(projec
     """New evidence must restart isolated follow-up, not a task that produces its own full run."""
     options = {'runtime_options.ut_task': 'Check selected failures', 'runtime_options.ut_case_followup': 'reproduce',
                'runtime_options.ut_followup_cases': ['tests/test_queue.py::test_a', 'tests/test_queue.py::test_b'],
-               'runtime_options.ut_task_stages': ['follow_up_failed_cases'], 'common.agent.backend.key_name': 'blank'}
+               'runtime_options.ut_task_stages': ['follow_up_failed_cases'], 'common.agent.backend.key_name': 'langchain'}
 
     def progress(**overrides):
         """Resolve the progress destination using the workflow's real task options."""

@@ -581,19 +581,20 @@ class UCAgentCmdLineBackend(AgentBackendBase):
         if not argv:
             raise ValueError("CLI command must have an executable")
         from contextlib import ExitStack
-        multi = self.config.get_value("runtime_options", Config({})).get_value("agent_mode", "single") == "multi"
+        split_logs = (self.config.get_value("agent_run.agent_role") == "global"
+                      or self.config.get_value("runtime_options", Config({})).get_value("agent_mode", "single") == "multi")
         with ExitStack() as resources:
             prompt = resources.enter_context(open(self.prompt_file, "rb"))
-            out = subprocess.PIPE if multi else resources.enter_context(open(self.directory / "stdout.log", "ab"))
-            err = subprocess.PIPE if multi else resources.enter_context(open(self.directory / "stderr.log", "ab"))
-            start = 0 if multi else out.tell()
+            out = subprocess.PIPE if split_logs else resources.enter_context(open(self.directory / "stdout.log", "ab"))
+            err = subprocess.PIPE if split_logs else resources.enter_context(open(self.directory / "stderr.log", "ab"))
+            start = 0 if split_logs else out.tell()
             self.process = subprocess.Popen(argv, cwd=self.vagent.workspace, env=env,
                                             stdin=prompt if self.prompt_arg is None else subprocess.DEVNULL,
                                             stdout=out, stderr=err, start_new_session=True)
             byte_counts = [0, 0]
             stderr_tail = ""
             stderr_decoder = getincrementaldecoder("utf-8")(errors="replace")
-            if multi:
+            if split_logs:
                 for stream in (self.process.stdout, self.process.stderr):
                     resources.callback(stream.close)
                     os.set_blocking(stream.fileno(), False)
@@ -605,7 +606,7 @@ class UCAgentCmdLineBackend(AgentBackendBase):
             def read_output(*, final=False):
                 """Drain both pipes without deadlock, finishing decoder fragments on exit."""
                 nonlocal stderr_tail
-                if not multi:
+                if not split_logs:
                     return reader.read()
                 chunks = []
                 for index, stream in enumerate((self.process.stdout, self.process.stderr)):
@@ -656,7 +657,7 @@ class UCAgentCmdLineBackend(AgentBackendBase):
                     while "\n" in buffer:
                         line, buffer = buffer.split("\n", 1)
                         self.process_output(line)
-                    if multi and len(buffer) > 1024 * 1024:
+                    if split_logs and len(buffer) > 1024 * 1024:
                         raise RuntimeError("CLI output record exceeds the 1 MiB parsing limit")
                     if self.process.poll() is not None:
                         buffer += decoder.decode(read_output(final=True), final=True)
@@ -684,7 +685,7 @@ class UCAgentCmdLineBackend(AgentBackendBase):
                                 break
                     if self.command_idle_timeout:
                         now = time.monotonic()
-                        signature = list(byte_counts) if multi else [os.fstat(out.fileno()).st_size, os.fstat(err.fileno()).st_size]
+                        signature = list(byte_counts) if split_logs else [os.fstat(out.fileno()).st_size, os.fstat(err.fileno()).st_size]
                         busy = False
                         for tool in getattr(self.vagent, "test_tools", ()):
                             signature.append(getattr(tool, "call_count", 0))
@@ -713,7 +714,7 @@ class UCAgentCmdLineBackend(AgentBackendBase):
                 operation_cancel is not None and operation_cancel.is_set())
             completed = not returncode or stopped_after_completion
             if not completed and not cancelled and not self.vagent.is_break() and not (session and session.yielded()):
-                detail = stderr_tail if multi else "inspect its session stderr.log"
+                detail = stderr_tail if split_logs else "inspect its session stderr.log"
                 raise RuntimeError(f"CLI exited with status {returncode}; {detail or 'no stderr output'}")
             if completed and self.cli_session_id is None and "session_id" in str(self.resume_args):
                 raise RuntimeError("CLI did not report its session ID; check output.events in the client configuration")

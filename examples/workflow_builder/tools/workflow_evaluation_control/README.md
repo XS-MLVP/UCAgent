@@ -100,9 +100,9 @@ the applied file record. The repair view can restore or delete that archive.
 Restore first archives the current target and appends a new `operation=restore`
 entry, so rollback does not destroy the version being displaced. Delete removes
 only the archived file and retains its hash, deletion time, and user reason.
-Before a restore, the displaced version is backed up under `tmp/change_history/`,
-which also contains earlier archives. Normal `make clean` and later incremental
-runs preserve both `tmp/inc_runs/` and `tmp/change_history/`;
+Each restore has a run ID. Its displaced version is saved under
+`tmp/inc_runs/<restore_id>/history/before/` and can itself be restored.
+Normal cleanup preserves these archives. The
 recoverable versions are removed only through an explicit version-management action.
 
 New report runs use `contract_version=2`. Their evaluator-specific mandatory

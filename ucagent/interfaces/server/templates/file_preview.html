@@ -4,15 +4,15 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{ name }}</title>
-<link rel="icon" type="image/svg+xml" href="/static/share/ucagent-favicon.svg">
-<script src="{{ theme_script }}"></script>
+<link rel="icon" type="image/svg+xml" href="{{ mount }}/static/share/ucagent-favicon.svg">
+<script src="{{ mount }}{{ theme_script }}"></script>
 <script>window.UCAgentShell.initTheme();</script>
-<link rel="stylesheet" href="/static/highlight-atom-one-dark.min.css">
-{% for url in stylesheets %}<link rel="stylesheet" href="{{ url }}">
+<link rel="stylesheet" href="{{ mount }}/static/highlight-atom-one-dark.min.css">
+{% for url in stylesheets %}<link rel="stylesheet" href="{{ mount }}{{ url }}">
 {% endfor %}
-<script src="/static/highlight.min.js" defer></script>
-<script src="/static/marked.min.js" defer></script>
-<script src="/static/share/file-preview.js" defer></script>
+<script src="{{ mount }}/static/highlight.min.js" defer></script>
+<script src="{{ mount }}/static/marked.min.js" defer></script>
+<script src="{{ mount }}/static/share/file-preview.js" defer></script>
 </head>
 <body class="file-preview-page">
 <header>

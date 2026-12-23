@@ -158,8 +158,8 @@ class XiangShanAcquisition:
         jobs = records_by_id(scope["generation_jobs"], "generation jobs")
         if identifier not in jobs:
             raise ValueError("synthesize requires generation_id from scope.yaml")
-        if not backend or backend == "blank" or not re.fullmatch(r"[A-Za-z][\w-]*", backend):
-            raise ValueError("Select a configured model backend to run gap generation; blank cannot generate assets")
+        if not backend or not re.fullmatch(r"[A-Za-z][\w-]*", backend):
+            raise ValueError("Select a configured model backend to run gap generation")
         job = jobs[identifier]
         workflow_name = GENERATION_WORKFLOWS[job["generation_style"]]
         workflow_id = f"act4:{workflow_name}"

@@ -14,29 +14,29 @@ ucagent --as-master --export-cmd-api
 To specify a management directory, use this command instead:
 
 ```bash
-ucagent --as-master-persist ./web_management --as-master --export-cmd-api
+ucagent ./web_management --as-master --export-cmd-api
 ```
 
 At the repository root, the equivalent Make commands are `make as_master` and `make as_master WORKSPACE=./web_management`, respectively. Choose one way to start Master.
 
-In a local browser, open the Master `endpoint.url` from the startup output or `master_api_status` (usually `http://127.0.0.1:8800`). Master defaults to `0.0.0.0:8800` and selects a free port if the default is busy. To change the listener address, specify it after `--as-master`. Add `--as-master-password <password>` to protect the panel and `--as-master-key <key>` to restrict client registration.
+In a local browser, open the URL printed after `master ready at` (usually `http://127.0.0.1:8800`). You can also find it under `endpoint.url` in `master_api_status`. Master defaults to `0.0.0.0:8800` and selects a free port if the default is busy. To change the listener address, specify it after `--as-master`. Add `--as-master-password <password>` to protect the panel and `--as-master-key <key>` to restrict client registration.
 
 ## 2. Open or create a task
 
 ### Existing tasks
 
-Find your CLI Single or Global Super under the same management root. In **Dashboard**, click **Open**. In **Tasks**, click **CMD** in the row or **Connect to execution** in its details once the service is ready. See [Task Workspaces](../02_usage/15_workspaces.md).
+Find your Single or Super under the same management root, including tasks submitted by Global from a terminal. In **Dashboard**, click **Open**. In **Tasks**, click **CMD** in the row or **Connect to execution** in its details once the service is ready. See [Task Workspaces](../02_usage/15_workspaces.md).
 
 ### Launch
 
-1. In **Workflow**, choose `toffee-ut:ut` and **Single** or **Multi**.
+1. In **Launch → New Task → Workflow**, choose `toffee-ut:ut` and **Single** or **Multi**.
 2. In **Source files**, choose `Adder.v` and `README.md` under `examples/Adder/` or upload [local inputs](first_verification.md#adder-input). Check the file roles, DUT name `Adder`, backend and required environment variables.
-3. Check **Resolved Command Preview**, click **Launch Task** and open the task link in the response. If preparation fails, correct the cause and select **Retry preparation**. See the [Web Master guide](../02_usage/07_web_master.md) for details.
+3. Check **Resolved Command Preview**, click **Launch Task** and open the task link in the response. If preparation fails, correct the cause, select the task under **Launch → Resume Task** and click **Retry preparation**. See the [Web Master guide](../02_usage/07_web_master.md) for details.
 
 ## 3. Monitor and review {#monitor-master}
 
-- **Dashboard**: View Agent online status, progress, and offline tasks.
-- In **Tasks**, inspect the command, logs and status. Enable **Show delete** for **Stop**, **Delete** and queue **Cancel**. Stop keeps the task. Select its ID to view **Saved progress**, **View execution** or **Resume task** when available. Delete archives the execution and removes the record from the list.
+- Check progress and status in **Dashboard → Managed tasks**. **External clients** lists independent connections.
+- In **Tasks**, inspect commands and logs. Use **Pause** and **Continue** on a live execution. Enable **Show delete** to withdraw a queued submission (**Cancel**), end execution and keep the task (**Stop**), or permanently erase a finished task, workspace and history (**Delete Task**). To resume later, select the task ID and **Resume task in Launch**, then confirm in Launch.
 - In **Agent**, review stage files and changes. Use **HM** for human review and **Skip** on eligible stages. The **LFail** and **LPass** controls require the corresponding [LLM Check](../02_usage/06_llm_check.md) feature.
 - **Web Terminal**: Access the sub-Agent's terminal; whether it can run in parallel with the local terminal depends on the sub-Agent's launch parameters.
 

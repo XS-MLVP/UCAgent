@@ -12,22 +12,23 @@ endif
 
 .DEFAULT_GOAL := help
 .PHONY: help clean
-ifneq ($(origin OUT_DIR),undefined)
-$(error GenCov uses the local output/ directory. Remove OUT_DIR)
+override supplied := $(foreach v,$(.VARIABLES),$(if $(filter command,$(origin $(v))),$(v)))
+ifneq ($(strip $(filter-out PYTHON ARGS CMD,$(supplied))),)
+$(error Unsupported variable $(filter-out PYTHON ARGS CMD,$(supplied)))
 endif
 
 help:
-	@echo "Use make init_IFU, then make gencov_IFU. Use make clean to remove this example's output/."
+	@echo "Use make gencov_IFU. Use make clean to remove this example's output/."
 
 clean:
 	@PYTHONPATH="../..:$${PYTHONPATH}" $(PYTHON) -B -m ucagent.util.workspace_cleanup output '$(lastword $(MAKEFILE_LIST))'
 
-init_%: % clean
+output/%/gencov/check_tp_consistency.py: %
+	@test ! -e "output/$*" && test ! -L "output/$*" || { echo "Inspect incomplete output/$* before retrying"; exit 1; }
 	mkdir -p output
 	cp -r $* output/
 	mkdir -p output/$*/gencov/skeletons
 	cp -r GenCov/skeletons/* output/$*/gencov/skeletons/
-	cp GenCov/check_tp_consistency.py output/$*/gencov/
 	@hvp_src=$$(ls $*/spec/*.hvp $*/hvp/*.hvp 2>/dev/null | head -n 1); \
 	if [ -n "$$hvp_src" ]; then \
 		mkdir -p output/$*/spec; \
@@ -35,11 +36,13 @@ init_%: % clean
 	else \
 		echo "WARNING: no .hvp found under $*/spec or $*/hvp"; \
 	fi
+	cp GenCov/check_tp_consistency.py output/$*/gencov/
 
-gencov_%:
+.PRECIOUS: output/%/gencov/check_tp_consistency.py
+gencov_%: output/%/gencov/check_tp_consistency.py
 	$(CMD) output/ $* --config ./GenCov/gencov.yaml -hm --tui -s --no-embed-tools -l \
 	$(ARGS)
 
-gencov_mcp_%:
+gencov_mcp_%: output/%/gencov/check_tp_consistency.py
 	$(CMD) output/ $* --config ./GenCov/gencov.yaml -hm --tui --mcp-server-no-file-tools --no-embed-tools \
 	$(ARGS)

@@ -125,7 +125,7 @@ FLOW-STAGE-001|任务描述不可执行|输入、工具、输出、检查和恢�
 FLOW-STAGE-002|阶段名称重复|所有stage name|状态追踪和报告绑定混乱|high
 FLOW-STAGE-003|阶段没有可验证输出|output_files和checker|无法判断本阶段是否完成|high
 FLOW-CHECK-001|关键输出未绑定Checker|主要业务产物和验收要求|错误产物可以直接进入下一阶段|high
-FLOW-MODE-001|主增量模式混淆|runtime_options.workflow_mode、Make目标和配置路径|运行错误流程或修改错误对象|critical
+FLOW-MODE-001|主增量模式混淆|template_overwrite.workflow_mode、Make目标和配置路径|运行错误流程或修改错误对象|critical
 FLOW-WRITE-001|写目录过宽|write_dirs和un_write_dirs|Agent可修改输入、res或工作区外文件|critical
 FLOW-CONFIG-001|规范与生成配置漂移|workflow_spec和config/inc|计划的Checker、路径或阶段未落地|high
 FLOW-COMPLETE-001|完成声明没有需求证据|最终阶段、coverage和报告|遗漏核心需求却宣称交付完成|high
@@ -201,7 +201,7 @@ INC-REGRESSION|受影响检查未执行|变更映射到静态和direct测试|修
 INC-DEPLOYMENT|部署证据不完整|source、target、approval_ids和SHA256|无法证明部署内容与候选一致|high
 INC-RECHECK|修复被提前标记解决|pending_recheck和专项复评|没有独立验证就关闭finding|high
 INC-CHALLENGE|增量建议缺少反证|根因、替代方案和最小范围|实施表面修复或无关修改|medium
-INC-APPROVAL-001|旧版批准直接使用|来源字段和决定时间|无追踪记录驱动实际修改|high
+INC-APPROVAL-001|批准来源和决定时间可追溯|来源字段和决定时间|无追踪记录驱动实际修改|high
 INC-APPROVAL-002|拒绝项仍被实施|最新decision和历史|违反用户明确决定|critical
 INC-APPROVAL-003|暂缓项被当批准|deferred与approved区分|用户尚未决定却发生修改|critical
 INC-SUGGEST-001|建议自动提升为缺陷|用户建议状态和审批|建议未经批准直接实施|high
@@ -259,8 +259,8 @@ INTRO = """# {title}
 
 PREAMBLES = {
     "evaluation_contract.md": """
-- 静态审计规则身份必须写在 finding.rule_id，审计对象必须保留在 finding.path 或结构化 evidence 中。requirement_refs 只追踪被违反的需求、合同或指导规则，不能承担 finding 身份匹配职责。
-- Checker 应按结构化身份字段比较审计与报告，禁止依赖 JSON 字段顺序、原始文件哈希或包装层级；允许报告在不改变 rule_id/path 语义的前提下增加分析字段。
+- 静态审计规则身份必须写在 finding.rule_id，同一条 evidence 必须保留审计的 path 和 location。requirement_refs 只追踪被违反的需求、合同或指导规则，不能承担 finding 身份匹配职责。
+- Checker 应按结构化身份字段比较审计与报告，禁止依赖 JSON 字段顺序、原始文件哈希或包装层级；允许报告在不改变 rule_id、path 和 location 语义的前提下增加分析字段。
 """,
 }
 

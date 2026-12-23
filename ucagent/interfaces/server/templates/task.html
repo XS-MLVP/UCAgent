@@ -91,7 +91,7 @@
   <div id="uc-shell-header-actions" class="actions" style="align-items:center">
     <a class="btn btn-primary" href="/launch/">Launch</a>
     <a class="btn" href="/">Master</a>
-    <label class="header-toggle" title="Show Cancel, Stop and Delete controls">
+    <label class="header-toggle" title="Show Stop, Cancel and permanent Delete Task controls">
       <input type="checkbox" id="show-delete-controls" style="accent-color:var(--accent)"> Show delete
     </label>
   </div>
@@ -149,7 +149,7 @@
       <div id="task-summary-banner" class="summary-banner">
         <strong id="task-summary">Loading…</strong>
         <span id="task-filter-summary" class="summary-chip muted">Filters: none</span>
-        <span id="task-max-parallel" class="summary-chip muted" title="Maximum managed tasks executing in parallel (master_api.max_task_count); extra launches wait in the launch queue">Max parallel: —</span>
+        <span id="task-max-parallel" class="summary-chip muted" title="Maximum managed tasks executing in parallel (management.max_task_count); extra launches wait in the launch queue">Max parallel: —</span>
       </div>
       <div class="toolbar">
         <div class="toolbar-left">
@@ -201,6 +201,7 @@
   </section>
 </main>
 <footer id="uc-shell-footer" class="uc-shell-footer"></footer>
+<script src="/static/share/ucagent-shell.js"></script>
 <script>
 let currentTaskId = '';
 let detailGeneration = 0;
@@ -222,6 +223,7 @@ function clearCurrentTaskSelection(message='Select a task from the list.') {
   detailGeneration++;
   const url = new URL(window.location.href);
   url.searchParams.delete('task_id');
+  url.searchParams.delete('expected_client_id');
   url.hash = '';
   history.replaceState(null, '', url);
   document.querySelectorAll('#task-rows tr.task-row-highlight').forEach((row) => row.classList.remove('task-row-highlight'));
@@ -287,12 +289,6 @@ function loadLogAutoScrollPreference() {
     logAutoScroll = true;
   }
   updateLogAutoScrollUi();
-}
-
-function requireDeleteControls() {
-  if (showDeleteControls) return true;
-  alert('Enable Show delete first.');
-  return false;
 }
 
 function formatApiError(data, fallback='Request failed') {
@@ -403,7 +399,7 @@ function formatTimestamp(ts) {
 }
 
 function badge(status) {
-  const cls = status === 'running' ? 'ok' : (status === 'failed' ? 'err' : 'warn');
+  const cls = ['running', 'succeeded'].includes(status) ? 'ok' : (status === 'failed' ? 'err' : 'warn');
   return `<span class="badge ${cls}">${esc(status)}</span>`;
 }
 
@@ -413,24 +409,8 @@ function serviceBadge(status) {
   return `<span class="badge warn">${esc(status || 'starting')}</span>`;
 }
 
-function isTaskActive(task) {
-  return ['preparing', 'starting', 'running', 'stopping'].includes(String(task?.process_status || '').toLowerCase());
-}
-
 function isWaitingTask(task) {
   return String(task?.process_status || '').toLowerCase() === 'waiting';
-}
-
-function taskCleanupActions(task) {
-  if (!showDeleteControls) return '';
-  const taskId = String(task?.task_id || '');
-  if (!taskId) return '';
-  if (task.process_status === 'stopping') return '';
-  if (isTaskActive(task)) {
-    return `<button class="btn btn-danger" onclick="stopTask('${esc(taskId)}','${esc(task.client_id)}')">Stop</button>`;
-  }
-  if (!['stopped', 'failed'].includes(task.process_status)) return '';
-  return `<button class="btn btn-danger" onclick="deleteTask('${esc(taskId)}','${esc(task.client_id)}')">Delete</button>`;
 }
 
 function normalizeDutPart(value) {
@@ -588,12 +568,12 @@ function renderTaskRows() {
   tbody.innerHTML = pageRows.map(task => {
     const terminal = terminalTarget(task);
     const dutCell = taskDutCell(task);
-    const dangerActions = taskCleanupActions(task);
+    const dangerActions = UCAgentShell.taskButtons(task, showDeleteControls);
     return `
       <tr id="task-${encodeURIComponent(task.task_id)}">
         <td><button class="btn truncate task-cell" onclick="showTask('${esc(task.task_id)}')" title="${esc(task.display_name || task.task_id)}">${esc(task.display_name || task.task_id)}</button></td>
         <td class="muted" title="${esc(formatTimestamp(task.created_at))}"><span class="truncate created-cell">${esc(formatTimestamp(task.created_at))}</span></td>
-        <td>${badge(task.process_status)}</td>
+        <td>${badge(task.status || task.process_status)}<div class="muted" style="white-space:pre-line;overflow-wrap:anywhere" title="${esc(task.management_root || '')}">${esc(globalThis.UCAgentShell?.taskSummary?.(task) || '')}</div></td>
         <td title="${esc(dutCell.title)}">${dutCell.html}</td>
         <td title="${esc(task.pid || '—')}"><span class="truncate">${task.pid || '—'}</span></td>
         <td title="${esc(task.client_id)}"><span class="truncate registered-cell">${esc(task.client_id)}</span></td>
@@ -673,9 +653,9 @@ async function openTaskHistory(taskId, kind, after='', before='') {
   title.textContent = `${taskId}: ${kind}`; target.document.body.append(title);
   for (const row of rows) {
     const link = target.document.createElement('a');
-    link.textContent = `${row.client_id} ${row.sub_id || ''} ${row.status || row.process_status || ''}`;
+    link.textContent = `${row.client_id} ${row.sub_id || ''} ${row.sub_attempt ? 'attempt '+row.sub_attempt : ''} ${row.status || row.process_status || ''}`;
     link.href = `/task/history/?task=${encodeURIComponent(taskId)}&client=${encodeURIComponent(row.client_id)}`
-      + (row.sub_id ? `&sub=${encodeURIComponent(row.sub_id)}` : '');
+      + (row.sub_id ? `&sub=${encodeURIComponent(row.sub_id)}&attempt=${row.sub_attempt}` : '');
     link.target = '_blank';
     const line = target.document.createElement('p'); line.append(link); target.document.body.append(line);
   }
@@ -698,6 +678,7 @@ async function showTask(taskId, updateUrl = true) {
     if (updateUrl) {
       const url = new URL(window.location.href);
       url.searchParams.set('task_id', taskId);
+      url.searchParams.delete('expected_client_id');
       url.hash = '';
       history.pushState(null, '', url);
     }
@@ -710,6 +691,21 @@ async function showTask(taskId, updateUrl = true) {
     const data = await api(`/api/task/${encodeURIComponent(taskId)}?include_logs=false`);
     if (generation !== detailGeneration) return;
     task = data.task;
+    const query = new URL(window.location.href).searchParams;
+    const expected = query.get('expected_client_id');
+    if (query.get('task_id') === taskId && expected && task.client_id !== expected) {
+      const detail = document.getElementById('task-detail');
+      detail.textContent = 'The task now has a different execution. ';
+      const historyLink = document.createElement('a');
+      historyLink.href = '/task/history/?' + new URLSearchParams({task:taskId, client:expected});
+      historyLink.textContent = 'View the requested execution';
+      const currentLink = document.createElement('a');
+      currentLink.href = '/task/?task_id=' + encodeURIComponent(taskId);
+      currentLink.textContent = 'Review current task';
+      detail.append(historyLink, ' · ', currentLink);
+      setTaskLogs('Execution changed.', true);
+      return;
+    }
     const terminal = terminalTarget(task);
     const detail = document.getElementById('task-detail');
     detail.innerHTML = `
@@ -717,7 +713,8 @@ async function showTask(taskId, updateUrl = true) {
         <div class="detail-meta">
           <strong>Task ID</strong><div><code>${esc(task.task_id)}</code></div>
           ${task.display_name ? `<strong>Task name</strong><div>${esc(task.display_name)}</div>` : ''}
-          <strong>Status</strong><div>${badge(task.process_status)}</div>
+          <strong>Status</strong><div>${badge(task.status || task.process_status)}<div class="muted" style="white-space:pre-line;overflow-wrap:anywhere" title="${esc(task.management_root || '')}">${esc(globalThis.UCAgentShell?.taskSummary?.(task) || '')}</div></div>
+          <strong>Management root</strong><div><code>${esc(task.management_root || "—")}</code></div>
           ${isWaitingTask(task) ? `<strong>Queue</strong><div>#${esc(task.queue_position || '—')} of the launch queue — starts automatically in submission order when a task slot frees up${maxTaskCount ? ` (max parallel: ${maxTaskCount})` : ''}</div>` : ''}
           <strong>Created</strong><div>${esc(formatTimestamp(task.created_at))}</div>
           <strong>Started</strong><div>${esc(formatTimestamp(task.started_at))}</div>
@@ -732,7 +729,7 @@ async function showTask(taskId, updateUrl = true) {
         <div>
           ${task.actions.progress ? `<a class="btn" href="${esc(task.actions.progress)}" target="_blank">Saved progress</a>` : ''}
           ${task.actions.history ? `<a class="btn" href="${esc(task.actions.history)}" target="_blank">View execution</a>` : ''}
-          ${task.actions.resume || task.actions.retry_preparation ? `<button class="btn btn-primary" onclick="resumeTask('${esc(task.task_id)}','${esc(task.client_id)}',${Boolean(task.actions.retry_preparation)},this)">${task.actions.retry_preparation ? 'Retry preparation' : 'Resume task'}</button>` : ''}
+          ${task.actions.launch ? `<a class="btn btn-primary" href="${esc(task.actions.launch)}">${task.actions.retry_preparation ? 'Retry preparation in Launch' : 'Resume task in Launch'}</a>` : ''}
           ${task.actions.blockers?.length ? `<p class="err">${esc(task.actions.blockers.join(' '))}</p>` : ''}
           ${task.error ? `<p class="err">${esc(task.error)}</p>` : ''}
           <strong>History</strong>
@@ -799,7 +796,7 @@ function queueItemHtml(task, index) {
       <span class="queue-actions">
         <button class="btn" onclick="moveWaitingTask('${esc(taskId)}', -1)" ${first ? 'disabled' : ''} title="Start earlier">▲</button>
         <button class="btn" onclick="moveWaitingTask('${esc(taskId)}', 1)" ${last ? 'disabled' : ''} title="Start later">▼</button>
-        ${showDeleteControls ? `<button class="btn btn-danger" onclick="cancelWaitingTask('${esc(taskId)}','${esc(task.client_id)}')" title="Cancel this waiting task">Cancel</button>` : ''}
+        ${UCAgentShell.taskButtons(task, showDeleteControls)}
       </span>
     </li>`;
 }
@@ -885,65 +882,15 @@ function queueDragEnd() {
     .forEach((item) => item.classList.remove('dragging', 'drag-over'));
 }
 
-async function cancelWaitingTask(taskId, clientId) {
-  if (!requireDeleteControls()) return;
-  if (!confirm(`Cancel waiting task ${taskId}? The task record will be removed.`)) return;
+async function runTaskAction(button) {
+  const {task, action} = button.dataset;
   try {
-    await api(`/api/task/${encodeURIComponent(taskId)}?expected_client_id=${encodeURIComponent(clientId)}`, { method: 'DELETE' });
-    if (currentTaskId === taskId) {
-      clearCurrentTaskSelection('Waiting task cancelled.');
-    }
+    if (!await UCAgentShell.runTaskAction(button, api)) return;
+    if (currentTaskId === task && ['delete', 'cancel'].includes(action)) clearCurrentTaskSelection();
     await loadTasks();
-  } catch (err) {
-    alert(err.message);
-  }
-}
-
-/** Recover a finished execution or explicitly retry its failed preparation. */
-async function resumeTask(taskId, clientId, retryPreparation, button) {
-  button.disabled = true;
-  try {
-    const data = await api('/api/relaunch', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({task_id: taskId, expected_client_id: clientId, retry_preparation: retryPreparation}),
-    });
-    if (data.status === 'failed') throw new Error(data.task.error || 'Task recovery failed');
-    await loadTasks();
-    if (currentTaskId === taskId) await showTask(taskId);
+    if (currentTaskId === task) await showTask(task);
   } catch (error) {
     alert(error.message);
-  } finally {
-    button.disabled = false;
-  }
-}
-
-async function stopTask(taskId, clientId) {
-  if (!requireDeleteControls()) return;
-  if (!confirm(`Stop task ${taskId}?`)) return;
-  try {
-    await api(`/api/task/${encodeURIComponent(taskId)}/stop`, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({force: false, expected_client_id: clientId})
-    });
-    await loadTasks();
-    if (currentTaskId === taskId) await showTask(taskId);
-  } catch (err) {
-    alert(err.message);
-  }
-}
-
-async function deleteTask(taskId, clientId) {
-  if (!requireDeleteControls()) return;
-  if (!confirm(`Delete task record ${taskId}?`)) return;
-  try {
-    await api(`/api/task/${encodeURIComponent(taskId)}?expected_client_id=${encodeURIComponent(clientId)}`, { method: 'DELETE' });
-    if (currentTaskId === taskId) {
-      clearCurrentTaskSelection();
-    }
-    await loadTasks();
-  } catch (err) {
-    alert(err.message);
   }
 }
 
@@ -1004,7 +951,6 @@ if (initialHashTaskId) currentTaskId = initialHashTaskId;
 loadTasks();
 if (initialHashTaskId) showTask(initialHashTaskId);
 </script>
-<script src="/static/share/ucagent-shell.js"></script>
 <script>
 window.UCAgentShell.init({actionsSelector:'#uc-shell-header-actions',metaUrl:'/api/ui-meta'});
 </script>

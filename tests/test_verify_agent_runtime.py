@@ -165,24 +165,15 @@ def test_default_config_disables_stalled_checker_pause():
 
 
 def test_swarm_launch_does_not_force_human_check():
-    """Keep the example human-check injection documented but inactive."""
+    """Deployment configures the executor and cluster without editing task stages."""
+    from pathlib import Path
+    import re
 
-    makefile_path = os.path.join(current_dir, "..", "make", "master.mk")
-    with open(makefile_path, encoding="utf-8") as makefile_handle:
-        makefile = makefile_handle.read()
-    override = (
-        "--override launch.default_args.extra_args[0:0]=@base64:"
-        "LS1vdmVycmlkZQpzdGFnZVstMV0ubmVlZF9odW1hbl9jaGVjaz1UcnVl"
-    )
-    active_lines = [
-        line for line in makefile.splitlines() if not line.lstrip().startswith("#")
-    ]
-
-    assert override not in "\n".join(active_lines)
-    assert any(
-        override in line and line.lstrip().startswith("#")
-        for line in makefile.splitlines()
-    )
+    makefile = (Path(current_dir).parent / "make/master.mk").read_text().replace("\\\n", " ")
+    overrides = next(line for line in makefile.splitlines() if line.startswith("SWARM_OVERRIDE :="))
+    keys = re.findall(r"--override\s+([^=\s]+)=", overrides)
+    assert "launch.default_args.launch_mode" in keys
+    assert all(key.startswith("launch.cluster.") or key == "launch.default_args.launch_mode" for key in keys)
 
 
 @pytest.mark.parametrize("value", [True, -1, 1.5, "3", None])

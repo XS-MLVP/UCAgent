@@ -87,6 +87,18 @@ def _validate_id(value: Any, label: str = "id") -> str:
     return value
 
 
+def backup_location(entry, target):
+    """The run, operation and relative target fully determine the archive location."""
+    run_id = _validate_id(entry.get("run_id"), "run_id")
+    root = Path("tmp/inc_runs") / run_id / "history"
+    if entry["operation"] == "deploy":
+        root /= _validate_id(entry["id"])
+    path = Path(target)
+    if path.is_absolute() or ".." in path.parts or not path.name:
+        raise JsonStoreError("A backup target must be a relative file path")
+    return root / "before" / path
+
+
 def validate_document(relative: str, value: Any) -> dict[str, Any]:
     """Validate the stable envelope and the document-specific collection."""
     if not isinstance(value, dict):
@@ -196,6 +208,7 @@ def validate_document(relative: str, value: Any) -> dict[str, Any]:
         if not isinstance(value.get("entries"), list):
             raise JsonStoreError(f"{relative} entries must be an array")
         seen = set()
+        previous_changes = {}
         for entry in value["entries"]:
             if not isinstance(entry, dict):
                 raise JsonStoreError(f"{relative} every entry must be an object")
@@ -207,8 +220,11 @@ def validate_document(relative: str, value: Any) -> dict[str, Any]:
                 raise JsonStoreError(f"{relative} entry {entry.get('id')} status must be applied")
             if not isinstance(entry.get("approval_ids"), list) or not entry["approval_ids"]:
                 raise JsonStoreError(f"{relative} entry {entry.get('id')} requires approval_ids")
+            if not isinstance(entry.get("workflow_root"), str) or not entry["workflow_root"]:
+                raise JsonStoreError(f"{relative} entry {entry_id} requires workflow_root")
             approval_provenance = entry.get("approval_provenance")
-            if approval_provenance is not None:
+            _validate_id(entry.get("run_id"), "run_id")
+            if entry.get("operation") == "deploy" or approval_provenance is not None:
                 if not isinstance(approval_provenance, list):
                     raise JsonStoreError(
                         f"{relative} entry {entry_id} approval_provenance must be an array"
@@ -239,10 +255,10 @@ def validate_document(relative: str, value: Any) -> dict[str, Any]:
                     )
             if not isinstance(entry.get("applied_changes"), list) or not entry["applied_changes"]:
                 raise JsonStoreError(f"{relative} entry {entry.get('id')} requires applied_changes")
-            operation = entry.get("operation", "deploy")
+            operation = entry.get("operation")
             if operation not in {"deploy", "restore"}:
                 raise JsonStoreError(f"{relative} entry {entry_id} has invalid operation")
-            for field in ("run_id", "batch_id", "attempt_id"):
+            for field in ("batch_id", "attempt_id"):
                 if field in entry:
                     _validate_id(entry.get(field), field)
             if operation == "restore":
@@ -253,6 +269,7 @@ def validate_document(relative: str, value: Any) -> dict[str, Any]:
                     or not authorization.get("reason")
                     or not authorization.get("authorized_at")
                     or not authorization.get("source_repair_id")
+                    or not authorization.get("source_sha256")
                 ):
                     raise JsonStoreError(
                         f"{relative} restore entry {entry_id} requires user_authorization"
@@ -269,8 +286,21 @@ def validate_document(relative: str, value: Any) -> dict[str, Any]:
                 targets.add(target)
                 if not isinstance(change.get("sha256"), str) or len(change["sha256"]) != 64:
                     raise JsonStoreError(f"{relative} entry {entry_id} change {target} requires SHA256")
+                if (not isinstance(change.get("approval_ids"), list) or not change["approval_ids"]
+                        or any(item not in entry["approval_ids"] for item in change["approval_ids"])):
+                    raise JsonStoreError(f"{relative} entry {entry_id} requires per-file approval_ids")
+                if operation == "restore":
+                    prior = previous_changes.get(authorization["source_repair_id"])
+                    if (entry["run_id"] != entry_id or len(entry["applied_changes"]) != 1
+                            or prior is None or prior["target"] != target
+                            or prior["root"] != entry["workflow_root"]
+                            or prior["backup"].get("path") != change.get("source")
+                            or prior["backup"].get("sha256") != authorization["source_sha256"]
+                            or authorization["source_sha256"] != change["sha256"]
+                            or prior["approval_ids"] != change["approval_ids"]):
+                        raise JsonStoreError(f"{relative} restore {entry_id} does not match the authorized backup")
                 change_provenance = change.get("approval_provenance")
-                if change_provenance is not None:
+                if operation == "deploy" or change_provenance is not None:
                     if not isinstance(change_provenance, list):
                         raise JsonStoreError(
                             f"{relative} entry {entry_id} change {target} approval_provenance must be an array"
@@ -306,6 +336,10 @@ def validate_document(relative: str, value: Any) -> dict[str, Any]:
                         f"{relative} entry {entry_id} change {target} has invalid supersedes record"
                     )
                 backup = change.get("backup")
+                previous_changes[f"{entry_id}::{target}"] = {
+                    "root": entry["workflow_root"], "target": target,
+                    "approval_ids": change["approval_ids"], "backup": backup or {},
+                }
                 if backup is not None:
                     if not isinstance(backup, dict) or not isinstance(backup.get("existed"), bool):
                         raise JsonStoreError(
@@ -314,13 +348,7 @@ def validate_document(relative: str, value: Any) -> dict[str, Any]:
                     if backup["existed"]:
                         if (
                             not isinstance(backup.get("path"), str)
-                            or not (
-                                backup["path"].startswith("tmp/change_history/")
-                                or (
-                                    backup["path"].startswith("tmp/inc_runs/")
-                                    and "/history/" in backup["path"]
-                                )
-                            )
+                            or backup["path"] != backup_location(entry, target).as_posix()
                             or not isinstance(backup.get("sha256"), str)
                             or len(backup["sha256"]) != 64
                             or not backup.get("created_at")
@@ -332,24 +360,6 @@ def validate_document(relative: str, value: Any) -> dict[str, Any]:
                             raise JsonStoreError(
                                 f"{relative} entry {entry_id} change {target} deleted backup lacks reason"
                             )
-                review = change.get("review")
-                if review is not None:
-                    if not isinstance(review, dict) or review.get("decision") not in {
-                        "approved",
-                        "rejected",
-                        "deferred",
-                    }:
-                        raise JsonStoreError(
-                            f"{relative} entry {entry_id} change {target} has invalid review decision"
-                        )
-                    if not review.get("reason") or not review.get("reviewed_at"):
-                        raise JsonStoreError(
-                            f"{relative} entry {entry_id} change {target} review requires reason and reviewed_at"
-                        )
-                    if review.get("sha256") != change["sha256"]:
-                        raise JsonStoreError(
-                            f"{relative} entry {entry_id} change {target} review SHA256 must match deployment"
-                        )
     elif relative == "eval/audit.json":
         if not isinstance(value.get("events"), list):
             raise JsonStoreError(f"{relative} events must be an array")
@@ -495,6 +505,13 @@ def document_record_template(relative: str) -> dict[str, Any]:
             },
             "note": "Pass only the record object to create/upsert; never pass the whole JSON document.",
         }
+        if report_type in {"flow", "incremental"}:
+            template["finding_template"]["rule_id"] = "exact rule_id for a static audit finding"
+            template["finding_template"]["requirement_refs"] = ["violated requirement or guide section"]
+            template["note"] += (
+                " For each static audit finding, copy its rule_id and include the original path and "
+                "location together in one source evidence item. Omit rule_id for other findings."
+            )
         if report_type == "checkers":
             template["record"]["checks"][0]["evidence"].append(
                 {

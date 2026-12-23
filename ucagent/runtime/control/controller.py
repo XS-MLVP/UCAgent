@@ -89,7 +89,8 @@ class Controller:
         """Queue guidance through the existing planning-boundary instruction contract."""
         service = getattr(self.agent, "multi_agent", None)
         if service is None:
-            if self.agent.cfg.get_value("runtime_options.agent_mode", "single") != "single":
+            if (getattr(self.agent, "global_service", None) is not None
+                    or self.agent.cfg.get_value("runtime_options.agent_mode", "single") != "single"):
                 raise ControlError("unsupported_mode", "Guidance requires a Single or Super task")
             self.agent.queue_guidance(message)
             return {"accepted": True}
@@ -150,7 +151,7 @@ class Controller:
         if resume and (not approved or session is None):
             raise ControlError("invalid_argument", "Resuming requires approval and a command session.")
         stages = self._stage_coordinator()
-        after = (lambda: self.start_operation("continue", {}, session)) if resume else None
+        after = (lambda: self.start_operation("loop", {}, session)) if resume else None
         with stages.mutation("human", expected_revision=expected_revision, target_index=index, after=after) as ticket:
             stage = self._stage(index)
             if stage.is_completed() or stage.is_skipped():
@@ -306,6 +307,9 @@ class Controller:
     def mission_info(self, *, include_outcomes=True):
         """Describe stage flags and outcomes without terminal color or layout."""
         manager = self.agent.stage_manager
+        # Read before collecting rows/outcomes. An interleaved mutation must
+        # invalidate this view, never lend its newer revision to older flags.
+        revision = manager.control_revision
         stages = public_data(manager.status(include_details=False)["stage_list"])
         current = manager.get_current_stage()
         for row, stage in zip(stages, manager.stages):
@@ -319,6 +323,7 @@ class Controller:
             if include_outcomes:
                 row["outcome"] = public_data(stage.get_stage_outcome()) if index <= manager.stage_index else None
         return {"mission_name": self.agent.cfg.get_value("mission.name", "None"), "current_index": manager.stage_index,
+                "control_revision": revision,
                 "enable_llm_fail_suggestion": manager.llm_fail_suggestion is not None,
                 "enable_llm_pass_suggestion": manager.llm_pass_suggestion is not None,
                 "stages": stages}
@@ -397,7 +402,8 @@ class Controller:
 
     def messages_reset(self, force=False):
         """Delegate history reset to the backend and return its resulting statistics."""
-        self.agent.backend.reset_chat(force=force)
+        if self.agent.backend is not None:
+            self.agent.backend.reset_chat(force=force)
         return self.messages_info()
 
     def messages_config(self, key=None, value=None):

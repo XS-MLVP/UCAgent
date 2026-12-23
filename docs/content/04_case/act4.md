@@ -17,8 +17,9 @@ ACT4 是需要单独安装的应用，用于生成与审查 RISC-V ACT4 测试�
 
 运行前需准备 Python 3.11+、Git、`codex` CLI 及模型授权。以下命令均在 UCAgent 仓库根目录执行。示例 YAML 中的 `workspace: ../../../../output/act4-Sstc` 相对于配置文件解析，指定的运行根目录是仓库下的 `output/act4-Sstc/`。
 
+使用开发版时，先按[同源码配套安装](../01_start/00_installation.md#local-wheels)，再从校验应用开始执行。已安装 `UCAgent>=2.6.0,<4.0.0` 正式版时，运行以下命令。
+
 ```bash
-python3 -m pip install .
 python3 -m pip install ./ucagent/applications/ACT4
 ucagent --validate-plugin act4
 act4-run ucagent/applications/ACT4/examples/generation.yaml --print-command

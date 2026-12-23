@@ -48,6 +48,8 @@ def prepare_new_task(*, workspace_root, source, dut, workflow_ref, workflow,
     source = Path(source).expanduser().resolve(strict=True)
     if not source.is_dir():
         raise ValueError("DUT source must be a directory")
+    from ucagent.runtime.task_store import TaskStore
+    TaskStore.validate_workspace(workspace_root)
     preparation_options(workflow, options or {})
     task_id, target = allocate_task_workspace(workspace_root, dut, workflow_ref, task_name)
     job = task_preparation(task_id=task_id, workspace=target, mode="single",

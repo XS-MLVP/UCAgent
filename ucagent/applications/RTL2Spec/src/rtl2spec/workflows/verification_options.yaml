@@ -1,0 +1,23 @@
+# Optional settings forwarded to the independent ToffeeUT mission.
+# A null declaration here never replaces a default in the downstream workflow.
+runtime_options:
+  ut_task: null
+  ut_task_stages: null
+  ut_case_followup: null
+  ut_followup_cases: null
+  ut_document_mode: null
+  ut_documents: null
+  ut_rtl_dirs: null
+  ut_dut_package: null
+  ut_simulator: null
+  ut_native_build_recipe: null
+  ut_run_seed: null
+  ut_waveform_readers: null
+  ut_workers: null
+  ut_timeout: null
+  ut_reference_model: null
+  ut_mock_components: null
+  ut_line_coverage: null
+  ut_native_coverage_thresholds: null
+  ut_human_env_spec_review: null
+  ut_human_env_review: null

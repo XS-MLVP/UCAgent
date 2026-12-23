@@ -32,15 +32,15 @@ def validate_launch_config(context):
     """Validate private launch transport without including its values in diagnostics."""
     if (not isinstance(context, dict) or set(context) != {"layers", "overrides"}
             or not isinstance(context["layers"], list) or not isinstance(context["overrides"], list)):
-        raise ValueError("Invalid private launch configuration; restart this task from Global")
+        raise ValueError("Invalid private launch configuration; resubmit this task through Master")
     for layer in context["layers"]:
         if (not isinstance(layer, dict) or set(layer) != {"source", "kind", "values"}
                 or not isinstance(layer["source"], str) or layer["kind"] != "file"
                 or not isinstance(layer["values"], dict)):
-            raise ValueError("Invalid private launch source layer; restart this task from Global")
+            raise ValueError("Invalid private launch source layer; resubmit this task through Master")
     if any(not isinstance(item, dict) or any(not isinstance(key, str) for key in item)
            for item in context["overrides"]):
-        raise ValueError("Invalid private launch overrides; restart this task from Global")
+        raise ValueError("Invalid private launch overrides; resubmit this task through Master")
     return context
 
 
@@ -145,7 +145,7 @@ class Config:
         """
         result = {}
         for key, value in self.__dict__.items():
-            if key in {"_freeze", "_loaded_config_files", "_config_sources", "_execution_scope", "_execution_origins", "_explicit_overrides", "_config_layers", "_execution_resolved", "_plugin_config_sections"}:
+            if key in {"_freeze", "_loaded_config_files", "_config_sources", "_execution_scope", "_execution_origins", "_explicit_overrides", "_config_layers", "_execution_resolved", "_plugin_config_sections", "_runtime_option_names"}:
                 continue
             if isinstance(value, Config):
                 result[key] = value.as_dict()
@@ -381,7 +381,7 @@ class Config:
         for token in tokens[:-1]:
             if isinstance(token, str):
                 if (isinstance(current, Config) and not current.has_attr(token) and value is not _DELETE_OVERRIDE
-                        and tokens[0] in {"common", "single", "multi", "agent_run"}):
+                        and tokens[0] in {"common", "single", "multi", "global", "management", "launch", "agent_run"}):
                     setattr(current, token, Config())
                 current = self._get_config_attr(current, token)
             else:
@@ -984,6 +984,9 @@ def _merge_config_file(cfg, config_file, loaded_configs, renderer=None, loading_
                                application_root=include_root)
 
         resolved = renderer.resolve_layer(data)
+        if any(value is not None and (key == "agent_run" or key.startswith("agent_run."))
+               for key, value in flatten_config_values(resolved).items()):
+            raise ValueError(f"agent_run is reserved for the launcher. Remove it from {config_file}.")
         if renderer.discover or renderer.pending:
             # Positions only become meaningful after all list splices have been rendered.
             resolved = {
@@ -1070,7 +1073,6 @@ def resolve_user_config_file(config_file, user_home, lang, *, cwd=None):
     return find_file_in_paths(target_file, [
         *search,
         os.path.join(user_home, '.ucagent'),
-        os.path.join(os.path.dirname(__file__), f"../launcher/presets/{lang}"),
     ])
 
 
@@ -1114,12 +1116,6 @@ def get_config(
     user_config_file = os.path.abspath(os.path.join(user_home, '.ucagent/setting.yaml'))
     if os.path.isfile(user_config_file):
         _merge_config_file(cfg, user_config_file, loaded_configs, renderer)
-    else:
-        info(f"User config file '{user_config_file}' not found, touch an empty one.")
-        os.makedirs(os.path.dirname(user_config_file), exist_ok=True)
-        with open(user_config_file, 'w') as f:
-            f.write("# UCAgent user configuration file\n")
-        loaded_configs.append(user_config_file)
 
     # 3. load lang config
     lang = cfg.get_value('lang', 'zh')
@@ -1145,6 +1141,7 @@ def get_config(
     # workflow, or the default workflow the launcher resolved from the
     # application selection and passed here as a plain file path. Its mission
     # prompts extend framework values. None means framework-only configuration.
+    workflow_start = len(cfg.__dict__["_config_layers"])
     if workflow_config_file is not None:
         workflow_config_path = os.path.abspath(os.fspath(workflow_config_file))
         if not os.path.isfile(workflow_config_path):
@@ -1160,6 +1157,17 @@ def get_config(
             append_keys=WORKFLOW_APPEND_KEYS,
         )
 
+    # Only the framework and the selected workflow (including its fragments)
+    # declare option names. User files and CLI overrides supply values.
+    layers = cfg.__dict__["_config_layers"]
+    if any("runtime_options.agent_model_enabled" in flatten_config_values(layer["values"])
+           for layer in layers[workflow_start:]):
+        raise ValueError("agent_model_enabled is a framework option. Set it in task configuration.")
+    declarations = [layers[0], *layers[workflow_start:]]
+    option_names = {path.split(".", 2)[1] for layer in declarations
+                    for path in flatten_config_values(layer["values"]) if path.startswith("runtime_options.")}
+    object.__setattr__(cfg, "_runtime_option_names", option_names)
+
     # 5. A declared task inherits its management settings before its own overrides.
     identity = None
     if workspace is not None:
@@ -1167,7 +1175,7 @@ def get_config(
         if (root / ".ucagent/workspace.json").is_file():
             from .workspace_identity import read_workspace_identity
             identity = read_workspace_identity(root)
-            if identity["mode"] in {"single", "super"}:
+            if identity["kind"] == "workflow":
                 inherited = root.parent / ".ucagent/setting.yaml"
                 if inherited.is_file():
                     _merge_config_file(cfg, str(inherited), loaded_configs, renderer)
@@ -1229,6 +1237,6 @@ def discovery_overrides(
 
 def _is_discovery_key(key):
     """Identify settings consumed while selecting a task or a launch mode."""
-    return key in {"lang", "workflow", "workflow_config_file", "applications", "plugin", "plugin.selectors", "plugin.search_paths", "runtime_options", "agent_run", "multi"} or key.startswith(
-        ("applications[", "plugin.selectors[", "plugin.search_paths[", "runtime_options.", "agent_run.", "multi.global.")
+    return key in {"lang", "workflow_config_file", "applications", "plugin", "plugin.selectors", "plugin.search_paths", "runtime_options", "agent_run", "multi", "global", "launch", "management", "master_api"} or key.startswith(
+        ("applications[", "plugin.selectors[", "plugin.search_paths[", "runtime_options.", "agent_run.", "global.", "multi.", "management.", "launch.", "master_api.")
     )

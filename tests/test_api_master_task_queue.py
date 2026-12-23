@@ -8,6 +8,7 @@ import time
 from contextlib import contextmanager
 from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -34,7 +35,7 @@ def _queue_server(max_task_count):
     with tempfile.TemporaryDirectory() as master_ws:
         cfg = Config({
             "launch": {"file_browser_roots": [], "default_args": {"launch_mode": ["process"]}},
-            "master_api": {"max_task_count": max_task_count},
+            "management": {"max_task_count": max_task_count},
         }).freeze()
         server = MasterApiServer(workspace=master_ws, cfg=cfg)
         yield server
@@ -75,7 +76,7 @@ def _launch(client, ws, task_name="task"):
     return response.json()
 
 
-def test_max_task_count_reads_config_and_falls_back_to_default():
+def test_max_task_count_defaults_only_when_omitted():
     with tempfile.TemporaryDirectory() as master_ws:
         server = MasterApiServer(workspace=master_ws)
         assert server._max_task_count() == 100
@@ -83,20 +84,19 @@ def test_max_task_count_reads_config_and_falls_back_to_default():
 
         cfg = Config({
             "launch": {"file_browser_roots": []},
-            "master_api": {"max_task_count": 3},
+            "management": {"max_task_count": 3},
         }).freeze()
         server = MasterApiServer(workspace=master_ws, cfg=cfg)
         assert server._max_task_count() == 3
         server.stop()
 
-        for invalid in ("abc", 0, -2, None):
+        for invalid in ("abc", "3", True, 0, -2, None):
             cfg = Config({
                 "launch": {"file_browser_roots": []},
-                "master_api": {"max_task_count": invalid},
+                "management": {"max_task_count": invalid},
             }).freeze()
-            server = MasterApiServer(workspace=master_ws, cfg=cfg)
-            assert server._max_task_count() == 100
-            server.stop()
+            with pytest.raises(ValueError, match="max_task_count"):
+                MasterApiServer(workspace=master_ws, cfg=cfg)
 
 
 def test_launch_queues_when_saturated_and_dispatches_in_order():
@@ -171,7 +171,8 @@ def test_new_submission_queues_behind_existing_waiters():
             assert server._tasks[ws3["task_id"]]["process_status"] == "waiting"
 
 
-def test_delete_waiting_registered_task_preserves_project_directory():
+def test_cancel_waiting_registered_task_preserves_project_directory():
+    """Cancelling a prepared launch keeps its workspace available for resume."""
     with _queue_server(1) as server:
         client = TestClient(server._app)
         ws1 = ready_workspace(server)
@@ -185,13 +186,15 @@ def test_delete_waiting_registered_task_preserves_project_directory():
         ws2_dir = ws2["workspace_dir"]
         assert os.path.isdir(ws2_dir)
 
-        response = client.delete(f"/api/task/{ws2['task_id']}", params={"expected_client_id": server._tasks[ws2["task_id"]]["client_id"]})
+        response = client.post(f"/api/task/{ws2['task_id']}/cancel", json={"expected_client_id": server._tasks[ws2["task_id"]]["client_id"]})
 
         assert response.status_code == 200
-        assert response.json()["removed_workspace_dir"] == ""
+        assert response.json()["cancelled"] == ws2["task_id"]
         assert os.path.isdir(ws2_dir)
         assert ws2["workspace_id"] in server._workspaces
-        assert ws2["task_id"] not in server._tasks
+        retained = server._tasks[ws2["task_id"]]
+        assert retained["process_status"] == "stopped" and retained["task_outcome"] == "cancelled"
+        assert not server.management.waiting_tasks()
 
 
 def test_stop_waiting_task_leaves_record_and_workspace_for_relaunch():
@@ -336,7 +339,7 @@ def test_stale_or_invalid_queue_window_preserves_surviving_order():
                 _launch(client, workspace)
         first, removed, last = server._waiting_tasks()
         key = removed["task_id"]
-        assert client.delete(f"/api/task/{key}", params={"expected_client_id": removed["client_id"]}).is_success
+        assert client.post(f"/api/task/{key}/cancel", json={"expected_client_id": removed["client_id"]}).is_success
         for stale in (key, {}, [], None):
             response = client.post("/api/tasks/waiting/order", json={
                 "window": True, "task_ids": [last["task_id"], stale, first["task_id"]]})

@@ -61,10 +61,21 @@ def wait_for_pty_exit():
 
 
 @pytest.fixture
-def cli_runtime(tmp_path):
+def local_worker(monkeypatch):
+    """Keep patched factories and local plugin hooks in this process for unit tests."""
+    from master_workspace_fixture import allocated_launch
+    from ucagent.launcher import launch
+    original = launch.prepare_launch
+    monkeypatch.setattr(launch, "prepare_launch",
+                        lambda request, **kwargs: original(allocated_launch(request), **kwargs))
+    monkeypatch.setattr("ucagent.launcher.submission.submit_cli", lambda request, args: None)
+
+
+@pytest.fixture
+def cli_runtime(tmp_path, local_worker):
     """Isolate argument-plumbing tests; real CLI lifecycle lives in test_runtime_cli."""
     with patch("ucagent.runtime.host.RuntimeHost") as factory, patch("ucagent.interfaces.terminal.console.Console") as console, \
-         patch("ucagent.launcher.launch.configure_agent_sessions"), \
+         patch("ucagent.launcher.global_agent.configure_agent_sessions"), patch("ucagent.launcher.launch.configure_workflow_execution"), \
          patch("ucagent.runtime.executions.prepare_run", return_value=True), \
          patch("ucagent.runtime.executions.publish_owner"):
 
