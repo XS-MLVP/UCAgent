@@ -47,6 +47,7 @@ class ArtifactArgs(AgentArgs):
 
 class GlobalTool(UCTool):
     """Adapt strict model arguments to the authorized Global service actions."""
+    budget_category: str = Field(default="control", exclude=True)
     service: Any = Field(exclude=True)
     action: str = Field(exclude=True)
 

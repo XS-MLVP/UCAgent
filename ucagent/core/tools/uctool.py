@@ -9,6 +9,7 @@ from pydantic import Field, BaseModel, ConfigDict, PrivateAttr, ValidationError,
 from typing import Callable, Optional, Any
 from anyio import CancelScope, to_thread
 from mcp.server.mcpserver import Context
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase, FuncMetadata
 from mcp.server.mcpserver.tools import Tool as MCPTool
 from ucagent.util.output import output_source, publish_output
@@ -52,6 +53,101 @@ class ForbidExtraArgModelBase(ArgModelBase):
     """MCP argument model base that rejects undeclared tool arguments."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
+
+
+class _ToolCallAudit:
+    """Shared ledger telemetry and budget governance lifecycle for invoke/ainvoke."""
+
+    __slots__ = (
+        "tool", "ledger", "governor", "should_record", "should_govern",
+        "raw_args", "started_wall", "started_mono", "entry_stage_index",
+        "args_chars", "args_sha", "lease",
+    )
+
+    def __init__(self, tool: "UCTool", input):
+        from ucagent.core.tools.ledger import is_nested_ledger_call, measure_tool_args
+
+        self.tool = tool
+        self.ledger = tool._tool_ledger
+        self.governor = tool._tool_governor
+        nested = is_nested_ledger_call()
+        self.should_record = self.ledger is not None and not nested
+        self.should_govern = self.governor is not None and self.governor.enabled and not nested
+        self.raw_args = tool._tool_arguments(input)
+        self.lease = None
+        if self.should_record:
+            self.started_wall = time.time()
+            self.started_mono = time.monotonic()
+            self.entry_stage_index = self.ledger.current_stage_index()
+            self.args_chars, self.args_sha = measure_tool_args(
+                self.raw_args, record_args_sha=self.ledger.record_args_sha
+            )
+
+    def record(self, outcome: str, result: Any = None) -> None:
+        if not self.should_record:
+            return
+        from ucagent.core.tools.ledger import measure_tool_result
+
+        self.ledger.record_call(
+            tool_name=self.tool.name,
+            started=self.started_wall,
+            duration_ms=int(round((time.monotonic() - self.started_mono) * 1000)),
+            outcome=outcome,
+            result_chars=measure_tool_result(result) if result is not None else 0,
+            args_chars=self.args_chars,
+            args_sha=self.args_sha,
+            stage_index=self.entry_stage_index,
+        )
+
+    def preflight(self, input) -> tuple[bool, Any]:
+        """Run disabled and budget admission checks; return ``(blocked, output)``."""
+        from ucagent.core.tools.budget import ToolBudgetExceeded
+
+        if self.tool.is_disabled:
+            msg = f"[ERROR] Tool ({self.tool.__class__.__name__}) is disabled. Reason: {self.tool.disable_reason}"
+            output = self.tool._error_output(input, msg)
+            self.record("disabled", output)
+            return True, output
+        if self.should_govern:
+            try:
+                action, diagnostic, self.lease = self.governor.acquire_admission(
+                    self.tool, raw_args=self.raw_args
+                )
+            except ToolBudgetExceeded:
+                self.record("budget_hard_blocked")
+                raise
+            if action == "soft_block":
+                output = self.tool._soft_budget_output(input, diagnostic)
+                self.record("budget_soft_blocked", output)
+                return True, output
+        return False, None
+
+    def enter(self):
+        if not (self.should_record or self.should_govern):
+            return None
+        from ucagent.core.tools.ledger import enter_ledger_call
+        return enter_ledger_call()
+
+    def exit(self, token) -> None:
+        if token is not None:
+            from ucagent.core.tools.ledger import exit_ledger_call
+            exit_ledger_call(token)
+
+    def finish(self, result: Any = None, *, error: BaseException | None = None, outcome: str | None = None) -> None:
+        from ucagent.core.tools.ledger import classify_tool_outcome
+
+        force_exit = self.tool.is_force_exit()
+        self.record(outcome or classify_tool_outcome(result, error=error, force_exit=force_exit), result)
+        if self.should_govern:
+            self.governor.record_outcome(
+                self.tool,
+                self.tool.classify_budget_outcome(self.raw_args, result, error=error, force_exit=force_exit),
+                lease=self.lease,
+            )
+
+    def release(self) -> None:
+        if self.lease is not None:
+            self.governor.release_lease(self.lease)
 
 
 class UCTool(BaseTool):
@@ -136,6 +232,7 @@ class UCTool(BaseTool):
         default=0,
         description="Maximum blocking-wait log interval in seconds; 0 is unlimited."
     )
+    budget_category: str = Field(default="general", exclude=True)
     capabilities: tuple[str, ...] = Field(default=(), exclude=True, description="Declared task capabilities; available only when this tool is authorized.")
     managed_artifacts: dict[str, str] = Field(default_factory=dict, exclude=True,
         description="Workspace-relative artifact roots mapped to their authorized publication/repair action. Generic file tools cannot mutate these roots.")
@@ -145,6 +242,8 @@ class UCTool(BaseTool):
     )
     _async_lock: asyncio.Lock = PrivateAttr(default=None)
     _sync_lock: Any = PrivateAttr(default_factory=threading.RLock)
+    _tool_ledger: Any = PrivateAttr(default=None)
+    _tool_governor: Any = PrivateAttr(default=None)
 
     @property
     def async_lock(self) -> asyncio.Lock:
@@ -264,6 +363,43 @@ class UCTool(BaseTool):
             status="error",
         )
 
+    def _soft_budget_output(self, input, diagnostic: dict[str, Any]):
+        """Format a soft budget convergence notice as a ToolMessage or dict."""
+        details = self._tool_call_details(input)
+        if details is None:
+            return diagnostic
+        import json
+        tool_call_id, name = details
+        return ToolMessage(
+            content=json.dumps(diagnostic, ensure_ascii=False),
+            tool_call_id=tool_call_id,
+            name=name or self.name,
+        )
+
+    @staticmethod
+    def unwrap_tool_payload(result: Any) -> tuple[Any, bool]:
+        """Unwrap a raw result or ``ToolMessage`` into ``(payload, is_error_status)``."""
+        from ucagent.core.tools.ledger import unwrap_tool_payload
+        return unwrap_tool_payload(result)
+
+    def classify_budget_outcome(
+        self,
+        raw_args,
+        result=None,
+        *,
+        error: BaseException | None = None,
+        force_exit: bool = False,
+    ) -> str:
+        """Classify a completed call as ``effective``, ``trial_error``, or ``exempt``."""
+        from ucagent.core.tools.ledger import classify_tool_outcome
+        if isinstance(error, ValidationError):
+            return "trial_error"
+        return (
+            "trial_error"
+            if classify_tool_outcome(result, error=error, force_exit=force_exit) != "ok"
+            else "effective"
+        )
+
     def _get_call_locks(self, input) -> list[asyncio.Lock]:
         tool_arguments = self._tool_arguments(input)
         if not self.call_lock_arguments or not isinstance(tool_arguments, dict):
@@ -313,9 +449,10 @@ class UCTool(BaseTool):
     @output_source("tool")
     def invoke(self, input, config = None, **kwargs):
         """Run a synchronous tool under its locks with tool-scoped output metadata."""
-        if self.is_disabled:
-            error_msg = f"[ERROR] Tool ({self.__class__.__name__}) is disabled. Reason: {self.disable_reason}"
-            return self._error_output(input, error_msg)
+        audit = _ToolCallAudit(self, input)
+        blocked, output = audit.preflight(input)
+        if blocked:
+            return output
         call_locks = self._get_sync_call_locks(input)
         acquired_locks = []
         try:
@@ -330,26 +467,43 @@ class UCTool(BaseTool):
             fc.warning(error_msg)
             for call_lock in reversed(acquired_locks):
                 call_lock.release()
-            return self._error_output(input, error_msg)
+            audit.release()
+            output = self._error_output(input, error_msg)
+            audit.record("busy", output)
+            return output
         except Exception as e:
             error_msg = f"[ERROR] Tool ({self.__class__.__name__}) acquire lock error: {str(e)}"
             fc.warning(error_msg)
             for call_lock in reversed(acquired_locks):
                 call_lock.release()
-            return self._error_output(input, error_msg)
+            audit.release()
+            output = self._error_output(input, error_msg)
+            audit.record("error", output)
+            return output
         try:
             self.call_count += 1
             self.is_in_call = True
+            token = audit.enter()
             try:
-                return super().invoke(input, config, **kwargs)
+                output = super().invoke(input, config, **kwargs)
             except ValidationError as e:
                 error_msg = f"[ERROR] Tool ({self.__class__.__name__}) invoke error: {str(e)}"
                 fc.warning(error_msg)
-                return self._error_output(input, error_msg)
+                output = self._error_output(input, error_msg)
+                audit.finish(output, error=e, outcome="error")
+                return output
+            except BaseException as exc:
+                audit.finish(error=exc)
+                raise
+            else:
+                audit.finish(output)
+                return output
             finally:
+                audit.exit(token)
                 self.is_in_call = False
                 self.last_call_time = time.time()
         finally:
+            audit.release()
             for call_lock in reversed(acquired_locks):
                 call_lock.release()
 
@@ -415,9 +569,10 @@ class UCTool(BaseTool):
     @output_source("tool")
     async def ainvoke(self, input, config = None, **kwargs):
         """Run an asynchronous tool while retaining ownership through streaming cleanup."""
-        if self.is_disabled:
-            error_msg = f"[ERROR] Tool ({self.__class__.__name__}) is disabled. Reason: {self.disable_reason}"
-            return self._error_output(input, error_msg)
+        audit = _ToolCallAudit(self, input)
+        blocked, output = audit.preflight(input)
+        if blocked:
+            return output
         call_locks = self._get_call_locks(input)
         acquired_locks = []
         try:
@@ -430,17 +585,33 @@ class UCTool(BaseTool):
             except asyncio.TimeoutError:
                 error_msg = f"[ERROR] Tool ({self.__class__.__name__}) is busy, get lock timeout ({self.lock_time_out} seconds). Please try again later."
                 fc.warning(error_msg)
-                return self._error_output(input, error_msg)
+                output = self._error_output(input, error_msg)
+                audit.record("busy", output)
+                return output
             except Exception as e:
                 error_msg = f"[ERROR] Tool ({self.__class__.__name__}) acquire lock error: {str(e)}"
                 fc.warning(error_msg)
-                return self._error_output(input, error_msg)
-            return await self._ainvoke(input, config, **kwargs)
+                output = self._error_output(input, error_msg)
+                audit.record("error", output)
+                return output
+            token = audit.enter()
+            try:
+                data = await self._ainvoke(input, config, **kwargs)
+                audit.finish(data)
+                return data
+            finally:
+                audit.exit(token)
         except Exception as e:
             error_msg = f"[ERROR] Tool ({self.__class__.__name__}) ainvoke error: {str(e)}"
             fc.warning(error_msg)
-            return self._error_output(input, error_msg)
+            output = self._error_output(input, error_msg)
+            audit.finish(output, error=e, outcome="error")
+            return output
+        except BaseException as exc:
+            audit.finish(error=exc)
+            raise
         finally:
+            audit.release()
             for call_lock in reversed(acquired_locks):
                 call_lock.release()
 
@@ -513,6 +684,24 @@ class UCTool(BaseTool):
             return
         self.pre_call_back(*args, **kwargs)
 
+    def set_tool_ledger(self, ledger):
+        """Attach a session-owned ToolLedger for top-level invocation telemetry."""
+        self._tool_ledger = ledger
+        return self
+
+    def get_tool_ledger(self):
+        """Return the attached ToolLedger, if any."""
+        return self._tool_ledger
+
+    def set_tool_governor(self, governor):
+        """Attach a session-owned ToolBudgetGovernor for soft/hard budget enforcement."""
+        self._tool_governor = governor
+        return self
+
+    def get_tool_governor(self):
+        """Return the attached ToolBudgetGovernor, if any."""
+        return self._tool_governor
+
     def set_pre_call_back(self, func):
         self.pre_call_back = func
         return self
@@ -522,6 +711,7 @@ class RoleInfo(UCTool):
     """A tool to provide role information."""
     args_schema: Optional[ArgsSchema] = EmptyArgs
     name: str = "RoleInfo"
+    budget_category: str = Field(default="control", exclude=True)
     description: str = (
         "Returns the role information of you. "
     )
@@ -599,6 +789,7 @@ def to_mcp_tool(tool: BaseTool) -> MCPTool:
         """Dispatch validated MCP arguments through the LangChain tool interface."""
         from uuid import uuid4
         from pydantic_core import to_json
+        from ucagent.core.tools.budget import ToolBudgetExceeded
         call_id = uuid4().hex
         started = time.monotonic()
 
@@ -621,6 +812,12 @@ def to_mcp_tool(tool: BaseTool) -> MCPTool:
                        content=f"{tool.name}\n{to_json(visible_arguments).decode()}")
         try:
             result = await tool.ainvoke(arguments)
+        except ToolBudgetExceeded as error:
+            import json
+            publish_output(render("error", error), source="tool", kind="result", level="ERROR",
+                           message_id=call_id + ":result", message_role="tool", tool_call_id=call_id,
+                           content=str(error))
+            raise ToolError(json.dumps(error.diagnostic, ensure_ascii=False)) from error
         except Exception as error:
             publish_output(render("error", error), source="tool", kind="result", level="ERROR",
                            message_id=call_id + ":result", message_role="tool", tool_call_id=call_id,

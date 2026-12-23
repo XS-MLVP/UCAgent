@@ -57,12 +57,35 @@ class RunToffee(ManagerTool):
     """Run real tests with the selected interpreter and expose verifiable outcomes."""
 
     name: str = "RunToffee"
+    budget_category: str = Field(default="execution", exclude=True)
     description: str = "Execute registered DUT tests and collect exact outcomes and coverage. Empty targets acquire current full evidence or reuse an applicable complete run. Exact targets execute selected cases. refresh=true forces an unfiltered full run. Optional coverage_batch validates comparison claims; coverage gaps and FAIL outcomes do not block a full. Final acceptance still requires Check."
     args_schema: type[BaseModel] = RunArgs
     manager: Any = None
     workspace: str = ""
     project: str = ""
     dut: str = ""
+
+    _TRIAL_ERROR_MARKERS = (
+        "SyntaxError",
+        "IndentationError",
+        "ImportError",
+        "ModuleNotFoundError",
+        "ERROR collecting",
+        "no tests ran",
+        "Test execution failed:",
+    )
+
+    def classify_budget_outcome(
+        self, raw_args, result=None, *, error: BaseException | None = None, force_exit: bool = False
+    ) -> str:
+        """Charge preflight, collection errors, and crashes as trial_error."""
+        outcome = super().classify_budget_outcome(raw_args, result, error=error, force_exit=force_exit)
+        if outcome != "effective":
+            return outcome
+        payload, _ = self.unwrap_tool_payload(result)
+        if isinstance(payload, str) and any(m in payload for m in self._TRIAL_ERROR_MARKERS):
+            return "trial_error"
+        return "effective"
 
     def bind(self, manager):
         """Bind once to resolved task configuration and stage cancellation ownership."""

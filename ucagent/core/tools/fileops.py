@@ -428,6 +428,7 @@ class ArgSearchText(StrictToolArgs):
 class SearchText(UCTool, BaseReadWrite):
     """Search for text in files within the workspace directory with advanced pattern matching."""
     name: str = "SearchText"
+    budget_category: str = Field(default="inspect", exclude=True)
     capabilities: tuple[str, ...] = ('search_content',)
     description: str = (
         "Search for text in files within the workspace directory with support for plain text, wildcards, and regex patterns. "
@@ -677,6 +678,7 @@ class ArgFindFiles(StrictToolArgs):
 class FindFiles(UCTool, BaseReadWrite):
     """Find files in a workspace directory matching a specific pattern."""
     name: str = "FindFiles"
+    budget_category: str = Field(default="inspect", exclude=True)
     capabilities: tuple[str, ...] = ('find_files',)
     description: str = (
         "Find files in a workspace directory matching a specific pattern. "
@@ -759,6 +761,7 @@ class ArgPathList(StrictToolArgs):
 class PathList(UCTool, BaseReadWrite):
     """List all files and directories in a workspace directory, recursively."""
     name: str = "PathList"
+    budget_category: str = Field(default="inspect", exclude=True)
     capabilities: tuple[str, ...] = ('list_files',)
     description: str = (
         "List all files and directories in a workspace directory, including subdirectories. "
@@ -858,6 +861,7 @@ class ArgReadBinFile(StrictToolArgs):
 class ReadBinFile(UCTool, BaseReadWrite):
     """Read binary content of a file in the workspace."""
     name: str = "ReadBinFile"
+    budget_category: str = Field(default="inspect", exclude=True)
     capabilities: tuple[str, ...] = ('read_file',)
     description: str = (
         "Read binary content of a file in the workspace. Supports partial reads via bytes postion start/end. "
@@ -940,6 +944,7 @@ class ArgReadTextFile(StrictToolArgs):
 class ReadTextFile(UCTool, BaseReadWrite):
     """Read lines from a text file in the workspace. (line index starts from 1)"""
     name: str = "ReadTextFile"
+    budget_category: str = Field(default="inspect", exclude=True)
     capabilities: tuple[str, ...] = ('read_file',)
     description: str = (
         "Read lines from a text file in the workspace. Supports start line and line count; "
@@ -1107,6 +1112,7 @@ class ArgEditTextFile(StrictToolArgs):
 class EditTextFile(UCTool, BaseReadWrite):
     """Create, overwrite, or append to one text file in the workspace."""
     name: str = "EditTextFile"
+    budget_category: str = Field(default="mutate", exclude=True)
     capabilities: tuple[str, ...] = ('edit_file',)
     description: str = (
         "Create or overwrite one UTF-8 text file using the required path and content "
@@ -1247,6 +1253,7 @@ class ArgCopyFile(StrictToolArgs):
 class CopyFile(UCTool, BaseReadWrite):
     """Copy a file from source to destination within the workspace."""
     name: str = "CopyFile"
+    budget_category: str = Field(default="mutate", exclude=True)
     capabilities: tuple[str, ...] = ('copy_file',)
     description: str = (
         "Copy a file from source to destination within the workspace. "
@@ -1332,6 +1339,7 @@ class ArgMoveFile(StrictToolArgs):
 class MoveFile(UCTool, BaseReadWrite):
     """Move/rename a file from source to destination within the workspace."""
     name: str = "MoveFile"
+    budget_category: str = Field(default="mutate", exclude=True)
     capabilities: tuple[str, ...] = ('move_file',)
     description: str = (
         "Move or rename a file from source to destination within the workspace. "
@@ -1424,6 +1432,7 @@ class ArgDeleteFile(StrictToolArgs):
 class DeleteFile(UCTool, BaseReadWrite):
     """Delete a file or directory in the workspace with optional recursive deletion."""
     name: str = "DeleteFile"
+    budget_category: str = Field(default="mutate", exclude=True)
     capabilities: tuple[str, ...] = ('delete_file',)
     description: str = (
         "Delete a file or directory in the workspace. "
@@ -1521,6 +1530,7 @@ class ArgCreateDirectory(StrictToolArgs):
 class CreateDirectory(UCTool, BaseReadWrite):
     """Create a directory in the workspace with optional parent directory creation."""
     name: str = "CreateDirectory"
+    budget_category: str = Field(default="mutate", exclude=True)
     capabilities: tuple[str, ...] = ('create_directory',)
     description: str = (
         "Create a directory in the workspace. "
@@ -1631,6 +1641,7 @@ class DeleteTextLines(UCTool, BaseReadWrite):
     """Delete many complete physical lines from an existing UTF-8 text file."""
 
     name: str = "DeleteTextLines"
+    budget_category: str = Field(default="mutate", exclude=True)
     capabilities: tuple[str, ...] = ('edit_file',)
     description: str = (
         "Delete multiple complete, one-based physical lines or inclusive line blocks from "
@@ -1852,6 +1863,7 @@ class ArgReplaceStringInFile(StrictToolArgs):
 class ReplaceStringInFile(UCTool, BaseReadWrite):
     """Replace exact string content in a text file with precise string matching."""
     name: str = "ReplaceStringInFile"
+    budget_category: str = Field(default="mutate", exclude=True)
     capabilities: tuple[str, ...] = ('edit_file',)
     description: str = (
         "Replace one unique occurrence of non-empty old_string in an existing UTF-8 "
@@ -2071,6 +2083,7 @@ class ArgGetFileInfo(StrictToolArgs):
 class GetFileInfo(UCTool, BaseReadWrite):
     """Get detailed information about a file or directory in the workspace."""
     name: str = "GetFileInfo"
+    budget_category: str = Field(default="inspect", exclude=True)
     capabilities: tuple[str, ...] = ('inspect_file',)
     description: str = (
         "Get detailed information about a file or directory including size, type, "

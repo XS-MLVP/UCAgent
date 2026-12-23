@@ -33,6 +33,7 @@ class ReviewUTCase(UCTool):
     """Manage a recorded case review in the same mission that ran UT."""
 
     name: str = 'ReviewUTCase'
+    budget_category: str = Field(default="execution", exclude=True)
     description: str = ('List selected cases, compare existing replays with compare_batch, check Markdown format, reproduce an exact nodeid with the original DUT, '
                         'inspect the replay with replay_wave, record its observation and analysis, optionally edit authorized candidate RTL and rebuild, '
                         'and publish checked notes beside report.md. '

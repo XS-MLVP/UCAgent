@@ -53,6 +53,13 @@ class BoundTool(UCTool):
     delegate: Any = Field(default=None, exclude=True)
     action: str = Field(default="", exclude=True)
 
+    def classify_budget_outcome(self, raw_args, result=None, *, error=None, force_exit=False) -> str:
+        """Delegate budget outcome classification to the wrapped tool when available."""
+        classifier = getattr(self.delegate, "classify_budget_outcome", None)
+        if callable(classifier):
+            return classifier(raw_args, result, error=error, force_exit=force_exit)
+        return super().classify_budget_outcome(raw_args, result, error=error, force_exit=force_exit)
+
     def display_result(self, content):
         """Project task-control replies without filtering delegated file or Checker text."""
         from .display import control_result, tool_body
@@ -198,6 +205,8 @@ class SubSession:
         self.backend = None
         self.closed = False
         self.test_tools = []
+        self.tool_ledger = None
+        self.tool_governor = None
         self.suppress_tool_result_messages = False
         from .view import SubDisplay
         self.display = SubDisplay(self)
@@ -366,7 +375,8 @@ class SubSession:
             delegate.set_block_log_intervals(self.cfg.agent.tool_block_log_min_interval,
                                             self.cfg.agent.tool_block_log_max_interval)
         self.test_tools = [BoundTool(name=t.name, description=t.description, args_schema=t.args_schema,
-                                    sub=self, delegate=t) for t in tools]
+                                    sub=self, delegate=t,
+                                    budget_category=getattr(t, "budget_category", "general")) for t in tools]
         actions = [
             ("CurrentTips", "Read your current authorized task step and its step_token.", EmptyArgs, "tips"),
             ("SubmitTaskResult", "Submit actual work and stop this sub. Stage tasks require all authorized substages "
@@ -382,13 +392,26 @@ class SubSession:
                 actions.append(("CompleteSubStage", "Validate and complete the authorized current substage with the latest step_token. "
                                 "Finish required file review before completing the last substage. "
                                 "If scope_done=true, call SubmitTaskResult directly.", SubstageArgs, "substage"))
-        self.test_tools += [BoundTool(name=n, description=d, args_schema=a, sub=self, action=k)
+        self.test_tools += [BoundTool(name=n, description=d, args_schema=a, sub=self, action=k,
+                                      budget_category="control")
                             for n, d, a, k in actions]
         for tool in self.test_tools:
             tool.set_call_time_out(self.cfg.agent.call_time_out)
             tool.set_block_log_count(self.cfg.agent.tool_block_log_count)
             tool.set_block_log_intervals(self.cfg.agent.tool_block_log_min_interval,
                                         self.cfg.agent.tool_block_log_max_interval)
+        from ucagent.core.agent.session import attach_tool_governance
+        service = getattr(self, "service", None)
+        session_id = getattr(self, "session_id", None)
+        self.tool_ledger, self.tool_governor = attach_tool_governance(
+            self.cfg,
+            self.test_tools,
+            workspace=service.workspace if service is not None else None,
+            session_id=session_id.hex if session_id is not None else None,
+            owner=getattr(self, "message_sender", "Sub"),
+            backend=self.cfg.get_value("agent.backend.key_name", getattr(self.record.profile, "backend", None) or "unknown"),
+            stage_manager=getattr(self, "stage_manager", None),
+        )
         r.available_tools = [tool.name for tool in self.test_tools]
         r.capabilities = {}
         for tool in self.test_tools:
@@ -554,7 +577,9 @@ class SubSession:
             yielded=lambda: self.record.result is not None,
             endpoint_factory=lambda: self.service.endpoint_factory,
             yield_timeout_seconds=self.cfg.agent.session.yield_timeout_seconds,
-            command=self.record.profile.command)
+            command=self.record.profile.command,
+            tool_ledger=self.tool_ledger,
+            tool_governor=self.tool_governor)
         self.ensure_active()
         prompt = self.cfg.get_value("multi.sub.prompt", "")
         system = getattr(self.parent, "_business_system_prompt", "") + "\n" + self.record.profile.system + "\n" + prompt

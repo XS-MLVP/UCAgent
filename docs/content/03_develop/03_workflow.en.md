@@ -214,4 +214,38 @@ In rounds with new validation, a stage transition, a passing check, batch progre
 
 The ordinary loop pauses at the threshold and preserves the task and artifacts. Address the failure, then enter `loop` in the console to continue. With `single.direct.autonomous_stage_work` enabled, the work list can first direct the agent to other independent work or schedule one recovery attempt. A blocked backend call remains subject to backend timeout and interruption controls.
 
+## 10. Turn Tool Ledger
+
+`tool_ledger` configures observation-only per-turn tool telemetry (both options default to `true`):
+
+```yaml
+tool_ledger:
+  enable: true
+  record_args_sha: true
+```
+
+- Each `AgentSession.run_turn()` and its top-level tool invocations are appended to `.ucagent/telemetry/tool_ledger/<session_id>.jsonl` (read-only to the LLM, created lazily on first write). Nested tool calls are deduplicated, and raw arguments and results are never stored. For managed CLI backends (such as Codex or OpenCode), one `run_turn()` wraps a full subprocess invocation and may include multiple internal LLM requests and tool calls, all grouped under that turn record.
+- When `record_args_sha` is `true`, only a truncated SHA-256 of canonicalized arguments is recorded to detect duplicate calls within a turn.
+- When enabled, `status` includes a `Tool Ledger` summary line (turn count, last/max calls per turn, and errors). Setting `tool_ledger.enable: false` creates no files and leaves runtime behavior unchanged.
+
+## 11. Categorized Tool Soft Budgets
+
+`tool_budget` configures optional, opt-in per-turn and per-stage categorized tool budgets (disabled by default):
+
+```yaml
+tool_budget:
+  enable: false
+  default_hard_overrun: 3
+  tool_categories: {}
+  turn: {}
+  stage: {}
+```
+
+- Each tool declares its own `budget_category` (core defaults cover only generic built-in tools and never hardcode application-specific tool names), overridable per tool via `tool_categories`. The `control` category is always exempt and cannot be constrained.
+- `turn` budgets are scoped to one `AgentSession.run_turn()`. For managed CLI backends (such as Codex or OpenCode), a single `run_turn()` may include multiple internal LLM requests and tool calls; turn-scoped budgets accumulate across all calls inside that `run_turn()` and reset on the next `run_turn()` or forward stage/batch progress.
+- Rules under `turn` and `stage` accept `max_effective` (effective calls), `max_trial_error` (trial-and-error/failure calls), and `hard_overrun` (soft blocks tolerated before aborting; `0` stays soft indefinitely). Individual stages may override global `stage` rules via `stage[].tool_budget`. Forward stage transitions or batch advancement reset the active budget window (including `complete(stage_args={"full_output": true})` batch advancement; backtracking to an earlier stage does not reset turn counts, and each stage retains its own usage bucket).
+- Reading an unread active-stage file from `reference_files` via `ReadTextFile` receives one serialized exempt slot keyed by `(stage_index, canonical_path)` so budgets do not deadlock stage completion gates; failed reads release the slot and count as `trial_error`, and re-reads after marking the file read obey normal budgets.
+- When a rule is reached, calls receive a `TOOL_BUDGET_CONVERGE_REQUIRED` soft convergence diagnostic without executing the tool or incrementing `call_count`. Exceeding `hard_overrun` raises `ToolBudgetExceeded` (surfaced over MCP as a `ToolError` containing the structured diagnostic JSON instead of an opaque unexpected error). When `tool_ledger` is enabled, these events are recorded as `budget_soft_blocked` and `budget_hard_blocked`.
+- When enabled, `status` includes a `Tool Budget` summary line and `get_statistics()` includes a non-mutating `tool_budget` snapshot. With `tool_budget.enable: false`, runtime behavior is unchanged.
+
 Next: Run the [Mini Example](08_mini_example.md) first, then learn [Custom Tools](05_customize.md), [Template Files](04_template.md), and [Plugins](09_plugins.md) as needed.

@@ -23,6 +23,7 @@ class RunBashCommandInput(BaseModel):
 class RunBashCommand(UCTool):
     """Tool to run bash commands in the workspace."""
     name: str = "RunBashCommand"
+    budget_category: str = Field(default="execution", exclude=True)
     description: str = (
         "Run a bash command in the terminal. "
         "Useful for running shell commands, makefiles, or other CLI tools. "

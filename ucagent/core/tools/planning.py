@@ -142,6 +142,7 @@ class ToDoPanel:
 
 
 class ToDoTool(UCTool):
+    budget_category: str = Field(default="control", exclude=True)
     todo_panel: ToDoPanel = Field(default_factory=ToDoPanel, description="Panel managing all ToDos")
     def __init__(self, todo_panel: ToDoPanel, **data):
         super().__init__(**data)

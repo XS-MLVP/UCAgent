@@ -19,7 +19,7 @@ CONFIG_SECTIONS = frozenset({
     "lang", "launch", "markdown", "master_api", "mcp_server", "multi", "plugin", "runtime_options",
     "single", "skill", "template", "template_overwrite", "tools", "tui", "un_write_dirs", "vibe_coding",
     "vmanager", "write_dirs", "mission", "applications", "workflow_config_file", "output", "stage", "manager_tools", "include",
-    "stage_groups", "stages", "seed", "_temp_cfg", "ex_tools",
+    "stage_groups", "stages", "seed", "_temp_cfg", "ex_tools", "tool_ledger", "tool_budget",
 })
 
 

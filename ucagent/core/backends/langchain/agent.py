@@ -431,7 +431,17 @@ class UCAgentLangChainBackend(AgentBackendBase):
         return self.model.temperature
 
     def get_statistics(self):
-        return self.message_statistic.get_statistics()
+        stats = self.message_statistic.get_statistics()
+        extra = {}
+        ledger = getattr(self.vagent, "tool_ledger", None)
+        if ledger is not None:
+            extra["tool_ledger"] = ledger.summary()
+        governor = getattr(self.vagent, "tool_governor", None)
+        if governor is not None:
+            extra["tool_budget"] = governor.summary()
+        if extra:
+            return {**stats, **extra}
+        return stats
 
     def token_speed(self):
         return self.cb_runtime_output.get_speed()

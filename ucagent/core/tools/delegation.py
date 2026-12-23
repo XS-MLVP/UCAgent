@@ -76,6 +76,7 @@ class StageIssueArgs(StrictModel):
 class SupervisorTool(UCTool):
     """Keep orchestration implementation out of the transport adapter."""
 
+    budget_category: str = Field(default="control", exclude=True)
     service: Any = Field(exclude=True)
     action: str = Field(exclude=True)
     delegate: Any = Field(default=None, exclude=True)

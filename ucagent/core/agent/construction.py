@@ -438,7 +438,7 @@ def assemble_backend(agent, options):
         agent._startup_cleanup.callback(close_agent_resource, agent, "Langfuse shutdown", release_trace)
         agent.langfuse_handler = CallbackHandler(public_key=public_key)
 
-    from ucagent.core.agent.session import AgentSession
+    from ucagent.core.agent.session import AgentSession, attach_tool_governance
     from ucagent.core.backends.blank import BlankBackend
     if getattr(agent, "global_agent_settings", None) is not None:
         from ucagent.core.multi_agent.global_agent.service import GlobalAgentService
@@ -453,17 +453,39 @@ def assemble_backend(agent, options):
         agent.multi_agent = MultiAgentService(agent, agent.multi_agent_settings)
         agent._startup_cleanup.callback(close_agent_resource, agent, "Sub-Agent shutdown", agent.multi_agent.drain)
         agent.test_tools = supervisor_tools(agent)
+    owner_label = (
+        getattr(agent, "message_sender", None)
+        or ("Global" if agent.global_agent_settings is not None else "Super" if agent.multi_agent_settings is not None else "Agent")
+    )
+    backend_name = backend_config.get_value(
+        "backend.key_name",
+        agent.cfg.get_value("agent.backend.key_name", agent.cfg.get_value("backend.key_name", "unknown")),
+    )
+    agent.tool_ledger, agent.tool_governor = attach_tool_governance(
+        agent.cfg,
+        agent.test_tools,
+        workspace=agent.workspace,
+        session_id=agent.session_id.hex,
+        owner=owner_label,
+        backend=backend_name,
+        stage_manager=getattr(agent, "stage_manager", None),
+    )
+    if agent.multi_agent_settings is not None:
         AgentSession(agent, directory=Path(agent.workspace) / ".ucagent" / "multi_agent" / agent.session_id.hex / "super",
                      before_turn=agent.multi_agent.before_backend_turn, before_model=agent.multi_agent.before_model,
                      yielded=agent.multi_agent.yielded, endpoint_factory=lambda: agent.multi_agent.endpoint_factory,
-                     yield_timeout_seconds=agent.cfg.agent.session.yield_timeout_seconds)
+                     yield_timeout_seconds=agent.cfg.agent.session.yield_timeout_seconds,
+                     tool_ledger=agent.tool_ledger,
+                     tool_governor=agent.tool_governor)
     if agent.multi_agent_settings is None and not isinstance(agent.backend, BlankBackend):
         from ucagent.core.agent.settings import SessionSettings
         cli = agent.cfg.get_value("agent.session", {})
         settings = SessionSettings.model_validate(cli.as_dict() if hasattr(cli, "as_dict") else cli)
         role = "global" if agent.global_agent_settings is not None else "super"
         AgentSession(agent, directory=Path(agent.workspace) / ".ucagent" / "multi_agent" / agent.session_id.hex / role,
-                     yield_timeout_seconds=settings.yield_timeout_seconds)
+                     yield_timeout_seconds=settings.yield_timeout_seconds,
+                     tool_ledger=agent.tool_ledger,
+                     tool_governor=agent.tool_governor)
     agent.backend.init()
     agent.backend.set_debug(options.debug)
     agent.set_tool_call_time_out(agent.cfg.get_value('agent.call_time_out', 300))
