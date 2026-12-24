@@ -41,7 +41,8 @@ def inspect_yaml(root: Path, path_text: str) -> dict[str, Any]:
     }
     if isinstance(data, dict):
         result["top_level_keys"] = sorted(str(key) for key in data)
-        stages = data.get("stage", data.get("stages"))
+        spec = path.name == "workflow_spec.yaml" or path.parent.name == "config_specs"
+        stages = data.get("stages" if spec else "stage")
         if stages is not None:
             result["stage_container_type"] = type(stages).__name__
             if isinstance(stages, list):

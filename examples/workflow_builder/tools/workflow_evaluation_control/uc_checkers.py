@@ -96,12 +96,12 @@ class EvaluationJsonReportChecker(Checker):
                 errors.append(f"check {check.get('id')} must explain what was observed")
             if not isinstance(check.get("evidence"), list) or not check["evidence"]:
                 errors.append(f"check {check.get('id')} must contain non-empty evidence")
-            elif run.get("contract_version", 1) >= 2 and not all(
+            elif not all(
                 isinstance(item, dict) and item.get("kind") and item.get("observation")
                 for item in check["evidence"]
             ):
                 errors.append(
-                    f"check {check.get('id')} contract v2 evidence must be structured with kind and observation"
+                    f"check {check.get('id')} evidence must be structured with kind and observation"
                 )
         findings = run.get("findings", []) if isinstance(run.get("findings"), list) else []
         for finding in findings:
@@ -129,12 +129,12 @@ class EvaluationJsonReportChecker(Checker):
                 )
             if not isinstance(finding.get("evidence"), list) or not finding["evidence"]:
                 errors.append(f"finding {finding.get('id')} lacks evidence")
-            elif run.get("contract_version", 1) >= 2 and not all(
+            elif not all(
                 isinstance(item, dict) and item.get("kind") and item.get("observation")
                 for item in finding["evidence"]
             ):
                 errors.append(
-                    f"finding {finding.get('id')} contract v2 evidence must be structured with kind and observation"
+                    f"finding {finding.get('id')} evidence must be structured with kind and observation"
                 )
         if self.expected_report_type == "checkers":
             self._validate_checker_evidence(checks, findings, errors)

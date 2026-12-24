@@ -38,8 +38,7 @@ def test_submission_status_and_cancellation_follow_real_operation(api):
     assert client.post(f"/api/operations/{operation_id}/cancel").status_code == 200
     assert host.operations.wait(operation_id, 2)["state"] == "cancelled"
     assert client.get("/api/runtime/status").json()["data"]["instance"] == "ready"
-    assert client.get("/api/pdb_status").status_code == 404
-    assert client.post("/api/interrupt").status_code == 404
+    assert client.get(f"/api/operations/{operation_id}").json()["data"]["state"] == "cancelled"
 
 
 def test_failures_authentication_and_unknown_commands_are_explicit(api):

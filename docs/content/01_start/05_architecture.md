@@ -66,7 +66,7 @@ ToffeeUT 的主验证之外还附带了几个专项入口，平时上手不用�
 | `toffee-ut:fix` | 已有验收通过的复现记录，且操作者明确授权试修；在隔离副本中试修与复验，不替代全量回归 |
 | `toffee-ut:bug_review` | 从报告准备独立调试工作区；依赖独立插件环境的 `toffee-ut prepare-review`，框架主包的新手路径不提供此辅助命令 |
 
-要续跑已有任务，只需保持工作区、DUT、工作流、配置和输出目录和上次一致；如果换了工作流，就会开启一个新任务。想基于现有的 ToffeeUT 工程重跑时，可参考 [ToffeeUT 用户指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)先备份进度，再加 `--no-history` 启动。
+续跑时使用原编号任务目录、DUT 和输出目录。任务绑定主工作流，切换到无关工作流时需从管理根新建任务。已准备的 Single UT 可原地执行支持的辅助工作流，详见[工程接入](../04_case/toffee_ut/project.md)。
 
 ### 扩展应用与 Global 选择
 

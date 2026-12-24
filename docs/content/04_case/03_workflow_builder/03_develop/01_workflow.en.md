@@ -80,7 +80,7 @@ def validate_build_config(data: dict[str, Any]) -> None:
 
 The loader accepts only YAML mappings so downstream code never fails with cryptic attribute errors on lists or scalars. `get_nested()` resolves dot-separated keys, pointing errors directly to `workflow.name` or `runtime_contract`. `validate_build_config()` checks outer shape first, then semantic constraints, and finally the central workflow spec. Keep `REQUIRED_FIELDS` limited to fields the Builder actually needs to run.
 
-The root `tmp` requirement enforces a single shared temporary directory across all components, preventing `.workflow/temp` from creeping back in. Catching cross-component invariants here at central validation is far more reliable than relying on doc reminders later.
+All components share the root `tmp/` directory for temporary files. Declare it in `directories.public`.
 
 ## Central Workflow Spec Validation
 
@@ -240,7 +240,7 @@ This group progresses from verifying the generator, to implementing one business
 
 | Step | Primary Purpose | Key Tools & Checks | Secondary Development Notes |
 | --- | --- | --- | --- |
-| `10 design_complete_runtime_configs` | Design final default, incremental, and optional evaluation configs from the central spec, specifying all variables, stages, GuideDocs, and Checker injections. | Outputs config specs and plan records; tracked via living plan appends. | Update requirements and workflow build schema first when adding a config type; do not resurrect deprecated default/empty configs. |
+| `10 design_complete_runtime_configs` | Design final default, incremental, and optional evaluation configs from the central spec, specifying all variables, stages, GuideDocs, and Checker injections. | Outputs config specs and plan records; tracked via living plan appends. | Define each new configuration type in the requirements and workflow build schema before generating its specification. |
 | `11 generate_complete_runtime_configs` | Render YAML with `WorkflowConfigGenerator` and self-audit placeholders, paths, reference ordering, and registrations via `WorkflowArtifactInspector`. | Outputs `config.yaml`, `config/inc.yaml`, etc., and audit logs; `WorkflowRuntimeConfigAuditChecker` blocks unknown variables and invalid references. | Update both pre-generation and post-generation validation in the config generator when changing placeholder rules, stage injections, or file contracts. |
 | `12 design_all_business_tool_specs` | Prepare specs and tests for every tool in `requirements_manifest.required_tools`, keeping frozen smoke cases intact. | Outputs `.workflow/tool_specs/<name>.yaml`, fixtures, and the plan record. | Cover normal, boundary, and failure paths matching each tool's contract. Place persistent test inputs in `.workflow/tool_tests/cases/`. |
 | `13 generate_all_business_tools` | Generate and register tools sequentially in dependency order using `WorkflowToolGenerator`, then implement the business logic. | Outputs tool source, registration, and generation state. | Use `create_only` to preserve completed implementations. Update shared config and state serially. |

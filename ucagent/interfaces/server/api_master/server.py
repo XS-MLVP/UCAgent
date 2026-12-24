@@ -38,6 +38,7 @@ from ucagent.interfaces.server.api_master.common import (
     _mask_secret,
     _master_log,
     _merge_launch_default_args,
+    validate_task_arguments,
     _merge_runtime_service_info,
     _normalize_launch_mode,
     _now,
@@ -366,7 +367,6 @@ class MasterApiServer(
             "workspace_id": ws.get("workspace_id", ""),
             "target_dir": target["target_dir"],
             "dut_name": task.get("dut_name", ""),
-            "selected_module": task.get("selected_module", ""),
         })
         return data
 
@@ -894,6 +894,7 @@ class MasterApiServer(
             default_args.pop("launch_mode", None)
             req = _merge_launch_default_args(req, default_args)
         validate_launch_fields(req)
+        validate_task_arguments(req.get("extra_args", []))
         if "workflow" in req and not req.get("applications"):
             raise ValueError("Select the task with applications: [application-ID:workflow-name].")
         if "applications" in req:
@@ -942,7 +943,7 @@ class MasterApiServer(
         if isinstance(workspace_base, dict):
             req["workspace_base"] = workspace_base.get(launch_mode, workspace_base.get("*", ""))
         self._ensure_launch_mode_supported(launch_mode)
-        if not str(req.get("client_id") or "").strip():
+        if not req.get("workflow") and not str(req.get("client_id") or "").strip():
             req["client_id"] = uuid.uuid4().hex
         return req
 
@@ -1007,7 +1008,6 @@ class MasterApiServer(
             owner_endpoint = f"{self._cluster_master_ip(launch_mode)}:{self.port} {req['child_access_key']}"
         automatic_bind = launch_mode == "process" and req.get("agent_role") in {"single", "super"}
         workspace_id = str(req.get("workspace_id") or "")
-        selected_module = (req.get("selected_module") or "").strip()
         req["service_requests"] = self.management.service_requests(req)
         reserved_ports = {int(service["port"]) for task in self._live_tasks()
                           if task.get("launch_mode", "process") == "process"
@@ -1092,21 +1092,21 @@ class MasterApiServer(
             }
 
         if scheduled:
+            from ucagent.runtime.management.settings import MANAGED_OPTIONS
             req["worker"] = {
+                "task_options": {option: req.get(key) for key, option in MANAGED_OPTIONS.items()},
                 "task_id": ws["task_id"], "client_id": req["client_id"], "agent_role": req["agent_role"],
                 "workspace": prepared["workspace_dir"], "dut_name": prepared["dut_name"],
                 "master": owner_endpoint, "cmd_api": req["export_cmd_api"],
                 "launch": req.get("client_launch"), "switch_config": req.get("switch_config", False)}
         task = self._create_task_record({
             "task_id": str(ws.get("task_id") or workspace_id).strip(),
-            "task_name": req.get("task_name") or selected_module,
+            "task_name": req.get("task_name") or prepared["dut_name"],
             "client_id": req.get("client_id", ""),
             "workspace_id": workspace_id,
             "launch_mode": launch_mode,
             "workspace_dir": prepared["workspace_dir"],
             "dut_name": prepared["dut_name"],
-            "selected_module": selected_module,
-            "main_verilog_path": prepared["main_verilog_path"],
             "env": req.get("env") or {},
             "cli_args_structured": req,
             "cli_args_extra": req.get("extra_args", []),
@@ -1153,11 +1153,14 @@ class MasterApiServer(
             task["cli_args_structured"]["worker"] = req["worker"]
         resolved_command, env = self._build_ucagent_command(req, prepared, cmd_api, master_host_for_task)
         task["resolved_command"] = resolved_command
-        task["process_status"] = "starting"
+        # A local task stays pending until the process actually exists. Readers
+        # must never observe "starting" without a process identity.
+        if launch_mode != "process":
+            task["process_status"] = "starting"
         try:
             if launch_mode == "process":
                 proc = self._start_task_process(task, env)
-                task["pid"] = proc.pid
+                task.update(pid=proc.pid, started_at=_now(), process_status="starting")
             elif launch_mode == "docker":
                 self._start_task_docker(task, env, prepared, cmd_api, terminal_api, web_console, master_host_for_task)
                 proc = None
@@ -1174,13 +1177,16 @@ class MasterApiServer(
             task["exit_code"] = task.get("exit_code")
             task["finished_at"] = _now()
             self._mark_task_services_stopped(task)
+            from ucagent.runtime.transcript import record_failure
+            detail = record_failure(task, "startup", exc, "Check the executor and launch settings before resuming.")
             if task.get("agent_role") == "super":
-                task["launch_error"] = str(exc)[-16384:]
+                task["launch_error"] = detail
             else:
-                self._append_task_log(task["stderr_log_path"], f"Launch failed in {launch_mode} mode: {exc}")
+                self._append_task_log(task["stderr_log_path"], f"Launch failed in {launch_mode} mode: {detail}")
             self._mark_dirty()
             raise
-        task["started_at"] = _now()
+        if proc is None:
+            task["started_at"] = _now()
         code = proc.poll() if proc is not None else None
         if proc is not None and code is not None and not self.management.process_group_alive(task.get("pid")):
             self.management.record_exit(task, code)
@@ -1266,7 +1272,7 @@ class MasterApiServer(
                 key: value for key, value in task.get("runtime_snapshot", {}).items() if key in fields})
         public["cli_args_structured"] = {key: value for key, value in request.items()
                                          if key in {"workflow", "plugin", "config", "backend", "output",
-                                                    "selected_module", "dut_name", "launch_mode"}}
+                                                    "dut_name", "launch_mode"}}
         data = json.loads(json.dumps(public))
         data.update(super_display_name(task))
         from ucagent.runtime.agent_view import task_summary

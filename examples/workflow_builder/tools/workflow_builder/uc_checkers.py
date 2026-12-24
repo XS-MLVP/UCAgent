@@ -14,12 +14,20 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from ucagent import Checker
+import yaml
+
+from ucagent import Checker, runtime_progress_path
+from uuid import uuid4
+
+from ..runtime_contract import (MAIN_SPEC, completed_progress, concrete_file, input_types, registered_specs, registrations,
+                                required_inputs, runtime_shape, same_contract, stage_order)
+from ..workflow_config_generator.core import planned_stages, ConfigGenerationError
 
 from .core import (
     REQUIRED_CONFIG_FIELDS,
     WorkflowBuildError,
     _runtime_required_inputs,
+    resolve_example_source,
     build_workflow,
     check_path_safety,
     load_yaml_config,
@@ -239,159 +247,19 @@ class WorkflowInputExampleManifestChecker(WorkflowBuildConfigChecker):
         super().__init__(kwargs.get("build_config_path", ""), **kwargs)
         self.manifest_path = manifest_path
 
-    def _safe_child(self, base: Path, rel_text: str) -> tuple[Path | None, str]:
-        rel = Path(rel_text)
-        if rel.is_absolute() or ".." in rel.parts:
-            return None, "path must be relative and must not contain .."
-        resolved = (base / rel).resolve()
-        if resolved != base and base not in resolved.parents:
-            return None, "path escapes base directory"
-        return resolved, ""
-
     def do_check(self, timeout=0, **kwargs) -> tuple[bool, Any]:
-        """
-        Validate `wfgen/input_example_manifest.yaml` before WorkflowBuilder creates the child workflow.
-        The manifest must define how the bundled example is copied into `input/example/`, and any
-        `resource.json` paths declared by the example must resolve to real files under the source directory.
-        """
+        """Check exact source paths, types and resource references before copying an example."""
         manifest_path = self._resolve(self.manifest_path)
-        if not manifest_path.is_file():
-            return False, {"error": "input example manifest not found", "manifest_path": str(manifest_path)}
         try:
-            manifest = load_yaml_config(manifest_path)
+            source, resources = resolve_example_source(self._workspace_root(), manifest_path)
         except WorkflowBuildError as exc:
             return False, {"error": str(exc), "manifest_path": str(manifest_path)}
-        if not isinstance(manifest, dict):
-            return False, {"error": "input example manifest must be a mapping", "manifest_path": str(manifest_path)}
-
-        source_dir_text = str(manifest.get("source_dir", "")).strip()
-        target_dir = str(manifest.get("target_dir", "")).strip()
-        copy_mode = str(manifest.get("copy_mode", "")).strip()
-        required_input = manifest.get("required_input")
-        if not source_dir_text or not target_dir or not copy_mode:
-            return False, {
-                "error": "input example manifest is missing required fields",
-                "required_fields": ["source_dir", "target_dir", "copy_mode", "required_input"],
-            }
-        if target_dir != "input/example":
-            return False, {"error": "input example target_dir must be input/example", "target_dir": target_dir}
-        if copy_mode not in {"copy_tree", "self_contained"}:
-            return False, {"error": "unsupported input example copy_mode", "copy_mode": copy_mode}
-        if not isinstance(required_input, list) or not required_input:
-            return False, {"error": "required_input must be a non-empty list"}
-
-        source_dir = self._resolve(source_dir_text)
-        source_exists = source_dir.is_dir()
-        if source_exists and copy_mode != "copy_tree":
-            return False, {"error": "existing source_dir must use copy_mode=copy_tree", "source_dir": str(source_dir)}
-        if not source_exists and copy_mode != "self_contained":
-            return False, {"error": "source_dir does not exist; use copy_mode=self_contained or provide test_input", "source_dir": str(source_dir)}
-
-        missing_required: list[str] = []
-        if source_exists:
-            for item in required_input:
-                if isinstance(item, str):
-                    rel_text = item
-                    input_type = "file"
-                elif isinstance(item, dict):
-                    rel_text = str(item.get("path", "")).strip()
-                    input_type = str(item.get("type", "file")).strip()
-                else:
-                    return False, {"error": "required_input entries must be strings or mappings"}
-                if not rel_text:
-                    return False, {"error": "required_input entry is missing path", "entry": item}
-                resolved, error = self._safe_child(source_dir, rel_text)
-                if error:
-                    return False, {"error": error, "path": rel_text}
-                if input_type == "directory":
-                    if not resolved or not resolved.is_dir():
-                        missing_required.append(rel_text)
-                elif not resolved or not resolved.is_file():
-                    missing_required.append(rel_text)
-            if missing_required:
-                return False, {"error": "required example inputs are missing under source_dir", "missing": missing_required}
-
-        resource_paths = manifest.get("resource_paths", [])
-        if resource_paths is None:
-            resource_paths = []
-        if not isinstance(resource_paths, list):
-            return False, {"error": "resource_paths must be a list when present"}
-        normalized_resource_paths: list[dict[str, str]] = []
-        for entry in resource_paths:
-            if isinstance(entry, str):
-                normalized_resource_paths.append({"declared_path": entry, "source_path": entry})
-            elif isinstance(entry, dict):
-                declared_path = str(entry.get("declared_path", entry.get("path", ""))).strip()
-                source_path = str(entry.get("source_path", entry.get("source", ""))).strip()
-                if not declared_path:
-                    declared_path = source_path
-                if not source_path:
-                    source_path = declared_path
-                if not declared_path or not source_path:
-                    return False, {"error": "resource_paths mapping entries need declared_path/path and source_path/source", "entry": entry}
-                normalized_resource_paths.append({"declared_path": declared_path, "source_path": source_path})
-            else:
-                return False, {"error": "resource_paths entries must be strings or mappings", "entry": entry}
-
-        resource_json = source_dir / "resource.json"
-        declared_resource_paths: list[str] = []
-        if source_exists and resource_json.is_file():
-            try:
-                payload = json.loads(resource_json.read_text(encoding="utf-8"))
-            except json.JSONDecodeError as exc:
-                return False, {"error": f"source resource.json is invalid: {exc}", "path": str(resource_json)}
-            resources = payload.get("resources", []) if isinstance(payload, dict) else []
-            if resources is None:
-                resources = []
-            if not isinstance(resources, list):
-                return False, {"error": "source resource.json resources must be a list"}
-            for index, item in enumerate(resources):
-                if not isinstance(item, dict):
-                    return False, {"error": "resource entries must be mappings", "index": index}
-                rel_text = item.get("path")
-                if isinstance(rel_text, str) and rel_text.strip():
-                    declared_resource_paths.append(rel_text.strip())
-            manifest_declared = {item["declared_path"] for item in normalized_resource_paths}
-            manifest_sources = {item["source_path"] for item in normalized_resource_paths}
-            manifest_source_names = {Path(item["source_path"]).name for item in normalized_resource_paths}
-            missing_from_manifest = [
-                path
-                for path in declared_resource_paths
-                if path not in manifest_declared
-                and path not in manifest_sources
-                and Path(path).name not in manifest_source_names
-            ]
-            if missing_from_manifest:
-                return False, {"error": "resource_paths does not list all resource.json paths", "missing": missing_from_manifest}
-
-        missing_resources: list[dict[str, str]] = []
-        if source_exists:
-            for item in normalized_resource_paths:
-                rel_text = item["source_path"]
-                resolved, error = self._safe_child(source_dir, rel_text)
-                if error:
-                    return False, {"error": error, "path": rel_text}
-                if not resolved or not resolved.is_file():
-                    missing_resources.append({
-                        "source_path": rel_text,
-                        "resolved_path": str(resolved) if resolved else "",
-                    })
-            if missing_resources:
-                return False, {
-                    "error": (
-                        "example resource files are missing under source_dir; "
-                        "source_path must be relative to source_dir and must not repeat its prefix"
-                    ),
-                    "source_dir": str(source_dir),
-                    "missing": missing_resources,
-                }
-
         return True, {
             "message": "input example manifest passed",
             "manifest_path": str(manifest_path),
-            "source_dir": str(source_dir),
-            "copy_mode": copy_mode,
-            "resource_count": len(normalized_resource_paths),
+            "source_dir": str(source),
+            "copy_mode": "copy_tree",
+            "resource_count": len(resources),
         }
 
 
@@ -468,13 +336,12 @@ class WorkflowBuildOutputChecker(WorkflowBuildConfigChecker):
             return None
         manifest_path = self._resolve(self.input_example_manifest_path)
         try:
-            manifest = load_yaml_config(manifest_path)
+            source, _ = resolve_example_source(self._workspace_root(), manifest_path)
         except WorkflowBuildError as exc:
             return {"error": str(exc), "manifest_path": str(manifest_path)}
-        if str(manifest.get("copy_mode", "")).strip() != "copy_tree":
-            return None
-        source = self._resolve(str(manifest.get("source_dir", "")).strip())
-        target = (root / str(manifest.get("target_dir", "")).strip()).resolve()
+        target = root / "input/example"
+        if target.resolve() != root.resolve() / "input/example":
+            return {"error": "Example target must not use symlinks"}
         if not source.is_dir() or not target.is_dir():
             return {
                 "error": "input example source or target directory is missing",
@@ -728,21 +595,12 @@ class WorkflowMinimalInitChecker(WorkflowBuildConfigChecker):
                 "--exit-on-completion",
             ],
         )
-        make_text = (root / "Makefile").read_text(encoding="utf-8")
-        forbidden_make_text = [
-            phrase
-            for phrase in [
-                "may be expected with --exit-on-completion",
-                "UCAgent smoke exited with code",
-            ]
-            if phrase in make_text
-        ]
-
         config_path = root / "config.yaml"
         try:
             config = load_yaml_config(config_path)
             _workflow_metadata(config)
-        except WorkflowBuildError as exc:
+            runtime_shape(config)
+        except (WorkflowBuildError, ValueError) as exc:
             return False, {"error": str(exc), "config_path": str(config_path)}
 
         missing_config: list[str] = []
@@ -768,10 +626,9 @@ class WorkflowMinimalInitChecker(WorkflowBuildConfigChecker):
         problems: dict[str, Any] = {
             "setup_missing_text": setup_missing,
             "makefile_missing_text": make_missing,
-            "makefile_forbidden_text": forbidden_make_text,
             "config_missing_fields": missing_config,
         }
-        if setup_missing or make_missing or forbidden_make_text or missing_config:
+        if setup_missing or make_missing or missing_config:
             return False, {"error": "minimal workflow init check failed", "workflow_root": str(root), **problems}
 
         result: dict[str, Any] = {"message": "minimal workflow initialization check passed", "workflow_root": str(root)}
@@ -790,9 +647,11 @@ class WorkflowMinimalInitChecker(WorkflowBuildConfigChecker):
             if proc.returncode != 0:
                 return False, result
         if self.run_smoke:
+            observer = uuid4().hex
             proc_timeout = timeout or 240
             proc = subprocess.run(
                 ["make", "smoke"],
+                env={**os.environ, "UCAGENT_OBSERVER_ID": observer},
                 cwd=str(root),
                 text=True,
                 capture_output=True,
@@ -804,12 +663,15 @@ class WorkflowMinimalInitChecker(WorkflowBuildConfigChecker):
             if proc.returncode != 0:
                 result["message"] = "minimal workflow smoke run failed"
                 return False, result
-            smoke_output = proc.stdout + proc.stderr
-            completion_markers = ["All stages completed", "ToolExit", "Verify Agent finished"]
-            if not any(marker in smoke_output for marker in completion_markers):
-                result["message"] = "minimal workflow smoke output has no UCAgent completion marker"
-                result["required_completion_markers"] = completion_markers
-                return False, result
+            try:
+                state = json.loads(Path(runtime_progress_path(root)).read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                return False, {"error": f"Smoke run evidence unavailable: {exc}"}
+            if (not isinstance(state, dict) or state.get("observer_id") != observer
+                    or not completed_progress(state) or state.get("is_agent_exit") is not True
+                    or [state["stages_info"][str(i)]["name"] for i in range(len(state["stages_info"]))]
+                    != [stage["name"] for stage in config["stage"]]):
+                return False, {"error": "Run make smoke with the declared workflow and complete its current stages."}
             result["message"] = "minimal workflow make check and smoke passed"
         return True, result
 
@@ -1091,21 +953,6 @@ class WorkflowMCPToolIntegrationChecker(WorkflowBuildConfigChecker):
                 "workflow_root": str(root),
                 "missing_protocol_text": missing_protocol,
             }
-        forbidden_runner_text = [
-            "urllib.request",
-            "jsonrpc",
-            "mcp_sse_server.py",
-            "/sse",
-        ]
-        leaked = [text for text in forbidden_runner_text if text in runner_text]
-        if leaked:
-            return False, {
-                "error": "MCP test runner uses unsupported hand-written HTTP/SSE protocol",
-                "workflow_root": str(root),
-                "forbidden_text": leaked,
-                "fix": "Regenerate .workflow/tool_tests/run_mcp_tests.py from the WFB mcp_tool_test_runner template.",
-            }
-
         adapter_text = (root / "tools/mcp_adapters.py").read_text(encoding="utf-8")
         adapter_errors = []
         if "def run(self, tool_input" in adapter_text or '"run": run' in adapter_text or "'run': run" in adapter_text:
@@ -1154,7 +1001,7 @@ class WorkflowMCPToolIntegrationChecker(WorkflowBuildConfigChecker):
         except Exception as exc:
             return False, {"error": f"cannot load generated workflow config: {exc}"}
         tools = config.get("tools", {}) if isinstance(config, dict) else {}
-        generated = tools.get("GeneratedTools", []) if isinstance(tools, dict) else []
+        generated = registrations(tools)
         enabled_tools = sorted(
             item.get("name")
             for item in generated
@@ -1289,7 +1136,7 @@ class WorkflowGeneratedCheckerChecker(WorkflowBuildConfigChecker):
         source_text = source.read_text(encoding="utf-8")
         missing_source_text = [
             text
-            for text in ["from ucagent.core.checkers.base import Checker", f"class {entry.get('class_name')}(Checker)", "def do_check"]
+            for text in ["from ucagent import Checker", f"class {entry.get('class_name')}(Checker)", "def do_check"]
             if text not in source_text
         ]
         config = load_yaml_config(root / "config.yaml")
@@ -1338,7 +1185,7 @@ class WorkflowGeneratedCheckerChecker(WorkflowBuildConfigChecker):
 class WorkflowGeneratedConfigChecker(WorkflowBuildConfigChecker):
     """Validate a generated runtime config and its stage structure."""
 
-    def __init__(self, workflow_root: str, spec_path: str = ".workflow/config_spec.yaml", **kwargs):
+    def __init__(self, workflow_root: str, spec_path: str = MAIN_SPEC, **kwargs):
         super().__init__(kwargs.get("build_config_path", ""), **kwargs)
         self.workflow_root = workflow_root
         self.spec_path = spec_path
@@ -1409,7 +1256,7 @@ class WorkflowRuntimeConfigAuditChecker(WorkflowBuildConfigChecker):
             "required_configs",
             "required_deliverables",
         ):
-            for value in _manifest_item_names(manifest.get(key, [])):
+            for value in _manifest_entries(manifest, key):
                 if isinstance(value, str) and value.strip():
                     paths.add(cls._normalize_path(value))
         return paths
@@ -1420,27 +1267,8 @@ class WorkflowRuntimeConfigAuditChecker(WorkflowBuildConfigChecker):
         if not isinstance(runtime, dict):
             return set()
         input_root = cls._normalize_path(str(runtime.get("input_root") or "input"))
-        result: set[str] = set()
-        required_input = runtime.get("required_input", [])
-        if not isinstance(required_input, list):
-            return result
-        for item in required_input:
-            if isinstance(item, str):
-                path_text, item_type = item, "file"
-            elif isinstance(item, dict):
-                path_text = str(item.get("path") or item.get("name") or "")
-                item_type = str(item.get("type") or "file")
-            else:
-                continue
-            if not path_text or item_type != "file":
-                continue
-            path_text = cls._normalize_path(path_text)
-            for prefix in ("input/<TARGET>/", "input/{TARGET}/", "input/{DUT}/"):
-                if path_text.startswith(prefix):
-                    path_text = path_text[len(prefix):]
-                    break
-            result.add(cls._normalize_path(f"{input_root}/{{DUT}}/{path_text}"))
-        return result
+        return {cls._normalize_path(f"{input_root}/{{DUT}}/{name}")
+                for name, kind, _ in required_inputs(runtime) if kind == "file"}
 
     def do_check(self, timeout=0, **kwargs) -> tuple[bool, Any]:
         """
@@ -1482,7 +1310,10 @@ class WorkflowRuntimeConfigAuditChecker(WorkflowBuildConfigChecker):
             ".workflow/workflow_spec.yaml",
             ".workflow/acceptance_rules.yaml",
         })
-        runtime_inputs = self._runtime_input_files(workflow_spec)
+        try:
+            runtime_inputs = self._runtime_input_files(workflow_spec)
+        except ValueError as exc:
+            return False, {"error": str(exc)}
 
         authoritative_stages = workflow_spec.get("stages", [])
         authoritative_order: dict[str, int] = {}
@@ -1598,7 +1429,7 @@ class WorkflowGeneratedGuideDocChecker(WorkflowBuildConfigChecker):
                 manifest = load_yaml_config(self._resolve(self.manifest_path))
             except WorkflowBuildError as exc:
                 return False, {"error": str(exc), "manifest_path": self.manifest_path}
-            required = WorkflowGuideDocSpecChecker._paths(manifest.get("required_guidedocs"), fallback_name=False)
+            required = WorkflowGuideDocSpecChecker._paths(manifest.get("required_guidedocs"))
             checker = WorkflowGuideDocSpecChecker(self.workflow_root)
             checker.manifest = manifest
             coverage_errors = checker._manifest_doc_coverage_errors()
@@ -1852,62 +1683,30 @@ class WorkflowToolGenerationChecker(WorkflowBuildConfigChecker):
         }
 
     @staticmethod
-    def _tool_records_from_manifest(manifest: dict[str, Any]) -> list[dict[str, str]]:
-        records = []
-        for item in manifest.get("required_tools", []):
-            if isinstance(item, str):
-                name = item
-                spec = f".workflow/tool_specs/{name}.yaml"
-                tool = f"tools/{name}.py"
-            elif isinstance(item, dict):
-                name = item.get("name")
-                if not isinstance(name, str) or not name:
-                    continue
-                spec = item.get("spec") or item.get("spec_path") or f".workflow/tool_specs/{name}.yaml"
-                tool = item.get("file") or item.get("tool") or item.get("tool_path") or f"tools/{name}.py"
-            else:
-                continue
-            records.append({"name": name, "spec": str(spec), "tool": str(tool)})
-        return records
-
-    @staticmethod
     def _tool_records_from_config(config: dict[str, Any]) -> list[dict[str, str]]:
-        tools = config.get("tools", {})
-        registry = tools.get("GeneratedTools", []) if isinstance(tools, dict) else tools
-        records = []
-        if isinstance(registry, list):
-            for item in registry:
-                if not isinstance(item, dict) or item.get("enabled") is False:
-                    continue
-                name = item.get("name")
-                spec = item.get("spec")
-                tool = item.get("file")
-                if isinstance(name, str) and isinstance(spec, str) and isinstance(tool, str):
-                    records.append({"name": name, "spec": spec, "tool": tool})
-        return records
+        """Only enabled registrations contribute executable tools."""
+        return [{"name": item["name"], "spec": item["spec"], "tool": item["file"]}
+                for item in registrations(config.get("tools", {})) if item.get("enabled", True)]
 
     def _expected_tool_records(self, root: Path, config: dict[str, Any]) -> list[dict[str, str]]:
+        """A requirement supplies the name. Its registration and spec supply the entry paths."""
+        records = self._tool_records_from_config(config)
         if self.manifest_path:
             manifest = load_yaml_config(self._resolve(self.manifest_path))
-            return self._tool_records_from_manifest(manifest)
-        if self.required_tools:
-            return [
-                {"name": name, "spec": f".workflow/tool_specs/{name}.yaml", "tool": f"tools/{name}.py"}
-                for name in self.required_tools
-            ]
-        return self._tool_records_from_config(config)
+            names = _manifest_entries(manifest, "required_tools")
+        elif self.required_tools:
+            names = self.required_tools
+        else:
+            return records
+        by_name = {entry["name"]: entry for entry in records}
+        missing = [name for name in names if name not in by_name]
+        if missing:
+            raise WorkflowBuildError("TOOL-REGISTRATION", f"Missing enabled tool registrations: {missing}")
+        return [by_name[name] for name in names]
 
     def _config_registers_record(self, config: dict[str, Any], expected: dict[str, str]) -> bool:
-        tools = config.get("tools", {})
-        registry = tools.get("GeneratedTools", []) if isinstance(tools, dict) else tools
-        return isinstance(registry, list) and any(
-            isinstance(item, dict)
-            and item.get("name") == expected["name"]
-            and item.get("spec") == expected["spec"]
-            and item.get("file") == expected["tool"]
-            and item.get("enabled") is True
-            for item in registry
-        )
+        """Match the complete enabled registration."""
+        return expected in self._tool_records_from_config(config)
 
     def _validate_tool_record(self, root: Path, config: dict[str, Any], record: dict[str, str]) -> dict[str, Any]:
         result: dict[str, Any] = {"name": record["name"], "ok": True}
@@ -2024,7 +1823,7 @@ class WorkflowToolGenerationChecker(WorkflowBuildConfigChecker):
                 "check_tools:",
                 "test_tools:",
                 "test_mcp:",
-                "check: check_config check_layout check_docs check_tool_specs check_tools test_tools check_checker_specs check_checkers test_checkers",
+                "check: check_config check_inc_config check_layout check_docs check_tool_specs check_tools test_tools check_checker_specs check_checkers test_checkers check_package",
             ],
         )
         config_path = root / "config.yaml"
@@ -2034,7 +1833,7 @@ class WorkflowToolGenerationChecker(WorkflowBuildConfigChecker):
             return False, {"error": str(exc), "config_path": str(config_path)}
         try:
             expected_records = self._expected_tool_records(root, config)
-        except WorkflowBuildError as exc:
+        except (WorkflowBuildError, ValueError) as exc:
             return False, {"error": str(exc), "workflow_root": str(root)}
         record_results = [self._validate_tool_record(root, config, record) for record in expected_records]
         failed_records = [item for item in record_results if not item.get("ok")]
@@ -2101,13 +1900,8 @@ class WorkflowGeneratedToolChecker(WorkflowToolGenerationChecker):
 
     @staticmethod
     def _manifest_tool_names(manifest: dict[str, Any]) -> set[str]:
-        names = set()
-        for item in manifest.get("required_tools", []):
-            if isinstance(item, str):
-                names.add(item)
-            elif isinstance(item, dict) and isinstance(item.get("name"), str):
-                names.add(item["name"])
-        return names
+        """Collect the required tool identifiers."""
+        return set(_manifest_values(manifest.get("required_tools", []), "name"))
 
     @staticmethod
     def _fixture_exists(root: Path, rel_path: str) -> bool:
@@ -2172,14 +1966,7 @@ class WorkflowGeneratedToolChecker(WorkflowToolGenerationChecker):
             if sf.is_file():
                 s = load_yaml_config(sf)
                 return s.get("name", ""), self.spec_path, []
-        d = root / ".workflow" / "tool_specs"
-        if d.is_dir():
-            for sf in sorted(d.glob("*.yaml")):
-                s = load_yaml_config(sf)
-                n = s.get("name", "")
-                if n and n not in {"read_text_file_tool", "write_text_file_tool", "run_command_tool"}:
-                    return n, sf.relative_to(root).as_posix(), []
-        return "", "", []
+        raise WorkflowBuildError("GEN-TOOL-CHK-001", "Select the tool to check by name or specification path")
 
     def _load_tool_spec(self, root: Path) -> tuple[Path, dict[str, Any], list[str]]:
         tool_name, spec_rel, fixtures = self._resolve_tool_name_and_spec(root)
@@ -2193,13 +1980,13 @@ class WorkflowGeneratedToolChecker(WorkflowToolGenerationChecker):
 
     def _config_registers_tool(self, config: dict[str, Any], expected: dict[str, str]) -> bool:
         tools = config.get("tools", {})
-        registry = tools.get("GeneratedTools", []) if isinstance(tools, dict) else tools
+        registry = registrations(tools)
         return isinstance(registry, list) and any(
             isinstance(item, dict)
             and item.get("name") == expected["name"]
             and item.get("spec") == expected["spec"]
             and item.get("file") == expected["tool"]
-            and item.get("enabled") is True
+            and item.get("enabled", True) is True
             for item in registry
         )
 
@@ -2376,14 +2163,14 @@ class WorkflowBusinessToolGenerationChecker(WorkflowToolGenerationChecker):
 
     def _config_registers_business_tool(self, config: dict[str, Any]) -> bool:
         tools = config.get("tools", {})
-        registry = tools.get("GeneratedTools", []) if isinstance(tools, dict) else tools
+        registry = registrations(tools)
         expected = self.BUSINESS_TOOL
         return isinstance(registry, list) and any(
             isinstance(item, dict)
             and item.get("name") == expected["name"]
             and item.get("spec") == expected["spec"]
             and item.get("file") == expected["tool"]
-            and item.get("enabled") is True
+            and item.get("enabled", True) is True
             for item in registry
         )
 
@@ -2576,15 +2363,12 @@ def validate_runtime_contract(root: Path) -> tuple[bool, dict[str, Any]]:
         for marker in (
             'runtime="$(RUNTIME_DUT)"',
             'touch "$$runtime/__init__.py"',
-            '$(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET)',
+            '"$(WORKFLOW_WORKSPACE)" $(TARGET)',
+            'ucagent.interfaces.cli.automatic',
             '--output $(OUT)',
         )
         if marker not in makefile
     ]
-    if "$(UCAGENT) ./ $(TARGET)" in makefile:
-        runtime_input_errors.append("Makefile still passes './' as UCAgent workspace; use $(WORKFLOW_WORKSPACE)")
-    if "input/$(TARGET)/data/__init__.py" in makefile or "missing DUT package" in makefile:
-        runtime_input_errors.append("Makefile still couples user input to a DUT Python package")
     test_tools_recipe = ""
     if "test_tools:" in makefile:
         test_tools_recipe = makefile.split("test_tools:", 1)[1].split("\n\n", 1)[0]
@@ -2607,6 +2391,10 @@ def validate_runtime_contract(root: Path) -> tuple[bool, dict[str, Any]]:
         ".bmp", ".gif", ".jpeg", ".jpg", ".pdf", ".png", ".ppt", ".pptx", ".webp", ".zip",
     }
     configs: dict[str, dict[str, Any]] = {}
+    try:
+        types = input_types(load_yaml_config(root / ".workflow/workflow_spec.yaml"))
+    except (WorkflowBuildError, ValueError) as exc:
+        return False, {"error": str(exc)}
     for cfg_rel, expected_mode in [("config/inc.yaml", "inc")]:
         p = root / cfg_rel
         if not p.is_file():
@@ -2630,19 +2418,7 @@ def validate_runtime_contract(root: Path) -> tuple[bool, dict[str, Any]]:
                     )
                     continue
                 for value in values:
-                    basename = (
-                        Path(value.removeprefix("./").rstrip("/")).name
-                        if isinstance(value, str)
-                        else ""
-                    )
-                    if (
-                        not isinstance(value, str)
-                        or value.endswith("/")
-                        or (
-                            not Path(basename).suffix
-                            and basename not in {"Makefile", "Dockerfile", "requirements"}
-                        )
-                    ):
+                    if not concrete_file(value, types):
                         stage_file_contract_errors.append(
                             f"{cfg_rel}:{stage.get('name')}:{field}:{value}"
                         )
@@ -2659,11 +2435,9 @@ def validate_runtime_contract(root: Path) -> tuple[bool, dict[str, Any]]:
         text = p.read_text(encoding="utf-8")
         if "{{" in text:
             placeholder_errors.append(f"{cfg_rel}")
-        if "{TARGET}" in text:
-            placeholder_errors.append(f"{cfg_rel}: unsupported {{TARGET}} placeholder")
         for error in _unknown_runtime_symbols(cfg):
             placeholder_errors.append(f"{cfg_rel}: unknown runtime symbol at {error}")
-        for forbidden in ("output/workflow_build", "input/workflow_build", "output/workflow_build"):
+        for forbidden in ("output/workflow_build", "input/workflow_build"):
             if forbidden in text:
                 placeholder_errors.append(f"{cfg_rel}: leaked parent workflow path {forbidden}")
 
@@ -2681,11 +2455,9 @@ def validate_runtime_contract(root: Path) -> tuple[bool, dict[str, Any]]:
         root_config_text = root_config_path.read_text(encoding="utf-8")
         if "{{" in root_config_text:
             root_config_errors.append("config.yaml: unresolved double-brace placeholder")
-        if "{TARGET}" in root_config_text:
-            root_config_errors.append("config.yaml: unsupported {TARGET} placeholder")
         for error in _unknown_runtime_symbols(root_config):
             root_config_errors.append(f"config.yaml: unknown runtime symbol at {error}")
-        for forbidden in ("output/workflow_build", "input/workflow_build", "output/workflow_build"):
+        for forbidden in ("output/workflow_build", "input/workflow_build"):
             if forbidden in root_config_text:
                 root_config_errors.append(f"config.yaml: leaked parent workflow path {forbidden}")
         template_overwrite = root_config.get("template_overwrite", {})
@@ -2712,19 +2484,7 @@ def validate_runtime_contract(root: Path) -> tuple[bool, dict[str, Any]]:
                     )
                     continue
                 for value in values:
-                    basename = (
-                        Path(value.removeprefix("./").rstrip("/")).name
-                        if isinstance(value, str)
-                        else ""
-                    )
-                    if (
-                        not isinstance(value, str)
-                        or value.endswith("/")
-                        or (
-                            not Path(basename).suffix
-                            and basename not in {"Makefile", "Dockerfile", "requirements"}
-                        )
-                    ):
+                    if not concrete_file(value, types):
                         stage_file_contract_errors.append(
                             f"config.yaml:{stage.get('name')}:{field}:{value}"
                         )
@@ -2737,7 +2497,7 @@ def validate_runtime_contract(root: Path) -> tuple[bool, dict[str, Any]]:
             if not path.is_file() or path.suffix.lower() not in {".py", ".md", ".yaml", ".yml"}:
                 continue
             text = path.read_text(encoding="utf-8", errors="ignore")
-            for forbidden in ("output/workflow_build", "input/workflow_build", "output/workflow_build"):
+            for forbidden in ("output/workflow_build", "input/workflow_build"):
                 if forbidden in text:
                     parent_scope_leaks.append(f"{path.relative_to(root)}: {forbidden}")
 
@@ -2776,19 +2536,20 @@ def validate_runtime_contract(root: Path) -> tuple[bool, dict[str, Any]]:
         standard_path_errors.append("docs/: missing directory")
     if not (root / "tmp").is_dir():
         standard_path_errors.append("tmp/: missing required temporary directory")
-    if (root / ".workflow/temp").exists():
-        standard_path_errors.append(".workflow/temp: temporary files must use root tmp/")
-    if (root / "example").exists() or (root / "example").is_symlink():
-        standard_path_errors.append("example: root runtime symlink/directory is forbidden")
-    if (root / "examples").exists():
-        standard_path_errors.append("examples/: place runnable samples under input/example/ and test fixtures under .workflow/")
-    if (root / "check_example_inputs.py").exists():
-        standard_path_errors.append("check_example_inputs.py: root ad-hoc checker script is forbidden")
-    for pattern in ("run_checks*.py", "run_checks*.sh", "run_tool_checks*.sh", "_test_*"):
-        for path in root.glob(pattern):
-            standard_path_errors.append(
-                f"{path.name}: root ad-hoc or temporary script must be removed or placed under tmp/"
-            )
+    # Check delivery roles instead of guessing the purpose of a file from its name.
+    try:
+        contract = load_acceptance_contract(root)
+    except (ValueError, OSError, yaml.YAMLError) as exc:
+        standard_path_errors.append(str(exc))
+    else:
+        declared = {Path(path).parts[0] for path in (*contract.required_public_dirs, *contract.required_public_files)}
+        declared.update({"Makefile", "README.md", "install.py", "setup.py", "ucagent_setup.sh", "config.yaml",
+                         "eval.yaml", "requirements.txt", "config", "tools", "checkers", "guide_doc", "templates",
+                         "input", "output", "docs", "reports", "tmp"})
+        for path in sorted(root.iterdir()):
+            if path.is_symlink() or (not path.name.startswith(".") and path.name not in declared
+                                     and path.name != "__pycache__"):
+                standard_path_errors.append(f"{path.name}: undeclared delivery entry or symbolic link")
     if (root / "guide_doc" / "tool_generation_guide.md").exists():
         standard_path_errors.append("guide_doc/tool_generation_guide.md: WFB reference doc leaked into child workflow")
     if (root / "guide_doc" / "checker_generation_guide.md").exists():
@@ -2838,43 +2599,21 @@ class WorkflowGuideDocSpecChecker(WorkflowBuildConfigChecker):
         elif manifest_path:
             try:
                 self.manifest = load_yaml_config(self._resolve(manifest_path))
-                self.required_docs = self._paths(self.manifest.get("required_guidedocs", []), fallback_name=False)
+                self.required_docs = self._paths(self.manifest.get("required_guidedocs", []))
             except Exception:
                 self.required_docs = []
         else:
             self.required_docs = []
 
     @staticmethod
-    def _paths(items, fallback_name=True):
-        if not isinstance(items, list):
-            return []
-        paths = []
-        for item in items:
-            if isinstance(item, str):
-                paths.append(item)
-            elif isinstance(item, dict):
-                p = item.get("path") or item.get("file")
-                if not p and fallback_name:
-                    p = item.get("name")
-                if isinstance(p, str) and p:
-                    paths.append(p)
-        return paths
+    def _paths(items):
+        """Read document records using their declared path field."""
+        return _manifest_values(items, "path")
 
     @staticmethod
     def _doc_stage_targets(item: Any) -> set[str]:
-        if not isinstance(item, dict):
-            return set()
-        targets: set[str] = set()
-        stage = item.get("stage")
-        if isinstance(stage, str) and stage:
-            targets.add(stage)
-        stages = item.get("stages")
-        if isinstance(stages, list):
-            targets.update(value for value in stages if isinstance(value, str) and value)
-        scope = item.get("scope")
-        if isinstance(scope, str) and scope in {"all", "business", "default"}:
-            targets.add("*")
-        return targets
+        """Use the same stage coverage rules as final delivery."""
+        return WorkflowRequirementCoverageChecker._guidedoc_stage_targets(item)
 
     def _manifest_doc_coverage_errors(self) -> list[str]:
         if not self.manifest:
@@ -2909,7 +2648,7 @@ class WorkflowGuideDocSpecChecker(WorkflowBuildConfigChecker):
         if missing_specific:
             errors.append("missing stage-specific GuideDoc: " + ", ".join(missing_specific))
         generic_paths = {"guide_doc/overview.md", "guide_doc/operation.md"}
-        doc_paths = set(self._paths(doc_items, fallback_name=False))
+        doc_paths = set(self._paths(doc_items))
         if doc_paths and doc_paths.issubset(generic_paths):
             errors.append("required_guidedocs cannot be only overview.md/operation.md")
         return errors
@@ -2924,7 +2663,7 @@ class WorkflowGuideDocSpecChecker(WorkflowBuildConfigChecker):
         """Check component coverage and source mapping without final prose validation."""
         errors: dict[str, Any] = {}
         tools = config.get("tools", {}) if isinstance(config, dict) else {}
-        registry = tools.get("GeneratedTools", []) if isinstance(tools, dict) else []
+        registry = registrations(tools)
         registered_tools = [
             item.get("name")
             for item in registry
@@ -2935,7 +2674,7 @@ class WorkflowGuideDocSpecChecker(WorkflowBuildConfigChecker):
         source_contracts = WorkflowUserDocsChecker._component_sources(root, config)
 
         for key, text in component_texts.items():
-            names = _manifest_item_names(manifest.get(key, []))
+            names = _manifest_entries(manifest, key)
             if key == "required_tools":
                 names = list(dict.fromkeys([*names, *registered_tools]))
             else:
@@ -2991,7 +2730,6 @@ class WorkflowGuideDocSpecChecker(WorkflowBuildConfigChecker):
                 self.manifest = load_yaml_config(self._resolve(self.manifest_path))
                 self.required_docs = self._paths(
                     self.manifest.get("required_guidedocs", []),
-                    fallback_name=False,
                 )
             except WorkflowBuildError as exc:
                 return False, {"error": str(exc), "manifest_path": self.manifest_path}
@@ -3048,7 +2786,7 @@ class WorkflowGuideDocSpecChecker(WorkflowBuildConfigChecker):
         }
         required_user_docs = list(dict.fromkeys([
             *WorkflowUserDocsChecker.FIXED_DOCS,
-            *_manifest_item_names(self.manifest.get("required_user_docs", [])),
+            *_manifest_entries(self.manifest, "required_user_docs"),
         ]))
         missing_user_specs = [path for path in required_user_docs if path not in user_specs]
         rendered_user_docs = {
@@ -3134,6 +2872,8 @@ class WorkflowRequirementCoverageChecker(WorkflowBuildConfigChecker):
         *FIXED_CONFIGS,
     )
     STRICT_PATH_LISTS = (
+        "required_templates",
+        "required_guidedocs",
         "required_user_docs",
         "required_configs",
         "required_deliverables",
@@ -3160,17 +2900,12 @@ class WorkflowRequirementCoverageChecker(WorkflowBuildConfigChecker):
 
     @staticmethod
     def _names(items):
+        """Read lists of identifiers or named records, never artifact paths."""
         if not isinstance(items, list):
             return []
-        names = []
-        for item in items:
-            if isinstance(item, str):
-                names.append(item)
-            elif isinstance(item, dict):
-                name = item.get("name") or item.get("path")
-                if isinstance(name, str) and name:
-                    names.append(name)
-        return names
+        return [item if isinstance(item, str) else item["name"] for item in items
+                if (isinstance(item, str) and item.strip())
+                or (isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"].strip())]
 
     @staticmethod
     def _stage_names(items):
@@ -3191,20 +2926,9 @@ class WorkflowRequirementCoverageChecker(WorkflowBuildConfigChecker):
         return names
 
     @staticmethod
-    def _paths(items, fallback_name=True):
-        if not isinstance(items, list):
-            return []
-        paths = []
-        for item in items:
-            if isinstance(item, str):
-                paths.append(item)
-            elif isinstance(item, dict):
-                p = item.get("path") or item.get("file")
-                if not p and fallback_name:
-                    p = item.get("name")
-                if isinstance(p, str) and p:
-                    paths.append(p)
-        return paths
+    def _paths(items):
+        """Read document records using their declared path field."""
+        return _manifest_values(items, "path")
 
     @staticmethod
     def _missing_paths(root, paths):
@@ -3212,17 +2936,10 @@ class WorkflowRequirementCoverageChecker(WorkflowBuildConfigChecker):
 
     @staticmethod
     def _required_stage_configs(items):
+        """Use each validated stage's explicit configuration assignment."""
         configs = {}
-        if not isinstance(items, list):
-            return configs
         for item in items:
-            if isinstance(item, str):
-                configs.setdefault("config.yaml", []).append(item)
-            elif isinstance(item, dict):
-                name = item.get("name")
-                config = item.get("config", "config.yaml")
-                if isinstance(name, str) and name and isinstance(config, str) and config:
-                    configs.setdefault(config, []).append(name)
+            configs.setdefault(item["config"], []).append(item["name"])
         return configs
 
     @staticmethod
@@ -3259,7 +2976,7 @@ class WorkflowRequirementCoverageChecker(WorkflowBuildConfigChecker):
             if not isinstance(item, dict):
                 metadata_errors.append(f"required_guidedocs[{index}] must be a mapping with path and stage/stages/scope")
                 continue
-            path = item.get("path") or item.get("file")
+            path = item.get("path")
             if not isinstance(path, str) or not path:
                 metadata_errors.append(f"required_guidedocs[{index}] missing path")
             targets = self._guidedoc_stage_targets(item)
@@ -3280,7 +2997,7 @@ class WorkflowRequirementCoverageChecker(WorkflowBuildConfigChecker):
         if not isinstance(items, list):
             return ["required_stages must be a list"]
         declared_configs = set(
-            self._paths(manifest.get("required_configs", []), fallback_name=False)
+            self._paths(manifest.get("required_configs", []))
         )
         errors: list[str] = []
         for index, item in enumerate(items):
@@ -3323,10 +3040,19 @@ class WorkflowRequirementCoverageChecker(WorkflowBuildConfigChecker):
 
     def _validate_manifest(self, manifest):
         missing_keys = [k for k in self.REQUIRED_LISTS if k not in manifest]
+        item_shape_errors = {}
+        manifest = dict(manifest)
+        for key in ("required_tools", "required_checkers", "required_stages", *self.STRICT_PATH_LISTS):
+            if key in manifest:
+                try:
+                    _manifest_entries(manifest, key)
+                except WorkflowBuildError as exc:
+                    item_shape_errors[key] = str(exc)
+                    manifest[key] = []
         empty_lists = [
             key
             for key in self.REQUIRED_LISTS
-            if key not in self.EMPTY_ALLOWED_LISTS and not self._names(manifest.get(key))
+            if key not in self.EMPTY_ALLOWED_LISTS and not manifest.get(key)
         ]
         sr = manifest.get("source_requirement")
         source_missing = not isinstance(sr, str) or not sr or not self._resolve(sr).is_file()
@@ -3367,7 +3093,7 @@ class WorkflowRequirementCoverageChecker(WorkflowBuildConfigChecker):
             for key, expected in minimums.items():
                 list_key = self.MINIMUM_COUNT_ALIASES.get(key, key)
                 if list_key in self.REQUIRED_LISTS and isinstance(expected, int):
-                    actual = len(self._names(manifest.get(list_key)))
+                    actual = len(manifest.get(list_key, []))
                     if actual < expected:
                         count_failures[key] = {"list": list_key, "expected_at_least": expected, "actual": actual}
         fixed_contracts = {
@@ -3379,28 +3105,12 @@ class WorkflowRequirementCoverageChecker(WorkflowBuildConfigChecker):
         fixed_contract_errors = {}
         for key, required in fixed_contracts.items():
             if key in self.STRICT_PATH_LISTS:
-                actual = set(self._paths(manifest.get(key, []), fallback_name=False))
+                actual = set(self._paths(manifest.get(key, [])))
             else:
                 actual = set(self._names(manifest.get(key, [])))
             missing = [value for value in required if value not in actual]
             if missing:
                 fixed_contract_errors[key] = {"missing": missing}
-
-        item_shape_errors = {}
-        for key in self.STRICT_PATH_LISTS:
-            items = manifest.get(key, [])
-            invalid = [
-                index
-                for index, item in enumerate(items if isinstance(items, list) else [])
-                if not isinstance(item, dict)
-                or not isinstance(item.get("path"), str)
-                or not item["path"].strip()
-            ]
-            if invalid:
-                item_shape_errors[key] = {
-                    "invalid_indexes": invalid,
-                    "required_shape": {"path": "relative/file/path"},
-                }
 
         minimum_count_floors = {
             "user_docs": len(self.FIXED_USER_DOCS),
@@ -3440,7 +3150,7 @@ class WorkflowRequirementCoverageChecker(WorkflowBuildConfigChecker):
             return False, {"error": "requirements manifest is incomplete", **problems}
         if self.mode == "manifest":
             return True, {"message": "requirements manifest passed", "manifest_path": str(manifest_path),
-                "counts": {k: len(self._names(manifest[k])) for k in self.REQUIRED_LISTS}}
+                "counts": {k: len(manifest[k]) for k in self.REQUIRED_LISTS}}
         required_stages = self._names(manifest["required_stages"])
         required_docs = self._paths(manifest["required_guidedocs"])
         required_user_docs = self._paths(manifest["required_user_docs"])
@@ -3448,7 +3158,7 @@ class WorkflowRequirementCoverageChecker(WorkflowBuildConfigChecker):
         # renderer identifiers from files.*[].template.
         required_templates = self._paths(manifest["required_templates"])
         required_configs = self._paths(manifest["required_configs"])
-        required_deliverables = self._paths(manifest["required_deliverables"], fallback_name=False)
+        required_deliverables = self._paths(manifest["required_deliverables"])
         if self.mode == "build":
             try:
                 build = load_yaml_config(self._resolve(self.build_config_path))
@@ -3506,10 +3216,13 @@ class WorkflowRequirementCoverageChecker(WorkflowBuildConfigChecker):
         required_stage_configs = self._required_stage_configs(manifest["required_stages"])
         configs_by_path = {}
         config_load_errors = []
-        for rel in required_stage_configs:
+        for rel in dict.fromkeys([*required_configs, *required_stage_configs]):
             try:
-                configs_by_path[rel] = load_yaml_config(root / rel)
-            except WorkflowBuildError as exc:
+                runtime = load_yaml_config(root / rel)
+                runtime_shape(runtime)
+                registered_specs(root, runtime["tools"])
+                configs_by_path[rel] = runtime
+            except (WorkflowBuildError, ValueError, OSError, yaml.YAMLError) as exc:
                 config_load_errors.append(str(exc))
         stages_by_path = {rel: _stage_entries(cfg) for rel, cfg in configs_by_path.items()}
         workflow_spec_contract_errors = []
@@ -3519,46 +3232,23 @@ class WorkflowRequirementCoverageChecker(WorkflowBuildConfigChecker):
                 workflow_spec_contract_errors.append(
                     f".workflow/workflow_spec.yaml: unknown runtime symbol at {error}"
                 )
-            central = {
-                item["name"]: item
-                for item in workflow_spec.get("checkers", [])
-                if isinstance(item, dict) and isinstance(item.get("name"), str)
-            }
-            planned_stages = {
-                item["name"]: item
-                for item in workflow_spec.get("stages", [])
-                if isinstance(item, dict) and isinstance(item.get("name"), str)
-            }
+            compiled = planned_stages(workflow_spec)
             for rel, stages in stages_by_path.items():
+                if not stage_order(stages, compiled):
+                    workflow_spec_contract_errors.append(f"{rel}: stage order differs from workflow_spec")
                 for stage in stages:
                     name = stage.get("name") if isinstance(stage, dict) else None
-                    if name not in planned_stages:
+                    if name not in compiled:
                         workflow_spec_contract_errors.append(f"{rel}:{name}: stage is not planned")
                         continue
-                    planned = planned_stages[name]
+                    planned = compiled[name]
                     for key in ("reference_files", "output_files"):
                         if stage.get(key, []) != planned.get(key, []):
                             workflow_spec_contract_errors.append(f"{rel}:{name}.{key}: differs from workflow_spec")
-                    expected_checkers = []
-                    for binding in planned.get("checker", []):
-                        checker_def = central.get(binding.get("name"), {})
-                        entry = checker_def.get("entry", {}) if isinstance(checker_def, dict) else {}
-                        if not entry:
-                            workflow_spec_contract_errors.append(
-                                f"{rel}:{name}: unknown planned checker {binding.get('name')}"
-                            )
-                            continue
-                        module = Path(entry["file"]).with_suffix("").as_posix().replace("/", ".")
-                        expected_checkers.append(
-                            {
-                                "name": binding["name"],
-                                "clss": f"{module}.{entry['class_name']}",
-                                "args": binding.get("args", {}),
-                            }
-                        )
-                    if stage.get("checker", []) != expected_checkers:
+                    expected_checkers = compiled[name]["checker"]
+                    if not same_contract(stage.get("checker", []), expected_checkers):
                         workflow_spec_contract_errors.append(f"{rel}:{name}.checker: differs from workflow_spec")
-        except WorkflowBuildError as exc:
+        except (WorkflowBuildError, ConfigGenerationError) as exc:
             workflow_spec_contract_errors.append(str(exc))
         runtime_config_paths = {
             "config.yaml",
@@ -3588,7 +3278,8 @@ class WorkflowRequirementCoverageChecker(WorkflowBuildConfigChecker):
         missing_stages = [f"{rel}:{name}" for rel, names in required_stage_configs.items() for name in names if name not in self._names(stages_by_path.get(rel, []))]
         exempt = set(self._names(manifest.get("checker_exempt_stages", [])))
         stages_without_checker = [f"{rel}:{s.get('name')}" for rel, stages in stages_by_path.items() for s in stages if isinstance(s, dict) and s.get("name") in required_stage_configs.get(rel, []) and s.get("name") not in exempt and not s.get("checker")]
-        tool_names = {p.stem for p in (root / ".workflow" / "tool_specs").glob("*.yaml")}
+        tool_names = {record["name"] for cfg in configs_by_path.values()
+                      for record in registrations(cfg["tools"]) if record.get("enabled", True)}
         checker_specs: dict[str, dict[str, Any]] = {}
         checker_spec_errors: list[str] = []
         for path in (root / ".workflow" / "checker_specs").glob("*.yaml"):
@@ -3624,7 +3315,7 @@ class WorkflowRequirementCoverageChecker(WorkflowBuildConfigChecker):
         }
         guidedoc_markers = ("input/<TARGET>/", "input/example", "output/", "make check_example", "make run")
         doc_metadata = {
-            item.get("path") or item.get("file"): item
+            item.get("path"): item
             for item in manifest.get("required_guidedocs", [])
             if isinstance(item, dict)
         }
@@ -3701,18 +3392,27 @@ def _effective_prose_length(text: str) -> int:
     return len(re.findall(r"[\u3400-\u4dbf\u4e00-\u9fffA-Za-z0-9]", without_inline))
 
 
-def _manifest_item_names(items: Any) -> list[str]:
+def _manifest_values(items, field):
+    """Read a single declared role without substituting filenames for component names."""
     if not isinstance(items, list):
-        return []
-    result = []
-    for item in items:
-        if isinstance(item, str):
-            result.append(item)
-        elif isinstance(item, dict):
-            value = item.get("name") or item.get("path")
-            if isinstance(value, str) and value:
-                result.append(value)
-    return result
+        raise WorkflowBuildError("MANIFEST-001", "Expected a list of records")
+    values = []
+    for index, item in enumerate(items):
+        value = item.get(field) if isinstance(item, dict) else None
+        if not isinstance(value, str) or not value.strip() or value != value.strip():
+            raise WorkflowBuildError("MANIFEST-001", f"Record {index} requires a nonempty {field}")
+        if field == "path" and (Path(value).is_absolute() or ".." in Path(value).parts):
+            raise WorkflowBuildError("MANIFEST-001", f"Record {index} requires a relative path")
+        if value in values:
+            raise WorkflowBuildError("MANIFEST-001", f"Duplicate {field} at index {index}")
+        values.append(value)
+    return values
+
+
+def _manifest_entries(manifest, key):
+    """Select identifiers for component declarations and paths for artifacts."""
+    return _manifest_values(manifest.get(key, []), "name" if key in {
+        "required_tools", "required_checkers", "required_stages"} else "path")
 
 
 class WorkflowImplementationPlanChecker(WorkflowBuildConfigChecker):
@@ -3754,7 +3454,7 @@ class WorkflowImplementationPlanChecker(WorkflowBuildConfigChecker):
         return match.group(1) if match else ""
 
     def _detail_errors(self, text: str, manifest: dict[str, Any]) -> dict[str, Any]:
-        business_tools = _manifest_item_names(manifest.get("required_tools", []))
+        business_tools = _manifest_entries(manifest, "required_tools")
         tools = list(
             dict.fromkeys(
                 [
@@ -3763,9 +3463,9 @@ class WorkflowImplementationPlanChecker(WorkflowBuildConfigChecker):
                 ]
             )
         )
-        checkers = _manifest_item_names(manifest.get("required_checkers", []))
+        checkers = _manifest_entries(manifest, "required_checkers")
         stage_errors = {}
-        for stage in _manifest_item_names(manifest.get("required_stages", [])):
+        for stage in _manifest_entries(manifest, "required_stages"):
             section = self._named_section(text, stage)
             errors = []
             if _effective_prose_length(section) < 200:
@@ -3852,7 +3552,7 @@ class WorkflowImplementationPlanChecker(WorkflowBuildConfigChecker):
             if re.sub(r"\s+", "", heading) not in compact_text
         ]
         groups = {
-            key: _manifest_item_names(manifest.get(key, []))
+            key: _manifest_entries(manifest, key)
             for key in (
                 "required_stages",
                 "required_tools",
@@ -3993,31 +3693,8 @@ class WorkflowUserDocsChecker(WorkflowBuildConfigChecker):
             "required_tools": {},
             "required_checkers": {},
         }
-        tools = config.get("tools", {}) if isinstance(config, dict) else {}
-        registry = tools.get("GeneratedTools", []) if isinstance(tools, dict) else []
-        if isinstance(registry, list):
-            for item in registry:
-                if (
-                    not isinstance(item, dict)
-                    or item.get("enabled") is False
-                    or not isinstance(item.get("name"), str)
-                ):
-                    continue
-                entry: dict[str, Any] = {}
-                spec_path = item.get("spec")
-                if isinstance(spec_path, str) and (root / spec_path).is_file():
-                    try:
-                        spec = load_yaml_config(root / spec_path)
-                        entry = spec.get("entry", {}) if isinstance(spec, dict) else {}
-                    except WorkflowBuildError:
-                        entry = {}
-                file_path = entry.get("file") or item.get("file")
-                if isinstance(file_path, str):
-                    result["required_tools"][item["name"]] = {
-                        "file": file_path,
-                        "class_name": str(entry.get("class_name", "")),
-                        "method": str(entry.get("method", "")),
-                    }
+        for spec in registered_specs(root, config.get("tools", {})):
+            result["required_tools"][spec["name"]] = spec["entry"]
         spec_path = root / ".workflow" / "workflow_spec.yaml"
         if spec_path.is_file():
             try:
@@ -4050,7 +3727,7 @@ class WorkflowUserDocsChecker(WorkflowBuildConfigChecker):
         """Apply the final per-component developer-doc contract to rendered text."""
         component_errors: dict[str, Any] = {}
         config_tools = config.get("tools", {}) if isinstance(config, dict) else {}
-        registry = config_tools.get("GeneratedTools", []) if isinstance(config_tools, dict) else []
+        registry = registrations(config_tools)
         registered_tool_names = [
             item.get("name")
             for item in registry
@@ -4058,10 +3735,13 @@ class WorkflowUserDocsChecker(WorkflowBuildConfigChecker):
             and item.get("enabled") is not False
             and isinstance(item.get("name"), str)
         ] if isinstance(registry, list) else []
-        source_contracts = cls._component_sources(root, config)
+        try:
+            source_contracts = cls._component_sources(root, config)
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            return {"required_tools": str(exc)}
         for key, text in component_texts.items():
             failures = {}
-            component_names = _manifest_item_names(manifest.get(key, []))
+            component_names = _manifest_entries(manifest, key)
             if key == "required_tools":
                 component_names = list(dict.fromkeys([*component_names, *registered_tool_names]))
             else:
@@ -4147,7 +3827,7 @@ class WorkflowUserDocsChecker(WorkflowBuildConfigChecker):
             manifest = load_yaml_config(self._resolve(self.manifest_path))
         except WorkflowBuildError as exc:
             return False, {"error": str(exc)}
-        manifest_docs = _manifest_item_names(manifest.get("required_user_docs", []))
+        manifest_docs = _manifest_entries(manifest, "required_user_docs")
         required = list(dict.fromkeys([*self.FIXED_DOCS, *manifest_docs]))
         missing = [path for path in required if not (root / path).is_file()]
         short_docs = {}
@@ -4198,8 +3878,8 @@ class WorkflowUserDocsChecker(WorkflowBuildConfigChecker):
                 ".workflow/local/environment.yaml",
             ],
             "docs/03步骤及检查.md": [
-                *_manifest_item_names(manifest.get("required_stages", [])),
-                *_manifest_item_names(manifest.get("required_checkers", [])),
+                *_manifest_entries(manifest, "required_stages"),
+                *_manifest_entries(manifest, "required_checkers"),
             ],
         }
         for rel, markers in required_markers.items():

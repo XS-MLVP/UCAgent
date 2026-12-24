@@ -257,7 +257,7 @@ files:
 | **Workspace Base** | 指定压缩包解压位置。Web Launch 直接准备编号任务，修改此值不会改变管理根。 |
 | **Master Override** | 为 Single 添加额外的心跳接收方 `host:port [access_key]`。当前 Master 仍负责调度和验收。Multi 在表单中没有此选项。 |
 | **Force Stage Index** | 从 0 开始计数。通常留空，回退对已保存进度的影响见第 3.1 节。 |
-| **Extra Args** | 每行一个命令行参数。选项和值分行填写，空行忽略。请用表单选择应用、配置和执行模式。此处禁止 `--override`、`--agent-mode` 及指定任务身份或 Master 连接的参数。 |
+| **Extra Args** | 每行一个参数，选项和值分行填写。可补充日志、随机种子和参考文件等任务参数，例如 `--log`。应用、配置、执行模式、历史、服务与身份由专用字段和任务策略决定。管理命令需在终端单独执行。 |
 
 简单的准备参数和前序产物在 **Workflow** 中填写。每项前序产物引用需要 `task_id`、`client_id` 和 `path`，必须来自已验收的执行。**Advanced task options** 可设置工作流配置和复杂的准备参数（JSON 对象）。
 
@@ -376,7 +376,7 @@ with httpx.Client(base_url="http://127.0.0.1:8800", timeout=30, trust_env=False)
 ### 5.2 典型排障路径
 
 1. 任务卡在 starting：先看 command 与环境变量展开结果
-2. 任务 failed：优先看 stderr，再看 workspace 与 DUT 参数
+2. 任务显示 failed 时，先核对执行编号，查看 `failure.phase`、`failure.message` 和 `failure.next_action`。`evidence_error` 单独记录回执或验收问题。若缺少回执，先处理启动或执行失败的原因。
 3. Agent 未注册：检查 --master 地址、key、网络连通性
 4. 任务一直 waiting：并行任务已达到 `management.max_task_count` 上限，详情页可见队列位置，等待自动启动或撤销任务
 

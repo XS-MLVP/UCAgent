@@ -199,7 +199,7 @@ Restart with the most recent explicit strategy, but ensure the final UCAgent com
 
 Do not modify, do not rerun. Verify:
 
-- `.ucagent/ucagent_info.json`
+- the progress file selected by `progress_file` in `.ucagent/runtime_config.json`
 - Formal `output/<TARGET>/`
 - Declarations in config/workflow_spec
 - Results from tools and Checkers
@@ -308,7 +308,7 @@ Do not provide generic summaries; provide source code paths and key class/functi
 3. Do not consider `write_dirs` as an OS-level security boundary; it primarily constrains UCAgent's general file tools.
 4. Do not assume `--no-history` clears business output; it only affects UCAgent history recovery.
 5. Do not judge path equivalence by string appearance. Confirm whether UCAgent normalizes paths at the corresponding location.
-6. Do not equate TUI exit with all stages passing; still check `ucagent_info.json` and actual command return codes.
+6. Do not equate TUI exit with all stages passing; still check the progress file selected by `progress_file` in `.ucagent/runtime_config.json` and actual command return codes.
 
 ---
 
@@ -418,7 +418,7 @@ Read README, docs, guide_doc, config.yaml, config/inc.yaml,
 6. Environment entry: how setup.py, ucagent_setup.sh, and Makefile combine to start UCAgent.
 7. Final deliverables: file paths, producers, and final acceptors.
 
-Afterwards, read the most recent failed TUI output, .ucagent/ucagent_info.json, related logs, and formal output.
+Afterwards, read the most recent failed TUI output, the progress file selected by `progress_file` in `.ucagent/runtime_config.json`, related logs, and formal output.
 Conduct a second round of complete reading only for source code/spec/fixtures involved in the failure chain.
 
 Output the difference between "declared behavior" and "actual behavior," and do not claim the root cause before running a minimal reproduction.
@@ -482,7 +482,7 @@ After stopping:
 - Run make check and the affected unit tests; the commands must return 0.
 - Restart only if the user asks to rerun. Use --no-history for a fresh run.
 
-After the process ends, do not rely solely on TUI. Verify .ucagent/ucagent_info.json, formal output, Checker results, and Make command return codes.
+After the process ends, do not rely solely on TUI. Verify the progress file selected by `progress_file` in `.ucagent/runtime_config.json`, formal output, Checker results, and Make command return codes.
 ```
 
 ### 7.3 Supervision Startup Example
@@ -700,7 +700,7 @@ Record all verification details including real argv, cwd, and returncode. Do not
 Perform independent acceptance after sub-workflow execution:
 
 1. Confirm UCAgent has exited in tmux, with no residual Agent, MCP, or business subprocesses.
-2. Read .ucagent/ucagent_info.json and verify all_completed, stage index, and failure count.
+2. Read the progress file selected by `progress_file` in `.ucagent/runtime_config.json` and verify all_completed, stage index, and failure count.
 3. Verify formal output/<TARGET>/; do not treat tmp candidates as formal results.
 4. Verify declared artifacts against actual artifacts stage by stage according to config and workflow_spec.
 5. Re-run `make check`, saving the actual return code; it must be 0.

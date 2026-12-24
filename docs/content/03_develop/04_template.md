@@ -42,7 +42,7 @@ guide_doc 应写清以下内容：
 
 模板文件里用双花括号 `{{ DUT }}`，阶段 YAML 里用单花括号 `{DUT}`。上例的模板目录 `report/` 和 Agent 写入分析文档的输出目录 `output/` 各自独立。应用工作流已声明模板目录时，不能用 `--template-dir` 换成另一个目录。
 
-目标目录已存在时默认跳过渲染；`--template-overwrite` 会重新渲染。设有 `template_target` 时只覆盖模板提供的文件；未指定目标时，渲染器按模板目录名定位并替换整个目标目录。`--template-cfg-override <yaml-file>` 接收模板变量的 YAML 映射，只覆盖文件渲染使用的值，阶段配置和 Checker 规则不受影响。
+目标目录已存在时默认跳过渲染。受管任务保留已有内容。独立运行时可用 `--template-overwrite` 重新渲染。设有 `template_target` 时只覆盖模板提供的文件；未指定目标时，渲染器按模板目录名定位并替换整个目标目录。`--template-cfg-override <yaml-file>` 接收模板变量的 YAML 映射，只覆盖文件渲染使用的值，阶段配置和 Checker 规则不受影响。
 
 应用也可以用专用工具创建文件。例如 `toffee-ut:ut` 声明 `template: null`，由 `UTProject(action="scaffold")` 初始化[单元测试工程](../04_case/toffee_ut/project.md#workspace)。
 

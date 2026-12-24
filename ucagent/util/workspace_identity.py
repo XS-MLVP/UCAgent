@@ -204,7 +204,11 @@ def read_workspace_identity(workspace):
 
 def _validate_launch(launch, is_global, path):
     allowed = {"config", "backend", "applications", "workspace_roots" if is_global else "output"}
+    if not is_global:
+        allowed.add("application_sources")
     if (not isinstance(launch, dict) or set(launch) - allowed
+            or not isinstance(launch.get("application_sources", []), list)
+            or any(not isinstance(item, str) or not item.strip() for item in launch.get("application_sources", []))
             or any(not isinstance(launch[key], str) for key in ("config", "backend", "output") if key in launch)
             or not isinstance(launch.get("applications", []), list)
             or any(not isinstance(item, str) for item in launch.get("applications", []))

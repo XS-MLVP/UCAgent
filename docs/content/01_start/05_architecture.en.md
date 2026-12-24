@@ -66,7 +66,7 @@ ToffeeUT also ships several specialized entry points alongside its main flow; yo
 | `toffee-ut:fix` | Requires an accepted reproduction record and explicit operator authorization; tries a fix and revalidation in an isolated copy, without replacing full regression |
 | `toffee-ut:bug_review` | Prepare an independent debugging workspace from reports; requires `toffee-ut prepare-review` from the standalone plugin environment, which the framework's beginner installation path does not provide |
 
-To resume a supported task, keep the same workspace, DUT, workflow, configuration, and output directory; picking a different workflow starts a fresh task. To reuse an existing ToffeeUT project, back up its progress first and pass `--no-history` as explained in the [ToffeeUT user guide (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md).
+Resume with the original numbered task directory, DUT and output location. A task is bound to its primary workflow. Create a separate task under the management root for an unrelated workflow. A prepared Single UT task supports [in-place follow-up workflows](../04_case/toffee_ut/project.md).
 
 ### Extension applications and Global selection
 

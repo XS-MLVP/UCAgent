@@ -12,7 +12,7 @@ make test
 make run ARGS="--backend langchain --loop"
 ```
 
-在仓库中，`make test` 使用 pytest 在临时目录以 blank 后端装配两个阶段，检查工具、输入、字数、标题和换行，无需模型。独立复制本目录后，`make test` 只检查工具和检查器导入。`make clean` 只删除本目录的 `output/`。`make run` 会先清理该目录，再复制 `Calculator/` 并启动 TUI。工作区被占用时，清理和重新启动都会停止。保留 `--backend langchain` 并省略 `--loop` 时，可在 TUI 中手动输入 `loop` 开始。
+在仓库中，`make test` 使用 pytest 在临时目录装配两个阶段，检查工具、输入、字数、标题和换行，无需模型。独立复制本目录后，`make test` 只检查工具和检查器导入。`make clean` 只删除本目录的 `output/`。`make run` 保留已有文件和隐藏状态，仅在 `output/Calculator/` 缺失时复制 `Calculator/`，随后启动 TUI。保留 `--backend langchain` 并省略 `--loop` 时，可在 TUI 中手动输入 `loop` 开始。
 
 Makefile 优先使用仓库内的 `ucagent.py`，独立复制本目录后则使用已安装的 `ucagent` 命令。它会把本目录加入 `PYTHONPATH`，供配置导入 `my_tools` 和 `my_checkers`。
 

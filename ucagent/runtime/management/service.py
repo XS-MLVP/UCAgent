@@ -32,6 +32,7 @@ from ucagent.runtime.task_store import TaskStore
 from ucagent.runtime.views.management import ManagementViews
 from ucagent.runtime.agent_view import task_summary
 from ucagent.runtime.workflow_evidence import WorkflowEvidence
+from ucagent.runtime.transcript import record_failure
 from ucagent.runtime.workspace_preparation import preparation_options, resolve_task_workflow
 from ucagent.util.functions import get_abs_path_cwd_ucagent
 from ucagent.util.log import warning
@@ -75,8 +76,8 @@ class WorkflowAdmission:
         """Apply the same read-only admission checks to previews and locked submissions."""
         if (req["agent_role"] == "super" or req.get("owner_session_id")) and req["launch_mode"] != "process":
             raise ValueError("Managed workflows currently require the verified local process executor")
-        if req.get("no_history") or req.get("template_overwrite"):
-            raise ValueError("Managed workflows preserve progress; no_history/template_overwrite are not allowed")
+        from ucagent.runtime.management.settings import validate_managed_options
+        validate_managed_options(req)
         fields = {key: value for key, value in req.items() if key in WorkflowRequest.model_fields}
         fields["agent_mode"] = workflow_mode(req["agent_role"], requested=req.get("agent_mode"))
         spec = WorkflowRequest.model_validate(fields)
@@ -299,8 +300,6 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
             mode = workflow_mode(request.get("agent_role"), requested=request.get("agent_mode"))
             WorkflowSelection(mode, request.get("owner_session_id"), request.get("request_id"))
             req = copy.deepcopy(request)
-            if not req.get("client_id"):
-                req["client_id"] = uuid.uuid4().hex
             return self._workflow_submit(req, local_source=local_source)
 
     def reconcile(self) -> None:
@@ -446,8 +445,6 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
             "cluster": data.get("cluster", {}),
             "workspace_dir": data.get("workspace_dir", ""),
             "dut_name": data.get("dut_name", ""),
-            "selected_module": data.get("selected_module", ""),
-            "main_verilog_path": data.get("main_verilog_path", ""),
             "env": data.get("env", {}),
             "cli_args_structured": data.get("cli_args_structured", {}),
             "cli_args_extra": data.get("cli_args_extra", []),
@@ -576,8 +573,7 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
 
     def _workflow_submit(self, req, *, local_source=False):
         """Reserve one durable task before asynchronous preparation of a new workspace."""
-        if "base_root" in req:
-            raise ValueError("Super directories are allocated by Master. Use task_name to choose a name.")
+        validate_launch_fields(req)
         key = req.get("submission_key")
         if not isinstance(key, str) or not key:
             raise ValueError("Workflow launch requires a submission_key")
@@ -586,11 +582,12 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
             return previous
         req["submission_request"] = copy.deepcopy({name: value for name, value in req.items() if name != "submission_request"})
         workflow, spec, source = self.resolve_submission(req, local_source=local_source)
+        if not req.get("client_id"):
+            req["client_id"] = uuid.uuid4().hex
         upload_root = req.pop("upload_root", None)
         ws = self.reserve_workspace(spec=spec, agent_role=req["agent_role"])
         req.update(workspace_id=ws["workspace_id"], task_id=ws["task_id"], use_zip_workspace=False)
         req["task_name"] = spec.task_name
-        req.setdefault("selected_module", req["dut_name"])
         ws["workflow_preparation"] = {"status": "pending", "workflow": req["workflow"],
             "source_workspace": str(source), "options": req.get("preparation", {}), "outputs": list(workflow.outputs)}
         if upload_root:
@@ -656,7 +653,7 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
             if not body.pop("retry_preparation", False):
                 raise ValueError("Preparation is incomplete. Use retry_preparation=true to preserve partial files in history and retry preparation.")
             req = copy.deepcopy(current["cli_args_structured"])
-            req.update(body, client_id=uuid.uuid4().hex, submission_request=submitted)
+            req.update(body, submission_request=submitted)
             req["submission_key"] = key or uuid.uuid4().hex
             self.check_catalog(req, local_source=bool(current["cli_args_structured"].get("client_launch")))
             self.apply_policy(req)
@@ -664,7 +661,10 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
             if (partial.parent != Path(self.workspace) or partial.is_symlink()
                     or (partial.exists() and (read_workspace_identity(partial) or {}).get("task_id") != task_id)):
                 raise ValueError(f"Task directory already in use: {partial}")
-            preparation_options(resolve_task_workflow(req), req.get("preparation", {}))
+            workflow = resolve_task_workflow(req)
+            preparation_options(workflow, req.get("preparation", {}))
+            from ucagent.runtime.management.settings import submission_settings
+            req["effective_settings"] = submission_settings(self.workspace, self.cfg, req, workflow)
             try:
                 lease = DirectoryLease(partial / ".ucagent/controller.lock") if partial.exists() else None
             except RuntimeError as error:
@@ -676,6 +676,7 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
                             or declared.get("task_id") != task_id or declared.get("workflow") != req["workflow"]
                             or declared.get("dut") != req["dut_name"] or declared.get("task_name") != req.get("task_name")):
                         raise ValueError("Partial directory no longer belongs to this task")
+                req["client_id"] = uuid.uuid4().hex
                 if req["agent_role"] == "super" or req.get("owner_session_id"):
                     self.charge(req, previous=current)
                 self.archive_task(current)
@@ -718,6 +719,8 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
             source=req["source_workspace"], dut=req["dut_name"], task_name=req.get("task_name"),
             options=req.get("preparation", {}), inputs=inputs,
             timeout=req.get("preparation_timeout", 900), progress=progress,
+            launch={key: req[key] for key in ("applications", "application_sources", "config") if req.get(key)},
+            source_config=req.get("source_config"),
             excluded_paths=excluded, source_manifest=req.get("source_manifest"),
             selected_paths=req.get("source_files"), source_categories=req.get("source_categories"), log_path=log_path)
         task["preparation_log_path"] = str(job.log_path)
@@ -738,7 +741,8 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
         if job.error:
             task.update(process_status="stopped" if job.cancelled.is_set() else "failed",
                         task_outcome="cancelled" if job.cancelled.is_set() else "failed",
-                        error=str(job.error or "Preparation cancelled"), finished_at=time.time())
+                        finished_at=time.time())
+            record_failure(task, "preparation", job.error, "Correct the preparation inputs and retry preparation.")
             task["preparation_failure"] = {"phase": job.phase, "exit_code": job.exit_code,
                 "log_path": str(job.log_path),
                 "next_action": "Ask the operator to inspect Task preparation logs and correct the preparation failure, then explicitly retry with retry_preparation=true."}
@@ -840,14 +844,12 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
         workspace_id = str(ws.get("workspace_id") or "")
         task = self.create_task_record({
             "task_id": str(ws.get("task_id") or workspace_id).strip(),
-            "task_name": req.get("task_name") or (req.get("selected_module") or "").strip(),
+            "task_name": req.get("task_name") or req.get("dut_name"),
             "client_id": req.get("client_id", ""),
             "workspace_id": workspace_id,
             "launch_mode": normalize_launch_mode(req.get("launch_mode", "process")),
             "workspace_dir": prepared["workspace_dir"],
             "dut_name": prepared["dut_name"],
-            "selected_module": (req.get("selected_module") or "").strip(),
-            "main_verilog_path": prepared.get("main_verilog_path", ""),
             "env": req.get("env") or {},
             "cli_args_structured": req,
             "cli_args_extra": req.get("extra_args", []),
@@ -897,7 +899,8 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
                         self._prepare_workflow_task(first, req)
                     except Exception as error:
                         logging.getLogger(__name__).exception("Cannot start preparation for %s", task_id)
-                        first.update(process_status="failed", task_outcome="failed", error=str(error), finished_at=time.time(),
+                        record_failure(first, "preparation", error, "Correct the inputs and retry preparation.")
+                        first.update(process_status="failed", task_outcome="failed", finished_at=time.time(),
                                      preparation_failure={"phase": "startup", "next_action": "Correct the input and retry preparation."})
                         ws["workflow_preparation"]["status"] = "failed"
                         self.flush()
@@ -918,8 +921,10 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
                 try:
                     # Bypass the saturation check: this slot was reserved by the
                     # check above while holding the launch lock.
-                    if ws.get("workflow_preparation"):
-                        self.prepared_workspace(req, ws)
+                    if req.get("workflow"):
+                        path = self.prepared_workspace(req, ws)
+                        from ucagent.runtime.management.settings import check_execution_settings
+                        check_execution_settings(path, self.cfg, req, dispatch=True)
                     launch(req)
                     record = self._tasks.get(task_id)
                     if record is None or record.get("process_status") == WAITING_TASK_STATUS:
@@ -936,7 +941,7 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
         if task is None:
             task = self.create_task_record({
                 "task_id": task_id,
-                "task_name": req.get("task_name") or (req.get("selected_module") or "").strip() or task_id,
+                "task_name": req.get("task_name") or req.get("dut_name") or task_id,
                 "client_id": req.get("client_id", ""),
                 "workspace_id": req.get("workspace_id", ""),
                 "launch_mode": normalize_launch_mode(req.get("launch_mode", "process")),
@@ -948,8 +953,7 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
             })
         task["process_status"] = "failed"
         task["finished_at"] = time.time()
-        detail = redact_config(str(exc))[-16384:]
-        task["error"] = detail
+        detail = record_failure(task, "dispatch", exc, "Review the task settings and resume the prepared task.")
         if task.get("agent_role") == "super":
             task["launch_error"] = detail
         else:

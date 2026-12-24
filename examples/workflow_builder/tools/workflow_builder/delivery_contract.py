@@ -19,8 +19,8 @@ PARTIAL_FORBIDDEN_PREFIXES = (
     ".workflow/checker_tests",
     ".workflow/checkers",
 )
-FORBIDDEN_TOP_LEVEL = {".git", ".ucagent", "output", "reports", "tmp", "GuideDocs"}
-FORBIDDEN_PARTS = {"__pycache__", ".pytest_cache", "logs", "temp", "runtime"}
+FORBIDDEN_TOP_LEVEL = {".git", ".ucagent", "output", "reports", "tmp"}
+FORBIDDEN_PARTS = {"__pycache__", ".pytest_cache", "logs"}
 FORBIDDEN_SUFFIXES = (".pyc", ".log")
 PRESERVED_LOG_PREFIXES = (
     ".workflow/checker_tests/cases",

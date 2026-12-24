@@ -21,7 +21,7 @@ In `mini.yaml`, `applications: []` uses the framework on its own, and `output: d
 
 ## 2. Running
 
-Complete the [source installation](../01_start/00_installation.md#path-b-source-installation), activate the virtual environment and reuse the OpenCode setup from the [developer quick start](01_quick_start.md). Run the commands below from the repository root. `make test` uses pytest to check stage assembly and Markdown formatting. `make run` deletes and recreates the example's `output/` on each run, so save any results you want to keep first.
+Complete the [source installation](../01_start/00_installation.md#path-b-source-installation), activate the virtual environment and reuse the OpenCode setup from the [developer quick start](01_quick_start.md). Run the commands below from the repository root. `make test` uses pytest to check stage assembly and Markdown formatting. `make run` preserves `output/` and saved progress. It copies the inputs only when `output/Calculator/` is absent.
 
 ```bash
 python -m pip install pytest

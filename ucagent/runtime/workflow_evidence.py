@@ -8,6 +8,7 @@ from ucagent.core.task.contracts import WorkflowSpec, AgentArtifactRef
 from ucagent.core.task.result import _artifact_path, sha256_file, verify_workflow_run_result
 from ucagent.util.persistence import atomic_json
 from ucagent.runtime.workspace_preparation import resolve_task_workflow
+from ucagent.runtime.transcript import failure_message, record_failure
 
 
 class WorkflowEvidence:
@@ -40,14 +41,31 @@ class WorkflowEvidence:
         """Verify actual exit, final heartbeat, stages and artifact bytes before acceptance."""
         history = self.root / task["task_id"] / task["client_id"]
         reported = history / "reported_result.json"
+
+        def rejected(status, outcome, cause, *, phase="acceptance"):
+            update = {"evidence_status": status, "task_outcome": outcome, "evidence_error": failure_message(cause)}
+            if task.get("error") or task.get("launch_error"):
+                update["error"] = task.get("error") or task["launch_error"]
+            else:
+                failure = {"client_id": task["client_id"]}
+                action = ("Inspect the workflow failure and correct its inputs before resuming." if phase == "execution"
+                          else "Inspect the final receipt, stages and artifacts for this execution.")
+                update["error"] = record_failure(failure, phase, cause, action)
+                update["failure"] = failure["failure"]
+            return update
+
         if not reported.exists():
-            return dict(evidence_status="missing", task_outcome=("cancelled" if task.get("stop_requested") or task.get("task_outcome") == "cancelled"
-                        else "unknown" if task.get("exit_code") is None and task.get("process_status") != "failed" else "failed"),
-                        error=task.get("error") or "Final workflow receipt was not reported")
+            outcome = "failed"
+            if task.get("stop_requested") or task.get("task_outcome") == "cancelled":
+                outcome = "cancelled"
+            elif task.get("exit_code") is None and task.get("process_status") != "failed":
+                outcome = "unknown"
+            return rejected("missing", outcome, "Final workflow receipt was not reported")
         try:
             receipt = WorkflowRunResult.model_validate_json(reported.read_text())
-            if receipt.status == "cancelled":
-                return dict(evidence_status="rejected", task_outcome="cancelled", error=receipt.error)
+            if receipt.status in {"cancelled", "failed"}:
+                return rejected("rejected", receipt.status, receipt.error or f"Workflow {receipt.status}",
+                                phase="execution")
             if task.get("exit_code") != 0:
                 raise ValueError(f"Workflow process did not exit successfully: {task.get('exit_code')}")
             if not client.get("client_exit"):
@@ -93,7 +111,7 @@ class WorkflowEvidence:
                         artifacts={r.path: r.model_dump() for r in result.artifacts},
                         stages=[r.model_dump() for r in result.stages])
         except (OSError, ValueError) as error:
-            return dict(evidence_status="rejected", task_outcome="failed", error=str(error))
+            return rejected("rejected", "failed", error)
 
     def artifact(self, task_id, client_id, path):
         """Resolve only immutable, digest-verified accepted artifact versions."""

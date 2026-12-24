@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
 from itertools import islice
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -102,14 +103,16 @@ class ConfigFileRender:
     """Read configuration files with one task's template and file lookup policy."""
 
     def __init__(self, context=None, *, application_root=None, preview=False, discover=False, discovery_sections=(),
-                 environment=None, check_local_path=None):
+                 environment=None, check_local_path=None, used_keys=None, validate_layer=None):
         """Allow discovery reads and a preview before workflow template values exist."""
         self.context = context or {}
         self.application_root = application_root
         self.preview = preview
         self.discover = discover
         self.environment = environment
+        self.used_keys = used_keys
         self.check_local_path = check_local_path
+        self.validate_layer = validate_layer
         self.staged_root = None
         self.discovery_sections = frozenset(discovery_sections)
         self.has_references = False
@@ -155,7 +158,7 @@ class ConfigFileRender:
         path = Path(file).resolve()
         if path not in self._raw:
             try:
-                data = load_yaml_with_env_vars(path, environment=self.environment)
+                data = load_yaml_with_env_vars(path, environment=self.environment, used_keys=self.used_keys)
             except yaml.YAMLError as error:
                 mark = getattr(error, "problem_mark", None)
                 location = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""
@@ -166,6 +169,11 @@ class ConfigFileRender:
                 raise ConfigReferenceError(f"{path}: expected a YAML mapping")
             self._raw[path] = data
         return self._raw[path]
+
+    def input_digest(self):
+        """Compare rendered YAML inputs in read order, independent of staging directory names."""
+        contents = json.dumps(list(self._raw.values()), default=str, ensure_ascii=False)
+        return hashlib.sha256(contents.encode()).hexdigest()
 
     def resolve_layer(self, data):
         """Resolve a configuration layer while retaining the origin of mapping values."""

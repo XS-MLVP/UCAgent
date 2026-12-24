@@ -250,8 +250,7 @@ def test_builder_starts_and_creates_a_sibling_candidate(tmp_path, isolated_make,
     monkeypatch.chdir(tmp_path)
     recipe = subprocess.check_output(['make', '-n', '-C', str(example), 'run', 'LOCAL_CONFIG=/dev/null',
                                       f'UCAGENT_HOME={ROOT}', f'WS={tmp_path}'], text=True, timeout=10)
-    output, = [line.split()[1] for line in recipe.splitlines() if line.strip().startswith('--output ')]
-    monkeypatch.setenv('UCAGENT_OUTPUT', output)
+    output, = [shlex.split(line.rstrip("\\ "))[1] for line in recipe.splitlines() if line.strip().startswith('--output ')]
     shutil.copytree(example / 'wfgen', tmp_path / 'wfgen')
     agent = VerifyAgent(str(tmp_path), 'workflow', output, config_file=str(example / 'config.yaml'),
                         guide_doc_path=[str(example / 'guide_doc')], no_embed_tools=True,
@@ -304,7 +303,10 @@ def test_generated_workflow_launches(tmp_path, isolated_make, monkeypatch, custo
     from examples.workflow_builder.tools.workflow_builder.core import generate_makefile
     from ucagent.interfaces.cli.arguments import get_args
 
-    (tmp_path / 'Makefile').write_text(generate_makefile({'workflow': {'name': 'demo'}}))
+    (tmp_path / 'Makefile').write_text(generate_makefile({
+        'workflow': {'name': 'demo'},
+        'runtime_contract': {'required_input': [{'path': 'README', 'type': 'file'}]},
+    }))
     workspace = tmp_path / 'other' if custom else tmp_path
     if custom:
         monkeypatch.setenv('WORKFLOW_WORKSPACE', str(workspace))
@@ -316,6 +318,8 @@ def test_generated_workflow_launches(tmp_path, isolated_make, monkeypatch, custo
         launch, = [line.split('ucagent ', 1)[1] for line in result.stdout.replace('\\\n', '').splitlines()
                    if 'ucagent ' in line and '--config' in line]
         argv = shlex.split(launch.split(';', 1)[0].split('2>&1', 1)[0])
+        if target in ("run", "run_inc", "smoke"):
+            assert "ucagent.interfaces.cli.automatic" in result.stdout and argv.pop(0) == "--"
         assert argv[:2] == [str(workspace), 'task']
         args = get_args(argv)
         assert args.stream_output and not args.mcp_server
@@ -343,3 +347,55 @@ def test_native_seed_declaration(tmp_path, monkeypatch, backend, argument):
     finally:
         fixture.close()
     constructor.return_value.Finish.assert_called_once_with()
+
+
+def test_replay_checks_target_before_creating_controller_state(tmp_path, monkeypatch):
+    """A misplaced replay must leave unrelated directories untouched."""
+    from examples.ToffeeUT import run
+
+    monkeypatch.setattr(sys, "argv", ["run", "Mux", "--workspace", str(tmp_path), "--replay", "tests/test_mux.py::test_select[0]"])
+    with pytest.raises(SystemExit) as error:
+        run.main()
+    assert error.value.code == 2
+    assert not list(tmp_path.iterdir())
+
+
+def test_replay_is_bound_to_exact_node_and_existing_build(tmp_path, monkeypatch, capsys):
+    """Use the prepared task and current run evidence, never a partial selector or a different simulator."""
+    import json
+    from examples.ToffeeUT import run
+    from ucagent.util.workspace_identity import allocate_task_workspace, write_workspace_identity
+
+    run.load_plugin("toffee-ut")
+    from toffee_ut.simulation import pytest_runner
+    from toffee_ut.workspace import layout
+
+    task, path = allocate_task_workspace(tmp_path, "Mux", "toffee-ut:ut")
+    write_workspace_identity(path, "single", "Mux", prepared=True, task_id=task, workflow="toffee-ut:ut")
+    project = path / "ut_project"
+    (project / "results/run").mkdir(parents=True)
+    node = "tests/test_mux.py::test_select[0]"
+    cases = project / "results/run/cases.json"
+    cases.write_text(json.dumps({"collection": [node]}))
+    current = Mock(side_effect=lambda *args, **kwargs: print("Checking evidence"))
+    run_tests = Mock(return_value={"ok": True, "run": "results/run", "tests": {"PASS": 1}})
+    monkeypatch.setattr(layout, "project_layout", lambda *_: {"root": project})
+    monkeypatch.setattr(pytest_runner, "current_run", current)
+    monkeypatch.setattr(pytest_runner, "run_tests", run_tests)
+    argv = ["run", "Mux", "--workspace", str(path), "--replay", node]
+    monkeypatch.setattr(sys, "argv", argv)
+    capsys.readouterr()
+    assert run.main() == 0
+    output = capsys.readouterr()
+    assert json.loads(output.out)["nodes"] == [node]
+    assert "Checking evidence" in output.err
+    current.assert_called_once_with(path, "ut_project", "Mux", nodeid=node)
+    run_tests.assert_called_once_with(path, "Mux", targets=[node])
+    cases.write_text(json.dumps({"collection": [node, node.replace("[0]", "[1]")]}))
+    with pytest.raises(ValueError, match="exactly"):
+        run.main()
+    monkeypatch.setattr(sys, "argv", [*argv, "--simulator", "vcs"])
+    with pytest.raises(SystemExit) as error:
+        run.main()
+    assert error.value.code == 2
+    assert run_tests.call_count == 2

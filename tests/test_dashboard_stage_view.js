@@ -98,7 +98,7 @@ test('Dashboard includes discovered tasks without exposing client-only controls'
 
   ];
   const requests=[];
-  const p=page(masterHtml,'let _dashboardRows =','// ── ANSI', {
+  const p=page(masterHtml,'let _dashboardRows =','function openDetail(', {
     dashboardSignal:new AbortController().signal, UCAgentShell,
     fetch:async url=>{
       requests.push(url);

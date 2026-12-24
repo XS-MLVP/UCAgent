@@ -596,12 +596,18 @@ def test_toffee_launch_checks_staged_config_before_allocation(manual, mode):
               "agent_mode": mode, "workflow": "toffee-ut:ut", "dut_name": "DUT",
               "source_files": json.dumps(list(categories)), "source_categories": json.dumps(categories)}
     config = Path(server.workspace) / "config.yaml"
-    for key, value, error in (("ut_rtl_dirs", ["DUT"], "ut_rtl_dirs"),
+    for key, value, error in (("ut_workers", 0, "ut_workers"),
+                              ("ut_timeout", 3601, "ut_timeout"),
+                              ("ut_document_mode", "unknown-mode", "ut_document_mode"),
+                              ("ut_task_stages", ["unknown-stage"], "ut_task"),
+                              ("ut_run_seed", -1, "ut_run_seed"),
+                              ("ut_reference_model", 1, "ut_reference_model"),
+                              ("ut_rtl_dirs", ["DUT"], "ut_rtl_dirs"),
                               ("ut_rtl_dirs", ["."], "ut_rtl_dirs"),
                               ("ut_documents", ["README.md"], "ut_documents"),
                               ("ut_documents", ["needs.md", "missing.md"], "ut_documents"),
                               ("ut_native_build_recipe", {"source_file": "DUT/DUT.v"}, "Main RTL")):
-        config.write_text(json.dumps({"runtime_options": {key: value}}))
+        config.write_text(json.dumps({"runtime_options": {"ut_task": "Inspect DUT", key: value}}))
         preview = client.post("/api/launch/preview", json=fields)
         start = client.post("/api/launch/start", data=fields)
         assert preview.status_code == start.status_code == 400
@@ -819,7 +825,7 @@ def test_web_multi_digest_uses_child_default_config(manual, tmp_path, monkeypatc
 
 @pytest.mark.parametrize("invalid", [{"task_name": "task-1"}, {"dut_name": "Invalid DUT"},
                                     {"backend": "missing_backend"}, {"launch_options": '{"no_history":true}'},
-                                    {"launch_options": '{"extra_args":"--loop"}'}, {"selected_module": "other"},
+                                    {"launch_options": '{"extra_args":"--loop"}'},
                                     {"launch_options": '{"extra_args":["--override","global.agent.cmd_timeout=1"]}'},
                                     {"launch_options": '{"extra_args":["--agent-mode=multi"]}'},
                                     {"launch_mdoe": "docker"}, {"unknown_field": "process"}, {"launch_options": '{"loop":"false"}'}])

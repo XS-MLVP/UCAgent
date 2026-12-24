@@ -279,9 +279,9 @@ Keep `IncrementalCandidateStager` and `IncrementalChangeDeployer` separate: the 
 
 ## MCP Adapters in Generated Workflows
 
-`MCP_TOOL_ADAPTERS` in `tools/workflow_builder/mcp_templates.py` is the active template for `tools/mcp_adapters.py`. It generates one `<ToolToken>MCPTool` class per spec, loading the business class and method from `entry.file`, `class_name`, and `method`, while `ADAPTER_CLASS_NAMES` exports class names for `--ex-tools`. The embedded `ReadTextFileMCPTool`, `WriteTextFileMCPTool`, and `RunCommandMCPTool` definitions in `core.py` are legacy stubs superseded by this template.
+The `MCP_TOOL_ADAPTERS` template in `tools/workflow_builder/mcp_templates.py` generates `tools/mcp_adapters.py`. The adapter module reads `tools.GeneratedTools` from the configuration selected by `WORKFLOW_TOOL_CONFIG` (default `config.yaml`). For each enabled entry, it checks the registered name and Python file against the spec, builds a `<ToolToken>MCPTool` class and exports its name through `ADAPTER_CLASS_NAMES` for `--ex-tools`.
 
-After editing the adapter template, run `make test_tools` in a generated workflow for direct cases and `make test_mcp` to exercise real UCAgent MCP calls. `make test_mcp` picks one `expected.ok: true` case per spec; keep negative and path-boundary tests in the direct suite.
+After editing the adapter template, run `make test_tools` in a generated workflow for direct cases and `make test_mcp` to exercise real UCAgent MCP calls. `make test_mcp` picks one `expected.ok: true` case per enabled tool; keep negative and path-boundary tests in the direct suite.
 
 ## Standard Steps for Adding or Modifying UCTool
 

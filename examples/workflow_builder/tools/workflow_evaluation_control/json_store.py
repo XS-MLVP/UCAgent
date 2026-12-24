@@ -15,6 +15,7 @@ from typing import Any
 
 
 SCHEMA_VERSION = 1
+REPORT_CONTRACT = 2
 REPORT_NAMES = ("tools", "checkers", "flow", "env", "run")
 REPORT_FILES = {f"eval/{name}_report.json" for name in REPORT_NAMES}
 EVAL_FILES = REPORT_FILES | {
@@ -76,7 +77,7 @@ def _resolve(workspace: Path, relative: str) -> Path:
     path = (root / relative).resolve()
     if path != root and root not in path.parents:
         raise JsonStoreError(f"document escapes workspace: {relative}")
-    if path.is_symlink():
+    if path != root / relative:
         raise JsonStoreError(f"symbolic links are not allowed: {relative}")
     return path
 
@@ -106,7 +107,7 @@ def validate_document(relative: str, value: Any) -> dict[str, Any]:
     if value.get("schema_version") != SCHEMA_VERSION:
         raise JsonStoreError(f"{relative} schema_version must be {SCHEMA_VERSION}")
     revision = value.get("revision")
-    if not isinstance(revision, int) or revision < 0:
+    if type(revision) is not int or revision < 0:
         raise JsonStoreError(f"{relative} revision must be a non-negative integer")
     if relative in REPORT_FILES or relative == "eval/incremental_report.json":
         if not isinstance(value.get("runs"), list):
@@ -116,6 +117,8 @@ def validate_document(relative: str, value: Any) -> dict[str, Any]:
             if not isinstance(run, dict):
                 raise JsonStoreError(f"{relative} every run must be an object")
             run_id = _validate_id(run.get("run_id"), "run_id")
+            if type(run.get("contract_version")) is not int or run["contract_version"] != REPORT_CONTRACT:
+                raise JsonStoreError(f"{relative} run {run_id} requires contract_version={REPORT_CONTRACT}")
             if run_id in seen:
                 raise JsonStoreError(f"{relative} contains duplicate run_id: {run_id}")
             seen.add(run_id)
@@ -164,15 +167,12 @@ def validate_document(relative: str, value: Any) -> dict[str, Any]:
                 "recommendation",
                 "repro",
                 "status",
+                "expected",
+                "actual",
+                "severity_reason",
+                "confidence",
+                "requirement_refs",
             }
-            if run.get("contract_version", 1) >= 2:
-                finding_fields |= {
-                    "expected",
-                    "actual",
-                    "severity_reason",
-                    "confidence",
-                    "requirement_refs",
-                }
             for finding in run.get("findings", []):
                 missing = finding_fields - set(finding) if isinstance(finding, dict) else finding_fields
                 if missing:
@@ -390,7 +390,9 @@ def load_document(workspace: Path, relative: str) -> dict[str, Any]:
 
 def _atomic_write(workspace: Path, relative: str, value: dict[str, Any]) -> None:
     path = _resolve(workspace, relative)
-    tmp_root = (workspace.resolve() / "tmp" / "json_store").resolve()
+    tmp_root = workspace.resolve() / "tmp" / "json_store"
+    if tmp_root.resolve() != tmp_root:
+        raise JsonStoreError("JSON temporary directory must stay within the workspace without symbolic links")
     tmp_root.mkdir(parents=True, exist_ok=True)
     path.parent.mkdir(parents=True, exist_ok=True)
     old_mode = path.stat().st_mode if path.exists() else None
@@ -454,7 +456,7 @@ def document_record_template(relative: str) -> dict[str, Any]:
             "document": relative,
             "record": {
                 "run_id": f"{report_type}-YYYYMMDD-HHMMSS",
-                "contract_version": 2,
+                "contract_version": REPORT_CONTRACT,
                 "status": "passed",
                 "started_at": "YYYY-MM-DDTHH:MM:SS+00:00",
                 "finished_at": "YYYY-MM-DDTHH:MM:SS+00:00",

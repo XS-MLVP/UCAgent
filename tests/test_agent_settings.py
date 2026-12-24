@@ -343,3 +343,67 @@ def test_unknown_scope_names_fail(path, value):
     cfg.set_value(path, value)
     with pytest.raises(ValueError):
         validate_scopes(cfg)
+
+
+@pytest.mark.parametrize("path, invalid", [
+    ("skill.use_skill", "false"), ("plugin.unknown_probe", []), ("tools.unknown_probe", {}),
+    ("cmd_api.xpra.presets", [{"label": "test", "command": "bash", "unknown_probe": True}]),
+    ("cmd_api.xpra.max_sessions", True), ("cmd_api.waveform_viewers", {"bad": {"kind": "web", "url": "//foreign/"}}),
+    ("guide_doc.enable", 1), ("tui.unknown_probe", 4), ("cmd_api.unknown_probe", "value"),
+    ("vmanager.llm_suggestion.check_pass_refinement.enable", "false"),
+    ("mcp_server.port", True), ("stage[0].ignore", 0), ("stage[0].skip", "false"),
+    ("stage[0].checker[0].unknown_probe", False), ("stage[0].stage[0].force_use_skill", "false"),
+])
+def test_task_declaration_precedes_runtime_side_effects(tmp_path, path, invalid):
+    """A misspelled nested option or ambiguous flag must fail at admission."""
+    from ucagent.core.agent.configuration import resolve_task_configuration
+
+    config = tmp_path / "job.yaml"
+    config.write_text("""applications: []
+stage:
+  - name: group
+    desc: Group
+    task: []
+    stage: [{name: leaf, desc: Leaf, task: []}]
+    checker: [{name: sample, clss: Sample}]
+""")
+    with pytest.raises(ValueError, match=path.rsplit(".", 1)[1]):
+        resolve_task_configuration(tmp_path, "DUT", config_file=config, cfg_override={path: invalid})
+    assert not (tmp_path / ".ucagent").exists()
+
+
+@pytest.mark.parametrize("key, value, valid", [
+    ("skill.use_skill", "false", False), ("stage[0].skip", "true", False),
+    ("cmd_api.xpra.max_sessions", False, 3), ("master_api.port", -1, 8800),
+    ("single.launch.loop", "false", False), ("single.direct.use_todo_tools", "true", True),
+    ("multi.super.agent.rate_limiter.enabled", 1, False), ("common.agent.cmd_timeout", -1, 10),
+    ("runtime_options.agent_mode", "unknown", "single"), ("runtime_options.required_mcp_tools", False, []),
+    ("management.max_task_count", 0, 1), ("global.policy.max_parallel_supers", False, 3),
+    ("launch.default_args.tui", "false", False), ("multi.super.delegation.max_parallel_subs", True, 2),
+])
+def test_invalid_layer_cannot_be_hidden_by_an_override(tmp_path, key, value, valid):
+    """A newer valid declaration must not erase a malformed earlier user setting."""
+    from ucagent.core.agent.configuration import resolve_task_configuration
+
+    source = tmp_path / "job.yaml"
+    source.write_text("applications: []\nstage: [{name: test, desc: Test, task: []}]\n")
+    with pytest.raises(ValueError, match=key.split(".")[-1]):
+        resolve_task_configuration(tmp_path, "DUT", config_file=source, cfg_override=[{key: value}, {key: valid}])
+    assert not (tmp_path / ".ucagent").exists()
+
+
+def test_stage_requirements_apply_to_the_resolved_declaration(tmp_path):
+    """Sparse layers can complete a stage, but every executed stage needs its own task."""
+    from ucagent.core.agent.configuration import resolve_task_configuration
+
+    source = tmp_path / "job.yaml"
+    source.write_text("applications: []\nstage: [{name: job, desc: Job}]\n")
+    with pytest.raises(ValueError, match=r"stage\.0\.task"):
+        resolve_task_configuration(tmp_path, "DUT", config_file=source)
+    prepared = resolve_task_configuration(tmp_path, "DUT", config_file=source, cfg_override={"stage[0].task": []})
+    assert prepared.cfg.stage[0].task == []
+    with pytest.raises(ValueError, match="skip"):
+        resolve_task_configuration(tmp_path, "DUT", config_file=source, cfg_override=[
+            {"stage": [{"name": "job", "skip": "false"}]}, {"stage": []},
+        ])
+    assert not (tmp_path / ".ucagent").exists()

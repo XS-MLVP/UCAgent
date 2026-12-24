@@ -105,7 +105,7 @@ Each restore has a run ID. Its displaced version is saved under
 Normal cleanup preserves these archives. The
 recoverable versions are removed only through an explicit version-management action.
 
-New report runs use `contract_version=2`. Their evaluator-specific mandatory
+Report runs use `contract_version=2`. Their evaluator-specific mandatory
 check ids, finding evidence fields, severity, and terminal status are enforced
 by `EvaluationJsonReportChecker`. `StaticEvaluationAudit` supplies deterministic
 configuration and source evidence without importing generated code.

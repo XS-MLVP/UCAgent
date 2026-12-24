@@ -1,12 +1,11 @@
 """Read an exact execution without opening a writer or starting a controller."""
-from contextlib import closing
 import json
 from pathlib import Path
-import sqlite3
 
 from ucagent.runtime.agent_view import project_task_status, project_sub_status
 from ucagent.util.workspace_identity import IDENTITY_VERSION
 from ucagent.runtime.executions import run_directory
+from ucagent.runtime.task_store import read_management_database
 from ucagent.runtime.transcript import saved_events
 from ucagent.runtime.views.tasks import TaskViews, project_super
 
@@ -18,7 +17,7 @@ class SavedTaskViews(TaskViews):
         super().__init__(None)
         self.root = Path(root).resolve()
         db = self.root / ".ucagent/master_db/management.sqlite3"
-        with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as connection:
+        with read_management_database(db) as connection:
             connection.execute("BEGIN")
 
             def read(collection, key):
@@ -62,7 +61,7 @@ class SavedTaskViews(TaskViews):
     def sub_snapshot(self, parent, sub_id, client_id, **kwargs):
         if client_id != self.row["client_id"]:
             raise ValueError("Execution identity changed")
-        with closing(sqlite3.connect(self.db.as_uri() + "?mode=ro", uri=True)) as connection:
+        with read_management_database(self.db) as connection:
             key = parent["task_id"] + "/" + client_id + "/" + sub_id
             attempt = kwargs.get("attempt")
             query = "SELECT data FROM records WHERE collection='subs' AND key=?"

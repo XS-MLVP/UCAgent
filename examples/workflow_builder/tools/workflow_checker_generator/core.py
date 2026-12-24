@@ -88,6 +88,13 @@ def _validate_spec(spec: dict[str, Any], path: Path) -> None:
             raise CheckerGenerationError("CHECKER-GEN-SPEC-003", f"missing entry.{key}: {path}")
     if not entry["file"].startswith("checkers/"):
         raise CheckerGenerationError("CHECKER-GEN-SPEC-004", f"entry.file must be under checkers/: {entry['file']}")
+    register = spec.get("register", {})
+    if (not isinstance(register, dict) or set(register) - {"stage", "args", "extra_args"}
+            or not all(isinstance(register.get(key, {}), dict) for key in ("args", "extra_args"))):
+        raise CheckerGenerationError("CHECKER-GEN-SPEC-003: register requires stage and argument mappings")
+    if (entry["method"] != "do_check" or not entry["class_name"].isidentifier()
+            or not isinstance(spec.get("description"), str) or not spec["description"].strip()):
+        raise CheckerGenerationError("CHECKER-GEN-SPEC-003: provide a class name, do_check and a description")
     source = spec.get("source")
     rules = spec.get("rules")
     if source is not None:
@@ -106,7 +113,7 @@ def _validate_spec(spec: dict[str, Any], path: Path) -> None:
         if rule_type == "json_numeric_range":
             if not isinstance(rules.get("field"), str) or not rules["field"]:
                 raise CheckerGenerationError("CHECKER-GEN-SPEC-006", "rules.field must be a non-empty string")
-            if not isinstance(rules.get("minimum"), (int, float)) or not isinstance(rules.get("maximum"), (int, float)):
+            if type(rules.get("minimum")) not in (int, float) or type(rules.get("maximum")) not in (int, float):
                 raise CheckerGenerationError("CHECKER-GEN-SPEC-006", "rules.minimum and rules.maximum must be numeric")
             if rules["minimum"] > rules["maximum"]:
                 raise CheckerGenerationError("CHECKER-GEN-SPEC-006", "rules.minimum cannot exceed rules.maximum")
@@ -170,10 +177,10 @@ def _validate_inline_source(source: Any, entry: dict[str, Any], path: Path) -> N
         ),
         None,
     )
-    if method is None or not ast.get_docstring(method):
+    if not ast.get_docstring(class_node) or method is None or not ast.get_docstring(method):
         raise CheckerGenerationError(
             "CHECKER-GEN-SOURCE-004",
-            f"{entry['class_name']}.{entry['method']} must exist and have a docstring",
+            f"{entry['class_name']}.{entry['method']} and its class must have descriptive docstrings",
         )
 
 
@@ -269,13 +276,13 @@ def _register_checker(root: Path, spec_path: Path, spec: dict[str, Any], report:
     expected = {
         "name": spec["name"],
         "clss": f"{Path(spec['entry']['file']).with_suffix('').as_posix().replace('/', '.')}.{spec['entry']['class_name']}",
-        "args": args if isinstance(args, dict) else {},
+        "args": args,
+        **({"extra_args": spec["register"]["extra_args"]} if "extra_args" in spec.get("register", {}) else {}),
     }
-    existing = next((item for item in checker_list if isinstance(item, dict) and item.get("name") == spec["name"]), None)
-    if existing is None:
+    if any(not isinstance(item, dict) for item in checker_list):
+        raise CheckerGenerationError("CHECKER-GEN-CFG-004: each checker must be a binding")
+    if expected not in checker_list:
         checker_list.append(expected)
-    else:
-        existing.update(expected)
     _write_text(root, config_path, yaml.safe_dump(config, allow_unicode=True, sort_keys=False, indent=2))
     report.updated_config = True
 

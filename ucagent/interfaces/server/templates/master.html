@@ -870,39 +870,6 @@ function updateBatchBtn() {
   btn.innerHTML = `&#x2298; ${esc(label)} (${n})`;
   btn.title = n === 0 ? 'Select clients to remove' : `${label} ${n} selected client(s)`;
 }
-// ── ANSI → HTML ───────────────────────────────────────────────────────────
-const _ANSI_COLORS = {
-  '30':'#6b7280','31':'#ef4444','32':'#22c55e','33':'#eab308',
-  '34':'#3b82f6','35':'#a855f7','36':'#06b6d4','37':'#d1d5db',
-  '90':'#9ca3af','91':'#f87171','92':'#4ade80','93':'#fbbf24',
-  '94':'#60a5fa','95':'#c084fc','96':'#22d3ee','97':'#f9fafb',
-};
-function ansiToHtml(text) {
-  if (!text) return '';
-  // HTML-escape first (ANSI bytes are never &<>)
-  const safe = text
-    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-  // Split on ESC[ ... m sequences
-  const parts = safe.split(/\x1b\[([0-9;]*)m/);
-  let html = '';
-  let spanOpen = false;
-  for (let i = 0; i < parts.length; i++) {
-    if (i % 2 === 0) {
-      html += parts[i];
-    } else {
-      if (spanOpen) { html += '</span>'; spanOpen = false; }
-      const codes = parts[i] ? parts[i].split(';') : ['0'];
-      if (!codes.includes('0')) {
-        for (const c of codes) {
-          const col = _ANSI_COLORS[c];
-          if (col) { html += `<span style="color:${col}">`;  spanOpen = true; break; }
-        }
-      }
-    }
-  }
-  if (spanOpen) html += '</span>';
-  return html;
-}
 // ── Detail modal ───────────────────────────────────────────────────────────
 function openDetail(id) {
   const a = _dashboardRows.find(row => row.agent?.id === id)?.agent;

@@ -173,6 +173,6 @@ Use `--web-terminal` when you need browser and local terminals at the same time.
 
 Keep `.ucagent/`, your inputs, and workflow outputs. Make sure the old instance and any external client have stopped, then reuse the original workspace, target name, workflow, configuration, `--backend`, and `--output`.
 
-To inspect progress before resuming, launch with `--tui` or `--human`, omit `--loop` and `--no-history`, and verify that your configuration does not run startup commands automatically. (A headless single-mode run without interactive services starts model execution on its own.)
+To inspect progress first, use `--tui --no-loop` or `--human --no-loop` and check that `init_cmds` and `--icmd` contain no model commands. A direct task without an interface or service still requests one model turn when the loop is off.
 
 In the TUI or Console, run `task_status` and `current_tips` to verify the restored stage and remaining work, then enter `loop` or let the external client continue.

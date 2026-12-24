@@ -34,6 +34,11 @@ def business_configuration_digest(config, override, workspace, workflow_config_f
             template_context_factory=template_context_factory,
             config_applications=config_applications, seed=0, environment=environment,
         ).cfg.as_dict()
+    return resolved_business_digest(cfg)
+
+
+def resolved_business_digest(cfg):
+    """Fingerprint a resolved configuration without provider or management settings."""
     data = {key: value for key, value in cfg.items() if key not in _RUNTIME_SETTINGS}
     # Moving the execution circuit beside the stage manager must not change
     # business identity or prevent recovery when its limit is adjusted.

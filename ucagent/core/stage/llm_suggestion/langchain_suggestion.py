@@ -85,9 +85,7 @@ async def _do_work_values_async(self, instructions, config):
     msg = "LLM Suggestion in progress..."
     async for _, step in self.agent.astream(instructions, config, stream_mode=["values"]):
         if self.is_interrupted() or self.is_break():
-            warning("LLM Suggestion interrupted during streaming.")
-            msg = "\n\n=== LLM Suggestion Interrupted ===\n\n"
-            break
+            raise InterruptedError("Review interrupted during streaming")
         index = len(step["messages"])
         if index == last_msg_index:
             continue
@@ -95,6 +93,8 @@ async def _do_work_values_async(self, instructions, config):
         ret_msg = step["messages"][-1]
         msg = ret_msg.text
         self.message_echo(format_message(ret_msg))
+    if self.is_interrupted() or self.is_break():
+        raise InterruptedError("Review interrupted before completion")
     return msg
 
 

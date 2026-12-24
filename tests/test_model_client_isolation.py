@@ -65,7 +65,7 @@ def test_super_sub_retry_own_independent_http_clients(mode):
         """Build the production backend with the layer's settings and its own request loop."""
         owner = SimpleNamespace(is_break=lambda: False, test_tools=[], stream_output=False,
                                 context_management_strategy="TrimAndSummaryMiddleware",
-                                max_summary_tokens=32, max_keep_msgs=10, max_token=1000, tail_keep_msgs=2)
+                                max_summary_tokens=32, max_keep_msgs=10, max_tokens=1000, tail_keep_msgs=2)
         value = UCAgentLangChainBackend(owner, resolve_agent_config(cfg, layer))
         backends.append(value)
         value.init()

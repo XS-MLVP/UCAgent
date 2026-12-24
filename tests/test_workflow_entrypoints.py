@@ -703,3 +703,133 @@ def test_browser_terminal_input_controls_the_admitted_execution(offline_project,
         finally:
             if process.poll() is None:
                 process.terminate()
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+def test_minimal_resume_and_conflicting_intent(offline_project, mode):
+    """A numbered workspace owns selection even when the user supplies no flags."""
+    root, plugin, config = offline_project
+    invoke(command(root, plugin, config, mode))
+    client = MasterTaskClient.discover(root)
+    [first] = list(client.tasks())
+    path = Path(first["workspace_dir"])
+    minimal = [sys.executable, str(ROOT / "ucagent.py"), str(path), "DUT"]
+    preview = json.loads(invoke([*minimal, "--preview", "--no-loop", "--mcp-server",
+                                 "--override", "runtime_options.agent_model_enabled=False"]).stdout)
+    assert preview["task_id"] == first["task_id"] and preview["agent_mode"] == mode
+    assert preview["agent_model_enabled"] is False
+    assert "client_launch" not in preview and "task_environment" not in preview
+    opposite = "single" if mode == "multi" else "multi"
+    for extra in (["--agent-mode", opposite], ["--override", "runtime_options.agent_mode=" + opposite],
+                  ["--no-history"], ["--template-overwrite"],
+                  ["--loop", "--override", "runtime_options.agent_model_enabled=False"]):
+        result = subprocess.run([*minimal, *extra], cwd=ROOT, capture_output=True, text=True, timeout=30)
+        assert result.returncode != 0
+        if "--loop" in extra:
+            assert "agent_model_enabled" in result.stdout + result.stderr
+        [unchanged] = list(client.tasks())
+        assert unchanged["client_id"] == first["client_id"] and unchanged["evidence_status"] == "accepted"
+    options = ["--no-loop", "--loop-msg", "hello", "--backend", "fixture_multi", "--no-embed-tools",
+               "--exit-on-completion", "--explain-config", "current"]
+    if mode == "multi":
+        options.extend(["--max-subs", "2"])
+    implicit = json.loads(invoke([*minimal, *options]).stdout)
+    explicit = json.loads(invoke([*minimal, "--agent-mode", mode, *options]).stdout)
+    assert implicit == explicit
+    assert implicit["scope"] == ("super" if mode == "multi" else "single")
+    invoke([*minimal, "--exit-on-completion", "--loop"])
+    [last] = list(client.tasks())
+    assert last["task_id"] == first["task_id"] and last["client_id"] != first["client_id"]
+    assert last["agent_mode"] == mode and last["evidence_status"] == "accepted"
+
+    client.local("stop")
+    deadline = time.monotonic() + 15
+    while MasterTaskClient.discover(root):
+        assert time.monotonic() < deadline
+        time.sleep(.2)
+    # Closing the HTTP listener precedes SQLite's last checkpoint. Take the
+    # baseline only once the previous writer has actually released the store.
+    import fcntl
+    with (root / ".ucagent/master_db/writer.lock").open("rb") as lock:
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                assert time.monotonic() < deadline
+                time.sleep(.05)
+    before = {p: p.stat().st_mtime_ns for p in root.rglob("*") if p.is_file()}
+    cold = json.loads(invoke([*minimal, "--preview", "--no-loop", "--mcp-server",
+                              "--override", "runtime_options.agent_model_enabled=False"]).stdout)
+    assert cold == preview and not MasterTaskClient.discover(root)
+    assert before == {p: p.stat().st_mtime_ns for p in root.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+def test_preflight_rejects_unsafe_or_unexecutable_new_tasks(offline_project, mode):
+    from ucagent.interfaces.cli.arguments import get_args
+    from ucagent.interfaces.cli.options import parse_launch_options
+    from ucagent.launcher.plan import LaunchRequest
+    from ucagent.launcher.submission import preview_cli
+    source, plugin, config = offline_project
+    root = source.parent / "preflight"
+    args = command(source, plugin, config, mode)[2:]
+    args[0] = str(root)
+    disabled = ["--override", "runtime_options.agent_model_enabled=False"]
+    for extra, reason in [
+        (["--no-history"], "preserve progress"), (["--template-overwrite"], "preserve progress"),
+        (["--force-stage-index", "1"], "force_stage_index"), (disabled, "loop startup"),
+        (["--no-loop", *disabled], "one-shot"),
+        (["--no-loop", "--human", "--icmd", "chat test", *disabled], "startup command"),
+    ]:
+        cli = get_args([*args, *extra, "--preview"])
+        with pytest.raises(ValueError, match=reason):
+            preview_cli(LaunchRequest(**parse_launch_options(cli)), cli)
+        assert not root.exists()
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_resume_environment_follows_yaml_references(offline_project, monkeypatch, explicit):
+    """The submitter supplies values, including empty and absent values, through the real YAML graph."""
+    from ucagent.interfaces.cli.arguments import get_args
+    from ucagent.interfaces.cli.options import parse_launch_options
+    from ucagent.launcher.plan import LaunchRequest
+    from ucagent.launcher.submission import _local_request
+    from ucagent.runtime.management.command import launch_environment
+    from ucagent.runtime.management.settings import resolve_child_settings
+    from ucagent.core.plugins import load_plugin
+    from ucagent.core.task.catalog import CatalogEntry
+    from ucagent.util.workspace_identity import allocate_task_workspace, write_workspace_identity
+
+    root, plugin, config = offline_project
+    ref = "multi-evidence:verify"
+    task_id, path = allocate_task_workspace(root, "DUT", ref)
+    source = str(plugin / "ucagent-plugin.toml")
+    write_workspace_identity(path, "single", "DUT", prepared=True, task_id=task_id, workflow=ref,
+                             launch={"config": str(config), "applications": [ref], "application_sources": [source]})
+    with config.open("a") as stream:
+        stream.write('include: included.yaml\noutput: "$(TEST_OUTPUT: default)"\n'
+                     'init_cmds: ["$(expand: commands.yaml::values)"]\n')
+    config.with_name("included.yaml").write_text('template_overwrite:\n  VALUE: "$(ref: values.yaml::name)"\n'
+                                                 '  EMPTY: "$(TEST_EMPTY: fallback)"\n')
+    config.with_name("values.yaml").write_text('name: "$(TEST_REFERENCE: fallback)"\n')
+    config.with_name("commands.yaml").write_text('values: ["$(TEST_COMMAND: help)", "$(TEST_ABSENT: status)"]\n')
+    caller = {"TEST_OUTPUT": "caller", "TEST_REFERENCE": "nested", "TEST_EMPTY": "", "TEST_COMMAND": "pwd"}
+    for key, value in caller.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("TEST_ABSENT", raising=False)
+    monkeypatch.setenv("UNRELATED_CALLER_VALUE", "fixture-private")
+    cli = get_args([str(path), "DUT", "--human", *(["--config", str(config)] if explicit else [])])
+    _, payload, identity, _ = _local_request(LaunchRequest(**parse_launch_options(cli)), cli)
+    assert "UNRELATED_CALLER_VALUE" not in payload["task_environment"]
+    assert "TEST_ABSENT" in payload["task_environment"] and payload["task_environment"]["TEST_ABSENT"] is None
+    master_defaults = {name: "master" for name in [*caller, "TEST_ABSENT"]}
+    env = launch_environment(payload, master_defaults)
+    assert {key: env[key] for key in caller} == caller and "TEST_ABSENT" not in env
+    owner = load_plugin(source)
+    entry = CatalogEntry(ref, owner, owner.plugin.workflows[0])
+    req = {**identity["launch"], **payload, "agent_role": "single", "workflow": ref, "dut_name": "DUT"}
+    _, settings = resolve_child_settings(path, {owner.plugin.name: owner}, entry, req, env)
+    assert settings.output == "caller"
+    assert settings.template_overwrite.VALUE == "nested" and settings.template_overwrite.EMPTY == ""
+    assert settings.init_cmds == ["pwd", "status"]

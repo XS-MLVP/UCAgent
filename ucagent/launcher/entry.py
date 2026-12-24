@@ -3,7 +3,9 @@
 """Public CLI entrypoint, launch orchestration, error presentation and exit codes."""
 
 from dataclasses import replace
+from ucagent.runtime.automatic import completion_channel
 from ucagent.launcher.plan import LaunchRequest
+from ucagent.runtime.transcript import failure_message
 import io
 import os
 import stat
@@ -76,29 +78,38 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
         import json
         from ucagent.core.agent.configuration import resolve_task_configuration
         from ucagent.core.agent.settings import explain_agent_config
-        request = parse_launch_options(args)
+        from contextlib import redirect_stdout
+        with redirect_stdout(sys.stderr):
+            request = parse_launch_options(args)
         options = request["task_options"]
-        prepared = resolve_task_configuration(
-            options["workspace"], options["dut_name"], options.get("output"),
-            options.get("config_file"), options.get("cfg_override"),
-            plugin_selectors=request["plugin_selectors"], applications=request["applications"],
-        )
-        info(json.dumps(explain_agent_config(prepared.cfg,
-            None if args.explain_config == "current" else args.explain_config), ensure_ascii=False, indent=2))
+        with redirect_stdout(sys.stderr):
+            prepared = resolve_task_configuration(
+                options["workspace"], options["dut_name"], options.get("output"),
+                options.get("config_file"), options.get("cfg_override"),
+                plugin_selectors=request["plugin_selectors"], applications=request["applications"], validate_executor=False,
+            )
+            if not request["global_session"] and prepared.workflow_ref:
+                from ucagent.core.plugins import check_task_workflow, resolve_application_selection
+                from ucagent.util.workspace_identity import read_workspace_identity
+                identity = read_workspace_identity(options["workspace"])
+                if identity:
+                    _, selected = resolve_application_selection(prepared.applications, prepared.plugins)
+                    check_task_workflow(identity, selected)
+            report = explain_agent_config(prepared.cfg,
+                None if args.explain_config == "current" else args.explain_config)
+        report["launch_validated"] = False
+        info(json.dumps(report, ensure_ascii=False, indent=2))
         return True
 
     if args.web_console is not None and \
        args.web_console_session_host is None and \
        args.web_console_session_port is None:
         from ucagent.interfaces.server.api_terminal import _serve_web_console
-        try:
-            return _serve_web_console(args._task_arguments,
-                                      application=args._application_prefix, spec=args.web_console,
-                                      capture_path=args.web_console_capture_path)
-        except Exception as e:
-            info(f"Failed to start Web UI: {e}")
-            sys.exit(1)
+        return _serve_web_console(args._task_arguments,
+                                  application=args._application_prefix, spec=args.web_console,
+                                  capture_path=args.web_console_capture_path)
 
+    os.environ.pop("UCAGENT_FAILURE_FD", None)
     # The Web Console wrapper forwards this descriptor; only the actual Agent consumes it.
     from ucagent.util.config import LAUNCH_CONFIG, validate_launch_config
     import json
@@ -155,7 +166,7 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
             try:
                 os.makedirs(os.path.dirname(os.path.abspath(capture_path)), exist_ok=True)
                 with open(capture_path, "a", encoding="utf-8", errors="replace") as fh:
-                    fh.write(f"UCAgent encountered an error: {exc}\n{traceback.format_exc()}")
+                    fh.write(f"UCAgent encountered an error: {failure_message(exc)}\n")
             except OSError:
                 pass
         raise
@@ -189,8 +200,13 @@ def main() -> None:
                 pipe = _MasterDiagnosticPipe(stream.fileno(), "wb", closefd=False)
                 setattr(sys, name, io.TextIOWrapper(pipe, encoding=stream.encoding, errors=stream.errors,
                                                    write_through=True))
+    diagnostic = os.environ.get("UCAGENT_FAILURE_FD")
+    if diagnostic is not None:
+        diagnostic = os.fdopen(int(diagnostic), "wb")
+        os.set_inheritable(diagnostic.fileno(), False)
     try:
-        result = run()
+        with completion_channel():
+            result = run()
         if result is True:
             return
         if type(result) is int:
@@ -202,9 +218,15 @@ def main() -> None:
         info("\nUCAgent interrupted by user.")
         sys.exit(1)
     except Exception as e:
-        info(f"UCAgent encountered an error: {e}")
-        info(traceback.format_exc(), end="")
+        message = failure_message(e)
+        if diagnostic is not None and os.fstat(diagnostic.fileno()).st_size == 0:
+            diagnostic.write(message.encode("utf-8")[:2048])
+        info(f"UCAgent encountered an error: {message}")
         sys.exit(1)
+    finally:
+        if diagnostic is not None:
+            os.environ.pop("UCAGENT_FAILURE_FD", None)
+            diagnostic.close()
     info("UCAgent is exited.")
 
 

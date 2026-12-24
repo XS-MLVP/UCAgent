@@ -5,14 +5,14 @@
 	aggregate_eval \
 	eval-review eval-list eval-approve eval-reject eval-defer eval-suggest \
 	eval-ui session session_cli session_inc session_eval regression clean
-.NOTPARALLEL: run_eval
+.NOTPARALLEL: run_eval run_eval_cli
 
 WORKFLOW_BUILDER_DIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 LOCAL_CONFIG ?= $(WORKFLOW_BUILDER_DIR)/.workflow_builder/local.mk
 -include $(LOCAL_CONFIG)
 
-UCAGENT_HOME ?= $(HOME)/FDocB/UCAgent
-WORKFLOW_BUILDER_HOME ?= $(UCAGENT_HOME)/examples/workflow_builder
+UCAGENT_HOME ?= $(abspath $(WORKFLOW_BUILDER_DIR)/../..)
+WORKFLOW_BUILDER_HOME ?= $(WORKFLOW_BUILDER_DIR)
 
 UCAGENT_VENV ?= $(UCAGENT_HOME)/.venv
 
@@ -65,7 +65,8 @@ EVAL_OUTPUT_ROOT ?= tmp/eval_agent_outputs
 EVAL_LOG_DIR ?= tmp/eval_logs
 GUIDE_DOC_PATH ?= $(WORKFLOW_BUILDER_HOME)/guide_doc/
 WORKFLOW_PYTHONPATH := $(UCAGENT_HOME):$${PYTHONPATH:-}
-UCAGENT := $(PYTHON) $(UCAGENT_HOME)/ucagent.py
+UCAGENT := "$(PYTHON)" -m ucagent
+AUTOMATIC = "$(PYTHON)" -m ucagent.interfaces.cli.automatic
 
 help:
 	@echo "Workflow Builder direct workflow"
@@ -116,14 +117,14 @@ prepare_input:
 	@if [ "$$(realpath "$(WFGEN_SOURCE_DIR)")" = "$$(realpath "$(WORKSPACE_WFGEN_DIR)")" ]; then \
 		echo "[PASS] wfgen already available at $(WORKSPACE_WFGEN_DIR)"; \
 	else \
-		cp -a "$(WFGEN_SOURCE_DIR)/." "$(WORKSPACE_WFGEN_DIR)/"; \
+		cp -a "$(WFGEN_SOURCE_DIR)/." "$(WORKSPACE_WFGEN_DIR)/" && \
 		echo "[PASS] copied wfgen from $(WFGEN_SOURCE_DIR) to $(WORKSPACE_WFGEN_DIR)"; \
 	fi
 	@mkdir -p "$(WORKSPACE_GUIDE_DOC_DIR)"
 	@if [ "$$(realpath "$(GUIDE_DOC_SOURCE_DIR)")" = "$$(realpath "$(WORKSPACE_GUIDE_DOC_DIR)")" ]; then \
 		echo "[PASS] guide_doc already available at $(WORKSPACE_GUIDE_DOC_DIR)"; \
 	else \
-		cp -a "$(GUIDE_DOC_SOURCE_DIR)/." "$(WORKSPACE_GUIDE_DOC_DIR)/"; \
+		cp -a "$(GUIDE_DOC_SOURCE_DIR)/." "$(WORKSPACE_GUIDE_DOC_DIR)/" && \
 		echo "[PASS] copied guide_doc from $(GUIDE_DOC_SOURCE_DIR) to $(WORKSPACE_GUIDE_DOC_DIR)"; \
 	fi
 
@@ -147,18 +148,18 @@ prepare_inc_workspace: prepare_workspace_state
 		--workspace "$(WFB_WORKSPACE)" start-inc-run
 
 run: prepare_input prepare_workspace_state
-	@mkdir -p $(WFB_WORKSPACE) $(WFB_WORKSPACE)/$(NORMALIZED_OUT) $(WFB_WORKSPACE)/.ucagent
-	cd $(WFB_WORKSPACE) && { \
+	@mkdir -p "$(WFB_WORKSPACE)/$(NORMALIZED_OUT)" "$(WFB_WORKSPACE)/.ucagent"
+	cd "$(WFB_WORKSPACE)" && { \
 		PYTHONPATH="$(WORKFLOW_PYTHONPATH)" $(PYTHON) -m \
 			examples.workflow_builder.tools.workflow_builder.history_permissions \
 			--path "$(WFB_WORKSPACE)/.ucagent/history" \
 			--interval "$(HISTORY_GUARD_INTERVAL)" & \
 		history_guard_pid=$$!; \
 		trap 'kill "$$history_guard_pid" 2>/dev/null || true; wait "$$history_guard_pid" 2>/dev/null || true; chmod -R u+w "$(WFB_WORKSPACE)/.ucagent/history" 2>/dev/null || true' EXIT INT TERM; \
-		PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_OUTPUT=$(NORMALIZED_OUT) $(UCAGENT) $(WFB_WORKSPACE) $(TARGET) \
-			--config $(CONFIG_FILE) \
-			--output $(NORMALIZED_OUT) \
-			--guide-doc-path $(GUIDE_DOC_PATH) \
+		PYTHONPATH="$(WORKFLOW_PYTHONPATH)" $(UCAGENT) "$(WFB_WORKSPACE)" $(TARGET) \
+			--config "$(CONFIG_FILE)" \
+			--output "$(NORMALIZED_OUT)" \
+			--guide-doc-path "$(GUIDE_DOC_PATH)" \
 			--mcp-server \
 			--mcp-server-host $(MCP_SERVER_HOST) \
 			--mcp-server-port $(MCP_SERVER_PORT) \
@@ -172,64 +173,44 @@ run: prepare_input prepare_workspace_state
 	}
 
 run_cli: prepare_input prepare_workspace_state
-	@mkdir -p $(WFB_WORKSPACE) $(WFB_WORKSPACE)/$(NORMALIZED_OUT) $(WFB_WORKSPACE)/.ucagent
-	cd $(WFB_WORKSPACE) && \
-	{ PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_OUTPUT=$(NORMALIZED_OUT) $(UCAGENT) $(WFB_WORKSPACE) $(TARGET) \
-		--config $(CONFIG_FILE) \
-		--output $(NORMALIZED_OUT) \
-		--guide-doc-path $(GUIDE_DOC_PATH) \
+	@mkdir -p "$(WFB_WORKSPACE)/$(NORMALIZED_OUT)" "$(WFB_WORKSPACE)/.ucagent"
+	cd "$(WFB_WORKSPACE)" && \
+	PYTHONPATH="$(WORKFLOW_PYTHONPATH)" $(AUTOMATIC) --log .ucagent/run_cli.log $(UCAGENT) -- "$(WFB_WORKSPACE)" $(TARGET) \
+		--config "$(CONFIG_FILE)" \
+		--output "$(NORMALIZED_OUT)" \
+		--guide-doc-path "$(GUIDE_DOC_PATH)" \
 		--mcp-server-port -1 \
-		-s -hm --loop --loop-msg "$(RUN_LOOP_MSG)" --no-embed-tools --no-history --exit-on-completion $(RUN_EXTRA) 2>&1 \
-		| tee .ucagent/run_cli.log; }; \
-	grep -E "All stages completed|ToolExit|Verify Agent is exited" .ucagent/run_cli.log >/dev/null
+		-s -hm --loop --loop-msg "$(RUN_LOOP_MSG)" --no-embed-tools --no-history --exit-on-completion $(RUN_EXTRA)
 
 run_inc: prepare_input prepare_inc_workspace
-	@mkdir -p $(WFB_WORKSPACE) $(WFB_WORKSPACE)/$(NORMALIZED_OUT) $(WFB_WORKSPACE)/.ucagent
+	@mkdir -p "$(WFB_WORKSPACE)/$(NORMALIZED_OUT)" "$(WFB_WORKSPACE)/.ucagent"
 	@chmod -R u+w "$(WFB_WORKSPACE)/workflow" 2>/dev/null || true
-	cd $(WFB_WORKSPACE) && \
-	INC_RUN_ID="$$(PYTHONPATH="$(WORKFLOW_PYTHONPATH)" $(PYTHON) -m examples.workflow_builder.tools.workflow_evaluation_control.cli --workspace "$(WFB_WORKSPACE)" current-inc-run --plain)"; \
+	cd "$(WFB_WORKSPACE)" && \
+	INC_RUN_ID="$$(PYTHONPATH="$(WORKFLOW_PYTHONPATH)" $(PYTHON) -m examples.workflow_builder.tools.workflow_evaluation_control.cli --workspace "$(WFB_WORKSPACE)" current-inc-run --plain)" && test -n "$$INC_RUN_ID" || exit 1; \
 	trap 'chmod -R u+w "$(WFB_WORKSPACE)/workflow" 2>/dev/null || true' EXIT; \
-	PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_INC_RUN_ID="$$INC_RUN_ID" UCAGENT_OUTPUT=$(NORMALIZED_OUT) $(UCAGENT) $(WFB_WORKSPACE) $(TARGET)_inc \
-		--config $(INC_CONFIG_FILE) --output $(NORMALIZED_OUT) --guide-doc-path $(GUIDE_DOC_PATH) \
+	PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_INC_RUN_ID="$$INC_RUN_ID" $(UCAGENT) "$(WFB_WORKSPACE)" $(TARGET)_inc \
+		--config "$(INC_CONFIG_FILE)" --output "$(NORMALIZED_OUT)" --guide-doc-path "$(GUIDE_DOC_PATH)" \
 		--mcp-server --mcp-server-port -1 \
 		--loop --loop-msg "$(INC_LOOP_MSG)" \
 		-s -hm --no-embed-tools --tui $(RUN_EXTRA)
 
 run_inc_cli: prepare_input prepare_inc_workspace
-	@mkdir -p $(WFB_WORKSPACE) $(WFB_WORKSPACE)/$(NORMALIZED_OUT) $(WFB_WORKSPACE)/.ucagent
+	@mkdir -p "$(WFB_WORKSPACE)/$(NORMALIZED_OUT)" "$(WFB_WORKSPACE)/.ucagent"
 	@chmod -R u+w "$(WFB_WORKSPACE)/workflow" 2>/dev/null || true
-	cd $(WFB_WORKSPACE) && \
-	INC_RUN_ID="$$(PYTHONPATH="$(WORKFLOW_PYTHONPATH)" $(PYTHON) -m examples.workflow_builder.tools.workflow_evaluation_control.cli --workspace "$(WFB_WORKSPACE)" current-inc-run --plain)"; \
+	cd "$(WFB_WORKSPACE)" && \
+	INC_RUN_ID="$$(PYTHONPATH="$(WORKFLOW_PYTHONPATH)" $(PYTHON) -m examples.workflow_builder.tools.workflow_evaluation_control.cli --workspace "$(WFB_WORKSPACE)" current-inc-run --plain)" && test -n "$$INC_RUN_ID" || exit 1; \
 	trap 'chmod -R u+w "$(WFB_WORKSPACE)/workflow" 2>/dev/null || true' EXIT; \
-	{ PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_INC_RUN_ID="$$INC_RUN_ID" UCAGENT_OUTPUT=$(NORMALIZED_OUT) $(UCAGENT) $(WFB_WORKSPACE) $(TARGET)_inc \
-		--config $(INC_CONFIG_FILE) --output $(NORMALIZED_OUT) --guide-doc-path $(GUIDE_DOC_PATH) \
+	PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_INC_RUN_ID="$$INC_RUN_ID" $(AUTOMATIC) --log .ucagent/run_inc_cli.log $(UCAGENT) -- "$(WFB_WORKSPACE)" $(TARGET)_inc \
+		--config "$(INC_CONFIG_FILE)" --output "$(NORMALIZED_OUT)" --guide-doc-path "$(GUIDE_DOC_PATH)" \
 		--mcp-server-port -1 -s -hm --loop --loop-msg "$(INC_LOOP_MSG)" \
-		--no-embed-tools --no-history --exit-on-completion $(RUN_EXTRA) 2>&1 \
-		| tee .ucagent/run_inc_cli.log; }; \
-	grep -E "All stages completed|ToolExit|Verify Agent is exited" .ucagent/run_inc_cli.log >/dev/null
+		--no-embed-tools --no-history --exit-on-completion $(RUN_EXTRA)
 
 define EVAL_TARGETS
-run_eval_$(1): prepare_input prepare_workspace_state
-	@chmod -R u+w "$(WFB_WORKSPACE)/.ucagent" 2>/dev/null || true
-	@rm -rf "$(WFB_WORKSPACE)/.ucagent"
-	@mkdir -p "$(WFB_WORKSPACE)/.ucagent" "$(WFB_WORKSPACE)/$(EVAL_OUTPUT_ROOT)/$(1)" "$(WFB_WORKSPACE)/$(EVAL_LOG_DIR)"
-	cd "$(WFB_WORKSPACE)" && \
-	PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_OUTPUT=$(EVAL_OUTPUT_ROOT)/$(1) $(UCAGENT) "$(WFB_WORKSPACE)" "$(TARGET)_eval_$(1)" \
-		--config "$($(2))" --output $(EVAL_OUTPUT_ROOT)/$(1) --guide-doc-path "$(GUIDE_DOC_PATH)" \
-		--mcp-server --mcp-server-port -1 --loop --loop-msg "$(EVAL_LOOP_MSG)" \
-		-s -hm --no-embed-tools --no-history --exit-on-completion --tui $(RUN_EXTRA)
-
-run_eval_$(1)_cli: prepare_input prepare_workspace_state
-	@chmod -R u+w "$(WFB_WORKSPACE)/.ucagent" 2>/dev/null || true
-	@rm -rf "$(WFB_WORKSPACE)/.ucagent"
-	@mkdir -p "$(WFB_WORKSPACE)/.ucagent" "$(WFB_WORKSPACE)/$(EVAL_OUTPUT_ROOT)/$(1)" "$(WFB_WORKSPACE)/$(EVAL_LOG_DIR)"
-	cd "$(WFB_WORKSPACE)" && \
-	{ PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_OUTPUT=$(EVAL_OUTPUT_ROOT)/$(1) $(UCAGENT) "$(WFB_WORKSPACE)" "$(TARGET)_eval_$(1)" \
-		--config "$($(2))" --output $(EVAL_OUTPUT_ROOT)/$(1) --guide-doc-path "$(GUIDE_DOC_PATH)" \
-		--mcp-server-port -1 -s -hm --loop --loop-msg "$(EVAL_LOOP_MSG)" \
-		--no-embed-tools --no-history --exit-on-completion $(RUN_EXTRA) 2>&1 \
-		| tee "$(EVAL_LOG_DIR)/run_eval_$(1)_cli.log"; }; \
-	grep -E "All stages completed|ToolExit|Verify Agent is exited" "$(EVAL_LOG_DIR)/run_eval_$(1)_cli.log" >/dev/null
+run_eval_$(1) run_eval_$(1)_cli:
+	@PYTHONPATH="$(WORKFLOW_PYTHONPATH)" "$(PYTHON)" -m examples.workflow_builder.tools.workflow_evaluation_control.isolated \
+		"$(WFB_WORKSPACE)" "$(1)" "$(TARGET)" "$($(2))" "$(GUIDE_DOC_PATH)" \
+		"$(EVAL_OUTPUT_ROOT)" "$(EVAL_LOG_DIR)" "$(EVAL_LOOP_MSG)" \
+		$$(if $$(filter %_cli,$$@),--cli,) -- $(UCAGENT) -- $(RUN_EXTRA)
 endef
 
 $(eval $(call EVAL_TARGETS,tools,EVAL_TOOLS_CONFIG_FILE))
@@ -242,9 +223,11 @@ aggregate_eval:
 		$(PYTHON) -m examples.workflow_builder.tools.workflow_evaluation_control.cli \
 		--workspace "$(WFB_WORKSPACE)" aggregate
 
-run_eval: run_eval_tools run_eval_checkers run_eval_flow run_eval_env aggregate_eval
+run_eval: run_eval_tools run_eval_checkers run_eval_flow run_eval_env
+	@$(MAKE) --no-print-directory aggregate_eval
 
-run_eval_cli: run_eval_tools_cli run_eval_checkers_cli run_eval_flow_cli run_eval_env_cli aggregate_eval
+run_eval_cli: run_eval_tools_cli run_eval_checkers_cli run_eval_flow_cli run_eval_env_cli
+	@$(MAKE) --no-print-directory aggregate_eval
 
 eval-review: prepare_workspace_state
 	@cd "$(WFB_WORKSPACE)" && PYTHONPATH="$(WORKFLOW_PYTHONPATH)" \
@@ -277,33 +260,11 @@ eval-ui: prepare_workspace_state
 		--workspace "$(WFB_WORKSPACE)" --host "$(EVAL_UI_HOST)" --port "$(EVAL_UI_PORT)"
 
 define EVAL_RUNTIME_TARGETS
-run_eval_runtime_$(1): prepare_input prepare_workspace_state
-	@cd "$(WFB_WORKSPACE)" && PYTHONPATH="$(WORKFLOW_PYTHONPATH)" \
-		$(PYTHON) -m examples.workflow_builder.tools.workflow_evaluation_control.cli --workspace "$(WFB_WORKSPACE)" \
-		request-run --mode $(1) --workflow-root workflow --target example
-	@chmod -R u+w "$(WFB_WORKSPACE)/.ucagent" 2>/dev/null || true
-	@rm -rf "$(WFB_WORKSPACE)/.ucagent"
-	@mkdir -p "$(WFB_WORKSPACE)/.ucagent" "$(WFB_WORKSPACE)/$(EVAL_OUTPUT_ROOT)/run_$(1)" "$(WFB_WORKSPACE)/$(EVAL_LOG_DIR)"
-	cd "$(WFB_WORKSPACE)" && \
-	PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_OUTPUT=$(EVAL_OUTPUT_ROOT)/run_$(1) $(UCAGENT) "$(WFB_WORKSPACE)" "$(TARGET)_eval_run_$(1)" \
-		--config "$(EVAL_RUN_CONFIG_FILE)" --output $(EVAL_OUTPUT_ROOT)/run_$(1) --guide-doc-path "$(GUIDE_DOC_PATH)" \
-		--mcp-server --mcp-server-port -1 --loop --loop-msg "$(EVAL_LOOP_MSG)" \
-		-s -hm --no-embed-tools --no-history --exit-on-completion --tui $(RUN_EXTRA)
-
-run_eval_runtime_$(1)_cli: prepare_input prepare_workspace_state
-	@cd "$(WFB_WORKSPACE)" && PYTHONPATH="$(WORKFLOW_PYTHONPATH)" \
-		$(PYTHON) -m examples.workflow_builder.tools.workflow_evaluation_control.cli --workspace "$(WFB_WORKSPACE)" \
-		request-run --mode $(1) --workflow-root workflow --target example
-	@chmod -R u+w "$(WFB_WORKSPACE)/.ucagent" 2>/dev/null || true
-	@rm -rf "$(WFB_WORKSPACE)/.ucagent"
-	@mkdir -p "$(WFB_WORKSPACE)/.ucagent" "$(WFB_WORKSPACE)/$(EVAL_OUTPUT_ROOT)/run_$(1)" "$(WFB_WORKSPACE)/$(EVAL_LOG_DIR)"
-	cd "$(WFB_WORKSPACE)" && \
-	{ PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_OUTPUT=$(EVAL_OUTPUT_ROOT)/run_$(1) $(UCAGENT) "$(WFB_WORKSPACE)" "$(TARGET)_eval_run_$(1)" \
-		--config "$(EVAL_RUN_CONFIG_FILE)" --output $(EVAL_OUTPUT_ROOT)/run_$(1) --guide-doc-path "$(GUIDE_DOC_PATH)" \
-		--mcp-server-port -1 -s -hm --loop --loop-msg "$(EVAL_LOOP_MSG)" \
-		--no-embed-tools --no-history --exit-on-completion $(RUN_EXTRA) 2>&1 \
-		| tee "$(EVAL_LOG_DIR)/run_eval_run_$(1)_cli.log"; }; \
-	grep -E "All stages completed|ToolExit|Verify Agent is exited" "$(EVAL_LOG_DIR)/run_eval_run_$(1)_cli.log" >/dev/null
+run_eval_runtime_$(1) run_eval_runtime_$(1)_cli:
+	@PYTHONPATH="$(WORKFLOW_PYTHONPATH)" "$(PYTHON)" -m examples.workflow_builder.tools.workflow_evaluation_control.isolated \
+		"$(WFB_WORKSPACE)" "run_$(1)" "$(TARGET)" "$(EVAL_RUN_CONFIG_FILE)" "$(GUIDE_DOC_PATH)" \
+		"$(EVAL_OUTPUT_ROOT)" "$(EVAL_LOG_DIR)" "$(EVAL_LOOP_MSG)" \
+		$$(if $$(filter %_cli,$$@),--cli,) -- $(UCAGENT) -- $(RUN_EXTRA)
 endef
 
 $(eval $(call EVAL_RUNTIME_TARGETS,default))

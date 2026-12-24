@@ -42,23 +42,33 @@ The repository's `examples.ToffeeUT.run` regression script compiles the circuit 
 [Install the checkout](00_installation.md#path-b-source-installation) and [set up simulation tools](00_installation.md#4-rtl-builds-and-simulation). Run this from the repository root. `adder-lab` must not exist yet. Use a fresh name throughout for another run.
 
 ```bash
-python -m examples.ToffeeUT.run Adder --workspace adder-lab
+status=0
+python -m examples.ToffeeUT.run Adder --workspace adder-lab > adder-lab.json || status=$?
+test "$status" -eq 1 && cat adder-lab.json
 ```
 
 **Expect exit code 1** since this RTL intentionally drops one bit. Check the final JSON for `ok: true`, `full_selection: true`, and `tests` showing `PASS: 2` and `FAIL: 2` (`ok` reflects whether the runner itself succeeded, while `tests` reports test outcomes). If it exits 1 without those four results, [diagnose the first build or runtime error](../02_usage/14_troubleshooting.md).
 
-Run this in the same terminal. The new workspace has one test receipt. The script prints the run ID, report URL and four exact test nodes.
+Run this in the same terminal. The returned `project_dir` and `run` identify the full report and four exact nodes even after a single-node replay.
 
 ```bash
 python - <<'PY'
 import json
 from pathlib import Path
 
-root = Path('adder-lab/ut_project')
-receipt, = (root / 'results').glob('*/receipt.json')
-run = root / json.loads(receipt.read_text())['run']
+result = json.loads(Path('adder-lab.json').read_text())
+assert result['ok'] is True and result['full_selection'] is True
+assert result['tests'] == {'PASS': 2, 'FAIL': 2}
+run = Path(result['project_dir']) / result['run']
+assert (run / 'coverage.html').is_file()
+cases = json.loads((run / 'cases.json').read_text())['cases']
+assert len(cases) == 4
+assert {node for node, case in cases.items() if case['status'] == 'FAIL'} == {
+    'tests/test_adder.py::test_addition[9223372036854775808-0-0]',
+    'tests/test_adder.py::test_addition[18446744073709551615-0-1]',
+}
 print(run, (run / 'coverage.html').resolve().as_uri())
-for node, case in json.loads((run / 'cases.json').read_text())['cases'].items():
+for node, case in cases.items():
     print(case['status'], node)
 PY
 ```

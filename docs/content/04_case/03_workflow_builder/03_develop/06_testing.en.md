@@ -63,7 +63,7 @@ Before committing, inspect `git diff` to ensure workspace outputs, `.ucagent` hi
 ```make
 all: contract stability checker_descriptions requirement_templates \
      living_plan write_boundaries evaluation_split review_ui \
-     documentation environment_setup
+     documentation environment_setup runtime_directories generated_execution
 
 contract:
 	cd $(ROOT) && PYTHONPATH="..." $(PYTHON) regression/run_delivery_contract_regression.py
@@ -145,7 +145,7 @@ Cover rule-specific edges as well: command Checkers test allowlist rejections, e
 
 ## GuideDoc and config Test Design
 
-GuideDoc tests cover explicit section IDs, legacy heading mappings, missing sections, duplicate sections, operation markers, effective prose length (excluding code blocks in user docs), and registration. Read back the generated Markdown to verify commands and paths match the actual Makefile and config.
+GuideDoc tests cover explicit section IDs, heading checks for the initial scaffold, invalid IDs in final guides, missing sections, duplicate sections, operation markers, effective prose length (excluding code blocks in user docs), and registration. Read back the generated Markdown to verify commands and paths match the actual Makefile and config.
 
 Config tests cover unknown placeholders, leftover double braces, loop settings, parent-path leaks, directory file contracts, future references, unknown Checkers, argument mismatches, and stage handoffs. YAML parseability is only the baseline—always run the static config checker afterward.
 
@@ -177,7 +177,8 @@ The table below reflects the actual `regression/run_*regression.py` files. Put f
 
 | Script | Protected Parent Workflow Contract | Extended Methods |
 | --- | --- | --- |
-| `run_builder_runtime_directory_regression.py` | `config.common.agent.loop_settings`, rejection of an unscoped setting, and Builder creation of `.workflow/tool_tests/logs` | Verify generated YAML and actual paths in an isolated workspace for directory or loop changes. |
+| `run_builder_runtime_directory_regression.py` | `config.common.agent.loop_settings`, unknown configuration fields, and Builder creation of `.workflow/tool_tests/logs` | Verify generated YAML and actual paths in an isolated workspace for directory or loop changes. |
+| `run_generated_execution_regression.py` | Build a fresh workflow and invoke the enabled tools directly and over MCP. | Verify regeneration preserves explicit selections and invalid registrations fail. |
 | `run_builder_stability_regression.py` | Command limits, plan appending, GuideDoc contract, Tool generation safety, and repeated build stability | Compare initial runs, reruns, and user-edited source when changing existing-file policies, hashes, paths, or detail checks. |
 | `run_checker_description_regression.py` | Generated Checker class descriptions, method docstrings, imports, and basic runtime protocols | When adding new renderers/rule types, generate and import that type to prevent runtime failures like `No description provided`. |
 | `run_delivery_contract_regression.py` | Broad delivery contracts from central design to complete sub-workflows: skeleton, config, Tool, Checker, GuideDoc, docs, Make, and migration | Add only true cross-component invariants; keep single-module details in component scripts so stale prompt strings never become pseudo-contracts. |
@@ -190,12 +191,6 @@ The table below reflects the actual `regression/run_*regression.py` files. Put f
 | `run_write_boundary_regression.py` | Parent Agent, evaluation, incremental, history permission guardianship, and `tmp/` cleanup writable scope | Add positive cases and negative cases covering `..`, absolute paths, symlinks, and unrelated directories for any new writable root or cleanup rule. |
 
 ## Current Regression Makefile and Explicit Execution
-
-`all` in `regression/Makefile` runs the ten targets listed in the Make snippet above. `run_builder_runtime_directory_regression.py` is not part of `all`; run it directly from the Workflow Builder root using the configured Python environment:
-
-```bash
-python regression/run_builder_runtime_directory_regression.py
-```
 
 If a script is a required delivery gate, add its target to `all` in `regression/Makefile` and update this table rather than asking users to run an extra manual command forever. Keep expensive, networked/model-backed, or hardware-specific tests as explicit targets and document why they stay out of deterministic `all`.
 

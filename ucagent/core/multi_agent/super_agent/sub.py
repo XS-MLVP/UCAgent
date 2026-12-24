@@ -166,13 +166,8 @@ class SubSession:
         self.langfuse_enable = langfuse_cfg.get_value("enable", False) is True and self.backend_class.capabilities.model_rounds
         self._release_trace = None
         self.stream_output = False
-        self.context_management_strategy = "TrimAndSummaryMiddleware"
-        self.max_token = self.cfg.get_value("agent.conversation_summary.max_tokens")
-        if self.max_token is None:
-            self.max_token = self.cfg.get_value("agent.conversation_summary.model_context_size", 204800)
-        for key, default in [("max_summary_tokens", 8192),
-                             ("max_keep_msgs", 200), ("tail_keep_msgs", 20)]:
-            setattr(self, key, self.cfg.get_value("agent.conversation_summary." + key, default))
+        from ucagent.core.agent.settings import initialize_message_limits
+        initialize_message_limits(self)
         self._tool__call_error = []
         self.backend = None
         self.closed = False

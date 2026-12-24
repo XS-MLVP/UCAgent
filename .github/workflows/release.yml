@@ -51,6 +51,13 @@ jobs:
           fi
           printf 'tag=%s\ncommit=%s\npublish_pypi=%s\n' "$TAG" "$commit" "$PUBLISH_PYPI" >> "$GITHUB_OUTPUT"
 
+  acceptance:
+    name: Test the verified release commit
+    needs: resolve-release-tag
+    uses: ./.github/workflows/unit-test.yml
+    with:
+      ref: ${{ needs.resolve-release-tag.outputs.commit }}
+
   build-pandoc:
     name: Build both handbooks from the verified tag
     needs: resolve-release-tag
@@ -62,11 +69,13 @@ jobs:
   # the manual docs-only refresh without deploying the site twice on merges.
   build-docs:
     name: Refresh the website for a manual documentation release
-    needs: resolve-release-tag
+    needs: [resolve-release-tag, acceptance]
     if: needs.resolve-release-tag.outputs.publish_pypi == 'false'
     permissions:
       contents: write
     uses: ./.github/workflows/build-docs.yml
+    with:
+      ref: ${{ needs.resolve-release-tag.outputs.commit }}
     secrets: inherit
 
   build-distributions:
@@ -137,7 +146,7 @@ jobs:
 
   pypi:
     name: Publish verified distributions to PyPI
-    needs: [resolve-release-tag, build-distributions, build-pandoc]
+    needs: [resolve-release-tag, build-distributions, build-pandoc, acceptance]
     runs-on: ubuntu-24.04
     concurrency:
       group: ucagent-pypi-${{ needs.resolve-release-tag.outputs.tag }}
@@ -159,12 +168,12 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release with both handbooks
-    needs: [resolve-release-tag, build-pandoc, pypi, build-docs]
+    needs: [resolve-release-tag, build-pandoc, pypi, build-docs, acceptance]
     # Exactly one of pypi and build-docs is skipped. Require the selected
     # branch to succeed before the single writer creates or updates the release.
     if: >-
       !cancelled() && needs.resolve-release-tag.result == 'success' &&
-      needs.build-pandoc.result == 'success' &&
+      needs.acceptance.result == 'success' && needs.build-pandoc.result == 'success' &&
       ((needs.resolve-release-tag.outputs.publish_pypi == 'true' && needs.pypi.result == 'success') ||
        (needs.resolve-release-tag.outputs.publish_pypi == 'false' && needs.build-docs.result == 'success'))
     runs-on: ubuntu-latest

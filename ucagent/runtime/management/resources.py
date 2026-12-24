@@ -7,6 +7,7 @@ import tempfile
 import threading
 
 from ucagent.util.log_files import DiagnosticTail
+from ucagent.runtime.transcript import record_failure
 
 
 def pipe_task_log(task_id, stream, output, channel, *, bounded=False):
@@ -24,10 +25,16 @@ def pipe_task_log(task_id, stream, output, channel, *, bounded=False):
 def start_local_process(task, env):
     """Run a resolved command, keeping configuration off the command line and logs."""
     super_task = task.get("agent_role") == "super"
-    with ExitStack() as resources:
+    with ExitStack() as lifetime, ExitStack() as resources:
+        diagnostic = None
         descriptors = ()
         request = task.get("cli_args_structured", {})
         if request.get("worker"):
+            # A dedicated, execution-local descriptor works before registration and
+            # never mixes diagnostic data with arbitrary user output.
+            diagnostic = lifetime.enter_context(tempfile.TemporaryFile(mode="w+b"))
+            descriptors += (diagnostic.fileno(),)
+            env = {**env, "UCAGENT_FAILURE_FD": str(diagnostic.fileno())}
             worker = resources.enter_context(tempfile.TemporaryFile(mode="w+b"))
             worker.write(json.dumps(request["worker"]).encode("utf-8"))
             worker.seek(0)
@@ -49,7 +56,8 @@ def start_local_process(task, env):
         process = subprocess.Popen(task["resolved_command"], cwd=task["workspace_dir"],
                                    stdout=stdout, stderr=stderr, text=True, bufsize=1, env=env,
                                    pass_fds=descriptors, start_new_session=True)
-    runtime = {"process": process}
+        lifetime.pop_all()
+    runtime = {"process": process, "diagnostic": diagnostic}
     if not super_task:
         return runtime
     try:
@@ -97,10 +105,27 @@ def close_execution_resources(runtime, task, join_timeout):
         thread = runtime.get(key)
         if thread is not None and thread is not threading.current_thread() and thread.ident is not None:
             thread.join(timeout=join_timeout)
-    if task and task.get("agent_role") == "super" and runtime.get("stderr_log") is not None:
-        process = runtime.get("process")
-        if process is not None and process.poll() not in (None, 0):
-            task["launch_error"] = (runtime["stdout_log"].snapshot() + runtime["stderr_log"].snapshot())[-32768:]
+    diagnostic = runtime.pop("diagnostic", None)
+    process = runtime.get("process")
+    code = process.poll() if process is not None else None
+    detail = ""
+    if diagnostic is not None:
+        with diagnostic:
+            diagnostic.seek(0)
+            detail = diagnostic.read(2048).decode("utf-8", errors="replace")
+    elif runtime.get("stderr_log") is not None:
+        # External helpers have no worker channel. Only expose a single plain diagnostic.
+        lines = runtime["stderr_log"].snapshot().strip().splitlines()
+        if len(lines) == 1:
+            detail = lines[0]
+    # A registered workflow may already have supplied the failure in its
+    # receipt. Do not publish a generic exit code before that receipt is read.
+    if (task and code not in (None, 0) and not task.get("stop_requested")
+            and (detail or task.get("evidence_status") != "reported")):
+        phase = "execution" if task.get("registered_to_master") else "startup"
+        task["launch_error"] = record_failure(
+            task, phase, detail or f"Worker exited with code {code}",
+            "Check the execution settings and logs before resuming the task.")
     for key in ("stdout_log", "stderr_log"):
         stream = runtime.get(key)
         if stream is not None:

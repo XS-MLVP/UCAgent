@@ -298,7 +298,9 @@
        task.resources?.length ? 'Resources ' + task.resources.join(', ') : '', task.preparation_progress],
       [task.awaiting_finalization ? 'Stages complete · awaiting shutdown for verification' : task.progress?.state || task.task_outcome,
        task.evidence_status ? 'Evidence ' + task.evidence_status : ''],
-      [task.recovery?.issue?.summary || task.error || task.preparation_failure]
+      [task.failure?.phase, task.failure?.client_id, task.error || task.recovery?.issue?.summary,
+       task.failure?.next_action || task.preparation_failure?.next_action],
+      [task.evidence_error !== task.error ? task.evidence_error : '']
     ];
     return facts.map(line => line.filter(Boolean).join(' · ')).filter(Boolean).join('\n');
   }

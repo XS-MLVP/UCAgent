@@ -7,7 +7,7 @@ from ucagent.util.persistence import DirectoryLease
 
 
 def task_preparation(*, task_id, workspace, mode, workflow_ref, workflow, source, dut,
-                     task_name=None, options=None, excluded_paths=(), selected_paths=None, **job_options):
+                     task_name=None, options=None, excluded_paths=(), selected_paths=None, launch=None, source_config=None, **job_options):
     """Build the same preparation job for synchronous CLI and queued Web tasks."""
     if mode not in {"single", "super"}:
         raise ValueError("Task preparation requires single or super mode")
@@ -27,8 +27,11 @@ def task_preparation(*, task_id, workspace, mode, workflow_ref, workflow, source
         """Commit readiness under the same controller lease as the validated inputs."""
         # A selected DUT file copied to config.yaml is data unless explicitly passed as --config.
         config_is_input = selected_paths is not None and directory / "config.yaml" in job.context.copied.values()
+        # Record stable inputs while holding the preparation lease, even if no
+        # Agent is ever constructed (cancelled queue, startup failure or Super).
+        saved = {**launch, "config": str(job.context.copied[source_config])} if source_config else launch
         write_workspace_identity(directory, mode, dut, task_id=task_id, workflow=workflow_ref,
-                        task_name=task_name, prepared=True, config_is_input=config_is_input,
+                        task_name=task_name, prepared=True, launch=saved, config_is_input=config_is_input,
                         has_source_selection=bool(job.context.source_categories),
                         resume_blocker=getattr(workflow, "resume_blocker", ""))
 

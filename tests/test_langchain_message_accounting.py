@@ -653,7 +653,7 @@ def test_backend_binds_tools_after_verify_agent_finishes_tool_setup(monkeypatch)
         context_management_strategy="TrimAndSummaryMiddleware",
         max_summary_tokens=32,
         max_keep_msgs=10,
-        max_token=1_000_000,
+        max_tokens=1_000_000,
         tail_keep_msgs=2,
         thread_id="thread",
         session_id=SimpleNamespace(hex="session"),
@@ -783,12 +783,12 @@ def test_runtime_message_config_only_updates_current_fields():
         max_keep_msgs=20,
         tail_keep_msgs=5,
     )
-    agent.max_token = 100
+    agent.max_tokens = 100
     agent.max_summary_tokens = 10
     agent.context_management_strategy = "TrimAndSummaryMiddleware"
 
-    assert agent.set_messages_cfg({"max_token": "200"}) == {}
-    assert agent.message_manage_node.max_tokens == agent.max_token == 100
+    assert agent.set_messages_cfg({"unknown": "200", "model": 1}) == {}
+    assert agent.message_manage_node.max_tokens == agent.max_tokens == 100
     updated = agent.set_messages_cfg(
         {"max_tokens": "200", "max_keep_msgs": "40", "tail_keep_msgs": -1}
     )
@@ -796,7 +796,7 @@ def test_runtime_message_config_only_updates_current_fields():
     assert updated == {"max_tokens": 200, "max_keep_msgs": 40}
     assert agent.message_manage_node.max_tokens == 200
     assert agent.message_manage_node.max_keep_msgs == 40
-    assert agent.max_token == 200
+    assert agent.max_tokens == 200
     assert agent.summary_mode() == "TrimAndSummaryMiddleware"
     assert agent.set_messages_cfg({"max_keep_msgs": 4}) == {}
 
@@ -875,13 +875,30 @@ def test_status_keeps_token_and_compression_metrics_compact():
     assert agent.status_info()["Idle"] == "0.00 s"
 
 
-def test_live_middleware_max_token_setter_updates_the_active_limit():
-    middleware = _middleware(_FakeSummaryModel())
+@pytest.mark.parametrize("reverse", [False, True])
+def test_message_limits_apply_as_one_patch(reverse):
+    """Field order and pre-existing middleware attributes cannot change the writable keys."""
+    agent = VerifyAgent.__new__(VerifyAgent)
+    node = agent.message_manage_node = _middleware(_FakeSummaryModel(), max_keep_msgs=20, tail_keep_msgs=5)
+    fields = {"max_tokens": 321, "max_summary_tokens": 10, "max_keep_msgs": 3, "tail_keep_msgs": 2}
+    patch = dict(reversed(fields.items())) if reverse else fields
+    assert agent.set_messages_cfg(patch) == fields
+    assert agent.get_messages_cfg() == {"__manage_class__": type(node).__name__, **fields}
+    assert agent.set_messages_cfg({"model": 1, "arbitrary": 0, "max_tokens": True, "tail_keep_msgs": 0.5}) == {}
+    assert agent.set_messages_cfg({"max_keep_msgs": 1, "tail_keep_msgs": 4, "max_tokens": 0}) == {"max_tokens": 0}
+    assert (node.max_tokens, node.max_keep_msgs, node.tail_keep_msgs) == (0, 3, 2)
+    assert agent.set_messages_cfg({"max_keep_msgs": 0, "tail_keep_msgs": 4}) == {"max_keep_msgs": 0, "tail_keep_msgs": 4}
 
-    middleware.set_max_token(321)
 
-    assert middleware.max_tokens == 321
-    assert middleware.get_max_token() == 321
+def test_message_limits_validate_only_after_merging_sparse_scopes():
+    """A role may lower an inherited tail together with the active message limit."""
+    from ucagent.core.agent.settings import resolve_agent_config
+    from ucagent.util.config import Config
+    common = {"agent": {"conversation_summary": {"max_keep_msgs": 3, "tail_keep_msgs": 4}}}
+    with pytest.raises(ValueError, match="tail_keep_msgs"):
+        resolve_agent_config(Config({"common": common}))
+    cfg = Config({"common": common, "single": {"agent": {"conversation_summary": {"tail_keep_msgs": 2}}}})
+    assert resolve_agent_config(cfg).agent.conversation_summary.tail_keep_msgs == 2
 
 
 def test_conversation_summary_defaults_and_disabled_limits_parse(monkeypatch):

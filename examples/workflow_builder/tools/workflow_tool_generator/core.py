@@ -282,18 +282,13 @@ def _tool_record_from_spec(root: Path, spec_path: Path, spec: dict[str, Any]) ->
 def _register_tool_records(root: Path, records: list[dict[str, Any]], report: ToolGenerationReport) -> None:
     config_path = root / "config.yaml"
     config = _load_config(config_path)
-    tools = config.get("tools")
-    if tools is None:
-        tools = {}
-        config["tools"] = tools
-    if isinstance(tools, list):
-        generated_tools = tools
-    elif isinstance(tools, dict):
-        generated_tools = tools.setdefault("GeneratedTools", [])
-    else:
-        raise ToolGenerationError("TOOL-GEN-CFG-004", "config.tools must be a list or mapping for tool registration")
-    if not isinstance(generated_tools, list):
-        raise ToolGenerationError("TOOL-GEN-CFG-005", "config.tools.GeneratedTools must be a list")
+    from ..runtime_contract import registrations
+    tools = config.setdefault("tools", {})
+    try:
+        registrations(tools)
+    except ValueError as exc:
+        raise ToolGenerationError("TOOL-GEN-CFG-004", str(exc)) from exc
+    generated_tools = tools.setdefault("GeneratedTools", [])
 
     by_name: dict[str, dict[str, Any]] = {
         item.get("name"): item for item in generated_tools if isinstance(item, dict) and isinstance(item.get("name"), str)
@@ -304,13 +299,15 @@ def _register_tool_records(root: Path, records: list[dict[str, Any]], report: To
         existing = by_name.get(tool_name)
         if existing is None:
             generated_tools.append(expected)
+            by_name[tool_name] = expected
             changed = True
         else:
             for key, value in expected.items():
-                if existing.get(key) != value:
+                if key != "enabled" and existing.get(key) != value:
                     existing[key] = value
                     changed = True
     if changed:
+        registrations(tools)
         _dump_config(config_path, config)
         report.updated_config = True
 

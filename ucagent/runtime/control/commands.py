@@ -553,13 +553,26 @@ def startup_requires_model(commands):
     return any(words and words[0] in names for words in (shlex.split(line) for line in commands))
 
 
-def validate_model_startup(cfg, commands, *, automatic):
+def validate_model_startup(cfg, commands, *, automatic, loop=False):
     """Validate the same execution intent at admission and at local startup."""
-    requested = automatic or startup_requires_model(commands)
+    requested = loop or automatic or startup_requires_model(commands)
     if requested and not cfg.get_value("runtime_options.agent_model_enabled", True):
-        raise ValueError("runtime_options.agent_model_enabled=false conflicts with model work. "
+        reason = "loop startup" if loop else "one-shot execution without a console or service" if automatic else "a model startup command"
+        raise ValueError(f"runtime_options.agent_model_enabled=false conflicts with {reason}. "
                          "Use --no-loop and a console, TUI or MCP server without model startup commands.")
     return requested
+
+
+def validate_backend_services(cfg, model_requested, start_mcp):
+    """Check service requirements without opening a backend session or starting a listener."""
+    from ucagent.core.backends import get_backend_class
+    backend_class = get_backend_class(cfg)
+    managed = backend_class.capabilities.managed_sessions
+    if model_requested and backend_class.requires_mcp and not start_mcp and not managed:
+        raise ValueError(f"backend={cfg.agent.backend.key_name!r} requires '--mcp-server' or '--mcp-server-no-file-tools': "
+                         "command-line backends communicate with UCAgent through MCP; "
+                         "enable '--mcp-server' for the full configured tool set. Use '--mcp-server-no-file-tools' "
+                         "only when the workflow does not require file tools.")
 
 
 class SessionCommands:

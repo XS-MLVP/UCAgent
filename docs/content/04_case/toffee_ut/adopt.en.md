@@ -5,7 +5,7 @@ Use `toffee-ut:adopt` when you inherit a [Toffee project](project.md) and need t
 
 ## 1. Preserve progress
 
-Stop the previous instance first, and replace `/abs/workspace`, `MyDUT`, and `ut_project` with your existing single-task workspace, DUT name, and project directory. Full `ut` and `adopt` default to the same progress file, `.ucagent/ucagent_info.json`, and cannot resume each other's state—switching directly over saved `ut` progress raises `Workspace progress belongs to`. Pick an unused filename such as `adopt.json` for the initial handoff.
+This workflow runs in the numbered directory of a prepared Single UT task. Stop the previous instance first, and replace `/abs/workspace`, `MyDUT`, and `ut_project` with your task directory, DUT name, and project directory. Full `ut` and `adopt` default to the same progress file, `.ucagent/ucagent_info.json`, and cannot resume each other's state—switching directly over saved `ut` progress raises `Workspace progress belongs to`. Pick an unused filename such as `adopt.json` for the initial handoff.
 
 ## 2. Inventory the existing workspace
 
@@ -28,4 +28,4 @@ Stop the adoption instance and drop `vmanager.progress_file=adopt.json` when swi
 - **Run the agreed stages**: Put the agreed `ut_task` and `ut_task_stages` in your config and [start the scoped task](ut.md#scope). It saves progress independently and resumes with that same config.
 - **Resume the full task**: Restart `ut` with its original workspace and config (omitting the adoption config). Because the two progress files were kept separate, the full run picks up where it left off.
 
-Do not pass `--no-history` when resuming—it skips loading prior progress while still overwriting new progress.
+Resume the same numbered task. Its runtime snapshot selects the progress file for this workflow.

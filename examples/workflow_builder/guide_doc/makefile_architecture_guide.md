@@ -148,7 +148,8 @@ GENERATED_TOOLS_CMD = $(PYTHON) -c \
 `tools/mcp_adapters.py` 同时用于两种场景：
 
 - `make test_mcp` 启动子 UCAgent 后，通过 MCP `call_tool` 调用生成工具。
-- `make run` / `make run_tui` / `smoke` / `run_inc` 通过 `--ex-tools` 把同一批 adapter 注册到真实运行 Agent。
+- `run`、`run_tui` 和 `smoke` 读取 `config.yaml`，增量入口读取 `config/inc.yaml`。按 `tools.GeneratedTools` 的登记顺序通过 `--ex-tools` 注册启用的工具，逐项核对名称、规格和实现。
+- 主流程、增量和 smoke 的进度文件按模式和 `TARGET` 分开。用 `runtime_progress_path(workspace)` 读取最近一次运行选定的文件。
 
 因此 adapter 必须遵守 UCAgent/LangGraph 工具返回协议：动态类只实现 `_run()`，不要覆盖 `BaseTool.run()`，也不要在动态类字典中注册 `"run": run`。`_run()` 可以返回 `json.dumps(result, ensure_ascii=False, sort_keys=True)`；直接运行时 `BaseTool.run()` 会自动把它包装成 `ToolMessage`，MCP 测试再从 ToolMessage 的文本内容解析 JSON。若覆盖 `run()` 并直接返回字符串，生成工作流会在真实运行时报 `Tool <name> returned unexpected type: <class 'str'>`。
 
@@ -172,11 +173,11 @@ Python、代理、tmux 以及工作流声明的额外系统工具。`make config
 
 ### 5.3 修改 UCAgent 启动参数
 
-运行目标使用 `$(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET)`，并按上表传入 `--config`。各目标同时传入 `--output $(OUT)`、`--guide-doc-path ./guide_doc/`、`--append-py-path .` 和动态 `--ex-tools`，以及 `-s` 和 `--mcp-server-port $(MCP_SERVER_PORT)`。`-s` 仅启用流式输出。需要显式启动 MCP 服务时，另加 `--mcp-server`；独立的 `make test_mcp` 使用 `--mcp-server-no-file-tools`。交互目标使用 `--tui`；非交互目标由 `--loop` 和 `--exit-on-completion` 控制。
+运行目标使用 `"$(WORKFLOW_WORKSPACE)" $(TARGET)`，并按上表传入 `--config`。各目标同时传入 `--output $(OUT)`、`--guide-doc-path ./guide_doc/`、`--append-py-path .` 和动态 `--ex-tools`，以及 `-s` 和 `--mcp-server-port $(MCP_SERVER_PORT)`。`-s` 仅启用流式输出。需要显式启动 MCP 服务时，另加 `--mcp-server`；独立的 `make test_mcp` 使用 `--mcp-server-no-file-tools`。交互目标使用 `--tui`；非交互目标由 `--loop` 和 `--exit-on-completion` 控制。
 
-`WORKFLOW_WORKSPACE` 必须默认等于 `$(CURDIR)`。禁止写成 `$(UCAGENT) ./ $(TARGET)`；当 Makefile 被外层脚本、tmux 或其他目录调用时，`./` 的含义可能漂移，最终验收会把它判为运行契约错误。
+`WORKFLOW_WORKSPACE` 默认等于 `$(CURDIR)`。`run`、`run_inc` 和 `smoke` 通过 `"$(PYTHON)" -m ucagent.interfaces.cli.automatic $(UCAGENT) -- "$(WORKFLOW_WORKSPACE)" $(TARGET)` 启动。只有本次任务完成、正常清理并以零状态退出时，自动目标才能成功。
 
-需要调整时（例如添加额外的 Python path、修改 loop 行为），直接编辑对应目标的 recipe，但必须保持 `$(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET)` 这个参数顺序。
+需要调整时（例如添加额外的 Python path、修改 loop 行为），直接编辑对应目标的 recipe，但必须保持 `"$(WORKFLOW_WORKSPACE)" $(TARGET)` 这个参数顺序。
 
 ## 6. 常见问题
 

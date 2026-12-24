@@ -191,3 +191,27 @@ def test_automatic_web_console_command_uses_bound_port(tmp_path):
     assert _get_web_console_exit_code(server) == 0
     assert server.port > 0
     assert repr((host, server.port)) in capture.read_text()
+
+
+@pytest.mark.parametrize("console", [False, True])
+def test_private_startup_failure_reaches_parent_without_replay(tmp_path, console):
+    """A real Web Console PTY and direct process must report the exact same sanitized cause."""
+    import subprocess
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    command = [sys.executable, "-m", "ucagent", ".", "Sample"]
+    if console:
+        command.append("--web-console=127.0.0.1:-1")
+    with tempfile.TemporaryFile() as launch, tempfile.TemporaryFile() as diagnostic:
+        launch.write(b'{"invalid": "private-value"}')
+        launch.seek(0)
+        env = {**os.environ, "HOME": str(tmp_path), "PYTHONPATH": str(root),
+               "UCAGENT_LAUNCH_CONFIG_FD": str(launch.fileno()),
+               "UCAGENT_FAILURE_FD": str(diagnostic.fileno())}
+        child = subprocess.run(command, env=env, cwd=tmp_path, timeout=40, capture_output=True,
+                               pass_fds=(launch.fileno(), diagnostic.fileno()))
+        assert child.returncode != 0
+        diagnostic.seek(0)
+        assert diagnostic.read() == b"Invalid private launch configuration; resubmit this task through Master"
+        assert b"private-value" not in child.stdout + child.stderr

@@ -24,6 +24,9 @@ class TaskSummary(TypedDict):
     display_name: NotRequired[str]
     status: str
     process_status: str
+    error: NotRequired[str]
+    failure: NotRequired[dict]
+    evidence_error: NotRequired[str]
     progress: NotRequired[dict]
     stage_count: int
     stage_index: NotRequired[int]

@@ -34,9 +34,9 @@ make test_multi_Adder WORKSPACE=workspace TASK_NAME=Adder
 
 同根任务都进入 Master 队列。直接提交不创建 Global 会话，也不消耗 Global 的请求预算。
 
-恢复 Single 时运行 `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'`，并按需传入原先的 `DUT`、`APPLICATION`、`CFG`、`OUTPUT` 和 `BACKEND`。该命令使用当前 Make 变量，不读取 Web 启动记录。
+续跑示例为 `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'`。按实际输出替换完整任务路径。省略模式、应用和配置文件时按任务记录解析。未记录配置文件时，从任务目录和 `~/.ucagent/` 查找默认 `config.yaml`。用 `--config` 显式指定的相对路径按启动目录解析。只有主动指定 `CFG` 或 `APPLICATION` 才会通过 Make 传入相应选择。请重新提供需要的后端、输出选项、交互界面、循环、服务和临时覆盖。回退指令只对本次执行生效。
 
-先运行 `ucagent workspace Adder --source examples/Adder --application toffee-ut:ut --agent-mode multi --preview` 可查看有效后端、输出目录、Skill 开关、输入摘要、准备参数和配额。预览不分配编号，也不会拉起后台服务。提交时会重新检查输入，派发前发现来源变化会阻止执行。
+新建前运行 `ucagent workspace Adder --source examples/Adder --application toffee-ut:ut --agent-mode multi --preview`，检查后端、输出目录、Skill 开关、来源摘要、准备参数和配额。续跑前运行 `ucagent workspace/task-1@Adder@toffee-ut@ut Adder --preview --tui --no-loop`，核对任务、模式和本次选项。预览不分配编号、不启动服务。`--explain-config current` 只显示配置和来源。提交时会检查启动条件，派发前会复核输入与配置。
 
 新建 Single 或 Multi 时，位置参数指定管理根，`--source` 指定 DUT 来源；若管理根下已有与 DUT 同名的目录，可省略 `--source` 并直接使用该目录。恢复时，位置参数指定已有任务目录，不再提供来源。
 

@@ -42,7 +42,7 @@ ucagent --hook-message 'continue|quit'
 - Pass `'/absolute/path/to/config.yaml::my_continue|my_stop'` to load custom prompts explicitly.
 - The command checks the task status and outputs the next action: it prints the continue prompt while active, prints the stop prompt on mission completion, and exits with code 0 and no output while waiting for human review. Your client hook reads and applies that output.
 
-Note that this command inspects only `.ucagent/ucagent_info.json` in the current directory. With a custom `vmanager.progress_file` or scoped ToffeeUT stages, it may read another task's state and suggest continuing when it should not—check `task_status` inside the actual task instead. Custom prompts also require an explicit config path, as the workspace's `.ucagent/setting.yaml` is not loaded automatically.
+Run the hook in the task directory. It reads `progress_file` from `.ucagent/runtime_config.json` to locate the active progress file. Pass the config path explicitly for custom prompts. The hook does not load workspace settings automatically.
 
 Quote prompts containing spaces in shell hooks, and target the exact pane when forwarding via tmux. Hook schemas and timeout units vary across code agents, so check your client's documentation.
 

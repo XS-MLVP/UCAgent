@@ -360,7 +360,7 @@ class ManualLaunchMixin:
             if defaults.get("use_skill") is not None and "skill.use_skill" not in settings:
                 req.setdefault("use_skill", defaults["use_skill"])
         names, resolved = self._manual_child_settings(catalog, entry, req)
-        if entry.workflow.validate_launch_source:
+        if entry.workflow.validate_launch_source and not entry.workflow.preview_context_factory:
             output = resolved.get_value("output")
             if output is not None and not isinstance(output, str):
                 raise ValueError("The task output must be a directory path.")

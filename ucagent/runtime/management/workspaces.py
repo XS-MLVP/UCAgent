@@ -25,7 +25,6 @@ def prepared_workspace(root, req, ws, *, live_tasks, workspaces):
         req.setdefault("agent_role", "single")
         req.setdefault("task_name", identity.get("task_name"))
         req.setdefault("dut_name", identity["dut"])
-        req.setdefault("selected_module", identity["dut"])
         req.setdefault("log", True)
     mode = workflow_mode(req.get("agent_role"), requested=req.get("agent_mode"))
     if (not identity or identity.get("prepared") is not True or identity["workflow"] != req.get("workflow", identity["workflow"])

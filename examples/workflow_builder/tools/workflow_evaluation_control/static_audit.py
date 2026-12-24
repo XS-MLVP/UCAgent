@@ -13,11 +13,13 @@ from typing import Any, Iterable
 
 import yaml
 
+from ..runtime_contract import concrete_file, input_types, registered_specs, runtime_shape, same_contract, stage_order
+from ..workflow_config_generator.core import ConfigGenerationError, planned_stages
+
 
 PLACEHOLDER_RE = re.compile(r"(?<!\{)\{([A-Za-z_][A-Za-z0-9_]*)\}(?!\})")
 DOUBLE_PLACEHOLDER_RE = re.compile(r"\{\{\s*[A-Za-z_][A-Za-z0-9_]*\s*\}\}")
 BUILTIN_PLACEHOLDERS = {"DUT", "OUT", "Version"}
-KNOWN_EXTENSIONLESS_FILES = {"Makefile", "Dockerfile", "requirements"}
 
 
 class UniqueKeyLoader(yaml.SafeLoader):
@@ -78,16 +80,6 @@ def _load_yaml(path: Path) -> tuple[dict[str, Any] | None, str]:
     if not isinstance(value, dict):
         return None, "top-level value must be a mapping"
     return value, ""
-
-
-def _directory_shaped(value: str) -> bool:
-    normalized = value.removeprefix("./").rstrip("/")
-    basename = Path(normalized).name
-    return (
-        value.endswith("/")
-        or not basename
-        or (not Path(basename).suffix and basename not in KNOWN_EXTENSIONLESS_FILES)
-    )
 
 
 def _path_contract_location(location: str) -> bool:
@@ -253,51 +245,17 @@ def _audit_placeholders(
     return findings
 
 
-def _stage_bindings(stage: dict[str, Any]) -> list[dict[str, Any]]:
-    bindings = stage.get("checker", stage.get("checkers", [])) or []
-    if not isinstance(bindings, list):
-        return []
-    normalized = []
-    for binding in bindings:
-        if not isinstance(binding, dict):
-            normalized.append({"invalid": repr(binding)})
-            continue
-        normalized.append(
-            {
-                "name": binding.get("name"),
-                "args": binding.get("args") or {},
-            }
-        )
-    return normalized
-
-
 def _audit_config_synchronization(configs: dict[str, dict[str, Any]]) -> list[AuditFinding]:
     """Compare generated runtime stage contracts with the central workflow specification."""
-    spec = configs.get(".workflow/workflow_spec.yaml")
-    if not isinstance(spec, dict):
-        return []
-    spec_stages = spec.get("stages", spec.get("stage", []))
-    if not isinstance(spec_stages, list):
-        return []
-    authoritative: dict[str, dict[str, Any]] = {}
     findings: list[AuditFinding] = []
-    for index, stage in enumerate(spec_stages):
-        if not isinstance(stage, dict) or not isinstance(stage.get("name"), str):
-            continue
-        name = stage["name"]
-        if name in authoritative:
-            findings.append(
-                AuditFinding(
-                    "FLOW-CONFIG-SYNC",
-                    "high",
-                    ".workflow/workflow_spec.yaml",
-                    f"stages[{index}].name",
-                    "The central workflow specification contains a duplicate stage name.",
-                    "Every authoritative stage name is unique.",
-                    name,
-                )
-            )
-        authoritative[name] = stage
+    path = ".workflow/workflow_spec.yaml"
+    spec = configs.get(path, {})
+    try:
+        authoritative = planned_stages(spec)
+    except ConfigGenerationError as exc:
+        findings.append(AuditFinding("FLOW-CONFIG-SYNC", "high", path, "stages", str(exc),
+                                     "A complete central stage and checker plan.", "Invalid plan"))
+        return findings
 
     emitted_runtime: set[str] = set()
     runtime_files = [
@@ -306,9 +264,12 @@ def _audit_config_synchronization(configs: dict[str, dict[str, Any]]) -> list[Au
         if relative != ".workflow/workflow_spec.yaml"
     ]
     for relative in runtime_files:
-        stages = configs[relative].get("stage", configs[relative].get("stages", []))
+        stages = configs[relative].get("stage", [])
         if not isinstance(stages, list):
             continue
+        if all(isinstance(s, dict) and isinstance(s.get("name"), str) for s in stages) and not stage_order(stages, authoritative):
+            findings.append(AuditFinding("FLOW-CONFIG-SYNC", "high", relative, "stage",
+                                         "Stages must follow the central plan in order.", "Ordered stages.", "Invalid order"))
         seen_in_config: set[str] = set()
         for index, stage in enumerate(stages):
             if not isinstance(stage, dict) or not isinstance(stage.get("name"), str):
@@ -347,10 +308,10 @@ def _audit_config_synchronization(configs: dict[str, dict[str, Any]]) -> list[Au
             comparisons = (
                 ("reference_files", planned.get("reference_files", []), stage.get("reference_files", [])),
                 ("output_files", planned.get("output_files", []), stage.get("output_files", [])),
-                ("checker", _stage_bindings(planned), _stage_bindings(stage)),
+                ("checker", planned["checker"], stage.get("checker", [])),
             )
             for field, expected, actual in comparisons:
-                if expected != actual:
+                if not same_contract(expected, actual):
                     findings.append(
                         AuditFinding(
                             "FLOW-CONFIG-SYNC",
@@ -358,8 +319,8 @@ def _audit_config_synchronization(configs: dict[str, dict[str, Any]]) -> list[Au
                             relative,
                             f"{location}.{field}",
                             f"Runtime stage {field} drifted from the central workflow specification.",
-                            json.dumps(expected, ensure_ascii=False, sort_keys=True),
-                            json.dumps(actual, ensure_ascii=False, sort_keys=True),
+                            f"Match {path} for {name}.{field}.",
+                            "Runtime values or types differ.",
                         )
                     )
     missing = sorted(set(authoritative) - emitted_runtime)
@@ -378,9 +339,9 @@ def _audit_config_synchronization(configs: dict[str, dict[str, Any]]) -> list[Au
     return findings
 
 
-def _audit_stages(relative: str, data: dict[str, Any]) -> list[AuditFinding]:
+def _audit_stages(relative: str, data: dict[str, Any], types) -> list[AuditFinding]:
     findings: list[AuditFinding] = []
-    stages = data.get("stage", data.get("stages", []))
+    stages = data.get("stages" if relative == ".workflow/workflow_spec.yaml" else "stage", [])
     if not isinstance(stages, list):
         return findings
     produced_at: dict[str, int] = {}
@@ -410,7 +371,7 @@ def _audit_stages(relative: str, data: dict[str, Any]) -> list[AuditFinding]:
                 )
                 continue
             for value in values:
-                if not isinstance(value, str) or _directory_shaped(value):
+                if not concrete_file(value, types):
                     findings.append(
                         AuditFinding(
                             "FLOW-PATHS",
@@ -534,49 +495,22 @@ def _audit_registration_contracts(root: Path, configs: dict[str, dict[str, Any]]
     for relative, data in configs.items():
         if relative == ".workflow/workflow_spec.yaml":
             continue
-        generated = data.get("tools", {}).get("GeneratedTools", []) if isinstance(data.get("tools"), dict) else []
-        if isinstance(generated, list):
-            seen_tools: set[str] = set()
-            for index, item in enumerate(generated):
-                location = f"tools.GeneratedTools[{index}]"
-                if not isinstance(item, dict):
-                    findings.append(
-                        AuditFinding(
-                            "TOOLS-REGISTRATION", "high", relative, location,
-                            "Generated tool registration is not a mapping.",
-                            "A mapping with unique name, file, spec, and enabled fields.", repr(item),
-                        )
-                    )
-                    continue
-                name = str(item.get("name", ""))
-                if not name or name in seen_tools:
-                    findings.append(
-                        AuditFinding(
-                            "TOOLS-INVENTORY", "high", relative, location,
-                            "Generated tool name is empty or duplicated.",
-                            "Every registered tool has one unique stable name.", repr(name),
-                        )
-                    )
-                seen_tools.add(name)
-                for field in ("file", "spec"):
-                    value = item.get(field)
-                    target = root / str(value) if isinstance(value, str) else root / "__missing__"
-                    if not isinstance(value, str) or not target.is_file():
-                        findings.append(
-                            AuditFinding(
-                                "TOOLS-INVENTORY", "high", relative, f"{location}.{field}",
-                                "Registered tool source or specification does not exist.",
-                                "Every enabled registration points to a concrete existing file.", repr(value),
-                            )
-                        )
+        try:
+            registered_specs(root, data.get("tools", {}))
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            findings.append(AuditFinding("TOOLS-REGISTRATION", "high", relative, "tools.GeneratedTools",
+                                         str(exc), "Matching enabled tool sources and specs.", "Invalid registration"))
 
-        stages = data.get("stage", data.get("stages", []))
+        stages = data.get("stages" if relative == ".workflow/workflow_spec.yaml" else "stage", [])
         if not isinstance(stages, list):
             continue
         for stage_index, stage in enumerate(stages):
             if not isinstance(stage, dict):
                 continue
-            for binding_index, binding in enumerate(stage.get("checker", []) or []):
+            bindings = stage.get("checker", [])
+            if not isinstance(bindings, list):
+                continue
+            for binding_index, binding in enumerate(bindings):
                 location = f"stage[{stage_index}].checker[{binding_index}]"
                 if not isinstance(binding, dict):
                     findings.append(
@@ -610,9 +544,8 @@ def _audit_registration_contracts(root: Path, configs: dict[str, dict[str, Any]]
                     continue
                 module, class_name = parts
                 module_path = root / (module.replace(".", "/") + ".py")
-                if not module_path.is_file() and ".checkers." in module:
-                    module_path = root / "checkers" / (module.split(".checkers.", 1)[1].replace(".", "/") + ".py")
-                if not module_path.is_file():
+                if (not all(part.isidentifier() for part in module.split("."))
+                        or module_path.resolve() != module_path or not module_path.is_file()):
                     findings.append(
                         AuditFinding(
                             "CHECKERS-REGISTRATION", "critical", relative, f"{location}.clss",
@@ -670,7 +603,7 @@ def run_static_audit(workspace: Path, workflow_root: str = "workflow") -> dict[s
     findings: list[AuditFinding] = []
     for relative in candidates:
         path = root / relative
-        if not path.is_file():
+        if path.resolve() != path or not path.is_file():
             continue
         checked.append(relative)
         data, error = _load_yaml(path)
@@ -688,6 +621,30 @@ def run_static_audit(workspace: Path, workflow_root: str = "workflow") -> dict[s
             )
             continue
         configs[relative] = data or {}
+    spec = configs.get(".workflow/workflow_spec.yaml", {})
+    modes = spec.get("runtime_contract", {})
+    modes = modes.get("modes", {}) if isinstance(modes, dict) else {}
+    required = {"config.yaml", ".workflow/workflow_spec.yaml"}
+    if isinstance(modes, dict):
+        required.update(item["config"] for item in modes.values()
+                        if isinstance(item, dict) and isinstance(item.get("config"), str))
+    for missing in sorted(required - set(configs)):
+        findings.append(AuditFinding("FLOW-CONFIG-SYNC", "critical", missing, "<root>",
+                                     "Required workflow file unavailable.", "Readable YAML mapping.", "Missing"))
+    for relative, data in configs.items():
+        if relative == ".workflow/workflow_spec.yaml":
+            continue
+        try:
+            runtime_shape(data)
+        except ValueError as exc:
+            findings.append(AuditFinding("FLOW-CONFIG-SYNC", "high", relative, "<root>", str(exc),
+                                         "Complete runtime configuration.", "Invalid shape"))
+    try:
+        types = input_types(spec)
+    except ValueError as exc:
+        types = {}
+        findings.append(AuditFinding("FLOW-PATHS", "high", ".workflow/workflow_spec.yaml", "runtime_contract",
+                                     str(exc), "Explicit input declarations.", "Invalid contract"))
     shared_template: dict[str, Any] = {}
     for relative, data in configs.items():
         if relative == ".workflow/workflow_spec.yaml":
@@ -700,7 +657,7 @@ def run_static_audit(workspace: Path, workflow_root: str = "workflow") -> dict[s
     for relative, data in configs.items():
         external = shared_template if relative == ".workflow/workflow_spec.yaml" else {}
         findings.extend(_audit_placeholders(relative, data, external))
-        findings.extend(_audit_stages(relative, data))
+        findings.extend(_audit_stages(relative, data, types))
     findings.extend(_audit_config_synchronization(configs))
     findings.extend(_audit_registration_contracts(root, configs))
     findings.extend(_audit_python_sources(root))

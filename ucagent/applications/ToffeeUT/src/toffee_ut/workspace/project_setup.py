@@ -66,21 +66,33 @@ def line_map_documents(documents, inventory):
     return texts
 
 
-def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dirs=None, mode="auto", *, layout=None):
+def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dirs=None, mode="auto", *, layout=None, projected=None, selection=None):
     """Discover real inputs; document existence selects preparation, not specification trust."""
     root = Path(workspace).resolve()
     if layout is None:
         layout = project_layout(root, dut, project)
     if mode not in {"auto", "provided", "derive"}:
-        raise ValueError("资料模式只能是 auto、provided 或 derive。")
-    selection = launch_inputs(root, dut)
+        raise ValueError("runtime_options.ut_document_mode 的资料模式只能是 auto、provided 或 derive。")
+    if projected is None:
+        selection = launch_inputs(root, dut)
+
+    def inputs(value, *, allow_root=False):
+        """Enumerate logical destinations paired with their actual readable sources."""
+        path = local_path(root, value, allow_root=allow_root)
+        if projected is not None:
+            matches = [(name, source) for name, source in projected.items() if name.is_relative_to(path)]
+            return path, bool(matches), matches
+        paths = path.rglob("*") if path.is_dir() else [path]
+        return path, path.exists(), ((item, item) for item in paths)
     if selection:
         if documents is None:
             documents = selection["document_paths"]
         if rtl_dirs is None:
             rtl_dirs = selection["rtl_paths"]
     inventory = local_path(root, (Path(project) / 'results/input_inventory.json').as_posix())
-    if inventory.is_file():
+    if projected is not None:
+        inventory = projected.get(inventory)
+    if inventory is not None and inventory.is_file():
         saved = json.loads(inventory.read_text())
         if not isinstance(saved, dict) or saved.get('dut') != dut or saved.get('project') != project:
             raise ValueError('现有 input_inventory.json 不属于所选 DUT/工程；不要覆盖或移动原登记。')
@@ -106,29 +118,29 @@ def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dir
         candidates = documents
     files = {}
     for value in candidates:
-        path = local_path(root, value)
-        if documents is not None and path.is_file() and path.suffix.lower() not in DOCUMENT_SUFFIXES:
+        path, exists, paths = inputs(value)
+        exact = projected.get(path) if projected is not None else path
+        if documents is not None and exact is not None and exact.is_file() and path.suffix.lower() not in DOCUMENT_SUFFIXES:
             raise ValueError(f"不支持指定的资料 {value}，请提供 .md、.txt、.rst 或 .pdf 文件。")
-        paths = path.rglob("*") if path.is_dir() else [path]
-        for item in paths:
+        for logical, item in paths:
             resolved = item.resolve()
             if not resolved.is_relative_to(root):
                 raise ValueError(f"Input symlink escapes workspace: {item}")
-            if (resolved == root / "README.md" and item.is_file()
+            if (logical.resolve() == root / "README.md" and item.is_file()
                     and WORKSPACE_README_MARKER in item.read_text(encoding="utf-8")):
                 continue
-            if resolved.is_relative_to(layout["root"] / "results/documents"):
+            if logical.resolve().is_relative_to(layout["root"] / "results/documents"):
                 continue
             if not item.is_file() or item.suffix.lower() not in DOCUMENT_SUFFIXES:
                 continue
             if not has_content(item):
                 if item.suffix.lower() == ".pdf":
                     raise ValueError(f"{item} 是空 PDF，请提供完整资料后重新盘点。")
-                if documents is not None and path == item:
+                if documents is not None and path == logical:
                     raise ValueError(f"指定的资料 {value} 为空，请补充有效内容后重新盘点。")
                 continue
-            files[item.relative_to(root).as_posix()] = item
-        if documents is not None and not path.exists():
+            files[logical.relative_to(root).as_posix()] = item
+        if documents is not None and not exists:
             raise FileNotFoundError(f"Explicit document not found: {value}")
     found = {}
     for name, item in original_documents(root, layout, files).items():
@@ -138,17 +150,18 @@ def inspect_inputs(workspace, dut, project="ut_project", documents=None, rtl_dir
     sources = {}
     selectors = rtl_dirs if rtl_dirs is not None else [f"{dut}_RTL", dut, f"{project}/rtl"]
     for value in selectors:
-        path = local_path(root, value, allow_root=True)
-        if rtl_dirs is not None and path.is_file() and path.suffix not in RTL_SUFFIXES:
+        path, exists, paths = inputs(value, allow_root=True)
+        exact = projected.get(path) if projected is not None else path
+        if rtl_dirs is not None and exact is not None and exact.is_file() and path.suffix not in RTL_SUFFIXES:
             raise ValueError(f"不支持指定的 RTL 输入 {value}，请提供 .v、.sv、.vh、.svh、.scala 或 .fir 文件。")
-        for item in path.rglob("*") if path.is_dir() else [path]:
+        for logical, item in paths:
             if not item.resolve().is_relative_to(root):
                 raise ValueError(f"RTL 符号链接指向工作区外：{item}。")
             if item.is_file() and item.suffix in RTL_SUFFIXES:
                 if not has_content(item):
                     raise ValueError(f"RTL 输入 {item.relative_to(root)} 为空，请提供完整源码后重新盘点。")
-                sources[item.relative_to(root).as_posix()] = cached_digest(item)
-        if rtl_dirs is not None and not path.exists():
+                sources[logical.relative_to(root).as_posix()] = cached_digest(item)
+        if rtl_dirs is not None and not exists:
             raise FileNotFoundError(f"找不到指定的 RTL 输入：{value}。")
     if selection:
         check_selection("ut_documents", found, selection["document_paths"])

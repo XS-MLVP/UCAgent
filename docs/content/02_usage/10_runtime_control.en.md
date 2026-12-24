@@ -36,7 +36,7 @@ Once `mcp_server_status` or `cmd_api_status` returns `state: ready`, check `endp
 
 Default execution behavior depends on how the single-mode instance starts:
 
-- **Interactive or service launches** (Console, TUI, HTTP, or MCP): Wait for commands by default. Enter `loop` or `continue` once ready, or trigger execution at startup with `--loop` or a model command in `--icmd` / `init_cmds`.
+- **Direct interactive or service launches** (Console, TUI, HTTP or MCP) wait for commands by default in Single. Super starts a loop and exits on completion by default. Use `--no-loop` to disable the loop and check `--icmd` and `init_cmds` for model commands. Enter `loop` or `continue` when ready. Web and Global use their own launch settings.
 - **Headless runs without services**: Execute automatically even if no startup loop is configured.
 - **Model initialization** — The first model action initializes the backend. Manual TUI, status, MCP discovery and deterministic tools can run while it is idle. `--no-loop` leaves interactive model commands available. To disable the current Single, Super or Global model, use `--no-loop --override runtime_options.agent_model_enabled=False` with a TUI, Console or MCP service. This boolean defaults to `true` and conflicts with automatic model work. A Global CLI override applies only to Global itself. Submitted workflows use their own configuration and launch profiles. Sub profiles, embedding, model-assisted checks and required review retain their own settings.
 

@@ -10,7 +10,7 @@ OUTPUT ?=
 SRC ?= examples
 LOOP ?= --loop
 # Keep stem-dependent values recursive for each DUT target.
-WORKSPACE_ARGS = "$(CWD)/" "$(or $(DUT),$*)" --config "$(CFG)" --application "$(APPLICATION)" $(if $(OUTPUT),--output "$(OUTPUT)") $(if $(BACKEND),--backend "$(BACKEND)")
+WORKSPACE_ARGS = "$(CWD)/" "$(or $(DUT),$*)" $(if $(filter command line environment override,$(origin CFG)),--config "$(CFG)") $(if $(filter command line environment override,$(origin APPLICATION)),--application "$(APPLICATION)") $(if $(OUTPUT),--output "$(OUTPUT)") $(if $(BACKEND),--backend "$(BACKEND)")
 TASK_ARGS = "$(WORKSPACE)" "$(or $(DUT),$*)" --source "$(SRC)/$*" --config "$(CFG)" --application "$(APPLICATION)" $(if $(TASK_NAME),--task-name "$(TASK_NAME)") --prepare-options '$(subst ','"'"',$(PREPARE_OPTIONS))' $(if $(OUTPUT),--output "$(OUTPUT)") $(if $(BACKEND),--backend "$(BACKEND)")
 TASK_CMD = $(CMD) $(TASK_ARGS)
 
@@ -33,7 +33,7 @@ test_with_master_%: ## Prepare a numbered Single task and connect it to MASTER_I
 test_%: ## Prepare a numbered Single task and run verification in the TUI
 	$(TASK_CMD) -s -hm --tui --mcp-server $(LOOP) $(ARGS)
 
-continue_%: ## Resume a numbered Single task by setting CWD to its task directory
+continue_%: ## Resume a numbered task by setting CWD to its task directory
 	@if [ "$(origin CWD)" != "command line" ] && [ "$(origin CWD)" != "environment" ]; then \
 		echo "Set CWD to the full task directory, for example WORKSPACE/task-1@DUT@$(subst :,@,$(APPLICATION))."; exit 2; \
 	fi

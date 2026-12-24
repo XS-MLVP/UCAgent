@@ -101,7 +101,7 @@ def write_workflow_run_result(agent, status: str, *, error: str | None = None):
         raise ValueError("Mission run requires a selected application-ID:workflow-name identity")
     stages = [
         StageReceipt(index=index, name=stage.name,
-                     completed=bool(stage.is_completed()), skipped=bool(stage.is_skipped()))
+                     completed=stage.is_completed(), skipped=stage.is_skipped())
         for index, stage in enumerate(agent.stage_manager.stages)
     ]
     payload = WorkflowRunResult(
@@ -142,6 +142,8 @@ def verify_workflow_run_result(
         raise ValueError("Workflow receipt must contain an ordered, nonempty stage list")
     if any(not (stage.completed or stage.skipped) for stage in result.stages):
         raise ValueError("Workflow run result reports an incomplete stage")
+    if not any(stage.completed and not stage.skipped for stage in result.stages):
+        raise ValueError("Workflow acceptance requires at least one completed, unskipped stage")
     root = Path(workspace).resolve()
     artifacts = {item.path: item for item in result.artifacts}
     declared = set(expected_outputs)

@@ -51,7 +51,7 @@
 |------|------|
 | **检查对象** | `input_example_manifest.yaml` + 只读 `input/test_input/` |
 | **通过条件** | source_dir、copy_mode、required_input 和资源映射有效；required_input/source_path 均是相对 source_dir 的真实路径 |
-| **失败条件** | 用户输入缺失；required_input 原样复制 input/<TARGET> 前缀；source_path 重复 source_dir 前缀；copy_tree/self_contained 与目录存在性冲突 |
+| **失败条件** | 用户输入缺失；required_input 原样复制 input/<TARGET> 前缀；source_path 重复 source_dir 前缀；copy_tree 的来源目录或资源引用无效 |
 | **修复** | 修正清单中的相对路径，不得创建或修改 `input/test_input/` 来迁就检查 |
 
 ---
@@ -178,7 +178,7 @@
 | 维度 | 说明 |
 |------|------|
 | **检查对象** | `{TEST_WORKFLOW_ROOT}/` 的运行时就绪状态 |
-| **通过条件** | `setup.py`、`config/environment.schema.yaml` 和 `ucagent_setup.sh` 存在；环境程序支持交互与 `--set`/`--config`/`--check`/`--dry-run`/`--non-interactive`，Makefile 和 shell 各有唯一受控区块，临时执行两次结果幂等；Makefile 包含 `configure:`/`configure-check:`/`run:`/`prepare_input:`/`prepare_runtime:`/`check_input:`/`check_example:`/`smoke:`/`session:`/`tmux:`/`test_mcp:`，定义 `WORKFLOW_WORKSPACE ?= $(CURDIR)`，所有运行目标使用 `$(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET)`，动态传入 `tools.mcp_adapters` 的 `--ex-tools`，并引用 `ucagent_env`/`proxy_on`/`--config`/`--output`/`--guide-doc-path`/`--append-py-path`/`--loop`/`--exit-on-completion`；用户输入不要求 `data/__init__.py`，隐藏运行包位于 `output/.runtime_targets/` 且不得作为 UCAgent workspace 或 DUT 参数；`config.yaml` 包含 `applications: []` 和 `mission`/`stage`/`template`/`write_dirs`/`un_write_dirs`，其中 `tools` 是 mapping 而 `tools.GeneratedTools` 是记录 list；`runtime_contract` 验证通过；`make check_example` 和 `make check` exit 0 |
+| **通过条件** | `setup.py`、`config/environment.schema.yaml` 和 `ucagent_setup.sh` 存在；环境程序支持交互与 `--set`/`--config`/`--check`/`--dry-run`/`--non-interactive`，Makefile 和 shell 各有唯一受控区块，临时执行两次结果幂等；Makefile 包含 `configure:`/`configure-check:`/`run:`/`prepare_input:`/`prepare_runtime:`/`check_input:`/`check_example:`/`smoke:`/`session:`/`tmux:`/`test_mcp:`，定义 `WORKFLOW_WORKSPACE ?= $(CURDIR)`，所有运行目标使用 `"$(WORKFLOW_WORKSPACE)" $(TARGET)`，动态传入 `tools.mcp_adapters` 的 `--ex-tools`，并引用 `ucagent_env`/`proxy_on`/`--config`/`--output`/`--guide-doc-path`/`--append-py-path`/`--loop`/`--exit-on-completion`；用户输入不要求 `data/__init__.py`，隐藏运行包位于 `output/.runtime_targets/` 且不得作为 UCAgent workspace 或 DUT 参数；`config.yaml` 包含 `applications: []` 和 `mission`/`stage`/`template`/`write_dirs`/`un_write_dirs`，其中 `tools` 是 mapping 而 `tools.GeneratedTools` 是记录 list；`runtime_contract` 验证通过；`make check_example` 和 `make check` exit 0 |
 | **失败条件** | 任一必需文件/脚本内容/Makefile 目标/config 字段缺失；runtime_contract 任意项失败 |
 | **修复** | 按 `guide_doc/stages/07_initialize_smoke_workflow.md` 修复入口；用 `setup.py` 更新其受控区块，生成配置保持 `un_write_dirs: []` |
 

@@ -127,4 +127,4 @@ PY
 
 **完成标志**：你能指出本次运行、完整用例 ID、预期与实际输出，并说明报告还有哪些未验证范围。示例 RTL 故意有缺陷；具体用例数由本次验证计划决定。
 
-看完后在 Global 输入 `/quit` 退出。接下来可以[核对交付范围](06_summary.md)，或[换成自己的 DUT](02_normal_mode.md)。
+输入 `/quit` 离开视图，Global 和子任务继续运行。要关闭 Global 控制器，在本地 Global 首页输入 `/shutdown`。接下来可以[核对交付范围](06_summary.md)，或[换成自己的 DUT](02_normal_mode.md)。

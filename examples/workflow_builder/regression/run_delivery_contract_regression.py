@@ -70,6 +70,7 @@ def _check_runtime_config_reference_audit() -> None:
         workspace = Path(temp)
         workflow_root = workspace / "workflow"
         _write(workflow_root / "guide_doc/analyze.md", "# Analyze\n")
+        _write(workflow_root / "checkers/report.py", "class Report:\n    pass\n")
         stages = [
             {
                 "name": "prepare",
@@ -89,7 +90,11 @@ def _check_runtime_config_reference_audit() -> None:
                 "checker": [],
             },
         ]
-        config = {"template_overwrite": {}, "tools": {}, "stage": stages}
+        for stage in stages:
+            stage["desc"] = stage["name"]
+            stage["checker"] = [{"name": "Report", "args": {}, "clss": "checkers.report.Report",
+                                 "extra_args": {"options": [True, 2]}}]
+        config = {"applications": [], "common": {}, "mission": {}, "template_overwrite": {}, "tools": {}, "stage": stages}
         workflow_spec = {
             "runtime_contract": {
                 "input_root": "input",
@@ -99,8 +104,10 @@ def _check_runtime_config_reference_audit() -> None:
                 ],
             },
             "stages": yaml.safe_load(yaml.safe_dump(stages)),
-            "checkers": [],
+            "checkers": [{"name": "Report", "entry": {"file": "checkers/report.py", "class_name": "Report"}}],
         }
+        for declaration in workflow_spec["stages"]:
+            del declaration["checker"][0]["clss"]
         _write(
             workflow_root / "config.yaml",
             yaml.safe_dump(config, allow_unicode=True, sort_keys=False),
@@ -131,6 +138,16 @@ def _check_runtime_config_reference_audit() -> None:
         ok, details = _checker(checker, workspace)
         assert ok, details
         assert details["checked_reference_count"] == 3
+        binding = stages[0]["checker"][0]
+        for broken in ([], [binding, binding], [{**binding, "clss": "checkers.report.Other"}],
+                       [{**binding, "extra_args": {"options": [1, 2]}}],
+                       [{**binding, "extra_args": {"options": [2, True]}}],
+                       [{**binding, "unexpected": True}]):
+            stages[0]["checker"] = broken
+            _write(workflow_root / "config.yaml", yaml.safe_dump(config))
+            ok, details = _checker(checker, workspace)
+            assert not ok and details["static_audit_findings"], details
+        stages[0]["checker"] = [binding]
 
         config["stage"][0]["reference_files"].append("input/{DUT}/invented.md")
         workflow_spec["stages"][0]["reference_files"].append(
@@ -497,13 +514,13 @@ def main() -> None:
             encoding="utf-8"
         )
     )
-    misplaced_loop = {**config_spec, "loop_settings": {"max_loop_retry": 4}}
+    unknown_setting = {**config_spec, "unexpected_setting": {"max_loop_retry": 4}}
     try:
-        validate_config_spec(misplaced_loop)
+        validate_config_spec(unknown_setting)
     except ConfigGenerationError as exc:
-        assert "common.agent.loop_settings" in str(exc)
+        assert "unexpected_setting" in str(exc)
     else:
-        raise AssertionError("unscoped Agent loop settings must be rejected")
+        raise AssertionError("Unknown configuration fields must be rejected")
     config_spec["stages"][0]["reference_files"] = [
         ".//workflow/.workflow/workflow_spec.yaml"
     ]
@@ -756,7 +773,6 @@ def main() -> None:
         assert not direct.applications and direct.cfg.stage[0].name == "analyze"
         assert direct.cfg.get_value("template_overwrite.workflow_mode") == "default"
         assert default_config["common"] == runtime_spec["common"]
-        assert "loop_settings" not in default_config
         planned_stage = complete_build["workflow_spec"]["stages"][0]
         generated_stage = default_config["stage"][0]
         assert generated_stage["reference_files"] == planned_stage["reference_files"]
@@ -784,7 +800,7 @@ def main() -> None:
             capture_output=True,
         )
         assert invalid_config.returncode != 0
-        assert "CFG-005" in invalid_config.stdout
+        assert "tools.GeneratedTools must be a list" in invalid_config.stdout
         generated_config["tools"]["GeneratedTools"] = generated_tools
         _write(generated_config_path, yaml.safe_dump(generated_config, sort_keys=False))
         portable_environment_files = (
@@ -945,7 +961,7 @@ def main() -> None:
             return {"ok": False, "errors": ["source_path is required"]}
         return {"ok": True, "data": {"source_path": source_path}}
 """
-        analyze_checker_source = """from ucagent.core.checkers.base import Checker
+        analyze_checker_source = """from ucagent import Checker
 
 
 class AnalyzeChecker(Checker):
@@ -975,6 +991,7 @@ class AnalyzeChecker(Checker):
         config["tools"]["GeneratedTools"].append(
             {
                 "name": "AnalyzeTool",
+                "file": "tools/analyze_tool.py",
                 "spec": ".workflow/tool_specs/AnalyzeTool.yaml",
                 "enabled": True,
             }

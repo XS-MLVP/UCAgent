@@ -10,7 +10,7 @@ Use `toffee-ut:fix` to check whether a candidate RTL change eliminates a confirm
 
 ## 2. Select and authorize the CASE
 
-Stop the previous instance and fill in your single-task workspace, DUT name, project directory, and CASE ID (for a CASE from Global, [locate the task workspace](project.md#from-global) first). Automated patching requires UCAgent-managed [OpenCode](../../01_start/00_installation.md#3-configure-the-model-backend) or LangChain so edits remain scoped. The final `--override` grants permission to edit the isolated copy:
+This workflow runs in the numbered directory of a prepared Single UT task. Stop the previous instance and fill in your single-task workspace, DUT name, project directory, and CASE ID (for a CASE from Global, [locate the task workspace](project.md#from-global) first). Automated patching requires UCAgent-managed [OpenCode](../../01_start/00_installation.md#3-configure-the-model-backend) or LangChain so edits remain scoped. The final `--override` grants permission to edit the isolated copy:
 
 ```bash
 ucagent /abs/workspace MyDUT --output ut_project \

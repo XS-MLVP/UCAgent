@@ -100,7 +100,7 @@ git diff --check
 | 文件配置启动 | `test_launch.py`：两套模板、真实 CLI 和配置加载、相对路径、无覆盖导出、默认配置启动及非法输入拒绝 |
 | 初始规格 | `test_initial_specifications.py`：任意格式文本、空白与不可提取输入、阶段顺序、来源锁定、冲突引用、专家包和修订 |
 | FM-Agent 管理 | `test_fmagent_config.py`、`test_fmagent.py`、`test_install_script.py`、`test_launch_fmagent.py`：分层配对、TOML 保留、本地 Git、原生调用桩、skip 编排、init隔离和exec选路 |
-| 自动规格准备 | `test_fmagent_workflow.py`、`test_fmagent_checker.py`：原生CLI桩、真实进程组取消、永久迁出、路径/权限/部分失败、真实blank VerifyAgent阶段与ReadTextFile gate、证据后导出和零/空spec |
+| 自动规格准备 | `test_fmagent_workflow.py`、`test_fmagent_checker.py`：原生CLI桩、真实进程组取消、永久迁出、路径/权限/部分失败、不调用模型的真实 VerifyAgent 阶段与ReadTextFile gate、证据后导出和零/空spec |
 | 文档交付 | `test_delivery.py`：`run` / `reuse` 分支、调用方读取模型、完成与验收记录、插图及导出冲突 |
 
 修改后端权限或升级 UCAgent/OpenCode 时，在 UCAgent 仓库根目录运行框架的实机测试：

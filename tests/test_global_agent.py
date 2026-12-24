@@ -15,6 +15,7 @@ from ucagent.core.tools.global_agent import global_tools
 from ucagent.core.tools.uctool import to_mcp_tool
 from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
 from ucagent.runtime.global_session.sessions import GlobalSession
+from ucagent.runtime.task_contracts import task_controls
 from ucagent.util.persistence import DirectoryLease
 from ucagent.util.workspace_identity import format_task_id, task_directory
 from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
@@ -61,7 +62,7 @@ class Client(MasterTaskClient):
         for task in summaries:
             if self.management_root is not None:
                 task["management_root"] = self.management_root
-            actions = task["actions"] = {}
+            actions = task["actions"] = task_controls(task)
             if task["process_status"] in {"stopped", "failed"}:
                 actions["history"] = "/task/history/?" + urlencode({"task": task["task_id"], "client": task["client_id"]})
             elif task["cmd_api"]["status"] == "running":
@@ -386,7 +387,10 @@ def test_global_output_does_not_change_source_identity(runtime):
     engine = runtime
     assert engine.root == root
     first = start(engine)
-    assert "base_root" not in runtime.client.calls[-1][2]
+    from ucagent.runtime.task_contracts import validate_launch_fields
+    submitted = runtime.client.calls[-1][2]
+    validate_launch_fields(submitted)
+    assert submitted["dut_name"] == "dut"
     engine.client.rows[first["task_id"]]["process_status"] = "running"
     (root / "runtime-state.txt").write_text("controller changed")
     output = runtime.workspace / "task-1@dut@p@produce"
@@ -421,7 +425,7 @@ def test_referenced_business_configuration_controls_task_reuse(runtime, tmp_path
     provider = tmp_path / "provider"
     provider.mkdir()
     fragment = provider / "dut.yaml"
-    fragment.write_text('entry: {name: first, desc: "{LABEL}"}\n')
+    fragment.write_text('entry: {name: first, desc: "{LABEL}", task: [verify]}\n')
     loaded = LoadedPlugin(Plugin("shared", "1.0", "Configuration provider", provider,
                                 workflows=(PluginWorkflow("shared", fragment),)),
                           str(provider), str(provider), python_import_root=provider)
@@ -436,7 +440,7 @@ def test_referenced_business_configuration_controls_task_reuse(runtime, tmp_path
     runtime.catalog.plugins["p"] = owner
     first = start(runtime)
     assert start(runtime, request_id="same")["task_id"] == first["task_id"]
-    fragment.write_text('entry: {name: second, desc: "{LABEL}"}\n')
+    fragment.write_text('entry: {name: second, desc: "{LABEL}", task: [verify]}\n')
     assert start(runtime, request_id="changed")["task_id"] != first["task_id"]
 
 

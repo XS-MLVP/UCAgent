@@ -1,19 +1,60 @@
 """Indexed Master state, execution archives and durable request budgets."""
 import copy
+import fcntl
 import hashlib
 import json
 import os
 import re
+import shutil
 import sqlite3
-from contextlib import closing
+import tempfile
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 
 from ucagent.core.task.profiles import WorkflowLaunchProfile
-from ucagent.util.persistence import atomic_json
+from ucagent.util.persistence import atomic_json, directory_scope
 from ucagent.util.record_store import RecordDatabase
 from ucagent.util.workspace_identity import IDENTITY_VERSION, validate_management_root
 from ucagent.runtime.agent_view import DISPLAY_FIELDS, label_sub_agents, project_sub_status
 from ucagent.runtime.task_contracts import TaskNotFound
+
+
+@contextmanager
+def read_management_database(path):
+    """Read live SQLite state or a stable offline snapshot without writing to a stopped project."""
+    path = Path(path)
+    owner = path.parent / "writer.lock"
+    if path.is_symlink() or owner.is_symlink():
+        raise ValueError("Management storage and its lock must be regular files under this root")
+    with ExitStack() as scope:
+        # Writers take the exclusive file lease before opening SQLite. A directory
+        # lock also keeps cleanup (or a first writer with no lock file) out.
+        scope.enter_context(directory_scope(path.parent, exclusive=not owner.exists(), create=False))
+        live = False
+        if owner.exists():
+            lock = scope.enter_context(owner.open("rb"))
+            try:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                live = True
+        uri = path.resolve().as_uri() + "?mode=ro"
+        if not live:
+            # mode=ro can create -shm and -wal files. immutable=1 avoids both,
+            # but ignores committed WAL frames. Recover those only on a private copy.
+            journals = [path.with_name(path.name + suffix) for suffix in ("-wal", "-journal")]
+            if any(item.is_symlink() for item in journals):
+                raise ValueError("Management journals must be regular files under this root")
+            pending = [item for item in journals if item.is_file() and item.stat().st_size]
+            if pending:
+                directory = Path(scope.enter_context(tempfile.TemporaryDirectory(prefix="ucagent-read-")))
+                for item in (path, *pending):
+                    shutil.copyfile(item, directory / item.name)
+                uri = (directory / path.name).resolve().as_uri() + "?mode=rw"
+            else:
+                uri += "&immutable=1"
+        connection = scope.enter_context(closing(sqlite3.connect(uri, uri=True)))
+        connection.execute("PRAGMA query_only=ON")
+        yield connection
 
 
 class TaskStore:
@@ -66,7 +107,7 @@ class TaskStore:
         if path.is_symlink():
             raise ValueError("Management storage must be a regular file under this root")
         if path.is_file():
-            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
+            with read_management_database(path) as connection:
                 cls._check_existing(connection)
 
     def __init__(self, root):
@@ -227,8 +268,35 @@ class TaskStore:
         saved["launch_material"] = reference
         return saved
 
+    @classmethod
+    def continuation_snapshot(cls, workspace, task_id):
+        """Read just one execution and its resume base without opening a management writer."""
+        root = Path(workspace) / ".ucagent/master_db"
+        db = root / "management.sqlite3"
+        if not db.exists() and not db.is_symlink():
+            return None, None
+        with read_management_database(db) as connection:
+            cls._check_existing(connection)
+
+            def read(collection, key):
+                row = connection.execute("SELECT data FROM records WHERE collection=? AND key=?",
+                                         (collection, key)).fetchone()
+                return cls._restore_launch(root, json.loads(row[0])) if row else None
+
+            current = read("tasks", task_id)
+            original = current
+            if current and current.get("resume_client_id") and current.get("task_outcome") == "cancelled":
+                original = read("history", task_id + "/" + current["resume_client_id"])
+                if original is None:
+                    raise ValueError("Previous execution unavailable. Restore its launch record before resuming.")
+            return current, original
+
     def restore_launch(self, task):
         """Restore private inputs for recovery; missing material must never select defaults."""
+        return self._restore_launch(self.root, task)
+
+    @classmethod
+    def _restore_launch(cls, root, task):
         saved = dict(task)
         reference = saved.pop("launch_material", None)
         if reference is None:
@@ -237,14 +305,14 @@ class TaskStore:
             return saved
         if not isinstance(reference, str) or not re.fullmatch(r"[a-f0-9]{64}", reference):
             raise ValueError("Invalid private launch reference. Restore the private launch files or submit a new task.")
-        path = self.root / "private_launch" / (reference + ".json")
+        path = root / "private_launch" / (reference + ".json")
         try:
             if path.stat().st_mode & 0o077:
                 raise ValueError("Private launch material has unsafe permissions")
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as error:
             raise ValueError("Cannot restore private launch configuration. Restore the private launch files or submit a new task.") from error
-        if (not isinstance(data, dict) or set(data).difference(self._PRIVATE_FIELDS)
+        if (not isinstance(data, dict) or set(data).difference(cls._PRIVATE_FIELDS)
                 or hashlib.sha256(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest() != reference):
             raise ValueError("Invalid private launch material. Restore the private launch files or submit a new task.")
         return {**saved, **data}

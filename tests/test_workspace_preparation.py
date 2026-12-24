@@ -442,7 +442,13 @@ def test_continue_preserves_launch_settings_without_preparation():
     assert args.dut == "Adder" and args.config == "/tmp/custom config.yaml"
     assert Path(args.workspace).name == Path(task_workspace).name
     assert args.output == "verification" and args.backend == "langchain"
-    assert args.applications == ["toffee-ut:ut"] and not args.loop
+    assert args.applications is None and not args.loop
+    preview = make_preview("continue_Adder", f"CWD={task_workspace}")
+    command = next(shlex.split(line) for line in preview.splitlines() if "ucagent.py" in line)
+    inherited = get_args(command[2:])
+    assert inherited.config is None and inherited.applications is None
+    preview = make_preview("continue_Adder", f"CWD={task_workspace}", "APPLICATION=toffee-ut:review")
+    assert "--application toffee-ut:review" in shlex.join(shlex.split(preview.splitlines()[-1]))
 
 
 def test_python_selection_applies_to_preparation_and_execution():
@@ -483,10 +489,43 @@ def test_incremental_and_multirun_use_current_entrypoints():
     args = get_args(launch_args)
     assert args.applications == ['toffee-ut:ut'] and args.config.endswith('/toffee_ut.yaml')
     assert args.mcp_server and not args.mcp_server_no_file_tools
-    multirun = (ROOT / 'examples/MultiRun/Makefile').read_text()
-    import re
-    guide = re.search(r"while \[ ! -f '(guide_doc/[^']+)'", multirun)[1]
-    assert (ROOT / 'ucagent/applications/ToffeeUT/src/toffee_ut' / guide).is_file()
+
+
+@pytest.mark.parametrize("end", ["ready", "stopped", "failed", "replaced", "timeout"])
+def test_multirun_waits_for_its_own_ready_execution(tmp_path, end, monkeypatch):
+    """Two submissions of the same DUT use their own workspace, execution and actual port."""
+    from examples.MultiRun import mcp
+    tasks = {f"task-{i}": dict(task_id=f"task-{i}", client_id=f"run-{i}",
+             workspace_dir=str(tmp_path / f"task-{i}@Adder"), process_status="waiting") for i in (1, 2)}
+
+    class Client:
+        """Simulate concurrent startup with an assigned ephemeral port per execution."""
+        def task(self, task_id):
+            """Expose replacement, early exit and readiness as independent states."""
+            row = tasks[task_id]
+            if end == "replaced":
+                return dict(row, client_id="replacement")
+            state = end if end in ("stopped", "failed") else "running"
+            return dict(row, process_status=state, cmd_api={"status": "running"})
+
+        def command(self, task_id, command, *, expected_client_id):
+            """Only the admitted execution may answer the service query."""
+            assert command == "mcp_server_status" and expected_client_id == tasks[task_id]["client_id"]
+            return {"data": {"state": "running", "id": expected_client_id + "-operation"}}
+
+        def operation(self, task_id, operation_id):
+            """Poll the outstanding command for this execution without resubmitting it."""
+            assert operation_id == tasks[task_id]["client_id"] + "-operation"
+            port = 8080 + int(task_id[-1])
+            return {"state": "succeeded", "result": {"state": "ready",
+                    "endpoint": {"url": f"http://127.0.0.1:{port}"}}}
+
+    for i, row in enumerate(tasks.values(), 1):
+        if end == "ready":
+            assert mcp.wait_for_mcp(Client(), row, 1) == (Path(row["workspace_dir"]), f"http://127.0.0.1:{8080+i}/mcp")
+        else:
+            with pytest.raises(TimeoutError if end == "timeout" else RuntimeError):
+                mcp.wait_for_mcp(Client(), row, 0 if end == "timeout" else 1)
 
 
 def test_relative_sources_search_roots_and_reject_ambiguity(tmp_path):

@@ -259,7 +259,7 @@ The form builds CLI controls from `launch.default_args`. Backend and Use Skill i
 | **Workspace Base** | Sets the archive extraction location. Web Launch prepares numbered tasks directly under the management root, regardless of this field. |
 | **Master Override** | Adds an extra heartbeat observer for Single at `host:port [access_key]`. The current Master retains scheduling and acceptance. The form disables this field for Multi. |
 | **Force Stage Index** | Uses zero-based stage numbers. Normally leave it blank. Section 3.1 describes the effect of rewinding. |
-| **Extra Args** | Enter one command-line argument per line. Put an option and its value on separate lines. Empty lines are ignored. Use the form to select the application, configuration and execution mode. This field rejects `--override`, `--agent-mode`, task identity and Master connection options. |
+| **Extra Args** | Enter one argument per line, with an option and its value on separate lines. Add supplemental task options such as `--log`, a seed or reference files. Dedicated fields and task policy control the application, configuration, execution mode, history, services and identity. Run management commands separately in a terminal. |
 
 Fill in simple preparation fields and required artifacts under **Workflow**. Each artifact needs `task_id`, `client_id` and `path` from an accepted execution. **Advanced task options** accepts workflow settings and complex preparation options as JSON objects.
 
@@ -378,7 +378,7 @@ Scripts can query `GET /api/dashboard?scope=tasks` for managed tasks or `scope=c
 ### 5.2 Typical Troubleshooting Path
 
 1. Task stuck in starting: First check the command and environment variable expansion results
-2. Task failed: Prioritize checking stderr, then check workspace and DUT parameters
+2. For a failed task, confirm the execution ID and check `failure.phase`, `failure.message` and `failure.next_action`. `evidence_error` records receipt or acceptance problems separately. If a receipt is missing, investigate any startup or execution error first.
 3. Agent not registered: Check --master address, key, and network connectivity
 4. Task always waiting: Parallel tasks have reached the `management.max_task_count` limit; the queue position is visible in the details page, wait for automatic launch or cancel the task
 

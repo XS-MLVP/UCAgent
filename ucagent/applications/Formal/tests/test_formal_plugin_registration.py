@@ -14,7 +14,7 @@ from ucagent.core.plugins import (
     load_plugin,
     resolve_workflow_ref,
 )
-from ucagent.util.config import get_config
+from ucagent.util.config import get_config, load_yaml_with_env_vars
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 PLUGIN_PATH = Path(__file__).resolve().parents[1]
@@ -68,13 +68,24 @@ def test_formal_checker_short_names_resolve_in_plugin_registry():
         assert name in registry, name
 
 
-def test_formal_workflow_references_plugin_names_not_core_paths():
-    """The migrated workflow uses registry short names and ext/formal skill ids."""
-    text = WORKFLOW_CONFIG.read_text(encoding="utf-8")
-    assert "ucagent.core.checkers.formal" not in text
-    assert "ucagent.lang.zh.skills" not in text
-    assert '"formal/' not in text
-    assert "ext/formal/" in text
+def test_formal_workflow_resolves_all_checker_and_skill_declarations():
+    """Resolve nested stage declarations against the active plugin resources."""
+    loaded = load_plugin(str(PLUGIN_PATH))
+    registry = create_plugin_checker_registry([loaded])
+    workflow, = loaded.plugin.workflows
+    pending = list(load_yaml_with_env_vars(workflow.config_file)["stage"])
+    checkers, skills = set(), set()
+    while pending:
+        stage = pending.pop()
+        pending.extend(stage.get("stage", []))
+        checkers.update(item["clss"] for item in stage.get("checker", []))
+        skills.update(stage.get("skill_list", []))
+    assert checkers == set(CHECKER_NAMES) <= registry.keys()
+    assert skills
+    for skill in skills:
+        prefix, plugin, name = skill.split("/")
+        assert (prefix, plugin) == ("ext", loaded.plugin.name)
+        assert any((root / name / "SKILL.md").is_file() for root in workflow.skill_paths)
 
 
 def test_formal_skills_match_directory_names():

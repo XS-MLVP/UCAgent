@@ -279,9 +279,9 @@ def render_tool_from_spec(spec):
 
 ## 生成产物的 MCP 适配器
 
-`tools/workflow_builder/mcp_templates.py` 中的 `MCP_TOOL_ADAPTERS` 是生成产物 `tools/mcp_adapters.py` 的实际模板。它会按 spec 动态生成 `<ToolToken>MCPTool`，根据 `entry.file`、`class_name` 和 `method` 加载并调用业务类；`ADAPTER_CLASS_NAMES` 则提供传给 `--ex-tools` 的类名列表。`core.py` 中内嵌的固定 `ReadTextFileMCPTool`、`WriteTextFileMCPTool` 和 `RunCommandMCPTool` 已被这套模板替代。
+`tools/workflow_builder/mcp_templates.py` 中的 `MCP_TOOL_ADAPTERS` 模板生成 `tools/mcp_adapters.py`。适配器模块从 `WORKFLOW_TOOL_CONFIG` 指定的配置文件（默认 `config.yaml`）读取 `tools.GeneratedTools`。对每个已启用的条目，先核对登记名称和 Python 文件是否与规格一致，再生成 `<ToolToken>MCPTool` 类，并通过 `ADAPTER_CLASS_NAMES` 导出供 `--ex-tools` 使用的类名。
 
-修改适配模板后，在生成目录运行 `make test_tools` 验证 direct 用例，并用 `make test_mcp` 通过真实的 UCAgent MCP 服务跑通调用。`make test_mcp` 会为每个 spec 挑选一条 `expected.ok: true` 的用例；反例和路径边界仍由 direct 测试负责覆盖。
+修改适配模板后，在生成目录运行 `make test_tools` 验证 direct 用例，并用 `make test_mcp` 通过真实的 UCAgent MCP 服务跑通调用。`make test_mcp` 会为每个已启用的工具挑选一条 `expected.ok: true` 的用例；反例和路径边界仍由 direct 测试负责覆盖。
 
 ## 新增或修改 UCTool 的标准步骤
 
