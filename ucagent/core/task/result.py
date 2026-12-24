@@ -118,6 +118,16 @@ def write_workflow_run_result(agent, status: str, *, error: str | None = None):
     return payload
 
 
+def validate_accepted_stages(stages: list[StageReceipt]) -> None:
+    """Require the same ordered, complete stage evidence on acceptance and reuse."""
+    if not stages or [stage.index for stage in stages] != list(range(len(stages))):
+        raise ValueError("Workflow receipt must contain an ordered, nonempty stage list")
+    if any(not (stage.completed or stage.skipped) for stage in stages):
+        raise ValueError("Workflow run result reports an incomplete stage")
+    if not any(stage.completed and not stage.skipped for stage in stages):
+        raise ValueError("Workflow acceptance requires at least one completed, unskipped stage")
+
+
 def verify_workflow_run_result(
     result_path: str | Path,
     workspace: str | Path,
@@ -138,12 +148,7 @@ def verify_workflow_run_result(
         raise ValueError("Run result client/workspace does not match the scheduled execution")
     if result.status != "succeeded":
         raise ValueError(result.error or f"Workflow run ended with status {result.status}")
-    if not result.stages or [stage.index for stage in result.stages] != list(range(len(result.stages))):
-        raise ValueError("Workflow receipt must contain an ordered, nonempty stage list")
-    if any(not (stage.completed or stage.skipped) for stage in result.stages):
-        raise ValueError("Workflow run result reports an incomplete stage")
-    if not any(stage.completed and not stage.skipped for stage in result.stages):
-        raise ValueError("Workflow acceptance requires at least one completed, unskipped stage")
+    validate_accepted_stages(result.stages)
     root = Path(workspace).resolve()
     artifacts = {item.path: item for item in result.artifacts}
     declared = set(expected_outputs)

@@ -189,6 +189,7 @@ def test_existing_launch_choices_and_lost_receipt(tmp_path):
         task = next(row for row in rows if row["task_id"] == key)
         data = {"task": task, "task_id": key, "workspace_id": key, "ucagent_info": {"stage_index": 0},
                 "workspace": {"agent_role": task["agent_role"], "workspace_dir": str(tmp_path / key)},
+                "resume": {"stage_choices": [0], "stage_required": key == "task-2", "settings": {"max_subs": 5}},
                 "can_relaunch": key not in {"task-4", "task-6"}, "can_retry_preparation": key == "task-4",
                 "message": "Restore the original directory." if key == "task-6" else ""}
         if key == "task-5":
@@ -238,8 +239,13 @@ def test_existing_launch_choices_and_lost_receipt(tmp_path):
                 assert not writes
                 expect(page.locator("#resume-stage")).to_have_value("0")
                 expect(page.locator("#resume-instruction")).to_have_value("")
+                page.locator("#resume-advanced summary").click()
+                expect(page.locator("#resume-backend")).to_be_visible()
+                expect(page.locator('[data-option="max_subs"]')).to_have_attribute("placeholder", "5")
+                page.locator("#resume-stage").fill("")
                 button.click()
-                expect(result).to_contain_text("Enter an instruction")
+                expect(result).to_contain_text("Select a stage")
+                page.locator("#resume-stage").fill("0")
                 page.locator("#resume-instruction").fill("Repeat stage zero")
                 page.once("dialog", lambda dialog: dialog.dismiss())
                 button.click()
@@ -256,8 +262,8 @@ def test_existing_launch_choices_and_lost_receipt(tmp_path):
                 assert writes[0] == {"task_id": "task-2", "workspace_id": "task-2", "expected_client_id": "run-2",
                                      "force_stage_index": 0, "instruction": "Repeat stage zero", "submission_key": key}
                 chooser.select_option("task-3")
-                expect(page.locator("#existing-note")).to_contain_text("accepted evidence")
-                expect(page.locator("#resume-stage")).to_be_hidden()
+                expect(page.locator("#existing-note")).to_contain_text("resets that stage")
+                expect(page.locator("#resume-stage")).to_be_visible()
                 expect(page.locator("#resume-instruction")).to_have_value("")
                 chooser.select_option("task-4")
                 expect(page.locator("#existing-note")).to_contain_text("Execution will start after preparation")

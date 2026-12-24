@@ -222,7 +222,8 @@ def test_headless_preparation_retry_archives_and_restarts_once(process_fixture, 
                    "expected_client_id": first_id}
         with pytest.raises(StaleExecution):
             owner.retry_preparation({**request, "expected_client_id": "stale"})
-        with pytest.raises(ValueError, match="Cannot change"):
+        reason = "Cannot change agent_role" if role == "single" else "Unknown Super resume fields: agent_role"
+        with pytest.raises(ValueError, match=reason):
             owner.retry_preparation({**request, "agent_role": "super" if role == "single" else "single"})
         assert partial.is_dir() and owner.task(task["task_id"])["client_id"] == first_id
         retry = owner.retry_preparation(request)

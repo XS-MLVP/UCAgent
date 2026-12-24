@@ -12,6 +12,7 @@ ucagent [workspace] --as-master [options]
 ucagent attach <workspace> [--agent <task_id> [--sub <sub_id>]] [--execution <execution_id>] [--attempt <number>]
 ucagent tasks <root>
 ucagent {pause,continue,stop,cancel} <root> <task-id>
+ucagent resume <root> <task-id> [options]
 ucagent delete <root> <task-id> [--yes]
 ucagent clean-workspace [--workspace <workspace-dir>]
 ```
@@ -92,7 +93,7 @@ Master 的 Dashboard、Launch、Task 和 Agent 页面见 [Web Master 使用指�
 
 | 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
-| --force-stage-index |      | int             | 未指定 | 默认恢复进度。回退从指定阶段（从 0 起）重置后续进度。Super 重开要求任务已验收且本次提供明确指令 |
+| --force-stage-index |      | int             | 未指定 | 从指定阶段重置进度，编号从 0 开始。已完成的 Super 重跑时必填，未完成时可选当前或之前已通过的阶段 |
 | --ref               |      | str（可多次）   | []     | 指定阶段需读取的参考文件，格式：`[stage_index:]file_path1[,file_path2]` |
 | --skip              |      | int（可多次）   | []     | 跳过指定阶段索引，可重复提供                  |
 | --unskip            |      | int（可多次）   | []     | 取消跳过指定阶段索引，可重复提供              |

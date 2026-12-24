@@ -381,7 +381,7 @@ class GlobalApp(SessionApp):
             if self.readonly and text == "/help":
                 panel.append_message("/agents · /next · /previous · /first · /open TASK_ID · /quit\n")
             elif text == "/help":
-                panel.append_message("/agents · /next · /previous · /first · /open TASK_ID · /pause TASK_ID · /stop TASK_ID · /continue TASK_ID · q: detach · /shutdown: close controller · Ctrl-Q: detach · Drag divider / Ctrl-Left/Right: resize\n")
+                panel.append_message("/agents · /next · /previous · /first · /open TASK_ID · /pause TASK_ID · /stop TASK_ID · /continue TASK_ID · /resume TASK_ID [options] · q: detach · /shutdown: close controller · Ctrl-Q: detach · Drag divider / Ctrl-Left/Right: resize\n")
             elif text == "/agents":
                 panel.append_message(str(self.runtime.root) + "\n" + session_summary(await asyncio.to_thread(self.views.tasks)) + "\n")
             elif text in {"/next", "/previous", "/first"}:
@@ -392,6 +392,18 @@ class GlobalApp(SessionApp):
                 self.action_detach()
             elif self.readonly:
                 panel.append_message("This execution is read-only. Use /help for navigation.\n")
+            elif text.startswith("/resume "):
+                import shlex
+                from ucagent.interfaces.cli.resume import resume_arguments
+                options = resume_arguments(shlex.split(text)[1:], global_session=True)
+                task_id = options.pop("task")
+                row = self.agent_rows.get(task_id) or await asyncio.to_thread(self.task_views.initial_snapshot, task_id)
+                if self.host:
+                    result = await asyncio.to_thread(self.runtime.resume_workflow, task_id,
+                                                     expected_client_id=row["client_id"], options=options)
+                else:
+                    result = await asyncio.to_thread(self.runtime.control, "resume", task_id, row["client_id"], options=options)
+                panel.append_message(session_summary(result) + "\n")
             elif text.startswith(("/pause ", "/stop ", "/continue ")):
                 action, task_id = text[1:].split(maxsplit=1)
                 row = self.agent_rows.get(task_id) or await asyncio.to_thread(self.task_views.initial_snapshot, task_id)

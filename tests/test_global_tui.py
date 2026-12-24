@@ -1118,7 +1118,7 @@ async def test_preparing_page_displays_diagnostics_then_follows_live_events(glob
 
 
 @pytest.mark.asyncio
-async def test_global_continue_command_reports_pending_then_running(global_session):
+async def test_global_resume_command_reports_pending_then_running(global_session):
     """The user continues by task ID; the UI does not claim a queued process is running."""
     frontend, runtime, _ = global_session
     task_id = start(runtime)["task_id"]
@@ -1129,8 +1129,13 @@ async def test_global_continue_command_reports_pending_then_running(global_sessi
     async with app.run_test(size=(120, 38)) as pilot:
         app.query_one("#global-input", Input).value = f"/continue {task_id}"
         await pilot.press("enter")
+        assert "Super has exited" in panel_text(app.query_one("#global-conversation", MessagesPanel))
+        assert not any(c[1] == "/api/relaunch" for c in runtime.client.calls)
+        app.query_one("#global-input", Input).value = f"/resume {task_id} --max-subs 2"
+        await pilot.press("enter")
         text = panel_text(app.query_one("#global-conversation", MessagesPanel))
         assert "pending (starting)" in text
+        assert next(c[2] for c in runtime.client.calls if c[1] == "/api/relaunch")["max_subs"] == 2
         assert len([c for c in runtime.client.calls if c[1] == "/api/relaunch"]) == 1
         row.update(process_status="running", cmd_api={"status": "running"})
         await asyncio.to_thread(runtime.tick)

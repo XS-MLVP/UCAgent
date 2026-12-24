@@ -167,7 +167,8 @@ class MultiAgentService(RecoveryControl):
         self._workflow_stop = threading.Event()
         self._feedback = None
         self._stage_issues = {}
-        self._instruction = agent.cfg.get_value("multi.super.launch.loop_msg", None)
+        self._instruction = agent.cfg.get_value("agent_run.resume.goal", agent.cfg.get_value("multi.super.launch.loop_msg"))
+        self.resume_guidance = agent.cfg.get_value("agent_run.resume.guidance")
         self.operator_instructions = []
         self._supervisor_question = None
         self.init_recovery()
@@ -312,6 +313,22 @@ class MultiAgentService(RecoveryControl):
         state = copy.deepcopy(manager.ucagent_info.get("multi_agent"))
         if state is None:
             return
+        if manager._saved_info_truncated_by_force:
+            # Delegation leases and feedback describe the discarded stage attempt. Preserve
+            # cumulative charges, review requirements, history and monotonic Sub numbering.
+            state.update(previous_result=None, pending_submission=None, resume_required=False, subs={})
+            # Never revive the discarded Sub lease. A pending grant still needs the
+            # charged budget identity, even if the selected stage is earlier.
+            issue = state["issue"]
+            if issue and (issue["kind"] == "operator" or (
+                    issue["stage_index"] != manager.stage_index and issue["kind"] not in {"budget", "review"})):
+                state["issue"] = None
+            pending = (state["issue"] or {}).get("sub_id")
+            state["sub_budgets"] = {key: value for key, value in state["sub_budgets"].items() if key == pending}
+            state["accepted_at_pause"] = {key: value for key, value in state["accepted_at_pause"].items()
+                                          if int(key) < manager.stage_index}
+            state["stage_issues"] = [item for item in state["stage_issues"]
+                                     if item["stage_index"] < manager.stage_index]
         self._totals = state["totals"]
         self._budget_clock_base = state["budget_clock"]
         self._budget_clock_started = time.monotonic()
@@ -342,7 +359,7 @@ class MultiAgentService(RecoveryControl):
                 self._restored_sub_budgets.pop(key, None)
         self._sub_sequences = {int(key): value for key, value in state["sub_sequences"].items()}
         self._stage_issues = {(row["stage_index"], row["kind"], row["evidence"]): row for row in state["stage_issues"]}
-        self.operator_instructions = state["instructions"]
+        self.operator_instructions = [row for row in state["instructions"] if not row.get("execution_only")]
         self._instruction = state["instruction"]
         self._supervisor_failure_streaks = state["supervisor_failure_streaks"]
         self._replanned_execution_failures = {tuple(key) for key in state["replanned_execution_failures"]}
@@ -364,6 +381,9 @@ class MultiAgentService(RecoveryControl):
             if sum(row["state"] == "queued" for row in self.operator_instructions) >= 100:
                 raise ValueError("Operator guidance queue is full; wait for a planning boundary")
             item = {"id": uuid4().hex, "message": message, "state": "queued"}
+            if self.resume_guidance == message:
+                item["execution_only"] = True
+                self.resume_guidance = None
             self.operator_instructions.append(item)
             self.past_instructions[item["id"]] = item
             self.save_state()

@@ -159,7 +159,7 @@ def test_accepted_history_survives_workspace_changes_and_relaunch(managed, monke
         new["process_status"] = "starting"
         return new
     monkeypatch.setattr(server, "_launch_validated_task", launch)
-    new = server._run_relaunch({"task_id": task["task_id"], "expected_client_id": old_client,
+    new = server._run_relaunch({"force_stage_index": 0, "task_id": task["task_id"], "expected_client_id": old_client,
                                 "submission_key": "continue-1", "request_id": "request-000002"})
     assert new["task_id"] == task["task_id"] and new["workspace_id"] == old_workspace
     assert new["client_id"] != old_client
@@ -196,6 +196,8 @@ def test_relaunch_stage_selection_is_explicit(managed, monkeypatch, rewind):
     assert server._get_task(task["task_id"])["client_id"] == task["client_id"]
     if rewind is not None:
         body.update(force_stage_index=rewind, instruction="Revalidate the accepted stage")
+    else:
+        task.update(evidence_status="missing", task_outcome="cancelled", stages=[])
     new = server._run_relaunch(body)
     assert new["workspace_id"] == task["workspace_id"]
     assert new["client_id"] != task["client_id"]
@@ -300,7 +302,7 @@ def test_request_budget_and_old_submission_keys_survive_relaunch(managed, monkey
         return server._create_task_record({"task_id": ws["task_id"], "workspace_id": ws["workspace_id"],
             "client_id": req["client_id"], "cli_args_structured": req})
     monkeypatch.setattr(server, "_launch_validated_task", launch)
-    replacement = server._run_relaunch({"task_id": task["task_id"], "expected_client_id": old_client,
+    replacement = server._run_relaunch({"force_stage_index": 0, "task_id": task["task_id"], "expected_client_id": old_client,
                                        "submission_key": "continue-1"})
     assert server._run_task_launch(request) is replacement
     assert server._run_relaunch({"task_id": task["task_id"], "expected_client_id": old_client,
@@ -352,7 +354,7 @@ def test_submission_key_rejects_changed_instruction(managed, monkeypatch, histor
             return server._create_task_record({"task_id": ws["task_id"], "workspace_id": ws["workspace_id"],
                 "client_id": req["client_id"], "cli_args_structured": req})
         monkeypatch.setattr(server, "_launch_validated_task", launch)
-        server._run_relaunch({"task_id": task["task_id"], "submission_key": "later"})
+        server._run_relaunch({"force_stage_index": 0, "task_id": task["task_id"], "submission_key": "later"})
     with pytest.raises(ValueError, match="conflicts.*instruction"):
         server._run_task_launch({**request, "instruction": "Different requested work"})
     assert len(server._tasks) == 1
@@ -474,7 +476,7 @@ def test_relaunch_reallocates_automatic_service_ports(managed, monkeypatch, cons
         return server._create_task_record({"task_id": ws["task_id"], "workspace_id": ws["workspace_id"],
             "client_id": req["client_id"], "cli_args_structured": req})
     monkeypatch.setattr(server, "_launch_validated_task", launch)
-    next_task = server._run_relaunch({"task_id": task["task_id"], "expected_client_id": task["client_id"],
+    next_task = server._run_relaunch({"force_stage_index": 0, "task_id": task["task_id"], "expected_client_id": task["client_id"],
                                     "submission_key": "retry-ports", "request_id": "retry"})
     assert next_task["workspace_id"] == task["workspace_id"]
 
@@ -486,7 +488,7 @@ def test_relaunch_requires_saved_super_service_settings(managed):
     complete(server, task)
     del task["cli_args_structured"]["service_requests"]
     with pytest.raises(ValueError, match="Missing saved service settings"):
-        server._run_relaunch({"task_id": task["task_id"], "expected_client_id": task["client_id"]})
+        server._run_relaunch({"force_stage_index": 0, "task_id": task["task_id"], "expected_client_id": task["client_id"]})
     assert task["process_status"] == "stopped"
 
 
@@ -1174,7 +1176,7 @@ def test_cancel_queued_super_resume_restores_the_last_execution(managed, monkeyp
     complete(server, task)
     key, previous = task["task_id"], task["client_id"]
     monkeypatch.setattr(server.management, "capacity", lambda req: False)
-    queued = server._run_relaunch({"task_id": key, "expected_client_id": previous,
+    queued = server._run_relaunch({"force_stage_index": 0, "task_id": key, "expected_client_id": previous,
                                    "submission_key": "queued-resume"})
     assert queued["process_status"] == "waiting"
     server.management.cancel_task(key, expected_client_id=queued["client_id"])
@@ -1394,12 +1396,12 @@ def test_worker_diagnostic_hides_credentials(message):
     assert len(failure_message(ValueError("x" * 10000))) <= 500
 
 
-def test_super_stage_reopen_checks_before_replacing_execution(managed):
+def test_super_resume_validates_stage_before_replacing_execution(managed):
     server, request = managed
     task = prepare(server, request)
     complete(server, task)
-    for options in ({"force_stage_index": 0}, {"force_stage_index": 1, "instruction": "Recheck"}):
-        with pytest.raises(ValueError, match="Reopening stages"):
+    for options in ({}, {"force_stage_index": 1, "instruction": "Recheck"}, {"force_stage_index": False}):
+        with pytest.raises(ValueError, match="重启失败"):
             server._run_relaunch({"task_id": task["task_id"], **options})
         assert server._get_task(task["task_id"])["client_id"] == task["client_id"]
 

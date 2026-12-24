@@ -1,7 +1,7 @@
 
 # 任务工作区
 
-管理根容纳可选的 Global 会话和各任务目录。创建 Single 或 Multi 时传管理根和 `--source`，续跑时只传原任务目录和 DUT 名。相对路径默认按启动目录解析。
+管理根容纳可选的 Global 会话和各任务目录。创建 Single 或 Multi 时传管理根和 `--source`，用任务目录续跑时传原目录和 DUT 名。也可用管理根和任务编号[重启 Super](00_lifecycle.md#super-resume)。相对路径默认按启动目录解析。
 
 ```text
 workspace/
@@ -22,7 +22,7 @@ workspace/
 
 Single 和 Super 共用管理根下的任务编号序列。默认从 `task-1` 开始，不补零，之后依次为 `task-2`、`task-20`、`task-1020` 等。目录格式为 `task-<序号>@<DUT>@<应用ID>@<工作流>[@<任务名>]`，`@` 分隔字段，因此 `toffee-ut` 等名称中的连字符保持原样。Web、TUI 和文件系统均显示同一个完整目录名，API 和 Global 命令使用 `task-N`。
 
-用 `WORKSPACE` 指定管理根。每次 `make test_Adder` 都会新建一个任务，自动准备输入并启动。恢复时把 `CWD` 指向已有任务的完整目录，并重新提供需要的启动选项。
+用 `WORKSPACE` 指定管理根。每次 `make test_Adder` 都会新建一个任务，自动准备输入并启动。用 Make 续跑时，把 `CWD` 指向已有任务的完整目录。
 
 ```bash
 make as_master WORKSPACE=workspace
@@ -34,7 +34,7 @@ make test_multi_Adder WORKSPACE=workspace TASK_NAME=Adder
 
 同根任务都进入 Master 队列。直接提交不创建 Global 会话，也不消耗 Global 的请求预算。
 
-续跑示例为 `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'`。按实际输出替换完整任务路径。省略模式、应用和配置文件时按任务记录解析。未记录配置文件时，从任务目录和 `~/.ucagent/` 查找默认 `config.yaml`。用 `--config` 显式指定的相对路径按启动目录解析。只有主动指定 `CFG` 或 `APPLICATION` 才会通过 Make 传入相应选择。请重新提供需要的后端、输出选项、交互界面、循环、服务和临时覆盖。回退指令只对本次执行生效。
+续跑示例为 `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'`。按实际输出替换完整任务路径。省略模式、应用和配置文件时按任务记录解析。未记录配置文件时，从任务目录和 `~/.ucagent/` 查找默认 `config.yaml`。用 `--config` 显式指定的相对路径按启动目录解析。只有主动指定 `CFG` 或 `APPLICATION` 才会通过 Make 传入相应选择。Single 按需重传后端、输出选项、交互界面、循环、服务和临时覆盖。Super 继承上次有效运行设置，按需指定本次界面和可调参数。已完成的 Super 须在 `ARGS` 中指定起始阶段，例如 `--force-stage-index 0`。回退指令只对本次执行生效。
 
 新建前运行 `ucagent workspace Adder --source examples/Adder --application toffee-ut:ut --agent-mode multi --preview`，检查后端、输出目录、Skill 开关、来源摘要、准备参数和配额。续跑前运行 `ucagent workspace/task-1@Adder@toffee-ut@ut Adder --preview --tui --no-loop`，核对任务、模式和本次选项。预览不分配编号、不启动服务。`--explain-config current` 只显示配置和来源。提交时会检查启动条件，派发前会复核输入与配置。
 
@@ -78,6 +78,7 @@ CLI 恢复时默认继承原工作流。Single UT 任务可显式选择 `toffee-
 | --- | --- | --- |
 | 暂停 | `ucagent pause workspace task-1` | 请求在安全边界暂停，进程继续存在。 |
 | 继续 | `ucagent continue workspace task-1` | 在当前执行中运行模型循环。 |
+| 重启 Super | `ucagent resume workspace task-1` | 在原工作区重启已退出、未完成的 Super。已完成时须[指定阶段](00_lifecycle.md#super-resume)。 |
 | 停止 | `ucagent stop workspace task-1` | 结束本次执行，保留工作区、历史和进度。 |
 | 撤销排队 | `ucagent cancel workspace task-1` | 仅撤销仍在等待的提交。撤销续跑会恢复前一次执行。 |
 | 永久删除 | `ucagent delete workspace task-1` | 核对执行编号和目录后输入 `y` 确认。脚本须显式加 `--yes`。 |

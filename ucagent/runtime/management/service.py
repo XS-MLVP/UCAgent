@@ -25,7 +25,8 @@ from ucagent.runtime.management.monitor import ManagementMonitor
 from ucagent.runtime.management.resources import close_execution_resources, start_local_process
 from ucagent.runtime.management.workspaces import prepared_workspace
 from ucagent.runtime.task_contracts import (
-    StaleExecution, TaskNotFound, WorkflowSelection, safe_task_name, task_controls, validate_launch_fields, workflow_mode,
+    StaleExecution, TaskNotFound, WorkflowSelection, safe_task_name, task_controls, validate_launch_fields,
+    validate_relaunch_fields, workflow_mode,
 )
 from ucagent.runtime.task_queue import TaskQueue, WAITING_TASK_STATUS
 from ucagent.runtime.task_store import TaskStore
@@ -563,8 +564,10 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
             if name in request and request[name] != submitted.get(name):
                 raise ValueError(f"Submission key conflicts with the original {name}")
         # A key-only retry may reconcile a lost response; supplied fields must retain their original meaning.
+        resumed = previous["cli_args_structured"].get("resume_parent")
         for name, value in request.items():
-            if name in submitted and name != "client_id" and value != submitted[name]:
+            if name != "client_id" and ((name in submitted and value != submitted[name])
+                                         or (resumed and name not in submitted)):
                 raise ValueError(f"Submission key conflicts with the original {name}")
         current = self._tasks.get(previous["task_id"])
         if current is None:
@@ -615,7 +618,11 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
         if body.get("owner_session_id", owner) != owner:
             raise ValueError("Cannot change owner_session_id when resuming a task")
         WorkflowSelection(mode, owner, body.get("request_id", original.get("request_id")))
-        for field in ("agent_role", "task_name", "dut_name", "workflow", "workspace_id"):
+        if "workspace_id" in body and body["workspace_id"] != current["workspace_id"]:
+            raise ValueError("Cannot change workspace_id when resuming a task")
+        if current["agent_role"] == "super":
+            return
+        for field in ("agent_role", "task_name", "dut_name", "workflow"):
             if field in body and body[field] != current[field]:
                 raise ValueError(f"Cannot change {field} when resuming a task")
         for field in ("source_workspace", "source_config", "source_config_files", "source_manifest", "source_digest", "config_digest",
@@ -625,7 +632,6 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
 
     def retry_preparation(self, request):
         """Preserve an interrupted workspace and queue a new attempt for the same task."""
-        validate_launch_fields(request, relaunch=True)
         submitted = copy.deepcopy(request)
         body = dict(submitted)
         task_id = body["task_id"]
@@ -633,12 +639,13 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
         with self.launch_lock:
             if self._closing:
                 raise RuntimeError("Master is shutting down")
+            current = self.task(task_id)
+            validate_relaunch_fields(request, current["agent_role"])
             previous = self.task_for_submission(key, submitted)
             if previous is not None:
                 if previous["task_id"] != task_id:
                     raise ValueError("Submission belongs to a different task")
                 return previous
-            current = self.task(task_id)
             if "deleting" in current:
                 raise StaleExecution("Task deletion is incomplete. Retry Delete Task.")
             if body.pop("expected_client_id", None) != current["client_id"]:

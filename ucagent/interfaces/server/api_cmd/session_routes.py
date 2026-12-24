@@ -117,11 +117,17 @@ def register_session_routes(app, server):
             validate_actor(task_id, body["client_id"])
             selected = visible(task_id, body["client_id"], control=True)
             controls = {"pause": session.pause_workflow, "stop": session.cancel_workflow,
-                        "continue": session.continue_workflow}
+                        "continue": session.continue_workflow, "resume": session.resume_workflow}
             if name in controls:
-                result = controls[name](task_id, expected_client_id=body["client_id"])
+                options = {}
+                if name == "resume":
+                    unknown = body.keys() - {"action", "task_id", "client_id", "session_id", "options"}
+                    if unknown or not isinstance(body.get("options", {}), dict):
+                        raise ValueError("重启失败：Supply execution settings in the options mapping")
+                    options["options"] = body.get("options", {})
+                result = controls[name](task_id, expected_client_id=body["client_id"], **options)
                 return {field: result[field] for field in (
-                    "task_id", "client_id", "status", "accepted", "error", "next_action", "action",
+                    "task_id", "client_id", "status", "accepted", "error", "error_code", "next_action", "action",
                     "continuation", "task_outcome", "process_status", "workflow", "execution") if field in result}
             if selected["readonly"]:
                 raise HTTPException(409, "Execution is offline. Reopen its live controls before sending commands.")

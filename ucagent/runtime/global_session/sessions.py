@@ -59,12 +59,26 @@ class GlobalSession:
         self.requests = self.session_db.collection("requests")
         self.session_meta = self.session_db.collection("metadata")
         self.progress = self.session_meta.setdefault("progress", {"startup_sequence": 0, "change_cursor": 0})
-        invalid = self.session_db.connection.execute(
-            "SELECT 1 FROM records WHERE collection='references' AND "
-            "(json_type(data,'$.continuation') IS NOT NULL OR "
-            "(json_extract(data,'$.continuation_id') IS NOT NULL AND NOT EXISTS "
-            "(SELECT 1 FROM records AS controls WHERE controls.collection='controls' "
-            "AND controls.key=json_extract(records.data,'$.continuation_id')))) LIMIT 1").fetchone()
+        # Check the current reference shape and task ownership without materializing the journal.
+        invalid = self.session_db.connection.execute("""
+            SELECT 1 FROM records AS ref
+            WHERE ref.collection = 'references' AND (
+                json_type(ref.data, '$.request_id') IS NOT 'text'
+                OR EXISTS (
+                    SELECT 1 FROM json_each(ref.data) AS field
+                    WHERE NOT (
+                        (field.key IN ('request_id', 'workflow', 'continuation_id')
+                            AND field.type = 'text' AND trim(field.value) != '')
+                        OR (field.key IN ('settled', 'deleted') AND field.type IN ('true', 'false'))
+                    )
+                )
+                OR (json_extract(ref.data, '$.continuation_id') IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM records AS ctrl WHERE ctrl.collection = 'controls'
+                    AND ctrl.key = json_extract(ref.data, '$.continuation_id')
+                    AND json_extract(ctrl.data, '$.task_id') = ref.key
+                ))
+            ) LIMIT 1
+        """).fetchone()
         if invalid:
             self.session_db.close()
             raise ValueError("Global session has invalid control references. Restore a verified session "
@@ -101,6 +115,7 @@ class GlobalSession:
         if action in queries:
             return queries[action](**arguments)
         controls = {"start_workflow": self.start_workflow, "continue_workflow": self.continue_workflow,
+                    "resume_workflow": self.resume_workflow,
                     "pause_workflow": self.pause_workflow, "cancel_workflow": self.cancel_workflow,
                     "message_workflow": self.message_workflow}
         if action not in controls:
@@ -281,9 +296,10 @@ class GlobalSession:
             with self.lock:
                 if self.closed:
                     raise RuntimeError("Global session is closing")
-                self.references.setdefault(task["task_id"], {})["workflow"] = spec.workflow
-            return self.continue_workflow(task["task_id"],
-                spec.instruction if continuation_message is None else continuation_message, request_id=request_id, control_id=control_id)
+                self.references.setdefault(task["task_id"], {"request_id": request_id})["workflow"] = spec.workflow
+            return self._continue(task["task_id"],
+                spec.instruction if continuation_message is None else continuation_message, request_id=request_id,
+                control_id=control_id, intent="reuse")
         with self.lock:
             # Input resolution can outlive shutdown; publish the task and its
             # reference together before close is allowed to drain their owner.
@@ -450,9 +466,38 @@ class GlobalSession:
         return {**row, "accepted": True, "duplicate": False, "control": dict(control)}
 
     def continue_workflow(self, task_id, message="", *, request_id="operator", control_id=None, expected_client_id=None):
-        """Admit one explicit continuation; its control identity, not request budget, fences replays."""
+        """Continue a live Super without ever replacing a process."""
+        return self._continue(task_id, message, request_id=request_id, control_id=control_id,
+                              expected_client_id=expected_client_id, intent="continue")
+
+    def resume_workflow(self, task_id, message="", *, request_id="operator", control_id=None,
+                        expected_client_id=None, options=None, **changes):
+        """Request a new execution with only explicit, user-authorized settings."""
+        from ucagent.runtime.task_contracts import validate_resume_options
+        if options is not None and not isinstance(options, dict):
+            raise ValueError("重启失败：Expected a mapping of options")
+        options = {**(options or {}), **changes}
+        if message != "":
+            if "instruction" in options:
+                raise ValueError("重启失败：Supply guidance once")
+            options["instruction"] = message
+        try:
+            validate_resume_options(options)
+        except ValueError as error:
+            raise ValueError(f"重启失败：{error}") from error
+        message = options.pop("instruction", "")
+        if "config" in options:
+            options["config"] = str((self.workspace / Path(options["config"]).expanduser()).resolve())
+        return self._continue(task_id, message, request_id=request_id, control_id=control_id,
+                              expected_client_id=expected_client_id, intent="resume", options=options)
+
+    def _continue(self, task_id, message, *, request_id, control_id, intent, expected_client_id=None, options=None):
+        """Fence one live command, explicit restart or compatible StartWorkflowTask reuse."""
         control_id = control_id or uuid4().hex
-        key = self._control_key(task_id, "continue", control_id)
+        key = self._control_key(task_id, intent, control_id)
+        # Keep unvalidated option values out of the conversation journal. Only the
+        # initial transaction can submit them. Follow-up ticks observe its receipt.
+        fingerprint = hashlib.sha256(json.dumps(options, sort_keys=True).encode()).hexdigest() if options else None
         with self.lock:
             if self.closed:
                 raise RuntimeError("Global session is closing")
@@ -460,21 +505,32 @@ class GlobalSession:
             if expected_client_id is not None and expected_client_id != row["client_id"]:
                 raise ValueError("Execution changed. Reopen the task.")
             policy.authorize_control(row, request_id)
+            if intent == "resume" and row["agent_role"] != "super":
+                raise ValueError("重启失败：Select a Super task.")
             if row.get("agent_role") == "single" and not row["orchestrated"]:
                 return self._control_single(row, "continue", message, request_id, key, control_id)
             previous = self.controls.get(key)
             if previous:
-                if message != previous["message"] or request_id != previous["request_id"]:
+                if (message != previous["message"] or request_id != previous["request_id"]
+                        or previous.get("options_digest") != fingerprint):
                     return {**row, "accepted": False, "error_code": "CONTROL_CONFLICT",
                             "error": "This control identity already belongs to a different instruction.",
                             "next_action": "Submit a new user instruction; do not change a submitted control operation."}
                 return self._continuation_result(row, previous, duplicate=True)
+            exited = row["process_status"] in {"stopped", "failed"}
+            if intent == "resume" and not exited:
+                return {**row, "accepted": False, "duplicate": False, "error_code": "RESUME_FAILED",
+                        "error": "重启失败：Super process has not exited.",
+                        "next_action": "Use Continue for a live process or wait for the process to exit."}
+            if intent == "continue" and row["agent_role"] == "super" and exited:
+                raise ValueError("Super has exited. Use /resume TASK_ID or ResumeWorkflowTask.")
             reference = self.references.setdefault(task_id, {"workflow": row["workflow"]})
             continuation = self.controls.get(reference.get("continuation_id"))
             control = {"control_id": control_id, "task_id": task_id,
                 "request_id": request_id, "client_id": row["client_id"], "message": message,
                 "issue_id": (row.get("recovery", {}).get("issue") or {}).get("id"),
-                "relaunched": False, "status": "pending", "action": "continuing",
+                "intent": intent, "options_digest": fingerprint,
+                "relaunched": False, "auto_loop": True, "status": "pending", "action": "continuing",
                 "next_action": "Continuation is pending. Status will arrive automatically; do not resubmit or poll."}
             if continuation and continuation["status"] == "pending":
                 control.update(status="blocked", error_code="CONTINUATION_PENDING",
@@ -486,10 +542,10 @@ class GlobalSession:
             reference.update(settled=False, request_id=request_id, continuation_id=key)
             self.current_tasks.add(task_id)
             self.save()
-            row = self._advance_continuation(task_id, row)
+            row = self._advance_continuation(task_id, row, options=options)
             return self._continuation_result(row, self.controls[key])
 
-    def _advance_continuation(self, task_id, row):
+    def _advance_continuation(self, task_id, row, *, options=None):
         """Advance the authorized continuation once; never recover a later interruption."""
         if self.closed:
             return self._session_status(row)
@@ -499,34 +555,46 @@ class GlobalSession:
             if row["client_id"] != continuation["client_id"]:
                 continuation["error_code"] = "STALE_EXECUTION"
                 raise ValueError("Task execution changed. Inspect AgentStatus before continuing again.")
-            if row.get("task_outcome") == "succeeded" and row.get("evidence_status") == "accepted":
+            if (row.get("task_outcome") == "succeeded" and row.get("evidence_status") == "accepted"
+                    and (continuation["intent"] != "resume" or continuation["relaunched"])):
                 continuation.update(status="succeeded", action="reused_result", next_action="Use the accepted result; this task is complete.")
             elif row["process_status"] in {"stopped", "failed"}:
                 if continuation["relaunched"] or continuation.get("operation_id"):
                     raise ValueError("Task stopped before continuation finished. Inspect AgentStatus for the failure and next action.")
-                profile = self.settings.launch.profiles[row.get("launch_profile", "standard")]
-                config = self.settings.launch.target_configs.get(row["workflow"]) or profile.config or self.config_file
+                if row["agent_role"] == "super" and continuation["intent"] == "continue":
+                    raise ValueError("Super exited before Continue. Use ResumeWorkflowTask.")
                 preparation = next((ws.get("workflow_preparation", {}) for ws in self.client.workspaces(workspace_id=row["workspace_id"])
                                     if ws.get("workspace_id") == row["workspace_id"]), {})
-                key = hashlib.sha256(f"{self.root}:continue:{task_id}:{row['client_id']}:{continuation['control_id']}".encode()).hexdigest()
-                from ucagent.core.agent.settings import child_launch_config
-                parent_cfg = self.cfg
-                execution_config = (child_launch_config(parent_cfg, workflow_mode(row["agent_role"]))
-                                    if parent_cfg is not None else {"layers": [], "overrides": []})
-                # Admit this continuation through recover/resume after registration, so its
-                # instruction and any restored human gate precede the first planning turn.
-                scope = "single" if row.get("agent_role") == "single" else "multi.super"
-                execution_config["overrides"].append({f"{scope}.launch.loop": False})
-                task = self.client.relaunch({"task_id": task_id,
-                    "execution_config": execution_config, "expected_client_id": row["client_id"],
-                    "submission_key": key, "request_id": continuation["request_id"],
-                    "retry_preparation": bool(preparation and preparation.get("status") != "ready"),
-                    "owner_session_id": str(self.root), "resources": profile.resources,
-                    "execution_policy": self.settings.execution_policy(),
-                    "config": str((self.workspace / config).resolve()) if config else None,
-                    "profile": profile.model_dump(exclude_unset=True)})
+                key = hashlib.sha256(f"{self.root}:{continuation['intent']}:{task_id}:{row['client_id']}:{continuation['control_id']}".encode()).hexdigest()
+                payload = {"task_id": task_id, "expected_client_id": row["client_id"], "submission_key": key,
+                           "request_id": continuation["request_id"], "owner_session_id": str(self.root),
+                           "retry_preparation": bool(preparation and preparation.get("status") != "ready")}
+                if row["agent_role"] == "super":
+                    if payload["retry_preparation"] and options:
+                        raise ValueError("重启失败：Retry preparation before changing launch options.")
+                    payload.update(options or {})
+                    if continuation["message"] and not payload["retry_preparation"]:
+                        payload["instruction"] = continuation["message"]
+                else:
+                    from ucagent.core.agent.settings import child_launch_config
+                    profile = self.settings.launch.profiles[row.get("launch_profile", "standard")]
+                    config = self.settings.launch.target_configs.get(row["workflow"]) or profile.config or self.config_file
+                    execution_config = (child_launch_config(self.cfg, "single")
+                                        if self.cfg is not None else {"layers": [], "overrides": []})
+                    execution_config["overrides"].append({"single.launch.loop": False})
+                    payload.update(execution_config=execution_config, resources=profile.resources,
+                                   execution_policy=self.settings.execution_policy(),
+                                   config=str((self.workspace / config).resolve()) if config else None,
+                                   profile=profile.model_dump(exclude_unset=True))
+                task = self.client.relaunch(payload)
                 continuation.update(client_id=task["client_id"], relaunched=True, action="starting")
                 row = self._session_status(project_task_status(task))
+                if row["agent_role"] == "super" and not payload["retry_preparation"]:
+                    if type(task.get("resume_loop")) is not bool:
+                        raise ValueError("Missing Super loop setting in the execution receipt. Inspect AgentStatus.")
+                    continuation["auto_loop"] = task["resume_loop"]
+                if "force_stage_index" in payload:
+                    continuation["issue_id"] = None
             elif row["process_status"] == "running" and row.get("cmd_api", {}).get("status") == "running":
                 if row.get("connection_error") or row.get("instance") in {"starting", "closing"} or row.get("execution") == "pausing":
                     return self._session_status(row)
@@ -546,7 +614,10 @@ class GlobalSession:
                 else:
                     issue = row.get("recovery", {}).get("issue") or {}
                     message = continuation["message"]
-                    if issue:
+                    if not continuation["auto_loop"]:
+                        continuation["action"] = "started"
+                        result = self.client.guide(task_id, message, expected_client_id=row["client_id"]) if message.strip() else {"accepted": True}
+                    elif issue:
                         if row.get("agent_role") == "single":
                             raise ValueError("Resolve the pending Single review in the task before continuing.")
                         if continuation["issue_id"] and issue["id"] != continuation["issue_id"]:
@@ -579,6 +650,10 @@ class GlobalSession:
                 row = self.agent_status(task_id)
         except (ValueError, RuntimeError) as error:
             continuation.update(status="blocked", next_action=str(error)[:2000])
+            if continuation["intent"] == "resume" and not continuation["relaunched"]:
+                continuation.setdefault("error_code", "RESUME_FAILED")
+                if "重启失败" not in continuation["next_action"]:
+                    continuation["next_action"] = "重启失败：" + continuation["next_action"]
             continuation.setdefault("error_code", "CONTINUATION_BLOCKED")
         finally:
             if continuation != previous:
@@ -629,7 +704,7 @@ class GlobalSession:
                 if action == "pause":
                     if (row["process_status"] != "running" or row.get("cmd_api", {}).get("status") != "running"
                             or row.get("connection_error") or row.get("instance") in {"closing", "closed", "failed"}):
-                        raise ValueError("Pause requires an available workflow process. Inspect AgentStatus; wait for startup or use ContinueWorkflowTask after exit.")
+                        raise ValueError("Pause requires an available workflow process. Inspect AgentStatus; wait for startup or use ResumeWorkflowTask after Super exits.")
                     state = self.client.pause_task(task_id, expected_client_id=row["client_id"])
                     row = self._session_status(project_task_status(row, state))
                 else:

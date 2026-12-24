@@ -5,6 +5,15 @@
   const submit=byId('existing-submit'), result=byId('existing-result'), details=byId('existing-details');
   const stage=byId('resume-stage'), instruction=byId('resume-instruction');
   const backend=byId('resume-backend'), config=byId('resume-config');
+  const advanced=byId('resume-advanced'), preview=byId('resume-preview');
+  const reload=byId('resume-reload'), overrides=byId('resume-override');
+  const fields=[...advanced.querySelectorAll('[data-option]')];
+  const standard=byId('existing-options'), extra=byId('resume-fields');
+  const backendLabel=backend.closest('label'), configLabel=config.closest('label');
+  function resetOptions(){
+    for(const field of [backend,config,reload,overrides,...fields])field.value='';
+  }
+  byId('resume-reset').onclick=resetOptions;
   const previous=byId('existing-previous'), next=byId('existing-next');
   const initial=new URLSearchParams(location.search);
   let selection=null, revision=0, pageRevision=0, started=false, busy=false;
@@ -20,6 +29,10 @@
   function message(text,kind=''){
     result.className='status '+kind;
     result.textContent=text;
+  }
+
+  function restartError(error){
+    return error.message.includes('重启失败')?error.message:'重启失败 · '+error.message;
   }
 
   function switchMode(existing){
@@ -59,7 +72,7 @@
       next.disabled=!page.has_more;
       previous.onclick=()=>loadPage({before:page.first});
       next.onclick=()=>loadPage({after:page.cursor});
-      pageInfo.textContent=page.tasks.length?'Only finished tasks can be resumed.':'No tasks on this page.';
+      pageInfo.textContent=page.tasks.length?'Resume is available after the task process exits.':'No tasks on this page.';
     }catch(error){
       pageInfo.textContent=error.message+' Enter a task ID to review it directly.';
     }finally{
@@ -74,7 +87,10 @@
     details.hidden=true;
     submit.disabled=true;
     submit.textContent='Resume Task';
-    for(const field of [stage,instruction,backend,config])field.value='';
+    resetOptions();
+    stage.value=instruction.value='';
+    advanced.open=false;
+    advanced.hidden=preview.hidden=true;
     message('Select a task or enter a task ID.');
   }
 
@@ -140,33 +156,49 @@
         throw Error('The available action changed. Review current task before continuing.');
       }
       const superTask=data.workspace.agent_role==='super';
-      const canReopen=!retry&&(!superTask||task?.evidence_status==='accepted');
+      const resume=superTask&&!retry?data.resume:null;
+      if(superTask&&!retry&&(!Array.isArray(resume?.stage_choices)||typeof resume.stage_required!=='boolean'||!resume.settings)){
+        throw Error('Missing Super settings or stage choices. Review the task again.');
+      }
+      const settings=resume?.settings||{};
+      const required=resume?.stage_required;
+      const allowed=resume?.stage_choices;
       options.hidden=retry;
-      for(const field of [backend,config])field.closest('label').hidden=superTask;
+      advanced.hidden=preview.hidden=retry||!superTask;
+      (superTask?extra:standard).prepend(backendLabel,configLabel);
+      backend.placeholder=settings.backend||'Keep saved settings';
+      for(const field of fields){
+        const saved=settings[field.dataset.option];
+        if(field.tagName==='SELECT')field.options[0].textContent=saved==null?'Inherit':'Inherit · '+(saved?'On':'Off');
+        else field.placeholder=saved==null?'Inherit':String(saved);
+      }
       instruction.closest('label').hidden=!superTask;
-      stage.closest('label').hidden=!canReopen;
+      stage.closest('label').hidden=retry;
+      stage.required=!!required;
+      stage.placeholder=required?'Required · 0 starts over':'Resume saved progress';
       const stages=task?.stages||task?.display_snapshot?.mission?.stages||task?.runtime_snapshot?.stages||[];
-      byId('resume-stages').replaceChildren(...stages.map((row,index)=>
-        new Option(row?.title||row?.name||'Stage '+index,String(row?.index??index))));
-      if(stages.length)stage.max=String(stages.length-1);
+      const choices=allowed??stages.map((row,index)=>row.index??index);
+      byId('resume-stages').replaceChildren(...choices.map(index=>
+        new Option(stages[index]?.title||stages[index]?.name||'Stage '+index,String(index))));
+      if(choices.length)stage.max=String(Math.max(...choices));
       else stage.removeAttribute('max');
       if(retry){
         note.textContent='The failed directory will be archived. Original inputs will be prepared again. '+
           'Execution will start after preparation.';
       }else{
         note.textContent='Leave fields blank to keep saved settings and progress. '+
-          (superTask&&!canReopen?'Reopening a Super stage requires accepted evidence.':
+          (required?'Completed Super. Select a stage to restart. Stage 0 starts over.':
            'A stage index starts at 0 and resets that stage and all later stages.')+
-          (!superTask&&data.ucagent_info.all_completed?' A completed Single will not redo work unless you reopen a stage.':'');
+          (!superTask&&data.ucagent_info.all_completed?' Select a stage to repeat work on a completed Single.':'');
       }
       if(suggested!==null){
-        if(!canReopen){
-          throw Error('This stage cannot be reopened. Review current task to continue without a stage selection.');
+        if(retry){
+          throw Error('Retry preparation without a stage selection.');
         }
         stage.value=suggested;
       }
       const target=directory?selectors:{task_id:taskId,workspace_id:data.workspace_id,expected_client_id:task.client_id};
-      selection={target,taskId,retry,superTask,canReopen};
+      selection={target,taskId,retry,superTask,allowed,required};
       submit.textContent=retry?'Retry preparation':'Resume Task';
       submit.disabled=false;
       message('Review the task and confirm to request a new execution.');
@@ -184,32 +216,55 @@
     if(current.retry)return {...body,retry_preparation:true};
     if(current.superTask){
       if(instruction.value.trim())body.instruction=instruction.value.trim();
+      if(config.value.trim()&&reload.value)throw Error('Choose a configuration file or reload the last one.');
+      if(reload.value)body.reload_config=true;
+      if(config.value.trim())body.config=config.value.trim();
+      if(backend.value.trim())body.backend=backend.value.trim();
+      if(overrides.value.trim())body.override=JSON.parse(overrides.value);
+      for(const field of fields){
+        if(!field.checkValidity())throw Error('Invalid '+field.dataset.option);
+        if(field.value.trim())body[field.dataset.option]=field.tagName==='SELECT'?field.value==='true':
+          field.type==='number'?field.valueAsNumber:field.value.trim();
+      }
     }else{
       if(backend.value.trim())body.backend=backend.value.trim();
       if(config.value.trim())body.config=config.value.trim();
     }
-    if(current.canReopen){
-      if(!stage.checkValidity())throw Error('Enter an available, non-negative integer stage index.');
-      if(stage.value!==''){
-        if(current.superTask&&!body.instruction)throw Error('Enter an instruction to reopen Super stages.');
-        body.force_stage_index=stage.valueAsNumber;
-      }
+    if(current.required&&!stage.value)throw Error('Completed Super. Select a stage to restart.');
+    if(!stage.checkValidity())throw Error('Enter an available, non-negative integer stage index.');
+    if(stage.value!==''){
+      if(current.allowed&&!current.allowed.includes(stage.valueAsNumber))throw Error('Select the current or a completed stage.');
+      body.force_stage_index=stage.valueAsNumber;
     }
     return body;
   }
 
   function setBusy(value){
     busy=value;
-    for(const field of [list,id,review,backend,config,stage,instruction])field.disabled=value;
+    for(const field of [list,id,review,backend,config,stage,instruction,...fields,overrides,reload,byId('resume-reset')])field.disabled=value;
+    preview.disabled=value||!selection;
     submit.disabled=busy||!selection;
   }
+
+  preview.onclick=async()=>{
+    const current=selection;
+    if(!current||busy)return;
+    try{
+      const body=requestFields(current);
+      setBusy(true);
+      const {data}=await api('/api/relaunch/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      if(current===selection)message(Object.entries(data).map(([key,value])=>key+' = '+(value??'—')).join(' · '));
+    }catch(error){
+      if(current===selection)message(restartError(error),'failure');
+    }finally{setBusy(false);}
+  };
 
   submit.onclick=async()=>{
     const current=selection;
     if(!current||busy)return;
     try{
       const body=requestFields(current);
-      if(body.force_stage_index!==undefined&&!confirm('Reopen '+current.taskId+' from stage '+body.force_stage_index+
+      if(body.force_stage_index!==undefined&&!confirm('Resume '+current.taskId+' from stage '+body.force_stage_index+
           '? This resets that stage and all later stages.'))return;
       if(current.retry&&!confirm('Archive the failed directory and retry preparation for '+current.taskId+'?'))return;
       const pending=pendingSubmission(body,current);
@@ -230,7 +285,7 @@
       selection=null;
       progress.track(task);
       const failed=response.status==='failed';
-      message([task.task_id,task.client_id,task.process_status,failed&&task.error].filter(Boolean).join(' · '),
+      message([failed&&'重启失败',task.task_id,task.client_id,task.process_status,failed&&task.error].filter(Boolean).join(' · '),
         failed?'failure':'success');
       const link=document.createElement('a');
       link.href=taskReceiptPath(task);
@@ -240,12 +295,12 @@
       if(current!==selection)return;
       if(error.status===409){
         selection=null;
-        message(error.message+' Review current task before continuing.','failure');
+        message(restartError(error)+' Review current task before continuing.','failure');
       }else if(error.status>=400&&error.status<500){
         delete current.pendingLaunch;
-        message(error.message,'failure');
+        message(restartError(error),'failure');
       }else{
-        message(error.message+(current.pendingLaunch?' No receipt. Retry unchanged to check the same submission.':''),'failure');
+        message(restartError(error)+(current.pendingLaunch?' No receipt. Retry unchanged to check the same submission.':''),'failure');
       }
     }finally{setBusy(false);}
   };

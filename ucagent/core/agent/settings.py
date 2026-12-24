@@ -386,7 +386,7 @@ def validate_scopes(cfg, *, config_sections=()):
         "global.policy": {"allowed_workflows", "max_parallel_supers", "max_runs_per_request"},
         "multi.super": {"agent", "delegation", "prompt", "launch"},
         "multi.sub": {"agent", "profiles", "prompt"},
-        "agent_run": {"agent_role", "task_id", "workspace_id", "client_id", "result_path"},
+        "agent_run": {"agent_role", "task_id", "workspace_id", "client_id", "result_path", "resume"},
     }
     runtime = plain(cfg.get_value("runtime_options", {}))
     declared = cfg.__dict__.get("_runtime_option_names", {"agent_mode", "agent_model_enabled", "required_mcp_tools"})

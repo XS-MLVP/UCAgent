@@ -56,7 +56,8 @@ If Adder fails to build or produces no test results, run the [repository regress
 | Switch Console/TUI | Keeps the same instance running without creating a new task |
 | `ucagent attach` | Connects to a local session or reads saved state; does not rerun workflows or adopt processes whose host exited |
 | `MessageWorkflowTask` | Delivers supplemental guidance for the next planning boundary; use the dedicated controls for reviews, budget grants, or recovery |
-| `ContinueWorkflowTask` | Preserves the original task, files, history, and budgets; resumes live work or relaunches an exited process automatically |
+| `ContinueWorkflowTask` | Continue a live Super or a Single |
+| `ResumeWorkflowTask` | Restart an exited Super, preserving the task, files, history and budget. Select a starting stage for completed work |
 | Restart single | Restores stage progress from workspace persistence; full model history, old operation IDs, and in-flight calls may not resume |
 
 Cancellation relies on cooperative signals and process cleanup: once a cancel request is accepted, active tools or simulations may still take a few seconds to exit. Wait until the previous execution has stopped completely before starting another task in the same workspace.

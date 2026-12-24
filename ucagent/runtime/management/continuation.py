@@ -12,7 +12,7 @@ import uuid
 from ucagent.core.task.profiles import WorkflowLaunchProfile
 from ucagent.core.plugins import load_plugin, pinned_application_sources
 from ucagent.runtime.executions import execution_owner, run_directory, saved_snapshot
-from ucagent.runtime.task_contracts import StaleExecution, TaskUnavailable, safe_task_name, validate_launch_fields, workflow_mode
+from ucagent.runtime.task_contracts import StaleExecution, TaskUnavailable, safe_task_name, validate_relaunch_fields, workflow_mode
 from ucagent.runtime.workspace_preparation import resolve_task_workflow
 from ucagent.util.persistence import DirectoryLease
 from ucagent.util.progress import read_progress, runtime_progress_path, switch_progress_config
@@ -35,20 +35,30 @@ def continuation_request(admission, body, status, current, original, normalize=N
     # Carry task inputs and operator policy forward, never another execution's
     # credentials, CLI flags, service ports, stage selection or startup commands.
     saved = (original or {}).get("cli_args_structured", {})
+    if (current or {}).get("agent_role") == "super":
+        if saved.get("agent_role") != "super" or original.get("task_id") != status["task_id"]:
+            raise ValueError("Invalid Super launch record. Restore the original execution.")
+        from ucagent.runtime.management.resume import prepare_resume
+        from ucagent.runtime.management.command import default_environment, launch_environment
+        prepare_resume(body, original, status["workspace"]["workspace_dir"],
+                       launch_environment(saved, default_environment(admission.cfg)))
     durable = {
+        "resume_state",
         "agent_role", "task_name", "dut_name", "workflow", "applications",
         "application_sources", "source_workspace", "source_files", "source_categories", "source_config",
         "source_config_files", "source_manifest", "source_digest", "inputs", "preparation",
         "config", "config_digest", "business_key", "execution_config", "execution_policy",
         "owner_session_id", "request_id", "profile", "launch_profile", "instruction", "resources",
         "preparation_timeout", "failure_count", "launch_mode", "service_requests", "output_logs",
-        "submission_source", "env", "override", "plugin", "output", "backend", "use_skill",
+        "submission_source", "env", "plugin",
     }
-    # The Web form resumes the last execution policy. A fresh CLI invocation
-    # supplies its own interface and loop intent via the selected role.
+    # Super settings come from the resolved snapshot. Single retains its own launch flags.
+    if saved.get("agent_role") != "super":
+        durable.update({"override", "output", "backend", "use_skill"})
+        if not body.get("client_launch") and not saved.get("client_launch"):
+            durable.update({"loop", "exit_on_completion", "no_embed_tools"})
     if not body.get("client_launch") and not saved.get("client_launch"):
-        durable.update({"loop", "exit_on_completion", "no_embed_tools",
-                        "mcp_server", "mcp_server_no_file_tools", "mcp_server_host", "mcp_server_port"})
+        durable.update({"mcp_server", "mcp_server_no_file_tools", "mcp_server_host", "mcp_server_port"})
     req = {key: copy.deepcopy(value) for key, value in saved.items() if key in durable}
     if req.get("agent_role") == "super" and "service_requests" not in req:
         raise ValueError("Missing saved service settings. Restore the task record or start a new task.")
@@ -98,11 +108,6 @@ def continuation_request(admission, body, status, current, original, normalize=N
                 workflow_mode(req["agent_role"])))
         if digest != req["config_digest"]:
             raise ValueError("Business configuration changed; select the original configuration or create independent work")
-    rewind = req.get("force_stage_index")
-    if req.get("agent_role") == "super" and rewind is not None:
-        if (type(rewind) is not int or not 0 <= rewind < len((current or {}).get("stages", []))
-                or (current or {}).get("evidence_status") != "accepted" or not body.get("instruction")):
-            raise ValueError("Reopening stages requires an accepted task, a valid force_stage_index and an explicit instruction")
     if req.get("workflow"):
         from ucagent.runtime.management.settings import check_execution_settings
         check_execution_settings(status["workspace"]["workspace_dir"], admission.cfg, req)
@@ -111,10 +116,13 @@ def continuation_request(admission, body, status, current, original, normalize=N
 
 def continuation_preview(req, path):
     """Project only the effective choices for this attempt, without private launch inputs."""
-    return {**req["effective_settings"], "agent_mode": workflow_mode(req["agent_role"]),
+    from ucagent.runtime.management.resume import public_settings
+    settings = public_settings(req.get("resume_state")) if req["agent_role"] == "super" else {}
+    return {**settings, **req["effective_settings"],
+            "force_stage_index": req.get("force_stage_index"), "agent_mode": workflow_mode(req["agent_role"]),
             "task_id": req["task_id"], "workspace_dir": str(path), "dut_name": req["dut_name"],
             "workflow": req.get("auxiliary_workflow") or req["workflow"],
-            "applications": req["client_launch"]["applications"], "launch_mode": req["launch_mode"]}
+            "applications": req.get("client_launch", req)["applications"], "launch_mode": req["launch_mode"]}
 
 
 class TaskContinuation:
@@ -340,11 +348,17 @@ class TaskContinuation:
         root = Path(ws["workspace_dir"])
         if not root.is_dir() or root.is_symlink() or root.parent != Path(self.workspace):
             raise ValueError("Workspace is missing or outside this management root")
+        if ws.get("agent_role") != "single":
+            raise ValueError("Manual progress switching requires a Single workspace")
         try:
-            lease = DirectoryLease(controller_lock(root, ws.get("agent_role")))
+            lease = DirectoryLease(controller_lock(root, "single"))
         except RuntimeError as error:
             raise ValueError(str(error)) from error
         try:
+            metadata = read_workspace_identity(root)
+            if (not metadata or workspace_role(metadata) != "single" or not metadata.get("prepared")
+                    or metadata["task_id"] != ws["task_id"]):
+                raise ValueError("Select the original prepared Single workspace")
             info_path = self._relaunch_ucagent_info_path(ws)
             identity = self._relaunch_identity_from_workspace(ws, read_progress(info_path))
             result = switch_progress_config(info_path, target_config, launch_root=root,
@@ -370,6 +384,8 @@ class TaskContinuation:
             workspace_id=workspace_id,
             sub_workspace=sub_workspace,
         )
+        if target["task"] and target["task"].get("agent_role") != "single":
+            raise ValueError("Manual progress switching requires a Single task")
         blockers = self._relaunch_blockers(target["task_id"], target["workspace"], refresh=refresh, agent_status=agent_status)
         if blockers:
             raise ValueError(" ".join(blockers))
@@ -538,8 +554,22 @@ class TaskContinuation:
                     ucagent_info.update(dut_name=identity["dut"], DUT=identity["dut"], workflow_ref=identity["workflow"])
             except (OSError, ValueError) as error:
                 blockers.append(str(error))
+        review = {}
+        if not blockers and (target["task"] or {}).get("agent_role") == "super":
+            from ucagent.runtime.management.resume import parent_id, public_settings, stage_choices
+            try:
+                base = target["task"]
+                if parent := parent_id(base):
+                    base = self.store.execution(target["task_id"], parent)
+                    if not base:
+                        raise ValueError("Previous execution unavailable. Restore its launch record.")
+                review = {**stage_choices(base, ws["workspace_dir"]),
+                          "settings": public_settings(base["cli_args_structured"].get("resume_state"))}
+            except (OSError, ValueError) as error:
+                blockers.append(str(error))
         can_relaunch = not blockers
         return {
+            "resume": review,
             "can_relaunch": can_relaunch,
             "can_retry_preparation": retry,
             "message": "" if can_relaunch else " ".join(blockers),
@@ -587,20 +617,22 @@ class TaskContinuation:
             applications=req["applications"], plugin_selectors=req.get("plugin", []),
             environment=environment)
 
-    def relaunch(self, body, *, preview=False, require_client=True, normalize=None, validate=None, launch=None,
+    def relaunch(self, body, *, preview=False, require_client=True, local_source=False, normalize=None, validate=None, launch=None,
                  probe=None, refresh=None, remember_agent=None, agent_status=None):
         """Validate and archive before replacing one execution, with idempotent client fencing."""
         with self.launch_lock:
             if self._closing:
                 raise RuntimeError("Master is shutting down")
             body = dict(body)
-            validate_launch_fields(body, relaunch=True)
             task_id = str(body.get("task_id") or "")
+            if not (task_id or body.get("workspace_id") or body.get("sub_workspace")):
+                raise ValueError("Expected a task or workspace selector. Received fields: " + ", ".join(sorted(body)))
             if not task_id or body.get("workspace_id") or body.get("sub_workspace"):
                 target = self._resolve_relaunch_target(task_id=task_id, workspace_id=body.get("workspace_id", ""),
                                                        sub_workspace=body.get("sub_workspace", ""), persist=False)
                 task_id = target["task_id"]
             current = self._tasks.get(task_id)
+            validate_relaunch_fields(body, (current or {}).get("agent_role"), local_source=local_source)
             if not preview and current and current.get("observed"):
                 root = Path(current["workspace_dir"])
                 owner = execution_owner(root)
@@ -639,10 +671,10 @@ class TaskContinuation:
                                            sub_workspace=body.get("sub_workspace", ""))
             if not status["can_relaunch"]:
                 raise ValueError(status["message"])
+            from ucagent.runtime.management.resume import parent_id
             original = current
-            if current and current.get("resume_client_id") and current.get("task_outcome") == "cancelled":
-                # Stop retains the cancelled attempt for inspection. Its overrides never ran.
-                original = self.store.execution(task_id, current["resume_client_id"])
+            if parent := parent_id(current):
+                original = self.store.execution(task_id, parent)
                 if original is None:
                     raise ValueError("Previous execution unavailable. Restore its launch record before resuming.")
             req, identity = continuation_request(self, body, status, current, original, normalize)
@@ -671,7 +703,10 @@ class TaskContinuation:
                 task = (launch(req) if launch else self.enqueue(
                     req, ws, {"workspace_dir": str(path), "dut_name": req["dut_name"]}))
                 if current and task.get("process_status") == "waiting":
-                    task["resume_client_id"] = original["client_id"]
+                    # Cancelling a queued Super restores the immediately preceding attempt.
+                    # Its settings may have been inherited from an earlier ready execution.
+                    previous = current if current["agent_role"] == "super" else original
+                    task["resume_client_id"] = previous["client_id"]
             except Exception:
                 if current and task_id not in self._tasks:
                     self._tasks[task_id] = current

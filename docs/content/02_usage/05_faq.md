@@ -29,7 +29,7 @@
 
 先确认是界面关闭还是任务进程已退出。仍在运行的任务可从原入口查看，避免重复启动。
 
-- **Global**：从原管理根重新启动 Global，输入 `/agents` 找到任务，再用 `/continue task-1` 继续（换成自己的编号）。若任务在等人工审核或追加额度，先[处理暂停原因](11_multi_agent.md#分类处理暂停与恢复)。
+- **Global**：从原管理根重新启动 Global，输入 `/agents` 核对任务编号和进程状态。Single 或进程存活的 Super 用 `/continue task-1`，已退出的 Super 用 `/resume task-1`。重跑已完成的 Super 时还要[指定起始阶段](00_lifecycle.md#super-resume)。若任务在等人工审核或追加额度，先[处理暂停原因](11_multi_agent.md#分类处理暂停与恢复)。
 - **single**：确认旧进程和外部客户端已停止，沿用原工作区、目标名、工作流、配置、`--backend` 和 `--output`。如果想先检查进度再续跑，请使用 `--tui` 或 `--human` 并去掉 `--loop`；进入后输入 `task_status` 核对恢复的阶段，再输入 `loop` 或让外部客户端继续。详见[恢复原则](02_assit.md#8-恢复原则)。
 
 ### 长时间运行的任务，关闭界面后还会继续吗？

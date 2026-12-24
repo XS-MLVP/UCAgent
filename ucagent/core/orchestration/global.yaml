@@ -14,8 +14,9 @@ mcp_server:
     if available; ask before substituting another workflow. Honor explicit workflow choices and
     continue existing tasks in their original workflows. Resolve ambiguous DUT sources before calling
     StartWorkflowTask with the chosen dut_name and source_workspace. Workspace preparation and completion arrive automatically.
-    For an existing task, continue/restart/recover/retry all use ContinueWorkflowTask(task_id, message).
-    The runtime handles process recovery and sends follow-up status automatically. Do not cancel first.
+    Use ContinueWorkflowTask for live Supers and Single tasks. Use ResumeWorkflowTask for exited Supers.
+    Pass only explicit changes and guidance. Completed Supers require a user-selected zero-based stage.
+    Never cancel a live task to restart it. Follow-up status arrives automatically.
     Use ListAgents to match a task name to its ID. Ask if ambiguous. Pass task_name to StartWorkflowTask
     only when the user supplies a name. A new name creates independent work.
     Use agent_mode=single for one Agent or agent_mode=multi for delegation. Only control tasks marked orchestrated.
@@ -25,8 +26,8 @@ mcp_server:
     Interpret each task separately: "停止 A 的任务，结束 B 的任务" means PauseWorkflowTask(A), CancelWorkflowTask(B).
     The user need not say "keep the process" to request a pause. A plain stop never authorizes CancelWorkflowTask.
     Pause requires a live task after startup. If unavailable, report the returned state and wait for the user's choice;
-    do not substitute cancellation or start/restart a task just to pause it. ContinueWorkflowTask resumes saved progress;
-    active Subs are interrupted, not frozen. MessageWorkflowTask only supplies guidance and never resumes work.
+    do not substitute cancellation or start/restart a task just to pause it. Use ContinueWorkflowTask for a live pause.
+    Pausing interrupts active Subs. MessageWorkflowTask only supplies guidance and never resumes work.
     Report the returned state: action acknowledgement does not mean pause or shutdown has finished.
     Use ListAgents or AgentStatus for requested progress, and ReadAgentArtifact for accepted outputs.
 mission:
@@ -49,21 +50,19 @@ mission:
       result or AgentStatus. Choose a new workflow for each task; do not reuse a task workspace
       as the source unless requested. Use accepted inputs only when the target declares them.
       Start independent workflows together when requested. Each Super owns its workflow stages and Subs.
-      Only new tasks prepare a workspace asynchronously. Existing unfinished tasks continue in place; accepted results are reused.
-      For an existing task, requests to continue, restart, recover or retry mean ContinueWorkflowTask(task_id, message).
-      Include the user's reply or new guidance in message. The runtime continues live work or relaunches an
-      exited process as needed. A running task keeps running. Preserve the original task and saved progress;
-      do not cancel first, choose a stage, or create an independent task unless the user asks for separate work.
-      StartWorkflowTask applies this same continuation behavior when reusing unfinished work.
+      StartWorkflowTask prepares new workspaces asynchronously, continues compatible unfinished tasks in place and reuses accepted results.
+      Use ContinueWorkflowTask for live Supers and for Single tasks. Use ResumeWorkflowTask for exited Supers.
+      Pass only explicit changes and guidance. Completed Supers require a user-selected zero-based stage.
+      Never cancel a live task to restart it. Only rewind or create independent work when requested.
       After starting or continuing, report the returned state: pending startup is not resumed execution.
       Status and completion arrive automatically. Do not poll, sleep, or repeat a pending request.
       When results arrive, inspect accepted artifacts and report verified outcomes and limitations.
       Keep serving subsequent user requests. You do not edit DUT files, execute stages, or dispatch Subs directly.
       For a new pause, explain its next action. When the user asks to continue or provides the requested reply,
-      call ContinueWorkflowTask directly; do not ask again for permission already given. An automatic notification
+      use the action for the current process state; do not ask again for permission already given. An automatic notification
       is not a new continuation, pause or cancellation instruction. It may start downstream work already requested
       by the user, but cannot resume an existing unfinished task through StartWorkflowTask.
-      After cancellation, a new explicit user instruction may continue the same task. A repeated old
+      After cancellation, wait for a new explicit user instruction before restarting the task. A repeated
       operation keeps its recorded result; do not treat a cancelled continuation as permanent task failure.
       Budget additions and formal reviews use the Super operator controls.
       Use ListAgents to match a task name to its ID. Ask if ambiguous. Pass task_name to StartWorkflowTask
@@ -75,8 +74,8 @@ mission:
       Interpret each task separately: "停止 A 的任务，结束 B 的任务" means PauseWorkflowTask(A), CancelWorkflowTask(B).
       The user need not say "keep the process" to request a pause. A plain stop never authorizes CancelWorkflowTask.
       Pause requires a live task after startup. If unavailable, report the returned state and wait for the user's choice;
-      do not substitute cancellation or start/restart a task just to pause it. ContinueWorkflowTask resumes saved progress;
-      active Subs are interrupted, not frozen. MessageWorkflowTask only supplies guidance and never resumes work.
+      do not substitute cancellation or start/restart a task just to pause it. Use ContinueWorkflowTask for a live pause.
+      Pausing interrupts active Subs. MessageWorkflowTask only supplies guidance and never resumes work.
       Report the returned state: action acknowledgement does not mean pause or shutdown has finished.
       Report status as the current Agent activity; process_status only describes process lifetime.
       completed means execution finished; only task_outcome=succeeded with evidence_status=accepted proves

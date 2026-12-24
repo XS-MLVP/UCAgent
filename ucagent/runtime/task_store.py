@@ -285,8 +285,9 @@ class TaskStore:
 
             current = read("tasks", task_id)
             original = current
-            if current and current.get("resume_client_id") and current.get("task_outcome") == "cancelled":
-                original = read("history", task_id + "/" + current["resume_client_id"])
+            from ucagent.runtime.management.resume import parent_id
+            if parent := parent_id(current):
+                original = read("history", task_id + "/" + parent)
                 if original is None:
                     raise ValueError("Previous execution unavailable. Restore its launch record before resuming.")
             return current, original

@@ -12,6 +12,7 @@ ucagent [workspace] --as-master [options]
 ucagent attach <workspace> [--agent <task_id> [--sub <sub_id>]] [--execution <execution_id>] [--attempt <number>]
 ucagent tasks <root>
 ucagent {pause,continue,stop,cancel} <root> <task-id>
+ucagent resume <root> <task-id> [options]
 ucagent delete <root> <task-id> [--yes]
 ucagent clean-workspace [--workspace <workspace-dir>]
 ```
@@ -92,7 +93,7 @@ See [Web Master User Guide](07_web_master.md) for the Master's Dashboard, Launch
 
 | Option | Short | Value/Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| --force-stage-index |      | int             | Unset  | Resume saved progress by default. Rewind resets progress from the specified zero-based index. Reopening a Super requires acceptance and an explicit instruction |
+| --force-stage-index |      | int             | Unset  | Reset progress from a zero-based stage. Required for a completed Super. Unfinished Supers allow the current or an earlier accepted stage |
 | --ref               |      | str (repeatable)   | []     | Specifies reference files that a stage needs to read; format: `[stage_index:]file_path1[,file_path2]` |
 | --skip              |      | int (repeatable)   | []     | Skips the specified stage index; can be provided repeatedly                  |
 | --unskip            |      | int (repeatable)   | []     | Unskips the specified stage index; can be provided repeatedly              |

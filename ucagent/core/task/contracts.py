@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 from pathlib import PurePosixPath
-from typing import Any, Literal
+from typing import Annotated, Any, Literal, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 ID_PATTERN = r"^[A-Za-z0-9_-]{1,80}$"
 
@@ -22,6 +23,42 @@ def canonical_file(value, *, inputs_only=False):
 class StrictContract(BaseModel):
     """Reject undeclared fields and coercion at the shared task boundary."""
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+
+
+# None represents omission inside Python. Tool schemas advertise only explicit values.
+_T = TypeVar("_T")
+_ResumeOption = Annotated[_T | SkipJsonSchema[None], Field(default_factory=lambda: None)]
+
+
+class SuperResumeOptions(StrictContract):
+    """Execution settings a caller can explicitly supply when restarting a Super."""
+
+    backend: _ResumeOption[str]
+    model: _ResumeOption[str]
+    sub_backend: _ResumeOption[str]
+    sub_model: _ResumeOption[str]
+    max_subs: _ResumeOption[Annotated[StrictInt, Field(ge=1, le=128)]]
+    force_stage_index: _ResumeOption[Annotated[StrictInt, Field(ge=0)]]
+    loop: _ResumeOption[StrictBool]
+    log: _ResumeOption[StrictBool]
+    exit_on_completion: _ResumeOption[StrictBool]
+    no_embed_tools: _ResumeOption[StrictBool]
+    override: _ResumeOption[dict[str, Any]] = Field(
+        description="Only adjustable runtime settings, using dotted keys or nested mappings.")
+    reload_config: _ResumeOption[StrictBool]
+    config: _ResumeOption[str]
+
+    @model_validator(mode="after")
+    def check_explicit_options(self):
+        """Only omitted options inherit their values from the previous execution."""
+        for name in self.model_fields_set:
+            if getattr(self, name) is None:
+                raise ValueError(f"Supply a value for {name} or omit it to inherit")
+        if self.config is not None and not self.config.strip():
+            raise ValueError("config must be a file path")
+        if self.reload_config and self.config is not None:
+            raise ValueError("Choose either --reload-config or --config FILE")
+        return self
 
 
 class AgentArtifactRef(StrictContract):

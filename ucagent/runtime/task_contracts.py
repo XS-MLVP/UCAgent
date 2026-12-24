@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import re
 from typing import Any, Literal, Protocol
 
-from ucagent.core.task.contracts import WorkflowRequest
+from ucagent.core.task.contracts import SuperResumeOptions, WorkflowRequest
 from ucagent.core.task.launch import LaunchArguments, TaskEnvironment
 
 
@@ -14,21 +14,73 @@ MANAGED_LAUNCH_FIELDS = LaunchArguments.__annotations__.keys() | WorkflowRequest
     "application_sources", "source_files", "source_categories", "source_config", "source_config_files",
     "source_manifest", "source_digest", "upload_root", "config_digest", "business_key",
     "preparation_timeout", "resources", "execution_config", "execution_policy", "effective_settings", "settings_digest",
-    "failure_count", "service_requests", "output_logs", "auxiliary_workflow", "switch_config",
+    "failure_count", "service_requests", "output_logs", "auxiliary_workflow",
 }
 
 
-def validate_launch_fields(request, *, relaunch=False):
-    """Keep continuation controls separate from the worker's launch settings."""
+# Only Master constructs these fields after validating an execution request.
+RESUME_INTERNAL = {"switch_config", "resume_state", "resume_fixed", "resume_patch", "resume_parent", "resume_message", "resume_config"}
+RESUME_OPTIONS = SuperResumeOptions.model_fields.keys() | {"instruction"}
+_RESUME_TARGET = {"task_id", "workspace_id", "sub_workspace", "submission_key", "expected_client_id",
+                  "owner_session_id", "request_id", "retry_preparation"}
+# The authenticated task-directory CLI also carries its terminal and worker context.
+_LOCAL_CONTEXT = {"client_launch", "task_environment", "submission_source", "export_cmd_api", "web_terminal",
+                  "web_console", "human", "tui", "use_zip_workspace", "launch_mode", "no_history", "template_overwrite"}
+
+
+def validate_launch_fields(request, *, internal=False):
+    """Validate a new launch or a resolved Master dispatch."""
     if "env" in request:
         TaskEnvironment(env=request["env"])
     unknown = set(request) - MANAGED_LAUNCH_FIELDS
-    if relaunch:
-        unknown.discard("retry_preparation")
-        if type(request.get("retry_preparation", False)) is not bool:
-            raise ValueError("retry_preparation must be a boolean")
+    if internal:
+        unknown -= RESUME_INTERNAL
     if unknown:
         raise ValueError("Unknown launch fields: " + ", ".join(sorted(unknown)))
+
+
+def validate_public_overrides(request):
+    """Protect management and identity settings in either supported mapping form."""
+    if "override" not in request:
+        return
+    from ucagent.core.task.profiles import is_protected_override
+    from ucagent.util.config import flatten_config_values
+    overrides = request["override"]
+    if not isinstance(overrides, dict):
+        raise ValueError("override must be a mapping")
+    if any(is_protected_override(key) for key in flatten_config_values(overrides)):
+        raise ValueError("Cannot override task identity or management settings")
+
+
+def validate_relaunch_fields(request, role, *, local_source=False):
+    """Select the request contract from the stored executor before replay or admission."""
+    if type(request.get("retry_preparation", False)) is not bool:
+        raise ValueError("retry_preparation must be a boolean")
+    validate_public_overrides(request)
+    if role != "super":
+        validate_launch_fields({k: v for k, v in request.items() if k != "retry_preparation"})
+        return
+    allowed = _RESUME_TARGET
+    if not request.get("retry_preparation"):
+        allowed = allowed | RESUME_OPTIONS
+        if local_source and request.get("client_launch"):
+            allowed |= _LOCAL_CONTEXT
+    unknown = request.keys() - allowed
+    if unknown:
+        raise ValueError("Unknown Super resume fields: " + ", ".join(sorted(unknown)))
+    for key in request.keys() & (_RESUME_TARGET - {"retry_preparation"}):
+        if not isinstance(request[key], str) or not request[key].strip():
+            raise ValueError(f"{key} must be a nonempty string")
+    validate_resume_options({k: v for k, v in request.items() if k in RESUME_OPTIONS})
+
+
+def validate_resume_options(request):
+    """Validate the same sparse options in Global and Master before recording a control."""
+    if "instruction" in request:
+        message = request["instruction"]
+        if not isinstance(message, str) or not message.strip() or len(message) > 32000:
+            raise ValueError("instruction must be nonempty and at most 32000 characters")
+    SuperResumeOptions.model_validate({k: v for k, v in request.items() if k != "instruction"})
 
 
 class StaleExecution(ValueError):

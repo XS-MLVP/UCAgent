@@ -425,3 +425,68 @@ def test_incomplete_restart_evidence_fails_without_rewriting_checkpoint(tmp_path
     with pytest.raises(ValueError, match="lacks restart acceptance evidence"):
         make_agent(tmp_path, no_history=False)
     assert checkpoint.read_bytes() == before
+
+
+@pytest.mark.parametrize("start", [0, 1])
+def test_explicit_super_rewind_preserves_history_and_charges(tmp_path, start):
+    stages = [stage("first", output_files=["out/first.txt"]), stage("next", output_files=["out/next.txt"])]
+    agent = make_agent(tmp_path, stages=stages)
+    try:
+        service = agent.multi_agent
+
+        def first(sub):
+            tool(sub, "EditTextFile", path="out/first.txt", content="first evidence")
+            submit_ready(sub, summary="First output verified")
+
+        service.runner_factory = first
+        service.submit({"plan_id": "first", "scope": "stage", "tasks": [{"task_ref": "first", "instruction": "Verify first"}]})
+        assert finish(service, "first")["plans"]["first"]["state"] == "completed"
+        assert agent.stage_manager.stage_index == 1
+        charged = dict(service._totals)
+        sequence = dict(service._sub_sequences)
+        history = service.history_id
+        assert charged["sub_attempt_starts"] > 0
+    finally:
+        agent._startup_cleanup.close()
+    restored = make_agent(tmp_path, stages=stages, no_history=False, force_stage_index=start)
+    try:
+        service = restored.multi_agent
+        assert restored.stage_manager.stage_index == start
+        assert restored.stage_manager.stages[0].is_completed() == (start == 1)
+        assert service.history_id == history
+        assert service._totals == charged and service._sub_sequences == sequence
+        assert service._pending_submission is None and service._feedback is None
+        assert not service._restored_subs
+    finally:
+        restored._startup_cleanup.close()
+
+
+def test_explicit_rewind_keeps_sub_grant_target_without_replaying_lease(tmp_path, monkeypatch):
+    agent = make_agent(tmp_path, limits={"sub_tool_calls": 1})
+    try:
+        install_planner(agent, monkeypatch)
+        service = agent.multi_agent
+
+        def exceed(sub):
+            tool(sub, "CurrentTips")
+            tool(sub, "EditTextFile", path="out/result.md", content="Evidence")
+
+        service.runner_factory = exceed
+        agent.one_loop()
+        assert service.issue["kind"] == "budget"
+        issue = service.issue["id"]
+        spent = next(iter(service._task_budgets.values())).calls
+    finally:
+        agent._startup_cleanup.close()
+    agent = make_agent(tmp_path, no_history=False, force_stage_index=0, limits={"sub_tool_calls": 1})
+    try:
+        service = agent.multi_agent
+        assert service.issue["id"] == issue
+        with pytest.raises(ValueError, match="Add sub_tool_calls"):
+            service.recover({"issue_id": issue}, start=False)
+        service.recover({"issue_id": issue, "action": "grant", "grant": {"sub_tool_calls": 3}}, start=False)
+        budget = next(iter(service._task_budgets.values()))
+        assert budget.calls == spent and budget.grants["sub_tool_calls"] == 3
+        assert not service.records and service._pending_submission is None
+    finally:
+        agent._startup_cleanup.close()

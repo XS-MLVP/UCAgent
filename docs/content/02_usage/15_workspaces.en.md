@@ -1,7 +1,7 @@
 
 # Task Workspaces
 
-A management root contains task directories and an optional Global session. Supply the root and `--source` for new Single or Multi tasks. Resume using the task directory and DUT name. Relative paths default to the launch directory.
+A management root contains task directories and an optional Global session. Supply the root and `--source` for new Single or Multi tasks. Resume using the task directory and DUT name. You can also [restart a Super](00_lifecycle.md#super-resume) by management root and task ID. Relative paths default to the launch directory.
 
 ```text
 workspace/
@@ -22,7 +22,7 @@ Workspace identity records the directory’s purpose. Orchestration uses `kind=g
 
 Single and Super share one task sequence under the management root. Numbering starts at `task-1` without padding and continues as `task-2`, `task-20`, `task-1020`, and so on. The directory format is `task-<number>@<DUT>@<application-ID>@<workflow>[@<task-name>]`. The `@` delimiter preserves hyphens in names such as `toffee-ut`. Web, TUI and the filesystem show the same full directory name. APIs and Global commands use `task-N`.
 
-Use `WORKSPACE` to select the management root. Each `make test_Adder` creates a new task, prepares its inputs and starts it. To resume, set `CWD` to the existing task directory and supply the required launch options again.
+Use `WORKSPACE` to select the management root. Each `make test_Adder` creates a new task, prepares its inputs and starts it. To resume with Make, set `CWD` to the existing task directory.
 
 ```bash
 make as_master WORKSPACE=workspace
@@ -34,7 +34,7 @@ The example selects `examples/Adder` via `SRC` because this repository has multi
 
 All same-root tasks enter the Master queue. A direct submission neither creates Global nor uses its request budget.
 
-To resume, use `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'` with the actual task path. The task record supplies the mode, applications and configuration file when omitted. If no file was recorded, UCAgent looks for `config.yaml` in the task directory and then in `~/.ucagent/`. Relative paths passed to `--config` resolve from the caller’s directory. Make passes `CFG` and `APPLICATION` only when explicitly set. Resupply any required backend, output, interface, loop, service and temporary overrides. A rewind applies only to this execution.
+To resume, use `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'` with the actual task path. The task record supplies the mode, applications and configuration file when omitted. If no file was recorded, UCAgent looks for `config.yaml` in the task directory and then in `~/.ucagent/`. Relative paths passed to `--config` resolve from the caller’s directory. Make passes `CFG` and `APPLICATION` only when explicitly set. For Single, resupply any required backend, output, interface, loop, service and temporary overrides. Super inherits its last effective settings. Specify the interface and any adjustable settings for this run as needed. For a completed Super, include a starting stage such as `--force-stage-index 0` in `ARGS`. A rewind applies only to this execution.
 
 Before creating a task, run `ucagent workspace Adder --source examples/Adder --application toffee-ut:ut --agent-mode multi --preview` to check the backend, output, Skills, source digest, preparation options and quotas. Before resuming, use `ucagent workspace/task-1@Adder@toffee-ut@ut Adder --preview --tui --no-loop` to check the task, mode and effective choices. Preview allocates no ID and starts no service. `--explain-config current` only reports settings and their sources. Admission checks startup requirements and dispatch rechecks inputs and settings.
 
@@ -78,6 +78,7 @@ Each management root has its own numbering. To keep using current tasks, restart
 | --- | --- | --- |
 | Pause | `ucagent pause workspace task-1` | Request a pause at a safe boundary. The process stays alive. |
 | Continue | `ucagent continue workspace task-1` | Run the model loop in the current execution. |
+| Restart Super | `ucagent resume workspace task-1` | Restart an exited, unfinished Super in its workspace. For completed work, [select a stage](00_lifecycle.md#super-resume). |
 | Stop | `ucagent stop workspace task-1` | End this execution and keep the workspace, history and progress. |
 | Cancel | `ucagent cancel workspace task-1` | Withdraw a queued submission. Cancelling a resume restores the preceding execution. |
 | Delete permanently | `ucagent delete workspace task-1` | Review the execution ID and directory, then enter `y`. Scripts must explicitly pass `--yes`. |
