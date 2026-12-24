@@ -638,6 +638,14 @@ class RoutesMixin:
                     "first_seen": existing.get("first_seen", now),
                     "last_seen": now,
                 }
+            if tcp_url and not client_exit and request.state.managed_client == agent_id:
+                # Record readiness at registration. A fast worker can exit between
+                # two monitor ticks, and an old client cannot promote its replacement.
+                with self._launch_lock:
+                    task = next(self._tasks.select(client=agent_id, limit=1), None)
+                    if task and task.get("agent_role") == "super" and not task.get("resume_ready"):
+                        task["resume_ready"] = True
+                        self._save_db()
             self._mark_dirty()
             if is_client_exit:
                 _master_log(f"Agent '{agent_id}' exited ({exit_reason_value or 'exit'})")
@@ -997,21 +1005,20 @@ class RoutesMixin:
             return {mark + "/" + name: mark + prefix + "/" + name
                     for mark in ('"', "'") for name in ("api/", "workspace", "view/", "complete", "static/", "wave", "surfer")}
 
-        def check_public_launch(body):
+        def check_public_launch(body, *, resume=False):
             try:
                 validate_task_arguments(body.get("extra_args", []))
+                if {"client_launch", "task_environment", "worker", "child_access_key", "launch_config",
+                        "auxiliary_workflow", "effective_settings", "settings_digest", "submission_request"} & body.keys():
+                    raise ValueError("Private worker launch fields cannot be supplied through Web")
+                if body.get("submission_source") == "cli":
+                    raise ValueError("CLI submissions require the local management endpoint")
+                if not resume:
+                    from ucagent.runtime.task_contracts import validate_launch_fields, validate_public_overrides
+                    validate_launch_fields(body)
+                    validate_public_overrides(body)
             except ValueError as error:
-                raise HTTPException(400, str(error)) from error
-            if {"client_launch", "task_environment", "worker", "child_access_key", "launch_config", "auxiliary_workflow",
-                    "effective_settings", "settings_digest", "submission_request"} & body.keys():
-                raise HTTPException(400, "Private worker launch fields cannot be supplied through Web")
-            if body.get("override"):
-                from ucagent.core.task.profiles import is_protected_override
-                overrides = body["override"]
-                if not isinstance(overrides, dict) or any(is_protected_override(key) for key in overrides):
-                    raise HTTPException(400, "Cannot override task identity or management settings")
-            if body.get("submission_source") == "cli":
-                raise HTTPException(400, "CLI submissions require the local management endpoint")
+                raise HTTPException(400, f"重启失败：{error}" if resume else str(error)) from error
 
         @app.post("/api/tasks", summary="Create and start a managed task", dependencies=[Depends(_check_password)])
         def create_task(body: Dict[str, Any] = Body(default_factory=dict)):
@@ -1041,7 +1048,7 @@ class RoutesMixin:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             return {"status": "ok", "data": data}
 
-        @app.delete("/api/relaunch/ucagent-info", summary="Switch saved relaunch UCAgent info by config", dependencies=launch_dependencies)
+        @app.delete("/api/relaunch/ucagent-info", summary="Switch offline Single progress by configuration", dependencies=launch_dependencies)
         def clear_relaunch_ucagent_info(
             task_id: str = "",
             workspace_id: str = "",
@@ -1061,10 +1068,19 @@ class RoutesMixin:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             return {"status": "ok", "data": data}
 
-        @app.post("/api/relaunch", summary="Relaunch a completed managed task", dependencies=launch_dependencies)
+        @app.post("/api/relaunch/preview", dependencies=launch_dependencies)
+        def preview_relaunch(body: Dict[str, Any] = Body(default_factory=dict)):
+            """Validate a fenced request without creating an execution."""
+            check_public_launch(body, resume=True)
+            try:
+                return {"status": "ok", "data": self._run_relaunch(body, require_client=True, preview=True)}
+            except (KeyError, ValueError) as exc:
+                raise HTTPException(409 if isinstance(exc, StaleExecution) else 400, str(exc)) from exc
+
+        @app.post("/api/relaunch", summary="Resume a managed task after its process exits", dependencies=launch_dependencies)
         def relaunch_task(body: Dict[str, Any] = Body(default_factory=dict)):
-            """Resume a completed task in its existing workspace."""
-            check_public_launch(body)
+            """Start a new execution in the existing task workspace."""
+            check_public_launch(body, resume=True)
             try:
                 task = self._run_relaunch(body, require_client=True)
             except StaleExecution as exc:
@@ -1145,9 +1161,9 @@ class RoutesMixin:
                         if self.local_host:
                             self.local_host.last_use = time.monotonic()
                         if action == "preview" and (options.get("task_id") or options.get("sub_workspace")):
-                            return self._run_relaunch(options, require_client=True, preview=True)
+                            return self._run_relaunch(options, local_source=True, require_client=True, preview=True)
                         if action == "relaunch":
-                            return self._task_public(self._run_relaunch(options, require_client=True))
+                            return self._task_public(self._run_relaunch(options, local_source=True, require_client=True))
                         req = self._normalized_launch_request(options)
                         if action == "preview":
                             return self.management.preview(req, local_source=True)

@@ -1,4 +1,4 @@
-"""Completed task workspace discovery and relaunch validation."""
+"""Saved workspace discovery and execution restart validation."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from ucagent.runtime.workspace.access import saved_task
 
 
 class RelaunchMixin:
-    """Completed task workspace discovery and relaunch validation."""
+    """Saved workspace discovery and execution restart validation."""
 
     def _launched_task_for_agent_id(self, agent_id: str) -> Optional[Dict[str, Any]]:
         agent_id = str(agent_id or "").strip()

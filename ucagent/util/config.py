@@ -31,9 +31,13 @@ LAUNCH_CONFIG = ContextVar("ucagent_launch_config", default=None)
 
 def validate_launch_config(context):
     """Validate private launch transport without including its values in diagnostics."""
-    if (not isinstance(context, dict) or set(context) != {"layers", "overrides"}
+    if (not isinstance(context, dict) or set(context) - {"clear"} != {"layers", "overrides"}
             or not isinstance(context["layers"], list) or not isinstance(context["overrides"], list)):
         raise ValueError("Invalid private launch configuration; resubmit this task through Master")
+    if "clear" in context and (not isinstance(context["clear"], list) or any(
+            not isinstance(key, str) or not key.startswith(("common.agent.", "multi.super.agent.", "multi.sub.agent."))
+            for key in context["clear"])):
+        raise ValueError("Invalid private configuration reset")
     for layer in context["layers"]:
         if (not isinstance(layer, dict) or set(layer) != {"source", "kind", "values"}
                 or not isinstance(layer["source"], str) or layer["kind"] != "file"
@@ -1221,6 +1225,14 @@ def get_config(
             # disappears between Master admission and the child's final render.
             renderer.staged_root = root
         _merge_config_file(cfg, user_config_file_path, loaded_configs, renderer)
+
+    # A stopped execution may have inherited the absence of a setting. A later
+    # file edit must not silently insert it into the managed worker's projection.
+    for key in launch_context.get("clear", ()):
+        parent, _, field = key.rpartition(".")
+        section = cfg.get_value(parent)
+        if isinstance(section, Config) and section.has_attr(field):
+            delattr(section, field)
 
     # 7. set override values
     if renderer.pending and cfg_override:

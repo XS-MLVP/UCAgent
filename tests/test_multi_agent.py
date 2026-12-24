@@ -23,7 +23,7 @@ def stage(name, **extra):
     return dict(name=name, desc="Produce evidence", task=["Write the assigned output and submit"], **extra)
 
 
-def make_agent(tmp_path, *, stages=None, multi=True, config_overrides=None, no_history=True, **settings):
+def make_agent(tmp_path, *, stages=None, multi=True, config_overrides=None, no_history=True, force_stage_index=None, **settings):
     """Use production construction with framework-only resources in a temporary workspace."""
     cfg = {
         "applications": [], "common.agent.backend.key_name": "langchain", "common.agent.langfuse.enable": False,
@@ -40,7 +40,7 @@ def make_agent(tmp_path, *, stages=None, multi=True, config_overrides=None, no_h
     config_file = tmp_path / "test-launch.yaml"
     config_file.write_text("applications: []\n")
     agent = VerifyAgent(str(tmp_path), "DUT", None, config_file=str(config_file), cfg_override=cfg,
-                        no_embed_tools=True, no_history=no_history)
+                        no_embed_tools=True, no_history=no_history, force_stage_index=force_stage_index)
     return agent
 
 

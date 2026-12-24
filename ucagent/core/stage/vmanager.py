@@ -594,11 +594,11 @@ class StageManager(object):
         if not self.force_stage_index_explicit:
             return False
         saved_stage_index = self._safe_int(self.ucagent_info.get("stage_index", 0), 0)
-        if force_stage_index >= saved_stage_index:
+        if force_stage_index > saved_stage_index or (self._single and force_stage_index == saved_stage_index):
             return False
 
         warning(
-            f"Force stage index {force_stage_index} is earlier than saved stage index "
+            f"Reopening stage {force_stage_index} from saved stage index "
             f"{saved_stage_index}; clearing saved progress from stage {force_stage_index} onward."
         )
         self.ucagent_info = copy.deepcopy(self.ucagent_info)

@@ -802,7 +802,8 @@ def test_web_multi_resume_checks_staged_configuration(manual, monkeypatch):
     assert server._get_task(key)["client_id"] == task["client_id"]
     (root / "knobs.yaml").write_text(settings)
     response = client.post("/api/relaunch", json={**body, "env": {"WORKERS": "12"}})
-    assert response.status_code == 400 and "Business configuration changed" in response.text
+    assert response.status_code == 400
+    assert response.json()["detail"] == "重启失败：Unknown Super resume fields: env"
     assert server._get_task(key)["client_id"] == task["client_id"]
     replacement = server._run_relaunch(body)
     assert replacement["client_id"] != task["client_id"]

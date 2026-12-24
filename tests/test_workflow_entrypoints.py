@@ -46,6 +46,7 @@ def command(root, plugin, config, mode, *, orchestrated=False, resume=None):
         str(resume or root), "DUT", "--config", str(config), "--application", "multi-evidence:verify",
         "--override", "plugin.search_paths=" + json.dumps([str(plugin.parent)]),
         "--agent-mode", mode, "--exit-on-completion", "--loop", "--no-embed-tools",
+        *(["--force-stage-index", "0"] if resume and mode == "multi" else []),
         *([] if resume else ["--source", str(root)]),
         *(["--override", "launch.catalog.application_selectors=" + json.dumps([str(plugin)])] if orchestrated else [])]
 
@@ -416,11 +417,22 @@ def test_browser_launch_named_and_resume_once(offline_project, mode):
                 other.goto(page.url)
                 expect(other.locator("#existing-submit")).to_be_enabled()
                 assert len(writes) == 1 and client.task("task-1")["client_id"] == initial["client_id"]
+                if mode == "multi":
+                    for tab in (page, other):
+                        tab.locator("#resume-stage").fill("0")
+                        tab.once("dialog", lambda dialog: dialog.accept())
+                    page.locator("#resume-advanced summary").click()
+                    page.locator('[data-option="max_subs"]').fill("2")
+                    page.locator("#resume-preview").click()
+                    expect(page.locator("#existing-result")).to_contain_text("max_subs = 2")
+                    assert len(writes) == 1
                 page.locator("#existing-submit").click()
                 expect(page.locator("#existing-result a")).to_be_visible()
                 assert len(writes) == 2
                 body = writes[-1].post_data_json
-                assert set(body) == {"task_id", "workspace_id", "expected_client_id", "submission_key"}
+                changes = {"force_stage_index": 0, "max_subs": 2} if mode == "multi" else {}
+                assert set(body) == {"task_id", "workspace_id", "expected_client_id", "submission_key", *changes}
+                assert changes.items() <= body.items()
                 assert body["expected_client_id"] == initial["client_id"]
                 other.locator("#existing-submit").click()
                 expect(other.locator("#existing-result")).to_contain_text("Review current task")
@@ -714,6 +726,8 @@ def test_minimal_resume_and_conflicting_intent(offline_project, mode):
     [first] = list(client.tasks())
     path = Path(first["workspace_dir"])
     minimal = [sys.executable, str(ROOT / "ucagent.py"), str(path), "DUT"]
+    if mode == "multi":
+        minimal += ["--force-stage-index", "0"]
     preview = json.loads(invoke([*minimal, "--preview", "--no-loop", "--mcp-server",
                                  "--override", "runtime_options.agent_model_enabled=False"]).stdout)
     assert preview["task_id"] == first["task_id"] and preview["agent_mode"] == mode

@@ -33,5 +33,5 @@ class GlobalAgentService:
                 "Use task_name only when the user names a new task. "
                 "Respond to the current user request. Inspect existing Master tasks and reuse compatible work before creating a new task. "
                 "Use PauseWorkflowTask for stop or pause; use CancelWorkflowTask only for an explicit end, cancel, terminate or process shutdown. Apply each verb to its own task. If pause is unavailable, report the state without ending or restarting the task. "
-                "Use ContinueWorkflowTask for requests to continue, restart, recover or retry an existing task. Their status and accepted results arrive automatically; distinguish pending continuation from running work. Do not poll or declare completion early.\n"
+                "Use ContinueWorkflowTask for live Supers and Single tasks. Use ResumeWorkflowTask for an exited Super. Their status and accepted results arrive automatically; distinguish pending continuation from running work. Do not poll or declare completion early.\n"
                 + json.dumps({"catalog": self.list_workflows(), "tasks": self.context_tasks() if self.context_tasks else {}}, ensure_ascii=False))

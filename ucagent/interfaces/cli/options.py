@@ -250,6 +250,9 @@ def parse_launch_options(args) -> dict:
         init_cmds += args.icmd
 
     for key in ("loop", "loop_msg", "exit_on_completion", "no_embed_tools"):
+        # The directory CLI sends Super guidance once as the resume instruction.
+        if key == "loop_msg" and identity and identity["agent_mode"] == "multi":
+            continue
         value = getattr(args, key)
         if value is not None:
             args.override = _append_override(args.override, f"{scope}.launch.{key}", value)

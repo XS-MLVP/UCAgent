@@ -365,7 +365,7 @@ Super handles four kinds of operator input:
 
 - Plain text or `MessageWorkflowTask`: Supplemental guidance delivered at the next planning boundary without auto-resuming a paused task.
 - `chat "question"`: Read-only discussion that submits no plans, leaves pause reasons untouched, and consumes no stage planning revisions (still subject to per-call time and call-count limits).
-- Global and Super UIs: Run `/open TASK_ID` on Global home to open a Super. When a recovery issue is active, use `Resume`, `Reply`, `Add budget`, or `Review` on its status card (the first three also work via `/resume`, `/reply reply text`, and `/budget` on the Super page, though not on Global home).
+- Global and Super UIs: Run `/open TASK_ID` on Global home to open a Super. When a recovery issue is active, use `Resume`, `Reply`, `Add budget`, or `Review` on its status card. The first three actions also work via `/resume`, `/reply reply text`, and `/budget` on the Super page. On that page, `/resume` handles the current interruption. On Global home, `/resume TASK_ID` [restarts an exited Super](00_lifecycle.md#super-resume).
 - Console `workflow_recovery`: Inspects the current issue, budget, and available actions; `workflow_recover` submits a structured recovery request, for example:
 
 ```text
@@ -378,7 +378,7 @@ Pausing or exiting preserves the workspace and accepted progress: a clean shutdo
 
 - **Declared inputs and outputs unchanged**: Continue in the current stage.
 - **Changes confined to the current stage**: Recheck within the current stage.
-- **Changes affecting completed stages**: Reopen the earliest affected stage and invalidate later review, read, and Skill-completion evidence (existing files and batch progress stay intact for the original Checkers to reconcile; recovery reports changed files and the revalidation stage, or stays paused if files are unreadable). Restoring an already-reached stage skips repeating its entry commands and hooks. Global's `ContinueWorkflowTask` handles both live recovery and relaunching in the original workspace.
+- **Changes affecting completed stages**: Reopen the earliest affected stage and invalidate later review, read, and Skill-completion evidence (existing files and batch progress stay intact for the original Checkers to reconcile; recovery reports changed files and the revalidation stage, or stays paused if files are unreadable). Restoring an already-reached stage skips repeating its entry commands and hooks. Global uses `ContinueWorkflowTask` for a live Super and `ResumeWorkflowTask` after exit.
 
 Super persists its original task, recent feedback, unaccepted delegations, budgets, pending human actions, and guidance in its original workspace. After a relaunch, the first planning turn receives the saved feedback and continuation instructions (new instructions supplement rather than overwrite the original goal), while never auto-approving reviews, resetting consumption, or skipping final submission and acceptance. Global and Web share Master launch, queues, relaunch, logs, and result history, keeping TUI pages, layouts, and interactions intact; see [Global Agent](13_global_agent.md) for default sessions and continuation.
 

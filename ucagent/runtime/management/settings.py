@@ -53,6 +53,8 @@ def check_execution_settings(workspace, cfg, req, *, dispatch=False):
             req["effective_settings"] != settings or req.get("settings_digest") != effective.get("settings_digest")):
         raise ValueError("Task settings changed while queued. Review the configuration and submit again.")
     req.update(effective_settings=settings, settings_digest=effective["settings_digest"])
+    if "resume_state" in effective:
+        req["resume_state"] = effective["resume_state"]
 
 
 def submission_settings(workspace, cfg, req, workflow):
@@ -91,6 +93,13 @@ def submission_settings(workspace, cfg, req, workflow):
     if req["agent_role"] == "super":
         from ucagent.core.multi_agent.super_agent.contracts import load_settings
         load_settings(resolved, workspace)
+        from ucagent.runtime.management.resume import snapshot
+        state = snapshot(resolved, req)
+        if req.get("resume_patch") is not None:
+            base = req["resume_state"]
+            if state["protected"] != base["protected"] or state["plan"] != base["plan"]:
+                raise ValueError("Business configuration changed. Restore the original inputs, stage plan and protected settings.")
+        req["resume_state"] = state
     validate_backend_services(resolved, requested, mcp)
     rewind = req.get("force_stage_index")
     from ucagent.core.agent.stages import execution_order, stage_declarations
@@ -104,6 +113,8 @@ def child_launch_context(req, *, result_path=None):
     """Apply the profile, explicit worker settings and authoritative identity in that order."""
     mode = workflow_mode(req["agent_role"], requested=req.get("agent_mode"))
     context = deepcopy(validate_launch_config(req.get("execution_config", {"layers": [], "overrides": []})))
+    if "clear" in context:
+        raise ValueError("Only Master may reset inherited settings")
     # Only worker declarations may cross the session boundary. Generated identity comes last.
     scopes = worker_scopes(mode)
     for values in [*(layer["values"] for layer in context["layers"]), *context["overrides"]]:
@@ -116,10 +127,21 @@ def child_launch_context(req, *, result_path=None):
         if mode == "single":
             patch.update({"single.launch.loop": True, "single.launch.exit_on_completion": True})
         context["overrides"].insert(0, patch)
+    if req.get("resume_patch") is not None:
+        from ucagent.runtime.management.resume import ALLOWED
+        context["clear"] = sorted(ALLOWED - req["resume_patch"].keys())
+        context["overrides"].extend(deepcopy(req["resume_fixed"]))
+        # Config overrides reserve '@'. These values are already decoded.
+        context["overrides"].append({key: value.replace("@", "@@") if isinstance(value, str) else value
+                                     for key, value in req["resume_patch"].items()})
+        context["overrides"].append({"multi.super.launch.loop_msg": None})
     identity = {"runtime_options.agent_mode": mode}
     if mode == "multi":
         identity["agent_run.agent_role"] = "super"
     if result_path is not None:
+        if req.get("resume_parent"):
+            identity["agent_run.resume"] = {"goal": req["instruction"], "guidance": req.get("resume_message"),
+                                            "deferred": bool(req.get("submission_request", {}).get("owner_session_id"))}
         identity.update({"agent_run.task_id": req["task_id"], "agent_run.client_id": req["client_id"],
                          "agent_run.workspace_id": req["workspace_id"], "agent_run.result_path": str(result_path)})
     context["overrides"].append(identity)

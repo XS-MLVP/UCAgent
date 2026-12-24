@@ -29,7 +29,7 @@ One Global can run per management root, alongside multiple tasks. Each task dire
 
 First check whether only the interface closed or the task process also exited. If it is still running, return to the existing session.
 
-- **Global:** Reopen the original workspace, use `/agents` to find the task and enter `/continue task-1` with your own ID. If the task needs review or more budget, [resolve the pause first](11_multi_agent.md#issue-categories-pausing-and-recovery).
+- **Global:** Open the original workspace and use `/agents` to check the task ID and process state. Use `/continue task-1` for a Single or live Super and `/resume task-1` for an exited Super. To repeat completed Super work, [select a starting stage](00_lifecycle.md#super-resume). If the task needs review or more budget, [resolve the pause first](11_multi_agent.md#issue-categories-pausing-and-recovery).
 - **Single:** Confirm that the previous process and any external client have stopped, then reuse the original workspace, target name, workflow, configuration, `--backend`, and `--output`. To inspect progress before resuming, launch with `--tui` or `--human` and omit `--loop`. Verify the restored stage with `task_status`, then enter `loop` or let the external client continue. See [Recovery principles](02_assit.md#8-recovery-principles).
 
 ### Will a long task continue if I close the interface?

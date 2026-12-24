@@ -157,3 +157,50 @@ def manage_task(action, root, selector="", *, confirmed=False):
     print(json.dumps({key: result[key] for key in ("status", "deleted", "cancelled", "operation_id", "execution",
                                                    "process_status", "task_id") if key in result}, ensure_ascii=False))
     return 0
+
+
+def resume_task(root, task, *, preview=False, **options):
+    """Submit a fenced Super restart. A cold preview must never start a Master."""
+    from contextlib import redirect_stdout
+    import json
+    from uuid import uuid4
+    from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
+    from ucagent.runtime.management.continuation import continuation_request, continuation_preview
+    from ucagent.runtime.management.service import WorkflowAdmission
+    from ucagent.runtime.task_store import TaskStore
+    from ucagent.runtime.executions import execution_owner
+    from ucagent.util.config import get_config
+    from ucagent.util.workspace_identity import is_numbered_task_id
+
+    root = Path(root).expanduser().resolve()
+    if not root.is_dir() or management_root(root) != root or not is_numbered_task_id(task):
+        raise ValueError("Select an existing management root and task ID")
+    with redirect_stdout(sys.stderr):
+        client = MasterTaskClient.discover(root) if preview else ensure_master(root)
+        if client:
+            row = client.task(task)
+        else:
+            row, original = TaskStore.continuation_snapshot(root, task)
+        if not row or row.get("agent_role") != "super":
+            raise ValueError("Select a Super task")
+        body = dict(options, task_id=task, expected_client_id=row["client_id"])
+        if not client:
+            path = Path(row["workspace_dir"])
+            if (path.parent != root or path.is_symlink() or row["process_status"] not in {"stopped", "failed"}
+                    or "deleting" in row or (execution_owner(path) or {}).get("pid")):
+                raise ValueError("Wait for the original Super process to exit")
+            cfg = get_config(workspace=str(root), config_cwd=str(root), discovery=True)
+            status = {"task_id": task, "workspace_id": row["workspace_id"], "workspace": {"workspace_dir": str(path)}}
+            from ucagent.runtime.task_contracts import validate_relaunch_fields
+            validate_relaunch_fields(body, (row or {}).get("agent_role"), local_source=False)
+            req, _ = continuation_request(WorkflowAdmission(root, cfg), body, status, row, original)
+            result = continuation_preview(req, path)
+        elif preview:
+            result = client.local("preview", body)
+        else:
+            result = client.local("relaunch", {**body, "submission_key": uuid4().hex})
+            if result["process_status"] == "failed":
+                raise ValueError(result.get("launch_error") or result.get("error") or "Super startup failed")
+            result = {k: result[k] for k in ("task_id", "client_id", "process_status", "workspace_dir")}
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0

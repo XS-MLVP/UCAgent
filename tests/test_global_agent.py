@@ -172,8 +172,8 @@ class Client(MasterTaskClient):
             row = self.rows[body["task_id"]]
             assert row["client_id"] == body["expected_client_id"]
             row.update(client_id="client-2", process_status="waiting", task_outcome=None)
-            if "instruction" in body:
-                row["instruction"] = body["instruction"]
+            if row["agent_role"] == "super" and not body["retry_preparation"]:
+                row["resume_loop"] = body.get("loop", row.get("resume_loop", True))
         elif path.endswith("/stop"):
             row = self.rows[path.split("/")[-2]]
             row.update(process_status="stopping")
@@ -235,7 +235,8 @@ def test_exited_partial_task_relaunches_original_workspace(runtime):
     assert runtime.client.calls[-1][1] == "/api/relaunch"
     assert runtime.client.calls[-1][2]["expected_client_id"] == first["client_id"]
     assert runtime.client.calls[-1][2]["owner_session_id"] == str(runtime.root)
-    assert runtime.client.calls[-1][2]["execution_policy"]["max_parallel_supers"] == runtime.settings.management.max_parallel_supers
+    assert "execution_policy" not in runtime.client.calls[-1][2]
+    assert runtime.client.rows[first["task_id"]]["execution_policy"]["max_parallel_supers"] == runtime.settings.management.max_parallel_supers
 
 
 def test_accepted_result_reused_across_conversations(runtime):
@@ -290,7 +291,11 @@ def test_tools_use_canonical_schema_and_protected_recovery(runtime):
         assert to_mcp_tool(tool).parameters
     assert "workflow" in tools["StartWorkflowTask"].args_schema.model_fields
     assert set(tools["ContinueWorkflowTask"].args_schema.model_fields) == {"task_id", "message"}
-    assert len(tools) == 12
+    assert len(tools) == 13
+    resume_schema = to_mcp_tool(tools["ResumeWorkflowTask"]).parameters
+    assert resume_schema["required"] == ["task_id"]
+    assert resume_schema["properties"]["force_stage_index"]["minimum"] == 0
+    assert resume_schema["properties"]["loop"]["type"] == "boolean"
     assert set(tools["PauseWorkflowTask"].args_schema.model_fields) == {"task_id"}
     assert tools["AgentHistory"].args_schema.model_fields["limit"].default == 20
     task_id = start(runtime)["task_id"]
@@ -493,6 +498,7 @@ def test_start_super_reuses_the_continuation_path_and_delivers_instruction(runti
     row.update(process_status="stopped", task_outcome="failed", cmd_api={})
     retried = runtime.start_workflow(request, request_id="retry")
     assert retried["action"] == "starting" and retried["continuation"]["status"] == "pending"
+    assert row["instruction"] == "Verify" and runtime.client.calls[-1][2]["instruction"] == request.instruction
     assert "force_stage_index" not in runtime.client.calls[-1][2]
     row.update(process_status="running", execution="running", cmd_api={"status": "running"})
     runtime.tick()
@@ -608,8 +614,8 @@ def test_checker_circuit_change_does_not_discard_business_progress(runtime):
     assert second["task_id"] == first["task_id"]
 
 
-def test_continuation_uses_current_execution_declarations(runtime):
-    """Relaunch sends current scoped settings while preserving task/workspace identity."""
+def test_continuation_inherits_last_worker_declarations(runtime):
+    """Changed Global settings must not replace a saved execution implicitly."""
     from ucagent.core.agent.settings import resolve_agent_config
     from ucagent.util.config import Config
     runtime.cfg = resolve_agent_config(Config({"global": {"agent": {"cmd_timeout": 17}}}), "global")
@@ -620,12 +626,8 @@ def test_continuation_uses_current_execution_declarations(runtime):
         "multi": {"super": {"agent": {"cmd_timeout": 23}},
         "sub": {"agent": {"cmd_timeout": 7}}}}), "global")
     continued = start(runtime, request_id="new-execution-settings")
-    assert "config" in runtime.client.calls[-1][2]
-    current = runtime.client.calls[-1][2]["execution_config"]
-    assert current != original
-    assert "global" not in current["layers"][0]["values"]
-    assert current["layers"][0]["values"]["multi"]["super"]["agent"]["cmd_timeout"] == 23
-    assert current["layers"][0]["values"]["multi"]["sub"]["agent"]["cmd_timeout"] == 7
+    assert not {"config", "profile", "execution_config"}.intersection(runtime.client.calls[-1][2])
+    assert runtime.client.rows[first["task_id"]]["execution_config"] == original
     assert continued["task_id"] == first["task_id"]
     assert continued["workspace_id"] == first["workspace_id"]
     assert continued["client_id"] != first["client_id"]
@@ -726,3 +728,24 @@ def test_sub_event_visibility_is_bound_to_parent_scope_and_selected_sub(runtime)
                   {"sub_id": "sub-2"}, {"agent_role": "unknown"}):
         with pytest.raises(ValueError, match="outside"):
             runtime.require_visible({**child, **patch}, sub_id="sub-1")
+
+
+@pytest.mark.parametrize("transport", ["local", "mcp"])
+@pytest.mark.parametrize("options", [{}, {"force_stage_index": 0, "loop": False, "max_subs": 2}])
+def test_resume_tool_forwards_only_explicit_settings(runtime, transport, options):
+    import asyncio
+
+    task_id = start(runtime)["task_id"]
+    runtime.client.rows[task_id].update(process_status="stopped", cmd_api={})
+    tool = next(t for t in global_tools(tool_service(runtime)) if t.name == "ResumeWorkflowTask")
+    fields = {"task_id": task_id, **options}
+    with runtime.delivering({"id": "request-1", "request_id": "batch", "event_id": None}):
+        if transport == "mcp":
+            result = asyncio.run(to_mcp_tool(tool).run(fields, context=None))
+        else:
+            result = tool.invoke(fields)
+    assert isinstance(result, dict) and result["accepted"], result
+    [launch] = [call[2] for call in runtime.client.calls if call[1] == "/api/relaunch"]
+    assert launch.keys() == {"task_id", "expected_client_id", "submission_key", "request_id",
+                             "owner_session_id", "retry_preparation", *options}
+    assert options.items() <= launch.items()

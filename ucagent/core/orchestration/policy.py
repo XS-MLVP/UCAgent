@@ -63,10 +63,14 @@ def select_entry(catalog, settings, spec):
 
 def workflow_actions(row):
     """Return actions for the observed workflow, leaving final validation to the controller."""
-    if not row.get("orchestrated") or (row.get("task_outcome") == "succeeded" and row.get("evidence_status") == "accepted"):
+    if not row.get("orchestrated"):
         return []
     process = row.get("process_status")
     pending = row.get("continuation", {}).get("status") == "pending"
+    if process in {"stopped", "failed"} and row.get("agent_role") == "super":
+        return [] if pending else ["resume"]
+    if row.get("task_outcome") == "succeeded" and row.get("evidence_status") == "accepted":
+        return []
     if process in {"stopped", "failed"}:
         return [] if pending else ["continue"]
     if process in {"pending", "waiting", "preparing", "starting"}:

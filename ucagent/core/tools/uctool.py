@@ -53,6 +53,11 @@ class ForbidExtraArgModelBase(ArgModelBase):
 
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
 
+    def model_dump_one_level(self) -> dict[str, Any]:
+        """Preserve omitted fields until the tool's own schema applies its defaults."""
+        return {field.alias or name: getattr(self, name) for name, field in type(self).model_fields.items()
+                if name in self.model_fields_set}
+
 
 class UCTool(BaseTool):
     """Base class for UCAgent tools with additional functionality."""

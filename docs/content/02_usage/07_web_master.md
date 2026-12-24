@@ -191,9 +191,10 @@ Web 页面统一在 Launch 确认新建、续跑和重试准备。打开页面�
 
 1. 在 **Resume Task** 选择任务，或输入任务编号后点击 **Review current task**。核对 DUT、工作流、执行方式、目录、上一次执行编号和已存进度。若有阻塞提示，先按提示处理。要换 DUT、来源或工作流，请选择 **New Task**。
 2. 已停止或执行失败的任务，点击 **Resume Task** 续跑。留空沿用已存设置和进度。Single 可覆盖 **Backend** 和 **Configuration file**。已完成的 Single 直接恢复时不会重做已完成的工作。
-3. 要重开阶段，在提交前填写从 0 开始的 **Stage index**，例如第三阶段填 `2`。请先备份工作区。确认重开会重置该阶段和后续阶段的进度，相关阶段须重新验收。Super 仅在证据已通过验收时允许指定阶段，且必须填写 **Instruction**。
-4. 准备失败时，检查准备日志并排除原因，再点击 **Retry preparation**。确认后 Master 会归档失败目录并使用原输入重新准备。准备成功后自动进入执行队列。
-5. 回执保留任务编号，给出新的执行编号。点击 **Open task** 查看这次执行。若别处已启动新执行，旧链接和提交会提示冲突。点击 **Review current task** 重新核对，系统不会自动重发。若只丢失回执，在同一标签页保持参数不变再次提交，Master 用同一提交标识核对结果。
+3. Super 仍存活时用 **Continue**。进程退出后，可展开 **Launch options** 修改本次参数，留空继承上次有效设置。**Reload last config** 与 **Configuration file** 二选一，服务器上的相对路径从任务目录解析。点击 **Preview** 核对结果，或用 **Restore inherited settings** 清除本次参数。详见[重启规则](00_lifecycle.md#super-resume)。
+4. **Stage index** 从 0 开始，确认后重置该阶段和后续进度。已完成的 Super 必须指定阶段，未完成时可留空，或选择当前阶段及先前已通过且未跳过的阶段。**Instruction** 是本次可选指导。
+5. 准备失败时，检查准备日志并排除原因，再点击 **Retry preparation**。确认后 Master 会归档失败目录并使用原输入重新准备。准备成功后自动进入执行队列。
+6. 回执保留任务编号，给出新的执行编号。点击 **Open task** 查看这次执行。若别处已启动新执行，旧链接和提交会提示冲突。点击 **Review current task** 重新核对，系统不会自动重发。若只丢失回执，在同一标签页保持参数不变再次提交，Master 用同一提交标识核对结果。
 
 ### 4.1 新建任务
 
@@ -278,6 +279,8 @@ Single 使用已配置的进程或容器执行器，容器节点必须以相同�
 ### 4.4 Launch API
 
 内置页面统一在 Launch 提交，已授权的脚本仍可调用管理接口。`GET /api/task/{task_id}` 的 `actions.launch` 给出可用的预填链接。`GET /api/relaunch/status` 查询目标与阻塞原因。对已有执行，向 `POST /api/relaunch` 提交 `task_id`、`expected_client_id` 和本次 `submission_key`。准备重试另传 `retry_preparation=true`。遇到 HTTP 409 时重新读取并核对执行编号。
+
+Super 的预览与提交使用相同的参数校验。调用 `POST /api/relaunch/preview` 时传入任务编号、当前执行编号和本次要改的选项。省略的选项继承上次有效设置。已完成的任务须指定从 0 开始的 `force_stage_index`。可调配置可在 `override` 中使用点路径或嵌套对象。准备重试只提交目标、提交标识和重试标志。单独切换离线进度的 `DELETE /api/relaunch/ucagent-info` 仅适用于 Single。
 
 Launch 页面为每个任务分配独立的提交标识，批量提交时每一项也各有标识。若未收到回执，请在同一标签页用原表单重试。即使上传文件已被取走，Master 也会返回原提交的回执。如果任务已续跑，新建表单的原回执仍指向首次执行。收到回执后再次提交会发起新请求。丢失回执后若已刷新页面或修改参数，请先到 **Tasks** 核对。
 

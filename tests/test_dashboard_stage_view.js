@@ -337,5 +337,5 @@ test('saved progress resolves a target without submitting from a mounted CMD pag
   assert.match(p.context._launchTarget({task_id:'task-2'}),/sub_workspace=task-2%40DUT%40toffee-ut%40ut/);
   p.context._subWorkspace='/home/private/workspace';
   assert.throws(()=>p.context._launchTarget({task_id:'task-2'}),/saved task/);
-  assert.doesNotMatch(agentHtml,/submitRelaunch|relaunch-modal/);
+  assert.equal(requests.length, 1);
 });

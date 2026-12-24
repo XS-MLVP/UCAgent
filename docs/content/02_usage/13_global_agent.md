@@ -102,10 +102,10 @@ global:
 
 控制已有任务时，各个工具的语义分工明确：
 
-- **续跑与复用（`ContinueWorkflowTask` / `StartWorkflowTask`）**：对已有任务说“继续”“重启”“恢复”“再试一次”统一触发 `ContinueWorkflowTask(task_id, message="")`——保留原任务与已保存进度，必要时自动拉起进程，将新回复或补充要求放入 `message` 即可（无需手选进程或问题 ID）。`StartWorkflowTask` 找到唯一兼容的未完成任务时也走同一续跑路径，找到已验收任务则直接复用结果；存在多个兼容候选时需要指定 `task_id` 或 `workspace_id`，仅在无兼容任务或明确传入 `independent=true` 时才新建。
+- **续跑与复用**。对进程存活的 Super 使用 `ContinueWorkflowTask`，进程退出后使用 `ResumeWorkflowTask`。已完成的 Super 重跑时须明确指定 `force_stage_index`。Single 沿用 `ContinueWorkflowTask`。新回复或补充要求放入 `message`。`StartWorkflowTask` 找到唯一兼容的未完成任务时也走同一续跑路径，找到已验收任务则直接复用结果；存在多个兼容候选时需要指定 `task_id` 或 `workspace_id`，仅在无兼容任务或明确传入 `independent=true` 时才新建。
 - **异步状态与暂停/取消（`PauseWorkflowTask` / `CancelWorkflowTask` / `MessageWorkflowTask`）**：续跑操作返回 `pending`、`succeeded`、`blocked` 或 `cancelled`（表示控制动作本身的状态，与任务是否完成分开；Global 会自动跟进后续状态）。需要暂停时调用 `PauseWorkflowTask`（仅作用于已启动且未关闭的 Single 或 Super，会中断当前执行中的 Sub 并保留 Super 进程；排队或准备中的任务需等待启动完成或直接取消，暂停不可用时如实报告当前状态，不会偷偷改成结束或重拉起）；只有明确要求“结束”“取消任务”“终止进程”时才调用 `CancelWorkflowTask` 关闭 Single 或 Super 及其 Subs 并保留文件与历史。混合指令按任务拆开执行（如“停止 A，结束 B”分别调用 `PauseWorkflowTask(A)` 和 `CancelWorkflowTask(B)`）；`MessageWorkflowTask` 只补充指导，不触发续跑。
-- **请求预算与去重**：一条用户请求可关联多条工作流任务（由 `request_id` 归属并扣减启动预算），续跑、暂停与取消按消息、任务和操作去重（重放仅返回已有结果；取消后仍可用新的明确用户指令继续原任务，且不重置请求预算或失败计数）。若旧执行仍在关闭，新的续跑会等待旧进程退出（再次取消可撤回等待）；已完成的续跑记录不会因后续结束任务而被改写。
-- **自动通知边界**：状态通知可以推进用户预先交代的后续新任务，但不会自行继续、暂停或取消现有任务（包括不能借 `StartWorkflowTask` 绕过），遇到新中断时需由用户下达新指令。Global 重启后，未完成的控制操作标为 `blocked` 不再自动重放；在界面直接输入 `/continue TASK_ID`、`/pause TASK_ID` 或 `/stop TASK_ID` 每次均算作一次新操作。
+- **请求预算与去重**：一条用户请求可关联多条工作流任务（由 `request_id` 归属并扣减启动预算），续跑、暂停与取消按消息、任务和操作去重（重放仅返回已有结果；取消后仍可用新的明确用户指令继续原任务，且不重置请求预算或失败计数）。若 Super 仍在关闭，请等进程退出后再发起重启；已完成的续跑记录不会因后续结束任务而被改写。
+- **自动通知边界**：状态通知可以推进用户预先交代的后续新任务，但不会自行继续、暂停或取消现有任务（包括不能借 `StartWorkflowTask` 绕过），遇到新中断时需由用户下达新指令。Global 重启后，未完成的控制操作标为 `blocked` 不再自动重放；在界面直接输入 `/continue TASK_ID`、`/resume TASK_ID`、`/pause TASK_ID` 或 `/stop TASK_ID` 每次均算作一次新操作。
 
 Global 将控制记录保存在会话的 `session.sqlite3` 中。若控制记录引用无效，或已有收件箱缺少 `inbox_sequence.json`，请停止 Global，从已验证的备份恢复完整会话。一起恢复数据库和收件箱文件，避免消息编号重复或重复投递。
 
@@ -115,7 +115,7 @@ Global 将控制记录保存在会话的 `session.sqlite3` 中。若控制记录
 
 `--exit-on-completion` 等待已接收请求和结果通知处理结束、所有关联任务进入终态、Global 没有活动模型操作后才退出，并根据请求处理与任务结果设置退出码。Sub 提交或某个 Super 结束不会直接结束 Global。未启用时，完成后继续等待用户消息；挂起且仍存活的任务需要先按恢复规则处理。
 
-已入队的启动声明保存在 Master 的私有启动材料中；配置通过匿名文件描述符传给子进程，不进入 argv 或普通任务 JSON。`private_launch` 目录权限为 0700，材料文件为 0600，任务与历史记录仅保存引用；备份及恢复需包含这些材料，缺失时明确失败。历史任务仍引用的材料会保留，其余材料随持久化清理。`ContinueWorkflowTask` 创建新进程时使用当前 Global 的执行声明和显式覆盖，任务身份与业务恢复校验保持一致；这不会修改已运行的 Super。
+已入队的启动声明保存在 Master 的私有启动材料中；配置通过匿名文件描述符传给子进程，不进入 argv 或普通任务 JSON。`private_launch` 目录权限为 0700，材料文件为 0600，任务与历史记录仅保存引用；备份及恢复需包含这些材料，缺失时明确失败。历史任务仍引用的材料会保留，其余材料随持久化清理。重启 Super 时，Master 从任务的上一次有效执行继承设置，只应用本次明确指定的可调参数。
 
 ## DUT 选择与工作区准备
 
@@ -123,7 +123,7 @@ Global 将控制记录保存在会话的 `session.sqlite3` 中。若控制记录
 
 `StartWorkflowTask` 会按任务解析 DUT、工作流和准备参数：
 
-- **准备状态与超时**：进程状态依次为 `waiting → preparing → starting → running → stopped/failed`（`task_outcome` 和 `evidence_status` 单独记录业务结果与证据验收），准备阶段计入并发与 profile 资源配额，界面会实时展示进度。取消任务会终止准备命令，准备失败则不启动 Super；`ContinueWorkflowTask` 重试失败的准备时，会先把部分文件保留在原 client 的 `preparation/` 历史中再复用同一 task/workspace（不影响已运行任务的产物）。profile 的 `preparation_timeout` 默认为 900 秒。
+- **准备状态与超时**：进程状态依次为 `waiting → preparing → starting → running → stopped/failed`（`task_outcome` 和 `evidence_status` 单独记录业务结果与证据验收），准备阶段计入并发与 profile 资源配额，界面会实时展示进度。取消任务会终止准备命令，准备失败则不启动 Super；`ResumeWorkflowTask` 为 Super 重试失败的准备时，会先把部分文件保留在原 client 的 `preparation/` 历史中再复用同一 task/workspace（不影响已运行任务的产物）。profile 的 `preparation_timeout` 默认为 900 秒。
 - **常见工作流的准备方式**：`toffee-ut:ut` 会将原始 DUT 整理到 `<DUT>/` 并保留 README、RTL 与 include 相对路径（已有 ToffeeUT 工程保持原布局；也能识别平铺工作区根目录的 `<DUT>.v/.sv` 和 README），清点初始化后由 `BuildToffeeDUT` 调用 Picker/Verilator 生成 `{OUT}/dut/<DUT>/`；`formal:formal` 从原始 RTL 或 `<DUT>_RTL` 整理 `<DUT>/`，不带入 UT 测试和模拟器接口（所需 EDA 工具由操作者配置）；未声明准备钩子的工作流会安全复制源目录（跳过 `.ucagent`、`.git`、虚拟环境及越界软链接——例如增量 UT 应指向已有测试工作区）。
 - **准备日志**：Master 为每次执行单独保存 `.ucagent/master_db/task_history/<task_id>/<client_id>/preparation.log`（不受 `--log`、`--log-file`、`--msg-file` 控制）。可在 Web 任务日志、Super TUI Console 或 API `/api/task/<task_id>/logs?channel=preparation&client_id=<client_id>` 查看（加 `download=true` 下载完整文件）。重试会新建 client 目录并保留旧日志，失败通知中会附上准备阶段、退出码和日志路径。
 
@@ -158,7 +158,8 @@ Console 保留滚动位置和自动跟随状态。`clear` / Shift-Right 只清�
 | `/open TASK_ID` | 打开指定 Single 或 Super |
 | `/pause TASK_ID` | 暂停当前执行，保留 Single 或 Super 进程 |
 | `/stop TASK_ID` | 结束本次执行，关闭 Single 或 Super 及其 Subs，保留任务和历史 |
-| `/continue TASK_ID` | 保留已保存进度，继续原任务 |
+| `/continue TASK_ID` | 继续存活的 Super 或继续 Single |
+| `/resume TASK_ID [选项]` | 重启已退出的 Super，参见[重启规则](00_lifecycle.md#super-resume) |
 | `/help` | 查看 Global 界面命令 |
 | `q`、`quit`、`exit` 或 `Ctrl+Q` | 离开当前界面。输入命令可带 `/`。详情页返回上一级。 |
 | `/shutdown` | 关闭本地 Global 控制器，托管任务继续运行。 |
@@ -196,7 +197,8 @@ ucagent attach workspace --agent task-1 --sub stage-001-prepare-sub-001
 | ListAgents / AgentStatus | 分页查询任务摘要，或查询一个任务的当前详情与产物 |
 | AgentHistory | 分页查询执行/Sub 历史，按 client_id、sub_id 读取详情 |
 | MessageWorkflowTask | 向活动 Single 或 Super 投递补充指令 |
-| ContinueWorkflowTask | 继续原任务，需要时自动恢复进程 |
+| ContinueWorkflowTask | 继续存活的 Super 或继续 Single |
+| ResumeWorkflowTask | 重启已退出的 Super，可指定本次参数和起始阶段 |
 | PauseWorkflowTask | 停止或暂停当前工作，保留 Single 或 Super 进程 |
 | CancelWorkflowTask | 结束本次执行，关闭 Single 或 Super 及其 Subs，保留文件和历史 |
 | ReadAgentArtifact | 有界读取已验收产物，复核文件摘要 |
@@ -259,7 +261,7 @@ task-1@Adder@toffee-ut@ut@Adder/log/<run_id>/<client_id>/
 - **Super 与 Sub 页**：Super 保留 Mission / Messages / Console 布局，并在 Messages 上方显示执行状态卡（暂停时展开原因、当前规划消耗和可用操作，区分 Agent 报告、条件检查和调用证据；额度弹窗按明确增量提交追加，审核延续原有入口与版本校验）。Sub 只展示自身分配阶段、工具统计、工具结果与自身 Console，并在尝试结束后提示“交由 Super 处理”及父 Super 入口（在 Sub 输入框键入的文字会作为指导传给 Super）。
 - **快照与历史排序**：Sub 列表与历史按阶段、启动时间和序号排序（旧执行标为 `previous run`）。正常结束任务会等待 Sub 收尾并保存最终展示快照，结束后详情变为只读并停止计时；运行期间也会定期保存快照，若异常退出则显示最后一次保存的内容并标注最终快照不可用（已完成 Sub 保留原结果，未完成 Sub 按任务终态标为 `cancelled` 或 `interrupted`；展示快照不替代验收证据）。
 
-普通续跑使用 `ContinueWorkflowTask` 或 `/continue TASK_ID`（将用户回复放入 `message`；预算追加与正式审核仍走 Super 的操作入口，无法继续时会返回具体原因及下一步；若 Global 在续跑途中退出，重开后再次明确续跑即可，命令详见[多 Agent 的暂停与恢复](11_multi_agent.md#分类处理暂停与恢复)）。如需对已验收的某阶段强制重验，仍由操作者调用 Master `/api/relaunch` 并传入 `expected_client_id`、`force_stage_index` 和新 `instruction`。
+Super 进程仍在时用 `/continue TASK_ID`。退出后用 `/resume TASK_ID`，例如 `/resume task-1 --force-stage-index 0 --max-subs 3`。工具调用通过 `message` 提供本次指导。预算追加与正式审核仍走 [Super 操作入口](11_multi_agent.md#分类处理暂停与恢复)。
 
 
 ## 长时间运行与历史查询

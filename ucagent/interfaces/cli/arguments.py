@@ -159,7 +159,7 @@ def build_argument_parser(prog="ucagent", *, discovery=False, global_session=Fal
                     "  %(prog)s workspace Adder --source examples/Adder --application toffee-ut:ut --agent-mode multi")
     elif prog == "ucagent":
         examples = ("The default workflow for a new direct task is toffee-ut:ut.\n"
-                    "Subcommands: global, attach, tasks, pause, continue, stop, cancel, delete, clean-workspace. Use --list-apps to list applications.\n\n"
+                    "Subcommands: global, attach, tasks, pause, continue, resume, stop, cancel, delete, clean-workspace. Use --list-apps to list applications.\n\n"
                     + examples + "\n  %(prog)s toffee-ut workspace Adder --source examples/Adder"
                     "\n  %(prog)s --as-master\n  %(prog)s --list-apps")
     parser = _TaskArgumentParser(
@@ -514,7 +514,7 @@ def build_argument_parser(prog="ucagent", *, discovery=False, global_session=Fal
         "--force-stage-index",
         type=int,
         default=None,
-        help="Resume saved progress when omitted. An explicit index, including 0, resets saved data from that stage onward when rewinding."
+        help="Reset progress from a zero-based stage. Required for a completed Super. Otherwise omit to resume saved progress."
     )
 
     resources.add_argument(
@@ -731,6 +731,9 @@ def get_args(argv=None) -> argparse.Namespace:
     selector.add_argument("arguments", nargs=argparse.REMAINDER)
     parsed, leading_options = selector.parse_known_args(arguments)
     name, *remaining = parsed.arguments or [""]
+    if not global_session and not leading_options and name == "resume":
+        from .resume import resume_arguments
+        return argparse.Namespace(subcommand="resume", **resume_arguments(remaining))
     if not global_session and not leading_options and name in {"attach", "clean-workspace", "tasks", "pause", "continue", "stop", "cancel", "delete"}:
         from .attach import add_attach_arguments
 

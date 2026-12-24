@@ -1044,7 +1044,7 @@ def test_master_task_logs_show_normal_outer_logs_without_web_console_noise():
         assert "normal web console" not in logs["stderr"]
 
 
-def test_relaunch_ucagent_info_switches_between_config_backups():
+def test_offline_single_switches_progress_between_config_backups():
     with tempfile.TemporaryDirectory() as master_ws:
         server = MasterApiServer(workspace=master_ws)
         ws = ready_workspace(server)

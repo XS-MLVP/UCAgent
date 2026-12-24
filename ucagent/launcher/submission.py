@@ -95,7 +95,14 @@ def _local_request(request, args):
     if existing:
         if not args.config:
             payload.pop("config")
-        if args.loop_msg:
+        if mode == "multi":
+            if payload["force_stage_index"] is None:
+                del payload["force_stage_index"]
+            if request.log_file is not None or request.msg_file is not None:
+                raise ValueError("重启失败：Super log paths are managed per execution. Use --log.")
+            if request.log:
+                payload["log"] = True
+        if args.loop_msg is not None:
             payload["instruction"] = args.loop_msg
         if existing.get("prepared") is not True:
             raise ValueError("Task preparation is incomplete. Retry preparation or create a new task.")
@@ -295,6 +302,8 @@ def preview_cli(request, args):
             raise ValueError("The task already has an active controller")
         status = {"task_id": existing["task_id"], "workspace_id": existing["task_id"],
                   "workspace": {"workspace_dir": str(path)}}
+        from ucagent.runtime.task_contracts import validate_relaunch_fields
+        validate_relaunch_fields(payload, (row or {}).get("agent_role"), local_source=True)
         req, _ = continuation_request(admission, payload, status, row, original)
         return continuation_preview(req, path)
     return admission.preview(payload, local_source=True)

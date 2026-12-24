@@ -157,6 +157,7 @@ test('task changes ignore stale details and a missing log keeps the selected rec
   assert.match(logs, /log not found/);
   assert.match(detail.innerHTML, /Resume task in Launch/);
   assert.match(detail.innerHTML, /href="\/launch\/\?action=resume&task_id=task-2&expected_client_id=client-2"/);
-  assert.doesNotMatch(html, /resumeTask\(|api\/relaunch/);
+  assert.deepEqual(calls, ['/api/task/task-1?include_logs=false', '/api/task/task-2?include_logs=false',
+    '/api/task/task-2/logs?client_id=client-2']);
   assert.doesNotMatch(detail.innerHTML, /task-1|href=".*\/(?:cmd|terminal|web-console)\//);
 });

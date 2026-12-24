@@ -193,9 +193,10 @@ Use Launch to confirm new tasks, new executions and preparation retries. Opening
 
 1. Under **Resume Task**, select a task or enter its ID and click **Review current task**. Check the DUT, workflow, run mode, directory, previous execution ID and saved progress. Resolve any blockers shown. To change the DUT, source or workflow, choose **New Task**.
 2. Click **Resume Task** for a stopped or failed execution. Blank fields preserve saved settings and progress. Single allows **Backend** and **Configuration file** overrides. Resuming a completed Single does not repeat completed work.
-3. To reopen a stage, enter its zero-based **Stage index** before submitting. For example, enter `2` for the third stage. Back up the workspace first. Confirming resets that stage and all later stages, which must pass acceptance again. Reopening a Super stage requires accepted evidence and an explicit **Instruction**.
-4. If preparation failed, inspect the preparation log and fix the cause. Click **Retry preparation** and confirm. Master archives the failed directory and prepares the original inputs again. On success, the task automatically enters the execution queue.
-5. The receipt shows the same task ID and a new execution ID. Click **Open task** to inspect that execution. If another operator has started a different execution, stale links and submissions report a conflict. Click **Review current task** and check the details again. If only the receipt was lost, retry unchanged in the same tab so Master can reconcile the original submission.
+3. Use **Continue** for a live Super. After exit, expand **Launch options** to change settings. Blank fields inherit the last effective settings. Choose either **Reload last config** or **Configuration file**. Relative server paths resolve from the task directory. Click **Preview** to check the result or **Restore inherited settings** to clear changes. See [restart rules](00_lifecycle.md#super-resume).
+4. **Stage index** starts at 0. Confirmation resets that stage and all later progress. A completed Super requires a stage. For unfinished work, leave it blank or select the current stage or an earlier accepted, unskipped stage. **Instruction** provides optional guidance for this run.
+5. If preparation failed, inspect the preparation log and fix the cause. Click **Retry preparation** and confirm. Master archives the failed directory and prepares the original inputs again. On success, the task automatically enters the execution queue.
+6. The receipt shows the same task ID and a new execution ID. Click **Open task** to inspect that execution. If another operator has started a different execution, stale links and submissions report a conflict. Click **Review current task** and check the details again. If only the receipt was lost, retry unchanged in the same tab so Master can reconcile the original submission.
 
 ### 4.1 New Task
 
@@ -280,6 +281,8 @@ Single supports configured processes and containers. Container nodes need the ta
 ### 4.4 Launch API
 
 Built-in pages submit through Launch. Authorized scripts can still use the management APIs. When available, `actions.launch` in `GET /api/task/{task_id}` links to the prefilled form. Query `GET /api/relaunch/status` for eligibility and blockers. For a recorded execution, send `task_id`, `expected_client_id` and a per-request `submission_key` to `POST /api/relaunch`. Include `retry_preparation=true` for a preparation retry. On HTTP 409, read and review the current execution ID again.
+
+Super preview and submission use the same option checks. Send the task ID, current execution ID and only the changes for this run to `POST /api/relaunch/preview`. Omitted settings inherit their last effective values. Completed tasks require a zero-based `force_stage_index`. Use dotted keys or nested objects in `override` for adjustable settings. A preparation retry takes only the target, submission key and retry flag. Only Single supports switching offline progress through `DELETE /api/relaunch/ucagent-info`.
 
 The Launch page assigns a separate submission key to each task, including each batch entry. If a receipt is lost, retry the unchanged form in the same tab. Master returns the original receipt even after consuming the upload. If the task has since resumed, the original new-task receipt still identifies the first execution. After a receipt arrives, submitting again creates a new request. If you reload the page or change the inputs after losing a receipt, check **Tasks** first.
 

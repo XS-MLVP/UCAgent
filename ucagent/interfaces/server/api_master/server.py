@@ -893,7 +893,7 @@ class MasterApiServer(
                 default_args.pop("use_skill", None)
             default_args.pop("launch_mode", None)
             req = _merge_launch_default_args(req, default_args)
-        validate_launch_fields(req)
+        validate_launch_fields(req, internal=True)
         validate_task_arguments(req.get("extra_args", []))
         if "workflow" in req and not req.get("applications"):
             raise ValueError("Select the task with applications: [application-ID:workflow-name].")
@@ -1275,6 +1275,11 @@ class MasterApiServer(
                                                     "dut_name", "launch_mode"}}
         data = json.loads(json.dumps(public))
         data.update(super_display_name(task))
+        if request.get("resume_parent"):
+            state = request.get("resume_state")
+            values = state.get("values") if isinstance(state, dict) else None
+            if isinstance(values, dict) and type(values.get("multi.super.launch.loop")) is bool:
+                data["resume_loop"] = values["multi.super.launch.loop"]
         from ucagent.runtime.agent_view import task_summary
         summary = task_summary(task)
         if "deleting" in task:

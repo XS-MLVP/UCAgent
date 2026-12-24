@@ -410,7 +410,8 @@ def test_recovery_start_failure_retains_grant_and_actionable_pause(tmp_path, mon
         agent._startup_cleanup.close()
 
 
-def test_restart_preserves_sub_budget_and_rechecks_pending_file(tmp_path, monkeypatch):
+@pytest.mark.parametrize("restart_from", [None, 0])
+def test_restart_preserves_sub_budget_and_rechecks_pending_file(tmp_path, monkeypatch, restart_from):
     """Restart never erases a sub's usage or bypasses a saved prerequisite check."""
     agent = make_agent(tmp_path, stages=[stage("one", reference_files=["ready.txt"], output_files=["out/result.md"])])
     install_planner(agent, monkeypatch, confirm_external=True)
@@ -426,7 +427,8 @@ def test_restart_preserves_sub_budget_and_rechecks_pending_file(tmp_path, monkey
     used = next(iter(service._task_budgets.values())).attempts
     assert used == 1
     agent._startup_cleanup.close()
-    restored = make_agent(tmp_path, no_history=False, stages=[stage("one", reference_files=["ready.txt"], output_files=["out/result.md"])])
+    restored = make_agent(tmp_path, no_history=False, force_stage_index=restart_from,
+                          stages=[stage("one", reference_files=["ready.txt"], output_files=["out/result.md"])])
     try:
         service = restored.multi_agent
         assert service.issue["id"] == original_issue

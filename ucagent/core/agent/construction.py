@@ -475,6 +475,8 @@ def assemble_backend(agent, options):
         with agent.stage_manager.progress_update(), agent.multi_agent.driver.ownership():
             agent.stage_manager.load_stages()
             agent.multi_agent.restore_state()
+            if not agent.cfg.get_value("agent_run.resume.deferred") and agent.multi_agent.resume_guidance:
+                agent.multi_agent.queue_instruction(agent.multi_agent.resume_guidance)
             # A paused task compares its saved files before checker initialization can write.
             if agent.multi_agent.issue is None:
                 agent.stage_manager.init_current_stage()

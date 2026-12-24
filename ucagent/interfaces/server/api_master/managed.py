@@ -57,9 +57,12 @@ class ManagedWorkflowMixin:
                     req.pop(key, None)
                 req.update(loop_msg=req["instruction"], web_console=False, tui=False, human=False)
             return req
+        if req.get("resume_parent") and req.get("submission_request", {}).get("owner_session_id"):
+            # Global sends guidance only after the restored gate is visible. Keep the saved loop intent.
+            req["launch_config"]["overrides"].append({"multi.super.launch.loop": False})
         profile = WorkflowLaunchProfile.model_validate(req["profile"])
         # The child resolves its selected workflow before choosing its backend and launch policy.
-        req.update(loop_msg=req["instruction"], use_zip_workspace=False, no_history=False)
+        req.update(loop_msg=None if req.get("resume_parent") else req["instruction"], use_zip_workspace=False, no_history=False)
         for key in ("agent_mode", "backend", "no_embed_tools", "exit_on_completion", "loop"):
             req.pop(key, None)
         # The workflow and explicit task overrides decide Skill; host form defaults do not.
@@ -76,6 +79,8 @@ class ManagedWorkflowMixin:
             files = super_log_files(req["output_logs"], workspace, req["client_id"])
         # Raw launch flags must never redirect siblings into one shared file.
         req.update(log=bool(files), log_file=files.get("system"), msg_file=files.get("messages"))
+        if req.get("resume_parent") and req.get("client_launch"):
+            req["client_launch"].update(log=req["log"], log_file=req["log_file"], msg_file=req["msg_file"])
         return req
 
     def _archive_task(self, task):
@@ -92,9 +97,16 @@ class ManagedWorkflowMixin:
             req, workspace, config, override, config_cwd=config_cwd,
             environment=self._launch_environment(req) if req.get("submission_source") == "web" else None)
 
-    def _run_relaunch(self, body, *, require_client=False, preview=False):
-        return self.management.relaunch(
-            body, preview=preview, require_client=require_client, normalize=self._normalized_launch_request,
-            validate=self._validated_launch_context, launch=self._run_task_launch,
-            probe=self._probe_single, refresh=self._refresh_task_states,
-            remember_agent=self._remember_task_launch_agent, agent_status=self._agent_status)
+    def _run_relaunch(self, body, *, require_client=False, preview=False, local_source=False):
+        from ucagent.runtime.task_contracts import StaleExecution
+        try:
+            return self.management.relaunch(
+                body, preview=preview, require_client=require_client, local_source=local_source,
+                normalize=self._normalized_launch_request,
+                validate=self._validated_launch_context, launch=self._run_task_launch,
+                probe=self._probe_single, refresh=self._refresh_task_states,
+                remember_agent=self._remember_task_launch_agent, agent_status=self._agent_status)
+        except StaleExecution as error:
+            raise StaleExecution(f"重启失败：{error}") from error
+        except (ValueError, OSError, RuntimeError) as error:
+            raise ValueError(f"重启失败：{error}") from error

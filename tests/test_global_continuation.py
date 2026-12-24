@@ -32,13 +32,14 @@ def test_live_continue_recovers_once_without_relaunch(runtime):
     assert not any(c[1] == "/api/relaunch" for c in runtime.client.calls)
 
 
-def test_exited_continue_follows_relaunch_through_restored_pause(runtime):
+def test_exited_resume_follows_relaunch_through_restored_pause(runtime):
     """One user request covers process startup and the original saved interruption."""
     task_id, row = paused(runtime, stopped=True)
-    result = runtime.continue_workflow(task_id, "Fixed the missing file", request_id="user-continue", control_id="resume-1")
+    result = runtime.resume_workflow(task_id, "Fixed the missing file", request_id="user-continue", control_id="resume-1")
     assert result["action"] == "starting" and result["continuation"]["status"] == "pending"
     launch = runtime.client.calls[-1][2]
-    assert launch["execution_config"]["overrides"][-1] == {"multi.super.launch.loop": False}
+    assert not {"execution_config", "profile", "config"} & launch.keys()
+    assert launch["owner_session_id"] == str(runtime.root)
     assert result["workspace_dir"] == row["workspace_dir"]
     runtime.continue_workflow(task_id, request_id="duplicate-click")
     runtime.tick()
@@ -58,13 +59,13 @@ def test_exited_continue_follows_relaunch_through_restored_pause(runtime):
     assert len(notices) == 1 and '"status": "succeeded"' in notices[0]
     row.update(execution="waiting_human", recovery={"issue": {"id": "new-problem", "kind": "input"}})
     runtime.tick()
-    runtime.continue_workflow(task_id, "Fixed the missing file", request_id="user-continue", control_id="resume-1")
+    runtime.resume_workflow(task_id, "Fixed the missing file", request_id="user-continue", control_id="resume-1")
     assert len([c for c in runtime.client.calls if c[1] == "recover"]) == 1
     assert len(notices) == 2 and "new-problem" in notices[-1]
 
 
-def test_running_restart_keeps_process_and_delivers_new_guidance(runtime):
-    """Restart wording cannot stop an already active task or discard its instruction."""
+def test_running_continue_keeps_process_and_delivers_new_guidance(runtime):
+    """Continue sends guidance to the active task without stopping it."""
     task_id, row = paused(runtime)
     row.update(execution="running", recovery={})
     result = runtime.continue_workflow(task_id, "Also check reset", request_id="restart")
@@ -110,7 +111,7 @@ def test_async_recovery_observes_original_operation(runtime, monkeypatch, state)
 def test_cancel_withdraws_pending_continuation(runtime):
     """Cancellation cannot be undone by the next reconciliation tick."""
     task_id, row = paused(runtime, stopped=True)
-    runtime.continue_workflow(task_id)
+    runtime.resume_workflow(task_id)
     runtime.cancel_workflow(task_id)
     row["process_status"] = "stopped"
     runtime.tick()
@@ -122,7 +123,7 @@ def test_cancel_withdraws_pending_continuation(runtime):
 def test_reopening_global_requires_fresh_instruction_for_pending_continuation(runtime):
     """Saved pending work cannot silently recover a pause after Global has restarted."""
     task_id, row = paused(runtime, stopped=True)
-    runtime.continue_workflow(task_id, request_id="before-restart")
+    runtime.resume_workflow(task_id, request_id="before-restart")
     restored = GlobalSession(runtime.workspace, settings=runtime.settings, catalog=runtime.catalog, client=runtime.client)
     row.update(process_status="running", cmd_api={"status": "running"})
     restored.tick()
@@ -133,10 +134,10 @@ def test_reopening_global_requires_fresh_instruction_for_pending_continuation(ru
 
 
 def test_preparation_retry_is_selected_from_master_state(runtime):
-    """Continue needs no separate preparation-retry argument from the model."""
+    """Resume selects preparation retry from the task state reported by Master."""
     task_id, row = paused(runtime, stopped=True)
     row.update(workflow_preparation={"status": "failed"}, recovery={})
-    result = runtime.continue_workflow(task_id)
+    result = runtime.resume_workflow(task_id)
     assert result["continuation"]["status"] == "pending"
     assert runtime.client.calls[-1][2]["retry_preparation"] is True
     row.update(process_status="failed", preparation_failure={"phase": "compile"})
@@ -184,7 +185,7 @@ def test_cli_startup_default_text_is_not_an_answer_to_restored_question(runtime,
 def test_pending_request_does_not_silently_discard_a_different_message(runtime):
     """Repeated continuation is idempotent, but supplemental guidance must be acknowledged."""
     task_id, _ = paused(runtime, stopped=True)
-    runtime.continue_workflow(task_id, "First reply", request_id="first")
+    runtime.resume_workflow(task_id, "First reply", request_id="first")
     result = runtime.continue_workflow(task_id, "New guidance", request_id="second")
     assert result["accepted"] is False and "MessageWorkflowTask" in result["next_action"]
     assert len([c for c in runtime.client.calls if c[1] == "/api/relaunch"]) == 1
@@ -229,8 +230,8 @@ def test_master_client_preserves_resume_message_and_operation_identity(monkeypat
     assert [row[1] for row in calls] == ["cmd", "operations/op-1", "cmd"]
 
 
-def test_closing_global_prevents_late_continuation_after_process_drain(runtime):
-    """A continuation waiting on shutdown cannot relaunch after Global itself closes."""
+def test_closing_global_interrupts_pending_continue(runtime):
+    """Closing Global interrupts the pending control and prevents further commands."""
     task_id, row = paused(runtime)
     row["process_status"] = "stopping"
     assert runtime.continue_workflow(task_id)["continuation"]["status"] == "pending"
@@ -240,3 +241,73 @@ def test_closing_global_prevents_late_continuation_after_process_drain(runtime):
     assert not any(c[1] == "/api/relaunch" for c in runtime.client.calls)
     with pytest.raises(RuntimeError, match="closing"):
         runtime.continue_workflow(task_id)
+
+
+def test_explicit_resume_never_stops_a_live_super_or_continues_an_exited_one(runtime):
+    task_id, row = paused(runtime)
+    result = runtime.resume_workflow(task_id, max_subs=3)
+    assert not result["accepted"] and result["error_code"] == "RESUME_FAILED"
+    row.update(process_status="stopped", cmd_api={})
+    with pytest.raises(ValueError, match="ResumeWorkflowTask"):
+        runtime.continue_workflow(task_id)
+    assert not any(c[1] in {"/api/relaunch", "recover", "/stop"} for c in runtime.client.calls)
+    row.update(task_outcome="succeeded", evidence_status="accepted", recovery={})
+    result = runtime.resume_workflow(task_id, force_stage_index=0, max_subs=3, loop=False)
+    assert result["action"] == "starting"
+    launch = runtime.client.calls[-1][2]
+    assert launch["force_stage_index"] == 0 and launch["max_subs"] == 3 and launch["loop"] is False
+    assert not {"profile", "execution_config", "config"} & launch.keys()
+
+
+def test_resume_without_loop_waits_for_operator_and_does_not_recover(runtime):
+    task_id, row = paused(runtime, stopped=True)
+    assert runtime.resume_workflow(task_id, loop=False, control_id="once")["action"] == "starting"
+    row.update(process_status="running", cmd_api={"status": "running"}, instance="ready")
+    runtime.tick()
+    assert runtime.agent_status(task_id)["continuation"]["action"] == "started"
+    assert not any(c[1] in {"recover", "resume"} for c in runtime.client.calls)
+    assert runtime.resume_workflow(task_id, loop=True, control_id="once")["error_code"] == "CONTROL_CONFLICT"
+
+
+def test_invalid_resume_receipt_keeps_the_admitted_execution(runtime, monkeypatch):
+    task_id, row = paused(runtime, stopped=True)
+    relaunch = runtime.client.relaunch
+
+    def missing_loop(payload):
+        task = dict(relaunch(payload))
+        task.pop("resume_loop")
+        return task
+
+    monkeypatch.setattr(runtime.client, "relaunch", missing_loop)
+    result = runtime.resume_workflow(task_id, control_id="once")
+    assert result["client_id"] == row["client_id"] == "client-2"
+    assert result["error_code"] == "CONTINUATION_BLOCKED"
+    assert "loop" in result["next_action"]
+    row.update(process_status="running", cmd_api={"status": "running"}, instance="ready")
+    runtime.tick()
+    assert runtime.resume_workflow(task_id, control_id="once")["duplicate"]
+    assert len([c for c in runtime.client.calls if c[1] == "/api/relaunch"]) == 1
+    assert not any(c[1] in {"recover", "resume"} for c in runtime.client.calls)
+
+
+def test_attached_resume_validates_options_before_submitting(runtime):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from ucagent.interfaces.server.api_cmd.session_routes import register_session_routes
+
+    task_id, row = paused(runtime, stopped=True)
+    app = FastAPI()
+    register_session_routes(app, SimpleNamespace(host_control=SimpleNamespace(agent_sessions=runtime)))
+    body = {"action": "resume", "task_id": task_id, "client_id": row["client_id"], "session_id": "page"}
+    with TestClient(app) as client:
+        for extra in ({"unknown": 1}, {"options": None}, {"options": {"loop": 1}},
+                      {"options": {"unknown": None}}, {"options": {"force_stage_index": None}},
+                      {"options": {"config": "a.yaml", "reload_config": True}}):
+            result = client.post("/api/session/action", json={**body, **extra})
+            assert result.status_code == 400 and "重启失败" in result.text
+            assert row["client_id"] == "client-1"
+        changes = {"max_subs": 3, "loop": False, "instruction": "Check output"}
+        response = client.post("/api/session/action", json={**body, "options": changes})
+        assert response.status_code == 200 and response.json()["client_id"] == "client-2"
+        launches = [call[2] for call in runtime.client.calls if call[1] == "/api/relaunch"]
+        assert len(launches) == 1 and changes.items() <= launches[0].items()

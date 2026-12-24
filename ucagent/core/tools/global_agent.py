@@ -3,7 +3,7 @@ from typing import Any, Literal
 from pydantic import Field
 from ucagent.core.tools.uctool import UCTool, EmptyArgs
 from ucagent.core.orchestration.session_contracts import OrchestrationRequest
-from ucagent.core.task.contracts import StrictContract
+from ucagent.core.task.contracts import StrictContract, SuperResumeOptions
 
 class DUTArgs(StrictContract):
     """Filter candidate DUT names without selecting a workflow."""
@@ -36,9 +36,12 @@ class MessageArgs(AgentArgs):
     message: str = Field(min_length=1, max_length=32000, description="Supplemental instruction for a Single or Super.")
 
 class ContinueArgs(AgentArgs):
-    """Continue the original task; process recovery is selected by the runtime."""
+    """Continue a live Super in its current process or continue a Single."""
     message: str = Field(default="", max_length=32000,
         description="User reply or new guidance to apply while continuing the task.")
+
+class ResumeArgs(ContinueArgs, SuperResumeOptions):
+    """Restart a stopped Super with sparse execution options."""
 
 class ArtifactArgs(AgentArgs):
     """Read a bounded artifact version from an accepted execution."""
@@ -57,6 +60,9 @@ class GlobalTool(UCTool):
             if self.action == "list_workflows": return self.service.list_workflows()
             if self.action == "list_launch_profiles": return self.service.list_launch_profiles()
             if self.action == "start_workflow": kwargs = {"request": OrchestrationRequest.model_validate(kwargs)}
+            if self.action == "resume_workflow":
+                # LangChain fills omitted options after the schema validates explicit inputs.
+                kwargs = {name: value for name, value in kwargs.items() if value is not None}
             if self.service.execute is None:
                 raise RuntimeError("Global session is not ready")
             return self.service.execute(self.action, **kwargs)
@@ -75,14 +81,15 @@ def global_tools(service):
         ("ListDUTs", "Find DUT sources and prepared workspaces. Use exact source_workspace when names are ambiguous.", DUTArgs, "list_duts"),
         ("ListWorkflows", "List available workflow purposes, inputs and outputs.", EmptyArgs, "list_workflows"),
         ("ListLaunchProfiles", "List trusted workflow execution profiles.", EmptyArgs, "list_launch_profiles"),
-        ("StartWorkflowTask", "Start a workflow in single or multi mode. A user-specified task_name selects or creates that named task. Reuse and continue a compatible unfinished task, reuse accepted results, or prepare a new task when needed. For a known task, use ContinueWorkflowTask. Status and completion arrive automatically; do not poll.", OrchestrationRequest, "start_workflow"),
+        ("StartWorkflowTask", "Start a workflow in single or multi mode. A user-specified task_name selects or creates that named task. Reuse and continue a compatible unfinished task, reuse accepted results, or prepare a new task when needed. For a known Super, use ContinueWorkflowTask while live or ResumeWorkflowTask after exit. Status and completion arrive automatically; do not poll.", OrchestrationRequest, "start_workflow"),
         ("ListAgents", "Inspect Single and Super tasks. Match user names to the returned IDs and ask if ambiguous. Follow cursor when has_more is true; use AgentStatus for details.", AgentListArgs, "list_agents"),
         ("AgentStatus", "Inspect one Agent's current stage, errors, requested output and accepted artifacts.", AgentStatusArgs, "agent_status"),
         ("AgentHistory", "Read execution or Sub history in pages; select client_id and sub_id for an exact archived result.", AgentHistoryArgs, "agent_history"),
-        ("ContinueWorkflowTask", "Continue or restart the original Single or Super task with saved progress. Running tasks keep running; exited processes are relaunched automatically. Supply any user reply in message. After cancellation, a new user instruction can continue the task; notifications cannot authorize continuation. Follow-up status arrives automatically. Budget grants and reviews use operator controls.", ContinueArgs, "continue_workflow"),
-        ("PauseWorkflowTask", "Stop or pause current work while keeping the Single or Super process available. Use for stop, pause, or stop for now; the user need not explicitly ask to keep the process. Active Subs are interrupted; ContinueWorkflowTask resumes saved progress. If pause is unavailable, report that state; never substitute CancelWorkflowTask or restart the task to pause it. Notifications do not authorize pausing.", AgentArgs, "pause_workflow"),
+        ("ContinueWorkflowTask", "Continue a live Super or continue a Single. For an exited Super use ResumeWorkflowTask. Supply any user reply in message. Only a new user instruction authorizes continuation after cancellation. Follow-up status arrives automatically. Budget grants and reviews use operator controls.", ContinueArgs, "continue_workflow"),
+        ("ResumeWorkflowTask", "Restart an exited Super in its workspace. Omit unchanged settings. Use reload_config or config only on explicit request. Completed work requires a user-selected force_stage_index (zero-based). Unfinished work can resume or rewind. Never stop a live task to restart it.", ResumeArgs, "resume_workflow"),
+        ("PauseWorkflowTask", "Stop or pause current work while keeping the Single or Super process available. Use for stop, pause, or stop for now; the user need not explicitly ask to keep the process. Pausing interrupts active Subs. Use ContinueWorkflowTask while the paused process is live. If pause is unavailable, report that state; never substitute CancelWorkflowTask or restart the task to pause it. Notifications do not authorize pausing.", AgentArgs, "pause_workflow"),
         ("MessageWorkflowTask", "Queue guidance for the next planning boundary; this does not resume a paused task.", MessageArgs, "message_workflow"),
-        ("CancelWorkflowTask", "End the current execution and shut down the Single or the Super and its Subs only when the user explicitly requests end, cancel, terminate, or process shutdown. A plain stop or pause request uses PauseWorkflowTask. Interpret each task separately in a mixed request. Files and history remain; ContinueWorkflowTask can relaunch later. Shutdown is asynchronous; report the returned state. Notifications do not authorize ending execution.", AgentArgs, "cancel_workflow"),
+        ("CancelWorkflowTask", "End the current execution and shut down the Single or the Super and its Subs only when the user explicitly requests end, cancel, terminate, or process shutdown. A plain stop or pause request uses PauseWorkflowTask. Interpret each task separately in a mixed request. Files and history remain; ResumeWorkflowTask can restart an exited Super later. Shutdown is asynchronous; report the returned state. Notifications do not authorize ending execution.", AgentArgs, "cancel_workflow"),
         ("ReadAgentArtifact", "Read an accepted output, rechecking its digest.", ArtifactArgs, "read_agent_artifact"),
     ]
     return [GlobalTool(name=n, description=d, args_schema=s, action=a, service=service) for n,d,s,a in specs]

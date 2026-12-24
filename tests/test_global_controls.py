@@ -37,7 +37,7 @@ def test_cancel_then_new_control_in_same_request(runtime, pending):
     assert old['continuation']['status'] == ('cancelled' if pending else 'succeeded')
     assert first['continuation']['status'] == ('pending' if pending else 'succeeded')
     assert not any(c[1] == '/api/relaunch' for c in runtime.client.calls)
-    result = runtime.continue_workflow(task_id, request_id='batch', control_id='continue-2')
+    result = runtime.resume_workflow(task_id, request_id='batch', control_id='continue-2')
     assert result['accepted'] and result['action'] == 'starting'
     assert runtime.client.calls[-1][2]['request_id'] == 'batch'
     assert len([c for c in runtime.client.calls if c[1] == '/api/relaunch']) == 1
@@ -62,7 +62,7 @@ def test_three_duts_share_request_but_only_c_restarts(runtime):
     task_id = rows[2]['task_id']
     runtime.cancel_workflow(task_id, control_id='cancel-C')
     runtime.client.rows[task_id].update(process_status='stopped', exit_code=-15)
-    result = runtime.continue_workflow(task_id, request_id='batch', control_id='message-2')
+    result = runtime.resume_workflow(task_id, request_id='batch', control_id='message-2')
     assert result['accepted']
     for task in rows[:2]:
         assert runtime.client.rows[task['task_id']] == before[task['task_id']]
@@ -93,8 +93,8 @@ def test_control_conflict_does_not_change_original_message(runtime):
     assert len([c for c in runtime.client.calls if c[1] == 'guide']) == 1
 
 
-def test_stop_drain_then_continue_and_cancel_again(runtime):
-    """Continuation waits for stop completion and a second cancellation prevents a late launch."""
+def test_cancel_pending_continue_then_explicitly_resume_after_exit(runtime):
+    """Cancel withdraws a pending Continue. Only a fresh Resume requests a new execution."""
     task_id, row = running(runtime)
     runtime.cancel_workflow(task_id)
     assert runtime.continue_workflow(task_id, control_id='resume')['continuation']['status'] == 'pending'
@@ -104,7 +104,7 @@ def test_stop_drain_then_continue_and_cancel_again(runtime):
     row.update(process_status='stopped', cmd_api={})
     runtime.tick()
     assert not any(c[1] == '/api/relaunch' for c in runtime.client.calls)
-    runtime.continue_workflow(task_id, control_id='resume-new')
+    runtime.resume_workflow(task_id, control_id='resume-new')
     assert len([c for c in runtime.client.calls if c[1] == '/api/relaunch']) == 1
 
 
@@ -121,7 +121,7 @@ def test_reopening_blocks_pending_but_preserves_terminal_controls(runtime):
         replay = restored.continue_workflow(task_id, request_id='batch', control_id='second')
         assert replay['error_code'] == 'CONTROL_INTERRUPTED' and not replay['accepted']
         assert not any(c[1] == '/api/relaunch' for c in runtime.client.calls)
-        assert restored.continue_workflow(task_id, request_id='batch', control_id='third')['accepted']
+        assert restored.resume_workflow(task_id, request_id='batch', control_id='third')['accepted']
     finally:
         restored.close()
 
@@ -131,7 +131,7 @@ def test_concurrent_controls_relaunch_exactly_once(runtime):
     task_id, row = running(runtime)
     row.update(process_status='stopped', cmd_api={})
     with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(lambda identity: runtime.continue_workflow(task_id, control_id=identity),
+        results = list(pool.map(lambda identity: runtime.resume_workflow(task_id, control_id=identity),
                                 ['same', 'same', 'other', 'another']))
     assert len([c for c in runtime.client.calls if c[1] == '/api/relaunch']) == 1
     assert sum(r['duplicate'] for r in results) == 1
@@ -165,13 +165,14 @@ def test_mcp_thread_uses_live_delivery_not_captured_request(runtime):
             assert pool.submit(invoke).result()['duplicate']
         runtime.cancel_workflow(task_id)
         row.update(process_status='stopped', cmd_api={})
+        tool = next(t for t in global_tools(tool_service(runtime)) if t.name == 'ResumeWorkflowTask')
         with runtime.delivering({'id': 'message-2', 'request_id': 'batch', 'event_id': None}):
             assert pool.submit(invoke).result()['accepted']
         assert pool.submit(invoke).result()['error_code'] == 'NO_ACTIVE_USER_TURN'
     assert runtime.client.calls[-1][2]['request_id'] == 'batch'
 
 
-@pytest.mark.parametrize('action', ['continue_workflow', 'cancel_workflow'])
+@pytest.mark.parametrize('action', ['continue_workflow', 'resume_workflow', 'cancel_workflow'])
 def test_notifications_cannot_control_tasks(runtime, action):
     """Automatic notifications carry context but never grant a fresh control operation."""
     before = len(runtime.client.calls)
@@ -211,17 +212,18 @@ def test_new_control_does_not_reset_request_budget(runtime, tmp_path):
     def launch(request):
         """Run the real budget gate before the simulated process launch."""
         request = copy.deepcopy(request)
-        request['execution_policy']['max_runs_per_request'] = 1
+        request['execution_policy'] = {'max_runs_per_request': 1}
+        request['profile'] = row['profile']
         requests.append(request)
         store.charge(request)
         return original(request)
     runtime.client.relaunch = launch
     try:
         row.update(process_status='stopped', cmd_api={})
-        runtime.continue_workflow(task_id, request_id='batch', control_id='one')
+        runtime.resume_workflow(task_id, request_id='batch', control_id='one')
         runtime.cancel_workflow(task_id)
         row.update(process_status='stopped', cmd_api={})
-        result = runtime.continue_workflow(task_id, request_id='batch', control_id='two')
+        result = runtime.resume_workflow(task_id, request_id='batch', control_id='two')
         assert not result['accepted'] and 'persistent launch budget' in result['next_action']
         assert requests[0]['submission_key'] != requests[1]['submission_key']
         assert requests[0]['request_id'] == requests[1]['request_id'] == 'batch'
@@ -229,12 +231,14 @@ def test_new_control_does_not_reset_request_budget(runtime, tmp_path):
         store.db.close()
 
 
-def test_invalid_saved_control_reference_is_not_silently_ignored(runtime):
-    """Incomplete saved control identities fail before Global can grant new authority."""
-    task_id = start(runtime)['task_id']
-    runtime.references[task_id]['continuation_id'] = 'missing-control'
+def test_saved_control_must_belong_to_its_task(runtime):
+    """A valid control key for another task cannot authorize continuation."""
+    task_id, _ = running(runtime)
+    runtime.continue_workflow(task_id)
+    other = start(runtime, independent=True)["task_id"]
+    runtime.references[other]["continuation_id"] = runtime.references[task_id]["continuation_id"]
     runtime.save()
-    with pytest.raises(ValueError, match='invalid control references'):
+    with pytest.raises(ValueError, match="invalid control references"):
         GlobalSession(runtime.workspace, settings=runtime.settings, catalog=runtime.catalog, client=runtime.client)
 
 
@@ -286,9 +290,11 @@ def test_uncertain_stop_preserves_withdrawal_and_does_not_reissue(runtime, monke
     assert not any(c[1] == '/api/relaunch' for c in runtime.client.calls)
 
 
-@pytest.mark.parametrize("invalid", [{"continuation": {"status": "pending"}}, {"continuation_id": "missing"}])
+@pytest.mark.parametrize("invalid", [
+    {"unexpected": 1}, {"settled": "false"}, {"request_id": ""}, {"continuation_id": "missing"},
+])
 def test_invalid_control_references_require_recovery(runtime, invalid):
-    """Reject embedded and dangling controls without modifying stored references or starting tasks."""
+    """Reject malformed references without modifying the journal or starting tasks."""
     from ucagent.util.record_store import RecordDatabase
     task_id = start(runtime)["task_id"]
     runtime.references[task_id].update(invalid)
@@ -305,8 +311,8 @@ def test_invalid_control_references_require_recovery(runtime, invalid):
         db.close()
 
 
-def test_continue_during_stop_launches_after_drain(runtime):
-    """One new continuation waits for process shutdown, then launches once without resubmission."""
+def test_continue_during_stop_never_launches_after_drain(runtime):
+    """Continue never grants permission to replace a stopped process."""
     task_id, row = running(runtime)
     runtime.cancel_workflow(task_id)
     result = runtime.continue_workflow(task_id, control_id='after-stop')
@@ -316,8 +322,9 @@ def test_continue_during_stop_launches_after_drain(runtime):
     row.update(process_status='stopped', cmd_api={})
     runtime.tick()
     runtime.tick()
-    assert len([c for c in runtime.client.calls if c[1] == '/api/relaunch']) == 1
-    assert runtime.agent_status(task_id)['action'] == 'starting'
+    assert not any(c[1] == '/api/relaunch' for c in runtime.client.calls)
+    assert runtime.agent_status(task_id)['continuation']['status'] == 'blocked'
+    assert runtime.resume_workflow(task_id)['action'] == 'starting'
 
 
 def test_pause_then_continue_keeps_process_and_old_pause_replay_is_inert(runtime):

@@ -30,6 +30,13 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
     """Dispatch management requests and task launches."""
     args = get_args(argv)
     subcommand = getattr(args, "subcommand", None)
+    if subcommand == "resume":
+        from ucagent.launcher.management import resume_task
+        try:
+            return resume_task(**{k: v for k, v in vars(args).items() if k != "subcommand"})
+        except (ValueError, RuntimeError, OSError, KeyError) as error:
+            print(str(error) if "重启失败" in str(error) else f"重启失败：{error}", file=sys.stderr)
+            return 1
     if subcommand in {"tasks", "pause", "continue", "stop", "cancel", "delete"}:
         from ucagent.launcher.management import manage_task
         try:

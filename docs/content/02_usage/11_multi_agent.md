@@ -366,7 +366,7 @@ Super 的四类操作入口语义如下：
 
 - 普通文本或 `MessageWorkflowTask`：投递补充指导，在下一次规划边界生效，不会自动恢复已暂停的任务。
 - `chat "问题"`：只读讨论，不提交计划、不改变暂停原因也不消耗阶段规划次数（单次调用仍受时长和次数限制）。
-- Global 与 Super 界面：在 Global 首页输入 `/open TASK_ID` 打开对应 Super；遇到恢复提示时，在状态卡使用 `Resume`、`Reply`、`Add budget` 或 `Review`（前三项也可在 Super 页输入 `/resume`、`/reply 回复内容`、`/budget`；Global 首页不识别这三条命令）。
+- Global 与 Super 界面：在 Global 首页输入 `/open TASK_ID` 打开对应 Super；遇到恢复提示时，在状态卡使用 `Resume`、`Reply`、`Add budget` 或 `Review`。前三项也可在 Super 页输入 `/resume`、`/reply 回复内容`、`/budget`。Super 页的 `/resume` 处理当前中断。Global 首页的 `/resume TASK_ID` 用于[重启已退出的 Super](00_lifecycle.md#super-resume)。
 - Console 命令：`workflow_recovery` 查看当前问题、额度和可用操作；`workflow_recover` 提交结构化恢复请求，例如：
 
 ```text
@@ -379,7 +379,7 @@ workflow_recover {"issue_id":"从当前状态读取的ID","action":"grant","gran
 
 - **声明的输入和产物未变**：继续停留在原阶段。
 - **仅当前阶段文件有变化**：在当前阶段重新检查。
-- **已完成阶段的文件有变化**：回退到最早受影响的阶段重新验收，并清除该阶段及后续阶段的旧审核、读取与 Skill 完成证据（已有文件和批次进度保留，由原 Checker 核对；恢复结果会列出变化文件和重新验收起点，遇到无法读取的文件则保持暂停并给出修复提示）。重启恢复已进入的阶段时，不再重复执行阶段进入命令和钩子。Global 的 `ContinueWorkflowTask` 会自动处理原进程恢复或原工作区重拉起。
+- **已完成阶段的文件有变化**：回退到最早受影响的阶段重新验收，并清除该阶段及后续阶段的旧审核、读取与 Skill 完成证据（已有文件和批次进度保留，由原 Checker 核对；恢复结果会列出变化文件和重新验收起点，遇到无法读取的文件则保持暂停并给出修复提示）。重启恢复已进入的阶段时，不再重复执行阶段进入命令和钩子。Global 对存活的 Super 使用 `ContinueWorkflowTask`，进程退出后使用 `ResumeWorkflowTask`。
 
 Super 的原始任务、最近执行反馈、未验收委派、预算、人工待办和指导均持久化在原工作区中。重启后首轮规划会收到已保存的反馈和本次续跑指导（后续指导作为原始任务的补充，不会覆盖它）。取消或重启都不能跳过完成所有子阶段后的最终提交与验收，也不会自动批准审核或重置额度。Global 与 Web 共用 Master 的启动、队列、relaunch、日志和结果历史，TUI 布局与交互保持不变（默认会话与续跑规则见 [Global Agent](13_global_agent.md)）。如果启动报告缺少恢复验收证据，请保留原 checkpoint 与历史并新建独立任务重新验收，不要强行补字段绕过校验。
 

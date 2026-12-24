@@ -149,15 +149,15 @@ def test_make_accepts_codex_and_headless_request(tmp_path, monkeypatch):
 
 
 def test_global_mcp_prompt_uses_available_tools(tmp_path):
-    """External Global backends must not be directed to removed business-stage tools."""
+    """External and embedded Global backends use the same task control policy."""
     from ucagent.util.config import get_config
     cfg = get_config(workspace=str(tmp_path), workflow_config_file=str(ROOT / "ucagent/core/orchestration/global.yaml"))
     prompt = cfg.get_value("mcp_server.init_prompt")
     assert "StartWorkflowTask" in prompt and "ListWorkflows" in prompt
-    assert "ContinueWorkflowTask(task_id, message)" in prompt
-    assert "ContinueWorkflowTask(task_id, message)" in cfg.get_value("global.prompts.system")
+    for instructions in (prompt, cfg.get_value("global.prompts.system")):
+        assert "ContinueWorkflowTask for live Supers" in instructions
+        assert "ResumeWorkflowTask for exited Supers" in instructions
     assert "toffee-ut:ut" in prompt and "toffee-ut:ut" in cfg.get_value("global.prompts.system")
-    assert "RoleInfo" not in prompt and "ReadTextFile" not in prompt
 
 
 @pytest.mark.parametrize("backend", ["langchain", "codex"])
@@ -172,7 +172,9 @@ def test_resolved_global_prompts_distinguish_stop_from_end(tmp_path, backend):
         assert '"结束/取消任务/终止进程" (end/cancel/terminate) means CancelWorkflowTask' in prompt, key
         assert "PauseWorkflowTask(A), CancelWorkflowTask(B)" in prompt, key
         assert "do not substitute cancellation or start/restart a task just to pause it" in prompt, key
-        assert "CancelWorkflowTask stops the task" not in prompt, key
+        assert "ContinueWorkflowTask for live Supers" in prompt, key
+        assert "ResumeWorkflowTask for exited Supers" in prompt, key
+        assert "Completed Supers require a user-selected zero-based stage" in prompt, key
 
 
 @pytest.mark.parametrize("config_source", ["absent", "implicit", "explicit"])

@@ -133,10 +133,27 @@ footer.uc-shell-footer{margin-top:0}
         <label>Backend<input id="resume-backend" placeholder="Keep saved settings"></label>
         <label>Configuration file<input id="resume-config" placeholder="Keep saved settings"></label>
         <label>Stage index<input id="resume-stage" type="number" min="0" step="1" placeholder="Resume saved progress" list="resume-stages"><datalist id="resume-stages"></datalist></label>
-        <label>Instruction<textarea id="resume-instruction" placeholder="Required when reopening Super stages"></textarea></label>
+        <label>Instruction<textarea id="resume-instruction" placeholder="Optional guidance for this execution"></textarea></label>
       </div>
+      <details id="resume-advanced" hidden>
+        <summary>Launch options · inherit last effective settings</summary>
+        <div class="fields" id="resume-fields">
+          <label>Super model<input data-option="model"></label>
+          <label>Sub backend<input data-option="sub_backend"></label>
+          <label>Sub model<input data-option="sub_model"></label>
+          <label>Max parallel Subs<input data-option="max_subs" type="number" min="1" max="128" step="1"></label>
+          <label>Auto loop<select data-option="loop"><option value="">Inherit</option><option value="true">On</option><option value="false">Off</option></select></label>
+          <label>Exit on completion<select data-option="exit_on_completion"><option value="">Inherit</option><option value="true">On</option><option value="false">Off</option></select></label>
+          <label>Disable embedded tools<select data-option="no_embed_tools"><option value="">Inherit</option><option value="true">On</option><option value="false">Off</option></select></label>
+          <label>File logging<select data-option="log"><option value="">Inherit</option><option value="true">On</option><option value="false">Off</option></select></label>
+          <label>Reload last config<select id="resume-reload"><option value="">No</option><option value="yes">Yes</option></select></label>
+          <label class="span2">Other allowed overrides (JSON object)<textarea id="resume-override" placeholder="{}"></textarea></label>
+        </div>
+        <button type="button" id="resume-reset">Restore inherited settings</button>
+      </details>
     </div>
     <div class="launch-footer">
+      <button type="button" id="resume-preview" hidden>Preview</button>
       <button type="button" id="existing-submit" class="primary" disabled>Resume Task</button>
       <div id="existing-result" class="status" role="status">Select a task or enter a task ID.</div>
     </div>
