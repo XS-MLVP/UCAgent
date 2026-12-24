@@ -673,6 +673,8 @@ class VerifyStage(object):
     @coordinated_stage_mutation("skip")
     def set_skip(self, is_skip):
         """Apply a coordinated skip flag to this stage and its substages."""
+        if type(is_skip) is not bool:
+            raise ValueError("Stage skip requires a boolean")
         self.skip = is_skip
         for sb in self.substages:
             sb.set_skip(is_skip)
@@ -680,6 +682,8 @@ class VerifyStage(object):
     @coordinated_stage_mutation("flags")
     def set_llm_pass_suggestion(self, value):
         """Set the coordinated pass-suggestion override; None inherits configuration."""
+        if value is not None and type(value) is not bool:
+            raise ValueError("Stage review override requires a boolean or null")
         self.need_pass_llm_suggestion = value
         if value is None:
             return
@@ -689,6 +693,8 @@ class VerifyStage(object):
     @coordinated_stage_mutation("flags")
     def set_llm_fail_suggestion(self, value):
         """Set the coordinated failure-suggestion override; None inherits configuration."""
+        if value is not None and type(value) is not bool:
+            raise ValueError("Stage review override requires a boolean or null")
         self.need_fail_llm_suggestion = value
         if value is None:
             return
@@ -831,6 +837,8 @@ class VerifyStage(object):
         """
         Set whether human check is needed for all HumanChecker in this stage.
         """
+        if type(need) is not bool:
+            raise ValueError("Stage review requires a boolean")
         self.need_human_check = need
         if need:
             return f"set stage '{self.name}' need human check."
@@ -1208,7 +1216,8 @@ class VerifyStage(object):
         return ret
 
     def is_group(self):
-        return self.check_size == 0 and len(self.output_files) == 0 and len(self.reference_file_patterns) == 0 and len(self.substages) > 0
+        from ucagent.core.agent.stages import is_group
+        return is_group(self.substages, self.checker, self.output_files, self.reference_file_patterns)
 
     def get_substage_count(self):
         ret = 0 if self.is_group() else 1
@@ -1233,6 +1242,7 @@ class VerifyStage(object):
                 "name": self.name,
                 "task": self.task_info(),
                 "section_index": self.prefix,
+                "approved": self.get_approved(),
                 "checker": [str(c) for c in self.checker],
                 "reached": self.is_reached(),
                 "is_completed": self.is_completed(),
@@ -1245,6 +1255,17 @@ class VerifyStage(object):
                 "need_fail_llm_suggestion": self.need_fail_llm_suggestion,
                 "need_pass_llm_suggestion": self.need_pass_llm_suggestion,
         })
+
+    def restore_acceptance(self, saved):
+        """Restore a completed stage only after its controls and Skill evidence have been loaded."""
+        if (saved.get("reached") is not True or saved.get("check_pass") is not True
+                or saved.get("approved") is not True or self.meta_get_journal() is None
+                or self.is_hmcheck_needed() and self.get_hmcheck_state()[0] is not True
+                or self.skill_usage_diagnostic() is not None):
+            raise ValueError(f"Stage {self.name!r} lacks completion evidence. Reopen the stage and run Complete.")
+        self.check_pass = True
+        self.set_approved(True)
+        self.is_complete = True
 
     def restore_control_state(self, saved):
         """Restore persisted review and flag values before runtime ownership is bound."""
@@ -1392,7 +1413,9 @@ def parse_vstage(
 
     if cfg is None:
         return []
-    assert isinstance(cfg, list), "cfg.stage must be a list of VerifyStage configurations."
+    if not prefix:
+        from ucagent.core.agent.stages import stage_declarations
+        stage_declarations(cfg)
     ret = []
     for i, stage in enumerate(cfg):
         assert hasattr(stage, 'name'), "Each stage configuration must have a 'name' attribute."

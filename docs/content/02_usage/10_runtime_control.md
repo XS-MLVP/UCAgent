@@ -36,7 +36,7 @@ ucagent toffee-ut workspace Adder --source Adder --human --tui --loop \
 
 不同启动模式下的默认执行行为如下：
 
-- **交互或服务模式**（Console/TUI/HTTP/MCP）：启动后默认等待指令。就绪后可输入 `loop` 或 `continue` 开始执行，或在启动时加上 `--loop`，也可以通过 `--icmd` / `init_cmds` 传入模型命令。
+- **直接交互或服务模式**（Console/TUI/HTTP/MCP）下，Single 默认等待指令，Super 默认进入循环并在收尾后退出。用 `--no-loop` 关闭自动循环，检查 `--icmd` 和 `init_cmds` 中是否另有模型命令。就绪后可输入 `loop` 或 `continue`。Web 和 Global 按各自启动配置执行。
 - **无界面、无服务的普通任务**：即使未配置启动循环，也会直接自动执行。
 - **模型初始化**　首次执行模型动作时才初始化后端。手动 TUI、状态查询、MCP 工具发现和确定性工具可在模型空闲时使用。`--no-loop` 仍允许稍后手动调用模型。需要禁止当前 Single、Super 或 Global 推理时，配合 TUI、Console 或 MCP 服务使用 `--no-loop --override runtime_options.agent_model_enabled=False`。该布尔字段默认 `true`，关闭时与自动模型动作冲突。Global 命令行上的这项设置仅控制 Global 自身。提交的任务按各自的工作流配置和启动配置决定是否启用模型。Sub、嵌入、辅助模型及强制审核仍按各自配置运行。
 

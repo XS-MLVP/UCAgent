@@ -211,7 +211,7 @@ CHECK_INTERVAL=120
 
 不修改、不重跑。核对：
 
-- `.ucagent/ucagent_info.json`
+- `.ucagent/runtime_config.json` 中 `progress_file` 指定的进度文件
 - 正式 `output/<TARGET>/`
 - config/workflow_spec 声明
 - 工具与 Checker 结果
@@ -330,7 +330,7 @@ inc_runs、用户明确要求保留的日志或仍在运行进程使用的 profi
 3. 不要认为 `write_dirs` 是操作系统级安全边界，它主要约束 UCAgent 普通文件工具。
 4. 不要认为 `--no-history` 会清理业务输出；它只影响 UCAgent 历史恢复。
 5. 不要以字符串外观判断路径等价。要确认 UCAgent 在对应位置是否归一化路径。
-6. 不要把 TUI 退出等同于所有阶段通过，仍须查看 `ucagent_info.json` 和真实命令返回码。
+6. 不要把 TUI 退出等同于所有阶段通过，仍须查看 `.ucagent/runtime_config.json` 中 `progress_file` 指定的进度文件 和真实命令返回码。
 
 ---
 
@@ -441,7 +441,7 @@ Makefile 中传入的 workspace、TARGET、OUT 和 config
 6. 环境入口：setup.py、ucagent_setup.sh、Makefile 如何组合启动 UCAgent。
 7. 最终交付物：文件路径、生产者和最终验收者。
 
-之后读取最近失败的 TUI 输出、.ucagent/ucagent_info.json、相关日志和正式 output。
+之后读取最近失败的 TUI 输出、`.ucagent/runtime_config.json` 中 `progress_file` 指定的进度文件、相关日志和正式 output。
 只对失败链涉及的源码/spec/fixture 做第二轮完整阅读。
 
 输出“声明行为”和“实际行为”的差异，不要在未运行最小复现前宣称根因。
@@ -505,7 +505,7 @@ tmux 监督策略让 **子工作流内部 Agent** 使用 loop 自动执行。外
 - 运行 make check 和受影响的单元测试，返回码必须为 0。
 - 只在用户要求重跑时启动；需要从头开始时再使用 --no-history。
 
-流程结束后，不只看 TUI。核对 .ucagent/ucagent_info.json、正式 output、Checker 结果和
+流程结束后，不只看 TUI。核对 `.ucagent/runtime_config.json` 中 `progress_file` 指定的进度文件、正式 output、Checker 结果和
 Make 命令返回码。
 ```
 
@@ -736,7 +736,7 @@ config/environment.schema.yaml、requirements.txt 和快速启动文档。
 子工作流运行结束后进行独立验收：
 
 1. 确认 tmux 中 UCAgent 已退出，没有残留 Agent、MCP 或业务子进程。
-2. 读取 .ucagent/ucagent_info.json，核对 all_completed、stage index 和失败次数。
+2. 读取 `.ucagent/runtime_config.json` 中 `progress_file` 指定的进度文件，核对 all_completed、stage index 和失败次数。
 3. 核对正式 output/<TARGET>/，不把 tmp 候选当正式结果。
 4. 按 config 和 workflow_spec 逐阶段核对声明产物与真实产物。
 5. 重新运行 make check，保存真实返回码；必须为 0。

@@ -37,13 +37,14 @@ def test_same_name_configs_and_default_checkpoint_are_independent(tmp_path):
     assert len(backups) == 6
 
 
-def test_switch_preserves_malformed_progress(tmp_path):
+@pytest.mark.parametrize("contents", ["{incomplete", ""])
+def test_switch_preserves_malformed_progress(tmp_path, contents):
     """An unreadable checkpoint cannot be silently replaced with an empty one."""
     path = tmp_path / "ucagent_info.json"
-    path.write_text("{incomplete")
+    path.write_text(contents)
     with pytest.raises(ValueError):
         switch_progress_config(path, "other.yaml", launch_root=tmp_path)
-    assert path.read_text() == "{incomplete"
+    assert path.read_text() == contents
 
 
 @pytest.mark.parametrize("running", [True, False])

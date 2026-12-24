@@ -4,9 +4,8 @@ from dataclasses import dataclass, field
 from typing import Any
 import shlex
 
-from ucagent.core.backends import get_backend_class
 from ucagent.core.agent.mode import agent_role
-from ucagent.runtime.control.commands import validate_model_startup
+from ucagent.runtime.control.commands import validate_backend_services, validate_model_startup
 
 
 @dataclass(frozen=True)
@@ -66,7 +65,6 @@ def build_launch_plan(request: LaunchRequest, cfg) -> LaunchPlan:
     from ucagent.core.agent.settings import execution_config, launch_settings
     cfg = execution_config(cfg)
     role = agent_role(cfg)
-    backend_class = get_backend_class(cfg)
     start_mcp = "mcp" in request.services
     launch = launch_settings(cfg)
     interface = ("tui" if request.automatic_interface and not request.emulate_config
@@ -85,13 +83,9 @@ def build_launch_plan(request: LaunchRequest, cfg) -> LaunchPlan:
     elif role != "global" and launch.loop:
         startup_commands.append("loop" + (" " + shlex.quote(launch.loop_msg) if launch.loop_msg else ""))
     commands = [*startup_commands, *cfg.get_value("init_cmds", [])]
-    model_requested = not request.emulate_config and validate_model_startup(cfg, commands, automatic=default_model)
-    managed = backend_class.capabilities.managed_sessions
-    if model_requested and backend_class.requires_mcp and not start_mcp and not managed:
-        raise ValueError(f"backend={cfg.agent.backend.key_name!r} requires '--mcp-server' or '--mcp-server-no-file-tools': "
-                         "command-line backends communicate with UCAgent through MCP; "
-                         "enable '--mcp-server' for the full configured tool set. Use '--mcp-server-no-file-tools' "
-                         "only when the workflow does not require file tools.")
+    model_requested = not request.emulate_config and validate_model_startup(
+        cfg, commands, automatic=default_model, loop=role != "global" and launch.loop)
+    validate_backend_services(cfg, model_requested, start_mcp)
     return LaunchPlan(mode, cfg.agent.backend.key_name, interface, request.services,
         request.service_commands, tuple(startup_commands), default_model, model_requested,
         not request.task_options.get("no_embed_tools", False),

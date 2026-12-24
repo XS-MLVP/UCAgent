@@ -70,7 +70,7 @@ Large outputs arrive in batches and scrollback is finite. Whether earlier output
 **Global Operations**
 
 - Press Enter to run a command in a Single or Super task. `loop [instruction]` starts or continues the model loop, `pause` requests a safe pause, and `shutdown` closes the instance.
-- `q`, `quit`, `exit` or `Ctrl+Q` leaves the view. Global home and task details also accept `/quit`. Esc returns from a detail page. On the local Global home screen, `/shutdown` closes the controller.
+- `q`, `quit`, `exit` or `Ctrl+Q` leaves the view. The controller and child tasks keep running. Global home and task details also accept `/quit`. Esc returns from a detail page. On the local Global home screen, `/shutdown` closes the controller.
 - `Ctrl+C` cancels only this session's active foreground operation. The UI stays open when idle. Use `pause` to pause a task started from another terminal.
 - Esc:
   - Closes the help panel if it is open.

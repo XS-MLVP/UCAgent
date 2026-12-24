@@ -39,7 +39,9 @@ make clean_task-1 WORKSPACE=workspace/multirun/adder
 make clean_task-1 WORKSPACE=workspace/multirun/mux
 ```
 
-本目录的 [Makefile](Makefile) 也提供 tmux/iFlow 示例。两个启动目标都保留已有工作区。`api_mul` 默认在 `examples/MultiRun/output/api/` 下创建两个编号任务，`MULTIRUN_ROOT` 可另选相对于仓库根目录的管理根。`mcp_mul` 按端口使用 `examples/MultiRun/output/Adder_<端口>/`，依赖 `~/.iflow/settings.json` 的原始 MCP 端口为 `5000`，通过 `npx` 启动 iFlow。
+本目录的 [Makefile](Makefile) 也提供 tmux/iFlow 示例。两个启动目标都保留已有工作区。`api_mul` 默认在 `examples/MultiRun/output/api/` 下创建两个编号任务，`MULTIRUN_ROOT` 可另选相对于仓库根目录的管理根。`mcp_mul` 默认在 `examples/MultiRun/output/mcp/` 下提交一个 Adder 任务，可用 `MCP_ROOT` 指定管理根。请先安装 tmux 和 npx，在 `~/.iflow/settings.json` 配置一个本机 `/mcp` 服务。示例按本次任务和执行编号等待 MCP 就绪，仅将该服务名和实际地址写入任务目录的 `.iflow/settings.json`。启动后在 iFlow 窗口发送验证指令。
+
+默认等待 120 秒，排队也计入等待时间。可用 `make -C examples/MultiRun mcp_mul MCP_TIMEOUT=300` 延长等待。超时或启动失败时，示例请求停止本次执行。
 
 停止示例并备份结果后，在仓库根目录执行 `make -C examples/MultiRun clean`，只删除 `examples/MultiRun/output/`。如果 `MULTIRUN_ROOT` 指向该目录以外的位置，请按上面的方式用 `WORKSPACE` 和任务编号单独清理。
 

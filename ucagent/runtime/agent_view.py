@@ -243,9 +243,9 @@ def task_summary(task) -> TaskSummary:
     row = {key: task.get(key) for key in (
         "task_id", "client_id", "workspace_id", "workflow", "auxiliary_workflow", "dut_name", "task_name", "agent_role",
         "owner_session_id", "request_id", "submission_source", "source_workspace", "workspace_dir", "process_status", "task_outcome",
-        "resources", "preparation_failure", "exit_code", "awaiting_finalization",
+        "resources", "preparation_failure", "failure", "evidence_error", "exit_code", "awaiting_finalization",
         "evidence_status", "evidence_revision", "business_key", "created_at", "finished_at",
-        "started_at", "launch_mode", "pid", "selected_module", "picker_status", "queue_seq",
+        "started_at", "launch_mode", "pid", "queue_seq",
         "registered_to_master", "registered_agent_id", "receipt_required") if key in task}
     if "deleting" in task:
         row["deleting"] = True

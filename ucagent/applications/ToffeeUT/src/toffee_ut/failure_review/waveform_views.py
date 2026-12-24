@@ -64,10 +64,6 @@ def stage_waveform(root, record, relative, *, workspace, destination, staged, na
     copyfile(source, staged / name)
     if local_path(root, relative).resolve(strict=True) != source or file_revision(source) != revision:
         raise ValueError(f'Waveform changed while copying: {relative}')
-    if destination is None:
-        # Flat historical handoffs are compared byte-for-byte to the original delivery.
-        link = f'[打开 {name}]({name})' + (f"，看时间戳 **{sample['at_time']}**" if sample else '')
-        return {name: cached_digest(staged / name)}, link
     url, metadata = case_view(workspace, destination, name, node, sample)
     companion = name + '.json'
     (staged / companion).write_bytes(metadata)

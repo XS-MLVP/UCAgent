@@ -50,7 +50,7 @@ class ControlApiServer:
     GET  /api/events                   - Message and Console output with independent incremental cursors
     GET  /api/console                  - Captured stdout/stderr ring buffer (?lines=200&strip_ansi=false)
     DELETE /api/console                - Clear captured stdout buffer
-    POST /api/cmd                      - Enqueue a single PDB command  {"cmd": "..."}
+    POST /api/cmd                      - Submit a registered command  {"cmd": "..."}
     POST /api/cmds/batch               - Submit ordered registered commands  {"cmds": [...]}
     POST /api/runtime/pause            - Pause at the next safe boundary
     GET  /api/files                    - List workspace directory  (?path=subdir&sub_workspace=...)

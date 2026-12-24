@@ -206,6 +206,8 @@ def _get_web_console_exit_code(server: "WebTerminalServer") -> Optional[int]:
 def _serve_web_console(arguments: List[str], *, application: str | None,
                        spec: str, capture_path: str | None) -> None:
     """Serve the UCAgent TUI in a browser via a PTY-based web terminal."""
+    from ucagent.util.config import WORKER_FDS
+    worker_env = {name: os.environ.pop(name) for name in WORKER_FDS if name in os.environ}
     requested_capture_path = (capture_path or "").strip()
     host, port, password = _resolve_web_console_bind(spec)
     def command(bound_host, bound_port):
@@ -236,6 +238,7 @@ def _serve_web_console(arguments: List[str], *, application: str | None,
             port=port,
             password=password,
             title="UCAgent Terminal",
+            env=worker_env,
             process_output_capture_path=capture_path,
             process_output_capture_limit=1024 * 1024 if cleanup_capture else None,
         )
@@ -322,7 +325,8 @@ class _ManagedProcess:
         import pty
         import termios
 
-        env = os.environ.copy()
+        from ucagent.util.config import WORKER_FDS
+        env = {key: value for key, value in os.environ.items() if key not in WORKER_FDS}
         env["TERM"] = "xterm-256color"
         env["COLUMNS"] = str(cols)
         env["LINES"] = str(rows)
@@ -336,15 +340,19 @@ class _ManagedProcess:
             fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, winsize)
             # Claim the controlling terminal in a fresh interpreter: preexec_fn
             # and Python code after os.fork() are unsafe in the server thread.
+            descriptors = tuple(int(env[name]) for name in WORKER_FDS if name in env)
+            # The console command was built from argv with shlex.join. No intermediate
+            # shell may inherit the worker's private launch or result channels.
+            argv = shlex.split(self.command) if descriptors else ["/bin/sh", "-c", self.command]
             process = subprocess.Popen(
-                [sys.executable, "-I", "-S", str(_SERVER_DIR / "_pty_exec.py"), self.command],
+                [sys.executable, "-I", "-S", str(_SERVER_DIR / "_pty_exec.py"), *argv],
                 stdin=slave_fd,
                 stdout=slave_fd,
                 stderr=slave_fd,
                 env=env,
                 start_new_session=True,
                 close_fds=True,
-                pass_fds=tuple(int(env[name]) for name in ("UCAGENT_LAUNCH_CONFIG_FD", "UCAGENT_WORKER_FD") if name in env),
+                pass_fds=descriptors,
             )
         except BaseException:
             os.close(master_fd)
@@ -905,7 +913,7 @@ class WebTerminalServer:
 
         Disable ECHO before entering TUI to prevent mouse-tracking
         escape sequences from being echoed back.  Re-enable when
-        returning to the PDB command line so typed characters are
+        returning to the Console so typed characters are
         visible.
         """
         if not self._pty_active or self._pty_slave_fd is None:

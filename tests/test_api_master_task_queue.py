@@ -68,7 +68,6 @@ def _launch(client, ws, task_name="task"):
         "/api/tasks",
         json={
             "workspace_id": ws["workspace_id"],
-            "selected_module": "Adder",
             "dut_name": "Adder",
         },
     )

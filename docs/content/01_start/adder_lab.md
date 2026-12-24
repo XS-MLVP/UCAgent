@@ -42,23 +42,33 @@
 按[源码安装](00_installation.md#路径-b源码安装)安装当前检出版本，完成[仿真工具准备](00_installation.md#4-rtl-构建与仿真)，在仓库根目录执行。`adder-lab` 必须是尚不存在的目录；再次实验时换一个新名字。
 
 ```bash
-python -m examples.ToffeeUT.run Adder --workspace adder-lab
+status=0
+python -m examples.ToffeeUT.run Adder --workspace adder-lab > adder-lab.json || status=$?
+test "$status" -eq 1 && cat adder-lab.json
 ```
 
 这里**预期退出码是 1**（因为示例 RTL 故意少写了一位）。在末尾打印的 JSON 里确认 `ok: true`、`full_selection: true`，以及 `tests` 中 `PASS: 2`、`FAIL: 2`——`ok` 表示脚本顺利跑完了，`tests` 才是用例结果。如果退出码为 1 却没有这四条结果，按[构建与运行排障](../02_usage/14_troubleshooting.md)排查第一条报错。
 
-在同一个终端执行下面的命令。新建工作区只有一份测试回执，脚本打印运行 ID、报告地址和四个精确节点。
+在同一个终端执行下面的命令。脚本使用本次返回的 `project_dir` 和 `run`，即使做过单节点重放，也能定位这次完整运行的报告和四个节点。
 
 ```bash
 python - <<'PY'
 import json
 from pathlib import Path
 
-root = Path('adder-lab/ut_project')
-receipt, = (root / 'results').glob('*/receipt.json')
-run = root / json.loads(receipt.read_text())['run']
+result = json.loads(Path('adder-lab.json').read_text())
+assert result['ok'] is True and result['full_selection'] is True
+assert result['tests'] == {'PASS': 2, 'FAIL': 2}
+run = Path(result['project_dir']) / result['run']
+assert (run / 'coverage.html').is_file()
+cases = json.loads((run / 'cases.json').read_text())['cases']
+assert len(cases) == 4
+assert {node for node, case in cases.items() if case['status'] == 'FAIL'} == {
+    'tests/test_adder.py::test_addition[9223372036854775808-0-0]',
+    'tests/test_adder.py::test_addition[18446744073709551615-0-1]',
+}
 print(run, (run / 'coverage.html').resolve().as_uri())
-for node, case in json.loads((run / 'cases.json').read_text())['cases'].items():
+for node, case in cases.items():
     print(case['status'], node)
 PY
 ```

@@ -173,6 +173,6 @@ Master 的 Dashboard、Task 和 Agent 页面可以查看日志、阶段文件和
 
 恢复前保留 `.ucagent/`、输入文件和工作流产物，确认旧实例与外部客户端均已停止，并沿用原工作区、目标名、工作流、配置、`--backend` 和 `--output`。
 
-如果想先核对进度再继续，请在启动命令中加上 `--tui` 或 `--human`，去掉 `--loop` 和 `--no-history`，同时确认配置里没有自动运行的启动命令（无界面、无服务的 single 模式会在启动后直接发起模型执行）。
+想先核对进度，请使用 `--tui --no-loop` 或 `--human --no-loop`，并确认 `init_cmds` 和 `--icmd` 中没有模型命令。无界面、无服务的直接任务即使关闭循环也会发起单次模型执行。
 
 进入 TUI 或 Console 后，先用 `task_status` 与 `current_tips` 核对恢复的阶段和剩余工作，确认无误再输入 `loop` 或让外部客户端继续。

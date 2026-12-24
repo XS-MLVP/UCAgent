@@ -36,6 +36,7 @@ _EXPORTS = {
     'prepare_new_task': ('ucagent.runtime.task_workspaces', 'prepare_new_task'),
     'read_workspace_identity': ('ucagent.util.workspace_identity', 'read_workspace_identity'),
     'task_directory': ('ucagent.util.workspace_identity', 'task_directory'),
+    'runtime_progress_path': ('ucagent.util.progress', 'runtime_progress_path'),
     'load_runtime_config': ('ucagent.util.config', 'load_runtime_config'),
     'to_mcp_tool': ('ucagent.core.tools.uctool', 'to_mcp_tool'),
 }

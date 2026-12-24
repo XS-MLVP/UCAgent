@@ -4,7 +4,7 @@ from ucagent.core.agent.configuration import resolve_task_configuration
 from ucagent.launcher.plan import LaunchRequest, build_launch_plan
 from ucagent.launcher.workspace import prepare_workspace, _is_workspace_archive_source
 from ucagent.util.log import init_log_logger, init_msg_logger
-from ucagent.util.config import resolve_user_config_file, get_config, discovery_overrides
+from ucagent.util.config import get_config, discovery_overrides
 from ucagent.core.agent.mode import agent_role
 from ucagent.util.workspace_identity import (
     controller_lock, global_workspace, read_workspace_identity, source_roots,
@@ -42,7 +42,8 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
         workflow_task = False
         if role in {"single", "super"}:
             from ucagent.core.plugins import (
-                configured_application_selectors,
+                check_task_workflow,
+                task_application_selectors,
                 configured_plugin_search_paths,
                 resolve_application_selection,
             )
@@ -51,32 +52,16 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
             existing = identity and workspace_role(identity) == role
             if existing and identity.get("prepared") is not True:
                 raise ValueError("Task preparation is incomplete. Retry preparation or create a new task.")
-            selectors = request.applications
-            if selectors is None:
-                configured = configured_application_selectors(
-                    discovery, skip_default=discovery.get_value("workflow_config_file") is not None)
-                origin = discovery.__dict__.get("_config_sources", {}).get("applications")
-                explicit_empty = role == "single" and configured == [] and origin == "startup override"
-                if existing and role == "single" and options.get("config_file") and configured == []:
-                    config = resolve_user_config_file(options["config_file"], os.path.expanduser("~"),
-                                                      discovery.get_value("lang", "zh"))
-                    explicit_empty = explicit_empty or origin == os.path.abspath(config)
-                if existing and not explicit_empty:
-                    selectors = identity.get("launch", {}).get("applications") or [identity["workflow"]]
-                else:
-                    selectors = configured
-            application_selectors = selectors
-            _, selected = resolve_application_selection(selectors, search_paths=configured_plugin_search_paths(discovery))
+            application_selectors = task_application_selectors(
+                discovery, request.applications, identity=identity if existing else None,
+                config_file=options.get("config_file"))
+            _, selected = resolve_application_selection(
+                application_selectors, search_paths=configured_plugin_search_paths(discovery))
             workflow_task = selected is not None
             if not workflow_task and (request.source is not None or request.preparation is not None):
                 raise ValueError("--source or --prepare-options requires an application workflow")
-            if existing and selected:
-                owner, workflow = selected
-                selected_ref = f"{owner.plugin.name}:{workflow.name}"
-                auxiliary = (role == "single" and request.applications is not None and
-                             identity["workflow"] in {f"{owner.plugin.name}:{name}" for name in workflow.in_place_for})
-                if selected_ref != identity["workflow"] and not auxiliary:
-                    raise ValueError("Selected application workflow does not match the task directory")
+            if existing:
+                auxiliary = check_task_workflow(identity, selected)
         if role == "single" and ephemeral and workflow_task and not identity:
             # A disposable library/archive invocation has no persistent management root.
             from ucagent.runtime.task_workspaces import prepare_new_task
@@ -185,8 +170,7 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
             raise ValueError("Resolved application workflow does not match the task directory")
     if (not auxiliary and not internal_super
             and not request.emulate_config and (role == "global" or identity is not None)):
-        config_path = resolve_user_config_file(
-            options.get("config_file"), os.path.expanduser("~"), prepared.cfg.get_value("lang", "zh"))
+        config_path = prepared.cfg._user_config_file
         # The initial workflow belongs to its own task. Reopening Global must not resubmit it.
         selected = () if role == "global" else prepared.applications
         workspace_launch = {"backend": prepared.cfg.get_value("agent.backend.key_name"),
@@ -202,6 +186,9 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
             options["config_file"] = workspace_launch.get("config")
             write_workspace_identity(root, role, launch=workspace_launch)
         else:
+            sources = identity.get("launch", {}).get("application_sources")
+            if sources:
+                workspace_launch["application_sources"] = sources
             workspace_launch["output"] = prepared.output
             write_workspace_identity(root, role, options["dut_name"], task_id=identity["task_id"],
                                      workflow=identity["workflow"], task_name=identity.get("task_name"),
@@ -226,7 +213,11 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
         from ucagent.util.functions import ucagent_info_path
         from ucagent.util.progress import switch_progress_config
         info = ucagent_info_path(prepared.workspace, prepared.cfg.get_value("vmanager.progress_file"))
-        switch_progress_config(info, options.get("config_file"), launch_root=root)
+        switch_progress_config(info, options.get("config_file"), launch_root=root, identity={
+            "dut_name": options["dut_name"], "workflow_ref": prepared.workflow_ref,
+            "task_id": prepared.cfg.get_value("agent_run.task_id"),
+            "workspace_id": prepared.cfg.get_value("agent_run.workspace_id"),
+        })
 
     options.update(
         template_dir=prepared.template_dir, plugins=list(prepared.plugins),

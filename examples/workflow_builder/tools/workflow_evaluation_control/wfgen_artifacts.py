@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from ..runtime_contract import example_manifest
 from ..workflow_builder.plan_contract import (
     REQUIRED_RECORD_HEADINGS,
     STAGE_ORDER,
@@ -121,14 +122,11 @@ def _input_example_manifest(data: dict[str, Any]) -> tuple[dict[str, Any], list[
     issues = _require_fields(data, {
         "source_dir": str, "target_dir": str, "copy_mode": str, "required_input": list,
     })
-    if data.get("target_dir") not in {None, "input/example"}:
-        issues.append(_issue("unexpected_value", "target_dir", "固定目标应为 input/example"))
-    if data.get("copy_mode") not in {None, "copy_tree", "self_contained"}:
-        issues.append(_issue("unexpected_value", "copy_mode", "只支持 copy_tree 或 self_contained"))
-    resource_paths = data.get("resource_paths", [])
-    if not isinstance(resource_paths, list):
-        issues.append(_issue("invalid_type", "resource_paths", "应为列表"))
-        resource_paths = []
+    try:
+        example_manifest(data)
+    except ValueError as exc:
+        issues.append(_issue("invalid_value", "input_example_manifest", str(exc)))
+    resource_paths = _list(data.get("resource_paths"))
     return {
         "source_dir": data.get("source_dir", ""),
         "target_dir": data.get("target_dir", ""),

@@ -77,7 +77,7 @@ make global GLOBAL_BACKEND=opencode WORKSPACE=workspace_B
 
 一个 Master 展示同一管理根下的任务。不同管理根分别启动 Master。**Launch** 可以选择外部来源目录或上传输入文件，任务仍保存在当前管理根。
 
-需要统一排队时，从 **Launch** 提交任务。Single 可以使用本地进程、Docker、Docker Swarm 或 Kubernetes，Multi 使用本地进程。达到 `management.max_task_count` 上限后，新提交的任务进入等待队列。上面直接从 CLI 启动的 Single 可以在同根 Master 查看，不经过该队列。详见 [Master 模式](../01_start/04_master_mode.md)和 [Web Master 使用指南](../02_usage/07_web_master.md)。
+同一管理根下，从 CLI 直接提交的工作流和 **Launch** 提交的任务共用队列。Single 可以使用本地进程、Docker、Docker Swarm 或 Kubernetes，Multi 使用本地进程。达到 `management.max_task_count` 上限后，新提交的任务进入等待队列。仅注册或被发现的独立客户端不占用调度名额。详见 [Master 模式](../01_start/04_master_mode.md)和 [Web Master 使用指南](../02_usage/07_web_master.md)。
 
 ## 6. 排障
 

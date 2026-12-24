@@ -2,13 +2,14 @@
 
 import argparse
 
+from ..runtime_contract import MAIN_SPEC
 from .core import ConfigGenerationError, generate_config
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("workflow_root")
-    parser.add_argument("--spec", default=".workflow/config_spec.yaml")
+    parser.add_argument("--spec", default=MAIN_SPEC)
     parser.add_argument("--output", default="config.yaml")
     parser.add_argument("--workflow-spec", default=".workflow/workflow_spec.yaml")
     parser.add_argument("--replace-registrations", action="store_true")

@@ -73,55 +73,42 @@ class VerifyAgent:
         initialize_agent(self, parameters)
 
     def get_messages_cfg(self, keys: Optional[List[str]] = None) -> Dict[str, Any]:
-        if self.message_manage_node is None:
+        """Return the public limits without exposing other middleware attributes."""
+        from ucagent.core.agent.settings import SummarySettings
+        node = self.message_manage_node
+        if node is None:
             return {}
-        ret = {"__manage_class__": self.message_manage_node.__class__.__name__}
-        for k in keys:
-            if hasattr(self.message_manage_node, k):
-                ret[k] = getattr(self.message_manage_node, k)
-        return ret
+        limits = SummarySettings().limits()
+        selected = limits if keys is None else keys
+        return {"__manage_class__": type(node).__name__,
+                **{key: getattr(node, key) for key in selected if key in limits}}
 
     def set_messages_cfg(self, cfg: Dict[str, Any]):
-        success = {}
-        if self.message_manage_node is None:
-            return success
+        """Apply valid independent fields and validate the message-count pair atomically."""
+        from ucagent.core.agent.settings import SummarySettings
+        node = self.message_manage_node
+        if node is None:
+            return {}
+        limits = {key: getattr(node, key) for key in SummarySettings().limits()}
+        updated = {}
         for key, value in cfg.items():
-            if not hasattr(self.message_manage_node, key):
+            if key not in limits or type(value) not in (int, str):
                 continue
-            if key in {
-                "max_tokens",
-                "max_summary_tokens",
-                "max_keep_msgs",
-                "tail_keep_msgs",
-            }:
-                try:
-                    value = int(value)
-                except (TypeError, ValueError):
-                    continue
-                if value < 0 or (key == "max_summary_tokens" and value == 0):
-                    continue
-                candidate_max_keep = (
-                    value
-                    if key == "max_keep_msgs"
-                    else self.message_manage_node.max_keep_msgs
-                )
-                candidate_tail_keep = (
-                    value
-                    if key == "tail_keep_msgs"
-                    else self.message_manage_node.tail_keep_msgs
-                )
-                if (
-                    candidate_max_keep > 0
-                    and candidate_tail_keep > candidate_max_keep
-                ):
-                    continue
-            setattr(self.message_manage_node, key, value)
-            if hasattr(self, key):
-                setattr(self, key, value)
-            if key == "max_tokens":
-                self.max_token = value
-            success[key] = value
-        return success
+            try:
+                parsed = int(value)
+                SummarySettings.model_validate({key: parsed})
+            except ValueError:
+                continue
+            updated[key] = parsed
+        try:
+            SummarySettings.model_validate({**limits, **updated}).limits()
+        except ValueError:
+            updated.pop("max_keep_msgs", None)
+            updated.pop("tail_keep_msgs", None)
+        for key, value in updated.items():
+            setattr(node, key, value)
+            setattr(self, key, value)
+        return updated
 
     def summary_mode(self):
         if self.message_manage_node is None:
@@ -274,6 +261,7 @@ class VerifyAgent:
             "config_file": self.config_file,
             "workflow_config_file": self.workflow_config_file,
             "workflow_ref": self.workflow_ref,
+            "stage_plan_digest": self.stage_plan_digest,
             "applications": list(self.applications),
             "plugins": [item.selector for item in self.plugins],
             "mission_name": self.cfg.mission.name,
@@ -286,24 +274,11 @@ class VerifyAgent:
         return self._is_exit
 
 
-    def _cfg_bool(self, key: str, default: bool = False) -> bool:
-        value = self.cfg.get_value(key, default)
-        if isinstance(value, bool):
-            return value
-        if value is None:
-            return default
-        raw = str(value).strip().lower()
-        if raw in {"1", "true", "yes", "y", "on"}:
-            return True
-        if raw in {"0", "false", "no", "n", "off"}:
-            return False
-        return default
-
     def _sync_workspace_back_on_exit(self):
         if self._sync_workspace_back_on_exit_done:
             return
         self._sync_workspace_back_on_exit_done = True
-        if not self._cfg_bool("master_api.sync_workspace.on_exit", True):
+        if not self.cfg.get_value("master_api.sync_workspace.on_exit", True):
             return
         services = getattr(self, "services", None)
         if services is not None:

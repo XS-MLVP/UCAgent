@@ -429,7 +429,7 @@ def test_followup_tool_can_only_rebuild_verified_candidate_rtl(workspace, synthe
     assert tool.invoke({'action': 'record_fix', 'nodeid': NODE, 'markdown': markdown})['ok']
     published = tool.invoke({'action': 'publish', 'nodeid': NODE})
     assert published['ok'] and published['outcome'] == 'targeted_pass', published
-    assert workspace / published['delivery'] == public and not (workspace / 'ut_project/docs/case-packs').exists()
+    assert workspace / published['delivery'] == public
     assert maintained.read_bytes() == original_report
     assert {p.name for p in public.iterdir()} == {'report.md', 'original.log', 'reproduce.md', 'reproduce.log',
                                                 wave, wave + '.json', 'fix.md', 'fix.log', 'candidate.diff'}

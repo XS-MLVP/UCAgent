@@ -34,9 +34,9 @@ The example selects `examples/Adder` via `SRC` because this repository has multi
 
 All same-root tasks enter the Master queue. A direct submission neither creates Global nor uses its request budget.
 
-Resume a Single task with `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'`. Resupply the original `DUT`, `APPLICATION`, `CFG`, `OUTPUT` and `BACKEND` as needed. `continue_Adder` uses current Make variables and does not read saved Web launch settings.
+To resume, use `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'` with the actual task path. The task record supplies the mode, applications and configuration file when omitted. If no file was recorded, UCAgent looks for `config.yaml` in the task directory and then in `~/.ucagent/`. Relative paths passed to `--config` resolve from the caller’s directory. Make passes `CFG` and `APPLICATION` only when explicitly set. Resupply any required backend, output, interface, loop, service and temporary overrides. A rewind applies only to this execution.
 
-Run `ucagent workspace Adder --source examples/Adder --application toffee-ut:ut --agent-mode multi --preview` to check the effective backend, output directory, Skill setting, input digest, preparation options and limits. Preview allocates no ID and starts no service. Submission rechecks the input, and changes detected before dispatch block execution.
+Before creating a task, run `ucagent workspace Adder --source examples/Adder --application toffee-ut:ut --agent-mode multi --preview` to check the backend, output, Skills, source digest, preparation options and quotas. Before resuming, use `ucagent workspace/task-1@Adder@toffee-ut@ut Adder --preview --tui --no-loop` to check the task, mode and effective choices. Preview allocates no ID and starts no service. `--explain-config current` only reports settings and their sources. Admission checks startup requirements and dispatch rechecks inputs and settings.
 
 For a new Single or Multi, pass the management root as the positional workspace and the DUT directory with `--source`. If the management root already contains a directory named after the DUT, that directory is used when `--source` is omitted. To resume, pass the existing task directory without a source.
 

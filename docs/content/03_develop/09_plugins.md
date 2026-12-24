@@ -676,6 +676,7 @@ ucagent ./workspace LowPrecisionMatMul2x2 \
 | `template_dir` | 指向具体模板目录，例如 `root / "templates" / "unit_design"`。渲染时在其父目录下按工作流 YAML 的 `template: unit_design` 查找 |
 | `template_target` | workspace 相对目标模板，例如 `{OUT}`；不得解析为 workspace 根、逃逸路径或与只读目录重叠 |
 | `template_context_factory` | 可选受信任函数；根据最终配置与核心模板上下文返回额外模板变量，不能覆盖 `DUT`、`OUT`、`WORKSPACE` 等核心值 |
+| `preview_context_factory` | 可选的只读预检函数。接收 `cfg, context` 与关键字参数 `source, files, categories`，按选中文件推导准备后的布局，不写入任务目录。 |
 | `skill_paths` | Skill 启用时追加的可选工作流 Skill 集合 |
 | `skill_packages` | 从声明的 Python 依赖加载原生 Skill，格式为发行包名到顶层包名的映射，如 `{"uc-toffee": "toffee"}`。只在所选工作流启用 Skill 时读取该包的 `skills/`，与本地 Skill 使用相同的插件命名空间和冲突检查。 |
 | `python_requirements` | 工作流专属的 Python 依赖 |

@@ -8,12 +8,11 @@ import shlex
 import stat
 import sys
 import threading
-from typing import Literal
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from pydantic import BaseModel, ConfigDict, Field, StrictStr, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
 
 import ucagent
 from ucagent.util.config import Config
@@ -28,26 +27,10 @@ from ucagent.util.waveform_viewer import (
     resolve_workspace_path,
     write_waveform_metadata,
 )
+from ucagent.util.viewer_settings import WebViewer, XpraViewer, validate_viewers
 from ucagent.interfaces.server.api_cmd.actor_workspace import actor_key
 from ucagent.interfaces.server.api_cmd.xpra import XpraError
 from ucagent.interfaces.server.api_cmd.xpra_routes import _XpraRoute
-
-
-class _WebViewer(BaseModel):
-    """A same-origin viewer page that consumes the canonical meta query argument."""
-    model_config = ConfigDict(extra="forbid")
-    kind: Literal["web"]
-    url: StrictStr
-
-
-class _XpraViewer(BaseModel):
-    """Trusted operator configuration for an application launcher and its argv."""
-    model_config = ConfigDict(extra="forbid")
-    kind: Literal["xpra"]
-    script: StrictStr = Field(min_length=1)
-    args: list[StrictStr] = Field(default_factory=lambda: ["--meta", "{wave_meta}"])
-    env: dict[StrictStr, StrictStr] = Field(default_factory=dict)
-    idle_timeout: int = Field(default=-1, strict=True, ge=-1, le=4_294_967)
 
 
 class _MetadataRequest(BaseModel):
@@ -84,26 +67,7 @@ class WaveformLaunch:
         if isinstance(value, Config):
             value = value.as_dict()
         try:
-            if not isinstance(value, dict) or any(not isinstance(key, str) or not key.isascii()
-                    or not key or not key[0].isalpha() or any(c not in "abcdefghijklmnopqrstuvwxyz0123456789_" for c in key) for key in value):
-                raise ValueError("format names must be lowercase extensions without dots")
-            result = TypeAdapter(dict[str, _WebViewer | _XpraViewer]).validate_python(value)
-            for viewer in result.values():
-                if isinstance(viewer, _WebViewer):
-                    url = urlsplit(viewer.url)
-                    if (not viewer.url.startswith("/") or viewer.url.startswith("//") or url.netloc
-                            or url.query or url.fragment or url.scheme or "\\" in viewer.url
-                            or any(part in (".", "..") for part in url.path.split("/"))
-                            or any(ord(char) < 33 for char in viewer.url)
-                            or "%" in viewer.url or not viewer.url.endswith("/")
-                            or url.path.rstrip("/") == "/wave"):
-                        raise ValueError("web url must be a same-origin viewer path without a query")
-                elif viewer.idle_timeout == 0:
-                    raise ValueError("idle_timeout must be -1 or positive")
-                elif any("\0" in item for item in [viewer.script, *viewer.args,
-                                                   *viewer.env.keys(), *viewer.env.values()]):
-                    raise ValueError("launch configuration must not contain NUL characters")
-            return result
+            return validate_viewers(value)
         except (ValueError, ValidationError):
             raise XpraError(503, "WAVEFORM_VIEWER_CONFIG_INVALID", "The waveform viewer mapping is invalid.",
                             "Correct cmd_api.waveform_viewers and restart the CMD service.") from None
@@ -137,7 +101,7 @@ class WaveformLaunch:
         """Create or reuse one live, configured Xpra session for exact metadata contents."""
         workspace, target, payload = self.metadata(meta, request)
         viewer = self.viewer(payload)
-        if not isinstance(viewer, _XpraViewer):
+        if not isinstance(viewer, XpraViewer):
             raise XpraError(422, "WAVEFORM_XPRA_NOT_CONFIGURED", "This waveform uses a web viewer.",
                             "Open its /wave/?meta= link instead of creating an Xpra session.")
         scripts = Path(inspect.getfile(ucagent)).resolve().parent / "scripts"
@@ -241,7 +205,7 @@ def register_waveform_routes(app, server, request_workspace):
         sub = request.query_params.get("sub_workspace")
         if sub:
             query["sub_workspace"] = sub
-        if isinstance(viewer, _WebViewer):
+        if isinstance(viewer, WebViewer):
             return RedirectResponse(".." + viewer.url + "?" + urlencode(query), status_code=303,
                                     headers={"Cache-Control": "no-store"})
         return HTMLResponse((Path(__file__).resolve().parents[1] / "templates" / "wave.html").read_text(encoding="utf-8"),

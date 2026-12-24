@@ -544,9 +544,11 @@ class TestFileOpsTools(unittest.TestCase):
         result = tool._run(path="simple.txt", start=10, count=1)
         self.assertIn("out of range", result)
         
-        # A zero start is normalized to the first 1-based line for compatibility.
-        result = tool._run(path="simple.txt", start=0, count=1)
-        self.assertIn("1: Line 1", result)
+        for start in (0, -1, False, 1.5):
+            with self.assertRaises(ValueError):
+                tool.args_schema.model_validate({"path": "simple.txt", "start": start})
+            self.assertIn("Invalid start", tool._run(path="simple.txt", start=start, count=1))
+        self.assertEqual(tool.args_schema.model_json_schema()["properties"]["start"]["minimum"], 1)
 
     def test_read_bin_file(self):
         """Test binary file reading"""
@@ -870,14 +872,14 @@ class TestFileOpsTools(unittest.TestCase):
         """Test error handling for non-existent files"""
         tool = ReadTextFile(workspace=self.workspace)
         
-        result = tool._run(path="nonexistent.txt", start=0, count=-1)
+        result = tool._run(path="nonexistent.txt", start=1, count=-1)
         self.assertIn("does not exist", result)
 
     def test_error_handling_binary_as_text(self):
         """Test error handling when reading binary file as text"""
         tool = ReadTextFile(workspace=self.workspace)
         
-        result = tool._run(path="binary.bin", start=0, count=-1)
+        result = tool._run(path="binary.bin", start=1, count=-1)
         self.assertIn("not a text file", result)
 
     def test_workspace_path_validation(self):
@@ -885,7 +887,7 @@ class TestFileOpsTools(unittest.TestCase):
         tool = ReadTextFile(workspace=self.workspace)
         
         # Try to access file outside workspace (should fail)
-        result = tool._run(path="../outside.txt", start=0, count=-1)
+        result = tool._run(path="../outside.txt", start=1, count=-1)
         self.assertIn("not within the workspace", result)
 
     def test_workspace_symlink_escape_is_rejected(self):
@@ -1620,7 +1622,6 @@ class TestBaseReadWrite(unittest.TestCase):
         """File validation must not create a missing path."""
         base = BaseReadWrite()
         base.init_base_rw(self.test_dir)
-        self.assertFalse(hasattr(base, "create_file"))
 
         success, msg, real_path = base.check_file(
             "new_file.txt", allow_missing=True

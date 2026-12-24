@@ -8,7 +8,7 @@
 | 启动方式 | 去哪里找 |
 | --- | --- |
 | [直接启动 single](../../01_start/02_normal_mode.md) | 管理根下按编号分配的任务目录，例如 `workspace/task-1@Adder@toffee-ut@ut/` |
-| [Global 提交](../../01_start/first_verification.md) | 按任务编号进入项目下对应的 Super 工作区（默认示例为 `workspace/task-1@Adder@toffee-ut@ut/`） |
+| [Global 提交](../../01_start/first_verification.md) | 按任务编号进入项目下对应的 Single 或 Super 编号任务目录（默认示例为 `workspace/task-1@Adder@toffee-ut@ut/`） |
 | Web Master | 在 **Tasks** 查看任务目录。`.ucagent/workspace.json` 保存任务身份，`ut_project/workspace.json` 描述 Toffee 工程。 |
 
 下面以 single 模式的 Adder 为例。刚准备好输入时，目录下通常只能看到 `Adder/`；随着初始化、构建、测试和交付逐步推进，其他目录才会陆续生成：
@@ -69,9 +69,10 @@ workspace/task-1@Adder@toffee-ut@ut/             # 任务工作区
 
 先到 Global 查询任务编号、执行 ID 和已验收的报告。**查证原始证据看验收快照，重新跑测试则去任务工作区**——即便后来有人改过工作区里的文件，原任务的验收快照依然保持原样。查看快照的方法见[核对一次交付](../../01_start/first_verification.md#read-delivery)。
 
-以 `task-1` 为例，找到 `~/ucagent-adder/workspace/task-1@Adder@toffee-ut@ut/`，确认它的 `ut_project/docs/bugs/open/` 下有对应 CASE，且原始运行记录与验收报告一致。注意不要用 single 模式直接打开外层的 `~/ucagent-adder/workspace/`，那是整个 multi 项目的根目录。
+以 `task-1` 为例，找到 `~/ucagent-adder/workspace/task-1@Adder@toffee-ut@ut/`，确认它的 `ut_project/docs/bugs/open/` 下有对应 CASE，且原始运行记录与验收报告一致。在任务详情中确认 Global 提交时选择的模式。外层 `~/ucagent-adder/workspace/` 是管理根。
 
-- **保留 Global 对原任务的管理**：把这个任务工作区作为输入来源交给[独立调试](bug_review.md)，所有复核结论都会保存在新工作区里。
-- **在独立 Single 任务中继续**。另选管理根，将已结束的 Super 任务目录整体作为 `--source`，用 `toffee-ut:ut` 准备新任务。在新生成的 Single 目录内执行[原工程复现](review.md)或[试修](fix.md)。只有已准备好的 Single UT 任务可以原地执行这些命令。
+- **独立复核**。按[独立调试](bug_review.md)从原任务生成交接目录，以交接目录为来源创建新任务。原始运行记录留在原任务。
+- **原地处理**。停掉已准备的 Single UT 实例后，在该编号任务目录中执行[盘点](adopt.md)、[复现](review.md)或[试修](fix.md)。辅助流程不会替换主任务的验收结果。
+- **整项导入**。从已结束的 Super 任务导入时，用 `--source` 在新管理根创建 Single UT。仅在新任务目录中，将复制来的 `ut_project/dut/<DUT>` 单独归档，保留 `ut_project/results/build-*/` 供查证。重新盘点输入，按原配方用实际源码构建并验证本地 DUT 包，再重跑测试。缺少配方或源码时先补齐，原任务保持不变。
 
 管理根与清理规则见[任务工作区](../../02_usage/15_workspaces.md)。

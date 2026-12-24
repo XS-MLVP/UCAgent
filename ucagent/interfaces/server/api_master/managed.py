@@ -39,7 +39,7 @@ class ManagedWorkflowMixin:
             req.setdefault("web_console", not req.get("client_launch"))
             req.setdefault("exit_on_completion", False)
         return ws, {"workspace_dir": str(path),
-                    "dut_name": req["dut_name"], "main_verilog_path": "", "use_zip_workspace": False}
+                    "dut_name": req["dut_name"], "use_zip_workspace": False}
 
     def _managed_launch_request(self, req):
         """Bind role and execution identity before using the shared command builder."""
@@ -92,9 +92,9 @@ class ManagedWorkflowMixin:
             req, workspace, config, override, config_cwd=config_cwd,
             environment=self._launch_environment(req) if req.get("submission_source") == "web" else None)
 
-    def _run_relaunch(self, body, *, require_client=False):
+    def _run_relaunch(self, body, *, require_client=False, preview=False):
         return self.management.relaunch(
-            body, require_client=require_client, normalize=self._normalized_launch_request,
+            body, preview=preview, require_client=require_client, normalize=self._normalized_launch_request,
             validate=self._validated_launch_context, launch=self._run_task_launch,
             probe=self._probe_single, refresh=self._refresh_task_states,
             remember_agent=self._remember_task_launch_agent, agent_status=self._agent_status)

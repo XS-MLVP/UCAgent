@@ -909,7 +909,7 @@ class ArgReadTextFile(StrictToolArgs):
         ...,
         description="Text file path to read, relative to the workspace.")
     start: int = Field(
-        default=1,
+        default=1, ge=1, strict=True,
         description="Start line index (1-based)."
     )
     count: int = Field(
@@ -965,6 +965,10 @@ class ReadTextFile(UCTool, BaseReadWrite):
              run_manager: Optional[CallbackManagerForToolRun] = None, *,
              include_sha256: bool = False, include_total_lines: bool = False) -> str | dict:
         """Read the requested page; only compute full-file metadata when needed."""
+        if type(start) is not int or start < 1:
+            message = "Invalid start. Supply a 1-based line number (integer >= 1)."
+            self.do_callback(False, path, message)
+            return str_error(message)
         success, msg, real_path = self.check_file(path)
         if not success:
             self.do_callback(False, path, msg)
@@ -983,7 +987,6 @@ class ReadTextFile(UCTool, BaseReadWrite):
             return str_error(emsg)
         try:
             before = os.stat(real_path) if include_sha256 else None
-            requested_start = max(1, start)
             selected_lines = []
             lines_count = 0
             selected_size = 0
@@ -992,22 +995,22 @@ class ReadTextFile(UCTool, BaseReadWrite):
             if total_known:
                 with open(real_path, 'r', encoding='utf-8', newline='') as stream:
                     for lines_count, line in enumerate(stream, start=1):
-                        if lines_count < requested_start or len(selected_lines) == count:
+                        if lines_count < start or len(selected_lines) == count:
                             continue
                         selected_lines.append((lines_count, line))
                         selected_size += len(line) + (len(str(lines_count)) + 2 if numbered else 0)
                         if selected_size > self.max_read_size:
                             raise ValueError(
                                 f"Read size exceeds the maximum of {self.max_read_size} characters. "
-                                f"Retry with start={requested_start}, count={max(1, len(selected_lines) - 1)} or smaller."
+                                f"Retry with start={start}, count={max(1, len(selected_lines) - 1)} or smaller."
                             )
                         if len(selected_lines) == count and not include_total_lines:
                             total_known = not stream.read(1)
                             break
 
-            if count != 0 and lines_count and requested_start > lines_count:
+            if count != 0 and lines_count and start > lines_count:
                 raise ValueError(
-                    f"Start line {requested_start} is out of range (file has {lines_count} lines, valid range: 1-{lines_count})."
+                    f"Start line {start} is out of range (file has {lines_count} lines, valid range: 1-{lines_count})."
                 )
             first_line = selected_lines[0][0] if selected_lines else None
             last_line = selected_lines[-1][0] if selected_lines else None

@@ -87,6 +87,10 @@ class _FakeStage:
     def is_completed(self):
         return self.is_complete
 
+    def restore_acceptance(self, saved):
+        """Use the same stage completion interface in navigation tests."""
+        self.is_complete = saved["is_completed"]
+
     def set_reference_file_status(self, status):
         self.reference_file_status = status
 
@@ -2678,7 +2682,7 @@ def test_new_tools_expose_journal_tool(monkeypatch, tmp_path):
         cfg,
         _FakeAgent(cfg),
         tool_read_text=None,
-        ucagent_info=_saved_info(),
+        ucagent_info={},
         tool_inspect_file=[],
     )
     manager.init_stage()
@@ -2755,3 +2759,134 @@ def test_changing_evidence_paths_does_not_reset_stagnation(with_progress):
             summary["progress"] = {"scope": "coverage-goals", "remaining": 5}
         result = manager._escalate_repeated_failure(0, summary)
     assert result["repeat_failure_count"] == 12
+
+
+@pytest.mark.parametrize("cursor", [0, 1, 2])
+def test_navigation_never_authorizes_completion(cursor):
+    """The cursor is a location, including when it points past the last task."""
+    manager = _bare_manager()
+    manager.stages = [_FakeStage(0)]
+    manager.stage_index = cursor
+    assert not manager._compute_all_completed()
+    manager.stages[0].is_complete = True
+    assert manager._compute_all_completed()
+
+
+@pytest.mark.parametrize("decision", [None, False, True])
+def test_interrupted_required_review_cannot_approve(decision):
+    """Discard even explicit decisions if the active review did not finish."""
+    class ReviewStage(_RecordingCheckStage):
+        """Record real approval decisions with a passing deterministic check."""
+        set_approved = VerifyStage.set_approved
+        get_approved = VerifyStage.get_approved
+        set_force_unactive = VerifyStage.set_force_unactive
+        need_pass_llm_suggestion = True
+
+        def task_info(self):
+            """Supply the reviewed stage to the injected reviewer."""
+            return "review"
+
+    def interrupted(messages, stage):
+        """Interrupt the review before or after the decision."""
+        if decision is not None:
+            manager.tool_stage_approve(decision)
+        raise RuntimeError("injected interruption")
+
+    manager = _bare_manager()
+    stage = ReviewStage()
+    manager.stage_index = 0
+    manager.stages = [stage]
+    manager.llm_pass_suggestion = SimpleNamespace(suggest=interrupted)
+    manager._stage_complete = lambda _: pytest.fail("completion after a failed review")
+    result = manager.complete(9)
+    assert result["complete"] is False and "review" in result["error"].lower()
+    assert not stage.get_approved() and not stage.force_unactive and manager.stage_index == 0
+
+
+@pytest.mark.parametrize("field", ["is_completed", "is_skipped"])
+def test_invalid_progress_flags_are_rejected_before_restore(monkeypatch, tmp_path, field):
+    """A corrupt stage record must not advance or overwrite the saved task."""
+    cfg = _cfg()
+    stages = [_FakeStage(index) for index in range(4)]
+    saved = _saved_info()
+    saved["stages_info"]["0"][field] = "false"
+    monkeypatch.setattr(vmanager, "get_root_stage", lambda *_args: _FakeRootStage(stages))
+    manager = StageManager(str(tmp_path), cfg, _FakeAgent(cfg), tool_read_text=None,
+                           ucagent_info=saved, force_stage_index=3, tool_inspect_file=[])
+    with pytest.raises(ValueError, match=field):
+        manager.init_stage()
+    assert not (tmp_path / ".ucagent/ucagent_info.json").exists()
+
+
+def test_end_of_navigation_selects_unfinished_work():
+    """An authorized jump to the last stage keeps every earlier gap reachable."""
+    manager = _bare_manager()
+    manager.stages = [_FakeStage(i) for i in range(3)]
+    manager.stages[0].set_skip(True)
+    manager.stages[2].is_complete = True
+    manager.stage_index = 2
+    manager.save_stage_info = lambda: None
+    assert manager.next_stage() is manager.stages[1]
+    assert not manager.all_completed
+    manager.stages[1].is_complete = True
+    assert manager.has_completed_work()
+    for stage in manager.stages:
+        stage.set_skip(True)
+    assert not manager.has_completed_work()
+
+
+def test_missing_reviewer_obeys_selection_and_requires_a_current_decision():
+    """No missing reviewer, stale callback or implicit decision may grant approval."""
+    from contextvars import copy_context
+
+    manager = _bare_manager()
+    manager.stage_index = 0
+    manager.cfg = Config({"vmanager": {"llm_suggestion": {
+        "check_pass_refinement": {"enable": True, "target_stages": ["recording-stage"]}}}})
+    stage = _RecordingCheckStage()
+    stage.meta_data = {}
+    stage.set_approved = lambda value: setattr(stage, "approved", value)
+    stage.get_approved = lambda: stage.approved
+    stage.set_force_unactive = lambda value: setattr(stage, "force_unactive", value)
+    stage.meta_set_llm_pass_suggestion = lambda value: None
+    stage.need_pass_llm_suggestion = None
+    manager.stages = [stage]
+    manager.llm_pass_suggestion = None
+    assert not manager.complete(2)["complete"]
+    stage.need_pass_llm_suggestion = False
+    manager.gen_pass_suggestion("next")
+    assert stage.approved
+    stage.need_pass_llm_suggestion = True
+    stage.task_info = lambda: "review"
+    previous = []
+
+    def decide(messages, stage):
+        """Simulate delivery of a superseded decision during the next attempt."""
+        if not previous:
+            previous.append(copy_context())
+        else:
+            previous[0].run(manager.tool_stage_approve, True)
+        return "pending"
+
+    manager.llm_pass_suggestion = SimpleNamespace(suggest=decide)
+    assert not manager.complete(2)["complete"]
+    assert not manager.complete(2)["complete"]
+    assert not stage.approved and not stage.force_unactive
+    for payload in ({}, {"pass_or_not": "false"}, {"pass_or_not": 1}):
+        with pytest.raises(ValueError):
+            vmanager.ArgApproveStagePass.model_validate(payload)
+
+
+def test_checkpoint_duplicate_keys_rejected_by_read_and_switch(tmp_path):
+    """Duplicate stage records cannot overwrite an unfinished decision during JSON parsing."""
+    from ucagent.util.functions import load_ucagent_info
+    from ucagent.util.progress import switch_progress_config
+    path = tmp_path / ".ucagent/ucagent_info.json"
+    path.parent.mkdir()
+    original = '{"stages_info":{"0":{"is_completed":false},"0":{"is_completed":true}}}'
+    path.write_text(original)
+    with pytest.raises(ValueError, match="Duplicate"):
+        load_ucagent_info(tmp_path)
+    with pytest.raises(ValueError, match="Duplicate"):
+        switch_progress_config(path, "job.yaml", launch_root=tmp_path)
+    assert path.read_text() == original

@@ -54,7 +54,7 @@ runtime_options:
 - **覆盖率与波形查询**：收集原生覆盖率需在运行环境中提供 `uvcov`（通常位于 `$UVS_HOME/bin`）。查询 USDB 需要 `UVD_HOME`，并从 `UVD_HOME` 与 `UVS_HOME` 的 `bin` 目录查找 `dap` 和 `usdbaccess`（实数变量不参与数字信号分析）。
 - **浏览器查看**：在浏览器中使用 UVD 时，CMD 服务所在环境需安装 `uvd`、`usdbaccess` 并配置 [Xpra](09_web_xpra.md)。如果存在多个匹配的设计库，可在 `cmd_api.waveform_viewers.usdb.args` 中用 `--dbdir` 指定工作区内包含 `ddb.db` 的目录。
 
-注意，UVS 运行时依赖编译期写入的原绝对路径下的设计 CDB，因此应在执行用例的工作区直接编译，搬移目录后需在新路径重建。同时 Master 不支持用压缩工作区启动 UVS：请在 `~/.ucagent/setting.yaml` 中设置 `launch.default_args.use_zip_workspace: false`，并保证子 Agent 能够通过同一绝对路径访问共享工作区。
+注意，UVS 运行时依赖编译期写入的原绝对路径下的设计 CDB，因此应在执行用例的工作区直接编译，搬移目录后需在新路径重建。受管任务直接使用准备好的任务目录，子 Agent 需要按相同绝对路径访问共享工作区。
 
 ## 核对仿真器产物 {#找到当前运行的证据}
 

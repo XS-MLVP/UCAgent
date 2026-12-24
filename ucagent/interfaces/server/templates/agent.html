@@ -2579,28 +2579,6 @@ async function doUpload(){
 
 /* ── ANSI helpers ── */
 function _stripAnsi(s){return s.replace(/\x1B(?:[@-Z\\-_]|\[[0-?]*[ -\/]*[@-~])/g,"");}
-const _ANSI_FG={30:"#4a4a4a",31:"#f87272",32:"#36d399",33:"#fbbd23",34:"#4f8ef7",35:"#c084fc",36:"#22d3ee",37:"#c8cdd6",90:"#6b7280",91:"#ff9999",92:"#6ee7b7",93:"#fde68a",94:"#93c5fd",95:"#d8b4fe",96:"#67e8f9",97:"#f0f4ff"};
-function _ansiToHtml(s){
-  let out="",bold=false,color="";
-  const parts=s.split(/(\x1B\[[0-9;]*m)/);
-  for(const p of parts){
-    if(p.startsWith("\x1B[")){
-      const codes=p.slice(2,-1).split(";").map(Number);
-      for(const c of codes){
-        if(c===0){bold=false;color="";}
-        else if(c===1){bold=true;}
-        else if((c>=30&&c<=37)||(c>=90&&c<=97)){color=_ANSI_FG[c]||"";}}
-    }else{
-      let style="";
-      if(bold)style+="font-weight:700;";
-      if(color)style+="color:"+color+";";
-      const safe=p.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
-      out+=style?`<span style="${style}">${safe}</span>`:safe;
-    }
-  }
-  return out;
-}
-
 /* ── runtime command bar ── */
 let _runtimeBusy = false;
 // Session identity must also work when randomUUID is unavailable (for example over HTTP).

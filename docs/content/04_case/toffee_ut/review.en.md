@@ -9,7 +9,7 @@ Look under `ut_project/docs/bugs/open/` for a report such as `BUG-001-CASE-001-m
 
 ## 2. Start review
 
-Stop the previous instance in the single-task workspace and reuse the original DUT and project directory (for a CASE from Global, [locate the task workspace](project.md#from-global) first). Automated review requires UCAgent-managed OpenCode or LangChain so tool access stays restricted. This example uses [OpenCode](../../01_start/00_installation.md#3-configure-the-model-backend):
+This workflow runs in the numbered directory of a prepared Single UT task. Stop the previous instance and reuse the original DUT and project directory (for a CASE from Global, [locate the task workspace](project.md#from-global) first). Automated review requires UCAgent-managed OpenCode or LangChain so tool access stays restricted. This example uses [OpenCode](../../01_start/00_installation.md#3-configure-the-model-backend):
 
 ```bash
 ucagent /abs/workspace MyDUT --output ut_project \

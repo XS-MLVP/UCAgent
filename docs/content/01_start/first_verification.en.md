@@ -127,4 +127,4 @@ If the test is missing, ask Global to cover this boundary. This may create a new
 
 **You are done** when you can identify the run, exact test ID, expected and observed values, and what remains untested. The RTL has a deliberate defect. The number of tests depends on the verification plan.
 
-Enter `/quit` in Global when finished. Next, [review delivery scope](06_summary.md) or [try your own DUT](02_normal_mode.md).
+Enter `/quit` to leave the view. Global and its tasks continue running. Use `/shutdown` on the local Global home screen to close the controller. Next, [review delivery scope](06_summary.md) or [try your own DUT](02_normal_mode.md).

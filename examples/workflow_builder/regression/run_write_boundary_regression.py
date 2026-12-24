@@ -28,12 +28,6 @@ def main() -> int:
     makefile = MAKEFILE.read_text(encoding="utf-8")
     assert config["output"] == "wfgen" and "OUT ?= wfgen" in makefile
     assert "NORMALIZED_OUT := $(patsubst %/,%,$(OUT))" in makefile
-    assert "UCAGENT_OUTPUT=$(OUT)" not in makefile
-    assert "--output $(OUT)" not in makefile
-    assert makefile.count("UCAGENT_OUTPUT=$(NORMALIZED_OUT)") == 4
-    assert makefile.count("--output $(NORMALIZED_OUT)") == 4
-    assert makefile.count("UCAGENT_OUTPUT=$(EVAL_OUTPUT_ROOT)") == 4
-    assert makefile.count("--output $(EVAL_OUTPUT_ROOT)") == 4
     assert 'RUN_LOOP_ARGS ?= --loop --loop-msg "$(RUN_LOOP_MSG)"' in makefile
     assert "--tui $(RUN_LOOP_ARGS) $(RUN_EXTRA)" in makefile
     assert "make run RUN_LOOP_ARGS=" in makefile

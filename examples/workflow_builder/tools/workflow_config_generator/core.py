@@ -10,9 +10,10 @@ from typing import Any
 
 import yaml
 
-
-class ConfigGenerationError(RuntimeError):
-    pass
+from ..runtime_contract import (
+    MAIN_SPEC, ConfigGenerationError, fields, file_contract_errors, input_types,
+    planned_stages, registrations, runtime_shape, same_contract, stage_order,
+)
 
 
 def _safe(root: Path, rel: str) -> Path:
@@ -177,29 +178,15 @@ def effective_prose_length(value: Any) -> int:
     return len(re.findall(r"[A-Za-z0-9\u4e00-\u9fff]", value))
 
 
-def _file_contract_errors(paths: Any, field: str) -> list[str]:
-    if not isinstance(paths, list):
-        return [f"{field} must be a list"]
-    known_extensionless_files = {"Makefile", "Dockerfile", "requirements"}
-    errors = []
-    for value in paths:
-        if not isinstance(value, str) or not value.strip():
-            errors.append(repr(value))
-            continue
-        normalized = value.removeprefix("./").rstrip("/")
-        basename = Path(normalized).name
-        if (
-            value.endswith("/")
-            or not basename
-            or (not Path(basename).suffix and basename not in known_extensionless_files)
-        ):
-            errors.append(value)
-    return errors
-
-
-def validate_config_spec(spec: dict[str, Any]) -> None:
-    if "loop_settings" in spec:
-        raise ConfigGenerationError("CONFIG-GEN-SPEC-003: declare loop policy under common.agent.loop_settings")
+def validate_config_spec(spec: dict[str, Any], workflow_spec=None) -> None:
+    """Validate the configuration specification before consuming any of its fields."""
+    try:
+        fields(spec, {"workflow", "mode", "mission", "template_overwrite", "model", "common",
+                      "tools", "template", "guide_docs", "write_dirs", "stages"}, "configuration spec")
+        registrations(spec.get("tools", {}))
+        types = input_types(workflow_spec)
+    except ValueError as exc:
+        raise ConfigGenerationError(f"CONFIG-GEN-SPEC-003: {exc}") from exc
     for key in ("workflow", "mission", "stages"):
         if key not in spec:
             raise ConfigGenerationError(f"CONFIG-GEN-SPEC-003: missing {key}")
@@ -229,15 +216,15 @@ def validate_config_spec(spec: dict[str, Any]) -> None:
             raise ConfigGenerationError("CONFIG-GEN-SPEC-007: every stage needs name and task list")
         reference_files = stage.get("reference_files", [])
         output_files = stage.get("output_files", [])
-        file_contract_errors = (
-            _file_contract_errors(reference_files, "reference_files")
-            + _file_contract_errors(output_files, "output_files")
+        invalid_contracts = (
+            file_contract_errors(reference_files, "reference_files", types)
+            + file_contract_errors(output_files, "output_files", types)
         )
-        if file_contract_errors:
+        if invalid_contracts:
             raise ConfigGenerationError(
                 "CONFIG-GEN-SPEC-014: reference_files and output_files must contain "
                 "concrete file paths, never directories or directory-shaped paths; "
-                f"invalid values: {file_contract_errors[:5]}"
+                f"invalid values: {invalid_contracts[:5]}"
             )
         invalid_references = [
             path
@@ -331,72 +318,15 @@ def validate_config_spec(spec: dict[str, Any]) -> None:
                 raise ConfigGenerationError("CONFIG-GEN-SPEC-012: write_dirs must not contain ..")
 
 
-def _planned_stages(workflow_spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    checker_defs = workflow_spec.get("checkers")
-    stage_defs = workflow_spec.get("stages")
-    if not isinstance(checker_defs, list) or not checker_defs or not isinstance(stage_defs, list) or not stage_defs:
-        raise ConfigGenerationError(
-            "CONFIG-GEN-SPEC-018: workflow_spec must contain non-empty checkers and stages plans"
-        )
-    checkers: dict[str, dict[str, Any]] = {}
-    for item in checker_defs:
-        entry = item.get("entry") if isinstance(item, dict) else None
-        if (
-            not isinstance(item, dict)
-            or not isinstance(item.get("name"), str)
-            or not isinstance(entry, dict)
-            or not isinstance(entry.get("file"), str)
-            or not isinstance(entry.get("class_name"), str)
-        ):
-            raise ConfigGenerationError("CONFIG-GEN-SPEC-018: invalid central checker definition")
-        checkers[item["name"]] = item
-    planned: dict[str, dict[str, Any]] = {}
-    for item in stage_defs:
-        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
-            raise ConfigGenerationError("CONFIG-GEN-SPEC-018: invalid planned stage definition")
-        for key in ("reference_files", "output_files", "checker"):
-            if not isinstance(item.get(key), list):
-                raise ConfigGenerationError(f"CONFIG-GEN-SPEC-018: planned stage {item['name']} missing {key}")
-        invalid_files = (
-            _file_contract_errors(item["reference_files"], "reference_files")
-            + _file_contract_errors(item["output_files"], "output_files")
-        )
-        if invalid_files:
-            raise ConfigGenerationError(
-                "CONFIG-GEN-SPEC-018: planned stage contracts must use concrete files, "
-                f"never directories: {item['name']}={invalid_files[:5]}"
-            )
-        resolved_checkers = []
-        for binding in item["checker"]:
-            name = binding.get("name") if isinstance(binding, dict) else None
-            if name not in checkers or not isinstance(binding.get("args", {}), dict):
-                raise ConfigGenerationError(
-                    f"CONFIG-GEN-SPEC-018: planned stage {item['name']} has invalid checker binding"
-                )
-            entry = checkers[name]["entry"]
-            module = Path(entry["file"]).with_suffix("").as_posix().replace("/", ".")
-            resolved_checkers.append(
-                {
-                    "name": name,
-                    "clss": f"{module}.{entry['class_name']}",
-                    "args": binding.get("args", {}),
-                }
-            )
-        planned[item["name"]] = {
-            "reference_files": item["reference_files"],
-            "output_files": item["output_files"],
-            "checker": resolved_checkers,
-        }
-    return planned
-
-
 def _inject_planned_stage_contracts(
     spec: dict[str, Any],
     workflow_spec: dict[str, Any],
 ) -> list[dict[str, Any]]:
     if spec["mode"] == "empty":
         return spec["stages"]
-    planned = _planned_stages(workflow_spec)
+    planned = planned_stages(workflow_spec)
+    if not stage_order(spec["stages"], planned):
+        raise ConfigGenerationError("CONFIG-GEN-SPEC-018: stages must follow the central plan in order")
     stages: list[dict[str, Any]] = []
     for source_stage in spec["stages"]:
         name = source_stage["name"]
@@ -406,7 +336,7 @@ def _inject_planned_stage_contracts(
             )
         stage = dict(source_stage)
         for key, expected in planned[name].items():
-            if key in stage and stage[key] != expected:
+            if key in stage and not same_contract(stage[key], expected):
                 raise ConfigGenerationError(
                     f"CONFIG-GEN-SPEC-018: stage {name}.{key} conflicts with workflow_spec"
                 )
@@ -420,6 +350,7 @@ def _validate_generated_config(
     workflow_spec: dict[str, Any] | None,
 ) -> None:
     """Re-audit the fully merged config before writing it to disk."""
+    types = input_types(workflow_spec)
     docs = config["template_overwrite"]["guide_docs"]
     if not isinstance(docs, list) or any(not isinstance(path, str) or not path.strip() for path in docs):
         raise ConfigGenerationError("CONFIG-GEN-OUTPUT-007: template_overwrite.guide_docs must be a list of paths")
@@ -463,8 +394,8 @@ def _validate_generated_config(
         if not isinstance(stage, dict):
             raise ConfigGenerationError("CONFIG-GEN-OUTPUT-005: merged stage must be a mapping")
         invalid = (
-            _file_contract_errors(stage.get("reference_files", []), "reference_files")
-            + _file_contract_errors(stage.get("output_files", []), "output_files")
+            file_contract_errors(stage.get("reference_files", []), "reference_files", types)
+            + file_contract_errors(stage.get("output_files", []), "output_files", types)
         )
         if invalid:
             raise ConfigGenerationError(
@@ -472,7 +403,7 @@ def _validate_generated_config(
                 f"contracts: {invalid[:5]}"
             )
     if workflow_spec is not None:
-        planned = _planned_stages(workflow_spec)
+        planned = planned_stages(workflow_spec)
         for stage in stages:
             name = stage.get("name")
             if name not in planned:
@@ -480,7 +411,7 @@ def _validate_generated_config(
                     f"CONFIG-GEN-OUTPUT-006: merged stage is absent from workflow_spec: {name}"
                 )
             for field, expected in planned[name].items():
-                if stage.get(field) != expected:
+                if not same_contract(stage.get(field), expected):
                     raise ConfigGenerationError(
                         f"CONFIG-GEN-OUTPUT-006: merged stage {name}.{field} differs from workflow_spec"
                     )
@@ -488,7 +419,7 @@ def _validate_generated_config(
 
 def generate_config(
     workflow_root: str | Path,
-    spec_path: str = ".workflow/config_spec.yaml",
+    spec_path: str = MAIN_SPEC,
     output_path: str = "config.yaml",
     preserve_registrations: bool = True,
     workflow_spec_path: str = ".workflow/workflow_spec.yaml",
@@ -496,17 +427,18 @@ def generate_config(
     """Write a direct task configuration without leaking build-only sections into startup."""
     root = Path(workflow_root).resolve()
     spec = _load(_safe(root, spec_path))
-    validate_config_spec(spec)
+    workflow_spec = _load(_safe(root, workflow_spec_path)) if spec.get("mode") in ("default", "inc", "eval") else None
+    validate_config_spec(spec, workflow_spec)
     stages = spec["stages"]
-    workflow_spec: dict[str, Any] | None = None
-    if spec["mode"] != "empty":
-        workflow_spec = _load(_safe(root, workflow_spec_path))
+    if workflow_spec is not None:
         stages = _inject_planned_stage_contracts(spec, workflow_spec)
     output = _safe(root, output_path)
     existing: dict[str, Any] = {}
     if output.is_file() and preserve_registrations:
         loaded = yaml.safe_load(output.read_text(encoding="utf-8"))
-        existing = loaded if isinstance(loaded, dict) else {}
+        if not isinstance(loaded, dict):
+            raise ConfigGenerationError("CONFIG-GEN-OUTPUT-007: existing configuration must be a mapping")
+        existing = loaded
     template_overwrite = existing.get("template_overwrite", {})
     if not isinstance(template_overwrite, dict):
         raise ConfigGenerationError("CONFIG-GEN-OUTPUT-007: template_overwrite must be a mapping")
@@ -538,6 +470,10 @@ def generate_config(
                 raise ConfigGenerationError(
                     f"CONFIG-GEN-SPEC-019: generated stage task is shorter than 100 effective characters: {stage.get('name')}"
                 )
+    try:
+        runtime_shape(config)
+    except ValueError as exc:
+        raise ConfigGenerationError(f"CONFIG-GEN-OUTPUT-007: {exc}") from exc
     _validate_generated_config(config, workflow_spec)
     _write_text(root, output, yaml.safe_dump(config, allow_unicode=True, sort_keys=False, indent=2))
     return output

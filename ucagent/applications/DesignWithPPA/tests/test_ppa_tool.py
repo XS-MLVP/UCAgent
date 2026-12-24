@@ -268,7 +268,7 @@ def test_args_forbid_manual_classification_and_ambiguous_constraints() -> None:
         "waveform_scope": "tb.dut",
     }
     with pytest.raises(ValidationError, match="extra_forbidden"):
-        AnalyzePPAArgs(**valid, is_combinational=True)
+        AnalyzePPAArgs(**valid, undeclared_option=True)
     with pytest.raises(ValidationError, match="mutually exclusive"):
         AnalyzePPAArgs(
             **valid,
@@ -297,9 +297,11 @@ def test_mcp_schema_requires_lists_and_forbids_extra_fields(tmp_path: Path) -> N
     assert parameters.get("required") is None  # all fields optional; derived from workspace
     waveform_schema = parameters["properties"]["waveform_files"]
     assert waveform_schema["anyOf"][0] == {"items": {"type": "string"}, "type": "array"}
-    assert "baseline_report_id" in parameters["properties"]
-    assert "is_combinational" not in parameters["properties"]
-    assert "timing_mode" not in parameters["properties"]
+    assert set(parameters["properties"]) == {
+        "rtl_files", "top_module", "waveform_files", "waveform_scope", "liberty_file",
+        "sdc_file", "clock_port", "clock_period_ns", "report_path", "baseline_report_id",
+        "max_timing_paths", "max_power_instances", "timeout",
+    }
     assert _tool(tmp_path).call_lock_arguments == ()
 
 

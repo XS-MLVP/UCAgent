@@ -40,7 +40,7 @@ def validate_task_selection(task, selected, catalog):
         raise ValueError("runtime_options.ut_task_stages 不能包含重复的阶段名；请去掉重复项。")
     unknown = [name for name in selected if name not in catalog]
     if unknown:
-        raise ValueError(f"未知任务阶段：{unknown[:8]}；请使用 workflows/ut.yaml 中列出的阶段名。")
+        raise ValueError(f"runtime_options.ut_task_stages 中有未知任务阶段：{unknown[:8]}；请使用 workflows/ut.yaml 中列出的阶段名。")
     return list(selected)
 
 

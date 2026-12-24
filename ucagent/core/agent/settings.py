@@ -11,7 +11,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from ucagent.util.config import Config, flatten_config_values
+from ucagent.util.config import CONFIG_METADATA, Config, flatten_config_values
+from ucagent.util.viewer_settings import XpraSettings, validate_viewers
 
 
 CONFIG_SECTIONS = frozenset({
@@ -27,6 +28,198 @@ class StrictSettings(BaseModel):
     """Validate framework settings without printing credential-bearing input."""
 
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+
+
+class SkillSettings(StrictSettings):
+    """Skill availability and optional stage-independent guidance."""
+
+    use_skill: bool = True
+    extra_skill_path: str = ""
+    max_skill_list_count: int = Field(default=15, ge=0)
+    enable_skill_list: list[str] = Field(default_factory=list)
+    disable_skill_list: list[str] = Field(default_factory=list)
+    general_skill_list: list[str] = Field(default_factory=list)
+
+
+class PluginSettings(StrictSettings):
+    """Explicit plugin selection and discovery roots."""
+
+    selectors: list[str] = Field(default_factory=list)
+    search_paths: list[str] = Field(default_factory=list)
+
+
+class ReviewSettings(StrictSettings):
+    """A reviewer has a closed policy and its own implementation arguments."""
+
+    enable: bool = False
+    clss: str = ""
+    args: dict[str, Any] = Field(default_factory=dict)
+    system_prompt: str = ""
+    suggestion_prompt: str = ""
+    bypass_stages: list[str] = Field(default_factory=list)
+    target_stages: list[str] = Field(default_factory=list)
+    default_apply_all_stages: bool = True
+
+
+class Suggestions(StrictSettings):
+    """Keep passing-stage approval separate from optional failure advice."""
+
+    check_pass_refinement: ReviewSettings = Field(default_factory=ReviewSettings)
+    check_fail_refinement: ReviewSettings = Field(default_factory=ReviewSettings)
+
+
+class ManagerSettings(StrictSettings):
+    """Progress location and stage review policy."""
+
+    progress_file: str | None = None
+    checker_repeat_failures: int = Field(default=8, ge=1, le=100)
+    llm_suggestion: Suggestions = Field(default_factory=Suggestions)
+
+
+class McpSettings(StrictSettings):
+    """MCP startup declarations."""
+
+    host: str = ""
+    port: int = Field(default=5000, ge=-1, le=65535)
+    init_prompt: str = ""
+
+
+class GeneratedTool(StrictSettings):
+    """One explicitly registered generated tool."""
+
+    name: str = Field(min_length=1)
+    spec: str = Field(min_length=1)
+    file: str = Field(min_length=1)
+    enabled: bool = True
+
+
+class ToolSettings(StrictSettings):
+    """Framework-owned tool filters and generated registrations."""
+
+    selected_tools: list[str] = Field(default_factory=list)
+    ignore_tools: list[str] = Field(default_factory=list)
+    mcp_only: bool = False
+    GeneratedTools: list[GeneratedTool] = Field(default_factory=list)
+
+
+class GuideCopySettings(StrictSettings):
+    """Declare how workflow guidance is selected."""
+
+    default_action: str = "retain"
+    retain: list[str] = Field(default_factory=list)
+    override: list[str] = Field(default_factory=list)
+    ignore: list[str] = Field(default_factory=list)
+
+
+class GuideSettings(StrictSettings):
+    """Guide copy policies remain optional for sparse configuration layers."""
+
+    path: str = ""
+    enable: bool = True
+    core_copy_policy: GuideCopySettings = Field(default_factory=GuideCopySettings)
+    plugin_copy_policy: GuideCopySettings = Field(default_factory=GuideCopySettings)
+
+
+class DisplaySettings(StrictSettings):
+    """Terminal layout dimensions."""
+
+    task_width: int = 84
+    console_height: int = 13
+    status_height: int = 7
+
+
+class MarkdownSettings(StrictSettings):
+    """Application-specific markers adjacent to Markdown headings."""
+
+    heading_companions: list[str] = Field(default_factory=list)
+
+
+class MissionSettings(StrictSettings):
+    """Prompt groups are defined by the active workflow."""
+
+    name: str = ""
+    prompt: dict[str, Any] = Field(default_factory=dict)
+
+
+class VibeSettings(StrictSettings):
+    """Short prompt names belong to the configuration author."""
+
+    short_prompts: dict[str, str] = Field(default_factory=dict)
+
+
+class CommandServiceSettings(StrictSettings):
+    """Validate service options before starting any network listeners."""
+
+    host: str = ""
+    port: int = Field(default=8765, ge=0, le=65535)
+    waveform_viewers: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    xpra: XpraSettings = Field(default_factory=XpraSettings)
+
+    @field_validator("waveform_viewers")
+    @classmethod
+    def check_viewers(cls, value):
+        """Validate the resolved viewer table using the same rules as HTTP launch."""
+        validate_viewers(value)
+        return value
+
+
+class FrameworkSettings(StrictSettings):
+    """Check framework-owned subtrees without inserting defaults into sparse patches."""
+
+    guide_doc: GuideSettings = Field(default_factory=GuideSettings)
+    tui: DisplaySettings = Field(default_factory=DisplaySettings)
+    cmd_api: CommandServiceSettings = Field(default_factory=CommandServiceSettings)
+    markdown: MarkdownSettings = Field(default_factory=MarkdownSettings)
+    mission: MissionSettings = Field(default_factory=MissionSettings)
+    vibe_coding: VibeSettings = Field(default_factory=VibeSettings)
+    hist_ignore_pattern: list[str] = Field(default_factory=list)
+    skill: SkillSettings = Field(default_factory=SkillSettings)
+    plugin: PluginSettings = Field(default_factory=PluginSettings)
+    vmanager: ManagerSettings = Field(default_factory=ManagerSettings)
+    mcp_server: McpSettings = Field(default_factory=McpSettings)
+    tools: ToolSettings = Field(default_factory=ToolSettings)
+    seed: int | None = None
+    manager_tools: list[str] = Field(default_factory=list)
+    write_dirs: list[str] = Field(default_factory=list)
+    un_write_dirs: list[str] = Field(default_factory=list)
+    init_cmds: list[str] = Field(default_factory=list)
+
+
+def validate_task_layer(cfg, patch, origin):
+    """Check touched values after decoding, before later layers can hide invalid input."""
+    from ucagent.core.agent.stages import stage_declarations
+    touched = {name.split(".", 1)[0].split("[", 1)[0] for name in patch}
+    fields = FrameworkSettings.model_fields.keys() & touched
+    values = {key: plain(cfg.get_value(key)) for key in fields if cfg.has_attr(key)}
+    # Tool extensions become known only once workflow selection has finished.
+    if isinstance(values.get("tools"), dict):
+        values["tools"] = {k: v for k, v in values["tools"].items() if k in ToolSettings.model_fields}
+    try:
+        if values:
+            FrameworkSettings.model_validate(values)
+        if "runtime_options" in touched:
+            runtime = cfg.get_value("runtime_options")
+            if not isinstance(runtime, Config):
+                raise ValueError("runtime_options must be a mapping")
+            if type(runtime.get_value("agent_model_enabled", True)) is not bool:
+                raise ValueError("runtime_options.agent_model_enabled must be a boolean")
+        if "stage" in touched and cfg.has_attr("stage"):
+            stage_declarations(cfg.stage, partial=True)
+    except ValueError as exc:
+        raise ValueError(f"{origin}: {exc}") from None
+
+
+def validate_task_fields(cfg):
+    """Check stage flags and framework settings before any workflow can act on them."""
+    from ucagent.core.agent.stages import stage_declarations
+    values = {key: plain(cfg.get_value(key)) for key in FrameworkSettings.model_fields if cfg.has_attr(key)}
+    tools = values.get("tools")
+    if isinstance(tools, dict):
+        for key in cfg.__dict__.get("_tool_option_names", set()) - ToolSettings.model_fields.keys():
+            tools.pop(key, None)
+    FrameworkSettings.model_validate(values)
+    if cfg.has_attr("stage"):
+        stage_declarations(cfg.stage)
 
 
 class Connection(StrictSettings):
@@ -61,6 +254,22 @@ class SummarySettings(StrictSettings):
     max_summary_tokens: int = Field(default=8192, gt=0)
     max_keep_msgs: int = Field(default=100, ge=0)
     tail_keep_msgs: int = Field(default=1, ge=0)
+
+    def limits(self):
+        """Validate the combined role/profile values after all sparse patches are merged."""
+        if self.max_keep_msgs and self.tail_keep_msgs > self.max_keep_msgs:
+            raise ValueError("tail_keep_msgs cannot exceed an enabled max_keep_msgs limit")
+        return {"max_tokens": self.model_context_size if self.max_tokens is None else self.max_tokens,
+                "max_summary_tokens": self.max_summary_tokens, "max_keep_msgs": self.max_keep_msgs,
+                "tail_keep_msgs": self.tail_keep_msgs}
+
+
+def initialize_message_limits(agent):
+    """Use the same resolved execution limits in a primary Agent and every Sub."""
+    settings = SummarySettings.model_validate(plain(agent.cfg.get_value("agent.conversation_summary", {})))
+    agent.context_management_strategy = settings.context_management_strategy
+    for key, value in settings.limits().items():
+        setattr(agent, key, value)
 
 
 class RateSettings(StrictSettings):
@@ -177,7 +386,7 @@ def validate_scopes(cfg, *, config_sections=()):
         "global.policy": {"allowed_workflows", "max_parallel_supers", "max_runs_per_request"},
         "multi.super": {"agent", "delegation", "prompt", "launch"},
         "multi.sub": {"agent", "profiles", "prompt"},
-        "agent_run": {"agent_role", "task_id", "workspace_id", "client_id", "result_path", "session_dir"},
+        "agent_run": {"agent_role", "task_id", "workspace_id", "client_id", "result_path"},
     }
     runtime = plain(cfg.get_value("runtime_options", {}))
     declared = cfg.__dict__.get("_runtime_option_names", {"agent_mode", "agent_model_enabled", "required_mcp_tools"})
@@ -203,6 +412,7 @@ def validate_scopes(cfg, *, config_sections=()):
     threshold = cfg.get_value("vmanager.checker_repeat_failures", 8)
     if type(threshold) is not int or not 1 <= threshold <= 100:
         raise ValueError("vmanager.checker_repeat_failures must be an integer in 1..100")
+    validate_task_fields(cfg)
     if cfg.get_value("multi.super.delegation") is not None:
         DelegationSettings.model_validate(plain(cfg.get_value("multi.super.delegation")))
     sub = plain(cfg.get_value("multi.sub.agent", {}))
@@ -374,11 +584,13 @@ def resolve_agent_config(cfg, scope=None, *, profile_agent=None):
         effective = merge_settings(effective, patch)
         origins.update({key: {"scope": layer["path"], "source": layer["source"]}
                         for key in flatten_config_values(patch)})
-    values = AgentSettings.model_validate(effective).model_dump(exclude={"connection"})
+    settings = AgentSettings.model_validate(effective)
+    settings.conversation_summary.limits()
+    values = settings.model_dump(exclude={"connection"})
     if values["loop_settings"]["retry_delay_end"] < values["loop_settings"]["retry_delay_start"]:
         raise ValueError("loop_settings.retry_delay_end must not be below retry_delay_start")
     result.set_value("agent", values)
-    for key in ("_config_sources", "_loaded_config_files", "_explicit_overrides", "_config_layers", "_plugin_config_sections", "_runtime_option_names"):
+    for key in CONFIG_METADATA:
         if key in cfg.__dict__:
             object.__setattr__(result, key, deepcopy(cfg.__dict__[key]))
     object.__setattr__(result, "_execution_scope", scope)

@@ -49,8 +49,8 @@ def main() -> None:
             "required_stages": [
                 {"name": "analyze", "label": "Analyze", "config": "config.yaml"}
             ],
-            "required_tools": ["AnalyzeTool"],
-            "required_checkers": ["AnalyzeChecker"],
+            "required_tools": [{"name": "AnalyzeTool"}],
+            "required_checkers": [{"name": "AnalyzeChecker"}],
             "required_guidedocs": [{"path": "guide_doc/analyze.md", "stage": "analyze"}],
             "required_user_docs": fixed_docs,
             "required_templates": [],
@@ -159,7 +159,7 @@ def main() -> None:
         passed, result = _check(workspace)
         assert passed, result
 
-        manifest["required_templates"] = ["templates/request.yaml"]
+        manifest["required_templates"] = [{"path": "templates/request.yaml"}]
         _write_yaml(manifest_path, manifest)
         passed, result = _check(workspace)
         assert not passed and "templates/request.yaml" in result["missing_declared_paths"], result

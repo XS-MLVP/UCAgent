@@ -54,7 +54,7 @@ For `RunToffee` to save per-case FST recordings (viewable with `WaveInfo` and Su
 - **Coverage and USDB queries**: Native coverage collection requires `uvcov` in the runtime environment (typically under `$UVS_HOME/bin`). USDB queries require `UVD_HOME` and locate `dap` and `usdbaccess` in the `bin` directories of `UVD_HOME` and `UVS_HOME` (real-valued variables are excluded from digital signal analysis).
 - **Browser viewing**: Opening UVD in the browser requires `uvd`, `usdbaccess`, and [Xpra](09_web_xpra.md) in the CMD service environment. If multiple design databases match, pass `--dbdir` in `cmd_api.waveform_viewers.usdb.args` to select the directory containing `ddb.db` inside the workspace.
 
-UVS resolves the design CDB using the original absolute path recorded at compile time, so compile in the workspace where tests will run and rebuild if you move it. Master rejects UVS launches with archived workspaces: set `launch.default_args.use_zip_workspace: false` in `~/.ucagent/setting.yaml` and expose the shared workspace at the same absolute path to child Agents.
+UVS resolves the design CDB using the original absolute path recorded at compile time, so compile in the workspace where tests will run and rebuild if you move it. Managed workflows use the prepared task directory directly. Expose the shared workspace at the same absolute path to child Agents.
 
 ## Check simulator outputs {#find-the-current-runs-evidence}
 

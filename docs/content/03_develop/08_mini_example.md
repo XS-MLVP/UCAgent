@@ -21,7 +21,7 @@ examples/MiniWorkflow/
 
 ## 2. 运行
 
-完成[源码安装](../01_start/00_installation.md#路径-b源码安装)，激活虚拟环境，沿用[开发入门](01_quick_start.md)中配置好的 OpenCode。下面从仓库根目录运行。`make test` 用 pytest 检查阶段装配和 Markdown 格式；`make run` 每次都会清空并重建示例的 `output/`，需要保留的结果请先另存。
+完成[源码安装](../01_start/00_installation.md#路径-b源码安装)，激活虚拟环境，沿用[开发入门](01_quick_start.md)中配置好的 OpenCode。下面从仓库根目录运行。`make test` 用 pytest 检查阶段装配和 Markdown 格式；`make run` 保留 `output/` 和已有进度，仅在 `output/Calculator/` 不存在时复制输入。
 
 ```bash
 python -m pip install pytest

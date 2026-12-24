@@ -7,7 +7,7 @@ from pathlib import Path
 from ucagent import PluginWorkflow
 
 from ..workspace.launch_inputs import check_main_source, configured_inputs, validate_launch_source
-from ..workspace.layout import project_layout
+from ..workspace.layout import preserve_source_layout, project_layout
 from ..workspace.paths import local_path
 from ..workspace.project_setup import check_layout, has_layout, inspect_inputs
 from ..simulation.dut_build import LINE_COVERAGE_SIMULATORS, package_entry, resolve_simulator
@@ -33,14 +33,31 @@ def get_workflow(root):
         name="ut", config_file=root / "workflows/ut.yaml",
         purpose="Verify a digital DUT from RTL and specifications using Toffee and native simulation.",
         prepare_workspace=prepare_toffee_workspace, template_context_factory=prepare_context,
-        validate_launch_source=validate_launch_source,
+        validate_launch_source=validate_launch_source, preview_context_factory=preview_context,
         launch_source_help="Select the top RTL and one verification requirements document. Add RTL dependencies and supporting specifications as needed.",
         guide_doc_paths=(root / "guide_doc",), skill_paths=(root / "skills",),
         skill_packages={"uc-toffee": "toffee"},
     )
 
 
-def prepare_context(cfg, context):
+def preview_context(cfg, context, *, source, files, categories):
+    """Bind task-relative destinations to the exact files visible after preparation."""
+    source = source.resolve()
+    dut = context["DUT"]
+    if not files:
+        raise ValueError("A source manifest is required for ToffeeUT preview")
+    selected = [local_path(source, name) for name in files]
+    included = {path for item in selected for path in (item, *item.parents)}
+    prefix = source if preserve_source_layout(source, dut, included.__contains__) else source / dut
+    projected = {prefix / item.relative_to(source): item for item in selected}
+    selection = None
+    if categories:
+        selection = validate_launch_source(source=source, dut_name=dut, categories=categories,
+                                           output=context["OUT"], cfg=cfg)
+    return prepare_context(cfg, {**context, "WORKSPACE": str(source)}, projected=projected, selection=selection)
+
+
+def prepare_context(cfg, context, *, projected=None, selection=None):
     """Resolve input routing before stage construction without writing any project files."""
     configured_readers(cfg)
     mode = cfg.get_value("runtime_options.ut_document_mode", "auto")
@@ -65,10 +82,14 @@ def prepare_context(cfg, context):
     if run_seed is not None and (type(run_seed) is not int or not 1 <= run_seed <= MAX_RUN_SEED):
         raise ValueError(f"runtime_options.ut_run_seed must be null or an integer in [1, {MAX_RUN_SEED}]")
     recipe = registered_build(cfg)
-    if recipe:
+    if recipe and projected is None:
         check_main_source(context["WORKSPACE"], context["DUT"], recipe.source_file)
-    layout = project_layout(context["WORKSPACE"], context["DUT"], context["OUT"])
-    package = package_entry(context["WORKSPACE"], layout, native)
+    included = None
+    if projected is not None:
+        visible = {path for item in projected for path in (item, *item.parents)}
+        included = visible.__contains__
+    layout = project_layout(context["WORKSPACE"], context["DUT"], context["OUT"], included=included)
+    package = package_entry(context["WORKSPACE"], layout, native, projected=projected)
     # A default for a new build cannot identify an existing package.
     simulator = resolve_simulator(package, layout['export_name'],
                                   configured=cfg.get_value('runtime_options.ut_simulator', None),
@@ -82,9 +103,10 @@ def prepare_context(cfg, context):
     task = cfg.get_value("runtime_options.ut_task", "")
     selected = validate_task_selection(task, cfg.get_value("runtime_options.ut_task_stages", None),
                                        stage_catalog([stage.as_dict() for stage in cfg.stage]))
-    inventory = inspect_inputs(context["WORKSPACE"], context["DUT"], context["OUT"], documents, rtl_dirs, mode, layout=layout)
+    inventory = inspect_inputs(context["WORKSPACE"], context["DUT"], context["OUT"], documents, rtl_dirs, mode, layout=layout,
+                               projected=projected, selection=selection)
     root = local_path(context['WORKSPACE'], context['OUT'], allow_root=True)
-    if has_layout(root):
+    if projected is None and has_layout(root):
         check_layout(root)
     cfg.un_freeze()
     if "main_verilog" in inventory:
@@ -190,7 +212,8 @@ def prepare_context(cfg, context):
         if selected == ['follow_up_failed_cases']:
             cfg.set_value('tools.selected_tools', list(CASE_TOOLS))
             # A follow-up-only task consumes a fixed full run. Other scopes may produce it.
-            baseline = read_run_state(context['WORKSPACE'], context['OUT'], context['DUT'])['full']
+            baseline = (read_run_state(context['WORKSPACE'], context['OUT'], context['DUT'])['full']
+                        if projected is None else None)
             scope.append(baseline['run'] if baseline else None)
         identity = hashlib.sha256(json.dumps(scope).encode()).hexdigest()[:24]
         cfg.set_value('vmanager.progress_file', f'toffee-ut-task-{identity}.json')

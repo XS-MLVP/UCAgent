@@ -115,7 +115,7 @@ WORKFLOW_BUILDER_DIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LI
 LOCAL_CONFIG ?= $(WORKFLOW_BUILDER_DIR)/.workflow_builder/local.mk
 -include $(LOCAL_CONFIG)
 
-UCAGENT_HOME ?= $(HOME)/FDocB/UCAgent
+UCAGENT_HOME ?= $(abspath $(WORKFLOW_BUILDER_DIR)/../..)
 WS ?= $(WORKFLOW_BUILDER_HOME)/workspace
 ```
 

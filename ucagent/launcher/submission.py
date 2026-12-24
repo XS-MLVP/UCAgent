@@ -4,32 +4,18 @@ from __future__ import annotations
 from dataclasses import asdict, replace
 from pathlib import Path
 import os
-import re
 import shlex
 import sys
 import time
 from uuid import uuid4
 
-from ucagent.core.plugins import (configured_application_selectors, configured_plugin_search_paths,
-                                  resolve_application_selection)
+from ucagent.core.plugins import (check_task_workflow, configured_plugin_search_paths,
+                                  resolve_application_selection, task_application_selectors)
 from ucagent.launcher.master import ensure_master, management_settings
 from ucagent.launcher.plan import LaunchRequest
 from ucagent.runtime.task_contracts import TaskUnavailable, WorkflowSelection, workflow_mode
-from ucagent.util.config import discovery_overrides, get_config, resolve_user_config_file
+from ucagent.util.config import discovery_overrides, get_config
 from ucagent.util.workspace_identity import read_workspace_identity, workspace_path
-
-
-def _task_environment(discovery, workflow):
-    """Pin only task configuration substitutions and executable search paths, never the full environment."""
-    files = {Path(layer["source"]) for layer in discovery.__dict__.get("_config_layers", ())
-             if layer["kind"] == "file"}
-    files.add(Path(workflow.config_file))
-    names = {"PATH", "PYTHONPATH", "VIRTUAL_ENV"}
-    for path in files:
-        if path.is_file():
-            names.update(re.findall(r"\$\(\s*(?!ref\s*:|expand\s*:)(\w+)\s*:", path.read_text(encoding="utf-8")))
-    return {name: os.environ.get(name) for name in sorted(names)
-            if name not in {"GLOBAL_MODEL_NAME", "GLOBAL_API_BASE", "GLOBAL_API_KEY"}}
 
 
 def _local_request(request, args):
@@ -52,18 +38,8 @@ def _local_request(request, args):
     discovery = get_config(opts.get("config_file"), discovery_overrides(opts.get("cfg_override")),
                            str(root), discovery=True)
     discovery.update_template({"WORKSPACE": str(root), "DUT": opts["dut_name"], "OUT": opts.get("output") or ""})
-    selectors = request.applications
-    if selectors is None:
-        selectors = configured_application_selectors(
-            discovery, skip_default=discovery.get_value("workflow_config_file") is not None)
-        origin = discovery.__dict__.get("_config_sources", {}).get("applications")
-        supplied = opts.get("config_file")
-        if selectors == [] and supplied:
-            explicit = resolve_user_config_file(supplied, str(Path.home()), discovery.get_value("lang", "zh"))
-            if explicit and origin == str(Path(explicit).resolve()):
-                return None
-        if existing and origin != "startup override":
-            selectors = existing.get("launch", {}).get("applications") or [existing["workflow"]]
+    selectors = task_application_selectors(discovery, request.applications, identity=existing,
+                                           config_file=opts.get("config_file"))
     paths = configured_plugin_search_paths(discovery)
     applications, selected = resolve_application_selection(selectors, search_paths=paths)
     if selected is None:
@@ -73,26 +49,20 @@ def _local_request(request, args):
     owner, workflow = selected
     ref = f"{owner.plugin.name}:{workflow.name}"
     mode = discovery.get_value("runtime_options.agent_mode", "single")
-    if existing and args.agent_mode is None:
-        mode = existing["agent_mode"]
     selection = WorkflowSelection(mode)
     if existing:
-        if existing["workflow"] != ref and existing["agent_mode"] != "single":
-            raise ValueError("In-place auxiliary workflows require an existing Single task")
+        auxiliary = check_task_workflow(existing, selected)
         if request.source or request.preparation is not None:
             raise ValueError("Resume uses the existing task directory; omit source and preparation options")
         if existing["agent_mode"] != selection.agent_mode or existing["dut"] != opts["dut_name"]:
             raise ValueError("The task mode and DUT must match the existing workspace")
         if request.task_name and request.task_name != existing.get("task_name"):
             raise ValueError("Task name must match the existing task directory")
-        if existing["workflow"] != ref and existing["workflow"] not in {
-                f"{owner.plugin.name}:{name}" for name in workflow.in_place_for}:
-            raise ValueError("Selected application workflow does not match the task directory")
     else:
         source = Path(request.source) if request.source else root / opts["dut_name"]
         if not source.is_dir():
             raise ValueError("Creating a workflow requires --source DUT_DIRECTORY; resume by passing its task directory")
-    config = resolve_user_config_file(opts.get("config_file"), str(Path.home()), discovery.get_value("lang", "zh"))
+    config = discovery._user_config_file
     opts["config_file"] = str(Path(config).resolve()) if config else None
     if paths:
         opts["cfg_override"] = [*opts.get("cfg_override", []), {"plugin.search_paths": [str(p) for p in paths]}]
@@ -106,19 +76,30 @@ def _local_request(request, args):
     opts.update(applications=selectors)
     launch = replace(request, task_options=opts, applications=selectors, source=None, preparation=None,
                      task_name=None, create_dut=False, create_workspace=False)
-    payload = {"task_environment": _task_environment(discovery, workflow), "submission_key": uuid4().hex, "submission_source": "cli", "client_launch": asdict(launch),
-               "launch_mode": "process", "web_console": False, "human": False, "tui": False,
-               "export_cmd_api": args.export_cmd_api, "web_terminal": args.web_terminal,
-               "config": opts["config_file"], "use_zip_workspace": False}
+    from ucagent.core.agent.configuration import resolve_task_configuration
+    from ucagent.runtime.management.settings import MANAGED_OPTIONS
+    # Follow the real include/ref/expand graph, including inherited configuration.
+    # Missing variables must remove an unrelated value in a long-running Master.
+    used = {"PATH", "PYTHONPATH", "VIRTUAL_ENV"}
+    resolve_task_configuration(str(root), opts["dut_name"], opts.get("output"), opts["config_file"],
+                               opts["cfg_override"], plugin_selectors=request.plugin_selectors,
+                               applications=selectors, used_keys=used, validate_executor=False, dependencies_only=True)
+    environment = {key: os.environ.get(key) for key in sorted(used)
+                   if key not in {"GLOBAL_MODEL_NAME", "GLOBAL_API_BASE", "GLOBAL_API_KEY"}}
+    client = asdict(launch)
+    managed = {key: client["task_options"].pop(option, None) for key, option in MANAGED_OPTIONS.items()}
+    payload = {**managed, "task_environment": environment, "submission_key": uuid4().hex,
+               "submission_source": "cli", "client_launch": client, "launch_mode": "process",
+               "web_console": False, "human": False, "tui": False, "export_cmd_api": args.export_cmd_api,
+               "web_terminal": args.web_terminal, "use_zip_workspace": False}
     if existing:
         if not args.config:
             payload.pop("config")
-            opts_config = existing.get("launch", {}).get("config")
-            if opts_config:
-                payload["client_launch"]["task_options"]["config_file"] = opts_config
+        if args.loop_msg:
+            payload["instruction"] = args.loop_msg
         if existing.get("prepared") is not True:
             raise ValueError("Task preparation is incomplete. Retry preparation or create a new task.")
-        if existing["workflow"] != ref:
+        if auxiliary:
             payload["auxiliary_workflow"] = ref
         payload["task_id"] = existing["task_id"]
         return root.parent, payload, existing, management_settings(request, discovery)
@@ -156,6 +137,7 @@ def worker_launch(worker):
     """Restore one CLI request without reinterpreting it through Web launch defaults."""
     data = worker["launch"]
     options = data["task_options"]
+    options.update(worker["task_options"])
     options["workspace"] = worker["workspace"]
     if options.get("reference_files"):
         options["reference_files"] = {int(key): value for key, value in options["reference_files"].items()}
@@ -239,7 +221,12 @@ def follow(client, task, request):
                 task = client.task(task_id)
                 continue
             if error := task.get("error") or task.get("launch_error"):
-                print(error, file=sys.stderr)
+                failure = task.get("failure") or {}
+                print(f"{task_id}/{client_id} {failure.get('phase', status)}: {error}", file=sys.stderr)
+                if failure.get("next_action"):
+                    print(failure["next_action"], file=sys.stderr)
+                if task.get("evidence_error") and task["evidence_error"] != error:
+                    print(task["evidence_error"], file=sys.stderr)
             if task.get("exit_code") is not None:
                 code = task["exit_code"]
                 if not code and task.get("receipt_required") and (
@@ -262,42 +249,78 @@ def follow(client, task, request):
         task = client.task(task_id)
 
 
+def _select_execution(client, existing, workspace, payload):
+    """Fence preview and admission to the same task or explicitly select an unregistered Single."""
+    from ucagent.runtime.task_contracts import TaskNotFound
+    try:
+        task = client.task(existing["task_id"])
+    except TaskNotFound:
+        payload.pop("task_id")
+        payload.update(sub_workspace=Path(workspace).name)
+    else:
+        payload["expected_client_id"] = task["client_id"]
+
+
 def preview_cli(request, args):
     """Consult an existing owner when available. A cold preview never allocates a root."""
     from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
     from ucagent.runtime.management.service import WorkflowAdmission
     resolved = _local_request(request, args)
-    if resolved is None or resolved[2]:
-        raise ValueError("--preview requires a new direct workflow with a DUT source")
-    root, payload, _, settings = resolved
+    if resolved is None:
+        raise ValueError("--preview requires a direct workflow")
+    root, payload, existing, settings = resolved
     current = MasterTaskClient.discover(root)
     if current:
         if settings:
             current.local("check-settings", settings)
+        if existing:
+            _select_execution(current, existing, request.task_options["workspace"], payload)
         return current.local("preview", payload)
     cfg = get_config(workspace=str(root), config_cwd=str(root), discovery=True, cfg_override=settings)
-    return WorkflowAdmission(root, cfg).preview(payload, local_source=True)
+    admission = WorkflowAdmission(root, cfg)
+    if existing:
+        from ucagent.runtime.executions import execution_owner
+        from ucagent.runtime.management.continuation import continuation_request, continuation_preview
+        from ucagent.runtime.task_store import TaskStore
+        path = workspace_path(request.task_options["workspace"])
+        row, original = TaskStore.continuation_snapshot(root, existing["task_id"])
+        if row and (row["process_status"] not in {"failed", "stopped"} or "deleting" in row
+                    or Path(row["workspace_dir"]) != path):
+            raise ValueError("Select the stopped execution in its original task directory")
+        if not row and existing["agent_mode"] != "single":
+            raise ValueError("Restore the Super launch record before resuming the task")
+        if row and existing.get("resume_blocker"):
+            raise ValueError(existing["resume_blocker"])
+        if (execution_owner(path) or {}).get("pid"):
+            raise ValueError("The task already has an active controller")
+        status = {"task_id": existing["task_id"], "workspace_id": existing["task_id"],
+                  "workspace": {"workspace_dir": str(path)}}
+        req, _ = continuation_request(admission, payload, status, row, original)
+        return continuation_preview(req, path)
+    return admission.preview(payload, local_source=True)
 
 
-def submit_cli(request, args):
-    """Return None only for non-workflow invocations which do not require an admission."""
+def admit_cli(request, args):
+    """Return the actual owner and execution admitted for this CLI invocation."""
     resolved = _local_request(request, args)
     if resolved is None:
         return None
     root, payload, existing, settings = resolved
     client = ensure_master(root, settings=settings)
     if existing:
-        from ucagent.runtime.task_contracts import TaskNotFound
-        try:
-            task = client.task(existing["task_id"])
-        except TaskNotFound:
-            payload.pop("task_id")
-            payload.update(sub_workspace=Path(request.task_options["workspace"]).name)
-        else:
-            payload["expected_client_id"] = task["client_id"]
+        _select_execution(client, existing, request.task_options["workspace"], payload)
         task = client.local("relaunch", payload)
     else:
         task = client.local("submit", payload)
+    return client, task
+
+
+def submit_cli(request, args):
+    """Follow an admitted workflow, leaving standalone invocations to the launcher."""
+    admission = admit_cli(request, args)
+    if admission is None:
+        return None
+    client, task = admission
     try:
         return follow(client, task, request)
     except KeyboardInterrupt:

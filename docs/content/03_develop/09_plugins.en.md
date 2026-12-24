@@ -672,6 +672,7 @@ Declare top-level business configuration sections with `Plugin(config_sections=(
 | `template_dir` | The specific template directory, e.g., `root / "templates" / "unit_design"`. Rendering looks under its parent for the workflow YAML's `template: unit_design` |
 | `template_target` | Workspace-relative target template, e.g., `{OUT}`; must stay inside the workspace and must not be its root or overlap a read-only directory |
 | `template_context_factory` | Optional trusted function; returns additional template variables based on final configuration and core template context, cannot override core values like `DUT`, `OUT`, `WORKSPACE` |
+| `preview_context_factory` | Optional read-only preview of staged inputs. Receives `cfg, context` and keyword arguments `source, files, categories`. Use only selected source files and project their prepared locations without writing to the task. |
 | `skill_paths` | Optional set of workflow Skills appended when Skills are enabled |
 | `skill_packages` | Map declared Python distributions to top-level packages, e.g. `{"uc-toffee": "toffee"}`. Only the selected workflow with Skills enabled loads their `skills/` directories, using the same plugin namespace and collision checks as local Skills. |
 | `python_requirements` | Workflow-specific Python dependencies |

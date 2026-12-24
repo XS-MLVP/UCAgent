@@ -42,7 +42,7 @@ ucagent --hook-message 'continue|quit'
 - 需要使用任务专属提示词时，可以用 `'/absolute/path/to/config.yaml::my_continue|my_stop'` 显式加载。
 - 命令会根据当前任务状态输出提示：运行中返回继续提示，任务完成后返回退出提示，等待人工审核时静默退出（退出码为 0 且无输出），由客户端 hook 读取并执行。
 
-注意，这个命令只会读取当前目录下的 `.ucagent/ucagent_info.json`。如果配置了自定义的 `vmanager.progress_file` 或 ToffeeUT 限定阶段，它可能会读到别的任务进度并给出错误的继续提示，这时请直接查看对应任务里的 `task_status` 来判断是否退出。此外，自定义提示必须显式传入配置文件路径，工作区里的 `.ucagent/setting.yaml` 不会自动生效。
+在任务目录运行 Hook。命令按 `.ucagent/runtime_config.json` 的 `progress_file` 定位当前进度。自定义提示需要显式传配置路径，命令不会自动加载工作区设置。
 
 在 shell hook 里处理带空格的提示词时注意加引号，通过 tmux 转发时要显式指定目标 pane。不同 Code Agent 的 hook 格式和超时单位各有差异，具体写法请以客户端文档为准。
 

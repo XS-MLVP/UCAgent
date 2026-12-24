@@ -29,6 +29,94 @@ def _pid_alive(pid):
     return True
 
 
+def continuation_request(admission, body, status, current, original, normalize=None):
+    """Resolve an attempt without allocating an execution, taking a lease or running preparation."""
+    body = copy.deepcopy(body)
+    # Carry task inputs and operator policy forward, never another execution's
+    # credentials, CLI flags, service ports, stage selection or startup commands.
+    saved = (original or {}).get("cli_args_structured", {})
+    durable = {
+        "agent_role", "task_name", "dut_name", "workflow", "applications",
+        "application_sources", "source_workspace", "source_files", "source_categories", "source_config",
+        "source_config_files", "source_manifest", "source_digest", "inputs", "preparation",
+        "config", "config_digest", "business_key", "execution_config", "execution_policy",
+        "owner_session_id", "request_id", "profile", "launch_profile", "instruction", "resources",
+        "preparation_timeout", "failure_count", "launch_mode", "service_requests", "output_logs",
+        "submission_source", "env", "override", "plugin", "output", "backend", "use_skill",
+    }
+    # The Web form resumes the last execution policy. A fresh CLI invocation
+    # supplies its own interface and loop intent via the selected role.
+    if not body.get("client_launch") and not saved.get("client_launch"):
+        durable.update({"loop", "exit_on_completion", "no_embed_tools",
+                        "mcp_server", "mcp_server_no_file_tools", "mcp_server_host", "mcp_server_port"})
+    req = {key: copy.deepcopy(value) for key, value in saved.items() if key in durable}
+    if req.get("agent_role") == "super" and "service_requests" not in req:
+        raise ValueError("Missing saved service settings. Restore the task record or start a new task.")
+    if "service_requests" in req:
+        req.update(req.pop("service_requests"))
+    if req.get("agent_role") == "single" and "config" in body:
+        config = body["config"]
+        if config is not None and (not isinstance(config, str) or not config.strip()):
+            raise ValueError("Supply a configuration file path or null to use the default")
+        if config and req.get("source_config"):
+            candidate = Path(status["workspace"]["workspace_dir"]) / config
+            if str(candidate.resolve()) == req.get("config"):
+                body["config"] = req["config"]
+        if body["config"] != req.get("config"):
+            # Only the initial source selection is bound to its staged dependency list.
+            req.pop("source_config", None)
+            req.pop("source_config_files", None)
+    req.update(copy.deepcopy(body))
+    if req.get("workflow"):
+        admission.check_catalog(req, local_source=bool(req.get("client_launch")))
+    admission.apply_policy(req)
+    # Relaunch resumes by default; neither old execution arguments nor launch defaults authorize a rewind.
+    req["force_stage_index"] = body.get("force_stage_index")
+    req.update(task_id=status["task_id"], workspace_id=status["workspace_id"])
+    identity = read_workspace_identity(status["workspace"]["workspace_dir"])
+    if identity is None:
+        raise ValueError("Workspace identity is missing. Restore the original task directory before resuming.")
+    # A recorded request without CLI selectors inherits applications from its config.
+    if current is None:
+        req = {**identity.get("launch", {}), **req}
+        req.setdefault("applications", [identity["workflow"]])
+        if req["applications"]:
+            req.setdefault("workflow", identity["workflow"])
+    req.setdefault("agent_role", workspace_role(identity))
+    req.setdefault("task_name", identity.get("task_name"))
+    req.setdefault("dut_name", identity.get("dut", "mission"))
+    req.setdefault("instruction", req.get("workflow") or req["dut_name"])
+    if normalize:
+        req = normalize(req)
+    if req.get("agent_role") != workspace_role(identity):
+        raise ValueError(f"Cannot change the mode of a {workspace_role(identity).title()} task")
+    if req.get("agent_role") == "super" and (current or {}).get("agent_role") != "super":
+        raise ValueError("A Single task cannot be relaunched as a Super")
+    elif req.get("config_digest") and req.get("profile") is not None:
+        digest = TaskContinuation._workflow_configuration_digest(
+            req, req["source_workspace"], req.get("config"), WorkflowLaunchProfile.model_validate(req["profile"]).config_overrides(
+                workflow_mode(req["agent_role"])))
+        if digest != req["config_digest"]:
+            raise ValueError("Business configuration changed; select the original configuration or create independent work")
+    rewind = req.get("force_stage_index")
+    if req.get("agent_role") == "super" and rewind is not None:
+        if (type(rewind) is not int or not 0 <= rewind < len((current or {}).get("stages", []))
+                or (current or {}).get("evidence_status") != "accepted" or not body.get("instruction")):
+            raise ValueError("Reopening stages requires an accepted task, a valid force_stage_index and an explicit instruction")
+    if req.get("workflow"):
+        from ucagent.runtime.management.settings import check_execution_settings
+        check_execution_settings(status["workspace"]["workspace_dir"], admission.cfg, req)
+    return req, identity
+
+
+def continuation_preview(req, path):
+    """Project only the effective choices for this attempt, without private launch inputs."""
+    return {**req["effective_settings"], "agent_mode": workflow_mode(req["agent_role"]),
+            "task_id": req["task_id"], "workspace_dir": str(path), "dut_name": req["dut_name"],
+            "workflow": req.get("auxiliary_workflow") or req["workflow"],
+            "applications": req["client_launch"]["applications"], "launch_mode": req["launch_mode"]}
+
+
 class TaskContinuation:
     """Management owns selection, validation, archival and execution replacement."""
 
@@ -199,7 +287,7 @@ class TaskContinuation:
         dut_name = self._relaunch_info_dut_name(info)
         if dut_name:
             identity["dut_name"] = dut_name
-        for key in ("selected_module", "task_id", "workspace_id"):
+        for key in ("task_id", "workspace_id"):
             value = str(info.get(key) or "").strip()
             if value:
                 identity[key] = value
@@ -209,7 +297,7 @@ class TaskContinuation:
         identity = self._relaunch_identity_from_info(base_info or {})
         metadata = read_workspace_identity(ws["workspace_dir"])
         if metadata and metadata.get("dut"):
-            identity.update(dut_name=metadata["dut"], selected_module=metadata["dut"])
+            identity.update(dut_name=metadata["dut"])
         for key in ("task_id", "workspace_id"):
             value = str(ws.get(key) or "").strip()
             if value and key not in identity:
@@ -236,7 +324,6 @@ class TaskContinuation:
             **({"applications": data["applications"]} if "applications" in data else {}),
             "config_file": config_file,
             "dut_name": dut_name,
-            "selected_module": str(data.get("selected_module") or "").strip(),
             "task_id": str(data.get("task_id") or "").strip(),
             "workspace_id": str(data.get("workspace_id") or "").strip(),
             "stage_index": data.get("stage_index"),
@@ -484,7 +571,8 @@ class TaskContinuation:
         self.close_task_runtime(task_id)
         self.mark_dirty()
 
-    def _workflow_configuration_digest(self, req, workspace, config, override, *, config_cwd=None, environment=None):
+    @staticmethod
+    def _workflow_configuration_digest(req, workspace, config, override, *, config_cwd=None, environment=None):
         """Use the same catalog providers and workflow context as initial Global admission."""
         from ucagent.core.task.business import business_configuration_digest
         workflow = resolve_task_workflow(req)
@@ -499,7 +587,7 @@ class TaskContinuation:
             applications=req["applications"], plugin_selectors=req.get("plugin", []),
             environment=environment)
 
-    def relaunch(self, body, *, require_client=True, normalize=None, validate=None, launch=None,
+    def relaunch(self, body, *, preview=False, require_client=True, normalize=None, validate=None, launch=None,
                  probe=None, refresh=None, remember_agent=None, agent_status=None):
         """Validate and archive before replacing one execution, with idempotent client fencing."""
         with self.launch_lock:
@@ -510,10 +598,10 @@ class TaskContinuation:
             task_id = str(body.get("task_id") or "")
             if not task_id or body.get("workspace_id") or body.get("sub_workspace"):
                 target = self._resolve_relaunch_target(task_id=task_id, workspace_id=body.get("workspace_id", ""),
-                                                       sub_workspace=body.get("sub_workspace", ""))
+                                                       sub_workspace=body.get("sub_workspace", ""), persist=False)
                 task_id = target["task_id"]
             current = self._tasks.get(task_id)
-            if current and current.get("observed"):
+            if not preview and current and current.get("observed"):
                 root = Path(current["workspace_dir"])
                 owner = execution_owner(root)
                 if owner and ("port" not in owner or current["client_id"] != owner["client_id"]):
@@ -522,7 +610,7 @@ class TaskContinuation:
                         self._observe_single(root, owner, identity, probe)
                         current = self._tasks[task_id]
             key = body.get("submission_key")
-            previous = self.task_for_submission(key, body)
+            previous = None if preview else self.task_for_submission(key, body)
             if previous is not None:
                 if task_id and previous["task_id"] != task_id:
                     raise ValueError("Submission belongs to a different task")
@@ -536,6 +624,8 @@ class TaskContinuation:
             if current and preparation:
                 self.validate_resume_fields(current, body)
             if current and preparation and preparation.get("status") != "ready":
+                if preview:
+                    raise ValueError("Task preparation is incomplete. Retry preparation first.")
                 blockers = self._relaunch_blockers(task_id, workspace, refresh=refresh, agent_status=agent_status)
                 if blockers:
                     raise ValueError(" ".join(blockers))
@@ -544,7 +634,8 @@ class TaskContinuation:
                 })
             if body.pop("retry_preparation", False):
                 raise ValueError("retry_preparation requires an incomplete preparation")
-            status = self.relaunch_status(refresh=refresh, agent_status=agent_status, task_id=task_id, workspace_id=body.get("workspace_id", ""),
+            status = self.relaunch_status(refresh=None if preview else refresh, agent_status=agent_status,
+                                           task_id=task_id if current or not body.get("sub_workspace") else "", workspace_id=body.get("workspace_id", ""),
                                            sub_workspace=body.get("sub_workspace", ""))
             if not status["can_relaunch"]:
                 raise ValueError(status["message"])
@@ -554,78 +645,23 @@ class TaskContinuation:
                 original = self.store.execution(task_id, current["resume_client_id"])
                 if original is None:
                     raise ValueError("Previous execution unavailable. Restore its launch record before resuming.")
-            req = copy.deepcopy((original or {}).get("cli_args_structured", {}))
-            for field in ("worker", "launch_config", "child_access_key", "auxiliary_workflow"):
-                req.pop(field, None)
-            if "client_launch" not in body and req.get("client_launch"):
-                req.pop("client_launch")
-                req.pop("task_environment", None)
-            req.pop("no_history", None)
-            req.pop("template_overwrite", None)
-            if req.get("agent_role") == "super" and "service_requests" not in req:
-                raise ValueError("Missing saved service settings. Restore the task record or start a new task.")
-            if "service_requests" in req:
-                req.update(req.pop("service_requests"))
-            if req.get("agent_role") == "single" and "config" in body:
-                config = body["config"]
-                if config is not None and (not isinstance(config, str) or not config.strip()):
-                    raise ValueError("Supply a configuration file path or null to use the default")
-                if config and req.get("source_config"):
-                    candidate = Path(status["workspace"]["workspace_dir"]) / config
-                    if str(candidate.resolve()) == req.get("config"):
-                        body["config"] = req["config"]
-                if body["config"] != req.get("config"):
-                    # Only the initial source selection is bound to its staged dependency list.
-                    req.pop("source_config", None)
-                    req.pop("source_config_files", None)
-            req.update(copy.deepcopy(body), submission_request=submitted)
-            if req.get("workflow"):
-                self.check_catalog(req, local_source=bool(req.get("client_launch")))
-            self.apply_policy(req)
-            req["submission_key"] = key or uuid.uuid4().hex
-            # Relaunch resumes by default; neither old execution arguments nor launch defaults authorize a rewind.
-            req["force_stage_index"] = body.get("force_stage_index")
-            req.update(task_id=status["task_id"], workspace_id=status["workspace_id"], client_id=uuid.uuid4().hex)
-            identity = read_workspace_identity(status["workspace"]["workspace_dir"])
-            if identity is None:
-                raise ValueError("Workspace identity is missing. Restore the original task directory before resuming.")
-            # A recorded request without CLI selectors inherits applications from its config.
-            if current is None:
-                req = {**identity.get("launch", {}), **req}
-                req.setdefault("applications", [identity["workflow"]] if identity.get("workflow") else [])
-            req.setdefault("dut_name", identity.get("dut", "mission"))
-            req.setdefault("selected_module", req["dut_name"])
-            if normalize:
-                req = normalize(req)
-            if req.get("client_launch") and "config" not in body and req.get("config"):
-                # A prepared task may never have written Agent launch metadata. Use the
-                # admitted path, including a staged Web config, when restoring CLI options.
-                req["client_launch"]["task_options"]["config_file"] = req["config"]
-            if req.get("agent_role") == "super" and (current or {}).get("agent_role") != "super":
-                raise ValueError("A Single task cannot be relaunched as a Super")
-            elif req.get("config_digest") and req.get("profile") is not None:
-                digest = self._workflow_configuration_digest(
-                    req, req["source_workspace"], req.get("config"), WorkflowLaunchProfile.model_validate(req["profile"]).config_overrides(
-                        workflow_mode(req["agent_role"])))
-                if digest != req["config_digest"]:
-                    raise ValueError("Business configuration changed; select the original configuration or create independent work")
-            rewind = req.get("force_stage_index")
-            if req.get("agent_role") == "super" and rewind is not None:
-                if (type(rewind) is not int or not 0 <= rewind < len((current or {}).get("stages", []))
-                        or (current or {}).get("evidence_status") != "accepted" or not body.get("instruction")):
-                    raise ValueError("Reopening stages requires an accepted task, a valid force_stage_index and an explicit instruction")
-            if req.get("agent_role") == "super" and (req.get("no_history") or req.get("template_overwrite")):
-                raise ValueError("Relaunch must preserve existing history and templates")
+            req, identity = continuation_request(self, body, status, current, original, normalize)
+            if preview:
+                return continuation_preview(req, status["workspace"]["workspace_dir"])
+            req.update(submission_request=submitted, submission_key=key or uuid.uuid4().hex)
             try:
-                ws = self.workspace_record(req["workspace_id"])
+                ws = status["workspace"]
                 path = self.prepared_workspace(req, ws)
-                if validate:
+                if validate and req["workspace_id"] in self._workspaces:
                     validate(req)
                 # A CLI controller can take ownership while Master is offline.
                 lease = DirectoryLease(controller_lock(status["workspace"]["workspace_dir"], workspace_role(identity)))
                 lease.close()
             except RuntimeError as error:
                 raise StaleExecution(str(error)) from error
+            if req["workspace_id"] not in self._workspaces:
+                self._local_single(Path(path), identity)
+            req.setdefault("client_id", uuid.uuid4().hex)
             # Only the child has the resolved workflow progress file and its controller lease.
             req["switch_config"] = req.get("agent_role") != "super" and "config" in body
             if req.get("agent_role") == "super" or req.get("owner_session_id"):

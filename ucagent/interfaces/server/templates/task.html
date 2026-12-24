@@ -413,25 +413,9 @@ function isWaitingTask(task) {
   return String(task?.process_status || '').toLowerCase() === 'waiting';
 }
 
-function normalizeDutPart(value) {
-  return String(value || '').trim();
-}
-
-function sameDutPart(left, right) {
-  return normalizeDutPart(left).toLowerCase() === normalizeDutPart(right).toLowerCase();
-}
-
 function taskDutCell(task) {
-  const dutName = normalizeDutPart(task?.dut_name);
-  const moduleName = normalizeDutPart(task?.selected_module);
-  const primary = dutName || moduleName || '—';
-  const showModule = moduleName && !sameDutPart(primary, moduleName);
-  const title = showModule ? `${primary} ${moduleName}` : primary;
-  const moduleHtml = showModule ? `<div class="muted truncate dut-cell">${esc(moduleName)}</div>` : '';
-  return {
-    title,
-    html: `<div class="truncate dut-cell">${esc(primary)}</div>${moduleHtml}`,
-  };
+  const title = String(task?.dut_name || '').trim() || '—';
+  return { title, html: `<div class="truncate dut-cell">${esc(title)}</div>` };
 }
 
 function getHashTaskId() {

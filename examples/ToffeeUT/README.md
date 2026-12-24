@@ -13,11 +13,11 @@ python -m examples.ToffeeUT.run ALU754 --workspace output/toffee-smoke-ALU754
 python -m examples.ToffeeUT.run uart_tx --workspace output/toffee-smoke-uart_tx
 ```
 
-Use a new workspace for each invocation. The command copies the original RTL, creates a unit test project, builds the DUT, and runs the checked-in cases without a model. Results and diagnostics are in `<workspace>/ut_project/results/`, for example `output/toffee-smoke-Adder/ut_project/results/`. The command exits nonzero if setup, build, or tests fail. Keep reproducible failures as **FAIL** with their original evidence. Do not weaken the oracle, skip vectors, or mark them `xfail` to make the command succeed. Diagnose setup or simulator errors separately.
+Use a new management root for each initial run. The command prepares a numbered Single UT task, copies the RTL, then creates the project, builds the DUT and runs the cases in the final task directory without a model. The command writes one JSON result to stdout and diagnostics to stderr. Save the printed `workspace_dir`, `project_dir`, `run` and `nodes`. This local runner creates a Toffee run ID. Master assigns a `client_id` when you open the task through UCAgent. The command exits nonzero if setup, build, or tests fail. Keep reproducible failures as **FAIL** with their original evidence. Do not weaken the oracle, skip vectors, or mark them `xfail` to make the command succeed. Diagnose setup or simulator errors separately.
 
 ## Directed coverage and expected results
 
-On the checked-in RTL with Verilator, every baseline below includes a FAIL, so a matching run exits **1**. Check the reported counts and the failing nodes in `<workspace>/ut_project/results/<run-id>/cases.json`; exit code 1 alone does not establish that the expected failures were reproduced.
+On the checked-in RTL with Verilator, every baseline below includes a FAIL, so a matching run exits **1**. Check the reported counts and the failing nodes in `<project_dir>/results/<run-id>/cases.json`; exit code 1 alone does not establish that the expected failures were reproduced.
 
 | DUT | PASS / FAIL | Stimuli and observed failures |
 | --- | --- | --- |
@@ -33,4 +33,14 @@ The UART FIFO case holds transmission disabled through 17 pushes, checks full/co
 
 For VCS or UVS, add `--simulator vcs` or `--simulator uvs` and use a configured vendor environment. See the [simulator guide](../../docs/content/02_usage/15_simulators.en.md) for dependencies and supported inputs.
 
-After [configuring a model backend](../../docs/content/02_usage/01_direct.en.md), use `make test_Adder` to start a separate verification task. To inspect the example workspace without a model, open `ucagent toffee-ut <workspace> <DUT> --no-loop --override runtime_options.agent_model_enabled=False --no-embed-tools --tui`. In its Console, run `tool_invoke RunToffee {"targets":["<nodeid>"]}` with an exact pytest node ID from `cases.json`, including any parameters.
+## Replay one node
+
+From the repository root, use the printed numbered directory and an exact node ID, including its parameters. A replay saves a new result in the same project.
+
+```bash
+task=output/toffee-smoke-Mux/task-1@Mux@toffee-ut@ut
+python -m examples.ToffeeUT.run Mux --workspace "$task" --replay 'tests/test_mux.py::test_select[0]'
+ucagent "$task" Mux --no-loop --override runtime_options.agent_model_enabled=False --no-embed-tools --human
+```
+
+In the Console, enter `tool_invoke RunToffee '{"targets":["tests/test_mux.py::test_select[0]"]}'`. This node should pass. Select `tests/test_mux.py::test_select[3]` to reproduce the known failure. Keep the project and its build evidence in the original directory. Close the running instance before using the local replay command again. Use `make test_Adder` after [configuring a model backend](../../docs/content/02_usage/01_direct.en.md) for a separate verification task.

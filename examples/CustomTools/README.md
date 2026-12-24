@@ -44,4 +44,4 @@ ucagent "$workspace" demo --override 'applications=[]' --override 'stage=[]' --n
 
 在 TUI 控制台执行 `tool_list MyCustomTool` 确认工具已注册，再执行 `tool_invoke MyCustomTool`，应返回 `MyCustomTool has been executed successfully.`。通过 MCP 调用时，启动命令另加 `--mcp-server-no-file-tools --mcp-server-port -1`。在控制台输入 `mcp_server_status`，等 `state` 为 `ready` 后，将 `endpoint.url` 加上 `/mcp` 作为客户端地址。
 
-本目录的 `make mcp_tool` 会先执行 `make init`，重建 `output/` 并清除隐藏的运行状态。`make clean` 会删除整个 `output/`。工作区被占用时，两者都会停止。`make mcp_tool` 会加载默认工作流，单独验证工具时使用以上命令。带参数的工具示例见[定制工具指南](../../docs/content/03_develop/05_customize.md)。
+`make mcp_tool` 创建缺失的 `output/`，通过 `--override applications=[]` 启动框架并加载自定义工具。重复启动保留文件和隐藏状态。`make clean` 会删除整个 `output/`，请先停止实例并备份需要保留的结果。带参数的工具示例见[定制工具指南](../../docs/content/03_develop/05_customize.md)。

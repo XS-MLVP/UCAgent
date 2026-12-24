@@ -1,0 +1,95 @@
+"""Validate stage trees before initialization and number their executable nodes."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any, Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+
+
+class CheckerBinding(BaseModel):
+    """Only checker-owned argument maps are extensible."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    name: Annotated[str, Field(min_length=1)] = ""
+    clss: Annotated[str, Field(min_length=1)]
+    args: dict[str, Any] = Field(default_factory=dict)
+    extra_args: dict[str, Any] = Field(default_factory=dict)
+
+
+class StageDeclaration(BaseModel):
+    """Describe one stage without opening files or instantiating a checker."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    name: Annotated[str, Field(min_length=1)]
+    desc: str
+    task: list[Any] | str | dict[str, Any]
+    stage: list[StageDeclaration] = Field(default_factory=list)
+    checker: list[CheckerBinding] = Field(default_factory=list)
+    reference_files: list[str] | str = Field(default_factory=list)
+    output_files: list[str] = Field(default_factory=list)
+    skill_list: list[str] = Field(default_factory=list)
+    force_use_skill: bool = True
+    skip: bool = False
+    ignore: bool = False
+    need_human_check: bool = False
+    need_pass_llm_suggestion: bool | None = None
+    need_fail_llm_suggestion: bool | None = None
+    pre_cmds: list[str] | None = None
+    post_cmds: list[str] | None = None
+
+
+_DECLARATIONS = TypeAdapter(list[StageDeclaration])
+
+
+def stage_declarations(stages, *, partial=False):
+    """Check supplied fields in each layer and require a complete tree after resolution."""
+    data = [item.as_dict() if hasattr(item, "as_dict") else item for item in stages] if isinstance(stages, list) else stages
+    try:
+        return _DECLARATIONS.validate_python(data, strict=True)
+    except ValidationError as exc:
+        errors = exc.errors(include_input=False, include_url=False)
+        if partial:
+            errors = [item for item in errors if item["type"] != "missing"]
+            if not errors:
+                return
+        problems = ["stage." + ".".join(map(str, item["loc"])) + ": " + item["msg"]
+                    for item in errors[:8]]
+        raise ValueError("Invalid stage configuration: " + "; ".join(problems)) from None
+
+
+def is_group(children, checkers, outputs, references):
+    """A container contributes an index only if it has an independent responsibility."""
+    return bool(children) and not (checkers or outputs or references)
+
+
+def execution_order(stages):
+    """Visit children before their parent, omitting ignored subtrees and pure groups."""
+    for stage in stages:
+        if stage.ignore:
+            continue
+        children = [item for item in stage.stage if not item.ignore]
+        yield from execution_order(children)
+        if not is_group(children, stage.checker, stage.output_files, stage.reference_files):
+            yield stage
+
+
+def stage_plan_digest(cfg):
+    """Bind saved decisions to their resolved workflow, declarations and required evidence."""
+    stages = stage_declarations(cfg.get_value("stage", []))
+    def declaration(stage):
+        """Batch descriptions can change as work advances without changing the contract."""
+        result = stage.model_dump(exclude={"desc", "stage"})
+        result["stage"] = [declaration(child) for child in stage.stage]
+        return result
+
+    plan = {
+        "applications": cfg.get_value("applications", []),
+        "output": cfg.get_value("output"),
+        "skill": cfg.get_value("skill.use_skill"),
+        "stages": [declaration(stage) for stage in stages],
+    }
+    encoded = json.dumps(plan, ensure_ascii=False, sort_keys=True, default=str).encode()
+    return hashlib.sha256(encoded).hexdigest()

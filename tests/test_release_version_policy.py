@@ -200,11 +200,17 @@ def test_each_tagged_release_builds_both_handbooks_before_one_release_writer():
     assert build["with"]["ref"] == "${{ needs.resolve-release-tag.outputs.commit }}"
 
     docs = jobs["build-docs"]
-    assert docs["needs"] == "resolve-release-tag"
+    acceptance = jobs["acceptance"]
+    assert acceptance["uses"] == "./.github/workflows/unit-test.yml"
+    assert acceptance["with"]["ref"] == build["with"]["ref"]
+    assert docs["needs"] == ["resolve-release-tag", "acceptance"]
+    assert docs["with"]["ref"] == build["with"]["ref"]
+    assert "acceptance" in jobs["pypi"]["needs"]
     assert docs["if"] == "needs.resolve-release-tag.outputs.publish_pypi == 'false'"
 
     publish = jobs["publish-release"]
-    assert publish["needs"] == ["resolve-release-tag", "build-pandoc", "pypi", "build-docs"]
+    assert publish["needs"] == ["resolve-release-tag", "build-pandoc", "pypi", "build-docs", "acceptance"]
+    assert "needs.acceptance.result == 'success'" in publish["if"]
     assert "needs.build-pandoc.result == 'success'" in publish["if"]
     assert "needs.pypi.result == 'success'" in publish["if"]
     assert "needs.build-docs.result == 'success'" in publish["if"]

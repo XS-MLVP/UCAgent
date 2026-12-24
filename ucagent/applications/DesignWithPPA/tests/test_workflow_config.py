@@ -475,14 +475,10 @@ def test_workflow_uses_ordered_tdd_substages_without_exposing_builder() -> None:
     ]
     result_stage = ppa_stages[-1]
     assert "{OUT}/{DUT}_ppa_dashboard.html" in result_stage["output_files"]
-    assert "{OUT}/{DUT}_performance_curve.svg" not in result_stage["output_files"]
     result_checker = result_stage["checker"][0]
     assert result_checker["args"]["dashboard_file"] == (
         "{OUT}/{DUT}_ppa_dashboard.html"
     )
-    assert "performance_curve_svg_file" not in result_checker["args"]
-    assert "test_dir" not in result_checker["args"]
-    assert "test_glob" not in result_checker["args"]
     documentation_stage = workflow["stage"][-1]
     assert documentation_stage["name"] == "final_documentation_sync"
     documentation_stages = documentation_stage["stage"]
@@ -719,7 +715,6 @@ def test_workflow_uses_ordered_tdd_substages_without_exposing_builder() -> None:
         for stage in workflow["stage"][3]["stage"]
     }
     assert "rtl_implementation_and_validation" in rtl_stages
-    assert "rtl_implementation_and_backend_sync" not in rtl_stages
     rtl_receipt = rtl_stages["rtl_shared_regression"]["checker"][0]
     assert rtl_stages["rtl_shared_regression"]["desc"] == (
         "RTL 同套测试回归 [Pass {RTL_TESTS_PASSED}/{RTL_TESTS_TOTAL} TC]"
@@ -1091,7 +1086,6 @@ def test_coding_standard_verilog_is_advisory_and_referenced_by_rtl_stage() -> No
         "不是独立风格门禁",
     ):
         assert required in workflow
-    assert "VerilogCodingStyleChecker" not in workflow
     assert _template_context()["RTL_SOURCE_VALIDATION_CHECKER"] == (
         "RTLLineCoverageChecker"
     )

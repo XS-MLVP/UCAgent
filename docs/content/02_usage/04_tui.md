@@ -70,7 +70,7 @@ CLI 任务输入沿用与 LangChain 一致的简洁展示预览，发送给模�
 **全局操作**
 
 - 在 Single 或 Super 任务中，按 Enter 执行命令。`loop [说明]` 启动或继续模型循环，`pause` 请求在安全边界暂停，`shutdown` 结束实例。
-- `q`、`quit`、`exit` 或 `Ctrl+Q` 离开当前视图。在 Global 首页和任务详情中也可输入 `/quit`。在详情页按 Esc 返回上一级。在本地 Global 首页输入 `/shutdown` 可关闭 Global 控制器。
+- `q`、`quit`、`exit` 或 `Ctrl+Q` 离开当前视图，控制器和子任务继续运行。在 Global 首页和任务详情中也可输入 `/quit`。在详情页按 Esc 返回上一级。在本地 Global 首页输入 `/shutdown` 可关闭 Global 控制器。
 - `Ctrl+C` 只请求取消当前会话正在执行的前台操作。空闲时保持界面打开。要暂停另一个终端启动的任务，使用 `pause`。
 - Esc：
   - 若帮助面板已打开，关闭帮助面板；

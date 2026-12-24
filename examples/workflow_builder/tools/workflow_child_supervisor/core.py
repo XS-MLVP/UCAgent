@@ -18,6 +18,10 @@ from typing import Any
 
 import yaml
 
+from ucagent import runtime_progress_path
+
+from ..runtime_contract import completed_progress
+
 
 SAFE_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 ALLOWED_MAKE_TARGETS = {"run_tui", "run", "run_inc", "run_inc_tui"}
@@ -92,22 +96,16 @@ def _validate_runtime_target(root: Path, target: str) -> None:
     except (OSError, yaml.YAMLError) as exc:
         raise ChildWorkflowError(f"cannot read generated runtime contract: {exc}") from exc
     contract = spec.get("runtime_contract", {}) if isinstance(spec, dict) else {}
-    required_input = contract.get("required_input")
-    if not isinstance(required_input, list) or not required_input:
-        raise ChildWorkflowError(".workflow/workflow_spec.yaml has no runtime_contract.required_input")
-    for index, item in enumerate(required_input):
-        if isinstance(item, dict):
-            relative = item.get("path")
-            kind = str(item.get("type", "")).lower()
-        else:
-            relative = item
-            kind = ""
-        if not isinstance(relative, str) or not relative:
-            raise ChildWorkflowError(f"runtime_contract.required_input[{index}] has no valid path")
+    from ..runtime_contract import required_inputs
+    try:
+        inputs = required_inputs(contract)
+    except ValueError as exc:
+        raise ChildWorkflowError(str(exc)) from exc
+    for relative, kind, _ in inputs:
         path = (input_dir / relative).resolve()
         if input_dir.resolve() not in path.parents:
             raise ChildWorkflowError(f"runtime input path escapes target directory: {relative}")
-        expected_directory = kind == "directory" or (not kind and not Path(relative).suffix)
+        expected_directory = kind == "directory"
         if expected_directory and not path.is_dir():
             raise ChildWorkflowError(f"runtime target is missing input/{target}/{relative}/")
         if not expected_directory and not path.is_file():
@@ -135,11 +133,26 @@ def _restore_writable(root: Path) -> None:
             pass
 
 
+def _observed_progress(root, metadata):
+    """Show only progress written by the specific observed task."""
+    try:
+        path = Path(runtime_progress_path(root))
+        state = _load_json(path) if path.is_file() else {}
+    except (OSError, ValueError):
+        return {}
+    if (not state.get("generation") or state.get("observer_id") != metadata.get("run_id")
+            or state.get("dut_name") != metadata.get("target")):
+        return {}
+    return state
+
+
 def _status_payload(root: Path, metadata: dict[str, Any]) -> dict[str, Any]:
     session = str(metadata.get("session", ""))
     started_at = float(metadata.get("started_at_epoch", time.time()))
-    state_path = root / ".ucagent/ucagent_info.json"
-    state = _load_json(state_path) if state_path.is_file() and state_path.stat().st_mtime >= started_at - 1 else {}
+    state = _observed_progress(root, metadata)
+    result = Path(metadata["status_file"]).with_name("make.exit") if metadata.get("status_file") else None
+    exit_code = result.read_text().strip() if result and result.is_file() else None
+    automatic = metadata.get("make_target") in {"run", "run_inc"}
     stage_index = state.get("stage_index")
     stage_info = state.get("stages_info", {}).get(str(stage_index), {}) if isinstance(state.get("stages_info"), dict) else {}
     task = stage_info.get("task", {}) if isinstance(stage_info, dict) else {}
@@ -152,11 +165,14 @@ def _status_payload(root: Path, metadata: dict[str, Any]) -> dict[str, Any]:
     needs_stop = False
     if metadata.get("stopped_at"):
         status = "stopped"
-    elif state.get("all_completed") and session_exists:
-        status = "completed_active"
-        needs_stop = True
-    elif state.get("all_completed"):
-        status = "completed"
+    elif exit_code is not None and exit_code != "0":
+        status = "failed"
+    elif completed_progress(state):
+        if automatic and exit_code == "0":
+            status = "completed"
+        else:
+            status = "completed_active" if session_exists and not automatic else "pending_confirmation"
+        needs_stop = session_exists and (not automatic or exit_code is not None)
     elif session_exists and active_command:
         status = "running"
     elif session_exists and elapsed < 20:
@@ -183,7 +199,9 @@ def _status_payload(root: Path, metadata: dict[str, Any]) -> dict[str, Any]:
         "stage_completed": stage_info.get("is_completed") if isinstance(stage_info, dict) else None,
         "stage_check_pass": stage_info.get("check_pass") if isinstance(stage_info, dict) else None,
         "stage_fail_count": stage_info.get("fail_count") if isinstance(stage_info, dict) else None,
-        "all_completed": state.get("all_completed", False),
+        "all_completed": completed_progress(state),
+        "make_exit_code": exit_code,
+        "generation": state.get("generation"),
         "terminal_log": metadata.get("terminal_log"),
         "status_file": metadata.get("status_file"),
         "windows": {"agent": "child UCAgent TUI", "status": "stage summary", "logs": "live terminal log"},
@@ -210,7 +228,8 @@ def load(path):
 
 while True:
     meta = load(META)
-    info = load(ROOT / ".ucagent/ucagent_info.json")
+    from examples.workflow_builder.tools.workflow_child_supervisor.core import _observed_progress
+    info = _observed_progress(ROOT, meta)
     index = info.get("stage_index")
     stage = info.get("stages_info", {{}}).get(str(index), {{}})
     task = stage.get("task", {{}})
@@ -306,7 +325,9 @@ def start_child_workflow(
         )
         _tmux("select-window", "-t", f"{session}:agent")
 
-        command = f"make {make_target} TARGET={shlex.quote(target)} MCP_SERVER_PORT=-1"
+        result = shlex.quote(str(run_dir / "make.exit"))
+        command = (f"UCAGENT_OBSERVER_ID={run_id} make {make_target} TARGET={shlex.quote(target)} MCP_SERVER_PORT=-1"
+                   f"; echo $? > {result}.tmp && mv {result}.tmp {result}")
         _tmux("send-keys", "-t", f"{session}:agent", command, "C-m")
         if auto_loop and make_target in {"run_tui", "run_inc_tui"}:
             time.sleep(max(1, min(startup_wait_seconds, 15)))

@@ -48,26 +48,26 @@ Use `--source <dir>` to create and start a [numbered task](15_workspaces.md). `c
 | --plugin | | id/path (repeatable) | Configuration | Load ordinary plugins without workflows |
 | --application | | app[:workflow] (repeatable) | Configuration | Load applications; multiple apps require exactly one explicit workflow |
 | --override | | A.B.C=VALUE[,X.Y=VAL2,...] | None | Override configuration using dot-path notation, can be used repeatedly; values are parsed as Python literals, booleans should be written as `True/False`, unparsed values are treated as strings |
-| --explain-config | | [current/single/global/super/sub] | Off; omitted scope uses `current` | Show redacted settings and their sources without executing a task. Supply normal launch arguments, e.g. `ucagent ./workspace Adder --explain-config` |
+| --explain-config | | [current/single/global/super/sub] | Off; omitted scope uses `current` | Show redacted settings and sources without validating launch, e.g. `ucagent ./workspace Adder --explain-config` |
 
 ### Execution and models
 
 | Option | Short | Value/Type | Default | Description |
 | --- | --- | --- | --- | --- |
 | --interaction-mode | -im | standard/enhanced/advanced | standard | Interaction mode; enhanced includes planning and memory management, advanced includes adaptive strategies |
-| --seed | | int | Random | Random seed (automatically random if not specified) |
+| --seed | | int | Random | CLI seed takes precedence over `seed` in the task config. Without either, a seed is generated. |
 | --sys-tips | | str | Empty | Override system prompt |
-| --loop / --no-loop | -l | flag | Off | Submit or disable the automatic loop during initialization (supports --loop-msg) |
+| --loop / --no-loop | -l | flag | Single off, Super on | Enable or disable the startup loop. Accepts `--loop-msg` |
 | --loop-msg | | str | Empty | The first message injected when entering the loop |
 | --agent-mode | | single / multi | Unset | Select the executor for one workflow. Defaults to Single for direct launches and Multi for the initial `ucagent global` task. See [Multi-agent](11_multi_agent.md). |
 | --source | | Path | Unset | DUT source directory for a new task |
-| --preview | | flag | No | Print the redacted plan for a new direct workflow as JSON without allocating a task |
+| --preview | | flag | No | Preview a new or resumed direct workflow as JSON without allocating a task or execution ID |
 | --prepare-options | | JSON object | Unset | Pass preparation options to a new workflow task |
 | --task-name | | str | Unset | Name a new Single or initial Super task |
 | --max-subs | | int | Unset | Per-Super limit for concurrently running Sub agents (1–128) |
 | --backend | | str | None | Specify backend (overrides configuration file settings) |
 | --icmd | | str (repeatable) | [] | Initial commands to execute at startup, can be used multiple times |
-| --exit-on-completion / --no-exit-on-completion | -eoc | flag | Off | Exit when the current mode's task finalization conditions are met; see [Multi](11_multi_agent.md) for multi |
+| --exit-on-completion / --no-exit-on-completion | -eoc | flag | Single off, Super on | Exit when finalization conditions are met. See [Multi](11_multi_agent.md) |
 
 ### Interface and display
 
@@ -92,18 +92,18 @@ See [Web Master User Guide](07_web_master.md) for the Master's Dashboard, Launch
 
 | Option | Short | Value/Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| --force-stage-index |      | int             | Unset  | Resumes saved progress by default; explicitly selecting an index (including 0) resets saved data from that stage onward when rewinding |
+| --force-stage-index |      | int             | Unset  | Resume saved progress by default. Rewind resets progress from the specified zero-based index. Reopening a Super requires acceptance and an explicit instruction |
 | --ref               |      | str (repeatable)   | []     | Specifies reference files that a stage needs to read; format: `[stage_index:]file_path1[,file_path2]` |
 | --skip              |      | int (repeatable)   | []     | Skips the specified stage index; can be provided repeatedly                  |
 | --unskip            |      | int (repeatable)   | []     | Unskips the specified stage index; can be provided repeatedly              |
-| --no-history | | flag | Off | Disable loading history from the working directory |
+| --no-history | | flag | Off | Skip loading history in standalone runs. Managed workflows preserve history |
 
 ### Documents, templates and file protection
 
 | Option | Short | Value/Type | Default | Description |
 | --- | --- | --- | --- | --- |
 | --template-dir | | path | None | Custom template directory |
-| --template-overwrite | | flag | No | Allow overwriting existing content when rendering templates to the workspace |
+| --template-overwrite | | flag | No | Allow template replacement in standalone runs. Managed workflows preserve existing files |
 | --template-cfg-override | | path (repeatable) | [] | Override template configuration from YAML files, can be used multiple times |
 | --no-write          | -nw  | path1 path2 ... | None     | Prohibits writing to specified files or directories; paths must be within the workspace, and non-wildcard paths must already exist |
 | --gen-instruct-file | -gif | file | AGENTS.md | Generate a guidance file for external Agents under the workspace (overwrites if exists) |

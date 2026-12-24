@@ -392,7 +392,6 @@ class RoutesMixin:
                     if isinstance(task, dict):
                         task_label = (
                             task.get("task_name")
-                            or task.get("selected_module")
                             or task.get("dut_name")
                             or f"task-{index + 1}"
                         )
@@ -1003,7 +1002,8 @@ class RoutesMixin:
                 validate_task_arguments(body.get("extra_args", []))
             except ValueError as error:
                 raise HTTPException(400, str(error)) from error
-            if {"client_launch", "task_environment", "worker", "child_access_key", "launch_config", "auxiliary_workflow"} & body.keys():
+            if {"client_launch", "task_environment", "worker", "child_access_key", "launch_config", "auxiliary_workflow",
+                    "effective_settings", "settings_digest", "submission_request"} & body.keys():
                 raise HTTPException(400, "Private worker launch fields cannot be supplied through Web")
             if body.get("override"):
                 from ucagent.core.task.profiles import is_protected_override
@@ -1144,6 +1144,8 @@ class RoutesMixin:
                             raise HTTPException(503, "Master is draining")
                         if self.local_host:
                             self.local_host.last_use = time.monotonic()
+                        if action == "preview" and (options.get("task_id") or options.get("sub_workspace")):
+                            return self._run_relaunch(options, require_client=True, preview=True)
                         if action == "relaunch":
                             return self._task_public(self._run_relaunch(options, require_client=True))
                         req = self._normalized_launch_request(options)

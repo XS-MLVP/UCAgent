@@ -32,13 +32,29 @@ def validate_task_arguments(args):
     """Extra form arguments cannot replace the validated workflow, its role or private channel."""
     if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
         raise ValueError("launch_options.extra_args must be an array of command-line arguments")
-    reserved = ("--override", "--agent-mode", "--application", "--plugin", "--config", "--internal-super",
-                "--internal-switch-config", "--as-master", "--client-id", "--master", "--export-cmd-api")
-    for arg in args:
-        flag = arg.partition("=")[0]
-        # Keep private and dedicated options out of the free-form argument list.
-        if flag.startswith("--") and any(option.startswith(flag) for option in reserved):
-            raise ValueError("Use the dedicated launch fields instead of extra_args for task configuration or identity")
+    if not args:
+        return
+    import argparse
+    from ucagent.interfaces.cli.arguments import build_argument_parser
+    # Only supplemental task options can be appended to a validated worker
+    # command. Identity, services and execution policy belong to the form.
+    supplemental = {
+        "stream_output", "log", "log_file", "msg_file", "seed", "sys_tips", "ref", "skip", "unskip",
+        "no_write", "gen_instruct_file", "guide_doc_path", "extra_skill_path", "ex_tools",
+        "append_py_path", "enable_context_manage_tools", "meta",
+    }
+    parser = build_argument_parser(discovery=True)
+    # Let argparse resolve aliases, attached short values and combined short flags.
+    # Suppress defaults so only the user's explicit fields are considered.
+    for action in parser._actions:
+        action.default = argparse.SUPPRESS
+    parser._defaults.clear()
+    try:
+        supplied, extras = parser.parse_known_args(args)
+    except argparse.ArgumentError as error:
+        raise ValueError("Invalid command-line arguments in extra_args") from error
+    if extras or vars(supplied).keys() - supplemental:
+        raise ValueError("Use the dedicated launch fields for task settings. Extra Args accepts only supplemental task options.")
 
 
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"}
@@ -286,22 +302,13 @@ def _parse_service_spec(spec: str, default_host: str, default_port: int) -> Tupl
 
 
 def _merge_launch_default_args(req: Dict[str, Any], default_args: Dict[str, Any]) -> Dict[str, Any]:
+    """Default absent options while preserving explicit empty collections, zero and False."""
     merged = dict(default_args or {})
     for key, value in (req or {}).items():
+        if key in merged and (value is None or isinstance(value, str) and not value.strip()):
+            if key not in {"force_stage_index", "config"}:
+                continue
         merged[key] = value
-    for key, value in (default_args or {}).items():
-        if key not in merged:
-            merged[key] = value
-            continue
-        current = merged.get(key)
-        if current is None:
-            # An explicit null stage means resume saved progress, including on repeated normalization.
-            if key != "force_stage_index" or key not in (req or {}):
-                merged[key] = value
-        elif isinstance(current, str) and not current.strip():
-            merged[key] = value
-        elif isinstance(current, (list, tuple)) and not current:
-            merged[key] = value
     return merged
 
 

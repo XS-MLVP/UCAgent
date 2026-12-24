@@ -69,16 +69,20 @@ def test_stall_budget_is_scoped_to_generation_workflows() -> None:
         data = yaml.load(workflow.config_file.read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
         if workflow.name.endswith("suite-generation"):
             assert data["single"]["direct"]["max_stalled_rounds"] == 3
-            assert "source-plan.yaml" not in workflow.config_file.read_text()
         else:
             assert data.get("single", {}).get("direct", {}).get("max_stalled_rounds") != 3
 
 
-def test_composite_generation_has_no_single_filename_completion_gate() -> None:
-    """The input scope and native validator, not a fabricated aggregate YAML, define completion."""
-    for stage in _load_workflow()["stage"]:
-        for checker in stage["checker"]:
-            assert "riscv-arch-test/testplans/priv/{DUT}.yaml" not in checker["args"].get("required_artifacts", [])
+def test_composite_generation_tracks_selected_inputs_and_generated_files() -> None:
+    """Planning and delivery must use the actual inputs, manifest and validation state."""
+    stages = {stage["name"]: stage for stage in _load_workflow()["stage"]}
+    base = "{OUT}/intermediate/{DUT}/"
+    for name in ("coverpoints file generation and testplan optimization", "prepare_to_contribute"):
+        required = {path for checker in stages[name]["checker"]
+                    for path in checker["args"].get("required_artifacts", [])}
+        assert {base + "inputs/receipt.json", base + "reports/{DUT}_file_manifest.yaml"} <= required
+        if name == "prepare_to_contribute":
+            assert {base + "reports/{DUT}_validation_state.yaml", "riscv-arch-test/tests/priv/{DUT}/*.S"} <= required
 
 
 def test_priv_workflow_checkers_accept_ucagent_cfg_injection() -> None:

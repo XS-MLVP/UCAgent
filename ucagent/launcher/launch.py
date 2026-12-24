@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ucagent.core.plugins import PluginError, PluginLaunchContext
 from ucagent.launcher.preparation import prepare_launch
+from ucagent.runtime.automatic import begin_automatic_run, wait_for_result
 from ucagent.launcher.plan import LaunchRequest
 from ucagent.launcher.master import management_settings
 
@@ -56,7 +57,10 @@ def run_application(request: LaunchRequest):
         if request.global_session:
             from ucagent.launcher.global_agent import configure_agent_sessions
 
+        observer = os.environ.pop("UCAGENT_OBSERVER_ID", None)
         agent = VerifyAgent(**agent_options)
+        if observer and observer.isascii() and observer.replace("_", "").isalnum() and len(observer) <= 100:
+            agent.observer_id = observer
         # The workspace is released last, after backend and file-policy cleanup.
         acquired = workspace_cleanup.pop_all()
         acquired.callback(agent._startup_cleanup.close)
@@ -103,9 +107,10 @@ def run_application(request: LaunchRequest):
                     host.services.terminal_factory = browser_terminal
                 else:
                     host.services.terminal_prepare = lambda server: server.enter_pty_mode()
+                begin_automatic_run(host, prepared, request)
                 if host.start()["instance"] != "ready":
                     # A restored, completed mission may already be closing under this launch policy.
-                    return host.wait()["exit_code"]
+                    return wait_for_result(host, prepared, request)["exit_code"]
                 with host.signals():
                     if local_owner:
                         owner = host.services.start("attachment", lambda: host.services.command_factory(
@@ -129,7 +134,7 @@ def run_application(request: LaunchRequest):
                         # A new execution needs its own receipt even when no model turn remains.
                         host.complete_mission()
                         if host.snapshot()["instance"] != "ready":
-                            return host.wait()["exit_code"]
+                            return wait_for_result(host, prepared, request)["exit_code"]
                     commands = [command for command in plan.commands if command != "tui"]
                     commands.extend(agent.cfg.get_value("init_cmds", []))
                     if getattr(host, "agent_sessions", None) is not None:
@@ -166,7 +171,7 @@ def run_application(request: LaunchRequest):
                             # EOF is a launch-policy decision; detaching a view never shuts down its host.
                             if host.snapshot()["instance"] == "ready" and host.services.status("cmd")["state"] != "ready":
                                 host.request_shutdown("console_eof")
-                    state = host.wait()
+                    state = wait_for_result(host, prepared, request)
                 if state["exit_code"]:
                     for error in state.get("errors", []):
                         print(f"Cleanup failed ({error['step']}): {error['message']}")

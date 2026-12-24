@@ -130,7 +130,7 @@ def test_task_archive_preserves_runtime_info():
         workspace_dir = ws["workspace_dir"]
         os.makedirs(os.path.join(workspace_dir, ".ucagent"), exist_ok=True)
         with open(os.path.join(workspace_dir, ".ucagent", "ucagent_info.json"), "w", encoding="utf-8") as fh:
-            json.dump({"dut_name": "Adder", "selected_module": "Adder"}, fh)
+            json.dump({"dut_name": "Adder"}, fh)
         with open(os.path.join(workspace_dir, "keep.txt"), "w", encoding="utf-8") as fh:
             fh.write("keep")
         ws["materialized"] = True
@@ -826,7 +826,7 @@ def test_relaunch_preserves_canonical_workspace():
         workspace_dir = ws["workspace_dir"]
         os.makedirs(os.path.join(workspace_dir, ".ucagent"), exist_ok=True)
         with open(os.path.join(workspace_dir, ".ucagent", "ucagent_info.json"), "w", encoding="utf-8") as fh:
-            json.dump({"dut_name": "Adder", "selected_module": "Adder"}, fh)
+            json.dump({"dut_name": "Adder"}, fh)
 
         old_task = server._create_task_record(
             {

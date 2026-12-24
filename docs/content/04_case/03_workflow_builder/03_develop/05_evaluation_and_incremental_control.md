@@ -132,7 +132,7 @@ approved = {
 }
 if not approval_ids or any(item not in approved for item in approval_ids):
     raise IncrementalDeploymentError(
-        "every deployment requires a current provenance-bound approval; legacy or stale approvals must be renewed"
+        "every deployment requires a current provenance-bound approval"
     )
 ```
 

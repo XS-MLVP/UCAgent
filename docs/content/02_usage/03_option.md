@@ -48,26 +48,26 @@ ucagent clean-workspace [--workspace <workspace-dir>]
 | --plugin | | id/path（可多次） | 配置值 | 加载无工作流的普通插件 |
 | --application | | app[:workflow]（可多次） | 配置值 | 加载应用；单应用可用默认流程，多应用须显式指定唯一流程 |
 | --override              |      | A.B.C=VALUE[,X.Y=VAL2,...] | 无         | 以点号路径覆盖配置，可重复使用；值按 Python 字面量解析，布尔值写 `True/False`，未解析的值作为字符串 |
-| --explain-config | | [current/single/global/super/sub] | 关闭；省略作用域用 `current` | 显示脱敏后的配置及来源，不执行任务。仍需正常启动参数，例如 `ucagent ./workspace Adder --explain-config` |
+| --explain-config | | [current/single/global/super/sub] | 关闭；省略作用域用 `current` | 显示脱敏配置及来源，不验证启动条件，例如 `ucagent ./workspace Adder --explain-config` |
 
 ### 执行与模型
 
 | 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | --interaction-mode   | -im  | standard/enhanced/advanced | standard | 交互模式；enhanced 含规划与记忆管理，advanced 含自适应策略    |
-| --seed               |      | int                        | 随机     | 随机种子（未指定则自动随机）                                  |
+| --seed | | int | 随机 | 命令行优先，其次使用任务配置的 `seed`，两者均未指定时随机生成。 |
 | --sys-tips           |      | str                        | 空       | 覆盖系统提示词                                                |
-| --loop / --no-loop   | -l   | flag                       | 关闭     | 初始化时提交自动执行循环（可配合 --loop-msg） |
+| --loop / --no-loop   | -l   | flag                       | Single 关，Super 开 | 控制启动时是否进入自动循环，可配合 `--loop-msg` |
 | --loop-msg           |      | str                        | 空       | 进入循环时注入的首条消息                                      |
 | --agent-mode | | single / multi | 未指定 | 选择单条工作流的执行方式。直接启动默认 Single，`ucagent global` 的初始任务默认 Multi。见[多 Agent](11_multi_agent.md) |
 | --source | | 路径 | 未指定 | 新任务的 DUT 来源目录 |
-| --preview | | flag | 否 | 将新建工作流的脱敏预览以 JSON 输出，不分配任务 |
+| --preview | | flag | 否 | 以 JSON 预检新建或续跑的直接工作流，不分配任务或执行编号 |
 | --prepare-options | | JSON 对象 | 未指定 | 新建工作流任务的工作区准备参数 |
 | --task-name | | str | 未指定 | 为新建 Single 或首个 Super 指定自定义任务名 |
 | --max-subs | | int | 未指定 | 每个 Super 的 Sub 并发上限，范围 1—128 |
 | --backend               |      | str                        | 无         | 指定后端（覆盖配置文件设置）                                    |
 | --icmd               |      | str（可多次）              | []       | 启动时执行的初始命令，可多次使用                              |
-| --exit-on-completion / --no-exit-on-completion | -eoc | flag                       | 关闭     | 在当前模式的任务收尾条件满足后自动退出；multi 条件见 [Multi](11_multi_agent.md) |
+| --exit-on-completion / --no-exit-on-completion | -eoc | flag                       | Single 关，Super 开 | 满足本次任务的收尾条件后自动退出，详见 [Multi](11_multi_agent.md) |
 
 ### 界面与显示
 
@@ -92,18 +92,18 @@ Master 的 Dashboard、Launch、Task 和 Agent 页面见 [Web Master 使用指�
 
 | 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
-| --force-stage-index |      | int             | 未指定 | 默认恢复已保存进度；显式指定索引（含 0）回退时，重置该阶段及之后的已保存数据 |
+| --force-stage-index |      | int             | 未指定 | 默认恢复进度。回退从指定阶段（从 0 起）重置后续进度。Super 重开要求任务已验收且本次提供明确指令 |
 | --ref               |      | str（可多次）   | []     | 指定阶段需读取的参考文件，格式：`[stage_index:]file_path1[,file_path2]` |
 | --skip              |      | int（可多次）   | []     | 跳过指定阶段索引，可重复提供                  |
 | --unskip            |      | int（可多次）   | []     | 取消跳过指定阶段索引，可重复提供              |
-| --no-history         |      | flag                       | 关闭     | 禁用从工作目录加载历史记录                                    |
+| --no-history         |      | flag                       | 关闭     | 独立运行时跳过历史加载。受管任务保留历史 |
 
 ### 文档、模板与文件保护
 
 | 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | --template-dir          |      | path                       | 无         | 自定义模板目录                                                  |
-| --template-overwrite    |      | flag                       | 否         | 渲染模板到 workspace 时允许覆盖已存在内容                       |
+| --template-overwrite    |      | flag                       | 否         | 独立运行时允许重新渲染已有模板。受管任务保留已有文件 |
 | --template-cfg-override |      | path（可多次）             | []         | 从 YAML 文件覆盖模板配置，可多次使用                            |
 | --no-write          | -nw  | path1 path2 ... | 无     | 禁止写入指定文件或目录；路径必须位于 workspace 内，非通配路径必须已存在 |
 | --gen-instruct-file     | -gif | file                       | AGENTS.md | 在 workspace 下生成外部 Agent 的引导文件（存在则覆盖）          |

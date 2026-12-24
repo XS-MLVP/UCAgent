@@ -18,7 +18,8 @@ import time
 from ucagent.interfaces.server.api_master.server import MasterApiServer
 from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
 from ucagent.runtime.services import start_http_listeners
-from ucagent.util.config import Config, flatten_config_values, get_config, resolve_user_config_file
+from ucagent.runtime.task_contracts import TaskUnavailable
+from ucagent.util.config import WORKER_FDS, Config, flatten_config_values, get_config, resolve_user_config_file
 from ucagent.util.persistence import DirectoryLease
 from ucagent.util.workspace_identity import read_workspace_identity, workspace_entry_path
 
@@ -116,7 +117,7 @@ def ensure_master(workspace, *, timeout=30, idle_seconds=60, settings=None):
                     continue
                 lease.close()
                 env = os.environ.copy()
-                for name in ("UCAGENT_LAUNCH_CONFIG_FD", "UCAGENT_WORKER_FD", "UCAGENT_CLUSTER_WORKER"):
+                for name in (*WORKER_FDS, "UCAGENT_CLUSTER_WORKER"):
                     env.pop(name, None)
                 env["PYTHONPATH"] = os.pathsep.join(filter(None, [
                     str(Path(__file__).resolve().parents[2]), env.get("PYTHONPATH")]))
@@ -186,7 +187,13 @@ class LocalMaster:
                     raise ValueError("Master still has a Web listener, active tasks, uploads or pending work")
                 self.stop.set()
                 return {"stopping": True}
+            if action == "web-status":
+                active = self.web if body.get("lease") == self.web_lease else None
+                return {"running": bool(active and active.is_running), "ready": bool(active and active.is_ready)}
             if action == "web-open":
+                owner = body.get("owner")
+                if not owner or process_identity(owner["pid"]) != owner:
+                    raise ValueError("Web listener owner is no longer active")
                 if self.web is not None:
                     raise ValueError(f"A Web listener is already active at {self.web.url()}")
                 options = {key: body[key] for key in ("host", "port", "tcp", "sock", "password",
@@ -200,7 +207,7 @@ class LocalMaster:
                     web.stop()
                     raise
                 self.web = web
-                self.web_owner = body.get("owner")
+                self.web_owner = owner
                 self.web_lease = secrets.token_hex(16)
                 return {"host": web.host, "port": web.port, "sock": web.sock, "lease": self.web_lease}
             if action == "web-close":
@@ -231,7 +238,12 @@ class LocalMaster:
             while not self.stop.wait(.25):
                 with server.management.launch_lock:
                     owner, lease = self.web_owner, self.web_lease
-                if owner and process_identity(owner["pid"]) != owner:
+                try:
+                    departed = owner and process_identity(owner["pid"]) != owner
+                except OSError:
+                    # Access to process state can fail transiently. Retry on the next tick.
+                    continue
+                if departed:
                     try:
                         self.control("web-close", {"lease": lease})
                     except ValueError:
@@ -250,7 +262,21 @@ class LocalMaster:
 
 
 def process_identity(pid):
-    """Use process birth time to avoid treating a recycled PID as the listener owner."""
+    """Identify a process without converting Linux boot ticks to wall-clock time."""
+    if type(pid) is not int or pid < 1:
+        raise ValueError("Invalid Web listener owner PID")
+    if sys.platform.startswith("linux"):
+        try:
+            # comm can contain spaces and parentheses. Fields after its last ')' start at 3.
+            fields = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b")", 1)[-1].split()
+        except (FileNotFoundError, ProcessLookupError):
+            return None
+        if len(fields) < 20 or not fields[19].isdigit():
+            raise OSError("Incomplete process identity")
+        if fields[0] in (b"Z", b"X"):
+            return None
+        return {"pid": pid, "start_ticks": int(fields[19]),
+                "boot": Path("/proc/sys/kernel/random/boot_id").read_text().strip()}
     import psutil
     try:
         process = psutil.Process(pid)
@@ -258,6 +284,8 @@ def process_identity(pid):
             return {"pid": pid, "created": process.create_time()}
     except psutil.NoSuchProcess:
         return None
+    except psutil.AccessDenied as error:
+        raise PermissionError("Cannot inspect Web listener owner") from error
 
 
 class WebPublication:
@@ -274,11 +302,20 @@ class WebPublication:
 
     @property
     def is_running(self):
-        return self.lease is not None
+        return self._status("running")
+
+    def _status(self, key):
+        """Require confirmation from the owner of this exact listener lease."""
+        if not self.lease:
+            return False
+        try:
+            return self.client.local("web-status", {"lease": self.lease})[key]
+        except (TaskUnavailable, OSError, ValueError):
+            return False
 
     @property
     def is_ready(self):
-        return self.is_running
+        return self._status("ready")
 
     def start(self, timeout=10):
         status = self.client.local("web-open", {**self.options, "owner": process_identity(os.getpid())})

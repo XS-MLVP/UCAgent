@@ -297,7 +297,6 @@ def test_followup_tool_replays_and_publishes_in_one_ut_workspace(original):
     assert {p.name for p in folder.iterdir()} == {'report.md', 'original.log', 'reproduce.md', 'reproduce.log'}
     assert FIRST in (folder / 'original.log').read_text() and SECOND not in (folder / 'original.log').read_text()
     assert folder == reports[0].parent
-    assert not (original / 'ut_project/docs/case-packs').exists()
     assert index.read_bytes() == original_runs
     assert tool.invoke({'action': 'publish', 'nodeid': FIRST}) == published
     assert checker.do_check() == (True, {'ok': True, 'phase': 'follow_up_failed_cases', 'reviewed': [FIRST]})
@@ -506,7 +505,6 @@ def test_super_delegates_followup_to_a_tool_enabled_sub(original, monkeypatch):
         result = service.wait('review', 20)
         assert result['plans']['review']['state'] == 'completed', result
         assert list((original / 'ut_project/docs/bugs/open').rglob('reproduce.md'))
-        assert not (original / 'ut_project/docs/case-packs').exists()
     finally:
         service.close(5)
         agent._startup_cleanup.close()

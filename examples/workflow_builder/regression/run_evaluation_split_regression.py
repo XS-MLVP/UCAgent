@@ -938,6 +938,8 @@ stage:
         (root / ".workflow/workflow_spec.yaml").write_text(
             yaml.safe_dump(
                 {
+                    "checkers": [{"name": "LintOutputChecker", "entry": {
+                        "file": "checkers/lint.py", "class_name": "LintOutputChecker"}}],
                     "stages": [
                         {
                             "name": "analyze",
@@ -988,6 +990,7 @@ stage:
             "checker": [
                 {
                     "name": "LintOutputChecker",
+                    "clss": "checkers.lint.LintOutputChecker",
                     "args": {"lint_path": "{OUT}/{DUT}/report.json"},
                 }
             ],
@@ -1053,7 +1056,7 @@ stage:
             "nested JSON fixture braces were misclassified as template syntax",
         )
         double_brace_stage = dict(matching_stage)
-        double_brace_stage["task"] = ["Read input/{{TARGET}}/design.sv."]
+        double_brace_stage["task"] = ["Read input/{{UNDECLARED_SLOT}}/design.sv."]
         (root / "config/inc.yaml").write_text(
             yaml.safe_dump({"stage": [double_brace_stage]}, sort_keys=False),
             encoding="utf-8",

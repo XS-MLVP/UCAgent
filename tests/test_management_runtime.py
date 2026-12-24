@@ -340,6 +340,10 @@ sys.exit(2)
         owner.dispatch(launch)
         assert len(processes) == 1, task.get("error")
         assert processes[0].wait(timeout=5) == 2
+        if role == "super":
+            runtime = owner.task_runtime[task["task_id"]]
+            runtime["stdout_thread"].join(5)
+            assert "prepared child" in runtime["stdout_log"].snapshot()
         owner.refresh()
         assert not owner.task_runtime
         assert task["process_status"] == "failed" and task["exit_code"] == 2
@@ -349,7 +353,9 @@ sys.exit(2)
             assert task["task_outcome"] == "failed"
             assert owner.store.execution(task["task_id"], task["client_id"])["exit_code"] == 2
             assert "child diagnostic" in task["launch_error"]
-            assert "prepared child" in task["launch_error"]
+            assert task["launch_error"] == task["error"] == "child diagnostic"
+            assert task["failure"]["phase"] == "startup"
+            assert "not reported" in task["evidence_error"]
         else:
             assert "prepared child" in Path(task["stdout_log_path"]).read_text()
             assert "child diagnostic" in Path(task["stderr_log_path"]).read_text()

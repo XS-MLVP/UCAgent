@@ -408,9 +408,9 @@ class Controller:
 
     def messages_config(self, key=None, value=None):
         """Read or update message management using the agent's validation contract."""
-        keys = self.agent.cfg.get_value("agent.conversation_summary").as_dict().keys()
         if key is None:
-            return public_data(self.agent.get_messages_cfg(keys))
+            from ucagent.core.agent.settings import SummarySettings
+            return public_data(self.agent.get_messages_cfg(SummarySettings().limits().keys()))
         updated = self.agent.set_messages_cfg({key: value})
         if key not in updated:
             raise ControlError("invalid_argument", f"Message configuration '{key}' was rejected.")

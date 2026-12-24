@@ -138,10 +138,6 @@ def build_command(
     add_flag("--internal-switch-config", req.get("switch_config"))
     if req.get("agent_role") != "super":
         add_value("--agent-mode", req.get("agent_mode"))
-        if req.get("agent_mode") == "multi":
-            add_value("--task-name", req.get("task_name"))
-            if "preparation" in req:
-                add_value("--prepare-options", json.dumps(req["preparation"]))
     add_value("--config", req.get("config"))
     add_list("--plugin", req.get("plugin", []))
     add_list("--application", req.get("applications", []))

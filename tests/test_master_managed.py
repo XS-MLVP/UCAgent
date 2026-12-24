@@ -444,7 +444,7 @@ def test_pending_child_services_reserve_ports_before_binding(managed, monkeypatc
     for _ in range(2):
         ws = reserve_workspace(server)
         req = {"workspace_id": ws["workspace_id"], "launch_mode": "process", "web_console": True, "web_terminal": ""}
-        prepared = {"workspace_dir": ws["workspace_dir"], "dut_name": "DUT", "main_verilog_path": ""}
+        prepared = {"workspace_dir": ws["workspace_dir"], "dut_name": "DUT"}
         tasks.append(server._launch_validated_task(req, ws, prepared))
     assert [task["cmd_api"]["port"] for task in tasks] == [8765, 8766]
     assert [task["web_console"]["port"] for task in tasks] == [8001, 8003]
@@ -497,7 +497,7 @@ def test_catalog_config_sources_survive_master_queue_and_command(managed):
     config = Path(request["config"])
     from ucagent.core.plugins import load_plugin
     provider = load_plugin(request["application_sources"][0], check_dependencies=False)
-    (provider.plugin.root / "DUT.yaml").write_text("stage: evidence\n")
+    (provider.plugin.root / "DUT.yaml").write_text("stage: {name: evidence, desc: evidence, task: [verify]}\n")
     with config.open("a") as stream:
         stream.write('\nstage: ["$(ref: multi-evidence:{DUT}.yaml::stage)"]\n')
     sources = {"installed": "installed", "local": str(config.parent / "provider/ucagent-plugin.toml")}
@@ -888,7 +888,7 @@ def test_managed_automatic_services_bind_in_child(managed, monkeypatch):
     ws = reserve_workspace(server)
     req = {**request, "task_id": ws["task_id"], "workspace_id": ws["workspace_id"],
            "client_id": "auto-ports", "launch_mode": "process", "web_console": True, "web_terminal": ""}
-    prepared = {"workspace_dir": ws["workspace_dir"], "dut_name": "DUT", "main_verilog_path": ""}
+    prepared = {"workspace_dir": ws["workspace_dir"], "dut_name": "DUT"}
     task = server._launch_validated_task(req, ws, prepared)
     for name in ("cmd_api", "terminal_api", "web_console"):
         assert task[name]["port"] == 0 and not task[name]["base_url_internal"]
@@ -1340,3 +1340,87 @@ def test_worker_grant_is_single_use_and_execution_scoped(managed):
         assert claim(workspace=server.workspace).status_code == 409
         assert claim().json() == {"accepted": True}
         assert claim().status_code == 409
+
+
+def test_dispatch_rechecks_nested_configuration_before_launch(managed, monkeypatch):
+    """Editing a referenced setting after admission must not run an unreviewed plan."""
+    server, request = managed
+    config = Path(request["config"])
+    piece = config.with_name("commands.yaml")
+    piece.write_text('commands: ["status"]\n')
+    with config.open("a") as stream:
+        stream.write('init_cmds: ["$(expand: commands.yaml::commands)"]\n')
+    task = prepare(server, request)
+    piece.write_text('commands: ["help"]\n')
+    monkeypatch.setattr(server, "_launch_validated_task", lambda *_: pytest.fail("changed plan executed"))
+    server._dispatch_waiting_tasks()
+    assert task["process_status"] == "failed" and "changed while queued" in task["error"]
+    assert task["failure"]["phase"] == "dispatch"
+    assert task["failure"]["client_id"] == task["client_id"]
+    server._refresh_workflow_tasks()
+    assert "changed while queued" in task["error"]
+
+
+@pytest.mark.parametrize("role", ["single", "super"])
+def test_failure_and_missing_receipt_are_independent(managed, role):
+    """A bounded first cause survives finalization, without promoting an unreported success."""
+    from ucagent.runtime.agent_view import task_summary
+    from ucagent.runtime.transcript import record_failure
+    server, _ = managed
+    for code in (0, 2):
+        task = dict(task_id="task-1", client_id="run-1", agent_role=role,
+                    process_status="failed" if code else "stopped", exit_code=code)
+        if code:
+            record_failure(task, "startup", "Cannot open the configured output\nTraceback (most recent call last):\n"
+                           "token=fixture-private-value", "Check the selected directory.")
+            record_failure(task, "execution", "later error", "Retry.")
+        task.update(server.management.evidence.finalize(task, {}, {}))
+        row = task_summary(task)
+        assert row["task_outcome"] == "failed" and row["evidence_status"] == "missing"
+        assert "not reported" in row["evidence_error"]
+        assert "fixture-private-value" not in str(row) and "Traceback" not in str(row)
+        if code:
+            assert row["error"] == row["failure"]["message"] == "Cannot open the configured output"
+            assert row["failure"]["phase"] == "startup" and row["failure"]["client_id"] == "run-1"
+        else:
+            assert row["error"] == row["evidence_error"]
+
+
+@pytest.mark.parametrize("message", ["--key fixture-private-value", "API_KEY=fixture-private-value",
+                                     "Bearer fixture-private-value", "https://user:fixture-private-value@localhost"])
+def test_worker_diagnostic_hides_credentials(message):
+    from ucagent.runtime.transcript import failure_message
+    assert "fixture-private-value" not in failure_message(ValueError(message))
+    assert len(failure_message(ValueError("x" * 10000))) <= 500
+
+
+def test_super_stage_reopen_checks_before_replacing_execution(managed):
+    server, request = managed
+    task = prepare(server, request)
+    complete(server, task)
+    for options in ({"force_stage_index": 0}, {"force_stage_index": 1, "instruction": "Recheck"}):
+        with pytest.raises(ValueError, match="Reopening stages"):
+            server._run_relaunch({"task_id": task["task_id"], **options})
+        assert server._get_task(task["task_id"])["client_id"] == task["client_id"]
+
+
+def test_failed_receipt_preserves_workflow_diagnosis(managed):
+    """A failing workflow can report a precise cause even when the process exits nonzero."""
+    server, _ = managed
+    evidence = server.management.evidence
+    task = dict(task_id="task-1", client_id="run-1", workspace_id="ws-1", workflow="app:flow",
+                agent_role="single", process_status="failed", exit_code=1)
+    report = {key: task[key] for key in ("task_id", "client_id", "workspace_id", "workflow")}
+    evidence.report(task, "run-1", dict(report, status="failed", error="Missing design spec\nTraceback ..."),
+                    registered=True)
+    from unittest.mock import Mock
+    from ucagent.runtime.management.resources import close_execution_resources
+
+    task["evidence_status"] = "reported"
+    close_execution_resources({"process": Mock(**{"poll.return_value": 1})}, task, 0)
+    update = evidence.finalize(task, {}, {})
+    assert update["task_outcome"] == "failed" and update["evidence_status"] == "rejected"
+    assert update["error"] == "Missing design spec"
+    assert update["failure"]["phase"] == "execution"
+    assert update["failure"]["client_id"] == "run-1"
+    assert "client_id" not in update

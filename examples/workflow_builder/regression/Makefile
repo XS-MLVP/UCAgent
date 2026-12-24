@@ -1,9 +1,9 @@
-.PHONY: all contract stability checker_descriptions requirement_templates living_plan write_boundaries evaluation_split review_ui documentation environment_setup
+.PHONY: all contract stability checker_descriptions requirement_templates living_plan write_boundaries evaluation_split review_ui documentation environment_setup runtime_directories generated_execution
 
 PYTHON ?= python3
 ROOT := $(abspath ..)
 
-all: contract stability checker_descriptions requirement_templates living_plan write_boundaries evaluation_split review_ui documentation environment_setup
+all: contract stability checker_descriptions requirement_templates living_plan write_boundaries evaluation_split review_ui documentation environment_setup runtime_directories generated_execution
 
 contract:
 	cd $(ROOT) && PYTHONPATH="$(abspath $(ROOT)/../..):$${PYTHONPATH:-}" $(PYTHON) regression/run_delivery_contract_regression.py
@@ -34,3 +34,9 @@ documentation:
 
 environment_setup:
 	cd $(ROOT) && $(PYTHON) regression/run_environment_setup_regression.py
+
+runtime_directories:
+	cd $(ROOT) && PYTHONPATH="$(abspath $(ROOT)/../..)" $(PYTHON) regression/run_builder_runtime_directory_regression.py
+
+generated_execution:
+	cd $(ROOT) && PYTHONPATH="$(abspath $(ROOT)/../..):$${PYTHONPATH:-}" $(PYTHON) regression/run_generated_execution_regression.py

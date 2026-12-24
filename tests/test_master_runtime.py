@@ -1,4 +1,6 @@
 """Management admission, listener lifecycle and the operator command boundary."""
+from pathlib import Path
+import sys
 from unittest.mock import Mock, patch
 
 import pytest
@@ -36,7 +38,8 @@ def test_master_has_no_task_or_model_lifecycle(tmp_path, capsys, host, socket_pa
     assert request.settings["launch"]["default_args"]["backend"] == "codex"
     assert "demo-password" not in repr(request)
     client = Mock()
-    client.local.return_value = {"host": host, "port": 9900, "sock": socket_path, "lease": "test"}
+    client.local.return_value = {"host": host, "port": 9900, "sock": socket_path, "lease": "test",
+                                 "running": True, "ready": True}
 
     def check_console(console):
         """A second read at the prompt must not replay the already displayed startup text."""
@@ -58,7 +61,8 @@ def test_master_has_no_task_or_model_lifecycle(tmp_path, capsys, host, socket_pa
         assert f"unix://{socket_path}" in output and f"listening on {host}:9900" in output
     assert "started at" in output and "help" in output
     assert "demo-password" not in output and "demo-key" not in output
-    start, stop = client.local.call_args_list
+    start, *polls, stop = client.local.call_args_list
+    assert all(poll.args == ("web-status", {"lease": "test"}) for poll in polls)
     assert start.args[0] == "web-open" and start.args[1]["password"] == "demo-password"
     assert stop.args == ("web-close", {"lease": "test"})
     assert list(tmp_path.iterdir()) == []
@@ -220,3 +224,21 @@ def test_launch_executor_preference_and_unavailable_modes(tmp_path):
                     server._normalized_launch_request({"launch_mode": value})
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux process lifetime")
+def test_listener_identity_ignores_wall_clock_and_detects_reuse(monkeypatch):
+    """An owner survives clock changes but never PID reuse or a zombie."""
+    from ucagent.launcher.master import process_identity
+    import time
+
+    values = [b"S", *([b"0"] * 18), b"136"]
+    monkeypatch.setattr(Path, "read_bytes", lambda path: b"41 (x ) y) " + b" ".join(values))
+    monkeypatch.setattr(Path, "read_text", lambda path: "boot-1")
+    owner = process_identity(41)
+    monkeypatch.setattr(time, "time", lambda: 100000.0)
+    assert process_identity(41) == owner == {"pid": 41, "boot": "boot-1", "start_ticks": 136}
+    values[19] = b"137"
+    assert process_identity(41) != owner
+    values[0] = b"Z"
+    assert process_identity(41) is None

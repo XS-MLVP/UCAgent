@@ -129,5 +129,3 @@ python -m pytest -q tests/test_waveform_xpra_browser.py
 ```
 
 Set `UCAGENT_XPRA_CHROMIUM_EXECUTABLE` to use an installed Chrome. Real FSDB decoding and Verdi-version compatibility still require the corresponding runtime environment.
-
-See the [v2.3.2 documentation](https://github.com/XS-MLVP/UCAgent/blob/v2.3.2/docs/content/03_develop/10_waveform_analysis.en.md) for historical replay, reader registration, and Bug document examples.

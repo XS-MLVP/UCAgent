@@ -37,7 +37,7 @@ The intervener still has to follow the stage tasks and pass the Checkers—do no
 
 ## History and Resume
 
-Use `run` with the same workspace to resume from `.ucagent/`. `run_cli` passes `--no-history`, skipping saved progress but still writing new progress. Evaluation targets recreate `.ucagent/`; `make clean` deletes both `.ucagent/` and the generated `workflow/`. Back up those directories first if you need to keep the build state.
+Use `run` with the same workspace to resume from `.ucagent/`. `run_cli` passes `--no-history`, skipping saved progress but still writing new progress. Evaluation runs in an isolated copy and preserves the main checkpoint. Each completed evaluation publishes a new report entry and archives evidence under `tmp/eval_evidence/`. Automatic targets require a matching completion receipt and exit code zero.  `make clean` deletes both `.ucagent/` and the generated `workflow/`. Back up those directories first if you need to keep the build state.
 
 If the requirements or central spec change incompatibly, earlier stage progress may no longer apply. Preserve the reports and plan in the existing workspace, and rebuild in a fresh workspace.
 

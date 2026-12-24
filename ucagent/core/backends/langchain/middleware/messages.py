@@ -606,24 +606,14 @@ class TrimAndSummaryMiddleware(AgentMiddleware):
     def __init__(self, msg_stat: MessageStatistic, max_summary_tokens: int,
                  max_keep_msgs: int, max_tokens: int, tail_keep_msgs: int, model,
                  tools=None):
-        if not isinstance(max_summary_tokens, int) or max_summary_tokens < 1:
-            raise ValueError("max_summary_tokens must be a positive integer")
-        if any(
-            not isinstance(value, int) or value < 0
-            for value in (max_keep_msgs, max_tokens, tail_keep_msgs)
-        ):
-            raise ValueError(
-                "max_keep_msgs, max_tokens, and tail_keep_msgs must be non-negative integers"
-            )
-        if max_keep_msgs > 0 and tail_keep_msgs > max_keep_msgs:
-            raise ValueError(
-                "tail_keep_msgs cannot exceed an enabled max_keep_msgs limit"
-            )
+        from ucagent.core.agent.settings import SummarySettings
+        if max_tokens is None:
+            raise ValueError("max_tokens must be a non-negative integer")
+        limits = SummarySettings(max_summary_tokens=max_summary_tokens, max_keep_msgs=max_keep_msgs,
+                                 max_tokens=max_tokens, tail_keep_msgs=tail_keep_msgs).limits()
         self.msg_stat = msg_stat
-        self.max_summary_tokens = max_summary_tokens
-        self.max_keep_msgs = max_keep_msgs
-        self.max_tokens = max_tokens
-        self.tail_keep_msgs = tail_keep_msgs
+        for name, value in limits.items():
+            setattr(self, name, value)
         self.summary_data = []
         self.model = model
         self.arbit_summary_data = None
@@ -994,21 +984,7 @@ class TrimAndSummaryMiddleware(AgentMiddleware):
                                                           self.model,
                                                           msg_stat=self.msg_stat)])
 
-    def set_max_keep_msgs(self, max_keep_msgs: int):
-        self.max_keep_msgs = max_keep_msgs
-        return self
 
-    def set_max_token(self, max_token: int):
-        self.max_tokens = max_token
-        self.max_token = max_token
-        return self
-
-    def get_max_token(self) -> int:
-        return self.max_tokens
-
-    def get_max_keep_msgs(self) -> int:
-        return self.max_keep_msgs
-    
 class State(AgentState):
     """Agent state with additional context information."""
     # NOTE: we're adding this key to keep track of previous summary information

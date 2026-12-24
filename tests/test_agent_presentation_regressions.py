@@ -377,3 +377,23 @@ async def test_scope_exit_stops_events_and_control_on_open_page(global_session, 
         monkeypatch.setattr(page.view, "cancel_operation", lambda: pytest.fail("revoked interruption"))
         await page.refresh_events()
         await page.action_interrupt()
+
+
+@pytest.mark.parametrize(("state", "facts", "expected"), [
+    ("waiting", {}, {"cancel"}),
+    ("starting", {}, {"stop"}),
+    ("running", {"execution": "running"}, {"pause", "stop"}),
+    ("running", {"execution": "idle"}, {"continue", "stop"}),
+    ("running", {"execution": "paused", "agent_model_enabled": False}, {"stop"}),
+    ("running", {"execution": "idle", "recovery": {"issue": "blocked"}}, {"stop"}),
+    ("running", {"execution": "running", "awaiting_finalization": True}, {"stop"}),
+    ("stopped", {"started_at": 1, "receipt_required": True}, set()),
+    ("stopped", {"started_at": 1, "receipt_required": True, "evidence_status": "accepted"}, {"delete"}),
+    ("failed", {"subs_drained": False, "launch_mode": "docker"}, set()),
+    ("failed", {}, {"delete"}),
+])
+def test_task_actions_follow_execution_facts(state, facts, expected):
+    """An old heartbeat must never authorize controls after exit or before settlement."""
+    from ucagent.runtime.task_contracts import task_controls
+    task = dict(process_status=state, cmd_api={"status": "running"}, **facts)
+    assert task_controls(task) == dict.fromkeys(expected, True)

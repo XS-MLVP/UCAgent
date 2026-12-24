@@ -143,13 +143,13 @@ stage:
     否则会改变末尾换行或其他字节。
   - 第2.1步（关键）：检查 WorkflowBuilder 返回的 copied_example_files 数量，并逐项核对
     {TEST_INPUT_DIR}/ 中全部源文件在 {TEST_WORKFLOW_ROOT}/input/example/ 保持相对路径和字节内容完全一致。
-    resource_paths 只决定文件落点，不允许改写正文。源目录对应位置不得残留空 JSON、占位文字、
+    resource_paths 用于核对输入中的原始引用，复制时保持相对路径和字节。源目录对应位置不得残留空 JSON、占位文字、
     示例提示或 rtl/README.md。
   - 第2.2步（关键）：覆盖完成后，读取 {TEST_WORKFLOW_ROOT}/input/example/ 下的每个
     runtime_contract.required_input 文件。如果其中任何文件内部引用了其他文件路径（例如 JSON 中的
     path/image 字段、Markdown 中的相对链接），必须逐一核对被引用的路径在 input/example/ 下
-    真实存在且不逃逸目录。如果不对应，回到 input_example_manifest 的 resource_paths 修正复制落点并
-    重新调用 Builder，禁止修改复制后的用户源文件。
+    真实存在且不逃逸目录。如果清单有误，按源树修正 resource_paths 并重新调用 Builder。源文件的引用失效时，
+    报告具体路径并停止，禁止修改用户源文件。
   - 第3步：检查 WorkflowBuilder 工具返回信息，确认 root 为 {TEST_WORKFLOW_ROOT}。
   - 第4步：确认 {TEST_WORKFLOW_ROOT}/Makefile、docs/01快速启动.md、requirements.txt、config.yaml、guide_doc/overview.md、
     guide_doc/operation.md（或规划的业务阶段指南）、input/README.md、input/example/README.md 和 .workflow/build_report.md 已生成；
@@ -411,7 +411,7 @@ stage:
   - 第3.1步：Makefile 必须提供 check_target、prepare_input 和 prepare_runtime。prepare_input 只校验
     runtime_contract.required_input；prepare_runtime 在 output/.runtime_targets/<TARGET>/ 创建 UCAgent 所需的隐藏
     __init__.py；该隐藏路径只能供运行时包初始化使用，禁止作为 UCAgent 的 workspace 或 DUT 参数。Makefile 必须定义
-    WORKFLOW_WORKSPACE ?= $(CURDIR)，并让 run/run_inc/run_tui/smoke 使用 $(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET)
+    WORKFLOW_WORKSPACE ?= $(CURDIR)，并让 run/run_inc/run_tui/smoke 使用 "$(WORKFLOW_WORKSPACE)" $(TARGET)
     启动 UCAgent。不得写成 $(UCAGENT) ./ $(TARGET)，不得建立根目录 TARGET 软链接，不得要求用户输入包含
     data/__init__.py 或 Python/DUT 包。run、run_inc 和 run_tui 必须依赖 prepare_runtime。
   - >-
@@ -422,7 +422,7 @@ stage:
     会导致后续 make check/smoke/package 全部失败）；写保护由最终用户自行配置。注意 tools 必须是
     mapping，不能是 list；工具注册放在 tools.GeneratedTools。
   - 第5步：确认 Makefile 的 run 目标会先 source ./ucagent_setup.sh，再执行 ucagent_env 和 proxy_on，然后通过
-    $(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET) 启动 UCAgent，且 --output 指向 output。run/run_inc/run_tui/smoke
+    "$(WORKFLOW_WORKSPACE)" $(TARGET) 启动 UCAgent，且 --output 指向 output。run/run_inc/run_tui/smoke
     必须从 tools.mcp_adapters.ADAPTER_CLASS_NAMES
     动态生成 --ex-tools 参数，确保 config.tools.GeneratedTools 在真实运行 Agent 中可见；不得只在 make test_mcp 中注册工具。
   - 第6步：仅在 {TEST_WORKFLOW_ROOT} 目录内运行 make check 和 make check_example，确认 bundled example
@@ -594,7 +594,7 @@ stage:
   - 分别调用 WorkflowConfigGenerator，并明确传入 workflow_spec_path='.workflow/workflow_spec.yaml'，由 main spec 直接生成 config.yaml，由 inc spec 生成 config/inc.yaml；仅在 manifest 明确登记时才生成 eval.yaml。
   - 确认主配置和增量配置均使用根级 stage，并分别覆盖 manifest 中对应 config 路径的阶段；main/inc 每个 task 的有效正文长度必须至少 100，Checker、
     reference_files、output_files 必须与 workflow_spec 的同名阶段完全一致；工具注册和 template_overwrite 仍由 config spec 提供。
-  - 搜索全部生成配置，确认不存在 {TARGET}；使用 example 作为示例目标实际启动时，所有输入路径必须展开到 input/example/，所有输出与
+  - 核对全部生成配置中的变量均已声明；使用 example 作为示例目标实际启动时，所有输入路径必须展开到 input/example/，所有输出与
     checker 路径必须展开到 output/example/。
   - 搜索全部生成配置的 task、reference_files、output_files 和 checker 参数，确认不存在 .//workflow/、./workflow/
     或 workflow/ 父目录前缀；内部文件必须相对子工作流根目录引用。发现泄漏时回到 .workflow/config_specs 修正后重新调用生成器，
@@ -829,10 +829,9 @@ stage:
     run/run_inc/run_tui 必须依赖 prepare_runtime；check_example 必须逐项校验 runtime_contract.required_input
     并验证 JSON 等结构化输入。用户输入不得被要求包含 data/__init__.py；UCAgent 运行包只能位于
     output/.runtime_targets/。Makefile 必须定义 WORKFLOW_WORKSPACE ?= $(CURDIR)，所有 UCAgent 启动命令必须使用
-    $(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET)，禁止使用 $(UCAGENT) ./ $(TARGET)。smoke 必须使用独立
+    "$(WORKFLOW_WORKSPACE)" $(TARGET)。smoke 必须使用独立
     SMOKE_TARGET；requirements_manifest.required_make_targets 全部可用。
-  - 确认 run/run_inc/run_tui/smoke 均通过 tools.mcp_adapters 动态传入 --ex-tools；运行结束时若
-    .ucagent/ucagent_info.json 的 all_completed=true，Makefile 必须返回 0，即使 UCAgent 的 Exit 路径返回了中断状态。
+  - 确认 run/run_inc/run_tui/smoke 均通过 tools.mcp_adapters 动态传入 --ex-tools；run、run_inc 和 smoke 使用 ucagent.interfaces.cli.automatic 启动，只有本次任务完成并正常退出才成功。
   - 确认 tools/mcp_adapters.py 保持 WFB 模板契约。不能覆盖 BaseTool.run，不能注册 run 函数覆盖项；_run
     返回 json.dumps(result, ensure_ascii=False, sort_keys=True)，让 BaseTool 在直接 UCAgent 运行时包装成
     ToolMessage。
@@ -940,7 +939,7 @@ stage:
   - 确认 requirements_manifest.milestones.release_ready=true 后，运行 python install.py
     --prepare both 和 python install.py --check。
   - 确认 full 包包含最终工具、checker、spec、测试、guide_doc、模板和配置；partial 包排除工具/checker及其 spec/test。
-  - 确认两种包都不包含 .ucagent、.git、缓存、运行日志、output/ 和 reports/ 下的运行文件、旧 GuideDocs、.install/packages
+  - 确认两种包都不包含 .ucagent、.git、缓存、运行日志、output/ 和 reports/ 下的运行文件、.install/packages
     嵌套内容；同时确认 requirements.txt、完整 docs/、可运行 input/example/、acceptance_rules 要求的空 output/ 等目录和测试夹具日志被保留。
   - 调用 WorkflowArtifactInspector(action='migration_manifest') 比对 manifest 声明与 full/partial 真实文件树；再以 acceptance_rules.yaml 核对两种模式的必需公开文件和目录。禁止复制 checker 的文件清单编写一次性比较脚本。
   - 在生成包后立即完成 full/partial 边界预检：partial 不得包含 PARTIAL_EXCLUDES 中的 tools、checkers、tool_specs、tool_tests、checker_specs、checker_tests；full/partial 都必须包含 acceptance_rules 声明的必需文件和目录。若预检失败，先修正本阶段的打包逻辑并重新 package/check_package，禁止把问题拖到下一阶段。

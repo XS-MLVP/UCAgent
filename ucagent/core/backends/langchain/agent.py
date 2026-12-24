@@ -61,7 +61,7 @@ class UCAgentLangChainBackend(AgentBackendBase):
                 msg_stat=statistics,
                 max_summary_tokens=vagent.max_summary_tokens,
                 max_keep_msgs=vagent.max_keep_msgs,
-                max_tokens=vagent.max_token,
+                max_tokens=vagent.max_tokens,
                 tail_keep_msgs=vagent.tail_keep_msgs,
                 model=None,
             )

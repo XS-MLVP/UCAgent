@@ -5,7 +5,7 @@
 
 ## 1. 保留原任务进度
 
-开始前先停掉原有的任务实例，把 `/abs/workspace`、`MyDUT` 和 `ut_project` 分别换成实际的 single 工作区、DUT 名称和工程路径。注意，完整 `ut` 和 `adopt` 默认共用 `.ucagent/ucagent_info.json`，但两套流程的进度不能互读；如果工作区里已经有 `ut` 的进度，直接切换会报错 `Workspace progress belongs to`。因此首次接入时请指定一个未用过的进度文件名，例如 `adopt.json`。
+本流程仅适用于已准备的 Single UT 编号任务目录。开始前先停掉原有的任务实例，把 `/abs/workspace`、`MyDUT` 和 `ut_project` 分别换成实际任务目录、DUT 名称和工程路径。注意，完整 `ut` 和 `adopt` 默认共用 `.ucagent/ucagent_info.json`，但两套流程的进度不能互读；如果工作区里已经有 `ut` 的进度，直接切换会报错 `Workspace progress belongs to`。因此首次接入时请指定一个未用过的进度文件名，例如 `adopt.json`。
 
 ## 2. 在原工作区盘点
 
@@ -28,4 +28,4 @@ ucagent /abs/workspace MyDUT --output ut_project \
 - **按计划只跑部分阶段**：把商定好的 `ut_task` 和 `ut_task_stages` 写入配置，[启动限定任务](ut.md#scope)。它的进度会自动单独保存，之后续跑沿用同一份配置即可。
 - **恢复原完整任务**：用原工作区和原配置重启 `ut`（别带入接入专用配置）。因为前面已经把两份进度文件分开了，这里可以直接接着跑。
 
-注意续跑时不要加 `--no-history`，它会跳过读取历史进度，但依然会写入新的进度。
+续跑时选择原编号任务，按任务运行快照中指定的进度文件核对当前阶段。

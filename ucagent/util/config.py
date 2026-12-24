@@ -25,6 +25,7 @@ from copy import deepcopy
 from contextvars import ContextVar
 
 
+WORKER_FDS = ("UCAGENT_LAUNCH_CONFIG_FD", "UCAGENT_WORKER_FD", "UCAGENT_FAILURE_FD")
 LAUNCH_CONFIG = ContextVar("ucagent_launch_config", default=None)
 
 
@@ -99,6 +100,15 @@ def flatten_config_values(data, prefix=""):
     return result
 
 
+# Loading provenance follows the configuration through role resolution but never
+# participates in public YAML values, template expansion or runtime snapshots.
+CONFIG_METADATA = frozenset({
+    "_config_sources", "_loaded_config_files", "_user_config_file", "_explicit_overrides",
+    "_config_layers", "_plugin_config_sections", "_runtime_option_names", "_tool_option_names",
+})
+_PRIVATE_FIELDS = CONFIG_METADATA | {"_freeze", "_execution_scope", "_execution_origins", "_execution_resolved"}
+
+
 class Config:
     """Configuration class for UCAgent settings."""
 
@@ -145,7 +155,7 @@ class Config:
         """
         result = {}
         for key, value in self.__dict__.items():
-            if key in {"_freeze", "_loaded_config_files", "_config_sources", "_execution_scope", "_execution_origins", "_explicit_overrides", "_config_layers", "_execution_resolved", "_plugin_config_sections", "_runtime_option_names"}:
+            if key in _PRIVATE_FIELDS:
                 continue
             if isinstance(value, Config):
                 result[key] = value.as_dict()
@@ -870,14 +880,14 @@ def find_file_in_paths(filename, search_paths):
     return None
 
 
-def load_yaml_with_env_vars(file_path, *, environment=None):
+def load_yaml_with_env_vars(file_path, *, environment=None, used_keys=None):
     """Load YAML after environment-variable substitution.
 
     Supports negated boolean scalars like ``not true`` and ``-false``.
     """
     with open(file_path, 'r', encoding='utf-8') as file:
         content = file.read()
-        rendered_content = replace_bash_var(content, os.environ if environment is None else environment, yaml_quoted=True)
+        rendered_content = replace_bash_var(content, os.environ if environment is None else environment, yaml_quoted=True, used_keys=used_keys)
         return yaml.load(rendered_content, Loader=UCAgentConfigLoader)
 
 
@@ -984,6 +994,8 @@ def _merge_config_file(cfg, config_file, loaded_configs, renderer=None, loading_
                                application_root=include_root)
 
         resolved = renderer.resolve_layer(data)
+        if any(key.split(".", 1)[0] in _PRIVATE_FIELDS | {"_temp_cfg"} for key in resolved):
+            raise ValueError(f"Internal configuration fields cannot be supplied in {config_file}")
         if any(value is not None and (key == "agent_run" or key.startswith("agent_run."))
                for key, value in flatten_config_values(resolved).items()):
             raise ValueError(f"agent_run is reserved for the launcher. Remove it from {config_file}.")
@@ -994,6 +1006,8 @@ def _merge_config_file(cfg, config_file, loaded_configs, renderer=None, loading_
                 if "[" not in key or (renderer.discover and _is_discovery_key(key))
             }
         cfg.merge_from_dict(resolved, skip_include=True)
+        if renderer.validate_layer and not renderer.pending:
+            renderer.validate_layer(cfg, resolved, config_file)
         layers = cfg.__dict__.setdefault("_config_layers", [])
         layers.append({"source": config_file, "kind": "file", "values": deepcopy(resolved)})
         sources = dict(cfg.__dict__.get("_config_sources", {}))
@@ -1129,6 +1143,8 @@ def get_config(
     launch_context = LAUNCH_CONFIG.get() or {}
     for layer in launch_context.get("layers", []):
         cfg.merge_from_dict(layer["values"])
+        if renderer.validate_layer and not renderer.pending:
+            renderer.validate_layer(cfg, layer["values"], layer["source"])
         cfg.__dict__.setdefault("_config_layers", []).append(deepcopy(layer))
         cfg.__dict__.setdefault("_config_sources", {}).update({
             key: layer["source"] for key in flatten_config_values(layer["values"])})
@@ -1167,6 +1183,9 @@ def get_config(
     option_names = {path.split(".", 2)[1] for layer in declarations
                     for path in flatten_config_values(layer["values"]) if path.startswith("runtime_options.")}
     object.__setattr__(cfg, "_runtime_option_names", option_names)
+    tool_names = {path.split(".", 2)[1] for layer in declarations
+                  for path in flatten_config_values(layer["values"]) if path.startswith("tools.")}
+    object.__setattr__(cfg, "_tool_option_names", tool_names)
 
     # 5. A declared task inherits its management settings before its own overrides.
     identity = None
@@ -1186,6 +1205,10 @@ def get_config(
             info(f"Workspace config file '{cwd_setting_file}' not found, ignore.")
 
     # 6. find user specified config file
+    # A numbered task always discovers its own default file. An explicit relative
+    # path still belongs to the caller (or the supplied child working directory).
+    if config_file is None and identity and identity["kind"] == "workflow":
+        config_cwd = root
     user_config_file_path = resolve_user_config_file(config_file, user_home, lang, cwd=config_cwd)
     if config_file is not None:
         assert user_config_file_path is not None, f"Config file '{config_file}' not found in current directory or default config path."
@@ -1204,11 +1227,17 @@ def get_config(
         overrides = cfg_override if isinstance(cfg_override, list) else [cfg_override]
         cfg_override = [{key: val for key, val in item.items() if "[" not in key} for item in overrides]
     explicit = cfg_override if isinstance(cfg_override, list) else [cfg_override or {}]
+    for patch in explicit:
+        for key in patch:
+            if key.split(".", 1)[0] in _PRIVATE_FIELDS | {"_temp_cfg"}:
+                raise ValueError("Internal configuration fields cannot be supplied as overrides")
     overrides = [*launch_context.get("overrides", []), *explicit]
     sources = dict(cfg.__dict__.get("_config_sources", {}))
     for override in overrides:
         rendered = render_config_value(override, renderer.context) if renderer.context else override
         cfg.set_values(rendered)
+        if renderer.validate_layer and not renderer.pending:
+            renderer.validate_layer(cfg, rendered, "startup override")
         # Record decoded values at their declared paths, without pinning untouched defaults.
         values = Config()
         for key in rendered:
@@ -1218,8 +1247,14 @@ def get_config(
         cfg.__dict__.setdefault("_config_layers", []).append({
             "source": "startup override", "kind": "override", "values": values.as_dict()})
         sources.update({key: "startup override" for key in flatten_config_values(rendered)})
+    for layer in launch_context.get("overrides", []):
+        for key, expected in flatten_config_values(layer).items():
+            if key.startswith("agent_run.") or key == "runtime_options.agent_mode":
+                if cfg.get_value(key) != expected:
+                    raise ValueError(f"{key} must match the scheduled execution")
     object.__setattr__(cfg, "_config_sources", sources)
     object.__setattr__(cfg, "_explicit_overrides", deepcopy(overrides))
+    object.__setattr__(cfg, "_user_config_file", user_config_file_path)
     object.__setattr__(cfg, "_loaded_config_files", list(loaded_configs))
     return cfg.freeze()
 

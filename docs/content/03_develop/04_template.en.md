@@ -41,7 +41,7 @@ When a workflow declares a workspace template, UCAgent uses Jinja2 to render fil
 
 Use double braces `{{ DUT }}` in template files and single braces `{DUT}` in stage YAML. Here the template directory `report/` is separate from `output/`, where the agent writes the analysis. If an application workflow declares its own template directory, `--template-dir` cannot redirect it to a different one.
 
-Rendering is skipped by default when the destination directory already exists. `--template-overwrite` renders it again. With `template_target`, only files supplied by the template are overwritten. Without a target, the renderer uses the template directory's name and replaces the entire destination directory. Pass a YAML mapping to `--template-cfg-override <yaml-file>` to override values for file rendering. Stage configuration and Checker rules are unaffected.
+Rendering is skipped by default when the destination directory already exists. Managed workflows preserve existing content. Standalone runs can use `--template-overwrite` to render again. With `template_target`, only files supplied by the template are overwritten. Without a target, the renderer uses the template directory's name and replaces the entire destination directory. Pass a YAML mapping to `--template-cfg-override <yaml-file>` to override values for file rendering. Stage configuration and Checker rules are unaffected.
 
 Applications can also create files with dedicated tools. For instance, `toffee-ut:ut` declares `template: null` and uses `UTProject(action="scaffold")` to initialize a [unit testing project](../04_case/toffee_ut/project.md#workspace).
 

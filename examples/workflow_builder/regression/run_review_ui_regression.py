@@ -320,13 +320,14 @@ def main() -> None:
             assert invalid_progress["state"] == "invalid" and invalid_progress["error"]
             (ucagent / "ucagent_info.json").write_text(json.dumps({
                 "stage_index": 2,
+                "generation": "current-fixture",
                 "all_completed": True,
                 "time_begin": 100.0,
                 "time_end": 110.0,
                 "is_agent_exit": True,
                 "stages_info": {
-                    "0": {"task": {"title": "First"}, "is_completed": True, "check_pass": True},
-                    "1": {"task": {"title": "Final"}, "is_completed": True, "check_pass": True},
+                    "0": {"name": "first", "is_skipped": False, "task": {"title": "First"}, "is_completed": True, "check_pass": True},
+                    "1": {"name": "final", "is_skipped": False, "task": {"title": "Final"}, "is_completed": True, "check_pass": True},
                 },
             }), encoding="utf-8")
             completed_progress = request_json(base_url, "/api/design")["result"]["ucagent"]

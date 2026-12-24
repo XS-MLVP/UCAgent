@@ -16,6 +16,7 @@ from typing import Any
 
 import yaml
 
+from ..runtime_contract import required_inputs
 from ..workflow_builder.core import WorkflowBuildError, validate_build_config
 from ..workflow_builder.plan_contract import (
     MIN_RECORD_PROSE,
@@ -257,10 +258,9 @@ def editable_document(workspace: Path, relative: str) -> dict[str, Any]:
     blocked = progress.get("state") in {"running", "invalid"}
     draft = _draft_for(relative, path)
     if relative.endswith("input_example_manifest.yaml"):
-        source = str(draft.get("source_dir", ""))
         derived = {
             "target_dir": "input/example",
-            "copy_mode": "copy_tree" if source and (workspace / source).is_dir() else "self_contained",
+            "copy_mode": "copy_tree",
             "required_input_count": len(draft.get("required_input", [])),
             "resource_count": len(draft.get("resource_paths", [])),
         }
@@ -321,7 +321,7 @@ def _apply_draft(workspace: Path, relative: str, original: str, draft: dict[str,
         source = str(draft.get("source_dir", "")).strip()
         value["source_dir"] = source
         value["target_dir"] = "input/example"
-        value["copy_mode"] = "copy_tree" if source and (workspace / source).is_dir() else "self_contained"
+        value["copy_mode"] = "copy_tree"
         value["required_input"] = copy.deepcopy(draft.get("required_input", []))
         value["resource_paths"] = copy.deepcopy(draft.get("resource_paths", []))
     elif relative.endswith("requirements_manifest.yaml"):
@@ -412,17 +412,16 @@ def _cross_file_errors(paths: dict[str, Path]) -> list[dict[str, str]]:
                         "message": f"coverage target does not identify a declared component: {target}",
                     })
 
-    def input_contract(value: Any) -> list[tuple[str, str]]:
-        output = []
-        for item in value if isinstance(value, list) else []:
-            if isinstance(item, str):
-                output.append((item, "file"))
-            elif isinstance(item, dict):
-                output.append((str(item.get("path", "")), str(item.get("type", "file"))))
-        return output
+    def input_contract(data):
+        """Compare declared paths and kinds independently of example content."""
+        return [(path, kind) for path, kind, _ in required_inputs(data)]
 
-    example_inputs = input_contract(example.get("required_input"))
-    build_inputs = input_contract(build.get("runtime_contract", {}).get("required_input"))
+    try:
+        example_inputs = input_contract(example)
+        build_inputs = input_contract(build.get("runtime_contract"))
+    except ValueError as exc:
+        errors.append({"path": "runtime_contract.required_input", "message": str(exc)})
+        return errors
     if example_inputs != build_inputs:
         errors.append({
             "path": "wfgen/input_example_manifest.yaml",

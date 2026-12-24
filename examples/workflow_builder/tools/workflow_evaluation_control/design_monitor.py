@@ -12,6 +12,10 @@ from typing import Any
 
 import yaml
 
+from ucagent import runtime_progress_path
+
+from ..runtime_contract import completed_progress
+
 from .json_store import JsonStoreError
 from .wfgen_artifacts import artifact_kind, build_artifact_view
 
@@ -157,21 +161,25 @@ def _checker_summary(stage: dict[str, Any]) -> list[dict[str, Any]]:
 
 def ucagent_progress(workspace: Path) -> dict[str, Any]:
     """Normalize the root UCAgent state file for a compact read-only status rail."""
-    path = workspace / ".ucagent/ucagent_info.json"
+    try:
+        path = Path(runtime_progress_path(workspace))
+        relative = path.relative_to(workspace.resolve()).as_posix()
+    except (OSError, ValueError) as error:
+        return {"state": "invalid", "exists": False, "error": str(error)}
     if not path.is_file():
-        return {"state": "not_started", "exists": False, "path": ".ucagent/ucagent_info.json"}
+        return {"state": "not_started", "exists": False, "path": relative}
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         return {
             "state": "invalid",
             "exists": True,
-            "path": ".ucagent/ucagent_info.json",
+            "path": relative,
             "error": str(exc),
             "modified_at": _timestamp(path.stat()),
         }
     if not isinstance(value, dict):
-        return {"state": "invalid", "exists": True, "path": ".ucagent/ucagent_info.json", "error": "root value must be an object"}
+        return {"state": "invalid", "exists": True, "path": relative, "error": "root value must be an object"}
     stages = value.get("stages_info") if isinstance(value.get("stages_info"), dict) else {}
     ordered = sorted(
         ((int(key), stage) for key, stage in stages.items() if str(key).isdigit() and isinstance(stage, dict)),
@@ -179,8 +187,8 @@ def ucagent_progress(workspace: Path) -> dict[str, Any]:
     )
     stage_index = value.get("stage_index") if isinstance(value.get("stage_index"), int) else 0
     current = stages.get(str(stage_index)) if isinstance(stages.get(str(stage_index)), dict) else None
-    completed = sum(bool(stage.get("is_completed")) for _, stage in ordered)
-    all_completed = bool(value.get("all_completed"))
+    completed = sum((stage.get("is_completed") is True) for _, stage in ordered)
+    all_completed = completed_progress(value)
     if all_completed:
         state = "completed"
     elif value.get("is_agent_exit") or value.get("time_end") is not None:
@@ -209,7 +217,7 @@ def ucagent_progress(workspace: Path) -> dict[str, Any]:
     return {
         "state": state,
         "exists": True,
-        "path": ".ucagent/ucagent_info.json",
+        "path": relative,
         "version": value.get("version", ""),
         "stage_index": stage_index,
         "stage_title": task.get("title", ""),

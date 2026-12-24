@@ -246,14 +246,8 @@ def load_ucagent_info(workspace, *, file_name=None) -> dict:
     :param workspace: The workspace directory where the file is located.
     :return: The loaded UCAgent information.
     """
-    if not os.path.exists(workspace):
-        return {}
-    info_path = ucagent_info_path(workspace, file_name)
-    if not os.path.exists(info_path):
-        return {}
-    if os.path.getsize(info_path) == 0:
-        return {}
-    return load_json_file(info_path)
+    from ucagent.util.progress import read_progress
+    return read_progress(ucagent_info_path(workspace, file_name))
 
 
 
@@ -958,7 +952,7 @@ def get_str_array_diff(str_list1, str_list2):
     return only_in_1, only_in_2
 
 
-def replace_bash_var(in_str, data: dict, *, yaml_quoted=False):
+def replace_bash_var(in_str, data: dict, *, yaml_quoted=False, used_keys=None):
     """
     Replace bash-like variables in the input string with values from the data dictionary.
 
@@ -980,6 +974,8 @@ def replace_bash_var(in_str, data: dict, *, yaml_quoted=False):
 
     def replace_match(match):
         key = match.group("key")
+        if used_keys is not None:
+            used_keys.add(key)
         default = match.group("default").strip()
         if yaml_quoted and match.group("quoted"):
             if key in data:

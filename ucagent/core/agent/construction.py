@@ -139,13 +139,25 @@ def prepare_task(agent, options):
             setattr(options, name, getattr(launch, name))
     progress_file = agent.cfg.get_value('vmanager.progress_file', None)
     saved_info = {} if options.no_history else fc.load_ucagent_info(agent.workspace, file_name=progress_file)
+    if not isinstance(saved_info, dict) or type(saved_info.get("stage_index", 0)) is not int:
+        raise ValueError("Invalid saved stage_index or progress data. Review the task before continuing.")
+    if saved_info:
+        for key, expected in (("dut_name", options.dut_name), ("task_id", agent.cfg.get_value("agent_run.task_id")),
+                              ("workspace_id", agent.cfg.get_value("agent_run.workspace_id"))):
+            if saved_info.get(key) != expected:
+                raise ValueError(f"Saved progress has a different {key}. Reopen the matching task workspace.")
     saved_workflow = saved_info.get("workflow_ref")
-    if saved_workflow and saved_workflow != prepared.workflow_ref:
+    if (saved_workflow or "stages_info" in saved_info) and saved_workflow != (prepared.workflow_ref or ""):
         raise ValueError(
             f"Workspace progress belongs to {saved_workflow!r}, but this launch selected "
             f"{prepared.workflow_ref or prepared.workflow_config_file or 'no application workflow'!r}. "
             "Use a separate workspace for new work, or reopen this workspace with the workflow and UCAgent version that created it."
         )
+    from ucagent.core.agent.stages import stage_plan_digest
+    agent.stage_plan_digest = stage_plan_digest(agent.cfg)
+    if "stages_info" in saved_info and saved_info.get("stage_plan_digest") != agent.stage_plan_digest:
+        raise ValueError("Saved stage plan differs from the selected workflow. Reopen its matching configuration "
+                         "or use a fresh workspace.")
     force_stage_index_explicit = options.force_stage_index is not None
     if not force_stage_index_explicit:
         options.force_stage_index = saved_info.get('stage_index', 0)
@@ -349,13 +361,8 @@ def assemble_tools(agent, options):
 
 def initialize_execution(agent, options):
     """Initialize task execution state and interaction strategy before backend binding."""
-    agent.max_token = agent.cfg.get_value('agent.conversation_summary.max_tokens', None)
-    if agent.max_token is None:
-        agent.max_token = agent.cfg.get_value('agent.conversation_summary.model_context_size', 204800)
-    agent.max_summary_tokens = agent.cfg.get_value('agent.conversation_summary.max_summary_tokens', 8 * 1024)
-    agent.context_management_strategy = agent.cfg.get_value('agent.conversation_summary.context_management_strategy', 'TrimAndSummaryMiddleware')
-    agent.max_keep_msgs = agent.cfg.get_value('agent.conversation_summary.max_keep_msgs', 200)
-    agent.tail_keep_msgs = agent.cfg.get_value('agent.conversation_summary.tail_keep_msgs', 20)
+    from ucagent.core.agent.settings import initialize_message_limits
+    initialize_message_limits(agent)
     agent.message_echo_handler = None
     agent.update_handler = None
     agent._time_start = time.time()

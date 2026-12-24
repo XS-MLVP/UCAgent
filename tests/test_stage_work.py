@@ -45,7 +45,7 @@ def test_one_operation_does_ai_work_before_human_input(work_runtime):
 
     r.agent.one_loop = round_hook
     r.agent._update_stalled_rounds = lambda *_: r.agent.invoke_round >= 2
-    op = r.owner.execute("continue", {}, r.session)
+    op = r.owner.execute("loop", {}, r.session)
     result = r.owner.wait(op["id"], 3)
     assert result["state"] == "succeeded", result
     assert result["result"] == {"reason": "paused", "stop_reason": "human_input_required", "invoke_round": 4}
@@ -73,7 +73,7 @@ def test_stalled_item_does_not_block_next_and_is_not_human(work_runtime):
         r.agent.invoke_round += 1
 
     r.agent.one_loop = round_hook
-    op = r.owner.execute("continue", {}, r.session)
+    op = r.owner.execute("loop", {}, r.session)
     res = r.owner.wait(op["id"], 3)
     assert res["state"] == "succeeded", res
     assert res["result"]["stop_reason"] == "checker_stall", res
@@ -118,16 +118,44 @@ def test_stage_work_does_not_gate_approval_or_mission_completion(work_runtime, m
     decision.assert_not_called()
 
 
+def _accepted_progress(tmp_path):
+    """Complete real stages and model interruption before the separate exit notification."""
+    runtime = build_runtime(tmp_path, autonomous=True)
+    try:
+        runtime.control.review_stage(0, runtime.manager.control_revision, True, "Evidence verified")
+        for index in range(3):
+            runtime.manager.set_current_stage_journal(f"Verified stage {index}")
+            assert runtime.manager.complete(2)["complete"]
+        saved = load_ucagent_info(str(tmp_path))
+        assert saved["stage_index"] == 3 and saved["all_completed"] is True
+        saved.update(time_end=None, is_agent_exit=False)
+        return saved
+    finally:
+        assert runtime.owner.close(3)["closed"]
+
+
 def test_resume_after_last_acceptance_does_not_schedule_more_work(tmp_path):
     """A saved, fully accepted stage list can finish even if Exit was never recorded."""
-    saved = {"all_completed": True, "stage_index": 3, "time_end": None,
-             "stages_info": {str(i): {"is_completed": True} for i in range(3)}}
+    saved = _accepted_progress(tmp_path)
     r = build_runtime(tmp_path, saved=saved, autonomous=True)
     try:
         assert r.agent.is_exit() and r.manager.time_end is not None
-        assert load_ucagent_info(str(tmp_path))["is_agent_exit"]
+        restored = load_ucagent_info(str(tmp_path))
+        assert restored["is_agent_exit"]
+        assert all(stage["check_pass"] is True for stage in restored["stages_info"].values())
     finally:
         assert r.owner.close(3)["closed"]
+
+
+@pytest.mark.parametrize("field", ["reached", "check_pass", "approved", "last_human_check_result", "meta_data"])
+def test_resume_requires_the_saved_stage_evidence(tmp_path, field):
+    """Losing any required decision prevents the derived completion flag from being reused."""
+    saved = _accepted_progress(tmp_path)
+    original = load_ucagent_info(str(tmp_path))
+    saved["stages_info"]["0"].pop(field)
+    with pytest.raises(ValueError, match="completion evidence"):
+        build_runtime(tmp_path, saved=saved, autonomous=True)
+    assert load_ucagent_info(str(tmp_path)) == original
 
 
 def _checked_inventory(manager):
@@ -169,7 +197,7 @@ def test_workflow_veto_checks_again_inside_the_same_operation(work_runtime):
         r.agent.invoke_round += 1
 
     r.agent.one_loop = next_round
-    op = r.owner.execute("continue", {}, r.session)
+    op = r.owner.execute("loop", {}, r.session)
     result = r.owner.wait(op["id"], 3)
     assert result["state"] == "succeeded", result
     assert result["result"] == {"reason": "paused", "stop_reason": "human_input_required", "invoke_round": 2}
@@ -195,7 +223,7 @@ def test_veto_failure_is_bounded_and_never_waits_for_human(work_runtime, bad_res
         r.agent.invoke_round += 1
 
     r.agent.one_loop = next_round
-    op = r.owner.execute("continue", {}, r.session)
+    op = r.owner.execute("loop", {}, r.session)
     result = r.owner.wait(op["id"], 3)
     assert result["state"] == "succeeded", result
     assert result["result"] == {"reason": "paused", "stop_reason": "checker_stall", "invoke_round": 6}

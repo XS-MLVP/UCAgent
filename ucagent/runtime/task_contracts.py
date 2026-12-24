@@ -12,8 +12,8 @@ MANAGED_LAUNCH_FIELDS = LaunchArguments.__annotations__.keys() | WorkflowRequest
     "owner_session_id", "request_id", "submission_key", "submission_request", "submission_source",
     "form_digest", "client_launch", "task_environment", "env", "launch_profile", "profile",
     "application_sources", "source_files", "source_categories", "source_config", "source_config_files",
-    "source_manifest", "source_digest", "upload_root", "config_digest", "business_key", "selected_module",
-    "preparation_timeout", "resources", "execution_config", "execution_policy", "effective_settings",
+    "source_manifest", "source_digest", "upload_root", "config_digest", "business_key",
+    "preparation_timeout", "resources", "execution_config", "execution_policy", "effective_settings", "settings_digest",
     "failure_count", "service_requests", "output_logs", "auxiliary_workflow", "switch_config",
 }
 

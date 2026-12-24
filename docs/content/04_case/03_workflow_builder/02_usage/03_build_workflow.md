@@ -37,7 +37,7 @@ make WS="$WS" run RUN_LOOP_ARGS=
 
 ## 历史与续跑
 
-用相同工作区执行 `run`，从 `.ucagent/` 续跑。`run_cli` 传入 `--no-history`，跳过旧进度但仍会写入新进度。评估入口会重建 `.ucagent/`，`make clean` 会删除 `.ucagent/` 和生成的 `workflow/`。如需保留构建进度，先备份这些目录。
+用相同工作区执行 `run`，从 `.ucagent/` 续跑。`run_cli` 传入 `--no-history`，跳过旧进度但仍会写入新进度。评估在隔离副本中运行，保留主任务进度。每次完成评估后追加本次报告，证据归档到 `tmp/eval_evidence/`。自动目标要求本次完成回执和零退出码。`make clean` 会删除 `.ucagent/` 和生成的 `workflow/`。如需保留构建进度，先备份这些目录。
 
 如果需求或中心 spec 已发生不兼容变化，旧阶段进度可能不再适用。保留原工作区的报告和计划，另用干净的工作区重建。
 

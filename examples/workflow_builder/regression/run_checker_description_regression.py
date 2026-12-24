@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import tempfile
 from pathlib import Path
 
@@ -60,8 +61,24 @@ def main() -> None:
             checker = checker_class(**spec.get("register", {}).get("args", {}))
             checker.workspace = str(workflow)
             method = getattr(checker, spec["entry"]["method"])
+            assert checker_class.__doc__ and checker_class.__doc__.strip(), checker_class.__name__
             assert method.__doc__ and method.__doc__.strip(), checker_class.__name__
             rendered = str(checker)
+            if spec["name"] == "command_exit_code_checker":
+                assert method()[0] is True
+                checker.command[-1] = "raise SystemExit(9)"
+                ok, evidence = method()
+                assert not ok and evidence["returncode"] == 9
+            else:
+                artifact = workflow / checker.path
+                artifact.parent.mkdir(parents=True, exist_ok=True)
+                artifact.write_text(json.dumps({"name": "test", "status": "ok", "score": 50}))
+                assert method()[0] is True, spec["name"]
+                if spec["name"] == "file_exists_checker":
+                    artifact.unlink()
+                else:
+                    artifact.write_text(json.dumps({"score": 101}))
+                assert method()[0] is False, spec["name"]
             assert method.__doc__.strip().splitlines()[0] in rendered
 
     print("[PASS] generated checker descriptions")

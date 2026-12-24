@@ -36,6 +36,28 @@ def public_text(text):
     return REDACTED + "\n" if _CREDENTIAL.search(text) else text
 
 
+def failure_message(error):
+    """Expose one bounded diagnostic without tracebacks, raw model input or secrets."""
+    from pydantic import ValidationError
+    if isinstance(error, ValidationError):
+        problem = error.errors(include_input=False, include_context=False, include_url=False)[0]
+        return f"Invalid {'.'.join(map(str, problem['loc'])) or 'configuration'} ({problem['type']})"[:500]
+    line = next((s.strip() for s in str(error).splitlines() if s.strip()), "")
+    if (not line or line.startswith(("Traceback ", 'File "')) or public_text(line) != line
+            or re.search(r"(?i)\b[\w.-]*_(?:token|secret|password|api_key|access_key)\b|\bbearer\s", line)):
+        return "Diagnostic withheld. Check the execution settings and private logs."
+    return "".join(c for c in redact_config(line) if c.isprintable())[:500]
+
+
+def record_failure(task, phase, error, next_action):
+    """Keep the first cause and execution identity independent of receipt settlement."""
+    if not task.get("error"):
+        task["error"] = failure_message(error)
+    task.setdefault("failure", {"phase": phase, "client_id": task["client_id"],
+                                "message": task["error"], "next_action": next_action})
+    return task["error"]
+
+
 def command_receipt(command, line, result):
     """Render shared command receipts without publishing service credentials or configuration."""
     if command in {"cmd_api_start", "master_api_start", "connect_master_to", "config_detail", "show_web_session", "terminal_api_start"}:

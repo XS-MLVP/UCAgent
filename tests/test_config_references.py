@@ -32,12 +32,16 @@ include: base.yaml
 groups:
   group_{DUT}:
     - name: "build_{DUT}"
-      payload: "$(ref: ../values.yaml::value, DATA='{PORTS}')"
-      cc: "{CC}"
-      label: "{LABEL}"
-      previous: "{PREVIOUS}"
+      desc: build
+      task:
+        - payload: "$(ref: ../values.yaml::value, DATA='{PORTS}')"
+          cc: "{CC}"
+          label: "{LABEL}"
+          previous: "{PREVIOUS}"
     - name: "review_{DUT}"
-      output: "{OUT}/{DUT}.md"
+      desc: review
+      task: []
+      output_files: ["{OUT}/{DUT}.md"]
 """)
     # Environment booleans remain ordinary YAML scalars.
     (tmp_path / "parts/base.yaml").write_text('flags:\n  enabled: $(EXAMPLE_ENABLED: false)\n')
@@ -53,18 +57,19 @@ stage:
   - '$(ref: ./parts/Mux.yaml::groups.group_{DUT}[0], DUT=Mux, CC="123", PORTS=[data])'
 """)
     settings = tmp_path / "config.yaml"
-    settings.write_text('stage[1].output: "{OUT}/override.md"\n')
+    settings.write_text('stage[1].output_files[0]: "{OUT}/override.md"\n')
     (tmp_path / "Adder").mkdir()
     args = get_args([str(tmp_path), "Adder", "--config", str(settings), "--output", "results",
-                     "--override", "workflow_config_file=" + str(workflow), "--override", "stage[2].cc=7"])
+                     "--override", "workflow_config_file=" + str(workflow), "--override", "stage[2].task[0].cc=7"])
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     first, second, third = prepared.cfg.stage
     assert [first.name, second.name, third.name] == ["build_Mux", "review_Mux", "build_Mux"]
+    first, third = first.task[0], third.task[0]
     assert first.cc == 123
     assert first.payload == ["clk", "rst"]
     assert first.label == "fast,debug=1"
     assert first.previous == "Adder"
-    assert second.output == "results/override.md"
+    assert second.output_files[0] == "results/override.md"
     assert third.cc == 7 and third.payload == ["data"]
     assert prepared.cfg.runtime_options.flag is True and prepared.dut_name == "Adder"
     assert prepared.cfg.runtime_options.labels.as_dict() == {"task_{DUT}": "Adder"}
@@ -124,7 +129,9 @@ def test_reference_to_a_reference_defers_until_factory_context(tmp_path):
     consumer = tmp_path / "workflow.yaml"
     consumer.write_text("""
 stage:
-  - "$(ref: fragments.yaml::entry.name)"
+  - name: "$(ref: fragments.yaml::entry.name)"
+    desc: prepared
+    task: []
 mission:
   prompt:
     tips:
@@ -143,7 +150,7 @@ slots:
         tmp_path, "Adder", workflow_config_file=str(consumer),
         template_context_factory=lambda _cfg, _values: {"RESOURCE": "nested", "SLOT": "ready"},
     )
-    assert prepared.cfg.stage == ["prepared"]
+    assert [item.name for item in prepared.cfg.stage] == ["prepared"]
     assert prepared.cfg.mission.prompt.tips.always[-1] == "factory_tip"
 
 
@@ -158,7 +165,7 @@ runtime_options:
   summary: "{SUMMARY}"
 """)
     (tmp_path / "paths.yaml").write_text('output: "{DUT}_reports"\n')
-    (tmp_path / "Adder_reports.yaml").write_text("entry: {name: inspection}\n")
+    (tmp_path / "Adder_reports.yaml").write_text("entry: {name: inspection, desc: inspect, task: []}\n")
     prepared = resolve_task_configuration(
         tmp_path, "Adder", workflow_config_file=str(workflow),
         template_context_factory=lambda cfg, values: {"SUMMARY": f"{cfg.stage[0].name} in {values['OUT']}"},
@@ -303,3 +310,34 @@ groups:
     assert result.groups[0].enabled is True
     assert result.groups[1].enabled is False
     assert result.groups[1].whitespace == "{NOT_A_CONFIG_VARIABLE}"
+
+
+def test_only_selected_or_referenced_providers_declare_task_sections(tmp_path, monkeypatch):
+    """Catalog discovery cannot expand unrelated task schemas or retain per-task references."""
+    from ucagent.core.task.catalog import CatalogEntry
+    from ucagent.runtime.management.settings import resolve_child_settings
+
+    workflow_file = tmp_path / "flow.yaml"
+    workflow_file.write_text("output: work\n")
+    workflow = PluginWorkflow("flow", workflow_file)
+    owner = LoadedPlugin(Plugin("owner", "1", "Owner", tmp_path, workflows=(workflow,)), "owner", "test")
+    provider = LoadedPlugin(Plugin("shared", "1", "Provider", tmp_path, workflows=(workflow,),
+                                   config_sections=("shared_data",)), "shared", "test")
+    entry = CatalogEntry("owner:flow", owner, workflow)
+    config = tmp_path / "input.yaml"
+    config.write_text("shared_data: unused\n")
+    req = dict(agent_role="single", config=str(config), applications=[entry.ref], dut_name="DUT")
+    with pytest.raises(ValueError, match="shared_data"):
+        resolve_child_settings(tmp_path, {"owner": owner, "shared": provider}, entry, req, {})
+    with pytest.raises(ValueError, match="shared_data"):
+        resolve_task_configuration(tmp_path, "DUT", config_file=config, applications=[entry.ref],
+                                   plugins=[owner], config_applications=[provider])
+    catalog = {"owner": owner}
+    (tmp_path / "fragment.yaml").write_text("value: selected\n")
+    config.write_text('shared_data: "$(ref: shared:fragment.yaml::value)"\n')
+    monkeypatch.setattr("ucagent.core.agent.configuration.load_plugin", lambda *args, **kwargs: provider)
+    _, settings = resolve_child_settings(tmp_path, catalog, entry, req, {})
+    assert settings.shared_data == "selected" and catalog == {"owner": owner}
+    prepared = resolve_task_configuration(tmp_path, "DUT", config_file=config, applications=[entry.ref],
+                                          plugins=[owner], config_applications=[provider])
+    assert prepared.cfg.shared_data == "selected" and prepared.plugins == (owner,)

@@ -866,13 +866,17 @@ def test_gencov_preparation_owns_only_local_output(repository):
         assert result.returncode == 0 and 'output/ IFU --config' in result.stdout
 
 
-@pytest.mark.parametrize('target,root', [('api_mul', 'api'), ('mcp_mul', 'Adder_12345')])
+@pytest.mark.parametrize('target,root', [('api_mul', 'api'), ('mcp_mul', 'mcp')])
 def test_multirun_start_does_not_clean(repository, target, root):
     """The tmux recipes start jobs without running any cleanup prerequisites."""
     example = copy_makefile(repository, 'examples/MultiRun')
-    result = run_cleanup(example, target, '-n', 'APORT=12345')
+    result = run_cleanup(example, target, '-n')
     assert result.returncode == 0, result.stdout + result.stderr
-    assert f'WORKSPACE=examples/MultiRun/output/{root}' in result.stdout
+    if target == "mcp_mul":
+        assert f'-m examples.MultiRun.mcp "examples/MultiRun/output/{root}" --timeout "120"' in result.stdout
+    else:
+        assert result.stdout.count(f'WORKSPACE="examples/MultiRun/output/{root}"') == 2
+        assert 'kill-session' not in result.stdout
     assert 'clean' not in result.stdout and 'rm -rf' not in result.stdout
 
 

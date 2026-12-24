@@ -77,7 +77,7 @@ Each root owns `.ucagent/`, `global/`, `task-*/` and `log/`. Stopping A leaves B
 
 Each Master lists tasks under its own management root. Start a separate Master for each root. **Launch** can select external sources or upload inputs while keeping tasks under the current root.
 
-For centralized queueing, submit tasks through **Launch**. Single supports local processes, Docker, Docker Swarm, and Kubernetes. Multi runs locally. Once `management.max_task_count` is reached, new submissions wait in the queue. The CLI Singles above appear in Master under the same root but start independently of this queue. See [Master Mode](../01_start/04_master_mode.md) and the [Web Master User Guide](../02_usage/07_web_master.md).
+Direct CLI workflows and **Launch** submissions share the queue for their management root. Single supports local processes, Docker, Docker Swarm, and Kubernetes. Multi runs locally. Once `management.max_task_count` is reached, new submissions wait in the queue. Independent clients that only register or appear through discovery do not use queue slots. See [Master Mode](../01_start/04_master_mode.md) and the [Web Master User Guide](../02_usage/07_web_master.md).
 
 ## 6. Troubleshooting
 

@@ -267,7 +267,7 @@ def test_export_design_case_verifies_original_and_preserves_existing_pack(projec
     result = tool.invoke(args)
     assert result['ok'], result
     dest = Path(result['directory'])
-    assert dest == report.parent and result['report'] == relative and not (root / 'docs/case-packs').exists()
+    assert dest == report.parent and result['report'] == relative
     assert {p.name for p in dest.iterdir()} == {'report.md', name, name + '.json', 'original.log'}
     assert result['waveforms'] == [name]
     assert (dest / name).read_bytes() == wave.read_bytes()

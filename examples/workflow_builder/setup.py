@@ -40,7 +40,7 @@ def _proxy_default(key: str) -> str:
 
 def defaults() -> dict[str, str]:
     """Collect initial settings for the Builder configuration dialog."""
-    ucagent_home = Path(os.environ.get("UCAGENT_HOME", "~/FDocB/UCAgent")).expanduser()
+    ucagent_home = Path(os.environ.get("UCAGENT_HOME", Path(__file__).resolve().parents[2])).expanduser()
     ucagent_venv = Path(
         os.environ.get("UCAGENT_VENV", str(ucagent_home / ".venv"))
     ).expanduser()
@@ -112,8 +112,8 @@ def validate(values: dict[str, str]) -> list[str]:
     ucagent_venv = Path(values["UCAGENT_VENV"])
     if not ucagent_home.is_dir():
         errors.append(f"UCAGENT_HOME is not a directory: {ucagent_home}")
-    elif not (ucagent_home / "ucagent.py").is_file():
-        errors.append(f"UCAGENT_HOME does not contain ucagent.py: {ucagent_home}")
+    elif not (ucagent_home / "ucagent/__init__.py").is_file():
+        errors.append(f"UCAGENT_HOME does not contain ucagent/__init__.py: {ucagent_home}")
     if not ucagent_venv.is_dir():
         errors.append(f"UCAGENT_VENV is not a directory: {ucagent_venv}")
     python_value = values["PYTHON"]

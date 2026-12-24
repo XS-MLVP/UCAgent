@@ -20,7 +20,7 @@
 3. 生成 config.yaml、config/inc.yaml 和按需生成的 eval.yaml 时，每个阶段的 task 合计至少包含 100 个有效正文字符，并具体说明输入、操作顺序、调用工具、生成产物、Checker 检查内容和失败处理。
 4. 如果输入包含可用资源清单，配置必须把它描述为候选资源而非强制使用清单；资源选择、处理方式和新增图形需求由业务阶段决定，除非原始需求明确规定。
 5. 创建 `.workflow/config_specs/main.yaml` 和 `.workflow/config_specs/inc.yaml`；main 为 `mode: default`、输出 `config.yaml`，inc 为 `mode: inc`、输出 `config/inc.yaml`。独立评估按需使用 `.workflow/config_specs/eval.yaml` 和根级 `eval.yaml`，并和需求清单保持一致。spec 使用根级 `stages`，最终配置使用根级 `stage`。
-6. 配置中的 UCAgent 变量必须使用单层花括号语法；目标名只能使用 {DUT}，输出根目录只能使用 {OUT}，禁止使用未定义的 {TARGET} 或双层花括号。阶段 task、reference_files、output_files 和 checker 参数中的路径必须统一写成 input/{DUT}/... 与 {OUT}/{DUT}/...；需要的附加路径变量通过 template_overwrite 声明。
+6. 配置中的 UCAgent 变量必须使用单层花括号语法；目标名只能使用 {DUT}，输出根目录只能使用 {OUT}，只使用已声明的变量。阶段 task、reference_files、output_files 和 checker 参数中的路径必须统一写成 input/{DUT}/... 与 {OUT}/{DUT}/...；需要的附加路径变量通过 template_overwrite 声明。
 7. 子工作流配置中的所有路径都以生成后的 {TEST_WORKFLOW_ROOT} 自身为根。内部静态文件必须写成 .workflow/workflow_spec.yaml、guide_doc/... 或 config/...，严禁把 Builder 访问候选目录时使用的 {TEST_WORKFLOW_ROOT}/ 前缀复制进 config spec；尤其禁止 .//workflow/、./workflow/ 和 workflow/。 例如外层读取 {TEST_WORKFLOW_ROOT}/.workflow/workflow_spec.yaml，写入子工作流 reference_files 时必须转换为 .workflow/workflow_spec.yaml。
 8. 禁止把当前 WFB/MWF 的运行时值写入 CWF 配置 spec；不得出现 output/workflow_build、input/workflow_build 或 output/workflow_build。write_dirs 必须且只能是 ['{OUT}/{DUT}']，不得写成 [output]。
 9. main/inc 和可选 eval spec 必须包含明确且足够详细的 task，但不得重新发明 Checker、reference_files 或 output_files。这些字段由 `.workflow/workflow_spec.yaml` 的同名阶段权威注入；若 spec 显式提供，内容必须完全一致，否则生成器拒绝。

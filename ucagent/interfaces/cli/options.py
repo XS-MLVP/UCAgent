@@ -10,10 +10,10 @@ import yaml
 
 from ucagent.interfaces.cli.arguments import OverrideDict, OverrideValues, get_list_from_str, parse_reference_files
 from ucagent.util.functions import append_python_path
-from ucagent.util.config import get_config, discovery_overrides
-from ucagent.util.workspace_identity import workspace_entry_path
+from ucagent.util.config import LAUNCH_CONFIG, discovery_overrides, flatten_config_values, get_config
+from ucagent.util.workspace_identity import read_workspace_identity, workspace_entry_path
 from ucagent.core.agent.mode import agent_role
-from ucagent.core.plugins import configured_application_selectors
+from ucagent.core.plugins import task_application_selectors
 from ucagent.core.agent.settings import agent_scope, scope_path
 
 
@@ -65,12 +65,39 @@ def parse_launch_options(args) -> dict:
         else:
             args.workspace = str(workspace_entry_path(args.workspace))
             create_workspace = True
-    discovery = get_config(args.config, discovery_overrides(args.override), args.workspace, discovery=True)
+    # Role-scoped flags must be decoded against the task being resumed. A granted
+    # worker already carries its own authoritative identity and configuration.
+    identity = None
+    roots = []
+    config = args.config
+    if create_workspace and not global_session and not internal_super and LAUNCH_CONFIG.get() is None:
+        candidate = read_workspace_identity(args.workspace)
+        if candidate and candidate["kind"] == "workflow":
+            identity = candidate
+            if not identity.get("prepared"):
+                raise ValueError("Task preparation is incomplete. Retry preparation or create a new task.")
+            mode = identity["agent_mode"]
+            explicit = [flatten_config_values(item) for item in args.override or ()]
+            if args.dut != identity["dut"] or any(
+                    item.get("runtime_options.agent_mode", mode) != mode for item in explicit):
+                raise ValueError("The task mode and DUT must match the existing workspace")
+            saved = identity.get("launch", {})
+            config = config or saved.get("config")
+            args.override = _append_override(args.override, "runtime_options.agent_mode", mode)
+            roots = [str(Path(source).parent) for source in saved.get("application_sources", ())
+                     if Path(source).is_absolute()]
+    discovery = get_config(config, discovery_overrides(args.override), args.workspace, discovery=True)
+    if identity and roots:
+        from ucagent.core.plugins import configured_plugin_search_paths
+        paths = list(dict.fromkeys([*roots, *map(str, configured_plugin_search_paths(discovery))]))
+        args.override = _append_override(args.override, "plugin.search_paths", paths)
+        discovery = get_config(config, discovery_overrides(args.override), args.workspace, discovery=True)
     role = agent_role(discovery)
     scope = scope_path(agent_scope(discovery))
-    applications = args.applications
-    configured_apps = configured_application_selectors(discovery, skip_default=role == "global")
-    has_startup_workflow = bool(applications if applications is not None else configured_apps)
+    configured_apps = task_application_selectors(discovery, args.applications, identity=identity,
+                                                  config_file=args.config, global_session=global_session)
+    applications = configured_apps if identity else args.applications
+    has_startup_workflow = bool(configured_apps)
     if discovery.get_value("agent_run.agent_role", None) is not None and not internal_super and not global_session:
         raise ValueError("agent_run.agent_role is reserved for internal Super launches; use --agent-mode multi")
     if internal_super and not all(discovery.get_value("agent_run." + key, None) for key in ("task_id", "workspace_id", "client_id", "result_path")):
@@ -245,7 +272,7 @@ def parse_launch_options(args) -> dict:
         workspace=args.workspace,
         dut_name=args.dut,
         output=args.output,
-        config_file=args.config,
+        config_file=config,
         cfg_override=args.override,
         tmp_overwrite=args.template_overwrite,
         template_dir=args.template_dir,
@@ -255,19 +282,14 @@ def parse_launch_options(args) -> dict:
         seed=args.seed,
         sys_tips=args.sys_tips,
         ex_tools=ex_tools,
-        no_embed_tools=args.no_embed_tools,
         force_stage_index=args.force_stage_index,
-        force_todo=args.force_todo,
         no_write_targets=args.no_write,
-        interaction_mode=args.interaction_mode,
         gen_instruct_file=args.gen_instruct_file,
         stage_skip_list=args.skip,
         stage_unskip_list=args.unskip,
-        use_todo_tools=args.use_todo_tools,
         reference_files=parse_reference_files(args.ref),
         no_history=args.no_history,
         enable_context_manage_tools=args.enable_context_manage_tools,
-        exit_on_completion=args.exit_on_completion,
         meta=args.meta,
         applications=applications,
     )

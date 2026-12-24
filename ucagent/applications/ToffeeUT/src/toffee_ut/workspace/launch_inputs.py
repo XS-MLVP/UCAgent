@@ -108,6 +108,8 @@ def validate_launch_source(*, source, dut_name, categories, output, cfg=None):
     if cfg.get_value("runtime_options.ut_native_build_recipe", None) is not None:
         _check_main_source((prefix / selected_paths["main_verilog"]).as_posix(),
                            cfg.get_value("runtime_options.ut_native_build_recipe.source_file", None))
+    return {key: [(prefix / item).as_posix() for item in value] if isinstance(value, list)
+            else (prefix / value).as_posix() for key, value in selected_paths.items()}
 
 
 def save_launch_inputs(ctx):

@@ -1,4 +1,4 @@
-"""Test composed workflows through real blank-agent stages and native reference gates."""
+"""Test composed workflows through real Agent stages without model calls and native reference gates."""
 
 from pathlib import Path
 
@@ -15,7 +15,7 @@ from ucagent.util.config import get_config
 
 @pytest.fixture(autouse=True)
 def isolated_home(tmp_path, monkeypatch):
-    """Keep all configuration and blank-backend state temporary."""
+    """Keep all configuration and Agent state temporary."""
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
@@ -187,7 +187,7 @@ def test_real_evidence_then_draft_auto_export(tmp_path):
 
 @pytest.mark.parametrize("outcome", ["success", "failure", "cancelled", "partial", "fresh_archive"])
 @pytest.mark.parametrize("mode", ["run", "reuse"])
-def test_blank_lifecycle_restores_only_operation_permissions(tmp_path, monkeypatch, outcome, mode):
+def test_stage_lifecycle_restores_only_operation_permissions(tmp_path, monkeypatch, outcome, mode):
     """Preserve protected source and old runtime modes through success, errors and cancellation."""
     import os
     import stat
@@ -339,7 +339,13 @@ def test_saved_stage_bypass_rejected_before_writes(tmp_path, saved):
     cfg.un_freeze()
     cfg.set_value("_temp_cfg", {"DUT": "Top", "OUT": "outputs", "WORKSPACE": str(root)})
     cfg.update_template({"DUT": "Top", "OUT": "outputs", "WORKSPACE": str(root), "GENERIC_CONFIG": "Generic"})
-    manager = StageManager(str(root), cfg, agent, agent.tool_read_text, saved,
+    from ucagent.core.stage.vstage import get_root_stage
+    tree = get_root_stage(cfg, str(root), agent.tool_read_text, agent.plugin_checker_registry)
+    records = {str(i): {"name": stage.name, "is_skipped": False, "is_completed": False}
+               for i, stage in enumerate(tree.get_substages())}
+    for key, patch in saved.get("stages_info", {}).items():
+        records[key].update(patch)
+    manager = StageManager(str(root), cfg, agent, agent.tool_read_text, {**saved, "stages_info": records},
                            checker_registry=agent.plugin_checker_registry)
     with pytest.raises(ValueError, match="cannot be bypassed"):
         manager.init_stage()

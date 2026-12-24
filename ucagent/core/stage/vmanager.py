@@ -9,6 +9,7 @@ import traceback
 import random
 import threading
 from contextlib import contextmanager
+from contextvars import ContextVar
 from collections import OrderedDict
 from typing import Optional, Callable, Dict, Any, Union, Literal
 
@@ -56,9 +57,12 @@ class ManagerTool(UCTool):
 
 class ArgApproveStagePass(BaseModel):
     pass_or_not: bool = Field(
-        default=True,
-        description="Indicates whether to pass or not current stage task, True means pass and False means fail. Default is True."
+        strict=True,
+        description="Set true to approve this stage or false to request corrections."
     )
+
+
+_PASS_ATTEMPT = ContextVar("pass_review_attempt", default=None)
 
 
 class ApproveStagePass(ManagerTool):
@@ -69,7 +73,7 @@ class ApproveStagePass(ManagerTool):
         "Approve the current stage as passed. \n"
         "This tool is used when you have verified that the current stage has been properly completed. \n"
     )
-    def _run(self, pass_or_not: bool = True, run_manager: Optional[CallbackManagerForToolRun] = None) -> str:
+    def _run(self, pass_or_not: bool, run_manager: Optional[CallbackManagerForToolRun] = None) -> str:
         return self.function(pass_or_not)
 
 
@@ -617,9 +621,7 @@ class StageManager(object):
         with self.progress_update():
             self.load_stages()
             # A persisted stage cursor alone does not prove acceptance.
-            if (self._single and self.ucagent_info.get("all_completed") is True
-                    and any(stage.is_completed() for stage in self.stages)
-                    and all(stage.is_completed() or stage.is_skipped() for stage in self.stages)):
+            if self._single and self.has_completed_work():
                 self._finish_mission()
             self.init_current_stage()
 
@@ -634,12 +636,30 @@ class StageManager(object):
         )
         self.stages = self.root_stage.get_substages()
         # Validate recovery identity before an explicit rewind clears saved stage progress.
-        if "multi_agent" in self.ucagent_info:
-            saved_stages = self.ucagent_info["stages_info"]
-            if (len(saved_stages) != len(self.stages) or any(
-                    saved_stages[str(index)]["name"] != stage.name
-                    for index, stage in enumerate(self.stages))):
+        saved = self.ucagent_info
+        count = len(self.stages)
+        cursor = saved.get("stage_index", 0)
+        if type(cursor) is not int or not 0 <= cursor <= count:
+            raise ValueError("Invalid saved stage_index; review progress before continuing")
+        if (type(self.force_stage_index) is not int or not 0 <= self.force_stage_index <= count
+                or self.force_stage_index_explicit and self.force_stage_index == count):
+            raise ValueError("force_stage_index must identify a stage in the selected workflow")
+        if type(saved.get("all_completed", False)) is not bool:
+            raise ValueError("Saved all_completed must be a boolean")
+        if "stages_info" in saved or cursor or saved.get("all_completed"):
+            records = saved.get("stages_info")
+            if not isinstance(records, dict) or set(records) != {str(i) for i in range(count)}:
                 raise ValueError("Saved workflow stages changed; review progress before continuing")
+            for index, stage in enumerate(self.stages):
+                record = records[str(index)]
+                if not isinstance(record, dict) or record.get("name") != stage.name:
+                    raise ValueError("Saved workflow stages changed; review progress before continuing")
+                for flag in ("is_skipped", "is_completed"):
+                    if type(record.get(flag)) is not bool:
+                        raise ValueError(f"stages_info.{index}.{flag} must be a boolean")
+                if (cursor == count and not (record["is_skipped"] or record["is_completed"])
+                        and not self.force_stage_index_explicit):
+                    raise ValueError(f"Stage {index} is unfinished. Reopen it before continuing.")
         if self.reference_files:
             for si, flist in self.reference_files.items():
                 if 0 <= si < len(self.stages):
@@ -654,7 +674,7 @@ class StageManager(object):
         self.mission = self.cfg.mission
         info(f"Initialized StageManager with {len(self.stages)} stages.")
         info("Stages:\n" + "\n".join([f"{i:2d}:   {stage.title()}{' (skipped)' if stage.is_skipped() else ''}" for i, stage in enumerate(self.stages)]))
-        self.stage_index = min(max(0, self.force_stage_index), len(self.stages))
+        self.stage_index = self.force_stage_index
         self._saved_info_truncated_by_force = self._truncate_loaded_info_for_forced_stage(self.stage_index)
         for i in range(min(self.stage_index + 1, len(self.stages))):
             self.stages[i].set_reached(True)
@@ -662,16 +682,12 @@ class StageManager(object):
 
         for stage_idx_str, stage_info in stages_info.items():
             idx = int(stage_idx_str)
-            if idx >= len(self.stages):
-                continue
             stage: VerifyStage = self.stages[idx]
             if isinstance(stage, VerifyStage):
                 stage.restore_control_state(stage_info)
             stage.set_fail_count(stage_info.get("fail_count", 0))
             stage.set_time_prev_cost(stage_info.get("time_cost", 0.0))
-            stage.set_skip(stage_info.get("is_skipped", stage.is_skipped()))
-            if idx < self.stage_index:
-                stage.is_complete = stage_info.get("is_completed", stage.is_completed())
+            stage.set_skip(stage_info["is_skipped"])
             stage.set_reference_file_status(stage_info.get("task", {}).get("reference_files", {}))
             if "meta_data" in stage_info:
                 stage.meta_data = copy.deepcopy(stage_info["meta_data"])
@@ -681,6 +697,8 @@ class StageManager(object):
                         f"Stage '{stage.name}' has invalid persisted Skill evidence; "
                         "list/read/use evidence will be collected again."
                     )
+            if idx < self.stage_index and stage_info["is_completed"]:
+                stage.restore_acceptance(stage_info)
         self._go_skip_stage()
         for s in self.stages:
             s.set_stage_manager(self)
@@ -693,6 +711,7 @@ class StageManager(object):
             for sui in self.stage_unskip_list:
                 self.unskip_stage(sui)
                 info(f"Stage {sui} is set to be unskipped.")
+        self._select_pending_at_end()
         self._refresh_all_completed()
         info("Current stage index is " + str(self.stage_index) + ".")
         self.time_begin = self.ucagent_info.get("time_begin", time.time())
@@ -723,10 +742,13 @@ class StageManager(object):
     def is_break(self):
         return self.agent.is_break()
 
-    def tool_stage_approve(self, pass_or_not: bool = True) -> str:
+    def tool_stage_approve(self, pass_or_not: bool) -> str:
         vstage = self.get_current_stage()
-        if vstage is None:
-            return "No current stage available."
+        attempt = _PASS_ATTEMPT.get()
+        if not attempt or attempt is not getattr(self, "_review_attempt", None) or attempt[0] is not vstage:
+            return "No active pass review for this stage."
+        if type(pass_or_not) is not bool:
+            raise ValueError("A pass review decision must be a boolean")
         vstage.set_approved(pass_or_not)
         return f"Stage '{vstage.name}' approved status set to {pass_or_not}."
 
@@ -749,9 +771,9 @@ class StageManager(object):
             return error_msg
         if not isinstance(error_msg, dict) or not error_msg.get("failure_summary"):
             return error_msg
-        if self.stage_need_llm_fail_suggestion(stage) is False:
-            return self._compact_check_result(error_msg)
         try:
+            if self.stage_need_llm_fail_suggestion(stage) is False:
+                return self._compact_check_result(error_msg)
             fail_suggestion = self.gen_llm_suggestion(
                 error_msg,
                 stage,
@@ -763,16 +785,19 @@ class StageManager(object):
             result["action"] = fail_suggestion
             return self._compact_check_result(result)
         except Exception as e:
-            traceback.print_exc()
-            warning(f"Generate fail suggestion failed: {str(e)}")
+            warning(f"Failure advice for {stage.name} unavailable ({type(e).__name__})")
             return error_msg
 
     def is_llm_suggestion_needed(self, stage_name, suggestion_ins, need_llm_suggestion) -> bool:
-        if not suggestion_ins:
+        if suggestion_ins is None:
             return False
         if need_llm_suggestion is not None:
             return need_llm_suggestion
-        cfg = suggestion_ins.get_cfg()
+        return self._review_applies(stage_name, suggestion_ins.get_cfg())
+
+    @staticmethod
+    def _review_applies(stage_name, cfg):
+        """Use the same stage selection policy for available and unavailable reviewers."""
         bypass_stages = cfg.get("bypass_stages", [])
         if bypass_stages:
             if stage_name in bypass_stages:
@@ -786,6 +811,13 @@ class StageManager(object):
     def stage_need_llm_pass_suggestion(self, stage) -> bool:
         if stage is None:
             return False
+        if self.llm_pass_suggestion is None:
+            cfg = getattr(self, "cfg", None)
+            policy = cfg.get_value("vmanager.llm_suggestion.check_pass_refinement") if cfg is not None else None
+            if policy is not None and policy.get_value("enable") is True:
+                required = stage.need_pass_llm_suggestion
+                if required is True or (required is None and self._review_applies(stage.name, policy.as_dict())):
+                    raise RuntimeError("Configured stage pass reviewer is unavailable")
         return self.is_llm_suggestion_needed(
             stage.name,
             self.llm_pass_suggestion,
@@ -806,6 +838,8 @@ class StageManager(object):
         stage = self.get_current_stage()
         if stage is None:
             return raw_msg
+        self._review_attempt = (stage, object())
+        token = _PASS_ATTEMPT.set(self._review_attempt)
         try:
             # A prior rejection cannot govern a disabled review. An active reviewer
             # resets this to False before running and must explicitly approve.
@@ -820,11 +854,13 @@ class StageManager(object):
             stage.meta_set_llm_pass_suggestion(pass_suggestion)
             return pass_suggestion
         except Exception as e:
-            traceback.print_exc()
-            warning(f"Generate pass suggestion failed: {str(e)}")
-            warning("Set stage as approved due to exception in generating pass suggestion.")
-            stage.set_approved(True)
-            return raw_msg
+            stage.set_approved(False)
+            warning(f"Pass review for {stage.name} interrupted ({type(e).__name__})")
+            return (f"Stage {stage.name} review did not finish. Retry Complete after the reviewer "
+                    "is available, or contact the operator.")
+        finally:
+            self._review_attempt = None
+            _PASS_ATTEMPT.reset(token)
 
     def gen_llm_suggestion(self, raw_msg, stage,
                            suggestion_instance,
@@ -850,11 +886,22 @@ class StageManager(object):
         return self.time_end - self.time_begin
 
     def _compute_all_completed(self):
-        if not self.stages:
-            return True
-        if self.stage_index >= len(self.stages):
-            return True
-        return all(stage.is_skipped() or stage.is_completed() for stage in self.stages)
+        """Derive completion exclusively from the current stage decisions."""
+        return all(stage.is_skipped() is True or stage.is_completed() is True for stage in self.stages)
+
+    def has_completed_work(self):
+        """Require a real completion in addition to a fully resolved stage list."""
+        return self._compute_all_completed() and any(
+            stage.is_completed() is True and stage.is_skipped() is False for stage in self.stages
+        )
+
+    def _select_pending_at_end(self):
+        """Keep unfinished work reachable after authorized jumps and skip changes."""
+        if self.stage_index == len(self.stages):
+            for index, stage in enumerate(self.stages):
+                if not stage.is_completed() and not stage.is_skipped():
+                    self.stage_index = index
+                    break
 
     def _refresh_all_completed(self):
         self.all_completed = self._compute_all_completed()
@@ -1777,6 +1824,8 @@ class StageManager(object):
             info = self.agent.get_stat_info()
             info.update({
                 "mission_name": self.agent.cfg.mission.name,
+                "generation": getattr(getattr(getattr(self.agent, "runtime_host", None), "events", None), "generation", None),
+                "observer_id": getattr(self.agent, "observer_id", None),
                 "dut_name": getattr(self.agent, "dut_name", ""),
                 "task_id": self.agent.cfg.get_value("agent_run.task_id") if self.agent.cfg.has_attr("agent_run") else None,
                 "workspace_id": self.agent.cfg.get_value("agent_run.workspace_id") if self.agent.cfg.has_attr("agent_run") else None,
@@ -1813,8 +1862,10 @@ class StageManager(object):
     @coordinated_stage_mutation("human", manager=True)
     def next_stage(self):
         """Advance and persist the next stage within the current mutation."""
-        self.stage_index += 1
+        if self.stage_index < len(self.stages):
+            self.stage_index += 1
         self._go_skip_stage()
+        self._select_pending_at_end()
         self._refresh_all_completed()
         self.save_stage_info()
         return self.get_current_stage()
@@ -1889,7 +1940,7 @@ class StageManager(object):
         )
         if ck_pass:
             llm_msg = self.gen_pass_suggestion(self._public_check_info(ck_info))
-            ck_pass = stage.get_approved()
+            ck_pass = stage.get_approved() is True
             if not ck_pass:
                 self._record_validation("Complete", False)
                 return {"complete": False, "error": f"Stage Complete Fail:\n\n{llm_msg}"}

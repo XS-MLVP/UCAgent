@@ -2,10 +2,15 @@ name: Unit Tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, data-api]
   pull_request:
-    branches: [main]
+    branches: [main, data-api]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -29,6 +34,7 @@ jobs:
         with:
           # setuptools-scm derives the package version from git history.
           fetch-depth: 0
+          ref: ${{ inputs.ref || github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -53,17 +59,20 @@ jobs:
       - name: Install UCAgent and pytest
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e . pytest build 'setuptools>=80' setuptools-scm wheel 'tomlkit>=0.13,<1'
+          python -m pip install -e . pytest pytest-xdist pytest-asyncio build 'setuptools>=80' setuptools-scm wheel 'tomlkit>=0.13,<1'
 
-      - name: Enable WebKit file preview tests
+      - name: Enable browser integration tests
         if: matrix.python-version == '3.12'
         run: |
           python -m pip install playwright
-          python -m playwright install --with-deps webkit
+          python -m playwright install --with-deps webkit chromium
+          echo 'UCAGENT_RUN_MASTER_DASHBOARD_BROWSER_TESTS=1' >> "$GITHUB_ENV"
           echo 'UCAGENT_RUN_FILE_PREVIEW_BROWSER_TESTS=1' >> "$GITHUB_ENV"
 
       - name: Run framework tests
-        run: python -m pytest -q -ra -n 3 --dist=loadfile --durations=10 tests
+        run: |
+          python -m pytest -q -ra -n 3 --dist=loadfile --durations=10 --junitxml="$RUNNER_TEMP/results.xml" tests
+          python .github/scripts/check_contract_tests.py "$RUNNER_TEMP/results.xml"
 
       - name: Run JavaScript tests
         if: matrix.python-version == '3.12'
@@ -81,6 +90,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ inputs.ref || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
@@ -89,7 +99,7 @@ jobs:
             pyproject.toml
             ucagent/applications/ToffeeUT/requirements.txt
       - name: Install framework and workflow dependencies
-        run: python -m pip install -e . -r ucagent/applications/ToffeeUT/requirements.txt pytest pytest-asyncio
+        run: python -m pip install -e . -r ucagent/applications/ToffeeUT/requirements.txt pytest pytest-asyncio pytest-xdist
       - name: Test workflow and subprocesses against this checkout
         env:
           PYTHONDONTWRITEBYTECODE: "1"
@@ -98,3 +108,76 @@ jobs:
         run: |
           export PYTHONPATH="$GITHUB_WORKSPACE:$TOFFEE_UT_EXPECTED_SRC"
           python -m pytest -q -ra -n 3 --dist=loadfile --durations=10 ucagent/applications/ToffeeUT/tests
+
+  applications:
+    name: Application (${{ matrix.app }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [Formal, ACT4, RTL2Spec, DesignWithPPA]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test the application with its own declared dependencies
+        env:
+          APP: ${{ matrix.app }}
+        run: |
+          set -euo pipefail
+          app="$GITHUB_WORKSPACE/ucagent/applications/$APP"
+          python -c 'import pathlib, sys, tomllib; print("\n".join(d for d in tomllib.loads(pathlib.Path(sys.argv[1]).read_text())["project"]["dependencies"] if not d.lower().startswith("ucagent")))' "$app/pyproject.toml" > "$RUNNER_TEMP/application.txt"
+          python -m pip install -e . -r "$RUNNER_TEMP/application.txt" pytest pytest-asyncio pytest-xdist
+          PYTHONPATH="$GITHUB_WORKSPACE:$app/src" python -m pytest -q -ra -n 3 --dist=loadfile "$app/tests"
+
+  builder:
+    name: Workflow Builder and installed package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build and exercise the installed wheel outside the checkout
+        run: |
+          set -euo pipefail
+          python -m pip wheel --no-deps . -w "$RUNNER_TEMP/wheels"
+          python -m pip install "$RUNNER_TEMP"/wheels/*.whl pytest
+          cd "$RUNNER_TEMP"
+          root="$(python -I -c 'import pathlib, ucagent; print(pathlib.Path(ucagent.__file__).resolve().parent.parent)')"
+          python -I -B "$GITHUB_WORKSPACE/tests/distribution_probe.py" --expected-root "$root" --workspace "$RUNNER_TEMP/probe" --report "$RUNNER_TEMP/report.json"
+      - name: Check generated workflows and both languages
+        run: |
+          set -euo pipefail
+          export UCAGENT_HOME="$GITHUB_WORKSPACE" UCAGENT_VENV="$pythonLocation" PYTHON="$pythonLocation/bin/python"
+          make -C examples/workflow_builder configure-check
+          make -C examples/workflow_builder -k regression
+          python -m pip install -r docs/requirements-docs.txt
+          mkdocs build --strict --site-dir "$RUNNER_TEMP/site"
+
+  acceptance:
+    name: Workflow acceptance
+    if: always()
+    runs-on: ubuntu-24.04
+    needs: [unit-test, toffee-ut, applications, builder]
+    steps:
+      - name: Require successful completion of every suite
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python - <<'PY'
+          import json, os
+          jobs = json.loads(os.environ["RESULTS"])
+          expected = {"unit-test", "toffee-ut", "applications", "builder"}
+          if set(jobs) != expected or any(job["result"] != "success" for job in jobs.values()):
+              raise SystemExit("Some required suites did not complete successfully")
+          PY
