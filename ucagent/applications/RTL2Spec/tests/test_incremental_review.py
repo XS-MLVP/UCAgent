@@ -5,9 +5,11 @@ from pathlib import Path
 
 import pytest
 
+from conftest import fixture_model
 from rtl2spec import review
 from rtl2spec.contracts import contract_rows
 from rtl2spec.documents import artifact_paths, document_sections
+from dvspec.model_yaml import dump_model, load_yaml_record
 
 
 FIXTURE = Path(__file__).parent / "fixtures/Sbuffer_design_document_zh.md"
@@ -16,19 +18,19 @@ FIXTURE = Path(__file__).parent / "fixtures/Sbuffer_design_document_zh.md"
 def second_behavior(text: str, body: str = "Independent behavior.") -> str:
     """Insert a separate behavior before the next canonical top-level section."""
     sections = document_sections(text)
-    first = next(i for i, s in enumerate(sections) if s["title"].startswith("P-FORWARD"))
+    first = next(i for i, s in enumerate(sections) if s["title"].startswith("BEH-FORWARD"))
     next_heading = "# " + next(s["title"] for s in sections[first + 1:] if s["level"] == 1)
-    text = text.replace('| P-FORWARD | E-RTL-01 |', '| P-FORWARD | E-RTL-01 |\n| P-SECOND | E-RTL-01 |', 1)
-    return text.replace(next_heading, "#### P-SECOND：第二条流程\n\n" + body + "\n\n" + next_heading)
+    text = text.replace('| BEH-FORWARD | E-RTL-01 |', '| BEH-FORWARD | E-RTL-01 |\n| BEH-SECOND | E-RTL-01 |', 1)
+    return text.replace(next_heading, "#### BEH-SECOND：第二条流程\n\n" + body + "\n\n" + next_heading)
 
 
 def test_basis_revisions_invalidate_only_their_owner():
     text = second_behavior(FIXTURE.read_text())
     before = review.behavior_fingerprints(text, review.behavior_ids(text))
-    changed = text.replace('| P-SECOND | E-RTL-01 |', '| P-SECOND | E-RTL-02 |')
+    changed = text.replace('| BEH-SECOND | E-RTL-01 |', '| BEH-SECOND | E-RTL-02 |')
     after = review.behavior_fingerprints(changed, list(before))
-    assert before['P-SECOND'] != after['P-SECOND']
-    assert before['P-FORWARD'] == after['P-FORWARD']
+    assert before['BEH-SECOND'] != after['BEH-SECOND']
+    assert before['BEH-FORWARD'] == after['BEH-FORWARD']
 
 
 def test_figure_qualifiers_invalidate_only_the_illustrated_behavior():
@@ -36,8 +38,8 @@ def test_figure_qualifiers_invalidate_only_the_illustrated_behavior():
     before = review.behavior_fingerprints(text, review.behavior_ids(text))
     changed = text.replace('| 输入组合传播稳定后 |', '| 仅限采样前稳定的输入 |')
     after = review.behavior_fingerprints(changed, list(before))
-    assert before['P-FORWARD'] != after['P-FORWARD']
-    assert before['P-SECOND'] == after['P-SECOND']
+    assert before['BEH-FORWARD'] != after['BEH-FORWARD']
+    assert before['BEH-SECOND'] == after['BEH-SECOND']
 
 
 @pytest.mark.parametrize('phrase', ['不改变位序', '两侧没有握手信号'])
@@ -54,7 +56,7 @@ def test_shared_component_edits_affect_its_flows_only(phrase):
 
 控制源向消费者提供控制信息。
 
-#### P-CONTROL：控制转发
+#### BEH-CONTROL：控制转发
 
 **驱动**：控制输入稳定。
 
@@ -63,37 +65,37 @@ def test_shared_component_edits_affect_its_flows_only(phrase):
 """
     text = text.replace(chapter, other + chapter)
     identifiers = review.behavior_ids(text)
-    assert identifiers == ['P-FORWARD', 'P-SECOND', 'P-CONTROL']
+    assert identifiers == ['BEH-FORWARD', 'BEH-SECOND', 'BEH-CONTROL']
     before = review.behavior_fingerprints(text, identifiers)
     after = review.behavior_fingerprints(text.replace(phrase, '新约束'), identifiers)
-    assert {name for name in identifiers if before[name] != after[name]} == {'P-FORWARD', 'P-SECOND'}
+    assert {name for name in identifiers if before[name] != after[name]} == {'BEH-FORWARD', 'BEH-SECOND'}
 
 
 def test_grouped_behavior_fingerprints_stop_at_siblings():
     text = second_behavior(FIXTURE.read_text())
     identifiers = review.behavior_ids(text)
-    assert identifiers == ['P-FORWARD', 'P-SECOND']
+    assert identifiers == ['BEH-FORWARD', 'BEH-SECOND']
     before = review.behavior_fingerprints(text, identifiers)
     after = review.behavior_fingerprints(text.replace('Independent behavior.', 'Changed.'), identifiers)
-    assert before['P-FORWARD'] == after['P-FORWARD']
-    assert before['P-SECOND'] != after['P-SECOND']
+    assert before['BEH-FORWARD'] == after['BEH-FORWARD']
+    assert before['BEH-SECOND'] != after['BEH-SECOND']
 
 
 def test_changing_one_behavior_preserves_the_other_fingerprint():
-    """An isolated body edit must not trigger a review of an unrelated P-* section."""
-    text = second_behavior(FIXTURE.read_text() + "\n\n" + FIXTURE.with_name("Sbuffer_verification_plan_zh.md").read_text())
-    before = review.behavior_fingerprints(text, ["P-FORWARD", "P-SECOND"])
+    """An isolated body edit must not trigger a review of an unrelated BEH-* section."""
+    text = second_behavior(FIXTURE.read_text())
+    before = review.behavior_fingerprints(text, ["BEH-FORWARD", "BEH-SECOND"])
     after = review.behavior_fingerprints(text.replace("Independent behavior.", "Changed behavior."), list(before))
-    assert before["P-FORWARD"] == after["P-FORWARD"]
-    assert before["P-SECOND"] != after["P-SECOND"]
+    assert before["BEH-FORWARD"] == after["BEH-FORWARD"]
+    assert before["BEH-SECOND"] != after["BEH-SECOND"]
 
 
 @pytest.mark.parametrize("table", ["interfaces", "scope", "open", "environment"])
 def test_shared_contract_edits_invalidate_all_behaviors(table):
     """Interface, configuration and environment assumptions affect every behavior review."""
-    text = second_behavior(FIXTURE.read_text() + "\n\n" + FIXTURE.with_name("Sbuffer_verification_plan_zh.md").read_text())
+    text = second_behavior(FIXTURE.read_text())
     if table == "environment":
-        before = review.behavior_fingerprints(text, ["P-FORWARD", "P-SECOND"])
+        before = review.behavior_fingerprints(text, ["BEH-FORWARD", "BEH-SECOND"])
         marker = text.index("\n# ")
         changed = text[:marker] + "\n\nGlobal sampling assumption: wait for stable inputs.\n" + text[marker:]
         after = review.behavior_fingerprints(changed, list(before))
@@ -104,97 +106,91 @@ def test_shared_contract_edits_invalidate_all_behaviors(table):
     lines = text.splitlines()
     line = rows[table][0]["line"] - 1
     lines[line] = lines[line].replace(" |", " revised |", 1)
-    before = review.behavior_fingerprints(text, ["P-FORWARD", "P-SECOND"])
+    before = review.behavior_fingerprints(text, ["BEH-FORWARD", "BEH-SECOND"])
     after = review.behavior_fingerprints("\n".join(lines), list(before))
     assert all(before[p] != after[p] for p in before)
 
 
-@pytest.mark.parametrize("table", ["plan", "coverage", "properties", "evidence", "ck_trace"])
+@pytest.mark.parametrize("table", ["evidence"])
 def test_indirect_table_dependency_only_invalidates_its_behavior(table):
-    """Changing a linked CK/COV/E definition invalidates its owner without editing its body."""
-    text = second_behavior(FIXTURE.read_text() + "\n\n" + FIXTURE.with_name("Sbuffer_verification_plan_zh.md").read_text())
-    text = text.replace('| P-SECOND | E-RTL-01 |', '| P-SECOND | E-RTL-02 |')
+    """Changing a linked evidence definition invalidates its owner without editing its body."""
+    text = second_behavior(FIXTURE.read_text())
+    text = text.replace('| BEH-SECOND | E-RTL-01 |', '| BEH-SECOND | E-RTL-02 |')
     text = text.replace('| `组合转发` |', '| `组合转发` |\n| E-RTL-02 | RTL | `outputs/evidence/Sbuffer.sv:5` | fixture | 输入 |', 1)
     rows = contract_rows(text)
     lines = text.splitlines()
     line = rows[table][0]["line"] - 1
     lines[line] = lines[line].replace(" |", " revised |", 1)
-    before = review.behavior_fingerprints(text, ["P-FORWARD", "P-SECOND"])
+    before = review.behavior_fingerprints(text, ["BEH-FORWARD", "BEH-SECOND"])
     after = review.behavior_fingerprints("\n".join(lines), list(before))
-    assert before["P-FORWARD"] != after["P-FORWARD"]
-    assert before["P-SECOND"] == after["P-SECOND"]
+    assert before["BEH-FORWARD"] != after["BEH-FORWARD"]
+    assert before["BEH-SECOND"] == after["BEH-SECOND"]
 
 
 def test_case_and_direct_behavior_dependencies_are_transitive():
     """A directly referenced behavior carries its body and linked scenario dependencies."""
-    text = second_behavior(FIXTURE.read_text() + "\n\n" + FIXTURE.with_name("Sbuffer_verification_plan_zh.md").read_text(), "This behavior depends on P-FORWARD.")
-    before = review.behavior_fingerprints(text, ["P-FORWARD", "P-SECOND"])
-    after = review.behavior_fingerprints(text.replace("#### P-FORWARD", "#### P-FORWARD revised"), list(before))
-    assert all(before[p] != after[p] for p in before)
-    case = next(s["title"] for s in document_sections(text) if s["title"].startswith("CASE-"))
-    after = review.behavior_fingerprints(text.replace("### " + case, "### " + case + " revised"), list(before))
+    text = second_behavior(FIXTURE.read_text(), "This behavior depends on BEH-FORWARD.")
+    before = review.behavior_fingerprints(text, ["BEH-FORWARD", "BEH-SECOND"])
+    after = review.behavior_fingerprints(text.replace("#### BEH-FORWARD", "#### BEH-FORWARD revised"), list(before))
     assert all(before[p] != after[p] for p in before)
 
 
 def test_blank_lines_preserve_content_but_code_changes_do_not():
     """Ignore harmless Markdown spacing while retaining meaningful code-block contents."""
-    text = second_behavior(FIXTURE.read_text() + "\n\n" + FIXTURE.with_name("Sbuffer_verification_plan_zh.md").read_text(), "Example:\n\n```text\na b\n```")
-    before = review.behavior_fingerprints(text, ["P-FORWARD", "P-SECOND"])
+    text = second_behavior(FIXTURE.read_text(), "Example:\n\n```text\na b\n```")
+    before = review.behavior_fingerprints(text, ["BEH-FORWARD", "BEH-SECOND"])
     after = review.behavior_fingerprints(text.replace("Example:\n\n", "Example:\n\n\n"), list(before))
     assert before == after
     after = review.behavior_fingerprints(text.replace("a b\n```", "ab\n```"), list(before))
-    assert before["P-SECOND"] != after["P-SECOND"]
+    assert before["BEH-SECOND"] != after["BEH-SECOND"]
 
 
 def test_prepare_preserves_unaffected_answers_and_removes_deleted_behavior(artifacts):
-    """Refresh a changed P-* while retaining another record byte-for-byte, then remove deletion."""
+    """Refresh a changed BEH-* while retaining another record byte-for-byte, then remove deletion."""
     design, _, _ = artifact_paths(artifacts, "Sbuffer")
     initial = design.read_text()
     path = artifacts / "outputs/semantic_review.json"
     original = json.loads(path.read_text())["behaviors"][0]
     design.write_text(second_behavior(initial))
+    fixture_model(artifacts, "Sbuffer")
     review.prepare_review(artifacts, "Sbuffer", "DefaultConfig")
     current = json.loads(path.read_text())
     current["behaviors"][1]["checks"]["acceptance"]["conclusion"] = "Preserve this independently authored answer."
     path.write_text(json.dumps(current))
     second = current["behaviors"][1]
-    design.write_text(design.read_text().replace("#### P-FORWARD", "#### P-FORWARD revised"))
+    design.write_text(design.read_text().replace("#### BEH-FORWARD", "#### BEH-FORWARD revised"))
     result = review.prepare_review(artifacts, "Sbuffer", "DefaultConfig")
     records = {b["id"]: b for b in json.loads(path.read_text())["behaviors"]}
-    assert result["changed_behaviors"] == ["P-FORWARD"]
+    assert result["changed_behaviors"] == ["BEH-FORWARD"]
     assert result["preserved_behaviors"] == 1
-    assert records["P-SECOND"] == second
-    assert records["P-FORWARD"]["checks"]["acceptance"]["status"] == "pending"
-    assert records["P-FORWARD"] != original
+    assert records["BEH-SECOND"] == second
+    assert records["BEH-FORWARD"]["checks"]["acceptance"]["status"] == "pending"
+    assert records["BEH-FORWARD"] != original
     design.write_text(initial)
+    fixture_model(artifacts, "Sbuffer")
     review.prepare_review(artifacts, "Sbuffer", "DefaultConfig")
-    assert [b["id"] for b in json.loads(path.read_text())["behaviors"]] == ["P-FORWARD"]
+    assert [b["id"] for b in json.loads(path.read_text())["behaviors"]] == ["BEH-FORWARD"]
 
 
-@pytest.mark.parametrize('kind', ['ck', 'case'])
-def test_plan_edits_only_invalidate_dependent_behavior(artifacts, kind):
-    """Refresh the plan digest independently and retain an unrelated behavior's answers."""
-    design, plan, _ = artifact_paths(artifacts, 'Sbuffer')
-    design.write_text(second_behavior(design.read_text()))
-    review.prepare_review(artifacts, 'Sbuffer', 'DefaultConfig')
-    target = artifacts / 'outputs/semantic_review.json'
-    before = json.loads(target.read_bytes())
-    text = plan.read_text()
-    if kind == 'ck':
-        row = contract_rows(text)['plan'][0]['line']
-        lines = text.splitlines(keepends=True)
-        lines[row - 1] = lines[row - 1].replace(' |', ' revised |', 1)
-        text = ''.join(lines)
+@pytest.mark.parametrize('kind', ['check', 'scenario', 'bin'])
+def test_model_edits_require_current_projections_and_new_review(artifacts, kind):
+    from rtl2spec.model_workflow import run_model
+
+    model = artifacts / 'outputs/Sbuffer_model.yaml'
+    data = load_yaml_record(model.read_text())
+    if kind == 'check':
+        data['behaviors']['BEH-FORWARD']['checks']['compare']['sample'] = 'Revised sample'
+    elif kind == 'scenario':
+        data['scenarios']['SCN-STABLE']['steps'].append('Verify after another input change')
     else:
-        heading = next(s['title'] for s in document_sections(text) if s['title'].startswith('CASE-'))
-        text = text.replace(heading, heading + ' revised')
-    plan.write_text(text)
+        data['coverpoints']['CP-DATA']['bins']['low']['at_least'] = 2
+    model.write_text(dump_model(data))
+    with pytest.raises(ValueError, match='过期'):
+        review.prepare_review(artifacts, 'Sbuffer', 'DefaultConfig')
+    result = run_model(artifacts, 'Sbuffer', 'DefaultConfig', 'outputs', generic=False, action='render', preview=False)
+    assert result['ok'], result
     result = review.prepare_review(artifacts, 'Sbuffer', 'DefaultConfig')
-    after = json.loads(target.read_bytes())
-    assert result['changed_behaviors'] == ['P-FORWARD'] and result['preserved_behaviors'] == 1
-    assert before['baseline']['document_sha256'] == after['baseline']['document_sha256']
-    assert before['baseline']['verification_plan_sha256'] != after['baseline']['verification_plan_sha256']
-    assert before['behaviors'][1] == after['behaviors'][1]
+    assert result['changed_behaviors'] == ['BEH-FORWARD']
 
 
 @pytest.mark.parametrize("defect", ["schema", "baseline", "unknown", "duplicate", "fingerprint"])
@@ -207,7 +203,7 @@ def test_invalid_previous_review_is_never_reused(artifacts, defect):
     elif defect == "baseline":
         del value["baseline"]["behavior_fingerprints"]
     elif defect == "unknown":
-        value["behaviors"][0]["id"] = "P-UNKNOWN"
+        value["behaviors"][0]["id"] = "BEH-UNKNOWN"
     elif defect == "duplicate":
         value["behaviors"].append(value["behaviors"][0])
     else:

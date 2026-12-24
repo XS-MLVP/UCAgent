@@ -208,7 +208,7 @@ guide_doc:
     ignore: []
 
 plugin:
-  selectors: [] # Additional plugins; applications are selected separately
+  selectors: [dvspec]
   search_paths: [] # Local plugin project or collection directories; installed plugins use Python entry points
 
 tools:

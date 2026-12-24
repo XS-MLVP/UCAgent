@@ -57,7 +57,7 @@ def test_bundled_config_resolves_with_the_real_cli(tmp_path, monkeypatch, profil
     assert cfg.get_value(f"template_overwrite.{field}") == ("Generic" if profile == "generic" else "DefaultConfig")
     from ucagent import resolve_agent_config
     assert resolve_agent_config(cfg).agent.backend.key_name == "codex"
-    assert len(cfg.stage) == 5
+    assert len(cfg.stage) == 6
     assert cfg.get_value("fmagent.enabled") is True
 
 
@@ -69,7 +69,7 @@ def test_direct_xiangshan_workflow_defaults(tmp_path, selector, enabled):
     (tmp_path / "third_party/XiangShan").mkdir(parents=True)
     cfg = resolve_task_configuration(str(tmp_path), "CtrlBlock", applications=[selector]).cfg
     assert cfg.get_value("fmagent.enabled") is enabled
-    assert len(cfg.stage) == (5 if enabled else 4)
+    assert len(cfg.stage) == (6 if enabled else 5)
 
 
 def test_config_preserves_agent_options_and_space_containing_paths(tmp_path, monkeypatch):
@@ -241,7 +241,7 @@ def test_yaml_launch_initializes_a_real_agent(workspace, tmp_path, monkeypatch, 
     try:
         assert agent.cfg.agent.backend.key_name == "blank"
         assert not (workspace / ".ucagent/skills").exists()
-        assert len(agent.stage_manager.stages) == 4
+        assert len(agent.stage_manager.stages) == 5
         assert "WrongConfig" not in agent.get_default_system_prompt()
         assert "TestConfig" in agent.get_default_system_prompt()
         tool = next(item for item in agent.test_tools if item.name == "RTL2SpecCommand")

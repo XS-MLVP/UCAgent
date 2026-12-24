@@ -1,12 +1,33 @@
-"""Bundle repository license notices while keeping standalone sdists buildable."""
+"""Bundle repository notices and the standalone DVSpec reference in source releases."""
 
 from pathlib import Path
+from shutil import copy2, copytree
 
 from setuptools import setup
+from setuptools.command.sdist import sdist
 
 
 project = Path(__file__).resolve().parent
 repository = project.parents[2]
+
+
+class SourceRelease(sdist):
+    def make_release_tree(self, base_dir, files):
+        super().make_release_tree(base_dir, files)
+        release = Path(base_dir)
+        standard = Path('standards/DVSpec')
+        source = project / standard if (project / 'PKG-INFO').is_file() else project.parent / 'DVSpec'
+        target = release / standard
+        copytree(source / 'src/dvspec/spec', target / 'src/dvspec/spec')
+        (target / 'docs').mkdir()
+        for document in ('README.md', 'docs/integration.md'):
+            copy2(source / document, target / document)
+        readme = release / 'README.md'
+        content = readme.read_text(encoding='utf-8')
+        readme.unlink()
+        readme.write_text(content.replace('../DVSpec/', 'standards/DVSpec/'), encoding='utf-8')
+
+
 generated = []
 try:
     if not (project / "PKG-INFO").is_file() and (repository / "ucagent/__init__.py").is_file():
@@ -25,7 +46,7 @@ try:
                 raise FileNotFoundError(
                     f"Missing {name}: build from the UCAgent checkout or a complete plugin sdist."
                 )
-    setup()
+    setup(cmdclass={'sdist': SourceRelease})
 finally:
     for target in generated:
         target.unlink()

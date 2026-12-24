@@ -60,7 +60,15 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
     discovery.update_template({"WORKSPACE": configuration_workspace, "DUT": dut_name, "OUT": output or ""})
     search_paths = configured_plugin_search_paths(discovery)
     loaded = list(plugins or ())
+    workflow_config_file = workflow_config_file or discovery.get_value("workflow_config_file", None)
+    configured_apps = configured_application_selectors(
+        discovery, skip_default=workflow_config_file is not None or role == "global")
+    app_selectors = applications if applications is not None else configured_apps
     selectors = plugin_selectors if plugin_selectors is not None else discovery.get_value("plugin.selectors", [])
+    selector_source = discovery.__dict__.get("_config_sources", {}).get("plugin.selectors")
+    if (plugin_selectors is None and not app_selectors
+            and selector_source == str(Path(__file__).resolve().parents[2] / "setting.yaml")):
+        selectors = []
     if not isinstance(selectors, (list, tuple)):
         raise ValueError("plugin.selectors must be a list of plugin IDs or project paths")
     for item in load_plugins(selectors, search_paths=search_paths, check_dependencies=role != "global"):
@@ -70,10 +78,6 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
             raise ValueError(f"Extension {item.plugin.name!r} was selected more than once")
         loaded.append(item)
     # Global's discovered catalog is not a request to run its default business application.
-    workflow_config_file = workflow_config_file or discovery.get_value("workflow_config_file", None)
-    configured_apps = configured_application_selectors(
-        discovery, skip_default=workflow_config_file is not None or role == "global")
-    app_selectors = applications if applications is not None else configured_apps
     global_catalog = None
     candidates = loaded
     if role == "global":

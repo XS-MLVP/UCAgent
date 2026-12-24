@@ -1,0 +1,1167 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+$defs:
+  Behavior:
+    additionalProperties: false
+    properties:
+      feature:
+        minLength: 1
+        pattern: ^FEAT-[A-Z0-9]+(-[A-Z0-9]+)*$
+        title: Feature
+        type: string
+      flow:
+        minLength: 1
+        title: Flow
+        type: string
+      when:
+        minLength: 1
+        title: When
+        type: string
+      expect:
+        minLength: 1
+        title: Expect
+        type: string
+      timing:
+        minLength: 1
+        title: Timing
+        type: string
+      ports:
+        items:
+          minLength: 1
+          type: string
+        minItems: 1
+        title: Ports
+        type: array
+      sources:
+        items:
+          minLength: 1
+          pattern: ^SRC-[A-Z0-9]+(-[A-Z0-9]+)*$
+          type: string
+        minItems: 1
+        title: Sources
+        type: array
+      checks:
+        patternProperties:
+          ^[a-z][a-z0-9_]*$:
+            $ref: '#/$defs/Check'
+        propertyNames:
+          minLength: 1
+        title: Checks
+        type: object
+      transaction:
+        anyOf:
+        - $ref: '#/$defs/Transaction'
+        - type: 'null'
+        default: null
+      issues:
+        items:
+          minLength: 1
+          pattern: ^OPEN-[A-Z0-9]+(-[A-Z0-9]+)*$
+          type: string
+        title: Issues
+        type: array
+    required:
+    - feature
+    - flow
+    - when
+    - expect
+    - timing
+    - ports
+    - sources
+    - checks
+    title: Behavior
+    type: object
+  Bin:
+    additionalProperties: false
+    properties:
+      label:
+        minLength: 1
+        title: Label
+        type: string
+      policy:
+        default: cover
+        enum:
+        - cover
+        - ignore
+        - illegal
+        title: Policy
+        type: string
+      at_least:
+        anyOf:
+        - minimum: 1
+          type: integer
+        - type: 'null'
+        default: null
+        title: At Least
+      reason:
+        anyOf:
+        - minLength: 1
+          type: string
+        - type: 'null'
+        default: null
+        title: Reason
+      sources:
+        items:
+          minLength: 1
+          pattern: ^SRC-[A-Z0-9]+(-[A-Z0-9]+)*$
+          type: string
+        title: Sources
+        type: array
+      match:
+        discriminator:
+          mapping:
+            default: '#/$defs/Default'
+            range: '#/$defs/Interval'
+            set: '#/$defs/ValueSet'
+            transition: '#/$defs/Transition'
+            value: '#/$defs/Value'
+            wildcard: '#/$defs/Wildcard'
+          propertyName: kind
+        oneOf:
+        - $ref: '#/$defs/Value'
+        - $ref: '#/$defs/Interval'
+        - $ref: '#/$defs/ValueSet'
+        - $ref: '#/$defs/Wildcard'
+        - $ref: '#/$defs/Default'
+        - $ref: '#/$defs/Transition'
+        title: Match
+    required:
+    - label
+    - match
+    title: Bin
+    type: object
+  Binding:
+    additionalProperties: false
+    description: Pair a scenario and check with the target's known and pending coverage.
+    properties:
+      scenario:
+        anyOf:
+        - minLength: 1
+          pattern: ^SCN-[A-Z0-9]+(-[A-Z0-9]+)*$
+          type: string
+        - type: 'null'
+        default: null
+        title: Scenario
+      check:
+        minLength: 1
+        pattern: ^BEH-[A-Z0-9]+(-[A-Z0-9]+)*\.[a-z][a-z0-9_]*$
+        title: Check
+        type: string
+      bins:
+        items:
+          minLength: 1
+          pattern: ^(CP|CROSS)-[A-Z0-9]+(-[A-Z0-9]+)*\.[a-z][a-z0-9_]*$
+          type: string
+        title: Bins
+        type: array
+      coverage_issues:
+        items:
+          minLength: 1
+          pattern: ^OPEN-[A-Z0-9]+(-[A-Z0-9]+)*$
+          type: string
+        title: Coverage Issues
+        type: array
+    required:
+    - check
+    title: Binding
+    type: object
+  Cancellation:
+    additionalProperties: false
+    properties:
+      when:
+        minLength: 1
+        title: When
+        type: string
+      effect:
+        minLength: 1
+        title: Effect
+        type: string
+    required:
+    - when
+    - effect
+    title: Cancellation
+    type: object
+  CandidateReview:
+    additionalProperties: false
+    properties:
+      subject:
+        minLength: 1
+        title: Subject
+        type: string
+      pair:
+        minLength: 1
+        title: Pair
+        type: string
+      sources:
+        items:
+          minLength: 1
+          pattern: ^SRC-[A-Z0-9]+(-[A-Z0-9]+)*$
+          type: string
+        minItems: 1
+        title: Sources
+        type: array
+      basis:
+        minLength: 1
+        title: Basis
+        type: string
+      decision:
+        enum:
+        - applicable
+        - excluded
+        - unknown
+        title: Decision
+        type: string
+      plan:
+        anyOf:
+        - $ref: '#/$defs/PlanLink'
+        - type: 'null'
+        default: null
+      issue:
+        anyOf:
+        - minLength: 1
+          pattern: ^OPEN-[A-Z0-9]+(-[A-Z0-9]+)*$
+          type: string
+        - type: 'null'
+        default: null
+        title: Issue
+    required:
+    - subject
+    - pair
+    - sources
+    - basis
+    - decision
+    title: CandidateReview
+    type: object
+  Check:
+    additionalProperties: false
+    properties:
+      sample:
+        minLength: 1
+        title: Sample
+        type: string
+      observe:
+        minLength: 1
+        title: Observe
+        type: string
+      compare:
+        minLength: 1
+        title: Compare
+        type: string
+      implementation_hint:
+        anyOf:
+        - minLength: 1
+          type: string
+        - type: 'null'
+        default: null
+        title: Implementation Hint
+    required:
+    - sample
+    - observe
+    - compare
+    title: Check
+    type: object
+  Coverpoint:
+    additionalProperties: false
+    properties:
+      sources:
+        items:
+          minLength: 1
+          pattern: ^SRC-[A-Z0-9]+(-[A-Z0-9]+)*$
+          type: string
+        title: Sources
+        type: array
+      behaviors:
+        items:
+          minLength: 1
+          pattern: ^BEH-[A-Z0-9]+(-[A-Z0-9]+)*$
+          type: string
+        title: Behaviors
+        type: array
+      rationale:
+        minLength: 1
+        title: Rationale
+        type: string
+      sample:
+        minLength: 1
+        title: Sample
+        type: string
+      expression:
+        minLength: 1
+        title: Expression
+        type: string
+      iff:
+        anyOf:
+        - minLength: 1
+          type: string
+        - type: 'null'
+        default: null
+        title: Iff
+      bins:
+        minProperties: 1
+        patternProperties:
+          ^[a-z][a-z0-9_]*$:
+            $ref: '#/$defs/Bin'
+        propertyNames:
+          minLength: 1
+        title: Bins
+        type: object
+    required:
+    - rationale
+    - sample
+    - expression
+    - bins
+    title: Coverpoint
+    type: object
+  Cross:
+    additionalProperties: false
+    properties:
+      sources:
+        items:
+          minLength: 1
+          pattern: ^SRC-[A-Z0-9]+(-[A-Z0-9]+)*$
+          type: string
+        title: Sources
+        type: array
+      behaviors:
+        items:
+          minLength: 1
+          pattern: ^BEH-[A-Z0-9]+(-[A-Z0-9]+)*$
+          type: string
+        title: Behaviors
+        type: array
+      rationale:
+        minLength: 1
+        title: Rationale
+        type: string
+      points:
+        items:
+          minLength: 1
+          pattern: ^CP-[A-Z0-9]+(-[A-Z0-9]+)*$
+          type: string
+        minItems: 2
+        title: Points
+        type: array
+      mode:
+        enum:
+        - full
+        - selective
+        title: Mode
+        type: string
+      scope:
+        anyOf:
+        - minLength: 1
+          type: string
+        - type: 'null'
+        default: null
+        title: Scope
+      iff:
+        anyOf:
+        - minLength: 1
+          type: string
+        - type: 'null'
+        default: null
+        title: Iff
+      bins:
+        minProperties: 1
+        patternProperties:
+          ^[a-z][a-z0-9_]*$:
+            $ref: '#/$defs/CrossBin'
+        propertyNames:
+          minLength: 1
+        title: Bins
+        type: object
+    required:
+    - rationale
+    - points
+    - mode
+    - bins
+    title: Cross
+    type: object
+  CrossBin:
+    additionalProperties: false
+    properties:
+      label:
+        minLength: 1
+        title: Label
+        type: string
+      policy:
+        default: cover
+        enum:
+        - cover
+        - ignore
+        - illegal
+        title: Policy
+        type: string
+      at_least:
+        anyOf:
+        - minimum: 1
+          type: integer
+        - type: 'null'
+        default: null
+        title: At Least
+      reason:
+        anyOf:
+        - minLength: 1
+          type: string
+        - type: 'null'
+        default: null
+        title: Reason
+      sources:
+        items:
+          minLength: 1
+          pattern: ^SRC-[A-Z0-9]+(-[A-Z0-9]+)*$
+          type: string
+        title: Sources
+        type: array
+      combinations:
+        items:
+          items:
+            minLength: 1
+            pattern: ^(CP|CROSS)-[A-Z0-9]+(-[A-Z0-9]+)*\.[a-z][a-z0-9_]*$
+            type: string
+          type: array
+        minItems: 1
+        title: Combinations
+        type: array
+    required:
+    - label
+    - combinations
+    title: CrossBin
+    type: object
+  Default:
+    additionalProperties: false
+    properties:
+      kind:
+        const: default
+        title: Kind
+        type: string
+    required:
+    - kind
+    title: Default
+    type: object
+  Feature:
+    additionalProperties: false
+    description: Explain one component and select the rules that a reader needs inline.
+    properties:
+      title:
+        minLength: 1
+        title: Title
+        type: string
+      parent:
+        anyOf:
+        - minLength: 1
+          pattern: ^FEAT-[A-Z0-9]+(-[A-Z0-9]+)*$
+          type: string
+        - type: 'null'
+        default: null
+        title: Parent
+      summary:
+        minLength: 1
+        title: Summary
+        type: string
+      highlights:
+        items:
+          minLength: 1
+          pattern: ^BEH-[A-Z0-9]+(-[A-Z0-9]+)*$
+          type: string
+        maxItems: 8
+        title: Highlights
+        type: array
+      flow:
+        minLength: 1
+        title: Flow
+        type: string
+      issues:
+        items:
+          minLength: 1
+          pattern: ^OPEN-[A-Z0-9]+(-[A-Z0-9]+)*$
+          type: string
+        title: Issues
+        type: array
+    required:
+    - title
+    - summary
+    - highlights
+    - flow
+    title: Feature
+    type: object
+  Interval:
+    additionalProperties: false
+    properties:
+      kind:
+        const: range
+        title: Kind
+        type: string
+      low:
+        title: Low
+        type: integer
+      high:
+        title: High
+        type: integer
+    required:
+    - kind
+    - low
+    - high
+    title: Interval
+    type: object
+  Issue:
+    additionalProperties: false
+    properties:
+      question:
+        minLength: 1
+        title: Question
+        type: string
+      impact:
+        minLength: 1
+        title: Impact
+        type: string
+      resolve:
+        minLength: 1
+        title: Resolve
+        type: string
+      kind:
+        default: question
+        enum:
+        - question
+        - conflict
+        - unspecified
+        title: Kind
+        type: string
+      sources:
+        items:
+          minLength: 1
+          pattern: ^SRC-[A-Z0-9]+(-[A-Z0-9]+)*$
+          type: string
+        title: Sources
+        type: array
+      ports:
+        items:
+          minLength: 1
+          type: string
+        title: Ports
+        type: array
+      scenario:
+        anyOf:
+        - minLength: 1
+          pattern: ^SCN-[A-Z0-9]+(-[A-Z0-9]+)*$
+          type: string
+        - type: 'null'
+        default: null
+        title: Scenario
+      observe:
+        anyOf:
+        - minLength: 1
+          type: string
+        - type: 'null'
+        default: null
+        title: Observe
+    required:
+    - question
+    - impact
+    - resolve
+    title: Issue
+    type: object
+  Latency:
+    additionalProperties: false
+    properties:
+      min_cycles:
+        minimum: 0
+        title: Min Cycles
+        type: integer
+      max_cycles:
+        anyOf:
+        - minimum: 0
+          type: integer
+        - type: 'null'
+        default: null
+        title: Max Cycles
+      assumptions:
+        minLength: 1
+        title: Assumptions
+        type: string
+    required:
+    - min_cycles
+    - assumptions
+    title: Latency
+    type: object
+  PlanLink:
+    additionalProperties: false
+    properties:
+      scenario:
+        anyOf:
+        - minLength: 1
+          pattern: ^SCN-[A-Z0-9]+(-[A-Z0-9]+)*$
+          type: string
+        - type: 'null'
+        default: null
+        title: Scenario
+      check:
+        minLength: 1
+        pattern: ^BEH-[A-Z0-9]+(-[A-Z0-9]+)*\.[a-z][a-z0-9_]*$
+        title: Check
+        type: string
+      bins:
+        items:
+          minLength: 1
+          pattern: ^(CP|CROSS)-[A-Z0-9]+(-[A-Z0-9]+)*\.[a-z][a-z0-9_]*$
+          type: string
+        title: Bins
+        type: array
+      coverage_issues:
+        items:
+          minLength: 1
+          pattern: ^OPEN-[A-Z0-9]+(-[A-Z0-9]+)*$
+          type: string
+        title: Coverage Issues
+        type: array
+      target:
+        minLength: 1
+        pattern: ^TP-[A-Z0-9]+(-[A-Z0-9]+)*$
+        title: Target
+        type: string
+    required:
+    - check
+    - target
+    title: PlanLink
+    type: object
+  Port:
+    additionalProperties: false
+    properties:
+      shape:
+        minLength: 1
+        title: Shape
+        type: string
+      group:
+        minLength: 1
+        title: Group
+        type: string
+      domain:
+        minLength: 1
+        title: Domain
+        type: string
+      description:
+        minLength: 1
+        title: Description
+        type: string
+    required:
+    - shape
+    - group
+    - domain
+    - description
+    title: Port
+    type: object
+  Scenario:
+    additionalProperties: false
+    properties:
+      title:
+        minLength: 1
+        title: Title
+        type: string
+      given:
+        minLength: 1
+        title: Given
+        type: string
+      steps:
+        items:
+          minLength: 1
+          type: string
+        minItems: 1
+        title: Steps
+        type: array
+    required:
+    - title
+    - given
+    - steps
+    title: Scenario
+    type: object
+  ScenarioReview:
+    additionalProperties: false
+    properties:
+      behavior:
+        minLength: 1
+        pattern: ^BEH-[A-Z0-9]+(-[A-Z0-9]+)*$
+        title: Behavior
+        type: string
+      scenario:
+        minLength: 1
+        pattern: ^SCN-[A-Z0-9]+(-[A-Z0-9]+)*$
+        title: Scenario
+        type: string
+      decision:
+        enum:
+        - required
+        - excluded
+        - unknown
+        title: Decision
+        type: string
+      basis:
+        minLength: 1
+        title: Basis
+        type: string
+      issue:
+        anyOf:
+        - minLength: 1
+          pattern: ^OPEN-[A-Z0-9]+(-[A-Z0-9]+)*$
+          type: string
+        - type: 'null'
+        default: null
+        title: Issue
+    required:
+    - behavior
+    - scenario
+    - decision
+    - basis
+    title: ScenarioReview
+    type: object
+  ScopeExclusion:
+    additionalProperties: false
+    properties:
+      sources:
+        items:
+          minLength: 1
+          pattern: ^SRC-[A-Z0-9]+(-[A-Z0-9]+)*$
+          type: string
+        minItems: 1
+        title: Sources
+        type: array
+      ports:
+        items:
+          minLength: 1
+          type: string
+        title: Ports
+        type: array
+      reason:
+        minLength: 1
+        title: Reason
+        type: string
+    required:
+    - sources
+    - reason
+    title: ScopeExclusion
+    type: object
+  Source:
+    additionalProperties: false
+    properties:
+      kind:
+        enum:
+        - implementation
+        - spec
+        - standard
+        - reference
+        title: Kind
+        type: string
+      path:
+        minLength: 1
+        title: Path
+        type: string
+      sha256:
+        minLength: 1
+        pattern: ^[0-9a-f]{64}$
+        title: Sha256
+        type: string
+      ranges:
+        items:
+          items:
+            minimum: 1
+            type: integer
+          maxItems: 2
+          minItems: 2
+          type: array
+        minItems: 1
+        title: Ranges
+        type: array
+      locator:
+        anyOf:
+        - minLength: 1
+          type: string
+        - type: 'null'
+        default: null
+        title: Locator
+      basis:
+        minLength: 1
+        title: Basis
+        type: string
+    required:
+    - kind
+    - path
+    - sha256
+    - ranges
+    - basis
+    title: Source
+    type: object
+  Testpoint:
+    additionalProperties: false
+    properties:
+      goal:
+        minLength: 1
+        title: Goal
+        type: string
+      priority:
+        enum:
+        - P0
+        - P1
+        - P2
+        title: Priority
+        type: string
+      method:
+        enum:
+        - simulation
+        - formal
+        - review
+        title: Method
+        type: string
+      bindings:
+        items:
+          $ref: '#/$defs/Binding'
+        minItems: 1
+        title: Bindings
+        type: array
+    required:
+    - goal
+    - priority
+    - method
+    - bindings
+    title: Testpoint
+    type: object
+  Transaction:
+    additionalProperties: false
+    description: Follow accepted requests to completion or cancellation in one clock domain.
+    properties:
+      clock:
+        minLength: 1
+        title: Clock
+        type: string
+      edge:
+        enum:
+        - posedge
+        - negedge
+        title: Edge
+        type: string
+      accept:
+        minLength: 1
+        title: Accept
+        type: string
+      complete:
+        minLength: 1
+        title: Complete
+        type: string
+      order:
+        enum:
+        - in_order
+        - per_id
+        - out_of_order
+        title: Order
+        type: string
+      match:
+        enum:
+        - fifo
+        - id
+        - reference
+        title: Match
+        type: string
+      request_keys:
+        items:
+          minLength: 1
+          type: string
+        title: Request Keys
+        type: array
+      response_keys:
+        items:
+          minLength: 1
+          type: string
+        title: Response Keys
+        type: array
+      correlation:
+        minLength: 1
+        title: Correlation
+        type: string
+      latency:
+        $ref: '#/$defs/Latency'
+      cancel:
+        anyOf:
+        - $ref: '#/$defs/Cancellation'
+        - type: 'null'
+        default: null
+      progress_check:
+        minLength: 1
+        pattern: ^[a-z][a-z0-9_]*$
+        title: Progress Check
+        type: string
+    required:
+    - clock
+    - edge
+    - accept
+    - complete
+    - order
+    - match
+    - correlation
+    - latency
+    - progress_check
+    title: Transaction
+    type: object
+  Transition:
+    additionalProperties: false
+    properties:
+      kind:
+        const: transition
+        title: Kind
+        type: string
+      steps:
+        items:
+          discriminator:
+            mapping:
+              range: '#/$defs/Interval'
+              set: '#/$defs/ValueSet'
+              value: '#/$defs/Value'
+              wildcard: '#/$defs/Wildcard'
+            propertyName: kind
+          oneOf:
+          - $ref: '#/$defs/Value'
+          - $ref: '#/$defs/Interval'
+          - $ref: '#/$defs/ValueSet'
+          - $ref: '#/$defs/Wildcard'
+        minItems: 2
+        title: Steps
+        type: array
+      guard:
+        anyOf:
+        - minLength: 1
+          type: string
+        - type: 'null'
+        default: null
+        title: Guard
+    required:
+    - kind
+    - steps
+    title: Transition
+    type: object
+  Value:
+    additionalProperties: false
+    properties:
+      kind:
+        const: value
+        title: Kind
+        type: string
+      value:
+        anyOf:
+        - type: integer
+        - minLength: 1
+          type: string
+        title: Value
+    required:
+    - kind
+    - value
+    title: Value
+    type: object
+  ValueSet:
+    additionalProperties: false
+    properties:
+      kind:
+        const: set
+        title: Kind
+        type: string
+      values:
+        items:
+          anyOf:
+          - type: integer
+          - minLength: 1
+            type: string
+        minItems: 2
+        title: Values
+        type: array
+    required:
+    - kind
+    - values
+    title: ValueSet
+    type: object
+  Wildcard:
+    additionalProperties: false
+    properties:
+      kind:
+        const: wildcard
+        title: Kind
+        type: string
+      pattern:
+        minLength: 1
+        pattern: ^[01?]+$
+        title: Pattern
+        type: string
+    required:
+    - kind
+    - pattern
+    title: Wildcard
+    type: object
+additionalProperties: false
+properties:
+  version:
+    const: 9
+    title: Version
+    type: integer
+  module:
+    minLength: 1
+    pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+    title: Module
+    type: string
+  config:
+    minLength: 1
+    title: Config
+    type: string
+  parameters:
+    additionalProperties:
+      type: integer
+    propertyNames:
+      minLength: 1
+    title: Parameters
+    type: object
+  generation_status:
+    enum:
+    - provided
+    - success
+    - partial
+    title: Generation Status
+    type: string
+  baseline:
+    minLength: 1
+    pattern: ^([a-f0-9]{40}|[a-f0-9]{64})$
+    title: Baseline
+    type: string
+  rtl_sha256:
+    minLength: 1
+    pattern: ^[0-9a-f]{64}$
+    title: Rtl Sha256
+    type: string
+  overview:
+    minLength: 1
+    title: Overview
+    type: string
+  terms:
+    additionalProperties:
+      minLength: 1
+      type: string
+    propertyNames:
+      minLength: 1
+    title: Terms
+    type: object
+  features:
+    minProperties: 1
+    patternProperties:
+      ^FEAT-[A-Z0-9]+(-[A-Z0-9]+)*$:
+        $ref: '#/$defs/Feature'
+    propertyNames:
+      minLength: 1
+    title: Features
+    type: object
+  connections:
+    additionalProperties:
+      minLength: 1
+      type: string
+    propertyNames:
+      minLength: 1
+    title: Connections
+    type: object
+  clock_reset:
+    minLength: 1
+    title: Clock Reset
+    type: string
+  ports:
+    additionalProperties:
+      $ref: '#/$defs/Port'
+    propertyNames:
+      minLength: 1
+    title: Ports
+    type: object
+  sources:
+    minProperties: 1
+    patternProperties:
+      ^SRC-[A-Z0-9]+(-[A-Z0-9]+)*$:
+        $ref: '#/$defs/Source'
+    propertyNames:
+      minLength: 1
+    title: Sources
+    type: object
+  scope_exclusions:
+    items:
+      $ref: '#/$defs/ScopeExclusion'
+    title: Scope Exclusions
+    type: array
+  behaviors:
+    minProperties: 1
+    patternProperties:
+      ^BEH-[A-Z0-9]+(-[A-Z0-9]+)*$:
+        $ref: '#/$defs/Behavior'
+    propertyNames:
+      minLength: 1
+    title: Behaviors
+    type: object
+  scenarios:
+    patternProperties:
+      ^SCN-[A-Z0-9]+(-[A-Z0-9]+)*$:
+        $ref: '#/$defs/Scenario'
+    propertyNames:
+      minLength: 1
+    title: Scenarios
+    type: object
+  scenario_reviews:
+    items:
+      $ref: '#/$defs/ScenarioReview'
+    title: Scenario Reviews
+    type: array
+  coverpoints:
+    patternProperties:
+      ^CP-[A-Z0-9]+(-[A-Z0-9]+)*$:
+        $ref: '#/$defs/Coverpoint'
+    propertyNames:
+      minLength: 1
+    title: Coverpoints
+    type: object
+  crosses:
+    patternProperties:
+      ^CROSS-[A-Z0-9]+(-[A-Z0-9]+)*$:
+        $ref: '#/$defs/Cross'
+    propertyNames:
+      minLength: 1
+    title: Crosses
+    type: object
+  testpoints:
+    patternProperties:
+      ^TP-[A-Z0-9]+(-[A-Z0-9]+)*$:
+        $ref: '#/$defs/Testpoint'
+    propertyNames:
+      minLength: 1
+    title: Testpoints
+    type: object
+  issues:
+    patternProperties:
+      ^OPEN-[A-Z0-9]+(-[A-Z0-9]+)*$:
+        $ref: '#/$defs/Issue'
+    propertyNames:
+      minLength: 1
+    title: Issues
+    type: object
+  reviews:
+    items:
+      $ref: '#/$defs/CandidateReview'
+    title: Reviews
+    type: array
+required:
+- version
+- module
+- config
+- parameters
+- generation_status
+- baseline
+- rtl_sha256
+- overview
+- features
+- connections
+- clock_reset
+- ports
+- sources
+- behaviors
+- scenarios
+- scenario_reviews
+- coverpoints
+- crosses
+- testpoints
+- issues
+title: DVSpec Model
+type: object

@@ -8,7 +8,7 @@ import pytest
 
 from rtl2spec.fmagent_workflow import FMAgentAnalysisSettings
 from rtl2spec.generic_evidence import generate_generic
-from rtl2spec.knowledge import load_catalog
+from dvspec.knowledge import load_catalog
 from rtl2spec.tools import RTL2SpecCommand
 
 ROOT = Path(__file__).resolve().parents[1]

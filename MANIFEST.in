@@ -1,11 +1,13 @@
 # Framework distribution contents.
 #
-# The framework bundles ToffeeUT. Other maintained applications have separate
+# The framework bundles ToffeeUT and DVSpec. Other maintained applications have separate
 # distributions; historical UnitTest documentation stays in the source tree.
 prune ucagent/applications/Formal
 prune ucagent/applications/DesignWithPPA
 prune ucagent/applications/RTL2Spec
 prune ucagent/applications/ACT4
+prune ucagent/applications/DVSpec/tests
+prune ucagent/applications/DVSpec/src/*.egg-info
 prune ucagent/applications/ToffeeUT/tests
 prune ucagent/applications/ToffeeUT/src/*.egg-info
 prune ucagent/applications/UnitTest

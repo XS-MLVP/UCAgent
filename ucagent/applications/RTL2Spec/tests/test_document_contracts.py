@@ -4,9 +4,9 @@ import json
 
 import pytest
 
-from conftest import RTL, draft
-from rtl2spec.contracts import contract_rows, validate_contract
-from rtl2spec.documents import ARTIFACT_TEXT, GUIDES, QUALITY_TEMPLATE, TEMPLATE, document_sections, artifact_paths, generate_port_scaffold, markdown_tokens, update_metadata
+from conftest import RTL, draft, fixture_model
+from rtl2spec.contracts import validate_contract
+from rtl2spec.documents import GUIDES, QUALITY_TEMPLATE, TEMPLATE, document_sections, artifact_paths, generate_port_scaffold, markdown_tokens, update_metadata
 from rtl2spec.generic_evidence import generate_generic, record_generic_related_sources, validate_generic_evidence
 from rtl2spec.review import prepare_review
 from rtl2spec.validation import validate, validate_ports, validate_quality_report
@@ -25,18 +25,11 @@ def documents(tmp_path):
     return tmp_path
 
 
-def test_plan_status_diagnostic_uses_its_own_physical_line(documents):
-    """Report a plan edit against the plan's physical coordinates."""
-    design, plan, report = artifact_paths(documents, 'Sbuffer')
-    plan_text = plan.read_text()
-    row = contract_rows(plan_text)['coverage'][0]
-    lines = plan_text.splitlines()
-    lines[row['line'] - 1] = lines[row['line'] - 1].replace(row['cells'][8], 'Pass', 1)
-    manifest, ports = validate_generic_evidence(documents, 'Sbuffer', 'Generic')
-    issues = validate_contract(documents, 'Sbuffer', manifest, ports, design.read_text(),
-                               '\n'.join(lines), report.read_text(), 'outputs')
-    assert any(issue['rule'] == 'STATUS_VALUE' and issue['artifact'] == f'outputs/{plan.name}'
-               and issue['line'] == row['line'] for issue in issues)
+def test_generated_plan_reports_the_changed_line(documents):
+    _, plan, _ = artifact_paths(documents, 'Sbuffer')
+    plan.write_text(plan.read_text().replace('验证计划', '错误计划', 1))
+    result = validate(documents, 'Sbuffer', 'Generic', 'draft', generic=True)
+    assert not result['ok'] and f'{plan.name}:2' in result['error']
 
 
 def test_metadata_preserves_other_hashes_and_three_column_tables(documents):
@@ -124,7 +117,7 @@ def test_declared_figure_count_must_exclude_expert_handoffs(documents):
     result = validate(documents, 'Sbuffer', 'Generic', 'draft', generic=True)
     assert not result['ok'] and any('rtl-sketch' in issue.get('error', '') for issue in result['observed'])
     design.write_text(text)
-    plan = artifact_paths(documents, 'Sbuffer')[1]
+    plan = artifact_paths(documents, 'Sbuffer')[0]
     plan.write_text(plan.read_text().replace('| 设计图数 | 1 |', '| 设计图数 | 2 |'))
     result = validate(documents, 'Sbuffer', 'Generic', 'draft', generic=True)
     assert not result['ok'] and any(issue.get('rule') == 'FIGURE_COUNT' for issue in result['observed'])
@@ -132,12 +125,12 @@ def test_declared_figure_count_must_exclude_expert_handoffs(documents):
 
 @pytest.mark.parametrize('before,after,rule', [
     ('| 软件配置 | None |', '| 软件配置 | Present |', 'SOFTWARE_CONFIG'),
-    ('| 关键时序 | None |', '| 关键时序 | P-FORWARD |', 'TIMING_FIGURE'),
+    ('| 关键时序 | None |', '| 关键时序 | BEH-FORWARD |', 'TIMING_FIGURE'),
     ('无采样边沿或事务顺序，E-RTL-01', 'E-RTL-01', 'DESIGN_SCOPE'),
 ])
 def test_plan_decisions_require_matching_design_content(documents, before, after, rule):
     update_metadata(documents, 'Sbuffer', 'Generic', generic=True)
-    plan = artifact_paths(documents, 'Sbuffer')[1]
+    plan = artifact_paths(documents, 'Sbuffer')[0]
     plan.write_text(plan.read_text().replace(before, after))
     result = validate(documents, 'Sbuffer', 'Generic', 'draft', generic=True)
     assert any(issue.get('rule') == rule for issue in result['observed']), result
@@ -163,7 +156,7 @@ def test_design_requires_explanation_before_details(documents, start, end, repla
 @pytest.mark.parametrize('title', ['功能和特性描述', '接口和数据流'])
 @pytest.mark.parametrize('replacement', [
     '', 'N/A', '> 仅引用说明。', '```text\n示例\n```', '[见附录](#接口分组)',
-    '![接口图](example.svg)', '- P-FORWARD、E-RTL-01',
+    '![接口图](example.svg)', '- BEH-FORWARD、E-RTL-01',
 ])
 def test_component_subsections_need_their_own_explanation(documents, title, replacement):
     design, plan, report = artifact_paths(documents, 'Sbuffer')
@@ -171,11 +164,11 @@ def test_component_subsections_need_their_own_explanation(documents, title, repl
     text = design.read_text()
     chapter = '# 接口描述、时钟与复位'
     block = text[text.index('## 数据通路'):text.index(chapter)]
-    second = block.replace('数据通路', '控制通路').replace('P-FORWARD', 'P-CONTROL')
+    second = block.replace('数据通路', '控制通路').replace('BEH-FORWARD', 'BEH-CONTROL')
     begin = second.index('### ' + title) + len('### ' + title)
     second = second[:begin] + '\n\n' + replacement + '\n\n' + second[second.index('#', begin):]
     issues = validate_contract(documents, 'Sbuffer', manifest, ports, text.replace(chapter, second + chapter),
-                               plan.read_text(), report.read_text(), 'outputs')
+                               report.read_text(), 'outputs')
     missing = [issue for issue in issues if issue['rule'] == 'REQUIRED_PROSE']
     assert len(missing) == 1 and f'控制通路 / {title}' in missing[0]['error']
 
@@ -217,7 +210,7 @@ def test_runtime_guide_example_satisfies_the_draft_contract(tmp_path):
     generate_port_scaffold(tmp_path, "ExampleBlock", "DefaultConfig", generic=True)
     design, plan, report = artifact_paths(tmp_path, "ExampleBlock")
     design.write_text(example("design_document_guide.md", "markdown"), encoding="utf-8")
-    plan.write_text(example("verification_plan_guide.md", "markdown"), encoding="utf-8")
+    fixture_model(tmp_path, "ExampleBlock")
     report.write_text(
         example("quality_review_guide.md", "markdown"),
         encoding="utf-8",
@@ -231,7 +224,7 @@ def test_runtime_guide_example_satisfies_the_draft_contract(tmp_path):
     guide = (GUIDES / "source_review_guide.md").read_text(encoding="utf-8")
     example = json.loads(guide.split("```json\n", 1)[1].split("\n```", 1)[0])
     example["baseline"] = current["baseline"]
-    example["behaviors"][0]["fingerprint"] = current["baseline"]["behavior_fingerprints"]["P-FORWARD"]
+    example["behaviors"][0]["fingerprint"] = current["baseline"]["behavior_fingerprints"]["BEH-FORWARD"]
     path.write_text(json.dumps(example), encoding="utf-8")
     result = validate(tmp_path, "ExampleBlock", "DefaultConfig", "review", generic=True)
     assert result["ok"], result
@@ -261,15 +254,15 @@ def test_public_status_table_keeps_the_existing_structure(documents, public_stat
     ('输出只取决于当前输入，不需要等待时钟。', 'N/A', 'GLOSSARY'),
     ('[按功能查接口](#接口分组)', '`[按功能查接口](#接口分组)`', 'APPENDIX_LINK'),
     ('(#端口明细)', '(#端口定义)', 'APPENDIX_LINK'),
-    ('Sbuffer_verification_plan_zh.md#证据索引', 'Sbuffer_verification_plan_zh.md#证据', 'APPENDIX_LINK'),
-    ('## 行为依据\n\n[查看验证计划中的证据索引](Sbuffer_verification_plan_zh.md#证据索引)',
-     '[证据索引](Sbuffer_verification_plan_zh.md#证据索引)\n\n## 行为依据', 'APPENDIX_LINK'),
+    ('#证据索引', '#证据', 'APPENDIX_LINK'),
+    ('## 行为依据\n\n[查看证据索引](#证据索引)',
+     '[证据索引](#证据索引)\n\n## 行为依据', 'APPENDIX_LINK'),
     ('[返回概览](#概览)', '[返回概览](#概况)', 'APPENDIX_LINK'),
     ('# 附录', '[地址](#寄存器明细)\n\n# 附录', 'APPENDIX_LINK'),
     ('# 附录', '| 参数 | 值 |\n| --- | --- |\n| 位宽 | 8 |\n\n# 附录', 'BODY_TABLE'),
-    ('| P-FORWARD | E-RTL-01 |', '', 'BEHAVIOR_EVIDENCE'),
-    ('| P-FORWARD | E-RTL-01 |', '| P-FORWARD | E-RTL-01 |\n| P-FORWARD | E-RTL-01 |', 'BEHAVIOR_EVIDENCE'),
-    ('| P-FORWARD | E-RTL-01 |', '| P-FORWARD | E-MISSING |', 'ID_UNDEFINED'),
+    ('| BEH-FORWARD | E-RTL-01 |', '', 'BEHAVIOR_EVIDENCE'),
+    ('| BEH-FORWARD | E-RTL-01 |', '| BEH-FORWARD | E-RTL-01 |\n| BEH-FORWARD | E-RTL-01 |', 'BEHAVIOR_EVIDENCE'),
+    ('| BEH-FORWARD | E-RTL-01 |', '| BEH-FORWARD | E-MISSING |', 'ID_UNDEFINED'),
     ('# 附录', '# 专题：时钟域边界\n\n不适用。\n\n# 附录', 'DESIGN_TOPIC'),
 ])
 def test_reader_contract_rejects_incomplete_navigation_or_basis(documents, original, replacement, rule):
@@ -303,11 +296,11 @@ def test_module_specific_topics_are_repeatable_with_linked_details(documents):
     design, _, _ = artifact_paths(documents, 'Sbuffer')
     text = design.read_text().replace('# 附录', '''# 专题：跨域责任
 
-组合转发不提供时钟同步（P-FORWARD），跨域时由集成方处理。
+组合转发不提供时钟同步（BEH-FORWARD），跨域时由集成方处理。
 
 # 专题：采样窗口
 
-在输入传播稳定后取样（P-FORWARD），见[采样表](#专项明细)。
+在输入传播稳定后取样（BEH-FORWARD），见[采样表](#专项明细)。
 
 # 附录''')
     design.write_text(text.replace('## 端口明细', '''## 专项明细
@@ -328,14 +321,14 @@ def test_generation_resources_preserve_the_behavioral_boundary():
     generation = (GUIDES / "design_document_guide.md").read_text(encoding="utf-8")
     review = (GUIDES / "source_review_guide.md").read_text(encoding="utf-8")
     for text in (generation, review):
-        assert '事务历史' in text and 'P/CK/COV/CASE' in text
+        assert '事务历史' in text and 'BEH.CHK' in text
     assert 'generic_scaffold' in generation
     assert 'guide_doc/design_document_guide.md' in review
     for obligation in ('时钟域', '关键时序图', '软件配置', '预期输出', '字段位宽'):
         assert obligation in template
     assert '公开输出的实际驱动式' in review and '确认配置分支确实影响该输出' in review
     assert 'semantic_review.json' in review and '真实内部 RTL 表达' in review
-    assert '证据索引' not in {section['title'] for section in document_sections(template)}
+    assert '证据索引' in {section['title'] for section in document_sections(template)}
 
 
 def test_quality_report_blocks_keep_canonical_order_and_level(documents):
@@ -349,7 +342,7 @@ def test_quality_report_blocks_keep_canonical_order_and_level(documents):
     demoted = text.replace("## 输入基线", "### 输入基线", 1)
     assert any(issue["rule"] == "QUALITY_REPORT_SECTION" for issue in validate_quality_report(demoted))
     heading_only = text.replace(
-        "P-FORWARD was compared with the captured assignment and its E-RTL-01 range.",
+        "BEH-FORWARD was compared with the captured assignment and its E-RTL-01 range.",
         "### 复核条目",
         1,
     )

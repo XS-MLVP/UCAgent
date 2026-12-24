@@ -3,7 +3,6 @@
 from pathlib import Path
 
 import pytest
-import yaml
 
 from rtl2spec.fmagent_checker import RTL2SpecFMAgentExportChecker, RTL2SpecFMAgentPrepareChecker
 from rtl2spec.plugin import get_plugin
@@ -61,7 +60,7 @@ def test_composed_workflow_preserves_original_definitions(tmp_path, kind, enable
     cfg = get_config(None, [{"fmagent": {"enabled": enabled}}], str(tmp_path), workflow_config_file=str(selected.config_file))
     stages = [stage.as_dict() for stage in cfg.stage]
     baseline = [stage.as_dict() for stage in base.stage]
-    assert len(stages) == (5 if enabled else 4)
+    assert len(stages) == (6 if enabled else 5)
     assert {'{OUT}/{DUT}_ExpertReview.zip', '{OUT}/expert_review.json'} <= set(stages[-1]['output_files'])
     if enabled:
         assert stages.pop(0)["name"] == "prepare_fmagent"
@@ -71,28 +70,28 @@ def test_composed_workflow_preserves_original_definitions(tmp_path, kind, enable
     assert stages == baseline
     assert {
         "guide_doc/design_document_guide.md",
-        "guide_doc/verification_plan_guide.md",
+        "guide_doc/verification_model.md",
         "guide_doc/quality_review_guide.md",
-    } <= set(stages[1]["reference_files"])
+    } <= set(stages[2]["reference_files"])
     for key in ("mission", "write_dirs", "un_write_dirs", "guide_doc", "skill", "tools"):
         assert cfg.get_value(key).as_dict() == base.get_value(key).as_dict() if hasattr(cfg.get_value(key), "as_dict") else cfg.get_value(key) == base.get_value(key)
 
 
 @pytest.mark.parametrize("kind", ["generic", "xiangshan"])
 def test_disabled_has_no_environment_or_runtime_access(tmp_path, monkeypatch, kind):
-    """The original four-stage path neither inspects native folders nor exports specs."""
+    """The five-stage path neither inspects native folders nor exports specs."""
     monkeypatch.setattr(fmagent_workflow.fmagent_config, "resolve_paths", lambda *args: pytest.fail("disabled bindings"))
     monkeypatch.setattr(fmagent_workflow.fmagent, "local_status", lambda *args: pytest.fail("disabled probe"))
     monkeypatch.setattr(fmagent_workflow, "validate_runtime_dirs", lambda *args: pytest.fail("disabled runtime access"))
     agent = make_agent(tmp_path / "work", kind, enabled=False)
-    assert len(agent.stage_manager.stages) == 4
+    assert len(agent.stage_manager.stages) == 5
     assert not (tmp_path / "work/outputs/specs").exists()
     assert not (tmp_path / "work/outputs-fmagent").exists()
 
 
 @pytest.mark.parametrize("kind", ["generic", "xiangshan"])
-def test_automatic_preparation_and_native_four_stage_gate(tmp_path, kind):
-    """Register once in four real stages and require their independent ReadTextFile evidence."""
+def test_automatic_preparation_and_native_five_stage_gate(tmp_path, kind):
+    """Register once in five real stages and require their independent ReadTextFile evidence."""
     root = tmp_path / "work"
     project = input_project(root, kind)
     agent = make_agent(root, kind)
@@ -116,7 +115,7 @@ def test_automatic_preparation_and_native_four_stage_gate(tmp_path, kind):
         checker.on_init()
         assert all(stage.reference_files[name] for name in references)
         assert checker.do_check()[0]
-        if index < 4:
+        if index < 5:
             assert not all(manager.stages[index + 1].reference_files.get(name, False) for name in references)
     assert not (root / "outputs/specs").exists()
     draft = manager.stages[2]
@@ -195,7 +194,6 @@ def test_real_evidence_then_draft_auto_export(tmp_path):
 @pytest.mark.parametrize("mode", ["run", "reuse"])
 def test_blank_lifecycle_restores_only_operation_permissions(tmp_path, monkeypatch, outcome, mode):
     """Preserve protected source and old runtime modes through success, errors and cancellation."""
-    import os
     import stat
     import sys
     from rtl2spec import fmagent_checker

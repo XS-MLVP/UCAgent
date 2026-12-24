@@ -96,7 +96,8 @@ def test_master_pins_exact_manifest_source(tmp_path, monkeypatch):
     monkeypatch.setenv(CONFIG_APPLICATION_SOURCES_ENV, env[CONFIG_APPLICATION_SOURCES_ENV])
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(get_args(command[2:]))))
     assert prepared.workflow_ref == "toffee-ut:ut"
-    assert Path(prepared.plugins[0].selector).resolve() == manifest
+    owner, = (item for item in prepared.plugins if item.plugin.kind == "application")
+    assert Path(owner.selector).resolve() == manifest
 
 
 @pytest.mark.parametrize("installed_collision", [False, True])
@@ -133,6 +134,7 @@ def test_master_local_provider_reaches_child(tmp_path, monkeypatch, installed_co
         monkeypatch.setenv(CONFIG_APPLICATION_SOURCES_ENV, env[CONFIG_APPLICATION_SOURCES_ENV])
         prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(get_args(command[2:]))))
         assert prepared.workflow_ref == "sample-app:analyze"
-        assert Path(prepared.plugins[0].source) == project / "ucagent-plugin.toml"
+        owner, = (item for item in prepared.plugins if item.plugin.kind == "application")
+        assert Path(owner.source) == project / "ucagent-plugin.toml"
     finally:
         server.stop()

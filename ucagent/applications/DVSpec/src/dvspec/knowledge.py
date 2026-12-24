@@ -2,8 +2,9 @@
 
 import argparse
 import json
-from importlib.resources import files
 from pathlib import Path
+
+from . import SPEC
 
 
 def unique_keys(pairs: list[tuple]) -> dict:
@@ -18,7 +19,7 @@ def unique_keys(pairs: list[tuple]) -> dict:
 
 def load_catalog() -> dict:
     """Load the independent pattern, behavior and pairing resources."""
-    assets = files("rtl2spec").joinpath("assets")
+    assets = SPEC / "Extensions"
 
     def read(name):
         text = assets.joinpath(f"verification_{name}.json").read_text(encoding="utf-8")
@@ -118,7 +119,7 @@ def print_index(catalog: dict) -> None:
                 for key, item in catalog["behaviors"].items():
                     if topic in item["topics"]:
                         print(f"  {key}  {item['name']}")
-    print("\n示例：python3 -m rtl2spec.knowledge register --scenario back_to_back")
+    print("\n示例：python3 -m dvspec.knowledge register --scenario back_to_back")
 
 
 def print_candidates(catalog: dict) -> None:
@@ -171,7 +172,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--risk", choices=risks, help="按风险筛选场景")
     parser.add_argument("--review", type=Path, help="评审模块功能与适用性记录（JSON）")
     parser.add_argument(
-        "--plan", type=Path, help="配合 --review 核对模块模型中的验证关联（JSON）"
+        "--plan", type=Path, help="配合 --review 核对模块模型中的验证关联（DVSpec YAML）"
     )
     parser.add_argument(
         "--json", action="store_true", help="输出 JSON；不指定条件时输出全库"

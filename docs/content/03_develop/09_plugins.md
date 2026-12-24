@@ -40,6 +40,8 @@ plugin:
 
 `plugin.search_paths` 提供本地应用与插件项目或集合目录；发现不等于激活。应用选择器使用清单中的 ID，本地源码通过搜索路径定位。CLI 提供的 application 列表整体替换配置中的 `applications`；CLI 插件列表同样替换 `plugin.selectors`。语言层默认列表为 `[toffee-ut]`。在工作区配置、显式 `--config` 或 CLI 覆盖中设置 `applications: []` 才会清空它；更早加载的 `~/.ucagent/setting.yaml` 会被语言层默认值覆盖。
 
+应用任务默认启用随框架安装的普通插件 `dvspec`。用 `ucagent --plugin-help dvspec` 定位设计与验证文档规范，或在任务中用 `ReadDVSpec` 查阅。上例的 `plugin.selectors: []` 会关闭默认插件；需要与其他插件同时使用时，把 `dvspec` 一并列出。未选择应用时不会自动启用它。
+
 附加应用只贡献应用级能力，如 Tool、Checker、公共 guide_doc、Skill、命令和 hook；它的工作流 YAML、阶段、模板、专属资源及依赖不跟随激活。公共能力必须满足自己的配置和依赖要求；工具仍受当前任务的工具筛选规则约束。贡献的名称须与内置能力和其他已启用扩展区分。
 
 内部 `workflow_ref` 是解析后的完整身份（例如 `toffee-ut:ut`），用于恢复校验与跨应用交接，不是额外的用户配置。`workflow_config_file` 是独立文件基线接口，不能与不同的应用工作流同时选择。Global 的 `multi.global.policy.application_selectors` 用于目录来源，不是应用执行列表；只有具体任务选择才适用唯一工作流规则。
@@ -104,7 +106,7 @@ from ucagent.util.log import info, warning
 ## 同仓维护的内置与可选插件
 
 同仓插件维护在 `ucagent/applications/` 下（插件加载器即 `ucagent/core/plugins.py`）。
-框架 wheel 将 ToffeeUT 作为 package data 随框架发布（由 `pyproject.toml` 的 `ucagent.applications`
+框架 wheel 将 ToffeeUT 和 DVSpec 作为 package data 随框架发布（由 `pyproject.toml` 的 `ucagent.applications`
 package-data 键、`packages.find` 的 exclude 与 `MANIFEST.in` 的 prune 共同圈定范围）。
 其余插件作为独立发行包按需发布。无论哪种口径，插件的
 日常开发都应限定在自己的目录中：依赖、入口、配置、资源、测试和维护命令均由插件
@@ -133,7 +135,7 @@ package-data 键、`packages.find` 的 exclude 与 `MANIFEST.in` 的 prune 共�
 | [RTL2Spec](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) | `rtl2spec:xiangshan-design-document` / `rtl2spec:generic-design-document` 及各自的 `-fmagent` 变体 / `rtl2spec:xiangshan-fmagent-analysis` | 基于已有 RTL 或香山源码，分别交付中文设计文档和验证计划 |
 | [ACT4](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ACT4/README.md) | `act4:privileged-suite-generation` / `act4:unprivileged-suite-generation` / `act4:xiangshan-v3-handoff` | RISC-V ACT4 测试资产生成、验收与交接 |
 
-框架 wheel 内置 ToffeeUT 工作流。为 `toffee-ut:bug_review` 准备独立工作区的 `toffee-ut prepare-review` 命令由独立包 `ucagent-toffee-ut` 提供。其余插件先安装核心，再从 UCAgent 仓库根目录按需安装，例如：
+框架 wheel 内置 ToffeeUT 工作流和 DVSpec 插件。为 `toffee-ut:bug_review` 准备独立工作区的 `toffee-ut prepare-review` 命令由独立包 `ucagent-toffee-ut` 提供。其余插件先安装核心，再从 UCAgent 仓库根目录按需安装，例如：
 
 ```bash
 python -m pip install ./ucagent/applications/RTL2Spec

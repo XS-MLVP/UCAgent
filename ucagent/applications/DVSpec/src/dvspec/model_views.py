@@ -1,4 +1,4 @@
-"""Deterministic Markdown projections and a clickable reverse index for JSON editors."""
+"""Deterministic Markdown projections and a clickable reverse index for DVSpec YAML."""
 
 import hashlib
 import json
@@ -6,10 +6,12 @@ import re
 from collections import Counter, defaultdict
 from html import escape
 from math import prod
+from string import Template
 
+from . import DESIGN_TEMPLATE, PLAN_TEMPLATE, SPEC
+from .model_yaml import load_yaml_record
 from .verification_model import (
     Cross,
-    CrossBin,
     Default,
     Interval,
     Transaction,
@@ -35,15 +37,25 @@ SOURCE_ROLES = {
 
 
 def model_files(module: str) -> tuple[str, ...]:
-    """Keep the render targets and the tool's write policy identical."""
+    """Return the standard model, design, plan and trace filenames for a single module."""
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", module):
         raise ValueError("需要顶层模块标识符")
     return (
-        f"{module}_model.json",
-        f"{module}_design_document_zh.md",
-        f"{module}_verification_plan_zh.md",
+        f"{module}_model.yaml",
+        f"{module}_{DESIGN_TEMPLATE.name}",
+        f"{module}_{PLAN_TEMPLATE.name}",
         f"{module}_trace.md",
     )
+
+
+def design_scaffold(module: str, config: str) -> str:
+    """Prepare a human-authored design draft with a link to its sibling verification plan."""
+    _, _, plan, _ = model_files(module)
+    template = DESIGN_TEMPLATE.read_text(encoding="utf-8")
+    link_target = f"](../{PLAN_TEMPLATE.relative_to(SPEC).as_posix()})"
+    if template.count(link_target) != 1:
+        raise ValueError(f"{DESIGN_TEMPLATE.name}: expected one link to {PLAN_TEMPLATE.name}")
+    return template.replace(link_target, f"]({plan})").replace("[DUT]", module).replace("[config]", config)
 
 
 def text(value: str) -> str:
@@ -66,35 +78,6 @@ def distinct_labels(labels: dict[str, str]) -> dict[str, str]:
         key: f"{label}（{key}）" if counts[label] > 1 else label
         for key, label in labels.items()
     }
-
-
-def key_lines(raw: str) -> dict[tuple, int]:
-    """Locate JSON keys by full path, including repeated method and bin names."""
-
-    def paths(obj, parent=()):
-        if isinstance(obj, dict):
-            for name, value in obj.items():
-                yield (*parent, name)
-                yield from paths(value, (*parent, name))
-        elif isinstance(obj, list):
-            for index, value in enumerate(obj):
-                yield from paths(value, (*parent, index))
-
-    def positions():
-        previous, line = 0, 1
-        for token in re.finditer(r'"(?:[^"\\]|\\.)*"\s*(:)?', raw):
-            if token[1]:
-                line += raw.count("\n", previous, token.start())
-                previous = token.start()
-                yield line
-
-    return dict(zip(paths(json.loads(raw)), positions(), strict=True))
-
-
-def stamped(body: str) -> str:
-    """Detect inadvertent edits before replacing an earlier projection."""
-    checksum = hashlib.sha256(body.encode()).hexdigest()
-    return f"{body}\n<!-- rtl2spec-view:{checksum} -->\n"
 
 
 def group_anchor(section, name):
@@ -252,7 +235,7 @@ def design_view(model, record, plan, trace):
             )
         doc.append("")
     doc += [
-        "点击触发条件或信号名可查看对应的 JSON 记录。",
+        "点击触发条件或信号名可查看对应的 YAML 记录。",
         "",
         " · ".join(
             [
@@ -419,11 +402,15 @@ def coverage_view(name, item, points, slots, trace, targets):
     return rows
 
 
-def render_views(model: VerificationModel, raw: str) -> dict[str, str]:
+def render_views(model: VerificationModel, raw: str, *, preview: bool = True) -> dict[str, str]:
+    """Project one validated YAML snapshot into a plan, reverse index and optional design preview."""
     module = model.module
     source, design, plan, trace = model_files(module)
-    lines = key_lines(raw)
-    refs = defaultdict(dict)
+    lines = {}
+    record_data = load_yaml_record(raw, key_lines=lines)
+    if model.model_dump(exclude_unset=True) != record_data:
+        raise ValueError("模型与 YAML 原文不一致，请重新解析同一份记录后再生成文档")
+    refs = model.targets_by_ref()
     by_scenario = defaultdict(list)
     investigations = defaultdict(list)
     slots = model.bins()
@@ -434,19 +421,9 @@ def render_views(model: VerificationModel, raw: str) -> dict[str, str]:
     for target, row in model.obligations():
         if row.scenario:
             by_scenario[row.scenario].append((target, row))
-        for key in (row.behavior_id, row.scenario, row.check, *row.coverage_issues):
-            if key:
-                refs[key][target] = None
-        for ref in row.bins:
-            refs[ref][target] = None
-            slot = slots[ref]
-            if isinstance(slot, CrossBin):
-                for combination in slot.combinations:
-                    for member in combination:
-                        refs[member][target] = None
 
     def targets(key):
-        return "、".join(link(name, plan) for name in refs[key]) or "待规划"
+        return "、".join(link(name, plan) for name in refs.get(key, ())) or "待规划"
 
     def back(key):
         return link(key, trace, "记录")
@@ -456,7 +433,7 @@ def render_views(model: VerificationModel, raw: str) -> dict[str, str]:
 
     def behavior_link(name, label=None):
         feature = model.behaviors[name].feature
-        if name in model.features[feature].highlights:
+        if not preview or name in model.features[feature].highlights:
             return link(name, design, label)
         return record(label or name, "behaviors", name)
 
@@ -478,7 +455,7 @@ def render_views(model: VerificationModel, raw: str) -> dict[str, str]:
         return intro
 
     index = header("双向索引") + [
-        "按 ID 查找。左侧跳到 JSON 定义行，右侧跳到对应文档。从[来源与引用](#sources)可查直接引用原文的覆盖项，也可沿预期行为反查相关覆盖项。",
+        "按 ID 查找。左侧跳到 YAML 定义行，右侧跳到对应文档。从[来源与引用](#sources)可查直接引用原文的覆盖项，也可沿预期行为反查相关覆盖项。",
         "",
         "| 机器记录 | 设计说明与依据 | 验证计划 |",
         "| --- | --- | --- |",
@@ -492,7 +469,7 @@ def render_views(model: VerificationModel, raw: str) -> dict[str, str]:
             f"| {marker(key)}[{label}]({source}#L{lines[path]}) | {design_ref} | {plan_ref} |"
         )
 
-    doc = design_view(model, record, plan, trace)
+    doc = design_view(model, record, plan, trace) if preview else None
     entry("overview", ("overview",), link("overview", design, "概览"))
     feature_labels = distinct_labels(model.feature_paths())
     levels = {None: 0}
@@ -528,7 +505,7 @@ def render_views(model: VerificationModel, raw: str) -> dict[str, str]:
         anchor = feature
         for key in rule.sources:
             source_behaviors[key].append(f"{link(feature)} → {link(name)}")
-        if name in model.features[feature].highlights:
+        if not preview or name in model.features[feature].highlights:
             anchor = name
         evidence = "、".join(link(key) for key in rule.sources)
         references = targets(name)
@@ -569,18 +546,7 @@ def render_views(model: VerificationModel, raw: str) -> dict[str, str]:
         return link(key, label=scenario_labels[key])
 
     methods = {"simulation": "仿真", "formal": "形式化", "review": "审阅"}
-    test = header("验证计划") + [
-        "以下是验证计划，不是运行结果。正确性检查判断响应是否符合预期。并列的分档各自统计、分别达标，不要求同时命中。命中分档不代表检查通过。",
-        "",
-        "[按功能查漏](#features) · [按目标查看检查与分档](#targets)",
-        "",
-        marker("features"),
-        "",
-        "## 按功能查看：行为 × 场景",
-        "",
-        "L1 表示顶层功能，L2 表示下一级，依次类推。只列已评审的组合。未列出表示未评审，不等于不适用。点击目标查看检查与分档，点击评审理由查看原始判断。",
-        "",
-    ]
+    test = []
     planned = defaultdict(list)
     for target, row in model.obligations():
         method = methods[model.testpoints[target].method]
@@ -651,7 +617,8 @@ def render_views(model: VerificationModel, raw: str) -> dict[str, str]:
             for key in exclusion.sources:
                 source_refs[key].append(link("exclusions", plan, "范围排除"))
         test.append("")
-    test += [marker("targets"), "", "## 验证目标", ""]
+    feature_table = "\n".join(test).rstrip()
+    test = []
     for name, target in model.testpoints.items():
         test += [
             marker(name),
@@ -686,6 +653,8 @@ def render_views(model: VerificationModel, raw: str) -> dict[str, str]:
         )
     if not model.testpoints:
         test += ["所有行为尚待澄清，暂无可用验证目标。", ""]
+    target_tables = "\n".join(test).rstrip()
+    test = []
     for section, title in [
         ("scenarios", "场景与步骤"),
         ("behaviors", "正确性检查"),
@@ -840,7 +809,7 @@ def render_views(model: VerificationModel, raw: str) -> dict[str, str]:
                             f"- {role} {link(key, trace)}：{text(evidence.basis)}"
                         )
             reverse = (
-                f" · {targets(name)}" if refs[name] and section != "scenarios" else ""
+                f" · {targets(name)}" if name in refs and section != "scenarios" else ""
             )
             test += ["", f"{back(name)}{reverse}", ""]
             entry(
@@ -905,8 +874,12 @@ def render_views(model: VerificationModel, raw: str) -> dict[str, str]:
         index.append(
             f"| {label} | {location} | {text(evidence.basis)} | {behaviors} | {references} |"
         )
+    plan_text = Template(PLAN_TEMPLATE.read_text(encoding="utf-8")).substitute(
+        header="\n".join(header("验证计划")).rstrip(), features=feature_table,
+        targets=target_tables, details="\n".join(test).rstrip(),
+    )
     identity = f"<!-- {source} sha256:{hashlib.sha256(raw.encode()).hexdigest()} -->"
     return {
-        filename: stamped("\n".join([*parts, "", identity]))
-        for filename, parts in ((design, doc), (plan, test), (trace, index))
+        filename: "\n".join([*parts, "", identity, ""])
+        for filename, parts in ((design, doc), (plan, [plan_text]), (trace, index)) if parts is not None
     }

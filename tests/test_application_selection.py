@@ -102,6 +102,21 @@ def test_prefix_and_explicit_option_normalize_equally():
     assert prefix.applications == explicit.applications == ["toffee-ut:ut", "formal"]
 
 
+def test_default_plugin_selection_is_independent_of_workflow(tmp_path, monkeypatch):
+    """An application gets DVSpec by default; explicit plugin choices always win."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.chdir(tmp_path)
+    default = resolve_task_configuration(tmp_path, "DUT")
+    disabled = resolve_task_configuration(tmp_path, "DUT", cfg_override={"plugin.selectors": []})
+    assert default.workflow_ref == disabled.workflow_ref == "toffee-ut:ut"
+    assert [item.plugin.name for item in default.plugins] == ["dvspec", "toffee-ut"]
+    assert [item.plugin.name for item in disabled.plugins] == ["toffee-ut"]
+    assert default.guide_doc_paths == disabled.guide_doc_paths
+    assert not resolve_task_configuration(tmp_path, "DUT", applications=[]).plugins
+    explicit = resolve_task_configuration(tmp_path, "DUT", applications=[], cfg_override={"plugin.selectors": ["dvspec"]})
+    assert [item.plugin.name for item in explicit.plugins] == ["dvspec"]
+
+
 def test_removed_workflow_flag_is_rejected():
     """A second external workflow-selection interface is not retained."""
     with pytest.raises(SystemExit):
@@ -152,7 +167,8 @@ def test_global_preserves_initial_application_composition(applications, tmp_path
         plugins=[*applications, extension], applications=["beta", "alpha:run"])
     assert prepared.initial_workflow == "alpha:run"
     assert prepared.initial_applications == ("beta", "alpha:run")
-    assert prepared.initial_plugins == ("extension",)
+    assert prepared.initial_plugins[0] == "extension"
+    assert Path(prepared.initial_plugins[1]).parts[-2:] == ("DVSpec", "ucagent-plugin.toml")
     assert prepared.plugins == ()
     assert prepared.workflow_ref is None
     assert prepared.guide_doc_paths == ()

@@ -3,15 +3,14 @@
 import json
 import re
 from collections import Counter
-from pathlib import Path
 
 import pytest
+from dvspec import SPEC
+from dvspec.knowledge import load_catalog, main
+from dvspec.knowledge_review import review_features
+from dvspec.model_yaml import dump_model, load_yaml_record
 
-from rtl2spec.knowledge import load_catalog, main
-from rtl2spec.knowledge_review import review_features
-
-ROOT = Path(__file__).resolve().parents[1]
-EXAMPLE = ROOT / "examples/GenericBlock/knowledge_review.json"
+EXAMPLE = SPEC / "Extensions/knowledge_review.json"
 
 
 def query(capsys, *args):
@@ -164,8 +163,8 @@ def test_invalid_queries_do_not_return_partial_results(args, capsys):
 @pytest.fixture
 def example_plan(tmp_path):
     """Use the same canonical records as the linked example."""
-    plan = tmp_path / "GenericBlock_model.json"
-    plan.write_bytes((EXAMPLE.parent / "model" / plan.name).read_bytes())
+    plan = tmp_path / "GenericBlock_model.yaml"
+    plan.write_bytes((SPEC / "Model/example/GenericBlock_model.yaml").read_bytes())
     return plan
 
 
@@ -293,9 +292,9 @@ def test_ambiguous_or_unrelated_decisions_are_rejected(tmp_path, capsys):
 
 def test_unusable_plan_is_not_reported_as_a_successful_review(example_plan, capsys):
     """Reject duplicates, dangling references and incomplete inputs."""
-    plan = json.loads(example_plan.read_text())
+    plan = load_yaml_record(example_plan.read_text())
     del plan["behaviors"]["BEH-CLEAR"]["checks"]["zero"]
-    for content in (json.dumps(plan), '{"version": 5, "version": 5}', "[", "[]"):
+    for content in (dump_model(plan), "version: 9\nversion: 9", "[", "[]"):
         example_plan.write_text(content)
         with pytest.raises(SystemExit) as error:
             main(["--review", str(EXAMPLE), "--plan", str(example_plan), "--json"])

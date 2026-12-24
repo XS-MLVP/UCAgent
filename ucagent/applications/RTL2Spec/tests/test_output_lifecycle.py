@@ -173,19 +173,19 @@ def test_scaffold_preserves_drafts_and_only_fills_missing_files(command, workspa
     assert command._run("scaffold", "Sbuffer")["ok"]
     design, plan, report = artifact_paths(workspace, "Sbuffer")
     assert f"]({plan.name})" in design.read_text()
-    assert f"]({design.name})" in plan.read_text()
+    assert not plan.exists()
     assert "完整参考例" not in report.read_text()
-    plan_bytes = plan.read_bytes()
+    plan_bytes = b"generated plan"
     design.write_bytes(b"author's revision\r\n")
-    plan.unlink()
+    plan.write_bytes(plan_bytes)
     report.write_bytes(b"")
     assert command._run("scaffold", "Sbuffer")["ok"]
     assert plan.read_bytes() == plan_bytes
     assert design.read_bytes() == b"author's revision\r\n" and report.read_bytes() == b""
 
 
-def test_analysis_scaffold_restores_missing_plan_only(hierarchy_workspace, capture_evidence):
-    """Restore the missing companion with its backlink and preserve both existing drafts."""
+def test_analysis_scaffold_leaves_plan_to_model_render(hierarchy_workspace, capture_evidence):
+    """Do not create a handwritten plan or replace the authored documents."""
     from rtl2spec.documents import artifact_paths, scaffold_documents
     from rtl2spec.fmagent_workflow import FMAgentAnalysisSettings
 
@@ -195,11 +195,11 @@ def test_analysis_scaffold_restores_missing_plan_only(hierarchy_workspace, captu
     design, plan, report = artifact_paths(root, 'Sbuffer')
     design.write_bytes(design.read_bytes() + b'\r\nExisting edit.\r\n')
     authored = (design.read_bytes(), report.read_bytes())
-    plan.unlink()
+    assert not plan.exists()
     result = scaffold_documents(root, 'Sbuffer', 'DefaultConfig')
-    assert result['created'] == [f'outputs/{plan.name}']
+    assert result['created'] == []
     assert authored == (design.read_bytes(), report.read_bytes())
-    assert f']({design.name})' in plan.read_text()
+    assert not plan.exists()
 
 
 @pytest.mark.parametrize("conflict", ["symlink", "directory", "protected"])

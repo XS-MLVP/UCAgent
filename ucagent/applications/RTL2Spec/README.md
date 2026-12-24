@@ -9,21 +9,21 @@
 
 ### 从 pip 安装与使用
 
-适合在自己的项目中使用，无需保留 UCAgent 仓库。将[独立 wheel](docs/development.md#打包验证) 放在当前目录（仅一个版本），pip 会从 PyPI 安装兼容的 UCAgent 核心和 Python 依赖：
+适合在自己的项目中使用，无需保留仓库。RTL2Spec 直接使用 UCAgent 内置的 DVSpec 库。请将同一版本源码构建的[核心和应用 wheel](docs/development.md#打包验证) 放在当前目录，各保留一份：
 
 ```bash
 python3 -m venv ~/.venvs/rtl2spec
 source ~/.venvs/rtl2spec/bin/activate
-python -m pip install ./ucagent_rtl2spec-*.whl
+python -m pip install ./ucagent-*.whl ./ucagent_rtl2spec-*.whl
 ```
 
-没有 wheel 时，可将最后一条替换为以下命令，由 pip 从官方仓库的应用子目录构建。示例固定使用实测的核心版本；使用开发分支时将 `@main` 换成对应分支或提交。
+没有 wheel 时，可将最后一条替换为以下命令。将两处 `@REF` 换成同一个包含 DVSpec 的分支或提交。
 
 ```bash
-python -m pip install 'UCAgent==2.4.4' 'ucagent-rtl2spec @ git+https://github.com/XS-MLVP/UCAgent.git@main#subdirectory=ucagent/applications/RTL2Spec'
+python -m pip install 'UCAgent @ git+https://github.com/XS-MLVP/UCAgent.git@REF' 'ucagent-rtl2spec @ git+https://github.com/XS-MLVP/UCAgent.git@REF#subdirectory=ucagent/applications/RTL2Spec'
 ```
 
-只有所用包索引已发布该应用时，才可直接执行 `python -m pip install ucagent-rtl2spec`。
+只有包索引同时提供含 DVSpec 公共库的兼容核心与应用时，才可直接执行 `python -m pip install ucagent-rtl2spec`。
 
 ### 从源码安装与使用
 
@@ -43,6 +43,7 @@ python -m pip install -e . -e ./ucagent/applications/RTL2Spec
 两种方式安装后都可在仓库外执行，无需模型或 FM-Agent 即可检查安装：
 
 ```bash
+ucagent --validate-plugin dvspec
 ucagent --validate-plugin rtl2spec
 rtl2spec --help
 ```
@@ -89,7 +90,7 @@ rtl2spec fmagent status
 
 新任务默认通过 FM-Agent 准备预期规格，需要先完成安装和环境准备。不使用 FM-Agent 时，在任务 YAML 中显式设 `fmagent.enabled: false`。已有原生规格时可选择 `fmagent.mode: reuse`；操作和输出目录约束见[参考手册](docs/reference.md#可选自动规格准备)。
 
-四个下游阶段均读取实际发现的 spec/info。进入草稿阶段时自动向 `{OUT}/specs/` 原样导出全部发现的 `*_spec.md`，保持原层级、文件名和字节；info 若存在则只留在原生副本中。没有 spec 时创建空目录；不要求正文非空、格式或模块覆盖，不生成占位 spec，也不修订其正文。specs 不纳入中文文档质量签核；不同目录里的同名 spec 可保留在分层输出中，但会阻止后续平铺导出或单元测试接续。完整配置、直接 UCAgent 入口和失败处理见[参考手册](docs/reference.md)。
+五个下游阶段均读取实际发现的 spec/info。进入建模阶段时自动向 `{OUT}/specs/` 原样导出全部发现的 `*_spec.md`，保持原层级、文件名和字节；info 若存在则只留在原生副本中。没有 spec 时创建空目录；不要求正文非空、格式或模块覆盖，不生成占位 spec，也不修订其正文。specs 不纳入中文文档质量签核；不同目录里的同名 spec 可保留在分层输出中，但会阻止后续平铺导出或单元测试接续。完整配置、直接 UCAgent 入口和失败处理见[参考手册](docs/reference.md)。
 
 ## 香山 FM-Agent 分析
 
@@ -100,11 +101,11 @@ rtl2spec --init xiangshan-fmagent-analysis --config analysis.yaml
 rtl2spec --config analysis.yaml
 ```
 
-启动前按需编辑模块、构建配置和 `fmagent.analysis`。采证后先准备模块分析卡和约束，再生成设计文档、验证计划和专家评审包。复用分析资料、仅导出既有双文档以及失败恢复见[香山 FM-Agent 分析参考](docs/reference.md#香山-fm-agent-分析)。
+启动前按需编辑模块、构建配置和 `fmagent.analysis`。采证后先准备模块分析卡和约束，再建模、生成验证计划和索引、编写设计文档并打包评审材料。复用分析资料、导出已有模型与配套文档以及失败恢复见[香山 FM-Agent 分析参考](docs/reference.md#香山-fm-agent-分析)。
 
 ## 轻量文档包导出
 
-默认将 DUT 设计文档和验证计划原样平铺到 `<workspace>/<DUT>_Doc/`，规格流程也会带入已有 specs。`rtl2spec.export_docs: false` 关闭这处导出，专家评审包和 ToffeeUT 开关独立。
+默认将 DUT 模型、设计文档、验证计划和双向索引原样平铺到 `<workspace>/<DUT>_Doc/`，规格流程也会带入已有 specs。`rtl2spec.export_docs: false` 关闭这处导出，专家评审包和 ToffeeUT 开关独立。
 
 仅导出已有文档时，设置 `rtl2spec.mode: reuse`、`rtl2spec.source: ../previous-workspace/outputs`，保持 `toffee_ut.enabled: false`，无需工程、硬件工具或模型环境。可把文档包复制到常规 DUT 样例的 `examples/<DUT>/Doc/`；硬件与验证由用户准备。路径与冲突规则见[参考手册](docs/reference.md#轻量文档包导出)。
 
@@ -358,12 +359,16 @@ rtl2spec --config ~/rtl2spec-runs/generic/rtl2spec.yaml
 
 ## 查看生成结果
 
+RTL2Spec 按 [DVSpec](../DVSpec/README.md) 生成设计文档、验证计划、共享模型和双向索引。可对照 [GenericBlock 示例](../DVSpec/src/dvspec/spec/Model/example/GenericBlock_design_document_zh.md)查看四份文件如何互相跳转。
+
 结果保存在配置指定的工作区和输出目录中，下表的 `[模块名]` 由 YAML 的 `rtl2spec.module` 自动替换，无需手工创建这些文件：
 
 | 文件或目录 | 内容 |
 | --- | --- |
-| `[模块名]_design_document_zh.md` | 面向 CPU 集成，开篇解释中英文术语，正文讲功能、接线与启动，按需补充专题；从正文链接到附录查明细。[设计模板](src/rtl2spec/templates/design_document_zh.md) · [写法与完整示例](src/rtl2spec/guide_doc/design_document_guide.md) |
-| `[模块名]_verification_plan_zh.md` | 检查点、覆盖、属性、签核、场景、证据索引与开放项。[验证计划模板](src/rtl2spec/templates/verification_plan_zh.md) · [写法与完整示例](src/rtl2spec/guide_doc/verification_plan_guide.md) |
+| `[模块名]_design_document_zh.md` | 面向 CPU 集成，开篇解释中英文术语，正文讲功能、接线与启动，按需补充专题；从正文链接到附录查明细。[设计模板](../DVSpec/src/dvspec/spec/Design/design_document_zh.md) · [写法与完整示例](src/rtl2spec/guide_doc/design_document_guide.md) |
+| `[模块名]_verification_plan_zh.md` | 由模型生成，按功能和验证目标查看场景、判据与分档。[计划模板](../DVSpec/src/dvspec/spec/Verification/verification_plan_zh.md) · [核对方法](src/rtl2spec/guide_doc/verification_plan_guide.md) |
+| `[模块名]_model.yaml` | 机器可读的 DVSpec 模型，记录来源、功能、行为和验证目标之间的关系。[字段定义](../DVSpec/src/dvspec/spec/Model/README.md) · [交付要求](docs/reference.md#dvspec) |
+| `[模块名]_trace.md` | 双向索引，按编号定位 YAML 定义、设计说明和验证目标 |
 | `[模块名]_document_quality_review.md` | 两份文档共用一份报告，记录复核发现、限制与自动验收结果。[质量报告模板](src/rtl2spec/templates/document_quality_review.md) · [写法与完整示例](src/rtl2spec/guide_doc/quality_review_guide.md) |
 | `semantic_review.json` | 各行为的源码复核记录 |
 | `validation.json` | 最终验收结果和文件摘要 |
@@ -371,7 +376,7 @@ rtl2spec --config ~/rtl2spec-runs/generic/rtl2spec.yaml
 | `evidence/` | RTL、精确端口清单、输入基线；`ports.md` 提供端口明细骨架 |
 | `logs/` | 工具调用和阶段耗时 |
 
-先读设计文档，再按行为编号对照验证计划，最后查看质量报告与验收记录。文档验收检查结构、引用和证据一致性；未执行的硬件验证保留 `Unrun`/`Open`。启用单元测试接续后，实际测试结果另见验证工作区的 `ut_project/results/`；常见报错与修复入口见[工具参考](docs/reference.md#常见问题)。
+先读设计文档，再按行为编号对照验证计划，最后查看质量报告与验收记录。文档验收检查结构、引用和证据一致性；计划中的目标与分档不代表硬件验证已通过或已命中。启用单元测试接续后，实际测试结果另见验证工作区的 `ut_project/results/`；常见报错与修复入口见[工具参考](docs/reference.md#常见问题)。
 
 可选 Skill 辅助辨别接口事务、把行为转成检查点，以及绘制有证据的图解；关闭 Skill 不改变验收标准。设计文档直接显示本地 SVG，单独复制 Markdown 时请带上同目录的 `diagrams/`。需要按图号浏览并取得独立图源时，启用[离线图册](docs/reference.md#离线图册)。
 

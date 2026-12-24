@@ -2,7 +2,7 @@
 
 # 8 位总线访问 16 位倒计数器：完整示例
 
-低字节读锁存高字节，高字节写提交装载值。以下依次给出教学 RTL、同一配置的完整设计文档和独立验证计划；不要把示例协议、字节顺序或公式套到其他 DUT。
+低字节读锁存高字节，高字节写提交装载值。以下依次给出教学 RTL、同一配置的完整设计文档；验证计划从模型生成；不要把示例协议、字节顺序或公式套到其他 DUT。
 
 ```verilog
 module ByteCounter (
@@ -64,6 +64,8 @@ endmodule
 | 快照 | Snapshot | 低字节读出时保存同一时刻的高字节，避免跨拍拼错。 |
 | 装载 | Load | 把两次写入的字节合成初值并启动计时。 |
 
+[核对依据与适用范围](#设计依据与范围)
+
 # 功能说明
 
 软件先写低字节，再由高字节写启动计时。读通路独立于计时，读取时无需暂停计数。
@@ -83,13 +85,13 @@ endmodule
 
 主机在 `valid_i` 有效时通过 `wr_i` 选择字节读写，高字节写把装载值交给计数逻辑。到期后消费者从 `expired_o` 接收一个周期的通知，无需应答。
 
-#### P-BYTES：读快照和写提交
+#### BEH-BYTES：读快照和写提交
 
 **分次读写**：非复位时置 valid_i，wr_i 高为写、低为读。低写只暂存，高写将本次高字节与最近暂存低字节一起装入。低读返回沿前低字节并同时锁存沿前高字节；高读只读快照，不刷新。
 
 **提交与锁存**：每个访问占一个上升沿，读值在沿前采样，新计数在高写沿后可见。两次读之间未复位且没有新的低读时，即使发生借位也能拼回原值。未映射读返回零，未映射写不装载。
 
-#### P-EXPIRE：从提交到到期
+#### BEH-EXPIRE：从提交到到期
 
 1. 以高写提交无符号数 N 的上升沿为 T0。运行中每个后续上升沿，非零则减一，采到零才报告到期并停止。复位取消计时，再次提交则重新计时。
 2. 若无复位或重载，第 N+1 个后续上升沿后 expired_o 拉高一拍。装入零在下一沿到期；下图按 RTL 推导装入 1 后的行为，每列对应一次上升沿，非实测波形。
@@ -113,7 +115,7 @@ endmodule
 # 软件配置
 
 1. 先写 LOAD_LO 暂存低字节，再写 LOAD_HI 提交整值。例如先写 0x34、再写 0x12，第二次写入沿装载 0x1234。
-2. 读回时先读 COUNT_LO 锁存快照，再读 COUNT_HI；颠倒顺序不能保证读到同一次快照（P-BYTES、E-READ）。多主机需自行串行化两次访问。
+2. 读回时先读 COUNT_LO 锁存快照，再读 COUNT_HI；颠倒顺序不能保证读到同一次快照（BEH-BYTES、E-READ）。多主机需自行串行化两次访问。
 3. 高写会重新启动倒计时。需要取消且不重启时只能由硬件复位。
 
 # Corner Case
@@ -126,18 +128,18 @@ endmodule
 
 ## 行为依据
 
-[查看验证计划中的证据索引](ByteCounter_verification_plan_zh.md#证据索引)
+[查看证据索引](#证据索引)
 
 | 行为 | 依据编号 |
 | --- | --- |
-| P-BYTES | E-READ、E-LOAD、E-PORT、E-TICK |
-| P-EXPIRE | E-LOAD、E-TICK |
+| BEH-BYTES | E-READ、E-LOAD、E-PORT、E-TICK |
+| BEH-EXPIRE | E-LOAD、E-TICK |
 
 ## 图示依据
 
 | 图号与图名 | 图 ID | 适用条件与范围 | 关联行为 | 证据编号 |
 | --- | --- | --- | --- | --- |
-| 图 1 装入 1 后的到期时序 | FIG-EXPIRY | 先低写 1，T0 高写 0，随后无访问或复位，每列为一次上升沿 | P-EXPIRE | E-TICK、E-LOAD |
+| 图 1 装入 1 后的到期时序 | FIG-EXPIRY | 先低写 1，T0 高写 0，随后无访问或复位，每列为一次上升沿 | BEH-EXPIRE | E-TICK、E-LOAD |
 
 ## 接口分组
 
@@ -159,10 +161,10 @@ endmodule
 
 | 寄存器 | 位段 | 字段 | 字段位宽 | 访问 | 默认值（复位值） | 读返回 / 副作用 | 写生效条件 / 效果 | 行为及证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| COUNT_LO | 7:0 | low | 8 | RO | 0 | 读实时低字节，同时锁存高字节 | 同址写选择 LOAD_LO | P-BYTES；E-READ、E-LOAD |
-| COUNT_HI | 7:0 | high | 8 | RO | 0 | 返回快照，不消耗 | 同址写选择 LOAD_HI | P-BYTES；E-READ、E-LOAD |
-| LOAD_LO | 7:0 | low | 8 | WO | 0 | 同址读选择 COUNT_LO | 有效写只更新暂存 | P-BYTES；E-WLO、E-LOAD |
-| LOAD_HI | 7:0 | high | 8 | WO | 无存储 | 同址读选择 COUNT_HI | 有效写与暂存一起提交 | P-BYTES、P-EXPIRE；E-WHI、E-TICK |
+| COUNT_LO | 7:0 | low | 8 | RO | 0 | 读实时低字节，同时锁存高字节 | 同址写选择 LOAD_LO | BEH-BYTES；E-READ、E-LOAD |
+| COUNT_HI | 7:0 | high | 8 | RO | 0 | 返回快照，不消耗 | 同址写选择 LOAD_HI | BEH-BYTES；E-READ、E-LOAD |
+| LOAD_LO | 7:0 | low | 8 | WO | 0 | 同址读选择 COUNT_LO | 有效写只更新暂存 | BEH-BYTES；E-WLO、E-LOAD |
+| LOAD_HI | 7:0 | high | 8 | WO | 无存储 | 同址读选择 COUNT_HI | 有效写与暂存一起提交 | BEH-BYTES、BEH-EXPIRE；E-WHI、E-TICK |
 
 ## 端口明细
 
@@ -177,90 +179,6 @@ endmodule
 | rdata_o | readback | 读数据，主机沿前采样 | `outputs/evidence/ByteCounter.sv:8` | O | 8 | clk_i |
 | expired_o | expiry | 到期，消费者观察 | `outputs/evidence/ByteCounter.sv:9` | O | 1 | clk_i |
 
-````
-
-`ByteCounter_verification_plan_zh.md`：
-
-````markdown
-
-# ByteCounter 验证计划
-
-> 模板结构版本：v21.0.0
-
-接口与功能见[设计文档](ByteCounter_design_document_zh.md)。
-
-## 验证策略与 Testplan
-
-### 验证策略
-
-用逐沿参考值预测脉冲；特意在字节借位处切开两次读。以 N=0 和 N=1 区分达到零和报告到期。
-
-### 验证架构与采样点
-
-| 组件 | 责任 | 输入 / 输出 | 采样点或工件 |
-| --- | --- | --- | --- |
-| 主机驱动 | 选择访问顺序和数据 | request | 上升沿前 |
-| 检查器 | 记住已提交值和低读时刻 | readback、expiry | 沿前读值、沿后脉冲 |
-
-### 功能分组
-
-`<FG-CORE>`
-
-- FC-BYTES：分次访问一致性。
-- FC-TIME：提交、重载和到期边界。
-
-### Testplan
-
-| 优先级 | FC | CK | Style | 关联行为 | 检查机制 | 激励 / 前置条件 | 可观察结果 | Coverage / 场景 | 关闭标准 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| P0 | FC-BYTES | CK-SNAPSHOT | Seq | P-BYTES | 记分板 | 低读后等待借位再高读 | 拼回低读时的原值 | COV-SPLIT / CASE-NORMAL | 跨借位仍一致 |
-| P0 | FC-TIME | CK-TICK | Seq | P-EXPIRE、P-BYTES | 周期比较 | 分次装入 0 或 1，或到期沿重新提交 | 脉冲不早发也不误发 | COV-TICK / CASE-BOUNDARY | 各分箱的精确沿匹配 |
-
-### Coverage Summary
-
-| Coverage ID | 目标行为 | 观察事件 | 重要取值 / 分箱 | 依赖 / 交叉 | 非法 / 忽略条件 | 有效性保护 | 关闭标准 | 状态 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| COV-SPLIT | 跨借位快照 | 高读完成 | 发生借位 | 低读在前 | 忽略中间有复位或另一低读 | CK-SNAPSHOT 匹配 | 快照与实时值不同时命中 | Planned |
-| COV-TICK | 到期或被重载 | 预测的到期沿 | N=0、N=1、重载打断 | 装载值 × 提交 | 忽略复位 | CK-TICK 匹配 | 三种结果均观察 | Planned |
-
-## 形式化属性契约
-
-### 契约边界与执行条件
-
-| 项目 | 约束或定义 | 依据 / 状态 |
-| --- | --- | --- |
-| 时钟与复位 | 从有效复位沿开始，使用同一采样时钟 | E-LOAD |
-| 环境 | 沿处输入已知稳定；允许任意空闲间隔 | request 接口 |
-
-### 属性实现状态
-
-| CK | 类型 | 契约 | 当前实现 | 属性状态 | 签核状态 |
-| --- | --- | --- | --- | --- | --- |
-| CK-SNAPSHOT | Assert | 低读确定高字节快照 | 未实现 | Planned | OPEN |
-| CK-TICK | Assert | 只在预测沿输出一个脉冲 | 未实现 | Planned | OPEN |
-
-### Assume
-
-主机在采样沿提供有效方向和数据。只在未再次低读或复位的区间检查同一快照。
-
-### Assert
-
-CK-SNAPSHOT 以低读沿的整值为基准；CK-TICK 从高写沿而非低写沿开始计时。
-
-### Cover
-
-覆盖低读后发生借位、最小装载值、到期沿重新提交；尚无执行工件。
-
-## 签核状态
-
-| 项目 | 状态 | 依据 |
-| --- | --- | --- |
-| I/O mapping | Pass | 端口明细 |
-| Testplan | Review | 附录 A |
-| Formal / assertion | Unrun | OPEN-RUN |
-| Regression / coverage | Unrun | OPEN-RUN |
-| 当前文档状态 | Draft | 教学输入 |
-
 ## 设计依据与范围
 
 ### 适用性
@@ -269,7 +187,7 @@ CK-SNAPSHOT 以低读沿的整值为基准；CK-TICK 从高写沿而非低写沿
 | --- | --- | --- |
 | 软件寄存器映射 | Present | 两个字节地址均按方向选择用途，E-READ、E-LOAD |
 | 软件配置 | Present | 分次写入启动计时，E-LOAD |
-| 关键时序 | P-EXPIRE | 到零与报告分属不同采样沿，E-TICK |
+| 关键时序 | BEH-EXPIRE | 到零与报告分属不同采样沿，E-TICK |
 
 ### 开放项
 
@@ -298,37 +216,4 @@ CK-SNAPSHOT 以低读沿的整值为基准；CK-TICK 从高写沿而非低写沿
 | E-WHI | RTL | `outputs/evidence/ByteCounter.preprocessed.sv:31` | DefaultConfig | 高写译码 |
 | E-TICK | RTL | `outputs/evidence/ByteCounter.preprocessed.sv:28-37` | DefaultConfig | 重载、递减与到期 |
 
-## 附录 A：CK 追溯矩阵
-
-### 功能组与 FC
-
-| FC | 所属 FG | 验证目标 | 关联行为 | Testplan 行 |
-| --- | --- | --- | --- | --- |
-| FC-BYTES | FG-CORE | 快照一致性 | P-BYTES | 1 |
-| FC-TIME | FG-CORE | 提交和计时 | P-EXPIRE、P-BYTES | 2 |
-
-### CK 追溯
-
-| CK | FC | 检查目标 | Style | 属性状态 | Test Case | Coverage | 签核状态 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| CK-SNAPSHOT | FC-BYTES | 读回低读时的整值 | Seq | Planned | CASE-NORMAL | COV-SPLIT | OPEN |
-| CK-TICK | FC-TIME | 准确到期沿 | Seq | Planned | CASE-BOUNDARY | COV-TICK | OPEN |
-
-## 附录 B：场景视角 Test Case
-
-### CASE-NORMAL：跨借位读取
-
-| 参与者 | 前置条件 | 输入 | 预期输出 | 关联 FC / CK |
-| --- | --- | --- | --- | --- |
-| 主机 | 已复位且释放 | 依次写低 0、高 1，随后低读、高读 | 拼回 0x0100，而非新旧字节混合的 0x0000 | FC-BYTES / CK-SNAPSHOT |
-
-高写沿装入 0x0100；紧接的低读沿返回 0x00 并锁存 0x01，同沿后计数变成 0x00ff。下一沿高读仍须得到 0x01。按 P-BYTES 验收，在真实发生借位时计 COV-SPLIT。
-
-### CASE-BOUNDARY：到期沿与重载竞争
-
-| 参与者 | 前置条件 | 输入 | 预期输出 | 关联 FC / CK |
-| --- | --- | --- | --- | --- |
-| 主机、事件消费者 | 已复位 | 分别装入 0、1；再次装入 0 后在下一沿高写 | 首两次在第 1、2 后续沿产生脉冲；第三次旧脉冲被重载抑制 | FC-TIME / CK-TICK |
-
-每次以上一次高写为起点，比较沿后 expiry；脉冲不能延长到下一沿。按 P-EXPIRE 验收 COV-TICK。
 ````

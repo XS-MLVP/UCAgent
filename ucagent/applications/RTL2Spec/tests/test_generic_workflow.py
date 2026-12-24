@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import complete_review
+from conftest import complete_review, fixture_model
 
 from rtl2spec.documents import METADATA_RE, artifact_paths, generate_port_scaffold
 from rtl2spec.generic_evidence import parse_generic_ports
@@ -60,7 +60,6 @@ def write_generic_documents(root: Path, output_dir: str = "outputs") -> None:
     )
     text = text.replace("Sbuffer", "GenericBlock").replace("outputs/evidence/", f"{output_dir}/evidence/")
     design.write_text(text, encoding="utf-8")
-    plan.write_text((Path(__file__).parent / "fixtures/Sbuffer_verification_plan_zh.md").read_text().replace("Sbuffer", "GenericBlock").replace("outputs/evidence/", f"{output_dir}/evidence/"))
     report.write_text(
         """# RTL2Spec 质量复核报告
 
@@ -70,13 +69,13 @@ GenericBlock/Generic uses the captured top RTL and its registered related source
 
 ## 源码复核发现
 
-P-FORWARD was checked against the generated assignment and E-RTL-01.
+BEH-FORWARD was checked against the generated assignment and E-RTL-01.
 
 ## 结构化事实统计
 
 | 统计项 | 数量 | 说明 |
 | --- | ---: | --- |
-| P-* 总数 | 1 | 当前行为数 |
+| BEH-* 总数 | 1 | 当前行为数 |
 | asserted | 1 | assignment fact |
 | no_deterministic_fact | 0 | 无 |
 | 关联 OPEN-* | 0 | 无 |
@@ -111,6 +110,7 @@ def capture_generic(generic_command: RTL2SpecCommand, root: Path) -> None:
         )
         assert result["ok"], result
     write_generic_documents(root, generic_command.output_dir)
+    fixture_model(root, "GenericBlock", generic_command.output_dir)
     assert generic_command._run("generic_metadata", "GenericBlock", config="Generic")["ok"]
     complete_review(root, "GenericBlock", "Generic", generic=True, output_dir=generic_command.output_dir)
     for action in ("generic_lint", "generic_finalize"):
@@ -130,8 +130,6 @@ def test_generic_workflow_is_registered() -> None:
         "xiangshan-design-document-fmagent",
         "generic-design-document-fmagent",
         "xiangshan-fmagent-analysis",
-        "xiangshan-verification-model",
-        "generic-verification-model",
     ]
     assert plugin.workflows[1].config_file.name == "generic_design_document.yaml"
     assert any(
@@ -176,13 +174,13 @@ def test_generic_workflow_config_contains_generic_actions() -> None:
     joined = "\n".join(config["mission"]["prompt"]["system"].splitlines())
     assert "generic_evidence" in joined
     assert "third_party/XiangShan" not in joined
-    drafting = '\n'.join(config['stage'][1]['task'])
+    drafting = '\n'.join(config['stage'][2]['task'])
     assert '面向新手' in drafting and 'xiangshan-arch' not in drafting
     assert all(term in drafting for term in ('术语与缩写', '微架构与分工', '接口概述', '本地 SVG',
-                                              '功能和特性描述', '接口和数据流', '四级 P-*', '行为依据', '附录', '专题'))
-    assert len(config["stage"]) == 4
-    assert config["stage"][2]["name"] == "review_source_semantics"
-    assert config["stage"][3]["reference_files"] == ["guide_doc/finalization_guide.md"]
+                                              '功能和特性描述', '接口和数据流', '四级 BEH-*', '行为依据', '附录', '专题'))
+    assert len(config["stage"]) == 5
+    assert config["stage"][3]["name"] == "review_source_semantics"
+    assert config["stage"][4]["reference_files"] == ["guide_doc/finalization_guide.md"]
 
 
 
@@ -314,6 +312,7 @@ def test_generic_lint_accepts_arbitrary_port_names_mapped_in_appendix_a(
         .replace("io_result", "data_o"),
         encoding="utf-8",
     )
+    fixture_model(generic_workspace, "GenericBlock")
     assert generic_command._run(
         "generic_metadata", "GenericBlock", config="Generic"
     )["ok"]

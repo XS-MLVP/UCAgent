@@ -1,6 +1,5 @@
-"""Single-source design and verification records, independent of document layout."""
+"""DVSpec design and verification records, independent of document layout."""
 
-import json
 from collections import defaultdict
 from itertools import islice, pairwise, product
 from math import prod
@@ -8,7 +7,10 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_validator
 
-from .knowledge import load_catalog, unique_keys
+from .knowledge import load_catalog
+from .model_yaml import load_yaml_record
+
+MODEL_VERSION = 9
 
 
 def identifier(prefix: str):
@@ -541,7 +543,7 @@ class Issue(Record):
 
 
 class VerificationModel(Record):
-    version: Literal[9]
+    version: Literal[MODEL_VERSION]
     module: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     config: str
     parameters: dict[str, int]
@@ -566,6 +568,7 @@ class VerificationModel(Record):
     reviews: list[CandidateReview] = Field(default_factory=list)
 
     def bins(self):
+        """Resolve qualified bin names from both ordinary and cross coverage."""
         return {
             f"{point}.{name}": slot
             for point, definition in (self.coverpoints | self.crosses).items()
@@ -573,14 +576,32 @@ class VerificationModel(Record):
         }
 
     def obligations(self):
+        """Iterate each planned binding once, with its owning target ID."""
         for name, target in self.testpoints.items():
             for row in target.bindings:
                 yield name, row
 
     def plan_index(self):
+        """Return individual obligations for checking links to the plan."""
         return {
             ref for target, row in self.obligations() for ref in row.references(target)
         }
+
+    def targets_by_ref(self) -> dict[str, tuple[str, ...]]:
+        """Index planned targets, including constituent bins of a cross, without counting hits."""
+        slots = self.bins()
+        refs = defaultdict(dict)
+        for target, row in self.obligations():
+            for key in (row.behavior_id, row.scenario, row.check, *row.coverage_issues, *row.bins):
+                if key:
+                    refs[key][target] = None
+            for ref in row.bins:
+                slot = slots[ref]
+                if isinstance(slot, CrossBin):
+                    for combination in slot.combinations:
+                        for member in combination:
+                            refs[member][target] = None
+        return {key: tuple(targets) for key, targets in refs.items()}
 
     def feature_paths(self) -> dict[str, str]:
         children = defaultdict(list)
@@ -858,18 +879,57 @@ class VerificationModel(Record):
         return self
 
 
+def draft_model(
+    *, module: str, config: str, parameters: dict[str, int], generation_status: str,
+    baseline: str, rtl_sha256: str, rtl_path: str, port_shapes: dict[str, str],
+) -> dict:
+    """Seed an editable record; empty descriptions and evidence are deliberately not publishable."""
+    return {
+        "version": MODEL_VERSION,
+        "module": module,
+        "config": config,
+        "parameters": parameters,
+        "generation_status": generation_status,
+        "baseline": baseline,
+        "rtl_sha256": rtl_sha256,
+        "overview": "",
+        "terms": {},
+        "features": {},
+        "connections": {},
+        "clock_reset": "",
+        "ports": {
+            name: {"shape": shape, "group": "", "domain": "", "description": ""}
+            for name, shape in port_shapes.items()
+        },
+        "sources": {
+            "SRC-RTL": {
+                "kind": "implementation",
+                "path": rtl_path,
+                "sha256": rtl_sha256,
+                "ranges": [[1, 1]],
+                "basis": "",
+            }
+        },
+        "scope_exclusions": [],
+        "behaviors": {},
+        "scenarios": {},
+        "scenario_reviews": [],
+        "coverpoints": {},
+        "crosses": {},
+        "testpoints": {},
+        "issues": {},
+        "reviews": [],
+    }
+
+
 def parse_model(
     raw: str, *, source_aliases: dict[str, str] | None = None
 ) -> VerificationModel:
     """Validate offline structure; publication additionally rechecks the live evidence."""
-    data = json.loads(raw, object_pairs_hook=unique_keys)
-    if (
-        not isinstance(data, dict)
-        or type(data.get("version")) is not int
-        or data["version"] != 9
-    ):
+    data = load_yaml_record(raw)
+    if type(data.get("version")) is not int or data["version"] != MODEL_VERSION:
         raise ValueError(
-            "需要 version 为整数 9 的模块模型，按 guide_doc/verification_model.md 填写 FEAT 功能、行为归属和 scenario_reviews"
+            f"DVSpec 需要 version 为整数 {MODEL_VERSION}，按 Model/README.md 填写 FEAT 功能、行为归属和 scenario_reviews"
         )
     return VerificationModel.model_validate(
         data, context={"source_aliases": source_aliases or {}}

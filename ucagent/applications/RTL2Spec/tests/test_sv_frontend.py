@@ -214,7 +214,7 @@ endmodule
     candidate = sv_frontend.assignment_facts(source, "Block")[1]
     fact = {k: v for k, v in candidate.items() if k not in {"start_line", "end_line"}}
     fact.update(kind="assignment", evidence=[{"path": "Block.sv", "start_line": 4, "end_line": 5}])
-    behavior = {"id": "P-STATE", "fact_status": "asserted", "facts": [fact]}
+    behavior = {"id": "BEH-STATE", "fact_status": "asserted", "facts": [fact]}
     return tmp_path, behavior, {"module": "Block", "sources": {"Block.sv": digest(path)}}
 
 

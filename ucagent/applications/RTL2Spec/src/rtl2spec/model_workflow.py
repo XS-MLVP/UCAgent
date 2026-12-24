@@ -9,67 +9,36 @@ from itertools import zip_longest
 from pathlib import Path
 
 from pydantic import ValidationError
-from ucagent import Checker
 
-from .evidence import local_path, output_root, validate_evidence
+from .checkers import TimedChecker
+from .evidence import XIANGSHAN_SCHEMA_VERSION, local_path, output_root, validate_evidence
 from .generic_evidence import validate_generic_evidence
-from .knowledge import load_catalog
+from ._standard import draft_model, dump_model, load_catalog, model_files, parse_model
+from .delivery import ModelViewError, render_delivery, stamped
 from .knowledge_mapping import write_candidates
-from .model_views import model_files, render_views, stamped
 from .review import review_sources, write_record
 from .sv_frontend import port_shape, state_drive_lines
-from .verification_model import parse_model
 
 
 def skeleton(manifest, ports, output_dir):
+    """Supply only the facts captured by this run to the standard draft."""
     module = manifest["module"]
-    return {
-        "version": 9,
-        "module": module,
-        "config": manifest["config"],
-        "parameters": manifest.get("compilation", {}).get("parameters", {}),
-        "generation_status": manifest["generation_status"],
-        "baseline": manifest.get("source_baseline") or manifest["xiangshan_commit"],
-        "rtl_sha256": manifest["rtl_sha256"],
-        "overview": "",
-        "terms": {},
-        "features": {},
-        "connections": {},
-        "clock_reset": "",
-        "ports": {
-            port["name"]: {
-                "shape": port_shape(port),
-                "group": "",
-                "domain": "",
-                "description": "",
-            }
-            for port in ports
-        },
-        "sources": {
-            "SRC-RTL": {
-                "kind": "implementation",
-                "path": manifest["rtl_source"]
-                if "source_baseline" in manifest
-                else f"{output_dir}/evidence/{module}.sv",
-                "sha256": manifest["rtl_sha256"],
-                "ranges": [[1, 1]],
-                "basis": "",
-            }
-        },
-        "scope_exclusions": [],
-        "behaviors": {},
-        "scenarios": {},
-        "scenario_reviews": [],
-        "coverpoints": {},
-        "crosses": {},
-        "testpoints": {},
-        "issues": {},
-        "reviews": [],
-    }
+    return draft_model(
+        module=module, config=manifest["config"],
+        parameters=manifest.get("compilation", {}).get("parameters", {}),
+        generation_status=manifest["generation_status"],
+        baseline=manifest.get("source_baseline") or manifest["xiangshan_commit"],
+        rtl_sha256=manifest["rtl_sha256"],
+        rtl_path=manifest["rtl_source"] if "source_baseline" in manifest else f"{output_dir}/evidence/{module}.sv",
+        port_shapes={port["name"]: port_shape(port) for port in ports},
+    )
 
 
-def candidate_evidence(root, module, output_dir, generic, ports):
-    suffix = "preprocessed.sv" if generic else "sv"
+def candidate_evidence(root, manifest, output_dir, ports):
+    module = manifest['module']
+    generic = 'source_baseline' in manifest
+    active_view = generic or manifest['schema_version'] == XIANGSHAN_SCHEMA_VERSION
+    suffix = "preprocessed.sv" if active_view else "sv"
     view = f"{output_dir}/evidence/{module}.{suffix}"
     text = local_path(root, view).read_text(encoding="utf-8")
     drives = sorted(state_drive_lines(text, module))
@@ -135,6 +104,9 @@ def coverage_candidates(preview, ports):
 
 def source_aliases(manifest, output_dir):
     """Only collapse known byte-identical capture copies, not unrelated files."""
+    if manifest.get("schema_version") == XIANGSHAN_SCHEMA_VERSION:
+        return {f"{output_dir}/evidence/{item['rtl_name']}.preprocessed.sv": f"{output_dir}/evidence/{item['rtl_source']}"
+                for item in manifest["modules"] if item["rtl_sha256"] == item["preprocessed_sha256"]}
     if "source_baseline" not in manifest:
         return {}
     prefix = f"{output_dir}/evidence/{manifest['module']}"
@@ -282,18 +254,51 @@ def publish(folder, path, original, views, *, check):
                     )
                     if pair[0] != pair[1]
                 )
-                raise ValueError(
-                    f"{name}:{diff} 与生成内容不一致，拒绝覆盖。请经双向索引将修改移到 {path.name}，另存并移走手改文件后重绘"
+                raise ModelViewError(
+                    name, f":{diff} 与生成内容不一致，拒绝覆盖。请经双向索引将修改移到 {path.name}，另存并移走手改文件后重绘"
                 )
         if check:
-            raise ValueError(f"{name} 缺失或已过期，请根据 {path.name} 重新生成")
+            raise ModelViewError(name, f" 缺失或已过期，请根据 {path.name} 重新生成")
         updates.append((output, content, prior))
     unchanged()
     for output, content, prior in updates:
         write_record(output, content, expected_bytes=prior, before_publish=unchanged)
 
 
-def run_model(root, module, config, output_dir, *, generic, action):
+def verified_model(root, output_dir, manifest, ports, *, action="check", preview=False):
+    """Read a model only against an already revalidated capture, never a cached verdict."""
+    module = manifest["module"]
+    folder = output_root(root, output_dir)
+    names = model_files(module)
+    for name in names:
+        candidate = folder / name
+        if candidate.is_symlink() or (candidate.exists() and not candidate.is_file()):
+            raise ValueError(f"{name} 必须为普通文件，不能使用符号链接")
+    path = folder / names[0]
+    generic = "source_baseline" in manifest
+    if not path.exists():
+        prefix = "generic_" if generic else ""
+        raise ValueError(f"缺少 {path.name}，先调用 {prefix}model_init 并补齐记录")
+    original = path.read_bytes()
+    raw = original.decode()
+    aliases = source_aliases(manifest, output_dir)
+    model = parse_model(raw, source_aliases=aliases)
+    sources = review_sources(root, manifest, output_dir)
+    verify_sources(root, model, skeleton(manifest, ports, output_dir), sources)
+    candidates, notice, view, drives, locations = candidate_evidence(
+        root, manifest, output_dir, ports
+    )
+    documents = [name for name in sources if Path(name).suffix.lower() in {".md", ".txt", ".rst"}]
+    verify_candidates(model, candidates, aliases)
+    verify_scope(root, model, aliases, view, drives, locations, documents)
+    views = {}
+    if action in {"render", "check"}:
+        views = render_delivery(model, raw, preview=preview)
+        publish(folder, path, original, views, check=action == "check")
+    return model, list(views), len(candidates), notice
+
+
+def run_model(root, module, config, output_dir, *, generic, action, analysis=False, preview=False):
     """Revalidate live inputs even when rechecking previously rendered files."""
     prefix = "generic_" if generic else ""
     artifact = output_dir
@@ -321,23 +326,19 @@ def run_model(root, module, config, output_dir, *, generic, action):
             )
         else:
             manifest, ports = validate_evidence(
-                root, module, config, output_dir, expected_schema=2
+                root, module, config, output_dir, expected_schema=XIANGSHAN_SCHEMA_VERSION if analysis else 2
             )
-        sources = review_sources(root, manifest, output_dir)
-        expected = skeleton(manifest, ports, output_dir)
-        candidates, notice, view, drives, locations = candidate_evidence(
-            root, module, output_dir, generic, ports
-        )
-        documents = [
-            name
-            for name in sources
-            if Path(name).suffix.lower() in {".md", ".txt", ".rst"}
-        ]
         artifact = f"{output_dir}/{path.name}"
         next_action = (
             f"对照 guide_doc/verification_model.md 补齐 {artifact}，然后 Check。"
         )
         if action == "init":
+            sources = review_sources(root, manifest, output_dir)
+            expected = skeleton(manifest, ports, output_dir)
+            candidates, notice, view, drives, locations = candidate_evidence(
+                root, manifest, output_dir, ports
+            )
+            documents = [name for name in sources if Path(name).suffix.lower() in {".md", ".txt", ".rst"}]
             if not path.exists():
                 expected["reviews"] = [
                     {
@@ -349,8 +350,8 @@ def run_model(root, module, config, output_dir, *, generic, action):
                     }
                     for item in candidates
                 ]
-                write_record(path, expected, expected_bytes=None)
-            preview = candidate_preview(candidates)
+                write_record(path, dump_model(expected), expected_bytes=None)
+            hints = candidate_preview(candidates)
             return {
                 "ok": True,
                 "model": str(path.relative_to(root)),
@@ -362,30 +363,16 @@ def run_model(root, module, config, output_dir, *, generic, action):
                     "first_documents": documents[:10],
                 },
                 "candidate_count": len(candidates),
-                "candidates": preview,
-                "coverage_candidates": coverage_candidates(preview, ports),
+                "candidates": hints,
+                "coverage_candidates": coverage_candidates(hints, ports),
                 "notice": notice,
                 "next_action": next_action,
             }
-        if not path.exists():
-            raise ValueError(f"缺少 {path.name}，先调用 {prefix}model_init 并补齐记录")
         if action in {"render", "check"}:
             next_action = f"核对 {artifact} 和 guide_doc/verification_model.md，修正后调用 {prefix}model_render。"
-        original = path.read_bytes()
-        raw = original.decode()
-        aliases = source_aliases(manifest, output_dir)
-        model = parse_model(raw, source_aliases=aliases)
-        verify_sources(root, model, expected, sources)
-        verify_candidates(model, candidates, aliases)
-        verify_scope(root, model, aliases, view, drives, locations, documents)
-        if action in {"render", "check"}:
-            publish(
-                folder,
-                path,
-                original,
-                render_views(model, raw),
-                check=action == "check",
-            )
+        model, views, candidate_count, notice = verified_model(
+            root, output_dir, manifest, ports, action=action, preview=preview
+        )
         return {
             "ok": True,
             "action": action,
@@ -396,8 +383,8 @@ def run_model(root, module, config, output_dir, *, generic, action):
             "testpoints": len(model.testpoints),
             "issues": len(model.issues),
             "reviews": len(model.reviews),
-            "candidate_count": len(candidates),
-            "views": list(names[1:]) if action != "validate" else [],
+            "candidate_count": candidate_count,
+            "views": views,
             "notice": notice + "仅核对记录、引用和采证，不代表语义已签核或芯片已验证。",
         }
     except ValidationError as exc:
@@ -405,6 +392,8 @@ def run_model(root, module, config, output_dir, *, generic, action):
         field = ".".join(map(str, first["loc"])) or artifact
         error = f"{field}: {first['msg']}"
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        if isinstance(exc, ModelViewError):
+            artifact = f'{output_dir}/{exc.filename}'
         error = str(exc)
     return {
         "ok": False,
@@ -415,27 +404,30 @@ def run_model(root, module, config, output_dir, *, generic, action):
     }
 
 
-class RTL2SpecModelChecker(Checker):
+class RTL2SpecModelChecker(TimedChecker):
     """Check the graph or both projections plus their navigation without writing files."""
 
-    def __init__(self, module, config, output_dir, kind, phase, cfg=None):
+    def __init__(self, module, config, output_dir, kind, analysis=False, cfg=None):
         super().__init__()
-        if phase not in {"validate", "check"} or kind not in {"generic", "xiangshan"}:
-            raise ValueError("Expected validate/check phase and generic/xiangshan kind")
+        if kind not in {"generic", "xiangshan"} or type(analysis) is not bool:
+            raise ValueError("Expected generic/xiangshan kind and boolean analysis")
         model_files(module)
         self.module, self.config, self.output_dir = module, config, output_dir
-        self.generic, self.phase = kind == "generic", phase
+        self.phase = "model"
+        self.generic, self.analysis = kind == "generic", analysis
         self.cfg = cfg
 
     def do_check(self, is_complete: bool = False, **kwargs):
-        """核验当前采证、模型引用，以及发布阶段两份文档和索引是否与模型一致。"""
+        """核验采证、模型引用、验证计划和双向索引；设计正文在下一阶段撰写。"""
         result = run_model(
             Path(self.workspace).resolve(),
             self.module,
             self.config,
             self.output_dir,
             generic=self.generic,
-            action=self.phase,
+            action="check",
+            analysis=self.analysis,
+            preview=False,
         )
         return result["ok"], result
 
@@ -449,6 +441,8 @@ def main():
     parser.add_argument("module")
     parser.add_argument("config")
     parser.add_argument("--output", default="outputs")
+    parser.add_argument("--preview", action="store_true", help="Include a model-only design preview in an isolated workspace")
+    parser.add_argument("--analysis", action="store_true", help="Use the XiangShan FM analysis capture")
     args = parser.parse_args()
     try:
         result = run_model(
@@ -458,6 +452,8 @@ def main():
             args.output,
             generic=args.kind == "generic",
             action=args.action,
+            preview=args.preview,
+            analysis=args.analysis,
         )
     except ValueError as exc:
         parser.error(str(exc))

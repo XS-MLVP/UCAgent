@@ -27,7 +27,7 @@ def sketch_fence(token):
     return token.type == 'fence' and token.info.strip().lower().split()[:1] == ['rtl-sketch']
 
 
-def reference_sketches(design, tokens, plan):
+def reference_sketches(design, tokens):
     """Require exactly one adjacent sketch per gap, in row order, using only local evidence."""
     fences = {token.map[0]: token for token in diagram_tokens(tokens) if sketch_fence(token)}
     header = CONTRACT['figure_gap_header']
@@ -36,7 +36,7 @@ def reference_sketches(design, tokens, plan):
     tables = sorted((table for group in tables_by_section(design).values() for table in group
                      if table['header'] == header and table['rows']), key=lambda table: table['line'])
     lines = design.splitlines()
-    rows = contract_rows(plan)
+    rows = contract_rows(design)
     evidence = {row['cells'][0] for row in rows['evidence']}
     active = {row['cells'][0] for row in rows['open'] if row['cells'][4] in {'Open', 'Deferred'}}
     sketches = []

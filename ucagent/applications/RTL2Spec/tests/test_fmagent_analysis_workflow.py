@@ -81,21 +81,21 @@ def test_analysis_evidence_reuse_and_downstream_references(hierarchy_workspace, 
     assert (root / ".ucagent/skills").exists() is skill
     assert {"ListSkill", "SetSkillUsage"} <= set(agent.cfg.tools.selected_tools)
     assert len(stages[0].skill_list) == int(skill)
-    assert len(stages[2].skill_list) == 2 * int(skill)
+    assert len(stages[2].skill_list) == len(stages[3].skill_list) == int(skill)
     assert agent.cfg.stage[0].force_use_skill is False
-    assert agent.cfg.stage[2].force_use_skill is False
+    assert agent.cfg.stage[3].force_use_skill is False
     assert '架构图' in agent.cfg.stage[0].task[0]
-    drafting = '\n'.join(agent.cfg.stage[2].task)
+    drafting = '\n'.join(agent.cfg.stage[3].task)
     assert '面向新手' in drafting and 'xiangshan-arch' in drafting
-    assert 'guide_doc/xiangshan_input_guide.md' in agent.cfg.stage[2].reference_files
+    assert 'guide_doc/xiangshan_input_guide.md' in agent.cfg.stage[3].reference_files
     assert all(term in drafting for term in ('术语与缩写', '微架构与分工', '接口概述', '本地 SVG',
-                                              '功能和特性描述', '接口和数据流', '四级 P-*', '行为依据', '附录', 'fill_ports', '以本次 RTL 为准'))
-    assert len(agent.cfg.stage[2].output_files) == 3
-    assert len(agent.cfg.stage[4].output_files) == 7
-    review_inputs = agent.cfg.stage[3].reference_files
+                                              '功能和特性描述', '接口和数据流', '四级 BEH-*', '行为依据', '附录', 'fill_ports', '以本次 RTL 为准'))
+    assert len(agent.cfg.stage[3].output_files) == 2
+    assert len(agent.cfg.stage[5].output_files) == 9
+    review_inputs = agent.cfg.stage[4].reference_files
     assert any(name.endswith("_design_document_zh.md") for name in review_inputs)
     assert any(name.endswith("_verification_plan_zh.md") for name in review_inputs)
-    assert "guide_doc/fmagent_analysis_guide.md" in agent.cfg.stage[2].reference_files
+    assert "guide_doc/fmagent_analysis_guide.md" in agent.cfg.stage[3].reference_files
     assert "guide_doc/fmagent_analysis_guide.md" in review_inputs
     tool = next(tool for tool in agent.test_tools if tool.name == "RTL2SpecCommand")
     assert set(tool.args_schema.model_json_schema()['properties']['action']['enum']) - set(
@@ -116,7 +116,7 @@ def test_analysis_evidence_reuse_and_downstream_references(hierarchy_workspace, 
         assert set(references) <= set(stage.reference_files)
     scaffold = tool._run("scaffold", "Sbuffer")
     assert scaffold["ok"], scaffold
-    for path in agent.cfg.stage[2].output_files:
+    for path in agent.cfg.stage[3].output_files:
         assert (root / path).is_file()
     draft(root)
     design, _, _ = artifact_paths(root, 'Sbuffer')
@@ -136,11 +136,11 @@ def test_analysis_evidence_reuse_and_downstream_references(hierarchy_workspace, 
         assert any(issue['rule'] == 'PORT_FIELDS' for issue in result['observed']), result
         design.write_text(text)
     for index, stage in enumerate(stages[2:], 2):
-        if index == 3:
+        if index == 4:
             result = tool._run('review', 'Sbuffer')
             assert result['ok'] and 'reset_observation' in result, result
             complete_review(root, analysis=fmagent_workflow.FMAgentAnalysisSettings())
-        elif index == 4:
+        elif index == 5:
             result = tool._run('finalize', 'Sbuffer')
             assert result['ok'], result
         for name in stage.reference_files:
@@ -330,5 +330,5 @@ def test_existing_tool_factory_keeps_original_schema(workspace, selector, monkey
         fact = dict(kind='assignment', lhs=lhs, rhs=rhs, process=process, operator=operator, event=event,
                     guards=guards, evidence=[dict(path=path, start_line=line, end_line=line)])
         with pytest.raises(ValueError, match='assignment, guard or event contradicts the cited RTL'):
-            validate_behavior_facts(workspace, [dict(id='P-FORWARD', fact_status='asserted', facts=[fact])],
+            validate_behavior_facts(workspace, [dict(id='BEH-FORWARD', fact_status='asserted', facts=[fact])],
                                     baseline, workspace / 'outputs/semantic_review.json')

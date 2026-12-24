@@ -45,7 +45,7 @@ def runtime_probe(import_root, workspace):
 
 
 def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout(tmp_path):
-    """Both build routes ship and resolve only the bundled ToffeeUT workflow."""
+    """Both build routes ship the ToffeeUT workflow and the DVSpec plugin."""
     source = tmp_path / "source"
     source.mkdir()
     for name in ("pyproject.toml", "MANIFEST.in", "LICENSE", "NOTICE.md", "README.en.md"):
@@ -86,7 +86,7 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
             runtime_roots = [source / "ucagent" / path for path in (
                 "core/backends/assets", "core/locales", "launcher/presets", "scripts",
                 "interfaces/server/static", "interfaces/server/templates", "interfaces/terminal/tui/styles",
-                "applications/ToffeeUT/src")]
+                "applications/ToffeeUT/src", "applications/DVSpec/src")]
             for directory in runtime_roots:
                 for file in directory.rglob("*"):
                     if (not file.is_file() or metadata_dir in file.parents or "__pycache__" in file.parts
@@ -98,6 +98,10 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
             assert not any(name.startswith("ucagent/applications/" + plugin + "/") for name in names
                            for plugin in ("Formal", "DesignWithPPA", "RTL2Spec", "ACT4", "UnitTest"))
             assert not any(name.startswith("ucagent/applications/ToffeeUT/tests/") for name in names)
+            assert not any(name.startswith("ucagent/applications/DVSpec/tests/") for name in names)
+            for document in ("README.md", "docs/integration.md"):
+                member = f"ucagent/applications/DVSpec/{document}"
+                assert archive.read(member) == (source / member).read_bytes()
             assert not any('/ToffeeUT/src/ucagent_toffee_ut.egg-info/' in name for name in names)
             assert not any("/__pycache__/" in name for name in names)
             archive.extractall(installed)
@@ -131,7 +135,24 @@ workspace = Path.cwd() / 'workspace'
 workspace.mkdir()
 task = resolve_task_configuration(workspace, 'DUT')
 assert task.workflow_ref == 'toffee-ut:ut' and task.output == 'ut_project'
-assert [item.plugin.name for item in task.plugins] == ['toffee-ut']
+assert [item.plugin.name for item in task.plugins] == ['dvspec', 'toffee-ut']
+reference = load_plugin('dvspec').plugin
+assert reference.kind == 'plugin' and reference.root.is_relative_to(root)
+assert reference.root == root / 'applications/DVSpec'
+from dvspec import SPEC, DESIGN_TEMPLATE, PLAN_TEMPLATE
+from dvspec.reader import ReadDVSpec
+from dvspec.verification_model import parse_model
+from dvspec.model_views import render_views
+assert (SPEC / 'Model/schema.yaml').is_file()
+overview = ReadDVSpec().invoke({})
+assert overview['path'] == 'README.md'
+assert overview['content'] == '\\n'.join((reference.root / 'README.md').read_text().splitlines()[:40])
+assert DESIGN_TEMPLATE.is_file() and PLAN_TEMPLATE.is_file()
+example = SPEC / 'Model/example'
+raw = (example / 'GenericBlock_model.yaml').read_text()
+for name, content in render_views(parse_model(raw), raw).items():
+    assert content == (example / name).read_text()
+assert 'DVSpec' in reference.launch_hooks.cli_help()
 assert 'unittest' not in available_plugin_names()
 from ucagent.interfaces.cli.arguments import get_args
 assert get_args(['toffee-ut', 'workspace', 'DUT']).applications == ['toffee-ut']
@@ -153,6 +174,9 @@ def test_standalone_plugin_builds_from_checkout_and_complete_sdist(tmp_path, nam
     """License roots survive both source-checkout and published-sdist build layouts."""
     repository = tmp_path / "repository"
     project = repository / "ucagent/applications" / name
+    if name == "RTL2Spec":
+        reference = ROOT / "ucagent/applications/DVSpec"
+        shutil.copytree(reference, project.parent / "DVSpec", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(ROOT / "ucagent/applications" / name, project,
                     ignore=shutil.ignore_patterns("__pycache__", ".venv", "build", "*.egg-info"))
     (repository / "ucagent/__init__.py").touch()
@@ -165,6 +189,15 @@ def test_standalone_plugin_builds_from_checkout_and_complete_sdist(tmp_path, nam
     with tarfile.open(sdist) as archive:
         archive.extractall(unpacked, filter="data")
     standalone = next(unpacked.iterdir())
+    if name == "RTL2Spec":
+        assert "(standards/DVSpec/README.md)" in (standalone / "README.md").read_text()
+        assert "(../DVSpec/README.md)" in (project / "README.md").read_text()
+        bundled = standalone / "standards/DVSpec"
+        expected = {Path("README.md"), Path("docs/integration.md")}
+        expected.update(path.relative_to(reference) for path in (reference / "src/dvspec/spec").rglob("*") if path.is_file())
+        assert {path.relative_to(bundled) for path in bundled.rglob("*") if path.is_file()} == expected
+        for relative in expected:
+            assert (bundled / relative).read_bytes() == (reference / relative).read_bytes()
     build_artifact(standalone, "wheel")
     for policy in ("LICENSE", "NOTICE.md"):
         assert (standalone / policy).read_bytes() == (ROOT / policy).read_bytes()

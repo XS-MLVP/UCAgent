@@ -28,7 +28,7 @@ UCAgent/ucagent/applications/RTL2Spec/
 │   ├── workflows/               # 工作流 YAML
 │   ├── launch_configs/          # 用户启动配置模板
 │   ├── guide_doc/               # 阶段指南、必需规则与完整成品示例
-│   ├── templates/               # 草稿阶段使用的三份文档骨架
+│   ├── templates/               # RTL2Spec 质量报告骨架
 │   ├── assets/                  # 工具使用的字段与验收文本
 │   └── skills/                  # 供选定工作流使用的可选分析方法
 ├── examples/GenericBlock/       # 可直接捕获的参数化 RTL 示例
@@ -53,6 +53,8 @@ UCAgent/ucagent/applications/RTL2Spec/
 | `sv_frontend.py` | 通过 pyslang 解析/展开端口类型，从语法树提取受限赋值、条件与事件并比较 HDL token |
 | `review.py` | 逐行为复核契约、当前工件验收记录和失效检查 |
 | `documents.py` | Markdown 解析、Mermaid 围栏、模板结构和事实元数据 |
+| `_standard.py`、`delivery.py` | 定位内置 DVSpec 公共库，为生成的文档加上交付标记 |
+| `model_workflow.py`、`knowledge_mapping.py` | 将采证结果填入模型，按实际驱动和端口实例化候选，发布前回查证据 |
 | `contracts.py` | 规范字段、跨表追溯、源位置与签核声明的确定性检查 |
 | `validation.py` | 组合产物检查并返回诊断 |
 | `repository.py` | 仓库文档链接、模板资源及打包声明检查 |
@@ -61,9 +63,13 @@ UCAgent/ucagent/applications/RTL2Spec/
 
 - 发行包依赖与 `requires_ucagent` 均声明 `UCAgent>=2.0.0,<2.4.5`。本分支工作流通过 `multi.sub.roles.worker` 授权 `RTL2SpecCommand`，UCAgent 2.4.5 不再接受该字段。提升上限前须实测工作流启动和工具授权，不能只检查插件发现。单元测试接续还依赖当前核心提供的 `toffee-ut:ut`、Picker 编译接口与所选仿真器支持。
 - 格式或行为变化时，同步工作流、guide_doc、模板、Checker 和相关测试；阶段所需规范文件列入 `reference_files`。修改资源后用新工作区验证。
-- 写作规则维护在[设计写作指南](../src/rtl2spec/guide_doc/design_document_guide.md)、[验证计划写作指南](../src/rtl2spec/guide_doc/verification_plan_guide.md)、[设计模板](../src/rtl2spec/templates/design_document_zh.md)和[验证计划模板](../src/rtl2spec/templates/verification_plan_zh.md)。两份模板共享结构版本，独立于插件版本。
-- `tests/fixtures/Sbuffer_design_document_zh.md` 与 `tests/fixtures/Sbuffer_verification_plan_zh.md` 是同一合成 RTL 的配套样例。模板结构变化时同步审阅两份样例；测试样例随 sdist 发布；运行指南中的完整教学例与其保持结构一致。
+- [设计和计划模板](../README.md#查看生成结果)在 DVSpec 中维护。[写作指南](../src/rtl2spec/guide_doc/design_document_guide.md)说明如何用实际证据填写设计正文。验证计划和索引从 [DVSpec 模型](../src/rtl2spec/guide_doc/verification_model.md)生成，不直接编辑。
+- `tests/fixtures/Sbuffer_design_document_zh.md` 用于检查图文结构，测试从捕获的 RTL 构建模型并生成配套计划。[DVSpec 示例](reference.md#dvspec)展示离线模型预览；仅在独立工作区用 `python -m rtl2spec.model_workflow render <workspace> generic GenericBlock Generic --preview` 额外输出简版设计，主流程保留 AI 编写的设计正文。
 - 提交维护源码、文档和测试；输入、产物和工具缓存放在独立工作区，不修改 XiangShan 源码来迁就工具。
+
+### 核对 DVSpec 实现
+
+字段、类型、知识库配对和跨对象引用由 `dvspec.verification_model.parse_model()` 检查；实际源码、端口、覆盖范围和候选由[发布校验](../src/rtl2spec/model_workflow.py)检查。修改标准时，在仓库根目录运行 `python -m pytest -q ucagent/applications/DVSpec/tests ucagent/applications/RTL2Spec/tests/test_verification_model.py`，同时核对字段表、Schema、示例、运行指南与发布结果。
 
 ## 开发与验证
 
@@ -80,7 +86,7 @@ make template-check
 git diff --check
 ```
 
-`make` 使用 `python3`，请从装有核心和开发依赖的环境调用。它显式从插件目录的 `src` 加载代码。测试使用临时源码夹具，无需下载 XiangShan；`template-check` 检查设计文档与验证计划的模板版本是否一致，并解析两份模板的 Markdown 和 Mermaid 围栏，不需要 Node.js、浏览器或网络。影响生成行为时，还需选一个真实模块在干净工作区验证。端口展开与赋值事实测试调用真实 pyslang，不用正则或模拟解析器代替。
+`make` 使用 `python3`，请从装有核心和开发依赖的环境调用。它显式从插件目录的 `src` 加载代码。测试使用临时源码夹具，无需下载 XiangShan；`template-check` 检查设计模板版本，并解析设计和质量报告模板，不需要 Node.js、浏览器或网络。影响生成行为时，还需选一个真实模块在干净工作区验证。端口展开与赋值事实测试调用真实 pyslang，不用正则或模拟解析器代替。
 
 按改动风险选择测试，提交前运行完整插件测试：
 
@@ -115,19 +121,19 @@ rtl2spec --help
 python -I -m pytest -q --import-mode=append -o pythonpath=''
 ```
 
-默认构建先生成 sdist，再从 sdist 构建 wheel。wheel 包含代码、脚本、工作流、启动配置模板及 guide_doc，并注册 `rtl2spec` 命令；sdist 还包含清单、`docs/`、示例和测试。恢复源码开发时重新执行可编辑安装。
+默认构建先生成 sdist，再从 sdist 构建 wheel。wheel 包含代码、脚本、工作流、启动配置模板及 guide_doc，并注册 `rtl2spec` 命令；sdist 还包含清单、`docs/`、示例和测试。构建 sdist 时从同仓 DVSpec 插件复制标准到 `standards/DVSpec/`，便于离线查阅和测试。只在 DVSpec 插件中维护规范原文。恢复源码开发时重新执行可编辑安装。
 
-将 `dist/ucagent_rtl2spec-*.whl` 单独交给使用者即可，无需复制 UCAgent 仓库。验证独立安装时，在仓库外的新虚拟环境按 [pip 安装说明](../README.md#从-pip-安装与使用)安装该 wheel，不加 `--no-deps`，由 pip 解析核心和应用依赖。清除 `PYTHONPATH`，运行 `ucagent --validate-plugin rtl2spec`、`rtl2spec --init generic` 和 `rtl2spec fmagent status`，确认工作流和配置模板可加载、绑定路径指向用户目录。未安装 FM-Agent 时，`status` 返回 1 是预期结果。
+应用 wheel 不包含 DVSpec 的实现。请在同一仓库根目录用 `python -m build --wheel` 构建配套核心。验证独立安装时，在仓库外的新虚拟环境按 [pip 安装说明](../README.md#从-pip-安装与使用)安装两个 wheel。清除 `PYTHONPATH`，运行 `ucagent --validate-plugin rtl2spec`、`rtl2spec --init generic` 和 `rtl2spec fmagent status`，确认工作流和配置模板可加载、绑定路径指向用户目录。未安装 FM-Agent 时，`status` 返回 1 是预期结果。
 
-检查 wheel 中的 `sv_frontend.py`、`assets/artifact_templates.json`、文档模板、Skill、运行指南和工作流均可加载。普通本地目录安装通过 `direct_url.json` 定位源码；独立安装的配置位置见 [FM-Agent 管理](reference.md#fm-agent-管理)。
+检查应用 wheel 中的 `sv_frontend.py`、`assets/artifact_templates.json`、质量报告模板、Skill、运行指南和工作流均可加载。普通本地目录安装通过 `direct_url.json` 定位源码；独立安装的配置位置见 [FM-Agent 管理](reference.md#fm-agent-管理)。
 
 插件沿用 UCAgent 根目录的 [Apache-2.0 许可证](https://github.com/XS-MLVP/UCAgent/blob/main/LICENSE)；发行包包含构建时复制的许可证和版权声明。打包规则见 [UCAgent 插件开发文档](https://github.com/XS-MLVP/UCAgent/blob/main/docs/content/03_develop/09_plugins.md#发行包中的许可证)。
 
 ## 方法来源
 
-Coverage 方法参考 Verification Academy《Coverage Cookbook》（2013-08-21 快照），适用原则见[验证计划写作指南](../src/rtl2spec/guide_doc/verification_plan_guide.md#从行为写检查点)。引入外部材料时记录来源与用途，并确认许可和再分发条件。
+Coverage 方法参考 Verification Academy《Coverage Cookbook》（2013-08-21 快照），适用原则见[验证计划核对指南](../src/rtl2spec/guide_doc/verification_plan_guide.md#从行为确定验证目标)。引入外部材料时记录来源与用途，并确认许可和再分发条件。
 
-设计文档字段参考了 [XS-MLVP/spec_generator 的 chip-design-document 模板](https://github.com/XS-MLVP/spec_generator/blob/feat/chip-dv-spec-workflow/templates/chip-design-document/chip_design_document_template_zh.md)，仅吸收职责边界、事务模型、验证架构、形式化执行条件和场景字段；证据、相关模块源码记录、图解和固定附录契约仍以本插件模板为准。
+设计文档字段参考了 [XS-MLVP/spec_generator 的 chip-design-document 模板](https://github.com/XS-MLVP/spec_generator/blob/feat/chip-dv-spec-workflow/templates/chip-design-document/chip_design_document_template_zh.md)，仅吸收职责边界、事务模型、验证架构、形式化执行条件和场景字段；证据、相关模块源码记录、图解和固定附录契约按 DVSpec 设计模板和本应用采证要求核对。
 
 绘图 Skill 选型时核对了 [softaworks/agent-toolkit 的 mermaid-diagrams](https://github.com/softaworks/agent-toolkit/tree/3027f20f3181758385a1bb8c022d4041dfb4de84/skills/mermaid-diagrams)（MIT）。它适合从读者问题选软件图形，但不约束 RTL 采样、电平、证据追溯或专家包。这里采用本应用自己的 `evidence-figures`，未复制上游内容或安装第三方 Skill。`figures.py` 只接受有限的声明式图源，不调用浏览器或在线服务。
 

@@ -283,7 +283,7 @@ def test_application_resolves_in_workspace_with_templated_plugin_paths(tmp_path,
         args = get_args(["toffee-ut", str(workspace), "DUT", "--config", str(config), *selection])
         prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
         assert prepared.workflow_ref == "toffee-ut:ut"
-        assert [item.plugin.name for item in prepared.plugins] == ["toffee-ut"]
+        assert [item.plugin.name for item in prepared.plugins] == ["dvspec", "toffee-ut"]
 
 
 def test_reserved_application_name_can_be_used_as_workspace():

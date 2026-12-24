@@ -5,10 +5,11 @@ import re
 
 import pytest
 
-from conftest import RTL, complete_review, draft
+from conftest import RTL, complete_review, draft, fixture_model
 from rtl2spec.contracts import contract_rows
 from rtl2spec.documents import artifact_paths, update_metadata
 from rtl2spec.generic_evidence import generate_generic
+from dvspec.model_yaml import dump_model, load_yaml_record
 from rtl2spec.review import finalize
 from rtl2spec.validation import validate
 
@@ -77,8 +78,8 @@ def test_editing_scaffold_cannot_authorize_wrong_appendix_facts(request, workflo
 
 
 @pytest.mark.parametrize('table,column,value,rule', [
-    ('plan',6,'','TABLE_FIELDS'),
-    ('plan',0,'P9','PLAN_FIELDS'),
+    ('evidence',4,'','TABLE_FIELDS'),
+    ('open',4,'Pass','STATUS_VALUE'),
     ('ports',2,'TODO','PLACEHOLDER'),
     ('ports',1,'undefined.bus','INTERFACE_UNDEFINED'),
     ('ports',6,'N/A','PORT_FIELDS'),
@@ -88,25 +89,11 @@ def test_editing_scaffold_cannot_authorize_wrong_appendix_facts(request, workflo
     ('evidence',2,'outputs/evidence/Sbuffer.sv:8-2','SOURCE_LOCATION'),
     ('evidence',2,'inputs/Sbuffer/unregistered.sv:1','SOURCE_LOCATION'),
     ('evidence',2,'no location','EVIDENCE_LOCATION'),
-    ('plan',8,'COV-NORMAL / CASE-MISSING','ID_UNDEFINED'),
-    ('ck_trace',1,'FC-RECOVERY','CK_TRACE'),
-    ('ck_trace',5,'CASE-BOUNDARY','CK_TRACE'),
-    ('ck_trace',6,'COV-BOUNDARY','CK_TRACE'),
-    ('fc_trace',1,'FG-RECOVERY','FC_TRACE'),
-    ('fc_trace',4,'2','FC_TRACE_ROWS'),
-    ('coverage',8,'Covered','STATUS_VALUE'),
-    ('properties',4,'Proved','STATUS_VALUE'),
-    ('properties',5,'Closed','SIGNOFF_EVIDENCE'),
-    ('properties',1,'Proof','PROPERTY_TYPE'),
-    ('properties',4,'Implemented','PROPERTY_TRACE'),
-    ('signoff',1,'Pass','SIGNOFF_EVIDENCE'),
 ])
 def test_machine_fields_reject_invalid_values(current, table, column, value, rule):
     """Each failure reports the precise artifact, line and repairable contract rule."""
     design, _, _ = artifact_paths(current, 'Sbuffer')
-    if table != 'ports':
-        design = artifact_paths(current, 'Sbuffer')[1]
-    index = 2 if table == 'signoff' else 0
+    index = 0
     design.write_text(set_cell(design.read_text(), table, column, value, index))
     result = validate(current, 'Sbuffer', 'Generic', 'draft', generic=True)
     assert not result['ok'], result
@@ -118,30 +105,26 @@ def test_machine_fields_reject_invalid_values(current, table, column, value, rul
 @pytest.mark.parametrize('mutation,rule', [
     ('missing_behavior_fields','BEHAVIOR_FIELD'), ('bare_inapplicability','BEHAVIOR_FIELD'),
     ('placeholder','PLACEHOLDER'), ('renamed_header','TABLE_HEADER'),
-    ('duplicate_evidence','ID_DUPLICATE'), ('duplicate_coverage','ID_DUPLICATE'),
+    ('duplicate_evidence','ID_DUPLICATE'),
     ('missing_open','ID_UNDEFINED'), ('fake_definition_in_note','ID_UNDEFINED'),
     ('extra_cell','TABLE_FIELDS'), ('empty_cell','TABLE_FIELDS'),
     ('duplicate_logical','INTERFACE_DUPLICATE'), ('report_claim','SIGNOFF_EVIDENCE'),
-    ('report_mismatch','REPORT_STATUS'),
 ])
 def test_structural_defects_block_acceptance(current, mutation, rule):
     """A freshly prepared semantic review cannot launder deterministic document defects."""
     design, _, report = artifact_paths(current, 'Sbuffer')
     text = design.read_text()
-    if mutation in {'renamed_header','duplicate_coverage','extra_cell','empty_cell','duplicate_evidence','missing_open'}:
-        design = artifact_paths(current, 'Sbuffer')[1]
-        text = design.read_text()
     original = text
     if mutation == 'missing_behavior_fields':
-        text = re.sub(r'(#### P-FORWARD[^\n]*\n).*?(?=\n# 接口描述、时钟与复位)', r'\1\n', text, flags=re.S)
+        text = re.sub(r'(#### BEH-FORWARD[^\n]*\n).*?(?=\n# 接口描述、时钟与复位)', r'\1\n', text, flags=re.S)
     elif mutation == 'bare_inapplicability':
         text = re.sub(r'\*\*操作与条件\*\*[^\n]+', '**操作与条件**：N/A', text)
     elif mutation == 'placeholder':
         text = re.sub(r'\*\*操作与条件\*\*[^\n]+', '**操作与条件**：[给出模式、初态、合法输入、发起方和接收条件。]', text)
     elif mutation == 'renamed_header':
-        text = text.replace('| 优先级 | FC | CK | Style |', '| Other | FC | CK | Style |')
+        text = text.replace('| Evidence ID | 类型 |', '| Other | 类型 |')
     elif mutation.startswith('duplicate_'):
-        key = {'duplicate_evidence':'evidence', 'duplicate_coverage':'coverage', 'duplicate_logical':'interfaces'}[mutation]
+        key = {'duplicate_evidence':'evidence', 'duplicate_logical':'interfaces'}[mutation]
         row = contract_rows(text)[key][0]
         lines = text.splitlines()
         lines.insert(row['line'], lines[row['line']-1])
@@ -149,19 +132,17 @@ def test_structural_defects_block_acceptance(current, mutation, rule):
     elif mutation == 'missing_open':
         row = contract_rows(text)['open'][0]
         lines = text.splitlines()
-        del lines[row['line']-1]
+        lines[row['line']-1] = '未解决 OPEN-FORMAL-01'
         text = '\n'.join(lines)+'\n'
     elif mutation == 'fake_definition_in_note':
-        text += '\n- CK-NOTE: mentions cannot define checks outside Testplan.\n'
+        text += '\n- BEH-NOTE: mentions cannot define behaviors.\n'
     elif mutation in {'extra_cell','empty_cell'}:
-        row = contract_rows(text)['plan'][0]
+        row = contract_rows(text)['evidence'][0]
         lines = text.splitlines()
         lines[row['line']-1] += ' extra |' if mutation == 'extra_cell' else ''
-        text = '\n'.join(lines)+'\n' if mutation == 'extra_cell' else set_cell(text,'plan',7,'')
+        text = '\n'.join(lines)+'\n' if mutation == 'extra_cell' else set_cell(text,'evidence',4,'')
     elif mutation == 'report_claim':
         report.write_text(report.read_text()+'\n| Item | Status | Evidence |\n| --- | --- | --- |\n| Formal / assertion | Pass | An authored claim |\n')
-    elif mutation == 'report_mismatch':
-        report.write_text(report.read_text()+'\n| Item | Status | Evidence |\n| --- | --- | --- |\n| Testplan | Pass | An authored claim |\n')
     assert text != original or mutation.startswith('report_')
     design.write_text(text)
     complete_review(current, 'Sbuffer', 'Generic', generic=True)
@@ -173,7 +154,7 @@ def test_structural_defects_block_acceptance(current, mutation, rule):
 
 def test_reasoned_inapplicability_and_empty_open_table_are_valid(current):
     """Do not invent open problems or disallow prose explanations for absent features."""
-    _, plan, _ = artifact_paths(current, 'Sbuffer')
+    plan, _, _ = artifact_paths(current, 'Sbuffer')
     lines = [line for line in plan.read_text().splitlines() if not line.startswith('| `OPEN-FORMAL-01` |')]
     plan.write_text('\n'.join(lines).replace('OPEN-FORMAL-01','未运行，无本次待关闭问题'))
     result = validate(current, 'Sbuffer', 'Generic', 'draft', generic=True)
@@ -186,6 +167,8 @@ def test_shared_logical_mapping_and_extra_prose_tables_are_valid(current):
     text = set_cell(design.read_text(), 'ports', 1, 'control.reset', 0)
     text += '\n| Note | Value |\n| --- | --- |\n| HDL expression | `data[7:0]` and `a \\| b` |\n'
     design.write_text(text)
+    fixture_model(current, 'Sbuffer')
+    update_metadata(current, 'Sbuffer', 'Generic', generic=True)
     result = validate(current, 'Sbuffer', 'Generic', 'draft', generic=True)
     assert result['ok'], result
 
@@ -193,24 +176,18 @@ def test_shared_logical_mapping_and_extra_prose_tables_are_valid(current):
 def test_many_to_many_checks_and_source_range_formats_are_valid(current):
     """Allow shared checks, scenarios and coverage without requiring one-to-one mappings."""
     design, _, _ = artifact_paths(current, 'Sbuffer')
-    text = design.read_text().replace('# 接口描述、时钟与复位', '''#### P-SECOND：共同转发约束
+    text = design.read_text().replace('# 接口描述、时钟与复位', '''#### BEH-SECOND：共同转发约束
 
 **操作与条件**：已知输入稳定，沿用组合转发路径。
 
 **时序与结果**：组合稳定后，输出与输入一致。
 
 # 接口描述、时钟与复位''')
-    design.write_text(text.replace('| P-FORWARD | E-RTL-01 |', '| P-FORWARD | E-RTL-01 |\n| P-SECOND | E-RTL-01 |', 1))
-    plan = artifact_paths(current, 'Sbuffer')[1]
-    text = set_cell(plan.read_text(), 'plan', 4, 'P-FORWARD, P-SECOND', 1)
-    text = set_cell(text, 'fc_trace', 3, 'P-FORWARD, P-SECOND', 1)
-    text = set_cell(text, 'plan', 8, 'COV-NORMAL, COV-BOUNDARY / CASE-NORMAL, CASE-BOUNDARY', 1)
-    text = set_cell(text, 'ck_trace', 5, 'CASE-NORMAL, CASE-BOUNDARY', 1)
-    text = set_cell(text, 'ck_trace', 6, 'COV-NORMAL, COV-BOUNDARY', 1)
-    plan.write_text(text)
+    design.write_text(text.replace('| BEH-FORWARD | E-RTL-01 |', '| BEH-FORWARD | E-RTL-01 |\n| BEH-SECOND | E-RTL-01 |', 1))
     text = set_cell(design.read_text(), 'ports', 3, '[declaration](evidence/Sbuffer.sv#L3-L4)', 0)
-    plan.write_text(set_cell(plan.read_text(), 'evidence', 2, '`outputs/evidence/Sbuffer.sv:2-8`'))
-    design.write_text(text)
+    design.write_text(set_cell(text, 'evidence', 2, '`outputs/evidence/Sbuffer.sv:2-8`'))
+    fixture_model(current, 'Sbuffer')
+    update_metadata(current, 'Sbuffer', 'Generic', generic=True)
     result = validate(current, 'Sbuffer', 'Generic', 'draft', generic=True)
     assert result['ok'], result
 
@@ -220,15 +197,15 @@ def test_review_requires_current_behavior_plan_links(current):
     complete_review(current, 'Sbuffer', 'Generic', generic=True)
     path = current/'outputs/semantic_review.json'
     value = json.loads(path.read_text())
-    value['behaviors'][0]['checks']['verification_plan']['coverage_ids'] = ['COV-RECOVERY']
+    value['behaviors'][0]['checks']['verification_plan']['bindings'][0]['bins'] = ['CP-DATA.high']
     path.write_text(json.dumps(value))
     result = validate(current, 'Sbuffer', 'Generic', 'review', generic=True)
-    assert not result['ok'] and 'selected Testplan' in result['error'], result
+    assert not result['ok'] and 'bindings' in result['error'], result
 
 
 def test_review_pass_and_closed_document_issue_do_not_claim_execution(current):
     """Names containing formal/coverage do not turn document reviews into tool execution."""
-    _, plan, report = artifact_paths(current, 'Sbuffer')
+    plan, _, report = artifact_paths(current, 'Sbuffer')
     text = plan.read_text()
     row = contract_rows(text)['open'][0]
     lines = text.splitlines()
@@ -239,15 +216,45 @@ def test_review_pass_and_closed_document_issue_do_not_claim_execution(current):
     assert result['ok'], result
 
 
-def test_multiple_fc_owners_are_valid_when_all_tables_agree(current):
-    """One CK and scenario may cover multiple functional groups without a one-owner rule."""
-    _, plan, _ = artifact_paths(current, 'Sbuffer')
-    text = set_cell(plan.read_text(), 'plan', 1, 'FC-INPUT-CONTRACT, FC-BEHAVIOR', 1)
-    text = set_cell(text, 'ck_trace', 1, 'FC-INPUT-CONTRACT, FC-BEHAVIOR', 1)
-    text = set_cell(text, 'fc_trace', 4, '1-2', 0)
-    text = text.replace('`FC-BEHAVIOR`, `CK-EVENT-RESULT` |', '`FC-INPUT-CONTRACT`, `FC-BEHAVIOR`, `CK-API-INPUT`, `CK-EVENT-RESULT` |')
-    plan.write_text(text)
-    assert validate(current, 'Sbuffer', 'Generic', 'draft', generic=True)['ok']
+@pytest.mark.parametrize('defect', ['missing', 'bad_priority', 'unknown_target_check', 'unknown_scenario',
+    'unknown_bin', 'duplicate_binding', 'orphan_bin', 'missing_source', 'wrong_config', 'wrong_rtl',
+    'source_digest', 'foreign_behavior', 'missing_candidate_review', 'missing_trace', 'trace_edit', 'plan_edit'])
+def test_machine_contract_blocks_document_acceptance(current, defect):
+    folder = current / 'outputs'
+    model = folder / 'Sbuffer_model.yaml'
+    data = load_yaml_record(model.read_text())
+    target = data['testpoints']['TP-DATA']
+    binding = target['bindings'][0]
+    if defect == 'bad_priority':
+        target['priority'] = 'P9'
+    elif defect.startswith('unknown_'):
+        field = {'unknown_target_check': 'check', 'unknown_scenario': 'scenario', 'unknown_bin': 'bins'}[defect]
+        binding[field] = {'check': 'BEH-FORWARD.unknown', 'scenario': 'SCN-UNKNOWN', 'bins': ['CP-DATA.high']}[field]
+    elif defect == 'duplicate_binding':
+        target['bindings'].append(binding)
+    elif defect == 'orphan_bin':
+        binding.pop('bins')
+    elif defect == 'missing_source':
+        data['sources'].clear()
+    elif defect == 'wrong_config':
+        data['config'] = 'Other'
+    elif defect == 'wrong_rtl':
+        data['rtl_sha256'] = '0' * 64
+    elif defect == 'source_digest':
+        data['sources']['SRC-RTL']['sha256'] = '1' * 64
+    elif defect == 'foreign_behavior':
+        data['behaviors']['BEH-FOREIGN'] = data['behaviors'].pop('BEH-FORWARD')
+    elif defect == 'missing_candidate_review':
+        data['scenario_reviews'] = []
+    if defect in {'missing', 'missing_trace'}:
+        (model if defect == 'missing' else folder / 'Sbuffer_trace.md').unlink()
+    elif defect in {'trace_edit', 'plan_edit'}:
+        path = folder / ('Sbuffer_trace.md' if defect == 'trace_edit' else 'Sbuffer_verification_plan_zh.md')
+        path.write_text(path.read_text() + 'unaudited result')
+    else:
+        model.write_text(dump_model(data))
+    result = validate(current, 'Sbuffer', 'Generic', 'draft', generic=True)
+    assert not result['ok'] and 'model_render' in result['next_action'], result
 
 
 def test_equivalent_original_and_preprocessed_port_locations(current):
@@ -262,10 +269,8 @@ def test_equivalent_original_and_preprocessed_port_locations(current):
 
 def test_absent_verification_modes_allow_explained_not_applicable(current):
     """Inapplicable modes need no fake execution receipts or manufactured results."""
-    _, plan, _ = artifact_paths(current, 'Sbuffer')
-    text = set_cell(plan.read_text(), 'signoff', 1, 'NotApplicable', 2)
-    text = set_cell(text, 'signoff', 2, 'Only documentation is in scope; no formal harness is requested', 2)
-    plan.write_text(text)
+    report = artifact_paths(current, 'Sbuffer')[2]
+    report.write_text(report.read_text() + '\n| Item | Status | Evidence |\n| --- | --- | --- |\n| Formal / assertion | NotApplicable | No formal harness in scope |\n')
     assert validate(current, 'Sbuffer', 'Generic', 'draft', generic=True)['ok']
 
 
@@ -274,8 +279,6 @@ def test_empty_parameter_state_and_optional_scenario_tables(current):
     design, _, _ = artifact_paths(current, 'Sbuffer')
     text = design.read_text()
     assert not contract_rows(text)['states'] and '# 内置寄存器' not in text
-    plan = artifact_paths(current, 'Sbuffer')[1]
-    plan.write_text(plan.read_text().split('### CASE-EXTRA', 1)[0])
     design.write_text(text)
     update_metadata(current, 'Sbuffer', 'Generic', generic=True)
     result = validate(current, 'Sbuffer', 'Generic', 'draft', generic=True)
@@ -310,26 +313,17 @@ def test_punctuation_is_not_an_inapplicability_reason(current, value):
     assert not result['ok'] and any(e.get('rule') == 'BEHAVIOR_FIELD' for e in result['observed'])
 
 
-def test_missing_signoff_activity_and_wrong_document_state_fail(current):
-    """Required status items cannot be hidden by deleting the row or contradicting control."""
-    design, _, _ = artifact_paths(current, 'Sbuffer')
-    plan = artifact_paths(current, 'Sbuffer')[1]
-    original = plan.read_text()
-    row = contract_rows(original)['signoff'][2]
-    lines = original.splitlines()
-    del lines[row['line']-1]
-    plan.write_text('\n'.join(lines)+'\n')
-    result = validate(current,'Sbuffer','Generic','draft',generic=True)
-    assert not result['ok'] and any(e.get('rule') == 'SIGNOFF_FIELDS' for e in result['observed'])
-    plan.write_text(original)
-    plan.write_text(original.replace('| 文档状态 | Draft |','| 文档状态 | Frozen |'))
-    result = validate(current,'Sbuffer','Generic','draft',generic=True)
-    assert not result['ok'] and any(e.get('rule') == 'DOCUMENT_STATE' for e in result['observed'])
+@pytest.mark.parametrize('replacement', ['', '| 文档状态 | Verified |'])
+def test_missing_or_invalid_document_state_fails(current, replacement):
+    design = artifact_paths(current, 'Sbuffer')[0]
+    design.write_text(design.read_text().replace('| 文档状态 | Draft |', replacement))
+    result = validate(current, 'Sbuffer', 'Generic', 'draft', generic=True)
+    assert not result['ok'] and any(issue.get('rule') == 'DOCUMENT_STATE' for issue in result['observed'])
 
 
 def test_closed_open_item_cannot_back_an_open_review(current):
     """Review records must refer to a currently unresolved entry in the canonical table."""
-    _, plan, _ = artifact_paths(current,'Sbuffer')
+    plan, _, _ = artifact_paths(current,'Sbuffer')
     plan.write_text(set_cell(plan.read_text(),'open',4,'Closed'))
     complete_review(current,'Sbuffer','Generic',generic=True)
     path=current/'outputs/semantic_review.json'
@@ -344,10 +338,10 @@ def test_closed_open_item_cannot_back_an_open_review(current):
 def test_malformed_identity_has_a_bounded_diagnostic(current, defect, rule):
     """Invalid behavior IDs and repeated evidence IDs produce contract errors, not parser crashes."""
     design, plan, _ = artifact_paths(current,'Sbuffer')
-    target = design if defect == 'behavior_id' else plan
+    target = design
     text=target.read_text()
     if defect == 'behavior_id':
-        text=text.replace('#### P-FORWARD','#### P-invalid')
+        text=text.replace('#### BEH-FORWARD','#### BEH-invalid')
     else:
         row=contract_rows(text)['evidence'][0]
         lines=text.splitlines()

@@ -20,7 +20,7 @@ FIG_ID = r'(?<![a-zA-Z0-9])FIG-[A-Z0-9]+(?:-[A-Z0-9]+)*'
 FORMATS = {'mermaid': 'mmd', 'rtl-events': 'events.json', 'wavedrom': 'wave.json', 'xiangshan-arch': 'arch.json'}
 CYCLE = re.compile(r'T(?:0|[1-9][0-9]?)')
 CAPTION = re.compile(r'\[图 ([1-9][0-9]?) (.{1,20})\]\(#图示依据\) (.{1,60})')
-CAPTION_NOISE = re.compile(r'(?<![a-zA-Z0-9])(?:FIG|P|E)-[A-Z0-9]|(?:条件|结论|依据)[:：]|[｜|<>\[\]`*\\\x00-\x1f]')
+CAPTION_NOISE = re.compile(r'(?<![a-zA-Z0-9])(?:FIG|BEH|E)-[A-Z0-9]|(?:条件|结论|依据)[:：]|[｜|<>\[\]`*\\\x00-\x1f]')
 LABEL = r'[\w\u3000-\u303f\uff00-\uffef /+.，。：、（）()-]{1,40}'
 NODE = rf'([A-Za-z][A-Za-z0-9_]{{0,31}})(?:\[({LABEL})\])?'
 SVG = 'http://www.w3.org/2000/svg'
@@ -136,7 +136,7 @@ def figure_kind(token) -> str | None:
     for item in (token, *(token.children or [])):
         if item.type == 'image' or (item.type in {'html_inline', 'html_block'} and
                 re.search(r'<\s*(?:img|svg|picture|object|embed|iframe)\b', item.content, re.I)):
-            raise ValueError('place an evidence-linked figure fence in the design and reference its FIG- ID in the plan')
+            raise ValueError('place an evidence-linked figure fence in the design and register its FIG- ID in the design appendix')
     if token.type != 'fence':
         return None
     info = token.info.strip().split()
@@ -177,7 +177,7 @@ def read_caption(lines: list[str], tokens, index: int, number: int) -> tuple[int
     raise ValueError(f'line {end+1}: 图下单独一行写 [图 {number} 中文图名](#图示依据) 一句读图要点。图名不超过 20 字，说明不超过 60 字，不列字段或编号。')
 
 
-def design_figures(text: str, tokens, plan: str, *, root: Path | None = None, manifest: dict | None = None) -> list[Figure]:
+def design_figures(text: str, tokens, *, root: Path | None = None, manifest: dict | None = None) -> list[Figure]:
     """Bind each figure to evidence, its caption and the relevant document section."""
     from .review import behavior_ids
 
@@ -188,7 +188,7 @@ def design_figures(text: str, tokens, plan: str, *, root: Path | None = None, ma
     behaviors = set(behavior_ids(text)) if rows else set()
     has_base = (root is not None and manifest and manifest.get('xiangshan_commit')
                 and (root/'third_party/XiangShan'/IMAGE).is_file())
-    registry = contract_rows(plan) if rows or has_base else {}
+    registry = contract_rows(text) if rows or has_base else {}
     evidence = {row['cells'][0] for row in registry.get('evidence', [])}
     identifiers, captions = set(), set()
     chapter = section = ''
@@ -222,7 +222,7 @@ def design_figures(text: str, tokens, plan: str, *, root: Path | None = None, ma
             raise ValueError(f'{label}: 在“图示依据”填写唯一的 FIG- 图 ID，最多 64 字符。')
         if bare_value(condition) or len(condition) > 180 or re.search(r'[<>\[\]`\\\x00-\x1f]', condition):
             raise ValueError(f'{label}: 在“图示依据”用不超过 180 字的纯文本说明适用条件与范围。')
-        for field, known, prefix in ((related, behaviors, 'P'), (sources, evidence, 'E')):
+        for field, known, prefix in ((related, behaviors, 'BEH'), (sources, evidence, 'E')):
             refs = field.split('、')
             if len(set(refs)) != len(refs) or not set(refs) <= known:
                 raise ValueError(f'{label}: “图示依据”须引用已定义的 {prefix}-*，用顿号分隔且不重复。')
@@ -422,14 +422,14 @@ def figure_svg(figure: Figure, *, inline: bool = False) -> bytes:
     return captioned_svg(svg, figure)
 
 
-def update_diagrams(folder: Path, design: str, plan: str, *, check: bool = False,
+def update_diagrams(folder: Path, design: str, *, check: bool = False,
                     root: Path | None = None, manifest: dict | None = None) -> str:
     """Materialize local previews during metadata, or verify every link and byte without writing."""
     tokens = markdown_tokens(design)
     if not any(token.type == 'fence' and (figure_kind(token) or sketch_fence(token)) for token in tokens):
         return design
-    figures = design_figures(design, tokens, plan, root=root, manifest=manifest)
-    sketches = reference_sketches(design, tokens, plan)
+    figures = design_figures(design, tokens, root=root, manifest=manifest)
+    sketches = reference_sketches(design, tokens)
     return inline_diagrams(folder, design, tokens, figures, sketches, check=check)
 
 
@@ -487,12 +487,12 @@ def inline_diagrams(folder: Path, design: str, tokens, figures, sketches, *, che
     return ''.join(lines)
 
 
-def atlas(design: str, plan: str, *, include_formal: bool = True, design_path: str | None = None,
+def atlas(design: str, *, include_formal: bool = True, design_path: str | None = None,
           root: Path | None = None, manifest: dict | None = None) -> dict[str, bytes]:
     """Export only figure assets and their index, linking to the accepted design when packaged."""
     tokens = markdown_tokens(design)
-    figures = design_figures(design, tokens, plan, root=root, manifest=manifest)
-    sketches = reference_sketches(design, tokens, plan)
+    figures = design_figures(design, tokens, root=root, manifest=manifest)
+    sketches = reference_sketches(design, tokens)
     files = {}
     index = ['\n# 设计图册\n', '各图均由已验收的设计文档生成；图示不是仿真记录。\n']
     for figure in figures if include_formal else []:

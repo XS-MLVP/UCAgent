@@ -5,9 +5,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from conftest import fixture_model
 
 from rtl2spec.contracts import validate_contract
-from rtl2spec.documents import GUIDES, artifact_paths, markdown_tokens, template_version, update_metadata
+from rtl2spec.documents import GUIDES, artifact_paths, markdown_tokens, update_metadata
 from rtl2spec.evidence import parse_ports
 from rtl2spec.generic_evidence import generate_generic
 from rtl2spec.review import behavior_fingerprints, behavior_ids
@@ -23,21 +24,20 @@ def peripheral_example(tmp_path, request):
     source = tmp_path / f"inputs/{module}/{module}.sv"
     source.parent.mkdir(parents=True)
     source.write_text(blocks["verilog"], encoding="utf-8")
-    design, plan = [token.content for token in markdown_tokens(guide) if token.type == "fence" and token.info == "markdown"]
-    return source, design, plan
+    design, = [token.content for token in markdown_tokens(guide) if token.type == "fence" and token.info == "markdown"]
+    return source, design
 
 
 @pytest.fixture
 def published_draft(tmp_path, peripheral_example):
     """Bind the published register map to the captured top and verified evidence ranges."""
-    source, document, plan_text = peripheral_example
+    source, document = peripheral_example
     module = source.stem
-    assert f"> 模板结构版本：{template_version()}" in plan_text
     generate_generic(tmp_path, module, "DefaultConfig")
-    design, plan, report = artifact_paths(tmp_path, module)
-    plan.write_text(plan_text)
+    design, _, report = artifact_paths(tmp_path, module)
     design.write_text(document, encoding="utf-8")
     report.write_text(f"Draft for {module}; no simulation or formal results recorded.\n", encoding="utf-8")
+    fixture_model(tmp_path, module)
     update_metadata(tmp_path, module, "DefaultConfig", generic=True)
     return design, module
 
@@ -58,8 +58,7 @@ def test_timing_diagram_matches_its_behavior(tmp_path, published_draft, edit):
         timing = text[text.index('![图 2 '):text.index('实际等待时间取决于')]
         design.write_text(text.replace(timing, '').replace('# 接口描述、时钟与复位', timing + '# 接口描述、时钟与复位'))
     else:
-        plan = artifact_paths(tmp_path, module)[1]
-        plan.write_text(plan.read_text().replace('| 关键时序 | P-ACCESS |', '| 关键时序 | None、P-ACCESS |'))
+        design.write_text(design.read_text().replace('| 关键时序 | BEH-ACCESS |', '| 关键时序 | None、BEH-ACCESS |'))
     result = validate(tmp_path, module, 'DefaultConfig', 'draft', generic=True)
     assert any(issue.get('rule') == 'TIMING_FIGURE' for issue in result['observed']), result
 
@@ -67,21 +66,20 @@ def test_timing_diagram_matches_its_behavior(tmp_path, published_draft, edit):
 @pytest.mark.parametrize('peripheral_example', [('ByteCounter', 'counter_example.md')], indirect=True)
 def test_register_map_uses_captured_xiangshan_top(tmp_path, peripheral_example):
     """Bind offsets to the captured top in the selected output directory, not generic-only views."""
-    source, document, plan_text = peripheral_example
+    source, document = peripheral_example
     module = source.stem
     output_dir = 'deliverables'
     captured = tmp_path / output_dir / 'evidence' / source.name
     captured.parent.mkdir(parents=True)
     shutil.copyfile(source, captured)
-    plan_text = plan_text.replace('outputs/evidence/', 'deliverables/evidence/').replace('.preprocessed.sv:', '.sv:')
     document = document.replace('outputs/evidence/', 'deliverables/evidence/').replace('.preprocessed.sv:', '.sv:')
     ports = parse_ports(captured.read_text(), module)
     from rtl2spec.figures import design_figures
-    figures = design_figures(document, markdown_tokens(document), plan_text)
+    figures = design_figures(document, markdown_tokens(document))
     for replacement, rule in [('ByteCounter.sv:18', None), ('ByteCounter.sv:19', 'REGISTER_OFFSET'),
                               ('ByteCounter.preprocessed.sv:18', 'REGISTER_EVIDENCE')]:
         issues = validate_contract(tmp_path, module, {'schema_version': 2, 'related_sources': []}, ports,
-                                   document, plan_text.replace('ByteCounter.sv:18`', replacement + '`'), '', output_dir, figures=figures)
+                                   document.replace('ByteCounter.sv:18`', replacement + '`'), '', output_dir, figures=figures)
         if rule is None:
             assert not issues, issues
         else:
@@ -90,8 +88,7 @@ def test_register_map_uses_captured_xiangshan_top(tmp_path, peripheral_example):
 
 def test_register_field_change_invalidates_source_review(peripheral_example):
     """A changed side effect in the shared register map cannot reuse a previous behavior review."""
-    _, document, plan_text = peripheral_example
-    document += "\n\n" + plan_text
+    _, document = peripheral_example
     ids = behavior_ids(document)
     rewritten = document.replace('返回沿前中断，不清除', '返回沿前中断并清除')
     previous = behavior_fingerprints(document, ids)
@@ -151,7 +148,7 @@ def test_rtl_only_signal_attributes(tmp_path, published_draft, original, replace
     ('pending | 1 | RO', 'pending | 2 | RO', 'REGISTER_WIDTH'),
     ('pending | 1 | RO | 0', 'pending | 1 | RO | 2', 'REGISTER_RESET'),
     ('pending | 1 | RO | 0', 'pending | 1 | RW | 0', 'REGISTER_ACCESS'),
-    ('| STATUS | 0 | pending', '| STATUS | 0 | P-UNKNOWN pending', 'ID_UNDEFINED'),
+    ('| STATUS | 0 | pending', '| STATUS | 0 | BEH-UNKNOWN pending', 'ID_UNDEFINED'),
     ('| STATUS | 0 | pending', '| ABSENT | 0 | pending', 'REGISTER_FIELD'),
     ('| 字节偏移 | 寄存器', '| 偏移错误 | 寄存器', 'REGISTER_TABLE'),
     ('| 软件寄存器映射 | Present', '| 软件寄存器映射 | None', 'REGISTER_TABLE'),
@@ -165,8 +162,6 @@ def test_rtl_only_signal_attributes(tmp_path, published_draft, original, replace
 def test_register_defects_fail_draft(tmp_path, published_draft, before, after, rule):
     """Require a repair at the offending register row, not just a successful Markdown parse."""
     design, module = published_draft
-    if before in (tmp_path / f"outputs/{module}_verification_plan_zh.md").read_text():
-        design = artifact_paths(tmp_path, module)[1]
     text = design.read_text(encoding="utf-8")
     assert before in text
     design.write_text(text.replace(before, after), encoding="utf-8")
@@ -194,21 +189,20 @@ def test_same_direction_requires_explicit_alias(tmp_path, published_draft, alias
 
 def test_indirect_decode_needs_unresolved_item_not_a_guessed_offset(tmp_path, peripheral_example):
     """A masked address can be documented as unresolved, not certified as a single byte offset."""
-    source, text, plan_text = peripheral_example
+    source, text = peripheral_example
     source.write_text(source.read_text().replace("addr_i == 2'd1", "(addr_i & 2'd1) == 2'd1"))
     module = source.stem
     generate_generic(tmp_path, module, 'DefaultConfig')
-    design, plan, report = artifact_paths(tmp_path, module)
+    design, _, report = artifact_paths(tmp_path, module)
     design.write_text(text)
-    plan.write_text(plan_text)
     report.write_text('Draft; no execution results.\n')
+    fixture_model(tmp_path, module)
     update_metadata(tmp_path, module, 'DefaultConfig', generic=True)
     original = design.read_text()
-    original_plan = plan.read_text()
     for state, offset, expected in [('Open', '0x01', 'REGISTER_DECODE'), ('Closed', 'OPEN-DECODE-ACK', 'REGISTER_OFFSET'),
                                     ('Open', 'OPEN-DECODE-ACK', None)]:
         design.write_text(original.replace('0x01 | ACK', offset + ' | ACK'))
-        plan.write_text(original_plan.replace('| OPEN-RUN | 未执行',
+        design.write_text(design.read_text().replace('| OPEN-RUN | 未执行',
                           f'| OPEN-DECODE-ACK | Masked decode | ACK alias range unknown | Inspect active address mask | {state} |\n| OPEN-RUN | 未执行', 1))
         result = validate(tmp_path, module, 'DefaultConfig', 'draft', generic=True)
         assert (result['ok'] if expected is None else any(issue.get('rule') == expected for issue in result['observed'])), result
@@ -219,7 +213,7 @@ def test_indirect_decode_needs_unresolved_item_not_a_guessed_offset(tmp_path, pe
                          (('ByteCounter','counter_example.md'),'CounterCheck')], indirect=['peripheral_example'])
 def test_peripheral_access_and_configuration_traces(tmp_path, peripheral_example, bench_name):
     """Replay the published scenarios on the very RTL shown to document authors."""
-    source, _, _ = peripheral_example
+    source, _ = peripheral_example
     bench = Path(__file__).parent / 'fixtures' / f'{bench_name}.sv'
     build = tmp_path / "build"
     subprocess.run(["verilator", "--binary", "--timing", "-j", "2", "--top-module", bench_name,

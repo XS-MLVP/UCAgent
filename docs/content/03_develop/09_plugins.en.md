@@ -39,6 +39,8 @@ plugin:
 
 `plugin.search_paths` supplies local application/plugin projects or collection directories; discovery does not activate them. Application selectors use manifest IDs, with local sources located through search paths. CLI application and plugin lists replace their corresponding configuration lists entirely. The language layer defaults `applications` to `[toffee-ut]`. Set `applications: []` in the workspace config, an explicit `--config` file, or a CLI override to disable it; an earlier `~/.ucagent/setting.yaml` value is overridden by the language default.
 
+Application tasks enable the bundled `dvspec` plugin by default. Run `ucagent --plugin-help dvspec` to locate the design and verification specification, or use `ReadDVSpec` during a task. The example's `plugin.selectors: []` disables the default plugin. To use it alongside other plugins, include `dvspec` in the list. Tasks without an application do not enable it automatically.
+
 Additional applications contribute application-level capabilities such as Tools, Checkers, shared guide_docs, Skills, commands, and hooks. Their workflow YAML, stages, templates, workflow-specific resources, and dependencies are not activated. Shared capabilities must satisfy their own configuration and dependency requirements. Task tool filters still apply. Choose names distinct from built-ins and other active extensions.
 
 The internal `workflow_ref` is the resolved identity such as `toffee-ut:ut`, used for recovery and handoff. It is not an additional user option. `workflow_config_file` is a separate file-baseline interface and cannot select a different workflow alongside application selection. Global's `multi.global.policy.application_selectors` supplies catalog sources, not execution selections; the unique-workflow rule applies to individual tasks.
@@ -108,7 +110,7 @@ error propagation, and cold imports.
 
 ## Co-located Bundled and Optional Plugins
 
-Co-located plugins are maintained under `ucagent/applications/` (the loader is `ucagent/core/plugins.py`). The framework wheel bundles ToffeeUT as package data, scoped by the `ucagent.applications` package-data key, `packages.find` excludes, and `MANIFEST.in` prunes. The remaining plugins are published as independent distributions on demand. Each plugin manages its own dependencies, entry points, configuration, resources, tests, and maintenance commands; it does not add plugin-specific entries to core dependencies, defaults, or Tool and Checker exports.
+Co-located plugins are maintained under `ucagent/applications/` (the loader is `ucagent/core/plugins.py`). The framework wheel bundles ToffeeUT and DVSpec as package data, scoped by the `ucagent.applications` package-data key, `packages.find` excludes, and `MANIFEST.in` prunes. The remaining plugins are published as independent distributions on demand. Each plugin manages its own dependencies, entry points, configuration, resources, tests, and maintenance commands; it does not add plugin-specific entries to core dependencies, defaults, or Tool and Checker exports.
 
 | Content | Maintenance Location |
 | :--- | :--- |
@@ -130,7 +132,7 @@ The table lists the current co-located applications. See each README for runtime
 | [RTL2Spec](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) | `rtl2spec:xiangshan-design-document` / `rtl2spec:generic-design-document` and their `-fmagent` variants / `rtl2spec:xiangshan-fmagent-analysis` | Produce a Chinese design specification and a separate verification plan from supplied RTL or XiangShan source |
 | [ACT4](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ACT4/README.md) | `act4:privileged-suite-generation` / `act4:unprivileged-suite-generation` / `act4:xiangshan-v3-handoff` | Generate, validate, and hand off RISC-V ACT4 test assets |
 
-The framework wheel bundles the ToffeeUT workflows. The `toffee-ut prepare-review` command for preparing a separate `toffee-ut:bug_review` workspace comes from the standalone `ucagent-toffee-ut` package. For the remaining plugins, first install the core, then install the plugin from the repository root, for example:
+The framework wheel bundles the ToffeeUT workflows and the DVSpec plugin. The `toffee-ut prepare-review` command for preparing a separate `toffee-ut:bug_review` workspace comes from the standalone `ucagent-toffee-ut` package. For the remaining plugins, first install the core, then install the plugin from the repository root, for example:
 
 ```bash
 python -m pip install ./ucagent/applications/RTL2Spec

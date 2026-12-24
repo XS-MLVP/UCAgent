@@ -22,5 +22,6 @@ stage[2].checker[0:0]:
   args: {}
 stage[1].task[0:0]: 先用 ReadTextFile 读取本阶段新增的模块 spec/info references；它们是预期要求，源码与RTL是实现证据。冲突登记为开放项，不修订原始资料。
 stage[2].task[0:0]: 模块 spec 已自动原样导出至 {OUT}/specs/；零spec和空spec均允许，info可选。读取本阶段 references，以源码核对事实，不修改原生资料或spec副本。
-stage[3].task[0:0]: 读取本阶段模块 spec/info references，分别保留预期要求与实现观察，冲突按原文档流程登记开放项。
-stage[4].task[0:0]: 读取本阶段模块 spec/info references。{OUT}/specs/仅为原样交付，不属于文档质量签核范围，不要求spec存在或具有特定正文。
+stage[3].task[0:0]: 核对模块 spec/info 与模型，按实际 RTL 解释差异，不修改程序生成的计划或索引。
+stage[4].task[0:0]: 读取本阶段模块 spec/info references，分别保留预期要求与实现观察，冲突按原文档流程登记开放项。
+stage[5].task[0:0]: 读取本阶段模块 spec/info references。{OUT}/specs/仅为原样交付，不属于文档质量签核范围，不要求spec存在或具有特定正文。

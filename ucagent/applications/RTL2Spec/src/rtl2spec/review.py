@@ -12,8 +12,8 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .documents import (ARTIFACT_TEXT, artifact_paths, diagram_paths, document_sections, function_components,
-                        prose_text, template_version, markdown_tokens)
+from .documents import (ARTIFACT_TEXT, MODEL_ANCHORS, artifact_paths, diagram_paths, document_sections, function_components,
+                        template_version, markdown_tokens)
 from .evidence import XIANGSHAN_SCHEMA_VERSION, digest, local_path, output_root, read_json, receipt, validate_evidence
 from .generic_evidence import validate_generic_evidence
 from .expert_review import publish_bundle, workspace_file
@@ -27,7 +27,7 @@ ASPECTS = (
 )
 ACCEPTANCE_START = "<!-- rtl2spec-acceptance:start -->"
 ACCEPTANCE_END = "<!-- rtl2spec-acceptance:end -->"
-REVIEW_SCHEMA_VERSION = 3
+REVIEW_SCHEMA_VERSION = 4
 
 
 def write_record(path: Path, value: dict | str, *, expected_bytes: bytes | None,
@@ -55,17 +55,17 @@ def write_record(path: Path, value: dict | str, *, expected_bytes: bytes | None,
 
 
 def behavior_ids(text: str) -> list[str]:
-    """Extract actual P-* heading definitions, excluding prose and examples."""
+    """Extract actual BEH-* heading definitions, excluding prose and examples."""
     return [match.group() for component in function_components(document_sections(text)) for section in component
             if section["level"] == 4
-            and (match := re.match(r"P-[A-Z0-9]+(?:-[A-Z0-9]+)*", section["title"]))]
+            and (match := re.match(r"BEH-[A-Z0-9]+(?:-[A-Z0-9]+)*", section["title"]))]
 
 
 def review_behavior_ids(design: Path, text: str) -> list[str]:
     """Require unambiguous behavior keys before preparing or verifying review records."""
     identifiers = behavior_ids(text)
     if not identifiers or len(identifiers) != len(set(identifiers)):
-        raise ValueError(f'{design}: 在各组件的“接口和数据流”下用四级标题定义全篇唯一的 P-*，再生成复核记录。')
+        raise ValueError(f'{design}: 在各组件的“接口和数据流”下用四级标题定义全篇唯一的 BEH-*，再生成复核记录。')
     return identifiers
 
 
@@ -84,14 +84,15 @@ def document_projection(text: str) -> list:
 
 
 def behavior_fingerprints(text: str, ids: list[str]) -> dict[str, str]:
-    """Bind each P-* to its body, referenced behaviors/entities and shared context."""
+    """Bind each BEH-* to its body, referenced behaviors/entities and shared context."""
+    text = MODEL_ANCHORS.sub('\n\n', text)
     lines = text.splitlines()
     shared = list(lines)
     sections = document_sections(text)
     entities = {}
     contexts = {}
     for component in function_components(sections):
-        flows = [item for item in component if item['level'] == 4 and item['title'].startswith('P-')]
+        flows = [item for item in component if item['level'] == 4 and item['title'].startswith('BEH-')]
         if not flows:
             continue
         start, end = component[0]['line'] - 1, flows[0]['line'] - 1
@@ -100,8 +101,8 @@ def behavior_fingerprints(text: str, ids: list[str]) -> dict[str, str]:
         for flow in flows:
             contexts[flow['line']] = context
     for index, section in enumerate(sections):
-        match = re.match(r"(?:P|CASE)-[A-Z0-9]+(?:-[A-Z0-9]+)*", section["title"])
-        if match is None or section['level'] != (4 if match.group().startswith('P-') else 3):
+        match = re.match(r"BEH-[A-Z0-9]+(?:-[A-Z0-9]+)*", section["title"])
+        if match is None or section['level'] != 4:
             continue
         start = section["line"] - 1
         end = next((s["line"] - 1 for s in sections[index + 1:] if s["level"] <= section['level']), len(lines))
@@ -109,13 +110,13 @@ def behavior_fingerprints(text: str, ids: list[str]) -> dict[str, str]:
         shared[start:end] = [""] * (end - start)
     tables = contract_rows(text)
     rows = []
-    for key in ("basis", "figures", "plan", "coverage", "properties", "open", "evidence", "fc_trace", "ck_trace"):
+    for key in ("basis", "figures", "open", "evidence"):
         for row in tables[key]:
             cells = row["cells"]
-            owner = cells[2] if key == "plan" else cells[0]
+            owner = cells[0]
             rows.append((owner, key, cells))
             # Review answers may cite any OPEN-* item, so the open-items table
-            # is shared context even without an explicit P-* body reference.
+            # is shared context even without an explicit BEH-* body reference.
             if key != "open":
                 shared[row["line"] - 1] = ""
     # Date updates are authoring metadata, while module/config/interface/state
@@ -138,9 +139,9 @@ def behavior_fingerprints(text: str, ids: list[str]) -> dict[str, str]:
             for row_index, (owner, key, cells) in enumerate(rows):
                 if row_index in selected_rows:
                     continue
-                if owner in references or references & reference_ids(" ".join(cells), "P"):
+                if owner in references or references & reference_ids(" ".join(cells), "BEH"):
                     selected_rows.append(row_index)
-                    references.update(item for item in ID_RE.findall(" ".join(cells)) if not item.startswith("P-"))
+                    references.update(item for item in ID_RE.findall(" ".join(cells)) if not item.startswith("BEH-"))
                     changed = True
             for name, section_text in entities.items():
                 if name != identifier and name in references and name not in selected_entities:
@@ -283,6 +284,19 @@ def review_sources(root: Path, manifest: dict, output_dir: str) -> dict[str, str
     return sources
 
 
+def model_bindings(model):
+    """Keep the target, scenario, check and its own bins together in every review."""
+    bindings = {name: [] for name in model.behaviors}
+    for target, row in model.obligations():
+        bindings[row.behavior_id].append({"target": target, **row.model_dump(exclude_defaults=True)})
+    return bindings
+
+
+def model_hashes(root, folder, module):
+    return {name: digest(local_path(root, folder / name))
+            for name in (f"{module}_model.yaml", f"{module}_trace.md")}
+
+
 def prepare_review(root: Path, module: str, config: str, *, generic: bool = False,
                    output_dir: str = "outputs", analysis: FMAgentAnalysisSettings | None = None) -> dict:
     """Refresh the review baseline and preserve answers for unchanged behaviors."""
@@ -300,10 +314,18 @@ def prepare_review(root: Path, module: str, config: str, *, generic: bool = Fals
     design_text = design.read_bytes().decode("utf-8")
     plan_text = plan.read_bytes().decode("utf-8")
     ids = review_behavior_ids(design, design_text)
-    fingerprints = behavior_fingerprints(design_text + "\n\n" + plan_text, ids)
+    from .model_workflow import verified_model
+
+    hashes = model_hashes(root, folder, module)
+    model, _, _, _ = verified_model(root, output_dir, manifest, ports)
+    bindings = model_bindings(model)
+    if set(ids) != bindings.keys():
+        raise ValueError(f'{design}: 核对模型与四级标题的 BEH 编号：{sorted(set(ids) ^ bindings.keys())[:10]}')
+    fingerprints = behavior_fingerprints(design_text, ids)
     baseline = {
         "module": module, "config": config, "document_sha256": hashlib.sha256(design_text.encode()).hexdigest(),
         "verification_plan_sha256": hashlib.sha256(plan_text.encode()).hexdigest(),
+        "model_files": hashes,
         "manifest_sha256": manifest_hash,
         "sources": review_sources(root, manifest, output_dir),
         "behavior_fingerprints": fingerprints,
@@ -318,7 +340,7 @@ def prepare_review(root: Path, module: str, config: str, *, generic: bool = Fals
                                     analysis.review_reset_port)
         action = 'Read guide_doc/fmagent_analysis_guide.md and check the reset observation against the cited RTL.'
         if analysis.review_states:
-            baseline.update(state_baseline(design_text + '\n\n' + plan_text, analysis.review_reset_port))
+            baseline.update(state_baseline(design_text, analysis.review_reset_port))
             state_records['states'] = []
             if observation['has_reset_port']:
                 action += ' Complete the public states records in semantic_review.json.'
@@ -356,6 +378,7 @@ def prepare_review(root: Path, module: str, config: str, *, generic: bool = Fals
         and previous_baseline.get("config") == config
         and previous_baseline.get("manifest_sha256") == baseline["manifest_sha256"]
         and previous_baseline.get("sources") == baseline["sources"]
+        and previous_baseline.get("model_files") == hashes
     )
 
     behaviors = []
@@ -371,7 +394,7 @@ def prepare_review(root: Path, module: str, config: str, *, generic: bool = Fals
             behaviors.append({"id": identifier, "fingerprint": fingerprints[identifier],
                               "fact_status": "pending", "facts": [], "checks": {
                                   aspect: {"status": "pending", "conclusion": "", "evidence": [],
-                                           **({"ck_ids": [], "coverage_ids": []} if aspect == "verification_plan" else {})}
+                                           **({"bindings": bindings[identifier]} if aspect == "verification_plan" else {})}
                                   for aspect in ASPECTS
                               }})
     value = {
@@ -384,25 +407,25 @@ def prepare_review(root: Path, module: str, config: str, *, generic: bool = Fals
         value['states'] = previous['states']
     if (digest(design) != baseline["document_sha256"] or digest(plan) != baseline["verification_plan_sha256"] or digest(manifest_path) != manifest_hash
             or review_sources(root, manifest, output_dir) != baseline["sources"]
+            or model_hashes(root, folder, module) != hashes
             or (target.read_bytes() if target.exists() else None) != previous_bytes):
         raise ValueError("Design, manifest, source or review changed while preparing review; preserve edits and retry review")
     write_record(target, value, expected_bytes=previous_bytes)
     return {"ok": True, "artifact": str(target.relative_to(root)), "behaviors": len(ids),
             "preserved_behaviors": preserved,
             "changed_behaviors": changed[:12], "changed_count": len(changed),
-            "next_action": f"Read {target.relative_to(root)} for all pending P-* items, then guide_doc/source_review_guide.md and the cited RTL; complete their structured facts and review checks."
+            "next_action": f"Read {target.relative_to(root)} for all pending BEH-* items, then guide_doc/source_review_guide.md and the cited RTL; complete their structured facts and review checks."
                            + (' ' + response['next_action'] if response else ''),
             **({'reset_observation': response['reset_observation']} if response else {})}
 
 
-def validate_review(root: Path, module: str, manifest: dict, output_dir: str, *, ports: list[dict]) -> None:
+def validate_review(root: Path, module: str, manifest: dict, output_dir: str, *, ports: list[dict], model=None) -> None:
     """Check review coverage, source locations and freshness without claiming semantic proof."""
     folder = output_root(root, output_dir)
     target = local_path(root, folder / "semantic_review.json")
     value = read_json(target)
     design, plan, _ = artifact_paths(root, module, output_dir)
     design_text = design.read_text(encoding="utf-8")
-    text = design_text + "\n\n" + plan.read_text(encoding="utf-8")
     baseline = value.get("baseline")
     if value.get("schema_version") != REVIEW_SCHEMA_VERSION or not isinstance(baseline, dict):
         raise ValueError(f"{target}: expected schema_version={REVIEW_SCHEMA_VERSION} and a tool-created baseline; run review")
@@ -412,30 +435,36 @@ def validate_review(root: Path, module: str, manifest: dict, output_dir: str, *,
         baseline.pop('signature')
     check_states = analysis and 'state_fingerprint' in baseline
     ids = review_behavior_ids(design, design_text)
-    fingerprints = behavior_fingerprints(text, ids)
+    if model is None:
+        from .model_workflow import verified_model
+
+        model, _, _, _ = verified_model(root, output_dir, manifest, ports)
+    bindings = model_bindings(model)
+    if set(ids) != bindings.keys():
+        raise ValueError(f'{design}: 设计四级标题与模型 BEH 不一致，请修订后重新复核')
+    fingerprints = behavior_fingerprints(design_text, ids)
     expected = {"module": module, "config": manifest["config"], "document_sha256": digest(design),
-                "verification_plan_sha256": digest(plan),
+                "verification_plan_sha256": digest(plan), "model_files": model_hashes(root, folder, module),
                 "manifest_sha256": digest(local_path(root, folder / "evidence/manifest.json")),
                 "sources": review_sources(root, manifest, output_dir),
                 "behavior_fingerprints": fingerprints}
     if check_states:
         from .review_states import state_baseline, validate_states
 
-        expected.update(state_baseline(text, baseline['state_reset_port']))
+        expected.update(state_baseline(design_text, baseline['state_reset_port']))
     if baseline != expected:
         raise ValueError(f"{target}: stale review after document/source changes; run review to refresh changed behaviors")
     behaviors = value.get("behaviors")
     if (not isinstance(behaviors, list) or any(not isinstance(b, dict) for b in behaviors)
             or sorted(b.get("id", "") for b in behaviors) != sorted(ids)):
-        raise ValueError(f"{target}: behaviors must contain each current P-* exactly once")
+        raise ValueError(f"{target}: behaviors must contain each current BEH-* exactly once")
     for behavior in behaviors:
         if behavior.get("fingerprint") != fingerprints.get(behavior.get("id")):
             raise ValueError(f"{target}: {behavior.get('id', '<unknown>')} is missing its current dependency fingerprint; run review")
         checks = behavior.get("checks")
         if not isinstance(checks, dict) or set(checks) != set(ASPECTS):
             raise ValueError(f"{target}: {behavior['id']} must contain exactly these checks: {', '.join(ASPECTS)}")
-    visible = prose_text(text)
-    tables = contract_rows(text)
+    tables = contract_rows(design_text)
     open_states = {row['cells'][0]: row['cells'][4] for row in tables['open']}
     evidence_rows = {}
     for row in tables['evidence']:
@@ -443,15 +472,27 @@ def validate_review(root: Path, module: str, manifest: dict, output_dir: str, *,
         evidence_rows[evidence_id] = source_locations(
             row['source_cells'][2], root / f"{output_dir}/{module}_design_document_zh.md", root
         )
+    from .model_workflow import source_aliases
+
+    aliases = source_aliases(manifest, output_dir)
     behavior_evidence = {}
     behavior_check_ranges = {}
     citations = {row['cells'][0]: reference_ids(row['cells'][1], 'E') for row in tables['basis']}
     if len(citations) != len(tables['basis']) or set(citations) != set(ids):
-        raise ValueError(f'{design}: 在附录“行为依据”中为每个 P-* 填写唯一一行对应的 E-*，再重新复核。')
+        raise ValueError(f'{design}: 在附录“行为依据”中为每个 BEH-* 填写唯一一行对应的 E-*，再重新复核。')
     for behavior in behaviors:
         identifier = behavior['id']
         cited = citations[identifier]
         ranges = [location for evidence_id in cited for location in evidence_rows.get(evidence_id, [])]
+        sources = [model.sources[key] for key in model.behaviors[identifier].sources]
+        implementation = [item for item in sources if item.kind == "implementation"]
+        if implementation or behavior.get("fact_status") == "asserted":
+            ranges = [(path, max(start, first), min(end, last))
+                      for path, start, end in ranges for item in implementation
+                      if aliases.get(path, path) == aliases.get(item.path, item.path)
+                      for first, last in item.ranges if _ranges_overlap(start, end, first, last)]
+            if not ranges:
+                raise ValueError(f"{identifier}: 行为依据的 E-* 与模型中实现 SRC-* 必须引用相交的源码范围")
         behavior_evidence[identifier] = ranges
         checks = behavior['checks']
         behavior_check_ranges[identifier] = {
@@ -468,9 +509,8 @@ def validate_review(root: Path, module: str, manifest: dict, output_dir: str, *,
     validate_behavior_facts(root, behaviors, baseline, target, open_states, behavior_evidence, behavior_check_ranges,
                             analysis=analysis, source_modules=source_modules)
     if check_states:
-        validate_states(root, module, output_dir, baseline, design, text, target, value.get('states'), ports,
+        validate_states(root, module, output_dir, baseline, design, design_text, target, value.get('states'), ports,
                         source_modules)
-    plans = {row['cells'][2]: row['cells'] for row in tables['plan']}
     for behavior in behaviors:
         for aspect, check in behavior["checks"].items():
             location = f"{target}: {behavior['id']}/{aspect}"
@@ -495,26 +535,19 @@ def validate_review(root: Path, module: str, manifest: dict, output_dir: str, *,
                         or end - start >= 100 or not any(line.strip() for line in lines[start - 1:end])):
                     raise ValueError(f"{location}: invalid or empty source range; cite 1 to 100 existing lines")
             if aspect == "verification_plan":
-                for field, prefix in (("ck_ids", "CK"), ("coverage_ids", "COV")):
-                    tags = check.get(field)
-                    if not isinstance(tags, list) or any(not isinstance(tag, str) for tag in tags) or len(tags) != len(set(tags)) or any(
-                        not isinstance(tag, str) or not re.fullmatch(prefix + r"-[A-Z0-9-]+", tag)
-                        or not re.search(r"(?<![A-Z0-9-])" + re.escape(tag) + r"(?![A-Z0-9-])", visible) for tag in tags
-                    ) or (check["status"] == "reviewed" and not tags):
-                        raise ValueError(f"{location}: {field} must reference existing unique {prefix}-* items; explain open/inapplicable plans")
-                selected = check['ck_ids']
-                if any(ck not in plans or behavior['id'] not in reference_ids(plans[ck][4], 'P') for ck in selected):
-                    raise ValueError(f"{location}: ck_ids must select Testplan checks belonging to this P-*")
-                available = set().union(*(reference_ids(plans[ck][8], 'COV') for ck in selected))
-                if not set(check['coverage_ids']).issubset(available):
-                    raise ValueError(f"{location}: coverage_ids must belong to the selected Testplan checks")
-
+                if check.get("bindings") != bindings[behavior["id"]] or set(check) - {
+                    "status", "conclusion", "evidence", "bindings", "open_id"
+                }:
+                    raise ValueError(f"{location}: bindings 必须与当前模型的目标、场景、检查及分档完全一致；重新执行 review")
+                if not check["bindings"] and check["status"] == "reviewed":
+                    raise ValueError(f"{location}: 尚无关联的验证目标，请说明不适用原因或登记 OPEN")
 
 
 def acceptance_hashes(root: Path, module: str, output_dir: str) -> dict[str, str]:
-    """Hash all published evidence and the three authored/reviewed documents."""
+    """Hash the model, delivered documents, index, review and captured evidence."""
     folder = output_root(root, output_dir)
     paths = [*artifact_paths(root, module, output_dir), local_path(root, folder / "semantic_review.json")]
+    paths.extend(folder / name for name in (f"{module}_model.yaml", f"{module}_trace.md"))
     paths.extend(path for path in diagram_paths(paths[0]) if path.is_file())
     paths.extend(path for path in local_path(root, folder / "evidence").rglob("*") if path.is_file())
     return {str(path.relative_to(folder)): digest(local_path(root, path)) for path in sorted(paths)}

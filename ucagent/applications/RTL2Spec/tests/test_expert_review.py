@@ -39,9 +39,9 @@ def check_offline_bundle(workspace, output, destination):
     for relative, expected in json.loads(accepted.read_bytes())['artifact_sha256'].items():
         assert hashlib.sha256((accepted.parent / relative).read_bytes()).hexdigest() == expected
     guide = (destination / 'README.md').read_text()
-    assert 'P-FORWARD' in guide and 'Unrun' in guide
+    assert 'BEH-FORWARD' in guide and 'Unrun' in guide
     main, attachments = guide.split('## 评审附件')
-    assert {unquote(link) for link in re.findall(r'\]\(([^)]+)\)', main)} == documents
+    assert {unquote(link) for link in re.findall(r'\]\(([^)]+)\)', main)} == documents | {f'{output}/Sbuffer_model.yaml', f'{output}/Sbuffer_trace.md'}
     assert 'Sbuffer_document_quality_review.md' in attachments
     for link in re.findall(r'\]\(([^)]+)\)', guide):
         assert (destination / unquote(link)).is_file(), link

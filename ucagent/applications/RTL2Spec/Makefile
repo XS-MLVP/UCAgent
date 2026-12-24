@@ -9,7 +9,7 @@ repo-lint:
 	python3 -m rtl2spec.repository
 
 template-check:
-	python3 -c 'from rtl2spec.documents import TEMPLATE, PLAN_TEMPLATE, QUALITY_TEMPLATE, markdown_tokens, template_version; print(template_version()); [markdown_tokens(path.read_text(encoding="utf-8")) for path in (TEMPLATE, PLAN_TEMPLATE, QUALITY_TEMPLATE)]'
+	python3 -c 'from rtl2spec.documents import TEMPLATE, QUALITY_TEMPLATE, markdown_tokens, template_version; print(template_version()); [markdown_tokens(path.read_text(encoding="utf-8")) for path in (TEMPLATE, QUALITY_TEMPLATE)]'
 
 plugin-check:
 	python3 -m ucagent --validate-plugin .

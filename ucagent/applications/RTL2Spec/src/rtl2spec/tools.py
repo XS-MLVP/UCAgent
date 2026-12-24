@@ -61,12 +61,12 @@ class RTL2SpecCommandArgs(BaseModel):
     ] = Field(
         description="preflight/evidence operate on XiangShan; generic_preflight/generic_evidence "
         "capture Verilog/SystemVerilog under inputs/{module}; metadata, validate and lint "
-        "operate on the matching workflow. ports generates the exact I/O scaffold; scaffold creates only missing draft documents after evidence capture; review prepares source-review records; "
+        "operate on the matching workflow. ports generates the exact I/O scaffold; scaffold creates missing design and quality drafts after modeling; review prepares source-review records; "
         "finalize validates, writes validation.json and publishes the expert review ZIP. validate checks a draft; lint also checks review records. "
         "related_sources records XiangShan Scala evidence; "
         "generic_related_sources records input file evidence. knowledge lists or looks up reusable "
         "patterns. instantiate and generic_instantiate propose design and verification text from verified evidence. "
-        "For verification-model workflows use model_init to create missing JSON and model_render to validate and publish both documents and their index. Prefix generic_ for generic RTL."
+        "Use model_init to create a missing DVSpec YAML file and model_render to validate and publish the plan and index. Prefix generic_ for generic RTL."
     )
     module: str = Field(
         pattern=r"^[A-Za-z_][A-Za-z0-9_]*$",
@@ -149,8 +149,8 @@ class RTL2SpecCommand(UCTool):
         "use third_party/XiangShan; generic actions capture a supplied Verilog/SystemVerilog "
         "module under inputs/{module}. All artifacts use the selected --output directory. Start with an empty output directory; "
         "For existing output, select a new directory or ask the user to archive and clear it. Generate or capture evidence "
-        "before drafting. Use ports for the I/O scaffold. For verification-model workflows, use model_init, "
-        "edit the JSON and run model_render. For expert review use metadata to refresh facts and inline SVGs "
+        "before drafting. Use ports for the I/O scaffold. Use model_init, "
+        "edit the DVSpec YAML and run model_render. For expert review use metadata to refresh facts and inline SVGs "
         "before review, and finalize before Complete. "
         "When configured, finalize includes an offline figure atlas in the expert ZIP."
     )
@@ -252,7 +252,7 @@ class RTL2SpecCommand(UCTool):
                 ),
             }
         if action == "knowledge":
-            from .knowledge import lookup
+            from ._standard import lookup
 
             try:
                 return {"ok": True, "action": action, **lookup(args.knowledge_id)}
@@ -290,7 +290,7 @@ class RTL2SpecCommand(UCTool):
         elif action in {"generic_evidence", "generic_related_sources"}:
             targets.append(evidence)
         elif action in {"metadata", "generic_metadata", "scaffold", "generic_scaffold"}:
-            targets += documents
+            targets += [documents[0], documents[2]]
             if action in {"metadata", "generic_metadata"}:
                 targets.append(self.output_dir + '/diagrams')
         elif action in {"ports", "generic_ports"}:
@@ -303,10 +303,10 @@ class RTL2SpecCommand(UCTool):
             targets += [*documents, self.output_dir + "/validation.json", self.output_dir + "/expert_review.json",
                         f"{self.output_dir}/{bundle_name(module)}"]
         if model_action:
-            from .model_views import model_files
+            from ._standard import model_files
 
             files = model_files(module)
-            targets.extend(f'{self.output_dir}/{name}' for name in (files[:1] if action.endswith('init') else files[1:]))
+            targets.extend(f'{self.output_dir}/{name}' for name in (files[:1] if action.endswith('init') else files[2:]))
         elif not mapping and action not in {"preflight", "generic_preflight"}:
             targets.append(self.output_dir + "/logs/actions.jsonl")
         for name in [
@@ -393,7 +393,8 @@ class RTL2SpecCommand(UCTool):
         if model_action:
             from .model_workflow import run_model
 
-            return run_model(workspace, module, config, self.output_dir, generic=generic, action=action.split('_')[-1])
+            return run_model(workspace, module, config, self.output_dir, generic=generic,
+                             analysis=self.analysis is not None, preview=False, action=action.split('_')[-1])
 
         if action in {
             "preflight",

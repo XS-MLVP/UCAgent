@@ -8,7 +8,8 @@ import tomllib
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from .documents import PLAN_TEMPLATE, QUALITY_TEMPLATE, TEMPLATE, markdown_tokens, template_version
+from ._standard import PLAN_TEMPLATE, model_files
+from .documents import QUALITY_TEMPLATE, TEMPLATE, markdown_tokens, template_version
 
 
 ROOT = Path.cwd()
@@ -39,13 +40,14 @@ def main() -> int:
         print("ERROR: Run make repo-lint from the RTL2Spec project root.", file=sys.stderr)
         return 1
     errors: list[str] = []
+    generated_links = {ROOT / 'tests/fixtures/Sbuffer_design_document_zh.md': model_files('Sbuffer')[2]}
     markdown_files = [path for path in ROOT.rglob("*.md") if is_repository_owned(path)]
     for source in markdown_files:
         tokens = markdown_tokens(source.read_text(encoding="utf-8"))
         for raw in (child.attrGet(attr) for token in tokens for child in token.children or []
                     for kind, attr in (("link_open", "href"), ("image", "src")) if child.type == kind):
             link = urlsplit(raw)
-            if link.scheme or link.netloc or not link.path:
+            if link.scheme or link.netloc or not link.path or raw == generated_links.get(source):
                 continue
             fragment = link.fragment
             target = (source.parent / unquote(link.path)).resolve()
@@ -63,7 +65,8 @@ def main() -> int:
 
     resources = ROOT / "src/rtl2spec"
     for template in (TEMPLATE, PLAN_TEMPLATE, QUALITY_TEMPLATE):
-        if list(resources.rglob(template.name)) != [template]:
+        local = [template] if template == QUALITY_TEMPLATE else []
+        if not template.is_file() or list(resources.rglob(template.name)) != local:
             errors.append(f"expected one canonical template: templates/{template.name}")
     try:
         template_version()
@@ -82,18 +85,12 @@ def main() -> int:
         "guide_doc/finalization_guide.md",
         "guide_doc/fmagent_analysis_guide.md",
         "assets/artifact_templates.json",
-        "assets/verification_knowledge.json",
-        "assets/verification_behaviors.json",
-        "assets/verification_bindings.json",
         "skills/interface-transactions/SKILL.md",
         "skills/behavior-to-checks/SKILL.md",
         "skills/evidence-figures/SKILL.md",
         "workflows/xiangshan_design_document.yaml",
         "workflows/xiangshan_fmagent_analysis.yaml",
         "workflows/generic_design_document.yaml",
-        "workflows/verification_model.yaml",
-        "workflows/xiangshan_verification_model.yaml",
-        "workflows/generic_verification_model.yaml",
         "launch_configs/xiangshan_fmagent_analysis.yaml",
     ):
         if not (resources / relative).is_file():

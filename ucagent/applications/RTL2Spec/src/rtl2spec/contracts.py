@@ -90,8 +90,8 @@ def tables_by_section(text: str) -> dict[str, list[dict]]:
 
 
 def contract_template() -> str:
-    """Read both halves of the shared ID and table contract."""
-    return '\n\n'.join(path.read_text(encoding='utf-8') for path in (documents.TEMPLATE, documents.PLAN_TEMPLATE))
+    """Read the design appendix and its table contract."""
+    return documents.TEMPLATE.read_text(encoding='utf-8')
 
 
 def contract_rows(text: str) -> dict[str, list[dict]]:
@@ -188,7 +188,7 @@ def check_reading_path(design, module, sections, tables, rows, template_tables, 
                 links.add(link)
             elif line > basis:
                 index_links.add(link)
-    index_link = f'{module}_verification_plan_zh.md#证据索引'
+    index_link = '#证据索引'
     if index_link not in index_links:
         fail('APPENDIX_LINK', f'在附录“行为依据”加入 [证据索引]({index_link})。', basis)
     interfaces = {row['cells'][0] for row in rows['interfaces']}
@@ -198,7 +198,7 @@ def check_reading_path(design, module, sections, tables, rows, template_tables, 
         title, line = section['title'], section['line']
         if line > appendix['line']:
             anchor = anchors[title]
-            if anchor not in links:
+            if section['level'] == 2 and anchor not in links:
                 fail('APPENDIX_LINK', f'在正文相关段落加入 [{title}]({anchor})，不要只在附录内链接。', line)
             if title == '专项明细' and not any(table['rows'] for table in tables.get(title, [])):
                 fail('TABLE_FIELDS', f'填写{title}表格，或移除不适用的小节及链接。', line)
@@ -228,7 +228,7 @@ def check_reading_path(design, module, sections, tables, rows, template_tables, 
 
 
 def check_design_scope(rows, sections, figures, fail) -> None:
-    """Bind optional design content to the evidence-backed decisions in the plan."""
+    """Bind optional design content to the applicability decisions in its appendix."""
     titles = {item['title'] for item in sections}
     sources = {row['cells'][0] for row in rows['evidence']}
     for label in ('软件配置', '关键时序'):
@@ -245,34 +245,31 @@ def check_design_scope(rows, sections, figures, fail) -> None:
             if decision not in {'Present', 'None'} or (decision == 'Present') != (label in titles):
                 fail('SOFTWARE_CONFIG', 'Include a separate 软件配置 chapter exactly when software configuration is Present', line)
             continue
-        required = ids(decision, 'P')
+        required = ids(decision, 'BEH')
         listed = re.split(r'[、,，\s]+', decision)
         if decision != 'None' and (set(listed) != required or len(listed) != len(required)):
-            fail('TIMING_FIGURE', 'List the P-* needing timing diagrams, or None with an explanation', line)
+            fail('TIMING_FIGURE', 'List the BEH-* needing timing diagrams, or None with an explanation', line)
         illustrated = set()
         for figure in figures:
             if figure.kind not in {'rtl-events', 'wavedrom'}:
                 continue
             owner = next((item for item in reversed(sections) if item['line'] < figure.line), None)
-            related = ids(owner['title'], 'P') & figure.behaviors if owner else set()
+            related = ids(owner['title'], 'BEH') & figure.behaviors if owner else set()
             if not related:
-                fail('TIMING_FIGURE', f'{figure.identifier}: place the timing diagram in the P-* it illustrates and cite that P-*', figure.line)
+                fail('TIMING_FIGURE', f'{figure.identifier}: place the timing diagram in the BEH-* it illustrates and cite that BEH-*', figure.line)
             illustrated.update(related)
         if required != illustrated:
-            fail('TIMING_FIGURE', f'Provide a timing diagram in each 关键时序 P-* and list the illustrated behaviors; missing={sorted(required - illustrated)}, unlisted={sorted(illustrated - required)}', line)
+            fail('TIMING_FIGURE', f'Provide a timing diagram in each 关键时序 BEH-* and list the illustrated behaviors; missing={sorted(required - illustrated)}, unlisted={sorted(illustrated - required)}', line)
 
 
 def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict], design: str,
-                      plan: str, report: str, output_dir: str, *, figures=()) -> list[dict]:
+                      report: str, output_dir: str, *, figures=()) -> list[dict]:
     """Reject objective omissions and contradictions without judging natural-language truth."""
     errors = []
     artifact = f'{output_dir}/{module}_design_document_zh.md'
-    plan_artifact = f'{output_dir}/{module}_verification_plan_zh.md'
     report_artifact = f'{output_dir}/{module}_document_quality_review.md'
-    pages = ((artifact, design), (plan_artifact, plan), (report_artifact, report))
-    design_prefix = design + '\n\n'
-    plan_offset = len(design_prefix.splitlines())
-    specification = design_prefix + plan
+    pages = ((artifact, design), (report_artifact, report))
+    specification = design
     template_text = contract_template()
     sections = document_sections(specification)
     lines = specification.splitlines()
@@ -283,9 +280,8 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
 
     def fail(code: str, detail: str, line: int = 1, *, target: str | None = None) -> None:
         """Bound diagnostics to one artifact, machine rule and concrete repair action."""
-        if target is None:
-            target, line = (plan_artifact, line - plan_offset) if line > plan_offset else (artifact, line)
-        guide = {artifact: 'design_document_guide.md', plan_artifact: 'verification_plan_guide.md',
+        target = target or artifact
+        guide = {artifact: 'design_document_guide.md',
                  report_artifact: 'quality_review_guide.md'}[target]
         errors.append({'artifact': target, 'line': line, 'rule': code, 'error': detail,
                        'next_action': f'Repair {code} at the indicated artifact/line using guide_doc/{guide}; rerun Check.'})
@@ -296,7 +292,7 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
         end = sections[index + 1]['line'] - 1 if index + 1 < len(sections) else len(lines)
         return '\n'.join(lines[section['line']:end]), section['line'] + 1
 
-    design_sections = [section for section in sections if section['line'] <= plan_offset]
+    design_sections = sections
     check_reading_path(design, module, design_sections, tables, rows, template_tables, fail)
     check_figure_gaps(tables, open_states, fail)
 
@@ -335,7 +331,7 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
     # Headers come from the same template used by the writer, not a second schema.
     for section in sections:
         title = section['title']
-        expected_title = next((t for t in template_tables if t.startswith('CASE-')), '') if title.startswith('CASE-') else title
+        expected_title = title
         for expected in template_tables.get(expected_title, []):
             matching = [t for t in tables.get(title, []) if t['header'] == expected['header']]
             needs_rows = title == SECTIONS['states'] or (ports and title in {SECTIONS['interfaces'], SECTIONS['ports']})
@@ -355,7 +351,7 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
             if re.search(r'\b(?:TODO|TBD)\b', line) or any(p in line for p in placeholders):
                 fail('PLACEHOLDER', 'Replace authoring placeholders with facts, a reasoned inapplicability statement or a defined OPEN-* item', index, target=target)
 
-    definitions = {prefix: {} for prefix in ('P','CASE','FG','FC','CK','E','COV','OPEN','STATE')}
+    definitions = {prefix: {} for prefix in ('BEH','E','OPEN','STATE')}
 
     def define(prefix: str, identifier: str, line: int) -> None:
         """Register exactly one canonical definition, permitting references elsewhere."""
@@ -368,7 +364,7 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
 
     behavior_bodies = {}
     for index, section in enumerate(sections):
-        prefix = 'P' if section['title'].startswith('P-') else 'CASE' if section['title'].startswith('CASE-') else None
+        prefix = 'BEH' if section['title'].startswith('BEH-') else None
         if prefix is None:
             continue
         names = ids(section['title'], prefix)
@@ -378,7 +374,7 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
             continue
         end = sections[index + 1]['line'] - 1 if index + 1 < len(sections) else len(lines)
         body = '\n'.join(lines[section['line']:end])
-        if prefix == 'P':
+        if prefix == 'BEH':
             behavior_bodies[identifier] = body
             prose = prose_text(body)
             steps = behavior_steps(prose)
@@ -394,34 +390,17 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
         entries = re.split(r'[、,，\s]+', references)
         if (behavior not in behavior_bodies or behavior in cited
                 or set(entries) != ids(references, 'E') or len(set(entries)) != len(entries)):
-            fail('BEHAVIOR_EVIDENCE', f'{behavior}: 在附录“行为依据”中每个 P-* 只列一行，填写对应的 E-* 编号。', row['line'])
+            fail('BEHAVIOR_EVIDENCE', f'{behavior}: 在附录“行为依据”中每个 BEH-* 只列一行，填写对应的 E-* 编号。', row['line'])
         cited.add(behavior)
     for behavior in behavior_bodies.keys() - cited:
-        fail('BEHAVIOR_EVIDENCE', f'{behavior}: 在附录“行为依据”补充该行为的 E-*。', definitions['P'][behavior])
+        fail('BEHAVIOR_EVIDENCE', f'{behavior}: 在附录“行为依据”补充该行为的 E-*。', definitions['BEH'][behavior])
     for section in design_sections:
         if section['title'].startswith('专题：'):
             body, line = section_body(section)
-            if not ids(prose_text(body), 'P') or bare_value(ID_RE.sub('', prose_text(body))):
-                fail('DESIGN_TOPIC', '专题需解释集成决策并引用相关 P-*；不适用则删除。', line)
+            if not ids(prose_text(body), 'BEH') or bare_value(ID_RE.sub('', prose_text(body))):
+                fail('DESIGN_TOPIC', '专题需解释集成决策并引用相关 BEH-*；不适用则删除。', line)
 
-    groups = next((s for s in sections if s['title'] == SECTIONS['groups']), None)
-    fc_groups = {}
-    if groups:
-        end = next((s['line'] - 1 for s in sections if s['line'] > groups['line']), len(lines))
-        group = None
-        for offset, line in enumerate(prose_text('\n'.join(lines[groups['line']:end])).splitlines(), groups['line'] + 1):
-            match = re.fullmatch(r'\s*`?<(FG-[A-Z0-9-]+)>`?\s*', line)
-            if match:
-                group = match[1]
-                define('FG', group, offset)
-            match = re.match(r'^\s*[-*]\s+`?(FC-[A-Z0-9-]+)`?(?![\w-])', line)
-            if match:
-                define('FC', match[1], offset)
-                if group is None:
-                    fail('FC_GROUP', f'{match[1]} needs an enclosing FG-* definition', offset)
-                fc_groups[match[1]] = group
-
-    for key, prefix, column in [('plan','CK',2), ('coverage','COV',0), ('open','OPEN',0),
+    for key, prefix, column in [('open','OPEN',0),
                                ('evidence','E',0), ('states','STATE',0)]:
         for row in rows[key]:
             define(prefix, row['cells'][column], row['line'])
@@ -434,74 +413,6 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
         if unknown:
             first = next(index for index, line in enumerate(reference_lines, 1) if unknown[0] in ids(line, prefix))
             fail('ID_UNDEFINED', f'Undefined {prefix} references: {", ".join(unknown[:12])}', first)
-
-    plans = {}
-    for row in rows['plan']:
-        cells = row['cells']
-        ck = cells[2]
-        plans[ck] = {'fc': ids(cells[1], 'FC'), 'p': ids(cells[4], 'P'),
-                     'case': ids(cells[8], 'CASE'), 'cov': ids(cells[8], 'COV'), 'line': row['line']}
-        if cells[0] not in {'P0','P1','P2'} or not plans[ck]['fc'] or not plans[ck]['p']:
-            fail('PLAN_FIELDS', f'{ck}: use P0/P1/P2 and explicit FC-* and P-* references', row['line'])
-    for behavior, body in behavior_bodies.items():
-        active_open = {open_id for open_id in ids(body, 'OPEN') if open_states.get(open_id) in {'Open', 'Deferred'}}
-        if not any(behavior in plan['p'] for plan in plans.values()) and not active_open:
-            fail('BEHAVIOR_PLAN', f'{behavior}: provide a Testplan check or document an OPEN-* planning gap', definitions['P'][behavior])
-    traces = {}
-    for row in rows['ck_trace']:
-        c = row['cells']
-        ck = c[0]
-        if ck in traces:
-            fail('TRACE_DUPLICATE', f'{ck}: use one trace row with multiple references when needed', row['line'])
-        traces[ck] = row
-        if ck in plans:
-            for field, observed in [('fc',ids(c[1],'FC')), ('case',ids(c[5],'CASE')), ('cov',ids(c[6],'COV'))]:
-                if observed != plans[ck][field]:
-                    fail('CK_TRACE', f'{ck}: {field} references disagree with Testplan', row['line'])
-    if set(plans) != set(traces):
-        fail('CK_TRACE', 'Testplan and CK trace must contain the same CK definitions', target=plan_artifact)
-    fc_trace = {}
-    for row in rows['fc_trace']:
-        c = row['cells']
-        fc = c[0]
-        if fc in fc_trace:
-            fail('TRACE_DUPLICATE', f'{fc}: duplicate FC trace row', row['line'])
-        fc_trace[fc] = row
-        linked = [p for p in plans.values() if fc in p['fc']]
-        expected = set().union(*(p['p'] for p in linked))
-        if ids(c[1], 'FG') != {fc_groups.get(fc)} or ids(c[3], 'P') != expected:
-            fail('FC_TRACE', f'{fc}: FG/P references disagree with functional grouping and Testplan', row['line'])
-        # Row numbers are a public reference, not a prose claim; validate ranges explicitly.
-        numbers = set()
-        valid = bool(re.fullmatch(r'\d+(?:\s*-\s*\d+)?(?:\s*[,;]\s*\d+(?:\s*-\s*\d+)?)*', c[4]))
-        if valid:
-            for part in re.split(r'[,;]', c[4]):
-                ends = [int(n) for n in part.split('-')]
-                if not 1 <= ends[0] <= ends[-1] <= len(rows['plan']):
-                    valid = False
-                    break
-                numbers.update(range(ends[0], ends[-1] + 1))
-        expected_numbers = {i for i, p in enumerate(rows['plan'], 1) if fc in ids(p['cells'][1], 'FC')}
-        if not valid or numbers != expected_numbers:
-            fail('FC_TRACE_ROWS', f'{fc}: Testplan row numbers do not identify its current checks', row['line'])
-    if set(fc_trace) != set(definitions['FC']):
-        fail('FC_TRACE', 'Each defined FC needs one trace row', target=plan_artifact)
-
-    for title, scenario_tables in tables.items():
-        if not title.startswith('CASE-'):
-            continue
-        case = next(iter(ids(title, 'CASE')), '')
-        for table in scenario_tables:
-            if len(table['header']) != 5:
-                continue
-            for row in table['rows']:
-                linked = ids(row['cells'][4], 'CK') & plans.keys()
-                owners = set().union(*(plans[ck]['fc'] for ck in linked))
-                for ck in linked:
-                    if case not in plans[ck]['case']:
-                        fail('CASE_TRACE', f'{case}/{ck}: scenario references contradict Testplan', row['line'])
-                if linked and not ids(row['cells'][4], 'FC').issubset(owners):
-                    fail('CASE_TRACE', f'{case}: FC references do not belong to its listed checks', row['line'])
 
     logical = {}
     for row in rows['interfaces']:
@@ -607,49 +518,12 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
                     evidence_locations, open_states, fail)
 
     # This workflow has no execution-evidence producer. Authored success cannot certify a run.
-    state_sets = {'coverage': (8, {'Planned','Unrun','Open','Blocked','NotApplicable'}),
-                  'properties': (4, {'Planned','Implemented','Unrun','Blocked','NotApplicable'}),
-                  'ck_trace': (4, {'Planned','Implemented','Unrun','Blocked','NotApplicable'}),
-                  'open': (4, {'Open','Closed','Deferred'})}
-    for key, (column, allowed) in state_sets.items():
-        for row in rows[key]:
-            if row['cells'][column] not in allowed:
-                fail('STATUS_VALUE', f'{key}: expected one of {", ".join(sorted(allowed))}; execution success requires verified execution evidence unavailable in this workflow', row['line'])
-            if key in {'properties','ck_trace'} and row['cells'][-1] not in {'OPEN','Blocked','NotApplicable'}:
-                fail('SIGNOFF_EVIDENCE', 'Property/check signoff cannot claim Closed or Pass without verified execution evidence', row['line'])
-            if key == 'properties' and row['cells'][1] not in {'Assume','Assert','Cover'}:
-                fail('PROPERTY_TYPE', 'Property type must be Assume, Assert or Cover', row['line'])
-            if 'NotApplicable' in {row['cells'][column], row['cells'][-1]}:
-                explanation = row['cells'][1 if key == 'coverage' else 2]
-                if bare_value(explanation):
-                    fail('APPLICABILITY_REASON', f'{key}: explain why this item is not applicable', row['line'])
-    property_rows = {}
-    for row in rows['properties']:
-        ck = row['cells'][0]
-        if ck in property_rows:
-            fail('ID_DUPLICATE', f'Duplicate property row: {ck}', row['line'])
-        property_rows[ck] = row
-        if ck in traces and row['cells'][4:] != [traces[ck]['cells'][4], traces[ck]['cells'][7]]:
-            fail('PROPERTY_TRACE', f'{ck}: property and trace states disagree', row['line'])
-    signoff = {}
-    for row in rows['signoff']:
-        c = row['cells']
-        if c[0] in signoff:
-            fail('STATUS_DUPLICATE', 'Duplicate signoff item', row['line'])
-        signoff[c[0]] = c[1]
-        if c[0] == 'I/O mapping' and c[1] not in {'Pass','Blocked'}:
-            fail('STATUS_VALUE', 'I/O mapping status must be Pass or Blocked', row['line'])
-        if c[0] == 'Testplan' and c[1] not in {'Pass','Review'}:
-            fail('STATUS_VALUE', 'Testplan status must be Pass or Review', row['line'])
-    required_signoff = {r['cells'][0] for r in template_tables[SECTIONS['signoff']][0]['rows']}
-    if not required_signoff.issubset(signoff):
-        fail('SIGNOFF_FIELDS', 'Retain every canonical signoff item, including unexecuted activities', target=plan_artifact)
-    state_label = CONTRACT['state_labels']['document']
-    if state_label in signoff and signoff[state_label] not in {'Draft','Review','Frozen'}:
-        fail('DOCUMENT_STATE', 'Choose one document state: Draft, Review or Frozen', target=plan_artifact)
-    for row in rows['control']:
-        if row['cells'][0] == CONTRACT['state_labels']['control_document'] and row['cells'][1] != signoff.get(state_label):
-            fail('DOCUMENT_STATE', 'Document control and signoff states disagree', row['line'])
+    for row in rows['open']:
+        if row['cells'][4] not in {'Open', 'Deferred', 'Closed'}:
+            fail('STATUS_VALUE', 'Use Open, Deferred or Closed for a design question', row['line'])
+    states = [row['cells'][1] for row in rows['control'] if row['cells'][0] == '文档状态']
+    if len(states) != 1 or states[0] not in {'Draft', 'Review', 'Frozen'}:
+        fail('DOCUMENT_STATE', 'Choose one document state: Draft, Review or Frozen')
     for target, text in pages:
         for table_list in tables_by_section(text).values():
             for table in table_list:
@@ -664,6 +538,4 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
                             fail('SIGNOFF_EVIDENCE', 'Execution status must remain Unrun/Open/Blocked/Planned or explained NotApplicable; no execution evidence was produced', row['line'], target=target)
                         if execution and value == 'NotApplicable' and bare_value(c[-1]):
                             fail('APPLICABILITY_REASON', 'Explain why this verification activity is not applicable', row['line'], target=target)
-                        if target == report_artifact and c[0] in signoff and value != signoff[c[0]]:
-                            fail('REPORT_STATUS', 'Quality report contradicts the verification plan signoff table', row['line'], target=target)
     return errors

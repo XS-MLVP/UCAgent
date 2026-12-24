@@ -126,7 +126,7 @@ def check_registers(root, module, manifest, ports, output_dir, scope_rows, table
         elif number is None and reset not in schema['non_numeric_reset'] and open_states.get(reset) not in {'Open', 'Deferred'}:
             fail('REGISTER_RESET', f'{name}.{field}: use an unsigned reset value, {schema["non_numeric_reset"]}, or an active OPEN-*', line)
         tokens = set(ID_RE.findall(references))
-        if not any(token.startswith('P-') for token in tokens) or not tokens.intersection(evidence):
-            fail('REGISTER_FIELD', f'{name}.{field}: cite the defining P-* and E-*', line)
+        if not any(token.startswith('BEH-') for token in tokens) or not tokens.intersection(evidence):
+            fail('REGISTER_FIELD', f'{name}.{field}: cite the defining BEH-* and E-*', line)
     for name in registers.keys() - slots.keys():
         fail('REGISTER_FIELD', f'{name}: add its software-visible fields', registers[name][5])

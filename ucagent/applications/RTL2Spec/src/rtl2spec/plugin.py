@@ -87,7 +87,7 @@ def get_plugin() -> Plugin:
         ),
         root=root,
         requires_ucagent=">=2.0.0,<2.4.5",
-        python_requirements=("markdown-it-py>=3,<5", "pyslang>=9.1,<10"),
+        python_requirements=("markdown-it-py>=3,<5", "pyslang>=9.1,<10", "PyYAML>=6.0,<7.0"),
         tool_factories=(create_tools,),
         checkers=(RTL2SpecArtifactsChecker, RTL2SpecGenericArtifactsChecker,
                   RTL2SpecFMAgentPrepareChecker, RTL2SpecFMAgentExportChecker,
@@ -137,10 +137,5 @@ def get_plugin() -> Plugin:
                        config_file=root / "workflows" / "xiangshan_fmagent_analysis.yaml",
                        purpose="Use FM-Agent module analysis to inform both XiangShan documents.",
                        template_context_factory=prepare_analysis_generation)
-    models = tuple(replace(workflow, name=f"{kind}-verification-model",
-                           config_file=root / "workflows" / f"{kind}_verification_model.yaml",
-                           purpose="Validate machine records first, then render linked Chinese design and verification views.",
-                           skill_paths=())
-                   for workflow, kind in zip(plugin.workflows, ('xiangshan', 'generic'), strict=True))
-    return replace(plugin, workflows=plugin.workflows + enabled + (analysis,) + models,
+    return replace(plugin, workflows=plugin.workflows + enabled + (analysis,),
                    default_workflow="xiangshan-design-document-fmagent")

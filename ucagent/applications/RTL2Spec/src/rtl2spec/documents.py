@@ -12,6 +12,7 @@ from markdown_it import MarkdownIt
 from markdown_it.token import Token
 from markdown_it.rules_block.table import escapedSplit
 
+from ._standard import DESIGN_TEMPLATE, design_scaffold, group_anchor, marker, model_files, parse_model
 from .evidence import XIANGSHAN_SCHEMA_VERSION, local_path, output_root, validate_evidence
 from .generic_evidence import validate_generic_evidence
 from .sv_frontend import port_shape
@@ -19,14 +20,13 @@ from .interface_definitions import contract_cells, markdown_cell, verified_defin
 
 PACKAGE = Path(__file__).resolve().parent
 GUIDES = PACKAGE / "guide_doc"
-TEMPLATE = PACKAGE / "templates/design_document_zh.md"
-PLAN_TEMPLATE = TEMPLATE.with_name("verification_plan_zh.md")
-QUALITY_TEMPLATE = TEMPLATE.with_name("document_quality_review.md")
+TEMPLATE = DESIGN_TEMPLATE
+QUALITY_TEMPLATE = PACKAGE / "templates/document_quality_review.md"
 ARTIFACT_TEXT = json.loads((PACKAGE / "assets/artifact_templates.json").read_text(encoding="utf-8"))
 FIELDS = ARTIFACT_TEXT["metadata_fields"]
 MARKDOWN = MarkdownIt("commonmark").enable("table")
 METADATA_RE = re.compile(r"<!-- rtl2spec: (.*?) -->", re.S)
-ID_RE = re.compile(r'(?<![\w-])(?:FG|FC|CK|P|E|COV|CASE|OPEN|STATE)-[A-Z0-9]+(?:-[A-Z0-9]+)*(?![\w-])')
+ID_RE = re.compile(r'(?<![\w-])(?:BEH|E|OPEN|STATE)-[A-Z0-9]+(?:-[A-Z0-9]+)*(?![\w-])')
 RELATED_SOURCES_START = "<!-- rtl2spec-related-sources:start -->"
 RELATED_SOURCES_END = "<!-- rtl2spec-related-sources:end -->"
 DIAGRAM_DETAILS = '<details><summary>查看图源</summary>'
@@ -172,11 +172,7 @@ def document_sections(text: str, *, template: bool = False) -> list[dict]:
                 for child in tokens[index + 1].children
                 if child.type in {"text", "code_inline"}
             )
-            # Repeated behavior and scenario headings are part of the public
-            # contract; formal artifacts cannot carry template HTML comments.
-            intrinsic_repeat = (
-                title.startswith("P-[NAME]") or title.startswith("CASE-[NAME]")
-            )
+            intrinsic_repeat = title.startswith("BEH-[NAME]")
             sections.append(
                 dict(
                     level=int(token.tag[1:]),
@@ -184,13 +180,7 @@ def document_sections(text: str, *, template: bool = False) -> list[dict]:
                     line=token.map[0] + 1,
                     tables=0,
                     repeat=intrinsic_repeat or repeated is not None,
-                    minimum=(
-                        0
-                        if optional or title.startswith("CASE-[NAME]")
-                        else 1
-                        if repeated is None
-                        else repeated
-                    ),
+                    minimum=0 if optional else 1 if repeated is None else repeated,
                 )
             )
             repeated = None
@@ -233,7 +223,7 @@ def design_outline(sections: list[dict], expected: list[dict], errors: list[dict
     for component in components:
         heading = component[0]
         name = heading['title'].strip()
-        if not name or name in names or name in reserved or name.startswith(('P-', 'CASE-')):
+        if not name or name in names or name in reserved or name.startswith('BEH-'):
             errors.append(dict(error='功能说明中用唯一的二级组件名称，不用行为编号或保留标题。',
                                line=heading['line'], expected='## 组件名称', observed=name))
         names.add(name)
@@ -249,7 +239,7 @@ def design_outline(sections: list[dict], expected: list[dict], errors: list[dict
         title, level = section['title'], section['level']
         if level == 1:
             chapter = title
-        custom = title.strip() and title not in reserved and not title.startswith(('P-', 'CASE-'))
+        custom = title.strip() and title not in reserved and not title.startswith('BEH-')
         if custom and level == 2 and chapter in {'概览', '软件配置', 'Corner Case', '性能指标要求'}:
             if chapter != '概览' or any(item['title'] == '术语与缩写' for item in outline):
                 continue
@@ -257,17 +247,15 @@ def design_outline(sections: list[dict], expected: list[dict], errors: list[dict
     return outline, expected
 
 
-def validate_structure(text: str, module: str, *, plan: bool = False) -> list[dict]:
+def validate_structure(text: str, module: str) -> list[dict]:
     """Match required headings/order and minimum table counts to the template."""
-    template = PLAN_TEMPLATE if plan else TEMPLATE
-    expected = document_sections(template.read_text(encoding="utf-8"), template=True)
+    expected = document_sections(TEMPLATE.read_text(encoding="utf-8"), template=True)
     observed = document_sections(text)
     errors = []
-    if not plan:
-        observed, expected = design_outline(observed, expected, errors)
-        title = f'**{module} 设计文档**'
-        if not text.lstrip().startswith(title):
-            errors.append(dict(error='Use the module title above the first chapter', expected=title, line=1))
+    observed, expected = design_outline(observed, expected, errors)
+    title = f'**{module} 设计文档**'
+    if not text.lstrip().startswith(title):
+        errors.append(dict(error='Use the module title above the first chapter', expected=title, line=1))
     position = 0
     for section in expected:
         # Only bracketed template values vary; fixed titles and levels remain exact.
@@ -316,24 +304,18 @@ def validate_structure(text: str, module: str, *, plan: bool = False) -> list[di
                 )
             )
     for error in errors:
-        guide = "verification_plan_guide.md" if plan else "design_document_guide.md"
         error["next_action"] = (
-            f"Follow guide_doc/{guide}: restore the indicated title, heading order and required tables. Omit inapplicable optional chapters."
+            "Follow guide_doc/design_document_guide.md: restore the indicated title, heading order and required tables. Omit inapplicable optional chapters."
         )
     return errors
 
 
 def template_version() -> str:
-    """Read the shared structure version; never stamp artifacts from unlike templates."""
-    versions = []
-    for path in (TEMPLATE, PLAN_TEMPLATE):
-        matches = re.findall(r"^> 模板结构版本：(v\d+\.\d+\.\d+)$", path.read_text(encoding="utf-8"), re.M)
-        if len(matches) != 1:
-            raise ValueError(f"{path.name}: expected one template structure version; reinstall the plugin")
-        versions.append(matches[0])
-    if versions[0] != versions[1]:
-        raise ValueError(f"Design and verification plan template versions differ: {versions}; reinstall matching templates")
-    return versions[0]
+    """Read the authored design structure version independently of the JSON schema."""
+    matches = re.findall(r"^> 模板结构版本：(v\d+\.\d+\.\d+)$", TEMPLATE.read_text(encoding="utf-8"), re.M)
+    if len(matches) != 1:
+        raise ValueError(f"{TEMPLATE.name}: expected one template structure version; reinstall the plugin")
+    return matches[0]
 
 
 def artifact_paths(
@@ -343,10 +325,8 @@ def artifact_paths(
     from .evidence import local_path, output_root
 
     folder = output_root(root, output_dir)
-    return tuple(
-        local_path(root, folder / f"{module}_{template.name}")
-        for template in (TEMPLATE, PLAN_TEMPLATE, QUALITY_TEMPLATE)
-    )
+    _, design, plan, _ = model_files(module)
+    return tuple(local_path(root, folder / name) for name in (design, plan, f"{module}_{QUALITY_TEMPLATE.name}"))
 
 
 def scaffold_documents(root: Path, module: str, config: str, *, generic: bool = False,
@@ -358,15 +338,16 @@ def scaffold_documents(root: Path, module: str, config: str, *, generic: bool = 
     if root.resolve() / output_dir != folder:
         raise ValueError(f"Use the original output directory, not a symbolic link: {output_dir}")
     template_version()
-    pending = {}
-    for template in (TEMPLATE, PLAN_TEMPLATE, QUALITY_TEMPLATE):
-        path = folder / f"{module}_{template.name}"
+    _, design, _, _ = model_files(module)
+    pending = {
+        folder / design: design_scaffold(module, config),
+        folder / f"{module}_{QUALITY_TEMPLATE.name}": (
+            QUALITY_TEMPLATE.read_text(encoding="utf-8").replace('[DUT]', module).replace('[config]', config)
+        ),
+    }
+    for path in pending:
         if path.is_symlink() or (path.exists() and not path.is_file()):
             raise ValueError(f"Expected a regular document, not a link or directory: {path.name}")
-        text = template.read_text(encoding="utf-8").replace('[DUT]', module).replace('[config]', config)
-        for companion in (TEMPLATE, PLAN_TEMPLATE):
-            text = re.sub(rf'\]\({re.escape(companion.name)}(?=[)#])', f']({module}_{companion.name}', text)
-        pending[path] = text.replace('{OUT}', output_dir).replace('{DUT}', module)
     created, preserved = [], []
     for path, text in pending.items():
         name = str(path.relative_to(root))
@@ -641,6 +622,48 @@ def port_locations(root: Path, module: str, ports: list[dict], *, generic: bool 
     return result
 
 
+MODEL_ANCHORS = re.compile(r'(?m)^(?:<a id="(?:overview|clock-reset|connections-[0-9a-f]+|(?:BEH|FEAT)-[A-Z0-9-]+)"></a>)+\n\n')
+
+
+def model_navigation(text, model):
+    """Attach reverse links to real headings without replacing any authored paragraphs."""
+
+    source, _, _, trace = model_files(model.module)
+    text = MODEL_ANCHORS.sub('', text)
+    sections = document_sections(text)
+    anchors = {"概览": ["overview"], "接口描述、时钟与复位": ["clock-reset"],
+               "接口分组": [group_anchor("connections", group) for group in model.connections]}
+    features = set(model.features)
+    positions = {}
+    for section in sections:
+        title = section['title']
+        if section['level'] == 4:
+            match = re.match(r'BEH-[A-Z0-9]+(?:-[A-Z0-9]+)*', title)
+            if not match or match.group() not in model.behaviors:
+                continue
+            name = match.group()
+            feature = model.behaviors[name].feature
+            keys = [name]
+            while feature in features:
+                features.remove(feature)
+                keys.append(feature)
+                feature = model.features[feature].parent
+        else:
+            keys = anchors.get(title, [])
+        if keys:
+            positions[section['line'] - 1] = keys
+    for section in sections:
+        if section['title'] == '功能说明':
+            positions[section['line'] - 1] = sorted(features)
+    lines = text.splitlines(keepends=True)
+    for index, keys in positions.items():
+        if keys:
+            lines[index] = ''.join(map(marker, keys)) + '\n\n' + lines[index]
+    links = f' · [机器记录]({source}) · [双向索引]({trace})'
+    title = f'**{model.module} 设计文档**'
+    return ''.join(lines).replace(links, '').replace(title, title + links, 1)
+
+
 def update_metadata(
     root: Path,
     module: str,
@@ -649,14 +672,17 @@ def update_metadata(
     generic: bool = False,
     output_dir: str = "outputs",
 ) -> None:
-    """Stamp both deliverables and their quality report with the same evidence baseline."""
+    """Stamp authored documents without rewriting the generated verification plan."""
     from .figures import update_diagrams
 
     validator = validate_generic_evidence if generic else validate_evidence
     manifest, _ = validator(root, module, config, output_dir)
     paths = artifact_paths(root, module, output_dir)
     texts = [path.read_bytes().decode("utf-8") for path in paths]
-    texts[0] = update_diagrams(paths[0].parent, texts[0], texts[1], root=root, manifest=manifest)
+
+    model = parse_model(local_path(root, paths[0].parent / f'{module}_model.yaml').read_text(encoding='utf-8'))
+    texts[0] = model_navigation(texts[0], model)
+    texts[0] = update_diagrams(paths[0].parent, texts[0], root=root, manifest=manifest)
     source_field = "source_baseline" if generic else "xiangshan_commit"
     values = {
         key: manifest[key]
@@ -678,6 +704,8 @@ def update_metadata(
         + " -->"
     )
     for index, text in enumerate(texts):
+        if index == 1:
+            continue
         lines = text.splitlines(keepends=True)
         source_records = {s["evidence_id"]: s for s in manifest["related_sources"]}
         for row in markdown_rows(text):
@@ -721,8 +749,8 @@ def update_metadata(
         else:
             text = METADATA_RE.sub("", text).rstrip() + newline * 2 + marker + newline
         texts[index] = text if text.startswith(("\n", "\r\n")) else newline + text
-    for path, text in zip(paths, texts):
-        path.write_text(text, encoding="utf-8")
+    for index in (0, 2):
+        paths[index].write_text(texts[index], encoding="utf-8")
     print(
         "Updated document metadata; content and signoff conclusions require author review."
     )

@@ -5,7 +5,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from conftest import RTL, complete_review, draft
+from conftest import fixture_model, RTL, complete_review, draft
 from rtl2spec.contracts import tables_by_section
 from rtl2spec.documents import ARTIFACT_TEXT, GUIDES, artifact_paths, generate_port_scaffold, update_metadata
 from rtl2spec.generic_evidence import generate_generic
@@ -54,14 +54,15 @@ def test_optional_interfaces_end_to_end(workspace, command, generic):
     table = table.replace('`PD_IO` | `用户定义` | E-RTL-01：组合输出取当前输入。',
                           '`PD_IO` | `用户定义` | OPEN-DOMAIN：需集成方提供域映射。')
     text = design.read_text().replace('I | 8 | 组合', 'I | 8 | aclk 上升沿采样').replace(
-        'O | 8 | 组合', 'O | 8 | aclk 上升沿更新') + '\n' + table
+        'O | 8 | 组合', 'O | 8 | aclk 上升沿更新').replace('## 设计依据与范围', table + '\n\n## 设计依据与范围')
     text = text.replace('测试激励 / DUT', '上游发送方 / DUT').replace('DUT / 检查器', 'DUT / 错误收集器')
     assert '| `input.data` | `接收上游数据供组合转发` |' in scaffold
     text = text.replace('提供需组合转发的数据', '接收上游数据供组合转发')
     design.write_text(text)
-    plan = artifact_paths(workspace, 'Sbuffer')[1]
+    plan = design
     plan.write_text(plan.read_text().replace('\n\n### 范围与文档控制', '\n| `OPEN-SENDER-01` | input.data 未见发送端 | 环境假设 | 核对上游实现 | Open |\n'
                                    '| `OPEN-DOMAIN` | io_result.power_domain 缺电源域资料 | 域归属 | 确认域映射 | Open |\n\n### 范围与文档控制'))
+    fixture_model(workspace, 'Sbuffer')
     update_metadata(workspace, 'Sbuffer', config, generic=generic)
     original = design.read_text()
     original_plan = plan.read_text()

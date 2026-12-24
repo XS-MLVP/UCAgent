@@ -2,51 +2,99 @@
 
 from __future__ import annotations
 
-import json
 import ast
+import hashlib
+import json
 import os
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from ucagent.core.workspace.preparation import picker_export_command
 
+from ._standard import model_files, parse_model
+from .delivery import render_delivery
 from .documents import diagram_paths
-from .evidence import local_path, read_json
+from .evidence import digest, local_path, read_json
 from .generic_evidence import generic_input_preflight
 from .runtime import SCRIPTS, preflight_environment
 
 
-def handoff_documents(source: Path, destination: Path, module: str, *, include_specs: bool = True) -> None:
-    """Preflight all flattened names and conflicts before copying any document bytes."""
-    if destination.is_symlink() or destination.exists() and not destination.is_dir():
-        raise ValueError(f"Document directory conflict: {destination}")
-    design = source / f"{module}_design_document_zh.md"
-    if not design.is_file():
-        raise ValueError(f"Missing design document: {design}")
-    specs = sorted((source / 'specs').rglob('*_spec.md')) if include_specs else []
-    diagrams = diagram_paths(design)
-    documents = [*specs, design, source / f"{module}_verification_plan_zh.md", *diagrams]
-    copies = {}
-    for path in documents:
-        if not path.is_file():
+@dataclass(frozen=True)
+class Delivery:
+    """Keep both export destinations bound to the same validated bytes and top-level RTL."""
+
+    files: dict[Path, bytes]
+    rtl_sha256: str
+
+    def copy_to(self, destination: Path) -> None:
+        """Preflight all destination conflicts before copying any document bytes."""
+        if destination.is_symlink() or destination.exists() and not destination.is_dir():
+            raise ValueError(f"Document directory conflict: {destination}")
+        for name, data in self.files.items():
+            target = destination / name
+            if target.parent.is_symlink() or (target.parent.exists() and not target.parent.is_dir()):
+                raise ValueError(f"Document directory conflict: {target.parent}")
+            if target.is_symlink() or target.exists() and (not target.is_file() or target.read_bytes() != data):
+                raise ValueError(f"Document target conflict: {target}")
+        for name, data in self.files.items():
+            target = destination / name
+            if not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with target.open("xb") as stream:
+                    stream.write(data)
+
+
+def delivery_files(source: Path, module: str, config: str | None = None, *, include_specs: bool = True) -> Delivery:
+    """Bind all exported views to one snapshot, including an offline reuse directory."""
+    paths = [source / name for name in model_files(module)]
+    for path in paths:
+        if path.is_symlink() or not path.is_file():
             raise ValueError(f"Document source is not a file: {path}")
-        target = destination / (path.relative_to(source) if path in diagrams else path.name)
-        if target.parent.is_symlink() or (target.parent.exists() and not target.parent.is_dir()):
-            raise ValueError(f"Document directory conflict: {target.parent}")
-        if target in copies:
-            raise ValueError(f"Flattened document name collision: {copies[target]} and {path}")
-        if target.is_symlink() or target.exists() and (not target.is_file() or target.read_bytes() != path.read_bytes()):
-            raise ValueError(f"Document target conflict: {path} -> {target}")
-        copies[target] = path
-    for target, path in copies.items():
-        if not target.exists():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with target.open("xb") as stream:
-                stream.write(path.read_bytes())
+    payload = {path: path.read_bytes() for path in paths}
+    record, design, plan, trace = paths
+    raw = payload[record].decode()
+    model = parse_model(raw)
+    if model.module != module or config is not None and model.config != config:
+        raise ValueError(f'{record}: 模型与目标模块或配置不一致，请重新生成')
+    views = render_delivery(model, raw)
+    for path in (plan, trace):
+        if payload[path] != views[path.name].encode():
+            raise ValueError(f'{path}: 与模型不一致，请重新生成验证计划和索引')
+    for image in diagram_paths(design):
+        if not image.is_file() or image.resolve() != source.resolve() / image.relative_to(source):
+            raise ValueError(f'Document source is not a file: {image}')
+        payload[image] = image.read_bytes()
+    receipt = source / 'validation.json'
+    if receipt.exists() or receipt.is_symlink():
+        if receipt.is_symlink() or not receipt.is_file():
+            raise ValueError(f'Invalid acceptance file: {receipt}')
+        accepted = read_json(receipt)
+        if (accepted.get('module') != module or accepted.get('config') != model.config
+                or not isinstance(accepted.get('checks'), dict) or accepted['checks'].get('ok') is not True
+                or not isinstance(accepted.get('artifact_sha256'), dict)
+                or any(accepted['artifact_sha256'].get(path.relative_to(source).as_posix()) != hashlib.sha256(data).hexdigest()
+                       for path, data in payload.items())):
+            raise ValueError(f'{receipt}: 交付文件与验收记录不一致，请重新复核')
+    from .review import behavior_ids
+
+    identifiers = behavior_ids(payload[design].decode())
+    if sorted(identifiers) != sorted(model.behaviors):
+        raise ValueError(f'{design}: 设计行为与模型不一致，请重新复核')
+    specs = sorted((source / 'specs').rglob('*_spec.md')) if include_specs else []
+    files = {path.relative_to(source): data for path, data in payload.items()}
+    for path in specs:
+        if not path.is_file() or path.is_symlink() or path.resolve() != source.resolve() / path.relative_to(source):
+            raise ValueError(f"Document source is not a file: {path}")
+        name = Path(path.name)
+        if name in files:
+            raise ValueError(f"Flattened document name collision: {path}")
+        files[name] = path.read_bytes()
+    return Delivery(files, model.rtl_sha256)
 
 
 def run_logged(command: list[str], cwd: Path, log: Path, *, env: dict | None = None) -> None:
@@ -87,7 +135,8 @@ def generation_inputs(workspace: Path, module: str, config: str, fresh: bool,
 
 
 def prepare_hardware(workspace: Path, verification: Path, source: Path, module: str,
-                     config: str, *, generic: bool, fresh: bool, simulator="verilator", scala_map: object = None) -> None:
+                     config: str, *, rtl_sha256: str, generic: bool, fresh: bool, simulator="verilator",
+                     scala_map: object = None) -> None:
     """Build the selected SystemVerilog backend, preserving the original compilation inputs."""
     if simulator not in ("verilator", "vcs", "uvs"):
         raise ValueError("RTL2Spec hands off SystemVerilog to verilator/vcs/uvs; use ToffeeUT directly for GSim FIRRTL inputs")
@@ -107,6 +156,7 @@ def prepare_hardware(workspace: Path, verification: Path, source: Path, module: 
     logs.mkdir(parents=True)
     if generic:
         facts = generic_input_preflight(workspace, module)
+        rtl = facts["rtl"]
         compilation = facts["compilation"]
         base = workspace / f"inputs/{module}"
         files = [local_path(base, name) for name in compilation["files"]]
@@ -125,6 +175,8 @@ def prepare_hardware(workspace: Path, verification: Path, source: Path, module: 
         related = read_json(manifest).get("related_sources", []) if manifest.is_file() else []
         analysis_files = [rtl, *[local_path(workspace, record["path"]) for record in related]]
         parameters = {}
+    if digest(rtl) != rtl_sha256:
+        raise ValueError(f"{rtl}: 顶层 RTL 摘要与 {module}_model.yaml 不一致，请核对配置并重新生成文档")
     copies = {}
     for path in analysis_files:
         target = local_path(analysis, path.relative_to(base))

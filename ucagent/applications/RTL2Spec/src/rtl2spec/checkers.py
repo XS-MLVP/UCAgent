@@ -13,7 +13,37 @@ from .evidence import XIANGSHAN_SCHEMA_VERSION, local_path, output_root, read_js
 from .interface_definitions import definition_path
 
 
-class RTL2SpecArtifactsChecker(Checker):
+class TimedChecker(Checker):
+    """Record one completion event for each RTL2Spec authoring or verification stage."""
+
+    def __init__(self):
+        super().__init__()
+        self._timing_registered = False
+
+    def on_init(self):
+        if self.stage is not None and not self._timing_registered:
+            self.stage.append_on_complete_callback(self.record_stage_timing)
+            self._timing_registered = True
+        return super().on_init()
+
+    def record_stage_timing(self, stage):
+        """Publish the core's actual completion timing without logging runtime secrets."""
+        root = Path(self.workspace).resolve()
+        path = local_path(root, output_root(root, self.output_dir) / "logs/stages.jsonl")
+        cfg = getattr(self, "cfg", None)
+        write_dirs = cfg.get_value("write_dirs", [self.output_dir]) if cfg is not None else [self.output_dir]
+        un_write_dirs = cfg.get_value("un_write_dirs", []) if cfg is not None else []
+        allowed, reason = is_file_writeable(path.relative_to(root).as_posix(), un_write_dirs, write_dirs)
+        if not allowed:
+            raise ValueError(f"Stage timing path is not writable: {reason}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        value = {"stage": stage.name, "phase": self.phase, "started_at": stage.time_start,
+                 "completed_at": stage.time_end, "elapsed_seconds": round(stage.get_time_cost(), 3)}
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(value, sort_keys=True) + "\n")
+
+
+class RTL2SpecArtifactsChecker(TimedChecker):
     """Validate real evidence and current artifacts at each stage boundary."""
 
     def __init__(
@@ -35,7 +65,6 @@ class RTL2SpecArtifactsChecker(Checker):
         self.output_dir = output_dir
         self.cfg = cfg
         self.evidence_schema = evidence_schema
-        self._timing_registered = False
 
     def on_init(self):
         """Register newly generated references when their consuming stage becomes active."""
@@ -85,26 +114,7 @@ class RTL2SpecArtifactsChecker(Checker):
                     continue
                 if path.is_file():
                     self.stage.add_reference_files([name])
-            if not self._timing_registered:
-                self.stage.append_on_complete_callback(self.record_stage_timing)
-                self._timing_registered = True
         return super().on_init()
-
-    def record_stage_timing(self, stage):
-        """Publish the core's actual completion timing without logging runtime secrets."""
-        root = Path(self.workspace).resolve()
-        path = local_path(root, output_root(root, self.output_dir) / "logs/stages.jsonl")
-        cfg = getattr(self, "cfg", None)
-        write_dirs = cfg.get_value("write_dirs", [self.output_dir]) if cfg is not None else [self.output_dir]
-        un_write_dirs = cfg.get_value("un_write_dirs", []) if cfg is not None else []
-        allowed, reason = is_file_writeable(path.relative_to(root).as_posix(), un_write_dirs, write_dirs)
-        if not allowed:
-            raise ValueError(f"Stage timing path is not writable: {reason}")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        value = {"stage": stage.name, "phase": self.phase, "started_at": stage.time_start,
-                 "completed_at": stage.time_end, "elapsed_seconds": round(stage.get_time_cost(), 3)}
-        with path.open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps(value, sort_keys=True) + "\n")
 
     def do_check(self, is_complete: bool = False, **kwargs) -> tuple[bool, dict]:
         """Revalidate source, evidence and artifacts; no generation or rewriting occurs during Check."""

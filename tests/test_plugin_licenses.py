@@ -26,6 +26,8 @@ def plugin_project(tmp_path, request):
         shutil.copyfile(REPOSITORY / name, repository / name)
     source = REPOSITORY / "ucagent" / "applications" / request.param
     project = repository / "ucagent" / "applications" / request.param
+    if request.param == "RTL2Spec":
+        shutil.copytree(source.parent / "DVSpec", project.parent / "DVSpec", ignore=shutil.ignore_patterns("__pycache__"))
     project.mkdir(parents=True)
     for name in (
         "pyproject.toml", "setup.py", "MANIFEST.in", "README.md", "Makefile",

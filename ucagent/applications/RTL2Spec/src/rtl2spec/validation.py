@@ -12,6 +12,7 @@ from .evidence import local_path, validate_evidence
 from .generic_evidence import validate_generic_evidence
 from .expert_review import bundle_name, validate_bundle
 from .figures import design_figures, check_plan, inline_diagrams
+from .delivery import ModelViewError
 from .sketches import reference_sketches
 from .contracts import contract_rows, validate_contract, ID_RE
 from .review import ACCEPTANCE_START, ACCEPTANCE_END, validate_review, validate_acceptance
@@ -31,6 +32,7 @@ from .documents import (
     markdown_rows,
     document_sections,
     markdown_tokens,
+    model_navigation,
 )
 
 
@@ -135,6 +137,10 @@ def validate(
                 "RTL generation was partial; document the downstream failure and limit conclusions to the available module RTL."
             )
         if phase != "evidence":
+            from .model_workflow import verified_model
+
+            artifact = f"{output_dir}/{module}_model.yaml"
+            model, _, _, _ = verified_model(root, output_dir, manifest, ports)
             paths = artifact_paths(root, module, output_dir)
             for path in paths:
                 if not path.is_file():
@@ -143,6 +149,20 @@ def validate(
                     raise ValueError(f"Missing required document: {artifact}; run {scaffold} to create missing drafts, complete them, then run {metadata_action}")
             current_template = template_version()
             texts = [path.read_text(encoding='utf-8') for path in paths]
+            from .review import behavior_ids
+
+            artifact = str(paths[0].relative_to(root))
+            identifiers = set(behavior_ids(texts[0]))
+            if identifiers != model.behaviors.keys():
+                errors.append({'artifact': artifact, 'rule': 'MODEL_BEHAVIOR', 'error': f'设计与模型的行为不一致，逐项核对四级标题：{sorted(identifiers ^ model.behaviors.keys())[:10]}', 'next_action': '按 guide_doc/design_document_guide.md 修正行为标题并重新执行 metadata。'})
+            if model_navigation(texts[0], model) != texts[0]:
+                errors.append({'artifact': artifact, 'rule': 'MODEL_LINK', 'error': '设计文档的模型链接已过期', 'next_action': f'按 guide_doc/design_document_guide.md 核对标题，运行 {metadata_action}。'})
+            for row in signal_port_rows(texts[0]):
+                name, group, _, _, _, _, domain = [cell.strip('` ') for cell in row['cells']]
+                port = model.ports.get(name)
+                if port and (port.group, port.domain) != (group, domain):
+                    errors.append({'artifact': artifact, 'rule': 'MODEL_PORT',
+                                   'error': f'{name}: 按模型 ports 核对逻辑接口 {port.group} 和时钟域 {port.domain}'})
             figures = []
             for index, path in enumerate(paths):
                 artifact = str(path.relative_to(root))
@@ -150,11 +170,12 @@ def validate(
                 tokens = markdown_tokens(text)
                 try:
                     if index == 0:
-                        figures = design_figures(text, tokens, texts[1], root=root, manifest=manifest)
-                        sketches = reference_sketches(text, tokens, texts[1])
+                        figures = design_figures(text, tokens, root=root, manifest=manifest)
+                        sketches = reference_sketches(text, tokens)
                         inline_diagrams(path.parent, text, tokens, figures, sketches, check=True)
                     elif index == 1:
                         check_plan(tokens, figures)
+                        continue
                 except ValueError as exc:
                     errors.append({'artifact': artifact, 'rule': 'FIGURE_CONTRACT', 'error': str(exc),
                                    'next_action': '按 guide_doc/design_document_guide.md 核对图源、短图注和附录“图示依据”，修正后重新 Check。'})
@@ -176,7 +197,7 @@ def validate(
                 if index < 2:
                     errors.extend(
                         {"artifact": artifact, **issue}
-                        for issue in validate_structure(text, module, plan=index == 1)
+                        for issue in validate_structure(text, module)
                     )
                 elif phase in {"review", "final"}:
                     errors.extend(
@@ -298,18 +319,17 @@ def validate(
                                 }
                             )
             artifact = str(paths[0].relative_to(root))
-            plan_artifact = str(paths[1].relative_to(root))
             prose = prose_text(texts[0] + "\n\n" + texts[1])
             related_sources = manifest["related_sources"]
             related_ids = {source["evidence_id"] for source in related_sources}
-            errors.extend(validate_contract(root, module, manifest, ports, *texts, output_dir, figures=figures))
-            plan_rows = contract_rows(texts[1])
-            counts = [row for row in plan_rows['control'] if row['cells'][0] == '设计图数']
+            errors.extend(validate_contract(root, module, manifest, ports, texts[0], texts[2], output_dir, figures=figures))
+            design_rows = contract_rows(texts[0])
+            counts = [row for row in design_rows['control'] if row['cells'][0] == '设计图数']
             if [row['cells'][1] for row in counts] != [str(len(figures))]:
-                errors.append({'artifact': plan_artifact, 'rule': 'FIGURE_COUNT', 'line': counts[0]['line'] if counts else 1,
+                errors.append({'artifact': artifact, 'rule': 'FIGURE_COUNT', 'line': counts[0]['line'] if counts else 1,
                                'error': f'范围与文档控制 must have one 设计图数 row counting only the {len(figures)} evidence-linked figures',
                                'next_action': 'Reconcile the figure sources and captions, exclude 待专家补图 and references, then update 设计图数 and rerun Check.'})
-            cited_rows = plan_rows['evidence']
+            cited_rows = design_rows['evidence']
             definitions = {row['cells'][0] for row in cited_rows}
             unknown_related = sorted(
                 tag
@@ -324,10 +344,10 @@ def validate(
                         "next_action": "Record each cited related module with related_sources, or remove the unsupported E-REL citation.",
                     }
                 )
-            citation_lines = prose_text(texts[1]).splitlines()
+            citation_lines = prose_text(texts[0]).splitlines()
             for row in cited_rows:
                 citation_lines[row["line"] - 1] = ""
-            citation_text = prose_text(texts[0]) + "\n" + "\n".join(citation_lines)
+            citation_text = "\n".join(citation_lines)
             report_text = texts[2]
             for source in related_sources:
                 evidence_id = source["evidence_id"]
@@ -337,22 +357,22 @@ def validate(
                 # A related source may have been read for context and retained
                 # in the run report without supporting a final document claim.
                 # Only a source cited by the document body must be defined in
-                # the verification plan evidence index; the report remains the complete read-source audit.
+                # the design evidence index; the report remains the complete read-source audit.
                 if cited_by_body and evidence_id not in definitions:
                     errors.append(
                         {
-                            "artifact": plan_artifact,
-                            "error": f"cited related source evidence {evidence_id} is missing from the verification plan evidence index",
-                            "next_action": "Add the cited source path and hash to the evidence table in the verification plan evidence index.",
+                            "artifact": artifact,
+                            "error": f"cited related source evidence {evidence_id} is missing from the design evidence index",
+                            "next_action": "Add the cited source path and hash to the evidence table in the design evidence index.",
                         }
                     )
                 elif cited_by_body:
                     rows = [row["cells"] for row in cited_rows
                             if row["cells"][0].strip("` ") == evidence_id]
                     if not any(source["path"] in " ".join(row) and source["sha256"] in " ".join(row) for row in rows):
-                        errors.append({"artifact": plan_artifact,
+                        errors.append({"artifact": artifact,
                                        "error": f"{evidence_id}: evidence row must identify its own registered path and source hash",
-                                       "next_action": f"Correct the evidence row in the verification plan evidence index, then run {metadata_action}."})
+                                       "next_action": f"Correct the evidence row in the design evidence index, then run {metadata_action}."})
                 if not (
                     RELATED_SOURCES_START in report_text
                     and RELATED_SOURCES_END in report_text
@@ -370,21 +390,21 @@ def validate(
                     )
             errors.extend({"artifact": artifact, **issue} for issue in validate_ports(texts[0], ports))
             if phase == "final" and manifest.get("generation_status") == "partial":
-                open_rows = plan_rows["open"]
+                open_rows = design_rows["open"]
                 partial_open = next(
                     (row for row in open_rows if row["cells"][0] == "OPEN-GENERATION-PARTIAL"),
                     None,
                 )
                 if partial_open is None or partial_open["cells"][4] not in {"Open", "Deferred"}:
                     errors.append({
-                        "artifact": plan_artifact,
+                        "artifact": artifact,
                         "rule": "PARTIAL_SIGNOFF",
                         "error": "partial RTL generation cannot reach final without OPEN-GENERATION-PARTIAL in Open or Deferred state",
                         "next_action": "Add OPEN-GENERATION-PARTIAL with the failed generation scope and constrained conclusion, then rerun Check.",
                     })
             if phase in {"review", "final"}:
                 artifact = f"{output_dir}/semantic_review.json"
-                validate_review(root, module, manifest, output_dir, ports=ports)
+                validate_review(root, module, manifest, output_dir, ports=ports, model=model)
             if phase == "final" and check_acceptance_record:
                 artifact = f"{output_dir}/validation.json"
                 validate_acceptance(root, module, config, output_dir)
@@ -402,10 +422,14 @@ def validate(
         action_prefix = "generic_" if generic else ""
         if isinstance(exc, DefinitionError):
             issue.update(artifact=exc.artifact, next_action='Ask the user to confirm the indicated input and configuration. Restore the captured definition or start with a corrected definition and an empty output directory.')
+        elif isinstance(exc, ModelViewError):
+            issue.update(artifact=f'{output_dir}/{exc.filename}', next_action=f'保留手改内容并移回模型，运行 {action_prefix}model_render 后重新检查。')
+        elif artifact == f"{output_dir}/{module}_model.yaml":
+            issue['next_action'] = f'对照 guide_doc/verification_model.md 修订 YAML，运行 {action_prefix}model_render 后重新检查。'
         elif artifact == f"{output_dir}/semantic_review.json":
             issue["next_action"] = (
                 f"Run RTL2SpecCommand(action='{action_prefix}review', module='{module}', config='{config}') "
-                "to prepare the current baseline; repair the listed P-*/check using guide_doc/source_review_guide.md and the actual source, then rerun Check."
+                "to prepare the current baseline; repair the listed BEH-*/check using guide_doc/source_review_guide.md and the actual source, then rerun Check."
             )
             if analysis:
                 issue['next_action'] += ' See guide_doc/fmagent_analysis_guide.md for public state and reset records.'

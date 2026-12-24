@@ -1,6 +1,7 @@
 """Check ToffeeUT continuation using temporary hardware and replacement external processes."""
 
 import _ctypes
+import hashlib
 import json
 import os
 import subprocess
@@ -11,15 +12,34 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from conftest import DVSPEC_MODEL
 from rtl2spec.launch import main, read_settings
-from rtl2spec.verification_prepare import generation_inputs, handoff_documents, prepare_hardware
+from dvspec.model_yaml import dump_model, load_yaml_record
+from rtl2spec.verification_prepare import delivery_files, generation_inputs, prepare_hardware
 
 
-def documents(root, module="Block", specs=True):
+GENERIC_RTL = ('`include "width.svh"\nmodule Block #(parameter WIDTH=4)'
+               '(input [WIDTH-1:0] data, output [`BASE-1:0] result); endmodule\n')
+GENERIC_SHA256 = hashlib.sha256(GENERIC_RTL.encode()).hexdigest()
+
+
+def documents(root, module="Block", specs=True, config="Configured", rtl="module Block; endmodule\n"):
     """Create byte-sensitive documents without ancillary handoff inputs."""
     root.mkdir(parents=True, exist_ok=True)
-    (root / f"{module}_design_document_zh.md").write_bytes(b"\xef\xbb\xbfdesign\r\n")
-    (root / f"{module}_verification_plan_zh.md").write_bytes(b"plan\r\n")
+    from rtl2spec.delivery import render_delivery
+    from dvspec.verification_model import parse_model
+
+    data = load_yaml_record(DVSPEC_MODEL.read_text())
+    data.update(module=module, config=config, rtl_sha256=hashlib.sha256(rtl.encode()).hexdigest())
+    raw = dump_model(data)
+    model = parse_model(raw)
+    (root / f'{module}_model.yaml').write_text(raw)
+    views = render_delivery(model, raw)
+    for filename, content in views.items():
+        (root / filename).write_text(content)
+    headings = '\n\n'.join(f'#### {name}：测试行为' for name in model.behaviors)
+    body = f'\n# 功能说明\n\n## 组件\n\n### 功能和特性描述\n\n转发\n\n### 接口和数据流\n\n{headings}\n\n# 接口描述、时钟与复位\n'
+    (root / f'{module}_design_document_zh.md').write_bytes(body.replace('\n', '\r\n').encode())
     if specs:
         (root / "specs/nested").mkdir(parents=True)
         (root / "specs/nested/Child_spec.md").write_bytes(b"spec\r\n\x00")
@@ -28,7 +48,7 @@ def documents(root, module="Block", specs=True):
 
 @pytest.mark.parametrize('selector', ['generic-design-document', 'xiangshan-design-document'])
 def test_specification_reuse_exports_original_specs_and_both_bodies(tmp_path, selector):
-    """Preserve the legacy handoff set when the resolved selector enables FM-Agent specs."""
+    """Preserve the model, its views and the original specifications when the resolved selector enables FM-Agent specs."""
     source = tmp_path / 'saved'
     documents(source)
     settings = launch_config(tmp_path, rtl2spec={'workspace': 'workspace', 'module': 'Block',
@@ -36,7 +56,7 @@ def test_specification_reuse_exports_original_specs_and_both_bodies(tmp_path, se
         fmagent={'enabled': True})
     assert main(['--config', str(settings)]) == 0
     destination = tmp_path / 'workspace/Block_Doc'
-    expected = {path.name: path.read_bytes() for path in (*source.glob('Block_*.md'), *source.rglob('*_spec.md'))}
+    expected = {path.name: path.read_bytes() for path in (*source.glob('Block_*.*'), *source.rglob('*_spec.md'))}
     assert {path.name: path.read_bytes() for path in destination.iterdir()} == expected
 
 
@@ -46,7 +66,7 @@ def generic(root, parameters=None):
     (base / "inc dir").mkdir(parents=True)
     (base / "inc dir/width.svh").write_text("`define EXTRA 1\n")
     (base / "first.sv").write_text("module Child; endmodule\n")
-    (base / "Block.sv").write_text('`include "width.svh"\nmodule Block #(parameter WIDTH=4)(input [WIDTH-1:0] data, output [`BASE-1:0] result); endmodule\n')
+    (base / "Block.sv").write_text(GENERIC_RTL)
     config = {"files": ["first.sv", "Block.sv"], "include_dirs": ["inc dir"], "defines": {"BASE": "8"}, "parameters": parameters or {}}
     (base / "rtl2spec.json").write_text(json.dumps(config))
     return base
@@ -111,7 +131,8 @@ def test_picker_receives_running_python_environment(tmp_path, monkeypatch, virtu
     monkeypatch.setenv("PICKER_ENV_SENTINEL", "preserved")
     monkeypatch.setattr(sys, "prefix", "/python/venv" if virtualenv else "/python/base")
     monkeypatch.setattr(sys, "base_prefix", "/python/base")
-    prepare_hardware(tmp_path, tmp_path / "verification", tmp_path / "documents", "Block", "Generic", generic=True, fresh=True)
+    prepare_hardware(tmp_path, tmp_path / "verification", tmp_path / "documents", "Block", "Generic",
+                     rtl_sha256=GENERIC_SHA256, generic=True, fresh=True)
     environment = calls[0][1]["env"]
     assert environment["PATH"].split(os.pathsep)[0] == str(Path(sys.executable).parent)
     assert environment["PICKER_ENV_SENTINEL"] == "preserved"
@@ -132,7 +153,8 @@ def test_picker_preflight_uses_child_executable_path(tmp_path, monkeypatch):
         tool.write_text("#!/bin/sh\nexit 17\n")
         tool.chmod(0o755)
     with pytest.raises(ValueError, match="Command exited 17"):
-        prepare_hardware(tmp_path, tmp_path / "verification", tmp_path, "Block", "Generic", generic=True, fresh=True)
+        prepare_hardware(tmp_path, tmp_path / "verification", tmp_path, "Block", "Generic",
+                         rtl_sha256=GENERIC_SHA256, generic=True, fresh=True)
 
 
 @pytest.mark.parametrize("specs", [True, False])
@@ -146,13 +168,14 @@ def test_handoff_all_bytes_and_zero_specs(tmp_path, specs):
     destination = tmp_path / "Block_Doc"
     destination.mkdir()
     (destination / "keep.txt").write_bytes(b"user data")
-    handoff_documents(source, destination, "Block")
+    delivery = delivery_files(source, "Block")
+    delivery.copy_to(destination)
     timestamps = {path.name: path.stat().st_mtime_ns for path in destination.iterdir()}
-    handoff_documents(source, destination, "Block")
+    delivery.copy_to(destination)
     assert timestamps == {path.name: path.stat().st_mtime_ns for path in destination.iterdir()}
     assert (destination / "keep.txt").read_bytes() == b"user data"
     delivered = [path for path in destination.iterdir() if path.name != "keep.txt"]
-    assert {path.name for path in delivered} == ({"Block_design_document_zh.md", "Block_verification_plan_zh.md", "Child_spec.md", "Empty_spec.md"} if specs else {"Block_design_document_zh.md", "Block_verification_plan_zh.md"})
+    assert {path.name for path in delivered} == ({"Block_model.yaml", "Block_trace.md", "Block_design_document_zh.md", "Block_verification_plan_zh.md", "Child_spec.md", "Empty_spec.md"} if specs else {"Block_design_document_zh.md", "Block_verification_plan_zh.md", "Block_model.yaml", "Block_trace.md"})
     for path in delivered:
         assert path.read_bytes() == next(value for name, value in before.items() if name.name == path.name)
     assert before == {path.relative_to(source): path.read_bytes() for path in source.rglob("*") if path.is_file()}
@@ -166,13 +189,54 @@ def test_handoff_only_copies_linked_diagrams_and_preflights_their_destination(ar
     destination.mkdir()
     (destination / 'diagrams').symlink_to(source / 'diagrams')
     with pytest.raises(ValueError, match='directory conflict'):
-        handoff_documents(source, destination, 'Sbuffer')
+        delivery_files(source, 'Sbuffer').copy_to(destination)
     assert not list(destination.glob('*.md'))
     (destination / 'diagrams').unlink()
-    handoff_documents(source, destination, 'Sbuffer', include_specs=False)
+    delivery_files(source, 'Sbuffer', include_specs=False).copy_to(destination)
     assert list((destination / 'diagrams').iterdir()) == [destination / 'diagrams/01.svg']
     for relative in ('Sbuffer_design_document_zh.md', 'Sbuffer_verification_plan_zh.md', 'diagrams/01.svg'):
         assert (destination / relative).read_bytes() == (source / relative).read_bytes()
+    (source / 'diagrams/01.svg').write_text('modified after acceptance')
+    with pytest.raises(ValueError, match='验收记录'):
+        delivery_files(source, 'Sbuffer').copy_to(artifacts / 'other')
+    assert not (artifacts / 'other').exists()
+
+
+def test_both_exports_use_one_validated_snapshot(tmp_path):
+    source = tmp_path / 'source'
+    documents(source)
+    delivery = delivery_files(source, 'Block')
+    first, second = tmp_path / 'first', tmp_path / 'second'
+    delivery.copy_to(first)
+    (source / 'Block_model.yaml').write_text('modified during hardware preparation')
+    (source / 'specs/nested/Child_spec.md').write_text('another revision')
+    delivery.copy_to(second)
+    assert {path.name: path.read_bytes() for path in first.iterdir()} == {
+        path.name: path.read_bytes() for path in second.iterdir()}
+
+
+@pytest.mark.parametrize('failure', ['model', 'trace', 'stale-plan', 'stale-trace', 'behavior', 'receipt', 'config'])
+def test_handoff_rejects_inconsistent_model_delivery(tmp_path, failure):
+    source, target = tmp_path / 'source', tmp_path / 'target'
+    documents(source)
+    if failure == 'model':
+        (source / 'Block_model.yaml').unlink()
+    elif failure == 'trace':
+        (source / 'Block_trace.md').unlink()
+    elif failure.startswith('stale-'):
+        name = 'trace' if failure == 'stale-trace' else 'verification_plan_zh'
+        (source / f'Block_{name}.md').write_text('edited')
+    elif failure == 'behavior':
+        (source / 'Block_design_document_zh.md').write_text('missing behaviors')
+    elif failure == 'receipt':
+        (source / 'validation.json').write_text(json.dumps({'module': 'Block', 'config': 'Configured', 'checks': None}))
+    else:
+        with pytest.raises(ValueError, match='配置'):
+            delivery_files(source, 'Block', 'OtherConfig')
+        return
+    with pytest.raises(ValueError):
+        delivery_files(source, 'Block').copy_to(target)
+    assert not target.exists()
 
 
 @pytest.mark.parametrize("failure", ["duplicate", "same-duplicate", "target", "missing", "missing-plan", "target-directory", "destination-file", "target-symlink", "source-directory"])
@@ -201,7 +265,7 @@ def test_handoff_preflights_without_partial_copy(tmp_path, failure):
         else:
             conflict.symlink_to(source / "Block_design_document_zh.md")
     with pytest.raises(ValueError):
-        handoff_documents(source, target, "Block")
+        delivery_files(source, "Block").copy_to(target)
     assert not (target / "Child_spec.md").exists()
     if failure == "target":
         assert (target / "Block_design_document_zh.md").read_text() == "user data"
@@ -294,9 +358,11 @@ def test_generic_native_preparation_and_failure_logs(tmp_path, monkeypatch, fail
     target = tmp_path / "verification"
     if failure:
         with pytest.raises(ValueError, match=r"picker\.log"):
-            prepare_hardware(tmp_path, target, tmp_path / "docs", "Block", "Custom", generic=True, fresh=True)
+            prepare_hardware(tmp_path, target, tmp_path / "docs", "Block", "Custom",
+                             rtl_sha256=GENERIC_SHA256, generic=True, fresh=True)
     else:
-        prepare_hardware(tmp_path, target, tmp_path / "docs", "Block", "Custom", generic=True, fresh=True)
+        prepare_hardware(tmp_path, target, tmp_path / "docs", "Block", "Custom",
+                         rtl_sha256=GENERIC_SHA256, generic=True, fresh=True)
     command = calls[0][0]
     assert command[command.index("--sim") + 1] == "verilator"
     assert command[command.index("--rw") + 1] == "mem_direct"
@@ -325,7 +391,8 @@ def test_parameterized_handoff_uses_picker_native_options(tmp_path, monkeypatch,
     assert next(port for port in facts["ports"] if port["name"] == "data")["width"] == 19
     calls = fake_picker(monkeypatch)
     target = tmp_path / "verification with spaces"
-    prepare_hardware(tmp_path, target, tmp_path, "Block", "Custom", generic=True, fresh=False, simulator=simulator)
+    prepare_hardware(tmp_path, target, tmp_path, "Block", "Custom", rtl_sha256=GENERIC_SHA256,
+                     generic=True, fresh=False, simulator=simulator)
     assert len(calls) == 1
     command = calls[0][0]
     assert command[command.index("--sim") + 1] == simulator
@@ -368,7 +435,8 @@ def test_two_missions_keep_the_explicit_toffee_workflow_isolated(tmp_path, monke
         events.append("prepare")
         assert root == workspace and docs == source
         assert resolved_config == "Configured"
-        assert kwargs == {"generic": True, "fresh": mode == "run", "simulator": "verilator"}
+        assert kwargs == {"generic": True, "fresh": mode == "run", "simulator": "verilator",
+                          "rtl_sha256": hashlib.sha256(b'module Block; endmodule\n').hexdigest()}
         (target / "Block_RTL").mkdir(parents=True)
         (target / "Block_RTL/Block.sv").write_text("module Block; endmodule\n")
         (target / module).mkdir()
@@ -409,7 +477,15 @@ def test_two_missions_keep_the_explicit_toffee_workflow_isolated(tmp_path, monke
         assert "ut_case_followup" not in data.get("runtime_options", {})
         assert cfg.agent.backend.key_name == "blank"
         assert selected_config.stat().st_mode & 0o077 == 0
-        assert (Path(args.workspace) / "Block_Doc/Block_design_document_zh.md").read_bytes() == b"\xef\xbb\xbfdesign\r\n"
+        from toffee_ut.workspace.project_setup import inspect_inputs
+
+        inventory = inspect_inputs(args.workspace, 'Block', documents=cfg.runtime_options.ut_documents,
+                                   rtl_dirs=cfg.runtime_options.ut_rtl_dirs, mode=cfg.runtime_options.ut_document_mode)
+        for name in ('Block_design_document_zh.md', 'Block_verification_plan_zh.md', 'Block_trace.md'):
+            assert inventory['documents'][f'Block_Doc/{name}'] == hashlib.sha256((source / name).read_bytes()).hexdigest()
+        delivered = delivery_files(Path(args.workspace) / 'Block_Doc', 'Block', 'Configured')
+        assert delivered.rtl_sha256 == inventory['rtl']['Block_RTL/Block.sv']
+        assert delivered.files[Path('Block_model.yaml')] == (source / 'Block_model.yaml').read_bytes()
 
     monkeypatch.setattr(handoff.subprocess, "run", run)
     monkeypatch.setattr(handoff, "prepare_hardware", prepare)
@@ -465,7 +541,8 @@ def test_xiangshan_full_filelist_separate_analysis(tmp_path, monkeypatch):
     (source / "evidence/manifest.json").write_text(json.dumps({"related_sources": [{"path": str(related.relative_to(tmp_path))}]}))
     calls = fake_picker(monkeypatch)
     target = tmp_path / "verification"
-    prepare_hardware(tmp_path, target, source, module, "Custom", generic=False, fresh=True)
+    prepare_hardware(tmp_path, target, source, module, "Custom", rtl_sha256=hashlib.sha256(rtl.read_bytes()).hexdigest(),
+                     generic=False, fresh=True)
     assert len(calls) == 1
     command = calls[0][0]
     assert command[command.index("--fs") + 1] == str(filelist)
@@ -527,12 +604,26 @@ def test_existing_verification_state_is_preserved(tmp_path, monkeypatch, state):
     assert (existing / "keep").read_bytes() == b"user content"
 
 
+def test_reuse_rejects_changed_top_before_picker(tmp_path, monkeypatch, capsys):
+    """A matching module name and configuration cannot authorize a stale hardware description."""
+    config = launch_config(tmp_path)
+    documents(tmp_path / 'saved', rtl=GENERIC_RTL)
+    base = generic(tmp_path / 'workspace')
+    (base / 'Block.sv').write_text(GENERIC_RTL.replace('WIDTH=4', 'WIDTH=8'))
+    calls = fake_picker(monkeypatch)
+    monkeypatch.setattr(os, 'execv', lambda *args: pytest.fail('mismatched RTL reached verification'))
+    with pytest.raises(SystemExit) as error:
+        main(['--config', str(config)])
+    assert error.value.code == 2 and not calls
+    assert '顶层 RTL 摘要与 Block_model.yaml 不一致' in capsys.readouterr().err
+
+
 def test_full_generic_reuse_does_not_load_dotenv(tmp_path, monkeypatch):
     """The complete reuse path uses current hardware, all docs and inherited environment only."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("CONTINUATION_SENTINEL", "inherited")
     config = launch_config(tmp_path)
-    documents(tmp_path / "saved")
+    documents(tmp_path / "saved", rtl=GENERIC_RTL)
     generic(tmp_path / "workspace")
     (tmp_path / "workspace/.env").write_text("CONTINUATION_SENTINEL=from_dotenv\n")
     calls = fake_picker(monkeypatch)
@@ -551,7 +642,7 @@ def test_preparation_failure_never_starts_downstream(tmp_path, monkeypatch):
     """An incomplete package stops handoff and leaves build logs in place."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     config = launch_config(tmp_path)
-    documents(tmp_path / "saved")
+    documents(tmp_path / "saved", rtl=GENERIC_RTL)
     generic(tmp_path / "workspace")
     calls = fake_picker(monkeypatch, "package")
     monkeypatch.setattr("rtl2spec.verification.os.execv", lambda *args: pytest.fail("failed preparation started verification"))
@@ -616,7 +707,7 @@ def test_handoff_preserves_compatible_options(tmp_path, monkeypatch):
                    ut_simulator="uvs", ut_line_coverage=False, ut_workers=2, ut_run_seed=13,
                    ut_case_followup="reproduce")
     config = launch_config(tmp_path, runtime_options=options, single={"direct": {"autonomous_stage_work": False}})
-    documents(tmp_path / "saved")
+    documents(tmp_path / "saved", rtl=GENERIC_RTL)
     generic(tmp_path / "workspace")
     settings = tmp_path / "workspace/.ucagent/setting.yaml"
     settings.parent.mkdir()
@@ -634,7 +725,7 @@ def test_handoff_preserves_nested_runtime_option_leaf_sources(tmp_path, monkeypa
     """Keep explicitly configured nested coverage while omitting ToffeeUT baseline leaves."""
     config = launch_config(tmp_path, "reuse", runtime_options={
         "ut_native_coverage_thresholds": {"line": 87}, "ut_simulator": "verilator"})
-    documents(tmp_path / "saved")
+    documents(tmp_path / "saved", rtl=GENERIC_RTL)
     generic(tmp_path / "workspace")
     fake_picker(monkeypatch)
     monkeypatch.setattr(os, "execv", lambda *args: None)
@@ -710,7 +801,7 @@ def test_xiangshan_fresh_chain_never_regenerates_downstream(tmp_path, monkeypatc
             (split / "Block.sv").write_text("module Block; endmodule\n")
             (split / "filelist.f").write_text("Block.sv\nDependency.sv\n")
             (workspace / ".cache/generation-Block.json").write_text(json.dumps({"rtl": str(split / "Block.sv"), "command": "xiangshan.runMain top.TopMain --config Custom"}))
-            documents(workspace / "custom/output")
+            documents(workspace / "custom/output", config="Custom")
             info = workspace / ".ucagent/ucagent_info.json"
             info.parent.mkdir(parents=True, exist_ok=True)
             info.write_text(json.dumps({"all_completed": True, "dut_name": "Block", "stages_info": {"0": {}}}))

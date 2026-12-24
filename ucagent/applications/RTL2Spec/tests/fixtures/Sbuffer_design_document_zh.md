@@ -12,6 +12,8 @@ Sbuffer 是一条 8 位组合直连通路。上游提供数据，下游直接看
 | 组合逻辑 | Combinational Logic | 输出只取决于当前输入，不需要等待时钟。 |
 | 握手 | Handshake | 双方约定何时接收数据；这里没有这一步。 |
 
+[核对依据与适用范围](#设计依据与范围)
+
 # 功能说明
 
 上游给出一个数据字，下游在组合路径稳定后即可读取。
@@ -30,7 +32,7 @@ Sbuffer 是一条 8 位组合直连通路。上游提供数据，下游直接看
 
 上游驱动 `input.data`，下游从 `output.data` 取值；两侧没有握手信号。
 
-#### P-FORWARD：组合转发
+#### BEH-FORWARD：组合转发
 
 **操作与条件**：生产者改变 input.data，并在下游采样前保持稳定。
 
@@ -55,17 +57,17 @@ flowchart LR
 
 ## 行为依据
 
-[查看验证计划中的证据索引](Sbuffer_verification_plan_zh.md#证据索引)
+[查看证据索引](#证据索引)
 
 | 行为 | 依据编号 |
 | --- | --- |
-| P-FORWARD | E-RTL-01 |
+| BEH-FORWARD | E-RTL-01 |
 
 ## 图示依据
 
 | 图号与图名 | 图 ID | 适用条件与范围 | 关联行为 | 证据编号 |
 | --- | --- | --- | --- | --- |
-| 图 1 组合转发 | FIG-FORWARD | 输入组合传播稳定后 | P-FORWARD | E-RTL-01 |
+| 图 1 组合转发 | FIG-FORWARD | 输入组合传播稳定后 | BEH-FORWARD | E-RTL-01 |
 
 ## 接口分组
 
@@ -84,3 +86,33 @@ flowchart LR
 | `reset` | `control.reset` | 控制 | `outputs/evidence/Sbuffer.sv:4` | I | 1 | 未使用 |
 | `io_data` | `input.data` | 数据 | `outputs/evidence/Sbuffer.sv:5` | I | 8 | 组合 |
 | `io_result` | `output.data` | 数据 | `outputs/evidence/Sbuffer.sv:6` | O | 8 | 组合 |
+
+## 设计依据与范围
+
+### 适用性
+
+| 范围或条件 | 裁定 | 理由 / 证据 |
+| --- | --- | --- |
+| 软件寄存器映射 | None | 无软件访问接口，E-RTL-01 |
+| 软件配置 | None | 直连路径没有软件使能，E-RTL-01 |
+| 关键时序 | None | 无采样边沿或事务顺序，E-RTL-01 |
+
+### 开放项
+
+| ID | 缺口或问题 | 影响 | 关闭动作与所需证据 | 状态 |
+| --- | --- | --- | --- | --- |
+| `OPEN-FORMAL-01` | 未运行形式化工具 | Formal / assertion | 编译并运行属性，保存工件 | Open |
+
+### 范围与文档控制
+
+| 项目 | 内容 |
+| --- | --- |
+| 文档状态 | Draft |
+| 适用配置 | `DefaultConfig` |
+| 设计图数 | 1 |
+
+### 证据索引
+
+| Evidence ID | 类型 | 来源位置 | Commit / 配置 | 支持内容 |
+| --- | --- | --- | --- | --- |
+| `E-RTL-01` | RTL/ports | `outputs/evidence/Sbuffer.sv:1-8` | `fixture/DefaultConfig` | `组合转发` |

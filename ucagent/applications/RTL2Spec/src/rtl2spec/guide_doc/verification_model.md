@@ -1,13 +1,17 @@
 
-# 从模块记录生成两份中文文档
+# 建立 DVSpec 模型并生成计划与索引
 
-只编辑 `{OUT}/{DUT}_model.json`（`version` 为整数 `9`）。它记录设计依据、使用方式和验证计划，不写测试代码、运行结果或签核结论。
+本阶段只编辑 `{OUT}/{DUT}_model.yaml`（`version` 为整数 `9`）。它记录设计依据、使用方式和验证计划，不写测试代码、运行结果或签核结论。
+
+字段定义以 DVSpec 为准。若可用，调用 `ReadDVSpec(document='Model')` 查询字段，`ReadDVSpec(document='Traceability')` 查询引用关系，按 `next_start` 续读。也可直接对照本指南的完整示例，用本阶段的模型生成操作检查填写结果。示例和知识库都不能替代本次 DUT 的证据。
+
+文件用 UTF-8，根节点采用块映射，顶层字段分行写。只写一份 YAML 文档，不用重复键、锚点、别名、合并键或显式标签。键和文本值若像数字、日期、`null`、`on`、`off` 等，须加引号；整数用十进制，不加引号。比如 `value: '01'` 是位串，`value: 1` 是整数。
 
 ## 采证和起草
 
 1. 通用 RTL 放在 `inputs/{DUT}/`，参数以 `rtl2spec.json` 为准，见 `guide_doc/generic_generation_guide.md`；香山源码在 `third_party/XiangShan/`。读取用户提供的接口分组、规格、实际 RTL 和本次配置，不默认某条通用规则适用。
 2. 每次 `RTL2SpecCommand` 都传本阶段的模块和配置。通用 RTL 用 `generic_evidence`、`generic_related_sources`（按需）、`generic_ports`、`generic_model_init`、`generic_model_render`；香山用 `evidence`、`related_sources`（按需）、`ports`、`model_init`、`model_render`。通用附加来源在 `related_files` 填相对输入目录路径，香山在 `related_modules` 填 Scala 名称。先登记再引用。
-3. 初始化只补缺失的 JSON。保留本次模块、配置、源版本、RTL 摘要和全部端口名称与 `shape`。不能只填骨架或复制示例证据。
+3. 初始化只补缺失的 YAML。保留本次模块、配置、源版本、RTL 摘要和全部端口名称与 `shape`。不能只填骨架或复制示例证据。
 4. 从上游到下游讲清用途。按功能归类，写清触发、预期、何时生效、接口和数据流。先核实每条预期的来源，有分歧时列出两方依据，关联 `OPEN-*`。
 5. 列出每条规则可能独立出错的情况。可用 `knowledge` 查询主题和场景，或用 `generic_instantiate` / `instantiate` 对照角色映射起草。逐项核实场景合法性，不能由候选推导执行结果。不能映射时直接据实填写。
 
@@ -24,13 +28,13 @@
 - `ranges` 按行号递增，每段为 `[起始行, 结束行]`，从 1 开始，含首尾。单行写 `[[15, 15]]`，多段可写 `[[8, 9], [11, 16]]`。合并相邻或重叠区间，不要把中间未引用的行算进去。不同来源可部分重叠，不能只为换名而增删无关行。
 - `kind` 用 `implementation` 表示实现源码，`spec` 表示独立规格，`standard` 表示本配置明确采用的标准条款（在 `basis` 说明版本和适用条件），`reference` 表示背景资料。仅有背景资料时，不得据此确定预期、排除分档或判定候选适用性；用 `OPEN-*` 记录待核实的问题。
 - 只有 RTL 时，把能确认的实现行为关联到 `implementation`，不能把按 RTL 整理的说明作为独立规格。无法确认的要求登记 `OPEN-*`，例如没有响应期限依据时，不编造超时判据或末拍档。
-- 文字资料只引用已登记的 UTF-8 文件（`.md`、`.txt`、`.rst`）。可用 `locator` 补充章节名、表号或条款号，须逐字出现在引用行内。例如标题在第 3 行、规则在第 9–10 行，可写 `"ranges": [[3, 3], [9, 10]], "locator": "4.2 复位优先级"`。网页地址或 PDF 页码不能替代已登记的原文。香山的 `related_sources` 只登记 Scala 来源。
+- 文字资料只引用已登记的 UTF-8 文件（`.md`、`.txt`、`.rst`）。可用 `locator` 补充章节名、表号或条款号，须逐字出现在引用行内。例如标题在第 3 行、规则在第 9–10 行，可写 `{ranges: [[3, 3], [9, 10]], locator: 4.2 复位优先级}`。网页地址或 PDF 页码不能替代已登记的原文。香山的 `related_sources` 只登记 Scala 来源。
 
 ## 先盘点功能，再定验证目标
 
-1. `features` 用稳定的 `FEAT-*` 作键，`title` 写中文功能名。子功能用 `parent` 引用直接上级，不能成环。验证计划按 `parent` 显示层级，如 `L2:FEAT-RESET`；JSON 的键和引用只写 `FEAT-RESET`。每条行为用 `feature` 指向一个直接所属功能。末级功能没有可确认行为时，在功能的 `issues` 引用至少一个带 `sources` 的 `OPEN-*`，不要杜撰行为。
+1. `features` 用稳定的 `FEAT-*` 作键，`title` 写中文功能名。子功能用 `parent` 引用直接上级，不能成环。验证计划按 `parent` 显示层级，如 `L2:FEAT-RESET`；YAML 的键和引用只写 `FEAT-RESET`。每条行为用 `feature` 指向一个直接所属功能。末级功能没有可确认行为时，在功能的 `issues` 引用至少一个带 `sources` 的 `OPEN-*`，不要杜撰行为。
 2. 对照 `scope` 中的文件和位置预览查完整输入，预览各限十项。把登记文字的每个非空行、顶层赋值、初始化和实例连接所在行，经 `SRC` 落到行为或未决问题的 `sources`。通用 RTL 可用预处理位置或对应的原始位置；香山查本次顶层 RTL。逐项复核分支、条件、子模块内部和 Scala 意图，不能把位置有引用当成功能已列全。不要用整文件宽泛引用掩盖缺口。
-3. 每个顶层端口须在相关行为的 `ports` 中出现。用途不明时在相关 `OPEN` 中填写 `ports` 和非空 `sources`。范围外的资料、逻辑或未用端口写在顶层 `scope_exclusions` 数组，每项给非空 `sources`、`reason` 和可选 `ports`，如 `{"sources":["SRC-RESERVED"],"ports":["reserved"],"reason":"本配置未接入调试通道，保留输入不参与任何运算。"}`。不能重复排除或排除行为、问题已引用的端口。每个规格或标准来源都须有去向；仅被覆盖项或候选引用不算完成功能盘点。
+3. 每个顶层端口须在相关行为的 `ports` 中出现。用途不明时在相关 `OPEN` 中填写 `ports` 和非空 `sources`。范围外的资料、逻辑或未用端口写在顶层 `scope_exclusions` 数组，每项给非空 `sources`、`reason` 和可选 `ports`，如 `{sources: [SRC-RESERVED], ports: [reserved], reason: 本配置未接入调试通道，保留输入不参与任何运算。}`。不能重复排除或排除行为、问题已引用的端口。每个规格或标准来源都须有去向；仅被覆盖项或候选引用不算完成功能盘点。
 
 ## 先核实适用性，再写预期
 
@@ -59,7 +63,7 @@
 - `overview` 从一个具体问题讲起，交代上下游、模块解决什么、适用配置和边界。香山模块说明所在子系统和分工，不能从名字猜测系统位置。`terms` 按需用“中文名（英文或缩写）”映射到通俗解释，简单模块可留 `{}`。
 - `features` 按一笔操作经过的顺序组织同级组件。`summary` 先讲职责和关键限制；`highlights` 按阅读顺序引用本功能直接拥有的重点行为，至多八条，无需展开时写 `[]`。优先保留正常操作、冲突优先级和时序边界。验证计划始终包含全部行为。
 - 组件的 `flow` 用一笔实际输入讲清交接、等待或取消，以及结果何时可用；与行为内精确的局部 `flow` 分工，不再逐项重复表格。`clock_reset` 交代时钟、复位和首次有效操作，组合模块说明稳定条件。
-- `connections` 的键与 `ports` 中的 `group` 逐组对应，每组一句话说明谁驱动、谁接收、如何配合。概览、组件说明、数据流和接线文字中直接使用准确 RTL 端口名，首次出现时自动链接到 JSON 端口定义。精确位宽、时钟域、来源等即使正文不展开也必须写全。
+- `connections` 的键与 `ports` 中的 `group` 逐组对应，每组一句话说明谁驱动、谁接收、如何配合。概览、组件说明、数据流和接线文字中直接使用准确 RTL 端口名，保证读者能按端口名查到 YAML 定义。精确位宽、时钟域、来源等即使正文不展开也必须写全。
 
 ## 有在途请求时怎样写 transaction
 
@@ -70,7 +74,7 @@
 - `latency.min_cycles` 是最早完成拍，接受当拍算 0；可选 `max_cycles` 是含端点的最晚完成拍。`assumptions` 说明环境前提及哪些等待计时。无明确上限则省略上限，仿真停止时仍在途不能当作通过或擅判超时。
 - 有撤销时写 `cancel.when` 和 `cancel.effect`，交代对哪些请求生效、同拍优先级及残留响应处理。`progress_check` 写本行为 `checks` 中的局部方法名，必须从接受事件跟踪未完成项，不能只在有响应时检查。逐项用 Binding 关联实际检查。
 
-例如按序返回的接口可在行为中写 `"transaction": {"clock":"clk","edge":"posedge","accept":"req_valid && req_ready","complete":"rsp_valid && rsp_ready","order":"in_order","match":"fifo","correlation":"逐笔取最早未交付项，一笔只取一次","latency":{"min_cycles":1,"max_cycles":4,"assumptions":"对端持续就绪，期间不复位"},"progress_check":"deadline"}`。另在本行为的 `checks.deadline` 写明每个上升沿核对在途项，处理第 4 拍的合法交付后仍欠响应才判超时。
+例如按序返回的接口可在行为中写 `transaction: {clock: clk, edge: posedge, accept: req_valid && req_ready, complete: rsp_valid && rsp_ready, order: in_order, match: fifo, correlation: 逐笔取最早未交付项，一笔只取一次, latency: {min_cycles: 1, max_cycles: 4, assumptions: 对端持续就绪，期间不复位}, progress_check: deadline}`。另在本行为的 `checks.deadline` 写明每个上升沿核对在途项，处理第 4 拍的合法交付后仍欠响应才判超时。
 
 ## 根据风险选择功能覆盖
 
@@ -106,222 +110,357 @@
 - `TP` 是要回答的问题。`P0/P1/P2` 按风险从高到低。`bindings` 至少包含一项关联，每项引用一种检查方法。`simulation` 必须指定一个场景；`formal`、`review` 没有激励时可省 `scenario`。
 - 同一目标、场景和检查下的计数档放在同一项关联的 `bins` 数组中。`CP.BIN` 和 `CROSS.BIN` 可以混列，不能重复。只有一档也用数组。各档分别达到各自的 `at_least`，不要求同一次命中。需要同次命中用交叉档，需要先后顺序用时序档。命中不代替检查通过。
 - 同一份模型中，`TP`、`scenario` 和完整 `check` 的组合至多出现一次。省略场景时，同一目标下同一检查也只能写一次。即使行为相同，检查方法不同也要分别建立关联。
-- 只检查正确性时省略 `bins` 和 `coverage_issues`。判据已知、部分统计条件未定时，保留 `bins`，在同一项的 `coverage_issues` 数组列出不重复的 `OPEN-*` 引用。例：`{"scenario":"SCN-PAIR","check":"BEH-LOAD.input","bins":["CP-SEQUENCE.pair"],"coverage_issues":["OPEN-TOGGLE"]}`。问题在 `issues` 中定义。确认后更新原关联和相关评审，不另建关联；清理不再被引用的问题。
+- 只检查正确性时省略 `bins` 和 `coverage_issues`。判据已知、部分统计条件未定时，保留 `bins`，在同一项的 `coverage_issues` 数组列出不重复的 `OPEN-*` 引用。例：`{scenario: SCN-PAIR, check: BEH-LOAD.input, bins: [CP-SEQUENCE.pair], coverage_issues: [OPEN-TOGGLE]}`。问题在 `issues` 中定义。确认后更新原关联和相关评审，不另建关联；清理不再被引用的问题。
 - 所有来源、场景、检查、问题及计数档都必须用到；普通计数档可经目标引用的交叉档间接关联。核实每个分档能在指定场景中触发。例如忙时应忽略写请求，就统计忙时尝试写，而非接受成功或无关的错误码。
-- 暂无目标的行为填 `"checks": {}`，并用 `issues` 说明原因，例如行为内 `"issues": ["OPEN-TIME"]`，顶层 `"issues": {"OPEN-TIME": {"question": "响应是否限时？", "impact": "无法决定超时判据", "resolve": "接口负责人确认最大等待拍数"}}`。未决不能当作完成验证。未用的对象集合保留 `{}`，没有候选时 `reviews` 用 `[]`。
-- Check 通过后生成 `{DUT}_design_document_zh.md`、`{DUT}_verification_plan_zh.md` 与 `{DUT}_trace.md` 双向索引。先只读设计正文，确认能独立理解和接线，再从触发条件、信号名和文末链接核对 JSON；从验证目标反查行为及源码。针对异常条件逐项复核，不因结构合格就假设语义正确。修订 JSON 后重新生成；若视图被手改，先保留并将修改移回对应记录，请用户确认后移走手改文件，不要覆盖。
+- 暂无目标的行为填 `checks: {}`，并用 `issues` 说明原因，例如行为内 `issues: [OPEN-TIME]`，顶层 `issues: {OPEN-TIME: {question: 响应是否限时？, impact: 无法决定超时判据, resolve: 接口负责人确认最大等待拍数}}`。未决不能当作完成验证。未用的对象集合保留 `{}`，没有候选时 `reviews` 用 `[]`。
+- 调用 `model_render`（通用任务用 `generic_model_render`）校验模型并生成 `{DUT}_verification_plan_zh.md` 与 `{DUT}_trace.md`。从目标反查行为和来源，确认场景与分档可达。修订 YAML 后重新生成，不直接编辑这两个文件。若视图已被手改，先保留修改并移回相应记录，请用户确认后移走手改文件。
+- 下一阶段由 `scaffold` 或 `generic_scaffold` 创建图文设计和质量报告骨架。按 guide_doc/design_document_guide.md 编写设计正文，保持行为、端口分组和时钟域一致。运行 `metadata` 或 `generic_metadata` 更新导航后，再核对索引到设计的链接。
 
 ## 完整示例：GenericBlock，WIDTH=32
 
-```json
-{
-  "version": 9,
-  "module": "GenericBlock",
-  "config": "Generic",
-  "parameters": {"WIDTH": 32},
-  "generation_status": "provided",
-  "baseline": "db45e03143356d4b0d94e25a5da6dadb05f0642647b20dbd94245b3b74eb2637",
-  "rtl_sha256": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6",
-  "overview": "假设流水线的下一级暂停了两拍，上一级却已经送来了新数据。怎样才能让下一级继续读到原来的值？GenericBlock 是一个可以暂停更新的寄存器。本配置下，它能保存一个 32 位的数据字。只要不复位，关闭写使能就能保留原值，不受输入变化的影响。",
-  "terms": {
-    "上升沿（Rising edge）": "时钟从 0 变为 1 的瞬间。相邻两个上升沿之间称为一拍。",
-    "写使能（Write enable）": "决定寄存器是否接收新数据的控制信号。"
-  },
-  "features": {
-    "FEAT-REG": {
-      "title": "数据寄存器",
-      "summary": "每个上升沿，寄存器先判断是否复位，再看是否允许写入。即使两个请求同时到达，也只执行清零。",
-      "highlights": [],
-      "flow": "复位解除后，假设上游把 A 放到 data_in 并拉高 enable。上升沿后，下游从 data_out 读到 A。下一拍，上游把输入换成 B，同时拉低使能，下游读到的仍是 A。寄存器不会暂存 B；要在恢复时写入 B，上游必须在再次允许写入的上升沿提供 B。"
-    },
-    "FEAT-RESET": {
-      "title": "同步复位", "parent": "FEAT-REG",
-      "summary": "复位能清除已有数据，也能阻止同拍的写入。",
-      "highlights": ["BEH-CLEAR"],
-      "flow": "上游让 reset 在上升沿有效。此时 data_in 不参与更新，下游在沿后读到零。"
-    },
-    "FEAT-UPDATE": {
-      "title": "写入与保持", "parent": "FEAT-REG",
-      "summary": "复位无效时，写使能决定是接收新数据还是保留原值。",
-      "highlights": ["BEH-LOAD", "BEH-HOLD"],
-      "flow": "上游在上升沿前稳定 enable 和 data_in，下游在寄存器更新稳定后读取 data_out。"
-    }
-  },
-  "connections": {
-    "时序控制": "把 clock 接到数据通路的时钟，reset 接同步高有效复位。",
-    "数据通路": "上游驱动 32 位 data_in 和写使能 enable，下游读取 32 位 data_out。模块无法自行感知下游暂停，需由外部控制逻辑关闭写使能。"
-  },
-  "clock_reset": "上电后不要依赖输出初值。要从零开始，请让 reset 保持高电平，至少经过一个 clock 上升沿。解除复位后的第一个上升沿即可写入，不必额外等待一拍。",
-  "ports": {
-    "clock": {"shape": "I/1", "group": "时序控制", "domain": "clock", "description": "上升沿更新寄存器"},
-    "reset": {"shape": "I/1", "group": "时序控制", "domain": "clock", "description": "同步清零，优先于写入"},
-    "enable": {"shape": "I/1", "group": "数据通路", "domain": "clock", "description": "非复位时，高电平允许写入"},
-    "data_in": {"shape": "I/32", "group": "数据通路", "domain": "clock", "description": "待写入的完整数据字"},
-    "data_out": {"shape": "O/32", "group": "数据通路", "domain": "clock", "description": "当前保存的数据字"}
-  },
-  "sources": {
-    "SRC-RESET": {
-      "kind": "implementation", "path": "inputs/GenericBlock/GenericBlock.sv",
-      "sha256": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6",
-      "ranges": [[5, 7], [11, 14]], "basis": "上升沿先判断 reset 并清零，只有 else 分支才检查 enable。"
-    },
-    "SRC-WRITE": {
-      "kind": "implementation", "path": "inputs/GenericBlock/GenericBlock.sv",
-      "sha256": "b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6",
-      "ranges": [[8, 9], [11, 16]], "basis": "输入输出等宽。写入分支对整字赋值，两个条件都不成立时没有其他赋值。"
-    }
-  },
-  "scope_exclusions": [],
-  "behaviors": {
-    "BEH-LOAD": {
-      "feature": "FEAT-UPDATE", "when": "reset=0，enable=1", "expect": "保存本拍输入的新值", "timing": "本次上升沿后更新，可连续写入",
-      "flow": "上游稳定数据并拉高使能；寄存器采样整字，更新后下游才能读到新值",
-      "ports": ["enable", "data_in", "data_out"], "sources": ["SRC-WRITE"],
-      "checks": {
-        "input": {"sample": "每个 reset=0 且 enable=1 的上升沿完成寄存器更新后", "observe": "data_out", "compare": "逐位比较本沿采到的 data_in；连续写入必须逐拍检查，遇未知位也报错", "implementation_hint": "在沿前保存期望字，沿后等寄存器更新稳定再比较"}
-      }
-    },
-    "BEH-HOLD": {
-      "feature": "FEAT-UPDATE", "when": "reset=0，enable=0", "expect": "保持原值", "timing": "直到下一次写入或复位",
-      "flow": "使能为低时，即使上游改变输入，下游仍读到原来的字",
-      "ports": ["enable", "data_in", "data_out"], "sources": ["SRC-WRITE"],
-      "checks": {
-        "previous": {"sample": "reset=0 且 enable=0 的上升沿更新后", "observe": "data_out", "compare": "与已知的沿前保存值逐位比较，不与当前输入比较"}
-      }
-    },
-    "BEH-CLEAR": {
-      "feature": "FEAT-RESET", "when": "reset=1，enable 任意", "expect": "输出清零，忽略写入", "timing": "本次上升沿后清零",
-      "flow": "复位选择零值而不是输入数据；即便使能为高，写入也不会生效",
-      "ports": ["clock", "reset", "enable", "data_out"], "sources": ["SRC-RESET"],
-      "checks": {
-        "zero": {"sample": "每个 reset=1 的上升沿完成寄存器更新后", "observe": "data_out", "compare": "32 位必须全部为已知零，不因 enable 为高而跳过"}
-      }
-    }
-  },
-  "scenarios": {
-    "SCN-PAIR": {
-      "title": "复位后连续写入两次",
-      "given": "每一步均在上升沿前稳定输入并保持到采样结束。",
-      "steps": ["先置 reset=1、enable=0，经过一个上升沿。", "紧接着解除复位，置 enable=1，写入 0x12345678。", "下一拍保持使能为高，不插入空拍，改写 0xA5A5A5A5。"]
-    },
-    "SCN-HOLD": {
-      "title": "禁止写入时改变输入",
-      "given": "已在非复位状态写入 0x12345678。",
-      "steps": ["下一上升沿前置 reset=0、enable=0，改送 0xA5A5A5A5，保持一拍。"]
-    },
-    "SCN-RESET": {
-      "title": "单独复位",
-      "given": "已写入非零值 0x12345678。",
-      "steps": ["在上升沿前置 reset=1、enable=0，保持一拍。"]
-    },
-    "SCN-BOTH": {
-      "title": "同时请求复位和写入",
-      "given": "已写入 0x12345678，确保保持旧值与清零可以区分。",
-      "steps": ["在同一上升沿前置 reset=1、enable=1，输入不同的非零值 0xA5A5A5A5，保持一拍。"]
-    }
-  },
-  "scenario_reviews": [
-    {"behavior": "BEH-CLEAR", "scenario": "SCN-RESET", "decision": "required", "basis": "先验证单独复位能清掉非零旧值。"},
-    {"behavior": "BEH-CLEAR", "scenario": "SCN-BOTH", "decision": "required", "basis": "只测单独复位不能证明复位优先于写入。"},
-    {"behavior": "BEH-LOAD", "scenario": "SCN-PAIR", "decision": "required", "basis": "既要看解除复位的第一拍，也要看紧接着的第二拍。"},
-    {"behavior": "BEH-HOLD", "scenario": "SCN-HOLD", "decision": "required", "basis": "禁止写入时故意改变输入，才能发现误写。"},
-    {"behavior": "BEH-LOAD", "scenario": "SCN-BOTH", "decision": "excluded", "basis": "冲突沿由复位接管，应检查清零，不能要求装入新值。"}
-  ],
-  "coverpoints": {
-    "CP-RESET": {
-      "sources": ["SRC-RESET"],
-      "rationale": "分别记录复位有效和无效的采样沿，区分复位期间和正常工作的请求。",
-      "sample": "每个 clock 上升沿", "expression": "reset",
-      "bins": {
-        "released": {"label": "未复位", "match": {"kind": "value", "value": 0}, "at_least": 1},
-        "asserted": {"label": "复位", "match": {"kind": "value", "value": 1}, "at_least": 1}
-      }
-    },
-    "CP-ENABLE": {
-      "sources": ["SRC-WRITE"],
-      "rationale": "区分有无写请求。复位时也要采样，否则会漏掉被复位压过的写请求。",
-      "sample": "每个 clock 上升沿", "expression": "enable",
-      "bins": {
-        "disabled": {"label": "禁止写入", "match": {"kind": "value", "value": 0}, "at_least": 1},
-        "enabled": {"label": "请求写入", "match": {"kind": "value", "value": 1}, "at_least": 1}
-      }
-    },
-    "CP-DATA": {
-      "sources": ["SRC-WRITE"], "behaviors": ["BEH-LOAD"],
-      "rationale": "只统计有效写入。按最高位分两档，防止只写小数值而漏测最高位为 1 的情况。",
-      "sample": "每个 clock 上升沿", "iff": "reset=0 且 enable=1", "expression": "无符号的 data_in",
-      "bins": {
-        "low": {"label": "写入低半区数据", "match": {"kind": "range", "low": 0, "high": 2147483647}, "at_least": 1},
-        "high": {"label": "写入高半区数据", "match": {"kind": "range", "low": 2147483648, "high": 4294967295}, "at_least": 1}
-      }
-    },
-    "CP-SEQUENCE": {
-      "behaviors": ["BEH-LOAD"],
-      "rationale": "单拍写入不能说明相邻两拍都写过，需分别确认连续写入和复位解除后立即写入。",
-      "sample": "每个 clock 上升沿", "expression": "按 reset、enable 顺序拼接的两位命令",
-      "bins": {
-        "pair": {"label": "连续两拍写入不同数据", "match": {"kind": "transition", "steps": [{"kind": "value", "value": "01"}, {"kind": "value", "value": "01"}], "guard": "两次 data_in 不同"}, "at_least": 1},
-        "first": {"label": "解除复位后立即写入", "sources": ["SRC-RESET"], "match": {"kind": "transition", "steps": [{"kind": "set", "values": ["10", "11"]}, {"kind": "value", "value": "01"}]}, "at_least": 1}
-      }
-    }
-  },
-  "crosses": {
-    "CROSS-CMD": {
-      "behaviors": ["BEH-CLEAR", "BEH-LOAD", "BEH-HOLD"],
-      "rationale": "分别测过复位和写请求，仍可能从未发生冲突。按同一拍的两个输入区分四种组合。",
-      "points": ["CP-RESET", "CP-ENABLE"], "mode": "full",
-      "bins": {
-        "idle": {"label": "保持", "combinations": [["CP-RESET.released", "CP-ENABLE.disabled"]], "at_least": 1},
-        "write": {"label": "正常写入", "combinations": [["CP-RESET.released", "CP-ENABLE.enabled"]], "at_least": 1},
-        "reset": {"label": "单独复位", "combinations": [["CP-RESET.asserted", "CP-ENABLE.disabled"]], "at_least": 1},
-        "both": {"label": "复位与写入同时请求", "combinations": [["CP-RESET.asserted", "CP-ENABLE.enabled"]], "at_least": 1}
-      }
-    }
-  },
-  "testpoints": {
-    "TP-UPDATE": {
-      "goal": "连续写入时每拍都更新，禁止写入后不再变化", "priority": "P1", "method": "simulation",
-      "bindings": [
-        {
-          "scenario": "SCN-PAIR", "check": "BEH-LOAD.input",
-          "bins": ["CROSS-CMD.write", "CP-DATA.low", "CP-DATA.high", "CP-SEQUENCE.pair"]
-        },
-        {"scenario": "SCN-HOLD", "check": "BEH-HOLD.previous", "bins": ["CROSS-CMD.idle"]}
-      ]
-    },
-    "TP-RESET": {
-      "goal": "复位压过写入，解除后第一拍即可写入", "priority": "P0", "method": "simulation",
-      "bindings": [
-        {"scenario": "SCN-RESET", "check": "BEH-CLEAR.zero", "bins": ["CROSS-CMD.reset"]},
-        {"scenario": "SCN-BOTH", "check": "BEH-CLEAR.zero", "bins": ["CROSS-CMD.both"]},
-        {"scenario": "SCN-PAIR", "check": "BEH-LOAD.input", "bins": ["CP-SEQUENCE.first"]}
-      ]
-    }
-  },
-  "issues": {},
-  "reviews": [
-    {
-      "subject": "data_out", "pair": "register_load.back_to_back", "decision": "applicable",
-      "sources": ["SRC-WRITE"], "basis": "写入条件不依赖上一拍，需检查相邻两拍是否都更新。",
-      "plan": {"target": "TP-UPDATE", "scenario": "SCN-PAIR", "check": "BEH-LOAD.input", "bins": ["CP-SEQUENCE.pair"]}
-    },
-    {
-      "subject": "data_out", "pair": "register_hold.unselected_change", "decision": "applicable",
-      "sources": ["SRC-WRITE"], "basis": "不复位且禁止写入时没有其他赋值，改变输入可以检验保持。",
-      "plan": {"target": "TP-UPDATE", "scenario": "SCN-HOLD", "check": "BEH-HOLD.previous", "bins": ["CROSS-CMD.idle"]}
-    },
-    {
-      "subject": "data_out", "pair": "reset_value.simultaneous", "decision": "applicable",
-      "sources": ["SRC-RESET"], "basis": "实现先判断 reset。两个请求同拍时，应区分清零、保持和误写。",
-      "plan": {"target": "TP-RESET", "scenario": "SCN-BOTH", "check": "BEH-CLEAR.zero", "bins": ["CROSS-CMD.both"]}
-    },
-    {
-      "subject": "data_out", "pair": "register_load.after_reset", "decision": "applicable",
-      "sources": ["SRC-RESET", "SRC-WRITE"], "basis": "实现没有额外等待条件，解除复位后的首个上升沿就能写入。",
-      "plan": {"target": "TP-RESET", "scenario": "SCN-PAIR", "check": "BEH-LOAD.input", "bins": ["CP-SEQUENCE.first"]}
-    }
-  ]
-}
+```yaml
+version: 9
+module: GenericBlock
+config: Generic
+parameters:
+  WIDTH: 32
+generation_status: provided
+baseline: db45e03143356d4b0d94e25a5da6dadb05f0642647b20dbd94245b3b74eb2637
+rtl_sha256: b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6
+overview: 假设流水线的下一级暂停了两拍，上一级却已经送来了新数据。怎样才能让下一级继续读到原来的值？GenericBlock 是一个可以暂停更新的寄存器。本配置下，它能保存一个 32 位的数据字。只要不复位，关闭写使能就能保留原值，不受输入变化的影响。
+terms:
+  上升沿（Rising edge）: 时钟从 0 变为 1 的瞬间。相邻两个上升沿之间称为一拍。
+  写使能（Write enable）: 决定寄存器是否接收新数据的控制信号。
+features:
+  FEAT-REG:
+    title: 数据寄存器
+    summary: 每个上升沿，寄存器先判断是否复位，再看是否允许写入。即使两个请求同时到达，也只执行清零。
+    highlights: []
+    flow: 复位解除后，假设上游把 A 放到 data_in 并拉高 enable。上升沿后，下游从 data_out 读到 A。下一拍，上游把输入换成 B，同时拉低使能，下游读到的仍是 A。寄存器不会暂存 B；要在恢复时写入 B，上游必须在再次允许写入的上升沿提供 B。
+  FEAT-RESET:
+    title: 同步复位
+    parent: FEAT-REG
+    summary: 复位能清除已有数据，也能阻止同拍的写入。
+    highlights: [BEH-CLEAR]
+    flow: 上游让 reset 在上升沿有效。此时 data_in 不参与更新，下游在沿后读到零。
+  FEAT-UPDATE:
+    title: 写入与保持
+    parent: FEAT-REG
+    summary: 复位无效时，写使能决定是接收新数据还是保留原值。
+    highlights: [BEH-LOAD, BEH-HOLD]
+    flow: 上游在上升沿前稳定 enable 和 data_in，下游在寄存器更新稳定后读取 data_out。
+connections:
+  时序控制: 把 clock 接到数据通路的时钟，reset 接同步高有效复位。
+  数据通路: 上游驱动 32 位 data_in 和写使能 enable，下游读取 32 位 data_out。模块无法自行感知下游暂停，需由外部控制逻辑关闭写使能。
+clock_reset: 上电后不要依赖输出初值。要从零开始，请让 reset 保持高电平，至少经过一个 clock 上升沿。解除复位后的第一个上升沿即可写入，不必额外等待一拍。
+ports:
+  clock:
+    shape: I/1
+    group: 时序控制
+    domain: clock
+    description: 上升沿更新寄存器
+  reset:
+    shape: I/1
+    group: 时序控制
+    domain: clock
+    description: 同步清零，优先于写入
+  enable:
+    shape: I/1
+    group: 数据通路
+    domain: clock
+    description: 非复位时，高电平允许写入
+  data_in:
+    shape: I/32
+    group: 数据通路
+    domain: clock
+    description: 待写入的完整数据字
+  data_out:
+    shape: O/32
+    group: 数据通路
+    domain: clock
+    description: 当前保存的数据字
+sources:
+  SRC-RESET:
+    kind: implementation
+    path: inputs/GenericBlock/GenericBlock.sv
+    sha256: b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6
+    ranges:
+      - [5, 7]
+      - [11, 14]
+    basis: 上升沿先判断 reset 并清零，只有 else 分支才检查 enable。
+  SRC-WRITE:
+    kind: implementation
+    path: inputs/GenericBlock/GenericBlock.sv
+    sha256: b40a222db23cf24833aad3d24f55d822a2aadae2cc102ae61c00eda48458fbc6
+    ranges:
+      - [8, 9]
+      - [11, 16]
+    basis: 输入输出等宽。写入分支对整字赋值，两个条件都不成立时没有其他赋值。
+scope_exclusions: []
+behaviors:
+  BEH-LOAD:
+    feature: FEAT-UPDATE
+    when: reset=0，enable=1
+    expect: 保存本拍输入的新值
+    timing: 本次上升沿后更新，可连续写入
+    flow: 上游稳定数据并拉高使能；寄存器采样整字，更新后下游才能读到新值
+    ports: [enable, data_in, data_out]
+    sources: [SRC-WRITE]
+    checks:
+      input:
+        sample: 每个 reset=0 且 enable=1 的上升沿完成寄存器更新后
+        observe: data_out
+        compare: 逐位比较本沿采到的 data_in；连续写入必须逐拍检查，遇未知位也报错
+        implementation_hint: 在沿前保存期望字，沿后等寄存器更新稳定再比较
+  BEH-HOLD:
+    feature: FEAT-UPDATE
+    when: reset=0，enable=0
+    expect: 保持原值
+    timing: 直到下一次写入或复位
+    flow: 使能为低时，即使上游改变输入，下游仍读到原来的字
+    ports: [enable, data_in, data_out]
+    sources: [SRC-WRITE]
+    checks:
+      previous:
+        sample: reset=0 且 enable=0 的上升沿更新后
+        observe: data_out
+        compare: 与已知的沿前保存值逐位比较，不与当前输入比较
+  BEH-CLEAR:
+    feature: FEAT-RESET
+    when: reset=1，enable 任意
+    expect: 输出清零，忽略写入
+    timing: 本次上升沿后清零
+    flow: 复位选择零值而不是输入数据；即便使能为高，写入也不会生效
+    ports: [clock, reset, enable, data_out]
+    sources: [SRC-RESET]
+    checks:
+      zero:
+        sample: 每个 reset=1 的上升沿完成寄存器更新后
+        observe: data_out
+        compare: 32 位必须全部为已知零，不因 enable 为高而跳过
+scenarios:
+  SCN-PAIR:
+    title: 复位后连续写入两次
+    given: 每一步均在上升沿前稳定输入并保持到采样结束。
+    steps:
+      - 先置 reset=1、enable=0，经过一个上升沿。
+      - 紧接着解除复位，置 enable=1，写入 0x12345678。
+      - 下一拍保持使能为高，不插入空拍，改写 0xA5A5A5A5。
+  SCN-HOLD:
+    title: 禁止写入时改变输入
+    given: 已在非复位状态写入 0x12345678。
+    steps: [下一上升沿前置 reset=0、enable=0，改送 0xA5A5A5A5，保持一拍。]
+  SCN-RESET:
+    title: 单独复位
+    given: 已写入非零值 0x12345678。
+    steps: [在上升沿前置 reset=1、enable=0，保持一拍。]
+  SCN-BOTH:
+    title: 同时请求复位和写入
+    given: 已写入 0x12345678，确保保持旧值与清零可以区分。
+    steps: [在同一上升沿前置 reset=1、enable=1，输入不同的非零值 0xA5A5A5A5，保持一拍。]
+scenario_reviews:
+  - behavior: BEH-CLEAR
+    scenario: SCN-RESET
+    decision: required
+    basis: 先验证单独复位能清掉非零旧值。
+  - behavior: BEH-CLEAR
+    scenario: SCN-BOTH
+    decision: required
+    basis: 只测单独复位不能证明复位优先于写入。
+  - behavior: BEH-LOAD
+    scenario: SCN-PAIR
+    decision: required
+    basis: 既要看解除复位的第一拍，也要看紧接着的第二拍。
+  - behavior: BEH-HOLD
+    scenario: SCN-HOLD
+    decision: required
+    basis: 禁止写入时故意改变输入，才能发现误写。
+  - behavior: BEH-LOAD
+    scenario: SCN-BOTH
+    decision: excluded
+    basis: 冲突沿由复位接管，应检查清零，不能要求装入新值。
+coverpoints:
+  CP-RESET:
+    sources: [SRC-RESET]
+    rationale: 分别记录复位有效和无效的采样沿，区分复位期间和正常工作的请求。
+    sample: 每个 clock 上升沿
+    expression: reset
+    bins:
+      released:
+        label: 未复位
+        match:
+          kind: value
+          value: 0
+        at_least: 1
+      asserted:
+        label: 复位
+        match:
+          kind: value
+          value: 1
+        at_least: 1
+  CP-ENABLE:
+    sources: [SRC-WRITE]
+    rationale: 区分有无写请求。复位时也要采样，否则会漏掉被复位压过的写请求。
+    sample: 每个 clock 上升沿
+    expression: enable
+    bins:
+      disabled:
+        label: 禁止写入
+        match:
+          kind: value
+          value: 0
+        at_least: 1
+      enabled:
+        label: 请求写入
+        match:
+          kind: value
+          value: 1
+        at_least: 1
+  CP-DATA:
+    sources: [SRC-WRITE]
+    behaviors: [BEH-LOAD]
+    rationale: 只统计有效写入。按最高位分两档，防止只写小数值而漏测最高位为 1 的情况。
+    sample: 每个 clock 上升沿
+    iff: reset=0 且 enable=1
+    expression: 无符号的 data_in
+    bins:
+      low:
+        label: 写入低半区数据
+        match:
+          kind: range
+          low: 0
+          high: 2147483647
+        at_least: 1
+      high:
+        label: 写入高半区数据
+        match:
+          kind: range
+          low: 2147483648
+          high: 4294967295
+        at_least: 1
+  CP-SEQUENCE:
+    behaviors: [BEH-LOAD]
+    rationale: 单拍写入不能说明相邻两拍都写过，需分别确认连续写入和复位解除后立即写入。
+    sample: 每个 clock 上升沿
+    expression: 按 reset、enable 顺序拼接的两位命令
+    bins:
+      pair:
+        label: 连续两拍写入不同数据
+        match:
+          kind: transition
+          steps:
+            - kind: value
+              value: '01'
+            - kind: value
+              value: '01'
+          guard: 两次 data_in 不同
+        at_least: 1
+      first:
+        label: 解除复位后立即写入
+        sources: [SRC-RESET]
+        match:
+          kind: transition
+          steps:
+            - kind: set
+              values: ['10', '11']
+            - kind: value
+              value: '01'
+        at_least: 1
+crosses:
+  CROSS-CMD:
+    behaviors: [BEH-CLEAR, BEH-LOAD, BEH-HOLD]
+    rationale: 分别测过复位和写请求，仍可能从未发生冲突。按同一拍的两个输入区分四种组合。
+    points: [CP-RESET, CP-ENABLE]
+    mode: full
+    bins:
+      idle:
+        label: 保持
+        combinations:
+          - [CP-RESET.released, CP-ENABLE.disabled]
+        at_least: 1
+      write:
+        label: 正常写入
+        combinations:
+          - [CP-RESET.released, CP-ENABLE.enabled]
+        at_least: 1
+      reset:
+        label: 单独复位
+        combinations:
+          - [CP-RESET.asserted, CP-ENABLE.disabled]
+        at_least: 1
+      both:
+        label: 复位与写入同时请求
+        combinations:
+          - [CP-RESET.asserted, CP-ENABLE.enabled]
+        at_least: 1
+testpoints:
+  TP-UPDATE:
+    goal: 连续写入时每拍都更新，禁止写入后不再变化
+    priority: P1
+    method: simulation
+    bindings:
+      - scenario: SCN-PAIR
+        check: BEH-LOAD.input
+        bins: [CROSS-CMD.write, CP-DATA.low, CP-DATA.high, CP-SEQUENCE.pair]
+      - scenario: SCN-HOLD
+        check: BEH-HOLD.previous
+        bins: [CROSS-CMD.idle]
+  TP-RESET:
+    goal: 复位压过写入，解除后第一拍即可写入
+    priority: P0
+    method: simulation
+    bindings:
+      - scenario: SCN-RESET
+        check: BEH-CLEAR.zero
+        bins: [CROSS-CMD.reset]
+      - scenario: SCN-BOTH
+        check: BEH-CLEAR.zero
+        bins: [CROSS-CMD.both]
+      - scenario: SCN-PAIR
+        check: BEH-LOAD.input
+        bins: [CP-SEQUENCE.first]
+issues: {}
+reviews:
+  - subject: data_out
+    pair: register_load.back_to_back
+    decision: applicable
+    sources: [SRC-WRITE]
+    basis: 写入条件不依赖上一拍，需检查相邻两拍是否都更新。
+    plan:
+      target: TP-UPDATE
+      scenario: SCN-PAIR
+      check: BEH-LOAD.input
+      bins: [CP-SEQUENCE.pair]
+  - subject: data_out
+    pair: register_hold.unselected_change
+    decision: applicable
+    sources: [SRC-WRITE]
+    basis: 不复位且禁止写入时没有其他赋值，改变输入可以检验保持。
+    plan:
+      target: TP-UPDATE
+      scenario: SCN-HOLD
+      check: BEH-HOLD.previous
+      bins: [CROSS-CMD.idle]
+  - subject: data_out
+    pair: reset_value.simultaneous
+    decision: applicable
+    sources: [SRC-RESET]
+    basis: 实现先判断 reset。两个请求同拍时，应区分清零、保持和误写。
+    plan:
+      target: TP-RESET
+      scenario: SCN-BOTH
+      check: BEH-CLEAR.zero
+      bins: [CROSS-CMD.both]
+  - subject: data_out
+    pair: register_load.after_reset
+    decision: applicable
+    sources: [SRC-RESET, SRC-WRITE]
+    basis: 实现没有额外等待条件，解除复位后的首个上升沿就能写入。
+    plan:
+      target: TP-RESET
+      scenario: SCN-PAIR
+      check: BEH-LOAD.input
+      bins: [CP-SEQUENCE.first]
 ```
 
 <a id="bin-examples"></a>
@@ -332,64 +471,81 @@
 
 `CP-REGION.enter` 按相邻两笔已接收的请求匹配，允许中间有空拍。`CROSS-ACCESS.restricted` 只要求受限区读写合计两次；如果读写必须各出现一次，应分别建档。
 
-```json
-{
-  "coverpoints": {
-    "CP-REGION": {
-      "sources": ["SRC-REGION"],
-      "rationale": "按访问权限区分普通区、维护区和受限区，另查连续请求切换权限的情况。",
-      "sample": "每次请求被接收时",
-      "expression": "无符号的 region",
-      "bins": {
-        "maintenance": {"label": "维护区", "match": {"kind": "value", "value": 7}, "at_least": 1},
-        "normal": {"label": "普通区", "match": {"kind": "range", "low": 1, "high": 5}, "at_least": 1},
-        "restricted": {"label": "受限区", "match": {"kind": "set", "values": [0, 6]}, "at_least": 1},
-        "enter": {
-          "label": "从普通区转到受限区",
-          "match": {
-            "kind": "transition",
-            "steps": [{"kind": "range", "low": 1, "high": 5}, {"kind": "set", "values": [0, 6]}]
-          },
-          "at_least": 1
-        }
-      }
-    },
-    "CP-OP": {
-      "sources": ["SRC-OPCODE"],
-      "rationale": "读写走不同路径，分别统计并识别保留编码。",
-      "sample": "每次请求被接收时",
-      "expression": "三位操作码 opcode",
-      "bins": {
-        "read": {"label": "读", "match": {"kind": "wildcard", "pattern": "00?"}, "at_least": 1},
-        "write": {"label": "写", "match": {"kind": "wildcard", "pattern": "01?"}, "at_least": 1},
-        "reserved": {
-          "label": "保留编码",
-          "match": {"kind": "default"},
-          "policy": "illegal",
-          "reason": "接口只允许读和写两类操作码",
-          "sources": ["SRC-OPCODE"]
-        }
-      }
-    }
-  },
-  "crosses": {
-    "CROSS-ACCESS": {
-      "sources": ["SRC-REGION", "SRC-OPCODE"],
-      "rationale": "只统计区域或操作类型无法确认在受限区发生过读写请求。",
-      "points": ["CP-OP", "CP-REGION"],
-      "mode": "selective",
-      "scope": "只统计受限区的读写请求，其他区域和区域切换另测。",
-      "bins": {
-        "restricted": {
-          "label": "访问受限区",
-          "combinations": [
-            ["CP-OP.read", "CP-REGION.restricted"],
-            ["CP-OP.write", "CP-REGION.restricted"]
-          ],
-          "at_least": 2
-        }
-      }
-    }
-  }
-}
+```yaml
+coverpoints:
+  CP-REGION:
+    sources: [SRC-REGION]
+    rationale: 按访问权限区分普通区、维护区和受限区，另查连续请求切换权限的情况。
+    sample: 每次请求被接收时
+    expression: 无符号的 region
+    bins:
+      maintenance:
+        label: 维护区
+        match:
+          kind: value
+          value: 7
+        at_least: 1
+      normal:
+        label: 普通区
+        match:
+          kind: range
+          low: 1
+          high: 5
+        at_least: 1
+      restricted:
+        label: 受限区
+        match:
+          kind: set
+          values: [0, 6]
+        at_least: 1
+      enter:
+        label: 从普通区转到受限区
+        match:
+          kind: transition
+          steps:
+            - kind: range
+              low: 1
+              high: 5
+            - kind: set
+              values: [0, 6]
+        at_least: 1
+  CP-OP:
+    sources: [SRC-OPCODE]
+    rationale: 读写走不同路径，分别统计并识别保留编码。
+    sample: 每次请求被接收时
+    expression: 三位操作码 opcode
+    bins:
+      read:
+        label: 读
+        match:
+          kind: wildcard
+          pattern: 00?
+        at_least: 1
+      write:
+        label: 写
+        match:
+          kind: wildcard
+          pattern: 01?
+        at_least: 1
+      reserved:
+        label: 保留编码
+        match:
+          kind: default
+        policy: illegal
+        reason: 接口只允许读和写两类操作码
+        sources: [SRC-OPCODE]
+crosses:
+  CROSS-ACCESS:
+    sources: [SRC-REGION, SRC-OPCODE]
+    rationale: 只统计区域或操作类型无法确认在受限区发生过读写请求。
+    points: [CP-OP, CP-REGION]
+    mode: selective
+    scope: 只统计受限区的读写请求，其他区域和区域切换另测。
+    bins:
+      restricted:
+        label: 访问受限区
+        combinations:
+          - [CP-OP.read, CP-REGION.restricted]
+          - [CP-OP.write, CP-REGION.restricted]
+        at_least: 2
 ```

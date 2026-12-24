@@ -43,9 +43,14 @@
       "端口明细中的端口与当前 RTL 证据逐项一致"
     ],
     [
+      "验证模型与双向索引",
+      "Pass",
+      "模型与采证一致，验证计划和双向索引可从当前模型逐字重建"
+    ],
+    [
       "源码复核记录",
       "Pass",
-      "每个 P-* 的结构化事实或不适用理由、复核项、引用与当前文档/源码摘要一致"
+      "每个 BEH-* 的结构化事实或不适用理由、复核项、引用与当前文档/源码摘要一致"
     ],
     [
       "动态验证与形式化",
@@ -66,19 +71,12 @@
       "basis": "行为依据",
       "figures": "图示依据",
       "interfaces": "接口分组",
-      "groups": "功能分组",
-      "plan": "Testplan",
-      "coverage": "Coverage Summary",
-      "properties": "属性实现状态",
       "open": "开放项",
-      "signoff": "签核状态",
       "ports": "端口明细",
       "scope": "适用性",
       "states": "编码、状态与复位",
       "control": "范围与文档控制",
-      "evidence": "证据索引",
-      "fc_trace": "功能组与 FC",
-      "ck_trace": "CK 追溯"
+      "evidence": "证据索引"
     },
     "bare_empty": [
       "N/A",
@@ -92,10 +90,6 @@
       "-",
       "—"
     ],
-    "state_labels": {
-      "document": "当前文档状态",
-      "control_document": "文档状态"
-    },
     "execution_labels": [
       "Formal / assertion",
       "Regression / coverage",

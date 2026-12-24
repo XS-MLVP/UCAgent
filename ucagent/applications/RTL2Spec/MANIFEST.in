@@ -1,6 +1,6 @@
 include ucagent-plugin.toml Makefile requirements.txt
 recursive-include scripts *.sh
 recursive-include docs *.md
-recursive-include examples *.sv *.json *.md
+recursive-include examples *.sv *.json *.yaml *.md
 recursive-include src/rtl2spec *.md *.json *.yaml *.sh
-recursive-include tests *.py *.md *.sv
+recursive-include tests *.py *.md *.sv *.yaml

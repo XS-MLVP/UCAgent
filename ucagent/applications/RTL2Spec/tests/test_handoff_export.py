@@ -24,7 +24,7 @@ def test_analysis_launch_hands_off_only_two_documents(tmp_path, monkeypatch, mod
     """Use the actual launch entry while replacing the mission and external hardware processes."""
     root = tmp_path / 'workspace'
     source = root / 'outputs' if mode == 'run' else tmp_path / 'saved'
-    documents(source, specs=mode == 'reuse')
+    documents(source, config="DefaultConfig", specs=mode == 'reuse')
     settings = launch_config(tmp_path, rtl2spec={'workspace': 'workspace', 'module': 'Block',
         'workflow': 'xiangshan-fmagent-analysis', 'mode': mode, 'source': 'saved', 'export_docs': export},
         toffee_ut={'enabled': downstream}, template_overwrite={'XS_CONFIG': 'DefaultConfig'},
@@ -52,7 +52,7 @@ def test_analysis_launch_hands_off_only_two_documents(tmp_path, monkeypatch, mod
         assert not (source / 'specs').exists()
     if downstream:
         assert execs[0][execs[0].index('--application') + 1] == 'toffee-ut:ut'
-    expected = {path.name: path.read_bytes() for path in source.glob('Block_*.md')}
+    expected = {path.name: path.read_bytes() for path in source.glob('Block_*.*')}
     for parent, enabled in ((root, export), (root / 'verification', downstream)):
         output = parent / 'Block_Doc'
         assert output.exists() == enabled
@@ -64,7 +64,7 @@ def test_analysis_launch_hands_off_only_two_documents(tmp_path, monkeypatch, mod
 def test_analysis_reuse_stops_before_hardware_for_missing_body(tmp_path, monkeypatch, missing):
     """Missing either authored body prevents downstream hardware work."""
     source = tmp_path / 'saved'
-    documents(source)
+    documents(source, config="DefaultConfig")
     (source / f'Block_{missing}_zh.md').unlink()
     settings = launch_config(tmp_path, rtl2spec={'workspace': 'workspace', 'module': 'Block',
         'workflow': 'xiangshan-fmagent-analysis', 'mode': 'reuse', 'source': 'saved', 'export_docs': False})
@@ -86,7 +86,7 @@ def test_analysis_document_reuse_with_existing_hardware_ignores_capture_settings
         'rtl': str(rtl), 'command': 'generator --config DefaultConfig',
     }))
     source = tmp_path / 'saved'
-    documents(source)
+    documents(source, config="DefaultConfig")
     settings = launch_config(tmp_path, rtl2spec={'workspace': 'workspace', 'module': 'Block',
         'workflow': 'xiangshan-fmagent-analysis', 'mode': 'reuse', 'source': 'saved'},
         template_overwrite={'XS_CONFIG': 'DefaultConfig'}, fmagent={'analysis': {'max_depth': 'unused', 'scala_map': 'unused'}})
@@ -98,7 +98,7 @@ def test_analysis_document_reuse_with_existing_hardware_ignores_capture_settings
     assert len(execs) == 1 and execs[0][execs[0].index('--application') + 1] == 'toffee-ut:ut'
     for directory in (root, root / 'verification'):
         assert {p.name: p.read_bytes() for p in (directory / 'Block_Doc').iterdir()} == {
-            p.name: p.read_bytes() for p in source.glob('Block_*.md')}
+            p.name: p.read_bytes() for p in source.glob('Block_*.*')}
 
 
 def test_analysis_bundle_and_final_checker(hierarchy_workspace, capture_evidence):
@@ -109,8 +109,9 @@ def test_analysis_bundle_and_final_checker(hierarchy_workspace, capture_evidence
     command = RTL2SpecCommand(workspace=str(root), write_dirs=['outputs'], analysis=analysis)
     assert command._run('scaffold', 'Sbuffer')['ok']
     design, plan, report = artifact_paths(root, 'Sbuffer')
-    assert plan.name in design.read_text() and design.name in plan.read_text()
+    assert plan.name in design.read_text() and not plan.exists()
     draft(root)
+    assert design.name in plan.read_text()
     before = [path.read_bytes() for path in (design, plan, report)]
     assert scaffold_documents(root, 'Sbuffer', 'DefaultConfig')['ok']
     assert before == [path.read_bytes() for path in (design, plan, report)]

@@ -1,5 +1,0 @@
-include: [xiangshan_design_document.yaml, verification_model.yaml]
-template_overwrite:
-  MODEL_CONFIG: '$(XIANGSHAN_CONFIG: DefaultConfig)'
-  MODEL_PREFIX: ''
-  MODEL_KIND: xiangshan

@@ -100,7 +100,7 @@ def reading_guide(module: str, output_dir: str, record: dict, manifest: dict, re
 本次复核行为：{behaviors}。
 
 1. 先读[设计文档]({folder}/{module}_design_document_zh.md)，沿一笔请求核对组件分工、接口交接和时序。接线时按正文链接查附录的端口明细。待补图中的虚线只表示待核问题，不代表实测结果。
-2. 在[验证计划]({folder}/{module}_verification_plan_zh.md)中按行为编号核对证据索引、开放项、检查点、覆盖与场景。计划项不代表已执行。
+2. 用[双向索引]({folder}/{module}_trace.md)从设计行为回查[模型]({folder}/{module}_model.yaml)的来源，再核对[验证计划]({folder}/{module}_verification_plan_zh.md)中的目标、场景、检查和分档。计划项不代表已执行。
 
 ## 评审附件
 
@@ -131,6 +131,7 @@ def publish_bundle(root: Path, module: str, output_dir: str, accepted: bytes, ch
 
     manifest = accepted_json('evidence/manifest.json')
     allowed = {f'{module}_design_document_zh.md', f'{module}_verification_plan_zh.md', f'{module}_document_quality_review.md',
+               f'{module}_model.yaml', f'{module}_trace.md',
                'semantic_review.json', 'evidence/manifest.json', 'evidence/ports.csv',
                'evidence/ports.md', f'evidence/{module}.sv'}
     if manifest['schema_version'] == GENERIC_SCHEMA_VERSION:
@@ -155,11 +156,7 @@ def publish_bundle(root: Path, module: str, output_dir: str, accepted: bytes, ch
             design = workspace_file(root, f'{output_dir}/{design_name}').read_bytes()
             if hashlib.sha256(design).hexdigest() != signed[design_name]:
                 raise ValueError(f'{design_name} changed before figure export; rerun finalize')
-            plan_name = f'{module}_verification_plan_zh.md'
-            plan = workspace_file(root, f'{output_dir}/{plan_name}').read_bytes()
-            if hashlib.sha256(plan).hexdigest() != signed[plan_name]:
-                raise ValueError(f'{plan_name} changed before figure export; rerun finalize')
-            figure_files = atlas(design.decode('utf-8'), plan.decode('utf-8'), include_formal=export_figures,
+            figure_files = atlas(design.decode('utf-8'), include_formal=export_figures,
                                  design_path=f'{output_dir}/{design_name}', root=root, manifest=manifest)
             if export_figures:
                 guide += '\n[离线设计图册（SVG、图源与证据编号）](figures/README.md)\n'.encode()

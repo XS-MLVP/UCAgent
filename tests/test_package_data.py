@@ -30,5 +30,6 @@ def test_package_data_declares_every_runtime_resource_type() -> None:
     asset_prefix = "core/backends/assets/"
     assert {path.removeprefix(asset_prefix) for path in included if path.startswith(asset_prefix)} == expected_backend_assets
     assert set(patterns["ucagent.applications"]) == {
+        "DVSpec/ucagent-plugin.toml", "DVSpec/README.md", "DVSpec/docs/integration.md", "DVSpec/src/**/*",
         "ToffeeUT/ucagent-plugin.toml", "ToffeeUT/src/**/*",
     }

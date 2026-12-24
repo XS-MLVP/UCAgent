@@ -15,14 +15,17 @@ stage[1:0]:
       output_dir: '{OUT}'
       config: '{XS_CONFIG}'
 stage[0].checker[0].args.evidence_schema: 4
-stage[2].checker[0].args.evidence_schema: 4
+stage[2].checker[0].args.analysis: true
+stage[2].reference_files[5:0]: guide_doc/fmagent_analysis_guide.md
+stage[2].reference_files[6:0]: '{OUT}/evidence/{DUT}.preprocessed.sv'
 stage[3].checker[0].args.evidence_schema: 4
 stage[4].checker[0].args.evidence_schema: 4
+stage[5].checker[0].args.evidence_schema: 4
 stage[0].output_files[4:0]: '{OUT}/evidence/fmagent_handoff.json'
 stage[0].output_files[5:0]: '{OUT}/evidence/fmagent_ports_summary.md'
 stage[0].task[6:0]: 读取交接文件和端口摘要，使用已捕获的模块 RTL 核对实例与端口。
-stage[2].reference_files[5:0]: guide_doc/fmagent_analysis_guide.md
-stage[3].reference_files[6:0]: guide_doc/fmagent_analysis_guide.md
-stage[2].task[4]: 按需说明协议与序控制，按域说明复位、跨域责任和从启动到首次结果的条件，复杂启动可按阶段列表。在附录逐组说明接口用途，保留用户提供的 purpose；用真实通道解释共享、接受和例外。按 guide_doc/fmagent_analysis_guide.md 定义逻辑接口和端口规则并调用 fill_ports，填写端口明细的精确名称、说明、方向、位宽、时钟域和位置。按 guide_doc/interface_definition.md 逐项核对用户规则和信号属性，填写实现 E-* 或待确认的 OPEN-*。
-stage[2].task[1:0]: 结合分析卡、实例树和约束识别功能组件。对照父模块接线和当前 RTL 核实系统位置图的标记，不把实例树当整核架构图。按职责而非文件拆分；用实例连接核对微架构图，用端口摘要定位对外接口短表的对端；沿本次 RTL 核实组件间连接与顶层接口，不把分析卡直接当作“功能和特性描述”或“接口和数据流”。
-stage[3].task[5:0]: 按 guide_doc/fmagent_analysis_guide.md 核实附录“编码、状态与复位”中公开状态的直接驱动与复位。review 启用状态核验时，按其结果填写 semantic_review.json 的 states 并核对相应开放项。
+stage[3].reference_files[5:0]: guide_doc/fmagent_analysis_guide.md
+stage[4].reference_files[6:0]: guide_doc/fmagent_analysis_guide.md
+stage[3].task[4]: 按需说明协议与序控制，按域说明复位、跨域责任和从启动到首次结果的条件，复杂启动可按阶段列表。在附录逐组说明接口用途，保留用户提供的 purpose；用真实通道解释共享、接受和例外。按 guide_doc/fmagent_analysis_guide.md 定义逻辑接口和端口规则并调用 fill_ports，填写端口明细的精确名称、说明、方向、位宽、时钟域和位置。按 guide_doc/interface_definition.md 逐项核对用户规则和信号属性，填写实现 E-* 或待确认的 OPEN-*。
+stage[3].task[1:0]: 结合分析卡、实例树和约束识别功能组件。对照父模块接线和当前 RTL 核实系统位置图的标记，不把实例树当整核架构图。按职责而非文件拆分；用实例连接核对微架构图，用端口摘要定位对外接口短表的对端；沿本次 RTL 核实组件间连接与顶层接口，不把分析卡直接当作“功能和特性描述”或“接口和数据流”。
+stage[4].task[5:0]: 按 guide_doc/fmagent_analysis_guide.md 核实附录“编码、状态与复位”中公开状态的直接驱动与复位。review 启用状态核验时，按其结果填写 semantic_review.json 的 states 并核对相应开放项。

@@ -9,7 +9,7 @@ multi:
   sub:
     roles:
       worker:
-        allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, EditTextFile, ReplaceStringInFile, DeleteTextLines, CreateDirectory, RTL2SpecCommand]
+        allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, EditTextFile, ReplaceStringInFile, DeleteTextLines, CreateDirectory, RTL2SpecCommand, ReadDVSpec]
 tools:
   selected_tools:
   - RoleInfo
@@ -33,6 +33,7 @@ tools:
   - ReplaceStringInFile
   - DeleteTextLines
   - RTL2SpecCommand
+  - ReadDVSpec
   - ListSkill
   - SetSkillUsage
 write_dirs:
@@ -62,11 +63,13 @@ skill:
 mission:
   name: '{DUT} XiangShan 设计文档生成'
   prompt:
-    system: '你负责为 {DUT} 生成配置 {XS_CONFIG} 的独立的中文设计文档与验证计划。输入位于 third_party/XiangShan/；所有交付物写入 {OUT}。
+    system: '先采证，再建立 DVSpec 模型 {OUT}/{DUT}_model.yaml。模型是验证计划和双向索引的唯一来源；设计正文按同一模型撰写，最后用源码独立复核。
+
+      你负责为 {DUT} 生成配置 {XS_CONFIG} 的独立的中文设计文档与验证计划。输入位于 third_party/XiangShan/；所有交付物写入 {OUT}。
 
       先调用 CurrentTips。每个阶段先用 ReadTextFile 读取该阶段 reference_files 中的文件，再按任务读取相关源码区间；在草稿阶段先创建骨架，再按本阶段指南填写。
 
-      使用 RTL2SpecCommand 的 evidence、related_sources、ports、metadata、review、finalize 操作。preflight 用于独立排查输入与环境；validate 用于草稿诊断，lint
+      使用 RTL2SpecCommand 的 evidence、related_sources、ports、model_init、model_render、scaffold、metadata、review、finalize 操作。preflight 用于独立排查输入与环境；validate 用于草稿诊断，lint
       用于复核记录诊断；正常收尾只需 finalize 后 Complete，失败时再按诊断修订。
 
       正文区分入口接受、目标接受和响应消费；逐项确认存储、旁路、实时配置、复位和环境假设。正文逻辑接口名可以独立于 RTL 名称，端口明细必须精确映射 ports.csv 每个端口及其方向和位宽。
@@ -102,33 +105,57 @@ stage:
       output_dir: '{OUT}'
       config: '{XS_CONFIG}'
       phase: evidence
+- name: author_verification_model
+  desc: 按证据建立模型，生成验证计划和双向索引
+  skill_list: [ext/rtl2spec/behavior-to-checks]
+  force_use_skill: false
+  reference_files:
+  - guide_doc/verification_model.md
+  - guide_doc/verification_plan_guide.md
+  - '{OUT}/evidence/manifest.json'
+  - '{OUT}/evidence/ports.md'
+  - '{OUT}/evidence/{DUT}.sv'
+  task:
+  - 读取本阶段参考资料和真实源码，执行 RTL2SpecCommand(action='model_init', module='{DUT}', config='{XS_CONFIG}')。按 guide_doc/verification_model.md 填写 {OUT}/{DUT}_model.yaml。保留采证基线，核对 SRC 的 ranges、功能域、端口分组与时钟域。FM-Agent 输出只作线索，不当成独立规格或已登记证据。
+  - 如需核对字段，可用 ReadDVSpec(document='Model') 查阅标准；工具不可用时对照 guide_doc/verification_model.md 中的完整示例。示例不是本模块的设计依据。
+  - 从规格和实现独立盘点 FEAT、BEH、SCN。核对顶层赋值、连接、端口、登记文字与候选 reviews；未决记 OPEN，排除给出依据。先用 scenario_reviews 判断场景适用性，再设计 TP 和 bindings。用 BEH.CHK 指向具体判据，不把触发条件当预期。
+  - 对照 coverage_candidates、接口操作与风险设计覆盖。每个 CP 含一档或多档；CROSS 只组合同次采样。说明 rationale，在每项关联的 bins 中引用 CP.BIN、CROSS.BIN，待定项写 coverage_issues。检查结果不等同于覆盖命中。
+  - 按需用 knowledge 和 instantiate 核对知识库候选；若启用 Skill 可参考 behavior-to-checks，否则按 guide_doc/verification_plan_guide.md 从实际握手、复位、冲突、等待和撤销条件逐项推导。
+  - 执行 RTL2SpecCommand(action='model_render', module='{DUT}', config='{XS_CONFIG}')。从计划反查判据、采样和来源，修订 YAML 后重绘，不手改计划与索引。设计正文在下一阶段补齐。
+  output_files: ['{OUT}/{DUT}_model.yaml', '{OUT}/{DUT}_verification_plan_zh.md', '{OUT}/{DUT}_trace.md']
+  checker:
+  - name: verify_records
+    clss: RTL2SpecModelChecker
+    args: {module: '{DUT}', config: '{XS_CONFIG}', output_dir: '{OUT}', kind: 'xiangshan'}
 - name: draft_design_document
-  desc: 编写设计文档、验证计划和质量报告
-  skill_list: [ext/rtl2spec/behavior-to-checks, ext/rtl2spec/evidence-figures]
+  desc: 根据模型编写设计文档与质量报告
+  skill_list: [ext/rtl2spec/evidence-figures]
   force_use_skill: false
   task:
-  - 读取本阶段参考文件，确定本次证据基线。执行 RTL2SpecCommand(action='scaffold', module='{DUT}', config='{XS_CONFIG}')，打开返回的三个文档，已有草稿继续编辑，不覆盖。
+  - 读取本阶段参考文件，确定本次证据基线。执行 RTL2SpecCommand(action='scaffold', module='{DUT}', config='{XS_CONFIG}')，打开返回的设计和质量报告草稿，已有草稿继续编辑，不覆盖。
   - 按 guide_doc/design_document_guide.md 写 {OUT}/{DUT}_design_document_zh.md。正文依次写概览、功能说明、接口描述、时钟与复位（一个标题）。概览面向新手，用一个具体场景说明为什么需要该模块，首段后用术语与缩写表给出中英文和通俗解释。沿一笔操作说明上游、模块职责、下游及容易误解的边界，回应开头的问题。用附录接口组名标识对外接口。端口、寄存器和完整矩阵集中在末尾附录，从正文逐节链接。删除提示和不适用的章节。
-  - 术语后写“系统位置”，按 guide_doc/xiangshan_input_guide.md 的“标出模块在核中的位置”从整核讲到子系统和 {DUT}。用 xiangshan-arch 在昆明湖底图圈出经核实的功能区，按编号讲解。底图不适用时用 mermaid 标明目标与已知对端，位置无法核实时说明 OPEN-LOCATION 并在验证计划登记。附录注明出处、版本及差异，图和结论以本次 RTL 为准。按需写微架构与分工图、接口概述短表。功能说明先串起典型操作，分条列出组件分工。每个二级组件依次写三级“功能和特性描述”（职责、能力与限制）和“接口和数据流”（先讲对端、载荷与交接条件，再用四级 P-* 分别追踪各条路径，每条至少两个动作）。多对端用组件接口短表，条件竞争用优先级短表，每节最多一张、至多八行。分流或回流配局部图，按图追踪一笔事务。简单设计用一个组件，不凑图表。
-  - 在相关 P-* 内按 guide_doc/design_document_guide.md 的“画一张能复核的图”对照关键时序，统一初态、合法驱动、采样边沿和观察点。区分内部解释与可接线端口，步骤号不是周期。等待不定用事件图；简单组合直连无需时序图。图下只写“[图 1 中文短标题](#图示依据) 一句读图要点。”，附录“图示依据”按图号列图 ID、条件、行为和证据。待核问题链接到附录“补图需求”，表后紧跟 rtl-sketch。
+  - 术语后写“系统位置”，按 guide_doc/xiangshan_input_guide.md 的“标出模块在核中的位置”从整核讲到子系统和 {DUT}。用 xiangshan-arch 在昆明湖底图圈出经核实的功能区，按编号讲解。底图不适用时用 mermaid 标明目标与已知对端，位置无法核实时说明 OPEN-LOCATION 并在设计附录登记。附录注明出处、版本及差异，图和结论以本次 RTL 为准。按需写微架构与分工图、接口概述短表。功能说明先串起典型操作，分条列出组件分工。每个二级组件依次写三级“功能和特性描述”（职责、能力与限制）和“接口和数据流”（先讲对端、载荷与交接条件，再用四级 BEH-* 分别追踪各条路径，每条至少两个动作）。多对端用组件接口短表，条件竞争用优先级短表，每节最多一张、至多八行。分流或回流配局部图，按图追踪一笔事务。简单设计用一个组件，不凑图表。
+  - 在相关 BEH-* 内按 guide_doc/design_document_guide.md 的“画一张能复核的图”对照关键时序，统一初态、合法驱动、采样边沿和观察点。区分内部解释与可接线端口，步骤号不是周期。等待不定用事件图；简单组合直连无需时序图。图下只写“[图 1 中文短标题](#图示依据) 一句读图要点。”，附录“图示依据”按图号列图 ID、条件、行为和证据。待核问题链接到附录“补图需求”，表后紧跟 rtl-sketch。
   - 按需说明协议与序控制。按域说明复位、跨域责任、启动依赖、首次接受和首个有效结果，复杂启动可按阶段列表。附录接口分组保留用户 purpose，说明对端、协议和约束，用一组实际接线解释通道共享、接受条件和例外。端口明细同组连续列精确 RTL I/O、说明、位置、方向、位宽和时钟域。按 guide_doc/interface_definition.md 核对规则与属性。
-  - 附录“行为依据”逐个 P-* 列对应 E-*，按需在“寄存器明细”给出地址总表和分组字段表，说明访问副作用及默认值。软件配置单列，按使用目标写操作、等待、生效、确认和恢复，参考 guide_doc/peripheral_example.md 和 guide_doc/counter_example.md。按需补充 Corner Case、性能指标要求和跨组件专题，如故障恢复或低功耗唤醒。
-  - 逐条核对行为与场景的适用性。可用 RTL2SpecCommand(action='knowledge', module='{DUT}') 查目录；匹配时按 guide_doc/verification_plan_guide.md 的“按操作复用知识库”用 instantiate（module='{DUT}', config='{XS_CONFIG}'）生成候选。先核实香山版本、配置和接口职责，不把握手当作派发或提交。核对后分别写入设计行为与验证计划，未匹配则单独分析，缺证或冲突登记 OPEN-*。
+  - 附录“行为依据”逐个 BEH-* 列对应 E-*，按需在“寄存器明细”给出地址总表和分组字段表，说明访问副作用及默认值。软件配置单列，按使用目标写操作、等待、生效、确认和恢复，参考 guide_doc/peripheral_example.md 和 guide_doc/counter_example.md。按需补充 Corner Case、性能指标要求和跨组件专题，如故障恢复或低功耗唤醒。
+  - 从模型 overview、features、connections 和 clock_reset 提炼正文。每个模型行为对应一个同名四级标题；端口组名和时钟域与模型一致。对照已有的验证计划核对场景和判据。
   - 有在途指令时，区分接收、写回和提交，核实标识复用与重定向撤销的范围。既检查已有结果，也追踪应完成而未完成的指令；按需对照 transaction 主题，不凭流水级数猜测完成上限。
-  - 按 guide_doc/verification_plan_guide.md 单独填写 {OUT}/{DUT}_verification_plan_zh.md，在计划中统一定义 E-* 和 OPEN-*、说明可选内容适用性与关键时序图对应行为。逐个 P-* 对应 CK 或未关闭规划缺口；核对场景、采样、覆盖、属性和签核。等待覆盖不要求完成握手。
-  - 若启用 Skill，可参考 evidence-figures 和 behavior-to-checks；否则按上述指南执行。
+  - 在设计附录“设计依据与范围”填写适用性、开放项、文档控制和证据索引。各 BEH 的 E-* 范围应与该行为的实现 SRC 相交。修改模型后重跑 model_render。
+  - 若启用 Skill，可参考 evidence-figures；否则按上述指南执行。
   - 按 guide_doc/quality_review_guide.md 生成 {OUT}/{DUT}_document_quality_review.md，完整填写输入基线、源码复核发现、结构化事实统计、OPEN 与限制、未执行验证、验收范围；只记录实际工具结果，未执行的验证保持 Unrun/Open。
   - 执行 RTL2SpecCommand(action='metadata', module='{DUT}', config='{XS_CONFIG}')，检查正文自动嵌入的本地 SVG、图注及折叠图源；改图后重跑该操作。需要草稿诊断时调用 validate。
   reference_files:
   - guide_doc/design_document_guide.md
-  - guide_doc/verification_plan_guide.md
+  - guide_doc/verification_model.md
   - guide_doc/quality_review_guide.md
   - '{OUT}/evidence/manifest.json'
   - '{OUT}/evidence/ports.md'
   - guide_doc/xiangshan_input_guide.md
+  - '{OUT}/{DUT}_model.yaml'
+  - '{OUT}/{DUT}_verification_plan_zh.md'
+  - '{OUT}/{DUT}_trace.md'
   output_files:
   - '{OUT}/{DUT}_design_document_zh.md'
-  - '{OUT}/{DUT}_verification_plan_zh.md'
   - '{OUT}/{DUT}_document_quality_review.md'
   checker:
   - name: draft_artifacts_check
@@ -141,17 +168,19 @@ stage:
 - name: review_source_semantics
   desc: 逐项复核源码语义
   task:
-  - 先读取 guide_doc/source_review_guide.md、当前设计文档、验证计划以及本阶段列出的源文件；先核对概览中的例子与架构图标记，区分原图功能区与当前实例边界。逐组件核对“功能和特性描述”的能力边界，再沿“接口和数据流”的每个 P-* 对照驱动、交接条件和最终结果。
+  - 先读取 guide_doc/source_review_guide.md、当前设计文档、验证计划以及本阶段列出的源文件；先核对概览中的例子与架构图标记，区分原图功能区与当前实例边界。逐组件核对“功能和特性描述”的能力边界，再沿“接口和数据流”的每个 BEH-* 对照驱动、交接条件和最终结果。
   - 对照当前配置的端口、驱动与采样逻辑，复核用户规则和逐信号属性。与实现冲突或缺证据的声明保留原值并登记 Open/Deferred 的 OPEN-*。端口存在条件须核实构建参数，电源域须有独立依据。
   - 核对关键子通道的接受与取消、首次输出的有效条件、配置的可观察影响，以及各关键时序图的驱动条件和观察点。FM-Agent 规格（若有）是预期要求，不替代 RTL、构建配置或 Chisel 源码证据。
-  - 修正正文、Testplan 和 Coverage 中的矛盾；将无法确认的内容写为 OPEN-*，在质量报告中记录实际复核发现。
+  - 按源码复核 BEH、SCN、检查和采样条件。修正正文与模型中的矛盾，修改模型后调用 model_render；将无法确认的内容写为 OPEN-*，在质量报告中记录实际复核发现。
   - 文档修订完后执行 metadata，再执行 RTL2SpecCommand(action='review', module='{DUT}', config='{XS_CONFIG}')。
-  - 填写 {OUT}/semantic_review.json：先为每个 P-* 填写可由 RTL 直接支持的 assignment facts（lhs/rhs、operator、process、event、guards）及完整赋值的源码范围，范围必须与附录“行为依据”中该 P-* 引用的 E-* 范围相交；无法确定的复杂关系使用
-    fact_status=no_deterministic_fact 并在 fact_reason 中引用状态为 Open/Deferred 的 OPEN-*。再填写七类复核项、结论、适用性和有效源码行范围，每段范围均须与附录“行为依据”中该 P-* 引用的 E-* 源码范围在同一文件内相交，no_deterministic_fact 同样遵守此要求；verification_plan 引用 Testplan 中属于当前行为的 CK 及其 COV。
-    重新 review 时只需复核发生变化的 P-*，不可手改 baseline。
+  - 填写 {OUT}/semantic_review.json：先为每个 BEH-* 填写可由 RTL 直接支持的 assignment facts（lhs/rhs、operator、process、event、guards）及完整赋值的源码范围，范围必须与附录“行为依据”中该 BEH-* 引用的 E-* 范围相交；无法确定的复杂关系使用
+    fact_status=no_deterministic_fact 并在 fact_reason 中引用状态为 Open/Deferred 的 OPEN-*。再填写七类复核项、结论、适用性和有效源码行范围，每段范围均须与附录“行为依据”中该 BEH-* 引用的 E-* 源码范围在同一文件内相交，no_deterministic_fact 同样遵守此要求；verification_plan 逐项核实已填入的 bindings，不得改写目标、场景、判据或分档。
+    重新 review 时只需复核发生变化的 BEH-*，不可手改 baseline。
   - 需要定位复核问题时调用 lint；随后记录阶段日志并 Complete。
   reference_files:
   - guide_doc/source_review_guide.md
+  - '{OUT}/{DUT}_model.yaml'
+  - '{OUT}/{DUT}_trace.md'
   - guide_doc/quality_review_guide.md
   - '{OUT}/evidence/manifest.json'
   - '{OUT}/{DUT}_design_document_zh.md'
@@ -180,6 +209,8 @@ stage:
   - '{OUT}/{DUT}_verification_plan_zh.md'
   - '{OUT}/{DUT}_document_quality_review.md'
   - '{OUT}/semantic_review.json'
+  - '{OUT}/{DUT}_model.yaml'
+  - '{OUT}/{DUT}_trace.md'
   - '{OUT}/validation.json'
   - '{OUT}/{DUT}_ExpertReview.zip'
   - '{OUT}/expert_review.json'

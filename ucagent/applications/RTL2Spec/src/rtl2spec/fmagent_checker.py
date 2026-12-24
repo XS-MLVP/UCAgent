@@ -7,12 +7,12 @@ from ucagent import Checker
 from .fmagent_workflow import ANALYSIS_REF, export_specs, prepare, run_analysis, settings_from_cfg
 
 
-CONSUMER_STAGES = ("inspect_and_capture_evidence", "draft_design_document", "review_source_semantics", "validate_and_finalize")
+CONSUMER_STAGES = ("inspect_and_capture_evidence", "author_verification_model", "draft_design_document", "review_source_semantics", "validate_and_finalize")
 ANALYSIS_STAGES = ("inspect_and_generate_evidence", "run_fmagent_analysis", *CONSUMER_STAGES[1:])
 
 
 class RTL2SpecFMAgentPrepareChecker(Checker):
-    """Prepare native artifacts once and register references in all four consumers."""
+    """Prepare native artifacts once and register references in all consumers."""
 
     def __init__(self, module: str, kind: str, output_dir: str = "outputs", cfg=None):
         """Store static context without accessing runtime directories."""
@@ -35,7 +35,7 @@ class RTL2SpecFMAgentPrepareChecker(Checker):
         names = tuple(stage.name for stage in manager.stages[1:])
         expected = (("inspect_and_capture_evidence" if self.kind == "generic" else "inspect_and_generate_evidence"), *CONSUMER_STAGES[1:])
         if names != expected:
-            raise ValueError(f"FM-Agent requires the four original downstream stages: {CONSUMER_STAGES}")
+            raise ValueError(f"FM-Agent requires the evidence, model, draft, review and final stages: {CONSUMER_STAGES}")
         return self
 
     def on_init(self):
@@ -74,7 +74,7 @@ class RTL2SpecFMAgentPrepareChecker(Checker):
 
 
 class RTL2SpecFMAgentExportChecker(Checker):
-    """Export the prepared spec set once, when the draft stage becomes active."""
+    """Export the prepared spec set once, when the model stage becomes active."""
 
     def __init__(self, cfg=None):
         """Initialize task-local export state without workspace access."""
@@ -107,7 +107,7 @@ class RTL2SpecFMAgentExportChecker(Checker):
         if self._state == "ready":
             return True, self._result
         return False, self._result or {"error_code": "FMAGENT_EXPORT_INCOMPLETE", "error": f"Export is {self._state}",
-                                      "next_action": "Enter the draft stage after successful preparation and evidence capture."}
+                                      "next_action": "Enter the modeling stage after successful preparation and evidence capture."}
 
 
 class RTL2SpecFMAgentAnalysisChecker(Checker):

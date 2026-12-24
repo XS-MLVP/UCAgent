@@ -1396,7 +1396,7 @@ def test_config_emulation_skips_launch_hook(launch_extensions):
     with mock.patch("ucagent.core.agent.execution.VerifyAgent", side_effect=RuntimeError("Agent reached")) as factory:
         with pytest.raises(RuntimeError, match="Agent reached"):
             run(["--config", str(config), "--application", "sample-app:analyze", "--emulate-config", "--backend", "blank"])
-    assert [item.plugin.name for item in factory.call_args.kwargs["plugins"]] == ["sample-app"]
+    assert [item.plugin.name for item in factory.call_args.kwargs["plugins"]] == ["dvspec", "sample-app"]
     startup.assert_not_called()
 
 

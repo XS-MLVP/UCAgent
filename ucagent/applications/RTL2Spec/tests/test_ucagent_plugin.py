@@ -59,7 +59,7 @@ def test_plugin_descriptor_validates() -> None:
     assert plugin.workflows[1].name == "generic-design-document"
     assert plugin.workflows[1].config_file.is_file()
     assert all(path.exists() for path in plugin.workflows[1].guide_doc_paths)
-    assert len(plugin.workflows) == 7
+    assert len(plugin.workflows) == 5
     analysis = resolve_workflow_ref([LoadedPlugin(plugin, plugin.name, "test")],
                                        "rtl2spec:xiangshan-fmagent-analysis")[1]
     assert analysis.config_file.name == "xiangshan_fmagent_analysis.yaml"
@@ -122,7 +122,7 @@ def test_command_has_mcp_convertible_pydantic_schema(tmp_path: Path) -> None:
     assert schema["additionalProperties"] is False
 
 
-@pytest.mark.parametrize("dependency", ["markdown-it-py", "pyslang"])
+@pytest.mark.parametrize("dependency", ["markdown-it-py", "pyslang", "PyYAML"])
 def test_parser_dependency_is_declared_and_diagnosed(monkeypatch, dependency):
     """Missing parser metadata yields the same actionable dependency gate as installed plugins."""
     import importlib.metadata

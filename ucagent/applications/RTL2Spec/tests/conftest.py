@@ -25,6 +25,10 @@ from rtl2spec.evidence import read_json
 from rtl2spec.tools import RTL2SpecCommand
 from rtl2spec.review import prepare_review
 
+_PROJECT = Path(__file__).resolve().parents[1]
+DVSPEC = _PROJECT / 'standards/DVSpec' if (_PROJECT / 'PKG-INFO').is_file() else _PROJECT.parent / 'DVSpec'
+DVSPEC_MODEL = DVSPEC / 'src/dvspec/spec/Model/example/GenericBlock_model.yaml'
+
 RTL = """// Test fixture, not XiangShan design evidence.
 module Sbuffer (
  input clock,
@@ -202,6 +206,56 @@ def command(workspace):
     )
 
 
+def fixture_model(root, module, output_dir='outputs', *, document=None):
+    """Bind the synthetic document fixtures to the real capture and render their plans."""
+    from rtl2spec.documents import signal_port_rows
+    from rtl2spec.model_workflow import run_model
+    from rtl2spec.review import behavior_ids
+    from dvspec.model_yaml import dump_model, load_yaml_record
+
+    folder = root / output_dir
+    manifest = read_json(folder / 'evidence/manifest.json')
+    design = document or (folder / f'{module}_design_document_zh.md').read_text()
+    options = dict(generic='source_baseline' in manifest, analysis=manifest['schema_version'] == 4, preview=False)
+    config = manifest['config']
+    result = run_model(root, module, config, output_dir, action='init', **options)
+    assert result['ok'], result
+    path = folder / f'{module}_model.yaml'
+    data = load_yaml_record(path.read_text())
+    data.update(behaviors={}, scenario_reviews=[], connections={}, overview='测试用模块', clock_reset='按本次采集的接口定义接入')
+    for row in signal_port_rows(design):
+        name, group, description, _, _, _, domain = [value.strip('` ') for value in row['cells']]
+        if name in data['ports']:
+            data['ports'][name].update(group=group, domain=domain, description=description)
+            data['connections'][group] = description
+    lines = (folder / f'evidence/{module}.sv').read_text().splitlines()
+    data['sources']['SRC-RTL'].update(ranges=[[1, len(lines)]], basis='本测试顶层连续赋值及接口')
+    if options['analysis']:
+        view = result['scope']['rtl']
+        assert view == f'{output_dir}/evidence/{module}.preprocessed.sv'
+        active = manifest['modules'][0]['preprocessed_sha256']
+        if active != data['rtl_sha256']:
+            data['sources']['SRC-ACTIVE'] = dict(kind='implementation', path=view, sha256=active,
+                ranges=[[1, len((root / view).read_text().splitlines())]], basis='当前编译条件下的活动赋值及连接')
+    names = behavior_ids(design)
+    data['features']['FEAT-DATA'] = dict(title='数据通路', summary='检查端口关系', flow='输入驱动到输出', highlights=names)
+    data['scenarios']['SCN-STABLE'] = dict(title='稳定输入', given='复位无效', steps=['驱动有效输入，等待组合稳定'])
+    for name in names:
+        data['behaviors'][name] = dict(feature='FEAT-DATA', flow='从输入到输出', when='输入稳定',
+            expect='输出与参考值一致', timing='组合稳定后', ports=list(data['ports']), sources=list(data['sources']),
+            checks={'compare': dict(sample='输出稳定后', observe='输出', compare='与输入计算出的参考值相同')})
+        data['scenario_reviews'].append(dict(behavior=name, scenario='SCN-STABLE', decision='required', basis='确认稳定输出值'))
+    data['coverpoints']['CP-DATA'] = dict(sample='输入稳定', expression=next(iter(data['ports'])),
+        behaviors=names, rationale='覆盖低电平', bins={'low': dict(label='低', match=dict(kind='value', value=0), at_least=1)})
+    data['testpoints']['TP-DATA'] = dict(goal='确认结果', priority='P0', method='simulation', bindings=[
+        dict(scenario='SCN-STABLE', check=name + '.compare', bins=['CP-DATA.low']) for name in names])
+    for item in data['reviews']:
+        item.update(decision='excluded', sources=list(data['sources']), basis='本测试仅检查文档结构，未验证时序')
+    path.write_text(dump_model(data))
+    result = run_model(root, module, config, output_dir, action='render', **options)
+    assert result['ok'], result
+
+
 def draft(root: Path, output_dir: str = "outputs") -> None:
     """Write the maintained complete fixture following the template structure."""
     design, plan, report = artifact_paths(root, "Sbuffer", output_dir)
@@ -213,7 +267,6 @@ def draft(root: Path, output_dir: str = "outputs") -> None:
         ).replace("outputs/evidence/", f"{output_dir}/evidence/"),
         encoding="utf-8",
     )
-    plan.write_text((Path(__file__).parent / "fixtures/Sbuffer_verification_plan_zh.md").read_text().replace("outputs/evidence/", f"{output_dir}/evidence/"))
     report.write_text(
         """\n# RTL2Spec 质量复核报告
 
@@ -223,13 +276,13 @@ Synthetic fixture for Sbuffer/DefaultConfig; captured RTL is the only input.
 
 ## 源码复核发现
 
-P-FORWARD was compared with the captured assignment and its E-RTL-01 range.
+BEH-FORWARD was compared with the captured assignment and its E-RTL-01 range.
 
 ## 结构化事实统计
 
 | 统计项 | 数量 | 说明 |
 | --- | ---: | --- |
-| P-* 总数 | 1 | 当前行为数 |
+| BEH-* 总数 | 1 | 当前行为数 |
 | asserted | 1 | assignment fact |
 | no_deterministic_fact | 0 | 无 |
 | 关联 OPEN-* | 0 | 无 |
@@ -248,7 +301,8 @@ OPEN-FORMAL-01 保持 Open；本 fixture 不声称已经完成 formal。
 """
     )
     manifest = root / output_dir / "evidence/manifest.json"
-    if manifest.is_file():
+    if manifest.is_file() and 'generation_status' in read_json(manifest):
+        fixture_model(root, 'Sbuffer', output_dir)
         try:
             manifest_value = json.loads(manifest.read_text(encoding="utf-8"))
             schema = manifest_value.get("schema_version")
@@ -301,8 +355,7 @@ def complete_review(root: Path, module: str = "Sbuffer", config: str = "DefaultC
             check.update(status="not_applicable", conclusion="Synthetic fixture: continuous assignment has no storage, bypass, configuration control or recovery state.",
                          evidence=[{"path": f"{output_dir}/evidence/{module}.sv", "start_line": 2, "end_line": 8}])
             if aspect == "verification_plan":
-                check.update(status="reviewed", conclusion="Synthetic forwarding check compares the current input and output; coverage samples known equal data.",
-                             ck_ids=["CK-EVENT-RESULT"], coverage_ids=["COV-NORMAL"])
+                check.update(status="reviewed", conclusion="Synthetic forwarding check compares the current input and output.")
     path.write_text(json.dumps(value, indent=2) + "\n")
 
 

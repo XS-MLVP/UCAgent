@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .evidence import XIANGSHAN_SCHEMA_VERSION, local_path, validate_evidence
 from .generic_evidence import validate_generic_evidence
-from .knowledge import load_catalog
+from ._standard import load_catalog
 from .review import review_sources
 from .sv_frontend import assignment_facts, expression_tokens, port_shape
 
