@@ -62,7 +62,7 @@ class WaveformLaunch:
     def viewers(self):
         """Validate the resolved mapping without probing optional application dependencies."""
         cfg = getattr(self.server.agent, "cfg", None)
-        section = cfg.get_value("cmd_api", None) if cfg is not None else None
+        section = cfg.get_value("services.cmd", None) if cfg is not None else None
         value = section.get_value("waveform_viewers", _DEFAULT_VIEWERS) if section is not None else _DEFAULT_VIEWERS
         if isinstance(value, Config):
             value = value.as_dict()
@@ -70,7 +70,7 @@ class WaveformLaunch:
             return validate_viewers(value)
         except (ValueError, ValidationError):
             raise XpraError(503, "WAVEFORM_VIEWER_CONFIG_INVALID", "The waveform viewer mapping is invalid.",
-                            "Correct cmd_api.waveform_viewers and restart the CMD service.") from None
+                            "Correct services.cmd.waveform_viewers and restart the CMD service.") from None
 
     def metadata(self, meta, request):
         """Read only metadata whose files remain inside the selected workspace."""
@@ -94,7 +94,7 @@ class WaveformLaunch:
         viewer = self.viewers().get(extension)
         if viewer is None:
             raise XpraError(415, "WAVEFORM_FORMAT_UNCONFIGURED", f"No viewer is configured for '.{extension}'.",
-                            f"Configure cmd_api.waveform_viewers.{extension} and reopen this link.")
+                            f"Configure services.cmd.waveform_viewers.{extension} and reopen this link.")
         return viewer
 
     def create(self, meta, request):

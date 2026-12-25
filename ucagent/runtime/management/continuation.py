@@ -46,7 +46,7 @@ def continuation_request(admission, body, status, current, original, normalize=N
         "resume_state",
         "agent_role", "task_name", "dut_name", "workflow", "applications",
         "application_sources", "source_workspace", "source_files", "source_categories", "source_config",
-        "source_config_files", "source_manifest", "source_digest", "inputs", "preparation",
+        "source_config_files", "config_root", "source_manifest", "source_digest", "inputs", "preparation",
         "config", "config_digest", "business_key", "execution_config", "execution_policy",
         "owner_session_id", "request_id", "profile", "launch_profile", "instruction", "resources",
         "preparation_timeout", "failure_count", "launch_mode", "service_requests", "output_logs",
@@ -56,7 +56,7 @@ def continuation_request(admission, body, status, current, original, normalize=N
     if saved.get("agent_role") != "super":
         durable.update({"override", "output", "backend", "use_skill"})
         if not body.get("client_launch") and not saved.get("client_launch"):
-            durable.update({"loop", "exit_on_completion", "no_embed_tools"})
+            durable.update({"loop", "exit_on_completion", "embed_tools"})
     if not body.get("client_launch") and not saved.get("client_launch"):
         durable.update({"mcp_server", "mcp_server_no_file_tools", "mcp_server_host", "mcp_server_port"})
     req = {key: copy.deepcopy(value) for key, value in saved.items() if key in durable}
@@ -76,6 +76,7 @@ def continuation_request(admission, body, status, current, original, normalize=N
             # Only the initial source selection is bound to its staged dependency list.
             req.pop("source_config", None)
             req.pop("source_config_files", None)
+            req.pop("config_root", None)
     req.update(copy.deepcopy(body))
     if req.get("workflow"):
         admission.check_catalog(req, local_source=bool(req.get("client_launch")))

@@ -65,7 +65,7 @@ def test_confirmed_requirements_need_captured_unchanged_inputs(project, contract
 @pytest.mark.parametrize("skills", [False, True])
 def test_inspect_cannot_promote_late_files_or_refresh_changed_inputs(project, skills):
     """The normal tool binds its source set before model edits regardless of optional Skills."""
-    cfg = Config({"runtime_options": {"ut_documents": ["inputs"]}, "skill": {"use_skill": skills},
+    cfg = Config({"runtime_options": {"ut_documents": ["inputs"]}, "skill": {"enabled": skills},
                   "write_dirs": ["ut_project"], "un_write_dirs": []}).freeze()
     tool = UTProject(workspace=str(project), project="ut_project", dut="Block", cfg=cfg)
     (project / "inputs/late.md").write_text("Late self-authored assertion")

@@ -8,6 +8,7 @@ UCAgent 通过工作流定义任务，由 Agent 配合工具执行，再经由�
 | 目录 | 职责 |
 | --- | --- |
 | `core/agent/` | 任务配置、自有组件构造、执行、消息与统计 |
+| `core/configuration/` | 选择项目与任务文件、校验共享参数、生成脱敏的配置来源说明 |
 | `core/backends/` | LangChain 和命令行后端，`assets/` 保存客户端配置模板 |
 | `core/interaction/` | 增强执行、反思与自适应工具编排 |
 | `core/stage/` | 阶段推进、Check/Complete、历史、人工及模型审核 |
@@ -30,7 +31,7 @@ UCAgent 通过工作流定义任务，由 Agent 配合工具执行，再经由�
 | `applications/` | 独立工作流项目及其文档、模板、技能和领域实现 |
 | `util/` | 配置加载、文件策略、日志等共享基础能力 |
 
-`core/` 直接包含了具体的后端和工具实现，提供完整的 Agent 运行能力，而不只是接口定义。插件自带的资源保存在各自的插件目录中，由核心初始化逻辑统一筛选并加载到工作区；根目录的 `setting.yaml` 则保存跨层级的全局默认配置。
+`core/` 直接包含了具体的后端和工具实现，提供完整的 Agent 运行能力，而不只是接口定义。插件自带的资源保存在各自的插件目录中，由核心初始化逻辑统一筛选并加载到工作区；`ucagent/setting.yaml` 则保存跨层级的全局默认配置。
 
 ## 目录依赖方向
 
@@ -126,6 +127,10 @@ CMD 用 `sub_workspace` 选择已保存工作区，每个请求解析一次目�
 构造 Agent 时，框架会按角色分配工具与服务：single 模式保留业务工具；Global 持有目录发现、启动和结果汇总工具；Super 仅保留委派工具，把业务工具下放给获得授权的 Sub。进程启动器、MCP 端点和界面能力由外层注入，核心层不会反向导入这些接入代码。Global 可以跨 Single 和 Multi 任务编排工作流，详见[工作流接力](../02_usage/12_workflow_handoff.md)。
 
 ## 配置和资源的边界
+
+`interfaces/cli/arguments.py` 定义命令语法和帮助，`interfaces/cli/options.py` 将显式参数转成启动请求，保留省略与 `false` 的区别。`core/configuration/sources.py` 选择一份任务文件，`util/config.py` 分层合并并记录来源，`core/agent/settings.py` 解析当前角色的设置。`launcher/plan.py` 根据解析结果决定启动哪些服务和模型工作。
+
+`config explain` 为新请求解析项目配置。任务内的 `config_explain` 读取当前会话已经生效的配置。两者共用 `core/configuration/explain.py`，只输出允许公开的字段。
 
 工作流配置里的 `{DUT}`、`{OUT}` 等变量在加载配置后就会完成替换。相比之下，guide_doc 只是供运行期读取的参考文档，正文不会自动做变量替换（即便它被列入 `reference_files`）；只有通过模板渲染流程复制到工作区的初始模板文件才会展开其中的占位符。两类资源的编写方式见[模板文件与生成产物](04_template.md)。
 

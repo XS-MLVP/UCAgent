@@ -33,7 +33,7 @@ export EMBED_OPENAI_API_KEY="$OPENAI_API_KEY"
 export EMBED_OPENAI_API_BASE="$OPENAI_API_BASE"
 ```
 
-single 模式默认关闭嵌入工具。要启用，在启动命令后追加 `--no-embed-tools false`，或将 `single.launch.no_embed_tools` 设为 `false`。
+single 模式默认关闭嵌入工具。要启用，在启动命令后追加 `--embed-tools on`，或将 `single.execution.embed_tools` 设为 `"on"`。
 
 也可以把同样的键写入项目 `config.yaml`：
 
@@ -64,8 +64,8 @@ common:
 从项目目录使用 LangChain 后端新建任务并启动验证。
 
 ```bash
-ucagent toffee-ut workspace Adder --source Adder --agent-mode single \
-  --backend langchain --tui --loop
+ucagent run Adder --app toffee-ut --single \
+  --backend langchain --ui tui --loop
 ```
 
 省略 `--loop` 时，打开 TUI 后输入 `loop` 开始。
@@ -74,10 +74,10 @@ ucagent toffee-ut workspace Adder --source Adder --agent-mode single \
 
 - `--config <path>`：指定项目配置；不指定时使用分层默认配置。
 - `--output <name>`：修改工作区下的输出目录；本例默认使用 `ut_project`。
-- `--human` / `-hm`：打开普通交互 Console；阶段是否需要人工审核由阶段设置决定。
-- `--tui`：打开终端界面。浏览器入口见[界面与显示选项](./03_option.md#界面与显示)。
+- `--ui console`：打开普通交互 Console；阶段是否需要人工审核由阶段设置决定。
+- `--ui tui`：打开终端界面。浏览器入口见[界面与显示选项](./03_option.md)。
 - `--skip <index>`、`--unskip <index>`：按运行时索引跳过或恢复阶段；用 `task_status` 查看阶段索引。
-- `--no-write <path ...>`：保护工作区内的路径；相对路径以启动目录为基准。详见[参数说明](./03_option.md)。
+- `--protect PATH`：保护工作区内的路径；相对路径以启动目录为基准。详见[参数说明](./03_option.md)。
 
 ## 4. TUI 中的常用动作
 

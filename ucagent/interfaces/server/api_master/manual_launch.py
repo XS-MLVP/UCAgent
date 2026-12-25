@@ -15,11 +15,13 @@ import yaml
 
 from ucagent.core.task.catalog import WorkflowCatalog
 from ucagent.core.task.contracts import StrictContract
-from ucagent.core.task.launch import LaunchArguments, normalize_launch_mode
+from ucagent.core.task.launch import (
+    ExecutionOptions, SingleLaunchOptions, TaskLaunchOptions, normalize_launch_mode,
+)
 from ucagent.core.task.profiles import ManagementPolicy, WorkflowLaunchProfile, WorkflowLaunchSettings
 from ucagent.interfaces.server.api_master.common import _plain_config_value, validate_task_arguments
 from ucagent.runtime.task_contracts import WorkflowSelection
-from ucagent.util.config import resolve_user_config_file
+from ucagent.util.config import flatten_config_values
 from ucagent.runtime.management.settings import effective_settings, resolve_child_settings
 
 
@@ -33,9 +35,27 @@ LAUNCH_JSON_FIELDS = {
 }
 
 
+FORM_OPTIONS = frozenset(TaskLaunchOptions.__annotations__)
+
+
+def task_preferences(cfg, role):
+    """Expose only task switches and short source names to the Launch preview."""
+    from ucagent.core.agent.settings import scope_path
+    execution = scope_path(role) + ".execution."
+    paths = {"use_skill": "skill.enabled", "enable_context_manage_tools": "tools.context_management",
+             "loop": execution + "loop",
+             "exit_on_completion": execution + "exit_on_completion"}
+    if role == "single":
+        paths.update(force_todo="single.direct.force_todo", use_todo_tools="single.direct.use_todo_tools")
+    origins = cfg.__dict__.get("_config_sources", {})
+    return {key: {"value": cfg.get_value(path, False),
+                  "source": Path(origins.get(path, "schema default")).name}
+            for key, path in paths.items()}
+
+
 class ManualOptions(StrictContract):
     """Use the same command types for advanced form fields and operator defaults."""
-    launch_options: LaunchArguments
+    launch_options: TaskLaunchOptions
 
 
 def json_field(fields, name):
@@ -75,16 +95,9 @@ class ManualLaunchMixin:
                      for entry in catalog.entries.values() if entry.workflow.manual_launch]
         return catalog, workflows, profiles
 
-    def _manual_default_config(self, profile_config=None):
-        """Resolve a child configuration before the executor changes to the task directory."""
-        configured = profile_config or self.cfg.get_value("launch.default_args.config") or None
-        candidate = resolve_user_config_file(configured, str(Path.home()), self.cfg.get_value("lang", "zh"),
-                                             cwd=self.workspace)
-        if candidate:
-            return str(Path(candidate).resolve())
-        if configured:
-            raise ValueError(f"Launch configuration not found: {configured}")
-        return None
+    def _manual_default_config(self, profile_config=None, workflow=None):
+        from ucagent.core.configuration.sources import task_file
+        return task_file(self.cfg, workflow, profile_config)
 
     def _manual_launch_source(self, fields):
         """Resolve a selected DUT directory from an allowed source root."""
@@ -277,11 +290,16 @@ class ManualLaunchMixin:
                 if req["source_categories"].get(relative) != "config":
                     raise ValueError("Select the launch configuration as a Config file")
                 req["source_config"] = relative
-            elif not path.is_absolute() or not candidate.is_file():
-                raise ValueError("Select a valid configuration within the DUT directory")
+            else:
+                roots = [root["path"] for root in self._launch_roots if candidate.is_relative_to(root["path"])]
+                if not path.is_absolute() or not candidate.is_file() or not roots:
+                    raise ValueError("Select a configuration within an allowed browse root")
+                req["config_root"] = max(roots, key=len)
+            if candidate.suffix.lower() not in {".yaml", ".yml"}:
+                raise ValueError("Select a .yaml or .yml launch configuration")
             req["config"] = str(candidate)
         else:
-            req["config"] = self._manual_default_config(req.get("profile", {}).get("config"))
+            req["config"] = self._manual_default_config(req.get("profile", {}).get("config"), entry.ref)
         if req["config"] and "profile" in req:
             req["profile"]["config"] = req["config"]
         return catalog, entry, req
@@ -290,24 +308,24 @@ class ManualLaunchMixin:
         """Use the same read-only workflow resolver as terminal and Global submissions."""
         environment = self._launch_environment(req)
         if req.get("submission_source") == "web":
-            required = [key.strip() for key in self.cfg.get_value("launch.default_env", []) if isinstance(key, str)]
+            required = [key.strip() for key in self.cfg.get_value("deployment.default_env", []) if isinstance(key, str)]
             missing = [key for key in required if not environment.get(key, "").strip()]
             if missing:
                 raise ValueError("Set the required environment variables: " + ", ".join(missing))
-        return resolve_child_settings(self.workspace, catalog.plugins, entry, req, environment)
+        child = dict(req, managed_defaults=_plain_config_value(self.cfg.get_value("management.task_defaults", {})))
+        result = resolve_child_settings(self.workspace, catalog.plugins, entry, child, environment)
+        if "source_config_files" in child:
+            req["source_config_files"] = child["source_config_files"]
+        return result
 
-    def _manual_launch_request(self, fields, *, submission=None):
+    def _manual_launch_request(self, fields, *, submission=None, preferences=None):
         """Adapt form choices for both command preview and task submission."""
         catalog, entry, target = self._manual_launch_target(fields, require_source=True)
         dut = fields.get("dut_name", "").strip()
         task_name = fields.get("task_name", "").strip() or None
         advanced = json_field(fields, "launch_options")
-        defaults = _plain_config_value(self.cfg.get_value("launch.default_args", {}))
-        allowed = set(defaults) | {"extra_args"}
-        allowed -= {"task_name", "agent_mode", "applications", "launch_mode", "use_zip_workspace",
-                    "config", "backend", "output", "master", "workspace_base"}
-        if set(advanced) - allowed:
-            raise ValueError(f"Unknown launch options: {sorted(set(advanced) - allowed)}")
+        if set(advanced) - FORM_OPTIONS:
+            raise ValueError(f"Unknown launch options: {sorted(set(advanced) - FORM_OPTIONS)}")
         ManualOptions(launch_options=advanced)
         validate_task_arguments(advanced.get("extra_args", []))
         submission = submission or uuid.uuid4().hex
@@ -326,18 +344,38 @@ class ManualLaunchMixin:
         for name in ("backend", "master", "workspace_base"):
             if fields.get(name, "").strip():
                 req[name] = fields[name].strip()
-        settings = WorkflowLaunchProfile(task=json_field(fields, "workflow_settings")).task
+        settings = flatten_config_values(WorkflowLaunchProfile(task=json_field(fields, "workflow_settings")).task)
         if req.get("use_skill") is not None:
-            settings["skill.use_skill"] = req["use_skill"]
+            if settings.get("skill.enabled", req["use_skill"]) != req["use_skill"]:
+                raise ValueError("Conflicting Skill settings")
+            settings["skill.enabled"] = req["use_skill"]
+        if "enable_context_manage_tools" in req:
+            enabled = req["enable_context_manage_tools"]
+            if settings.get("tools.context_management", enabled) is not enabled:
+                raise ValueError("Conflicting context tool settings")
+            settings["tools.context_management"] = enabled
+        if "extra_skill_path" in req or "skill.extra_path" in settings:
+            directory = req.pop("extra_skill_path", settings.get("skill.extra_path"))
+            if settings.get("skill.extra_path", directory) != directory:
+                raise ValueError("Conflicting Skill directories")
+            if not isinstance(directory, str) or not directory:
+                raise ValueError("Select a Skill directory")
+            path = Path(directory).expanduser()
+            if (not path.is_absolute() or not path.is_dir() or not any(
+                    path.resolve().is_relative_to(root["path"]) for root in self._launch_roots)):
+                raise ValueError("Select an absolute Skill directory within an allowed browse root")
+            settings["skill.extra_path"] = str(path.resolve()).replace("@", "@@")
+        if req["agent_role"] == "super" and req.keys() & SingleLaunchOptions.__annotations__.keys():
+            raise ValueError("TODO and interaction options require Single execution")
         if req["agent_role"] == "super":
             profile = req["profile"]
             profile["task"] = {**profile.get("task", {}), **settings}
             if "backend" in req:
                 profile.setdefault("super", {}).setdefault("agent", {}).setdefault("backend", {})["key_name"] = req.pop("backend")
-            launch_keys = {"loop", "loop_msg", "no_embed_tools", "exit_on_completion"}
+            launch_keys = ExecutionOptions.__annotations__
             launch = {key: req.pop(key) for key in launch_keys if key in req}
             if launch:
-                profile.setdefault("super", {}).setdefault("launch", {}).update(launch)
+                profile.setdefault("super", {}).setdefault("execution", {}).update(launch)
             profile = WorkflowLaunchProfile.model_validate(profile)
             req.update(profile=profile.model_dump(exclude_unset=True), preparation_timeout=profile.preparation_timeout,
                 resources=profile.resources,
@@ -353,13 +391,9 @@ class ManualLaunchMixin:
         for category in entry.workflow.required_source_categories:
             if list(req["source_categories"].values()).count(category) != 1:
                 raise ValueError(f"Tag exactly one selected DUT file as {labels[category]}")
-        if req["agent_role"] == "single":
-            # Apply explicit operator settings before validating the same choices the child will see.
-            if defaults.get("backend"):
-                req.setdefault("backend", defaults["backend"])
-            if defaults.get("use_skill") is not None and "skill.use_skill" not in settings:
-                req.setdefault("use_skill", defaults["use_skill"])
         names, resolved = self._manual_child_settings(catalog, entry, req)
+        from ucagent.core.configuration.resolver import validate_skill_request
+        validate_skill_request(resolved, [settings])
         if entry.workflow.validate_launch_source and not entry.workflow.preview_context_factory:
             output = resolved.get_value("output")
             if output is not None and not isinstance(output, str):
@@ -367,6 +401,8 @@ class ManualLaunchMixin:
             entry.workflow.validate_launch_source(
                 source=Path(req["source_workspace"]), dut_name=dut, categories=req["source_categories"],
                 output=output, cfg=resolved)
+        if preferences is not None:
+            preferences.update(task_preferences(resolved, req["agent_role"]))
         req["effective_settings"] = effective_settings(resolved, names)
         return req
 
@@ -393,7 +429,9 @@ class ManualLaunchMixin:
     def _preview_manual_launch(self, fields):
         """Reuse the executor's command builder without reserving or starting a task."""
         from ucagent.util.redaction import REDACTED, redact_config, redact_command
-        req = self._normalized_launch_request(self._manual_launch_request(fields))
+        preferences = {}
+        request = self._manual_launch_request(fields, preferences=preferences)
+        req = self._normalized_launch_request(request)
         effective = self.management.preview(req)
         req.update(task_id="<task-id>", workspace_id="<workspace-id>", client_id="<client-id>")
         req = self._managed_launch_request(req)
@@ -409,4 +447,5 @@ class ManualLaunchMixin:
         prepared = {"workspace_dir": str(Path(self.workspace) / "<task-directory>"), "dut_name": req["dut_name"]}
         argv, _ = self._build_ucagent_command(req, prepared,
             {"host": "<host>", "port": "<port>", "password": REDACTED})
-        return {"command": shlex.join(redact_command(["ucagent", *argv[2:]])), "effective": effective}
+        return {"command": shlex.join(redact_command(["ucagent", *argv[2:]])),
+                "effective": effective, "preferences": preferences}

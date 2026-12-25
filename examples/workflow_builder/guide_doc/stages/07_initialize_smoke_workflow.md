@@ -27,7 +27,7 @@
 8. 第7步：调用 ChildWorkflowSupervisor(action='start', workflow_root='{TEST_WORKFLOW_ROOT}', target='example', make_target='run_tui', auto_loop=true) 启动生成工作流，记录 run_id、observe_command 和 terminal_log。注意 target 是运行时输入目录名，必须是 example；禁止把 make 目标 check_example 当作 target。
 9. 启动后使用 `ChildWorkflowSupervisor` 的 `status` 或 `capture`，传入同一 `workflow_root` 和返回的 `run_id`。观察约 60 秒，确认子工作流能进入 smoke 阶段；子流程按当前任务读取 README 和概览。
 10. 对本次 `run_id` 调用 `ChildWorkflowSupervisor(action='stop', workflow_root='{TEST_WORKFLOW_ROOT}', run_id=...)`，确认会话结束并核对权限。
-11. 人工干预时，`Ctrl+C` 取消前台操作，`q` 或 `Ctrl+Q` 退出 TUI，`shutdown` 关闭实例。使用工具监督的流程仍应通过 `stop` 收尾。
+11. 人工干预时，`Ctrl+C` 取消前台操作，`q` 或 `Ctrl+Q` 退出 TUI，`stop` 关闭实例。使用工具监督的流程仍应通过 `stop` 收尾。
 12. 用 `WorkflowPlanAppender` 追加本阶段规划，再调用 `Check`。通过后用 `SetCurrentStageJournal` 记录初始化、检查、启动观察和收尾结果，最后 `Complete`。
 
 ## 关键文件的最小可通过版本

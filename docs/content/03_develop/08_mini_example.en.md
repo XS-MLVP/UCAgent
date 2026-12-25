@@ -35,10 +35,10 @@ For [direct API access with LangChain](../02_usage/01_direct.md#1-configure-the-
 ```bash
 mkdir -p output/Calculator
 cp Calculator/README.md output/Calculator/
-PYTHONPATH=. python3 ../../ucagent.py ./output/ Calculator \
+PYTHONPATH=. python3 ../../ucagent.py run --standalone ./output/ --dut Calculator \
   --config ./mini.yaml \
   --guide-doc-path ./guide_doc/ \
-  -s -hm --tui --backend opencode --loop
+  -s -hm --ui tui --backend opencode --loop
 ```
 
 Omit `--loop` if you want to enter `loop` manually in the TUI. `PYTHONPATH=.` makes `my_tools` and `my_checkers` importable from the current directory; the Makefile adds this path automatically.
@@ -46,7 +46,7 @@ Omit `--loop` if you want to enter `loop` manually in the TUI. `PYTHONPATH=.` ma
 To connect Codex manually from a separate terminal, use:
 
 ```bash
-make run ARGS="--mcp-server --backend=codex"
+make run ARGS="--mcp full --backend=codex"
 ```
 
 This starts UCAgent and waits for a client. In another terminal, change into `examples/MiniWorkflow/output/` and follow the [manual MCP instructions](../01_start/03_mcp_mode.md#33-manual-dual-terminal-integration-using-codex-as-an-example) to configure and start Codex. The example uses `EditTextFile`, so it enables the full MCP file tool group.

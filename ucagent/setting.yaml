@@ -2,84 +2,115 @@
 template_overwrite:
   GUIDE_DOC: "guide_doc"
 
-# default basic settings for UCAgent
+# Package defaults. Put personal preferences in ~/.ucagent/setting.yaml and
+# project settings in the invoking directory's config.yaml or --config FILE.
 lang: "zh"
 
 # init commands to run at the start of the agent
 init_cmds: []
 
-mcp_server:
-  host: 127.0.0.1
-  port: 5000
+applications: [toffee-ut]  # --app replaces this list. Use [] for a framework-only configuration.
+ui:
+  stream: false
+logging:
+  enabled: false
+history:
+  enabled: true
 
-cmd_api:
-  host: 127.0.0.1
-  port: 8765
-  waveform_viewers:
-    fst:
-      kind: web
-      url: /surfer/
-    vcd:
-      kind: web
-      url: /surfer/
-    fsdb:
-      kind: xpra
-      script: verdi/launch_verdi.py
-      args: ["--meta", "{wave_meta}", "--verdi", "verdi"]
-      env: {}
-      idle_timeout: -1
-    usdb:
-      kind: xpra
-      script: uvd/launch_uvd.py
-      args: ["--meta", "{wave_meta}", "--uvd", "uvd"]
-      env: {}
-      idle_timeout: -1
-  xpra:
-    executable: xpra
-    max_sessions: 5
-    terminal_command: [xterm, -e]
-    html_dir: null
-    startup_timeout: 20
-    shutdown_timeout: 5
-    # Form shortcuts only; the commands must be installed on the CMD host.
-    # Lists are replaced by user config. Set presets: [] to hide all shortcuts.
-    presets:
-      - label: Terminal
-        name: Terminal
-        mode: console
-        command: bash -l
-        cwd: .
-        env: {}
-        idle_timeout: -1
-      - label: Browser
-        name: Browser
-        mode: gui
-        command: chromium --no-first-run --no-default-browser-check about:blank
-        cwd: .
-        env: {}
-        idle_timeout: -1
-      - label: Codex
-        name: Codex
-        mode: console
-        command: codex
-        cwd: .
-        env: {}
-        idle_timeout: -1
-      - label: OpenCode
-        name: OpenCode
-        mode: console
-        command: opencode
-        cwd: .
-        env: {}
-        idle_timeout: -1
-      - label: Qwen Code
-        name: Qwen Code
-        mode: console
-        command: qwen
-        cwd: .
-        env: {}
-        idle_timeout: -1
+services:
+  mcp:
+    mode: "off"
+    host: 127.0.0.1
+    port: 5000
 
+  cmd:
+    enabled: false
+    host: 127.0.0.1
+    port: 8765
+    waveform_viewers:
+      fst:
+        kind: web
+        url: /surfer/
+      vcd:
+        kind: web
+        url: /surfer/
+      fsdb:
+        kind: xpra
+        script: verdi/launch_verdi.py
+        args: ["--meta", "{wave_meta}", "--verdi", "verdi"]
+        env: {}
+        idle_timeout: -1
+      usdb:
+        kind: xpra
+        script: uvd/launch_uvd.py
+        args: ["--meta", "{wave_meta}", "--uvd", "uvd"]
+        env: {}
+        idle_timeout: -1
+    xpra:
+      executable: xpra
+      max_sessions: 5
+      terminal_command: [xterm, -e]
+      html_dir: null
+      startup_timeout: 20
+      shutdown_timeout: 5
+      # Form shortcuts only; the commands must be installed on the CMD host.
+      # Lists are replaced by user config. Set presets: [] to hide all shortcuts.
+      presets:
+        - label: Terminal
+          name: Terminal
+          mode: console
+          command: bash -l
+          cwd: .
+          env: {}
+          idle_timeout: -1
+        - label: Browser
+          name: Browser
+          mode: gui
+          command: chromium --no-first-run --no-default-browser-check about:blank
+          cwd: .
+          env: {}
+          idle_timeout: -1
+        - label: Codex
+          name: Codex
+          mode: console
+          command: codex
+          cwd: .
+          env: {}
+          idle_timeout: -1
+        - label: OpenCode
+          name: OpenCode
+          mode: console
+          command: opencode
+          cwd: .
+          env: {}
+          idle_timeout: -1
+        - label: Qwen Code
+          name: Qwen Code
+          mode: console
+          command: qwen
+          cwd: .
+          env: {}
+          idle_timeout: -1
+
+  master:
+    host: 127.0.0.1
+    port: 8800
+    sync_workspace:
+      on_stage_complete: true  # client uploads workspace back to master after each completed stage when supported
+      on_exit: true            # client uploads zipped workspace back to master on exit when supported
+      ignore_patterns:         # file patterns to ignore when syncing/downloading workspace archives (glob patterns, relative to workspace root)
+        - "*.pyc"
+        - "*.pyd"
+        - "__pycache__"
+        - ".pytest_cache"
+        - ".pytest-tmp"
+        - "{OUT}/tests/data/"
+        - "uc_test_report/"
+        - ".gitignore"
+        - ".git/"
+
+# Management-root policy. Only task_defaults and permitted parent settings
+# are inherited by workers before their selected task file is applied.
 management:
   max_task_count: 100
   max_parallel_supers: 5
@@ -87,24 +118,6 @@ management:
   resources: {}
   workspace_roots: []  # management root plus saved source roots or initial launch cwd
 
-master_api:
-  host: 0.0.0.0
-  port: 8800
-  sync_workspace:
-    on_stage_complete: true  # client uploads workspace back to master after each completed stage when supported
-    on_exit: true            # client uploads zipped workspace back to master on exit when supported
-    ignore_patterns:         # file patterns to ignore when syncing/downloading workspace archives (glob patterns, relative to workspace root)
-      - "*.pyc"
-      - "*.pyd"
-      - "__pycache__"
-      - ".pytest_cache"
-      - ".pytest-tmp"
-      - "{OUT}/tests/data/"
-      - "uc_test_report/"
-      - ".gitignore"
-      - ".git/"
-
-launch:
   catalog:
     application_selectors: []
     allowed_workflows: []
@@ -115,26 +128,28 @@ launch:
       preparation_timeout: 900
       resources: []
   file_browser_roots: []              # additional DUT browse roots alongside UCAgent/examples
-  default_args:
-    launch_mode: ["process"]          # full support: ["process", "docker", "docker_swarm", "k8s"]
-    stream_output: true               # -s flag
-    human: true                       # -hm flag
-    tui: true                         # --tui flag
-    backend: null                     # Inherit the workflow backend unless the operator sets a default
-    mcp_server: true                  # start MCP independently of file-tool visibility
-    mcp_server_no_file_tools: false
-    force_stage_index: null           # resume saved progress unless a stage is explicitly selected
-    exit_on_completion: true          # --exit-on-completion flag
-    web_console: "0.0.0.0:-1"         # --web-console flag
-    loop: true                        # -l flag
-    use_skill: null                   # Inherit the workflow Skill setting unless explicitly selected
-    mcp_server_port: -1               # --mcp-server-port flag; -1 auto-selects a free port per task
-    extra_skill_path: ""
-    use_zip_workspace: false          # execute in the canonical task workspace
-    workspace_base:                   # default --workspace-base for launched tasks using zipped workspace
-      "process": "/tmp/ucagent_workspace_base"
-      "*": "{WORKSPACE}"
-    extra_args: []                    # additional CLI arguments
+  task_defaults: {}
+  # Defaults for the Web launch form. An untouched task preference inherits.
+  web:
+    ui:
+      mode: tui
+      stream: true
+    services:
+      web_console:
+        enabled: true
+        host: 127.0.0.1
+        port: 0
+      mcp:
+        mode: full
+        port: -1
+
+# Process and container settings for managed launches.
+deployment:
+  launch_mode: ["process"]
+  use_zip_workspace: false
+  workspace_base:
+    process: "/tmp/ucagent_workspace_base"
+    "*": "{WORKSPACE}"
   cluster:
     image: "ghcr.nju.edu.cn/xs-mlvp/ucagent:latest" # container image used by docker, docker_swarm, and k8s launch modes
     container_command: "ucagent"                    # command inside the image; local python/cli prefix is replaced with this command
@@ -154,6 +169,9 @@ launch:
     k8s_resources: {}
     extra_mounts: []                  # optional bind mounts, e.g. [{source: /host/path, target: /container/path}]
   default_env:
+    - "UC_ENV_CMD_BACKEND_EX_ARGS": "$UC_ENV_CMD_BACKEND_EX_ARGS"
+    - "UC_ENV_CMD_BACKEND_EX_ARGS_N": "$UC_ENV_CMD_BACKEND_EX_ARGS_N"
+    - "UC_ENV_CMD_BACKEND_EX_ARGS_C": "$UC_ENV_CMD_BACKEND_EX_ARGS_C"
     - "OPENAI_MODEL": "$OPENAI_MODEL"
     - "OPENAI_API_KEY": "$OPENAI_API_KEY"
     - "OPENAI_API_BASE": "$OPENAI_API_BASE"
@@ -181,8 +199,8 @@ launch:
     - "CLAUDE_CODE_EFFORT_LEVEL": "max"
 
 skill:
-  use_skill: true # Enable SKILL by default; override with --no-use-skill to disable
-  extra_skill_path: "" # path for additional skills, only works when use_skill is True
+  enabled: true
+  extra_path: ""
   max_skill_list_count: 15  # max number of skills to list
   enable_skill_list: [] # skills can be used, if empty, all skills are enabled
   disable_skill_list: [] # skills that are not able to use, if empty, all skills are enabled
@@ -219,13 +237,12 @@ plugin:
   search_paths: [] # Local plugin project or collection directories; installed plugins use Python entry points
 
 tools:
+  context_management: false  # Expose context summary tools on backends with message management.
   ignore_tools: ["WorkDiff", "WorkCommit", "RunBashCommand"] # List of tool names to ignore
   selected_tools: []     # List of tool names to enable, if empty, all tools are enabled except those in ignore_tools
 
 tui:
-  task_width: 84
-  console_height: 13
-  status_height: 7
+  demo_cmds: []
 
 hooks:
   continue: >
@@ -336,14 +353,6 @@ runtime_options:
   agent_model_enabled: true  # Allow the current Single, Super or Global to use its model
   agent_mode: single  # single runs one Agent, multi runs a Super with Subs
 
-agent_run:
-  agent_role: null  # assigned by the launcher, never by workflow settings
-  task_id: null
-  workspace_id: null
-  client_id: null
-  result_path: null
-
-
 common:
   agent:
     recursion_limit: 100000  # LangChain graph recursion budget per invocation
@@ -357,7 +366,8 @@ common:
       loop_alive_time: 120     # active time before completed agent rounds may refresh retry count
 
 
-    # Defaults shared by external CLI clients.
+    # Substitute environment defaults when loading this layer. A later
+    # declaration can replace the arguments or clear them with an empty string.
     cli_backend:
       context_size: $(OPENAI_CONTEXT_SIZE: null)
       extra_args: >-
@@ -444,7 +454,6 @@ common:
 
     # Compression starts when either enabled token/message limit is exceeded.
     conversation_summary:
-      context_management_strategy: TrimAndSummaryMiddleware    # default use TrimAndSummaryMiddleware strategy to manage conversation history
       max_tokens: $(SUMMARY_MAX_CTX_TOKEN: null)    # estimated input-token trigger; 0 disables this trigger
       model_context_size: $(OPENAI_CONTEXT_SIZE: 204800)
       max_summary_tokens: $(SUMMARY_MAX_SUM_TOKEN: 8192)  # positive output-token budget for each generated summary
@@ -482,8 +491,8 @@ single:
     use_todo_tools: false
     autonomous_stage_work: false  # optional in-process continuation of independent work
     max_stalled_rounds: 0    # disabled by default; positive values pause after unchanged Checker diagnostics
-  launch:
-    no_embed_tools: null
+  execution:
+    embed_tools: auto  # auto disables these tools for Single. Quote "on" and "off" in YAML.
     loop: false
     loop_msg: null
     exit_on_completion: false
@@ -602,8 +611,8 @@ multi:
         StartWorkflow is the user's entry to this loop; do not call it from a planning turn.
         Do not write business files, run tests, advance stages, invent acceptance criteria or equate text with completion.
 
-    launch:
-      no_embed_tools: null
+    execution:
+      embed_tools: auto
       loop: true
       loop_msg: null
       exit_on_completion: true

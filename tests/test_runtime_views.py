@@ -146,7 +146,8 @@ def test_inbox_snapshots_and_interrupt_are_turn_specific(runtime):
     runtime.inbox.active = runtime.inbox.items[0]
     runtime.inbox.active.update(state="running", operation_id="first")
     observed = runtime.views.inbox_state()
-    assert observed == {"queued": 1, "active_operation": "first", "latest": {"state": "queued", "error": None}}
+    assert observed == {"queued": 1, "historical": 0, "interrupted": 0, "active_operation": "first",
+                        "latest": {"state": "queued", "error": None}}
     runtime.inbox.active = runtime.inbox.items[1]
     runtime.inbox.active.update(state="running", operation_id="second")
     assert not runtime.cancel_turn(observed["active_operation"], session_id="one")

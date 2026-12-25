@@ -24,16 +24,43 @@ def listener_address(cfg, key, host, port, default_host, default_port, *, tcp=Tr
     """Resolve launch defaults once; a dynamically selected port is reported after bind."""
     from ucagent.util.functions import find_available_port, is_port_free
 
+    key = "services." + {"cmd_api": "cmd", "master_api": "master", "mcp_server": "mcp", "terminal_api": "web_terminal"}[key]
     host = host or cfg.get_value(f"{key}.host", default_host)
     explicit = port is not None
     port = port if explicit else cfg.get_value(f"{key}.port", default_port)
-    if type(port) is not int or not -1 <= port <= 65535:
+    if type(port) is not int or not (0 if key == "services.master" else -1) <= port <= 65535:
         raise ControlError("invalid_argument", "Port must be an integer from -1 through 65535.")
     if port == -1:
         port = 0
-    if tcp and port and not explicit and not is_port_free(host, port):
+    if key != "services.master" and tcp and port and not explicit and not is_port_free(host, port):
         port = find_available_port(port + 1)
     return host, port
+
+
+def web_console_address(spec, *, bind_automatically=False):
+    """Resolve one private listener specification without quoting credentials in errors."""
+    from ucagent.util.functions import find_available_port, is_port_free
+
+    raw = "127.0.0.1:0" if spec in (None, True, "") else str(spec).strip()
+    address, _, password = raw.partition(" ")
+    host, sep, port = address.rpartition(":")
+    if not host or not sep:
+        raise ValueError("Expected a Web console address in HOST:PORT form")
+    if not port.isdecimal():
+        raise ValueError("Port must be an integer")
+    port = int(port)
+    if port > 65535:
+        raise ValueError("Web console port must be in range 0..65535")
+    if not port:
+        if not bind_automatically:
+            port = find_available_port(start_port=8000, end_port=65535)
+        elif host.lower() == "localhost":
+            # Multiple localhost addresses can each receive a different ephemeral port.
+            host = "127.0.0.1"
+    elif not is_port_free(host, port):
+        raise ValueError(f"Web console port {port} on host '{host}' is unavailable")
+    return host, port, password
+
 
 def lifecycle_timeout(value):
     """Validate a bounded lifecycle wait, allowing zero for a nonblocking stop."""
@@ -414,6 +441,9 @@ class ServiceManager:
                                   workspace=self.agent.workspace, cfg=self.agent.cfg, agent_id=agent_id or self.agent_id,
                                   interval=interval, reconnect_interval=reconnect_interval, access_key=access_key)
             multi = getattr(self.agent, "multi_agent", None)
+            host = getattr(self.agent, "runtime_host", None)
+            if host and master_url == host.workflow_owner_url:
+                client.notice_outbox = host.notice_outbox
             if multi is not None and self.agent.cfg.get_value("agent_run.task_id", None):
                 client.sub_updates = multi.sub_updates
                 client.sub_ack = multi.acknowledge_subs
@@ -491,7 +521,7 @@ class ServiceManager:
         from ucagent.util.log import info
 
         trigger = "on_stage_complete" if reason.startswith("stage_complete:") else "on_exit" if reason == "exit" else None
-        if trigger and not self.agent.cfg.get_value(f"master_api.sync_workspace.{trigger}", True):
+        if trigger and not self.agent.cfg.get_value(f"services.master.sync_workspace.{trigger}", True):
             return []
         clients = self.connections()
         if master_url:
@@ -667,15 +697,17 @@ class ServiceManager:
             raise ControlError("invalid_state", "Use ucagent attach in a terminal to access Global.")
         if command == "master_api_start" and owner_url:
             raise ControlError("invalid_state", "This execution belongs to an existing Master. "
-                               "Use ucagent <management-root> --as-master to open its Web interface.")
+                               "Use ucagent master <management-root> to open its Web interface.")
         if command == "cmd_api_stop" and owner_url:
             raise ControlError("invalid_state", "This workflow uses the command service for terminal and Master access. "
-                               "Detach the interface or run shutdown to end the execution.")
+                               "Leave the interface or run stop to end the execution.")
         if command in stop_names:
             return self.stop(stop_names[command])
         if command == "stop_tasks" and self.agent is None:
             return self.controller.client.local("stop-tasks", {"task_id": arguments.get("task_id")})
         if command == "stop_tasks":
+            if owner_url:
+                raise ControlError("invalid_state", "Use the management console for batch controls.")
             master = self.get("master")
             if master is None or not master.is_ready:
                 raise ControlError("unavailable", "Managed task stopping requires a ready local Master service.")
@@ -777,7 +809,7 @@ class ServiceManager:
             parser.add_argument("--timeout", type=float, default=30)
         values = parser.parse_args(argv)
         key, default_host, default_port = {"cmd": ("cmd_api", "127.0.0.1", 8765),
-                                          "master": ("master_api", "0.0.0.0", 8800),
+                                          "master": ("master_api", "127.0.0.1", 8800),
                                           "terminal": ("terminal_api", *DEFAULT_WEB_TERMINAL)}[name]
         host, port = self.listener_address(key, values.host, values.port, default_host, default_port,
                                            tcp=not getattr(values, "no_tcp", False))

@@ -103,7 +103,7 @@ class ConfigFileRender:
     """Read configuration files with one task's template and file lookup policy."""
 
     def __init__(self, context=None, *, application_root=None, preview=False, discover=False, discovery_sections=(),
-                 environment=None, check_local_path=None, used_keys=None, validate_layer=None):
+                 environment=None, check_local_path=None, used_keys=None, validate_layer=None, cache=None):
         """Allow discovery reads and a preview before workflow template values exist."""
         self.context = context or {}
         self.application_root = application_root
@@ -120,6 +120,8 @@ class ConfigFileRender:
         self.lang = "zh"
         self._active = []
         self._raw = {}
+        self.environment_sources = {}
+        self._cache = cache if cache is not None else {}
 
     def prepare(self, file, data, context=None, application_root=None, position="", ancestors=()):
         """Render a YAML tree while recording directive locations for later assembly."""
@@ -156,9 +158,11 @@ class ConfigFileRender:
         from .config import load_yaml_with_env_vars
 
         path = Path(file).resolve()
-        if path not in self._raw:
+        if path not in self._cache:
             try:
-                data = load_yaml_with_env_vars(path, environment=self.environment, used_keys=self.used_keys)
+                sources = {}
+                data = load_yaml_with_env_vars(path, environment=self.environment, used_keys=self.used_keys,
+                                               sources=sources)
             except yaml.YAMLError as error:
                 mark = getattr(error, "problem_mark", None)
                 location = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""
@@ -167,7 +171,8 @@ class ConfigFileRender:
                 data = {}
             if not isinstance(data, dict):
                 raise ConfigReferenceError(f"{path}: expected a YAML mapping")
-            self._raw[path] = data
+            self._cache[path] = data, sources
+        self._raw[path], self.environment_sources[path] = self._cache[path]
         return self._raw[path]
 
     def input_digest(self):
@@ -315,7 +320,7 @@ class ConfigFileRender:
 
     def locate(self, name, file, root=None, *, include=False):
         """Resolve an application-relative or local YAML path with stable precedence."""
-        from .config import _resolve_include_file, resolve_user_config_file
+        from .config import _resolve_include_file
 
         if "{" in name or "}" in name:
             raise UnresolvedConfigTemplate(f"{file}: unresolved template variable in file path")
@@ -334,7 +339,7 @@ class ConfigFileRender:
             root = Path(self.application_root(qualified[1])).resolve()
             path = root / qualified[2]
         else:
-            if root is None and self.check_local_path is not None and not path.is_absolute():
+            if root is None and self.check_local_path is not None:
                 self.check_local_path(Path(file), path)
             path = Path(file).parent / path
         if root is not None:
@@ -347,10 +352,6 @@ class ConfigFileRender:
                 raise ConfigReferenceError(f"Restore the selected Config file {name!r} referenced by {file}.")
         elif include:
             path = Path(_resolve_include_file(name, file))
-        elif not path.is_file() and not name.startswith(("./", "../")) and not Path(name).expanduser().is_absolute():
-            retrieved = resolve_user_config_file(name, str(Path.home()), self.lang)
-            if retrieved is not None:
-                path = Path(retrieved)
         if path.suffix.lower() not in {".yaml", ".yml"} and (not include or qualified or root is not None):
             raise ConfigReferenceError(f"Expected a .yaml or .yml file: {path}")
         if not path.is_file():

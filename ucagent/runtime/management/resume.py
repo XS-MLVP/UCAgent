@@ -6,7 +6,7 @@ from hashlib import sha256
 import json
 from math import isfinite
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
@@ -27,9 +27,9 @@ FIELDS = {
     "model": "multi.super.agent.connection.model_name",
     "sub_model": "multi.sub.agent.connection.model_name",
     "max_subs": "multi.super.delegation.max_parallel_subs",
-    "loop": "multi.super.launch.loop",
-    "exit_on_completion": "multi.super.launch.exit_on_completion",
-    "no_embed_tools": "multi.super.launch.no_embed_tools",
+    "loop": "multi.super.execution.loop",
+    "exit_on_completion": "multi.super.execution.exit_on_completion",
+    "embed_tools": "multi.super.execution.embed_tools",
 }
 _AGENT_FIELDS = {"backend.key_name", "model_type", "connection.model_name", "call_time_out", "cmd_timeout",
                  "recursion_limit", "cli_backend.context_size", "loop_settings.max_loop_retry",
@@ -68,13 +68,13 @@ def snapshot(cfg, req):
             _merge_settings(patch, {k: v for k, v in fields.items() if k in ALLOWED})
     patch["runtime_options.agent_model_enabled"] = values.get("runtime_options.agent_model_enabled", True)
     launch = launch_settings(cfg)
-    for name in ("loop", "exit_on_completion", "no_embed_tools"):
+    for name in ("loop", "exit_on_completion", "embed_tools"):
         patch[FIELDS[name]] = getattr(launch, name)
     patch[FIELDS["max_subs"]] = cfg.get_value(FIELDS["max_subs"], 5)
     # The stage plan has its own fingerprint. Host and per-execution values are
     # resolved afresh. Clearing an optional leaf can leave an empty container.
-    transient = ("agent.", "agent_run.", "global.", "single.", "launch.", "management.", "master_api.",
-                 "cmd_api.", "tui.", "_temp_cfg.", "plugin.search_paths", "multi.super.launch.loop_msg",
+    transient = ("agent.", "agent_run.", "global.", "single.", "deployment.", "management.", "services.", "ui.", "logging.",
+                 "tui.", "_temp_cfg.", "plugin.search_paths", "multi.super.execution.loop_msg",
                  "stage.", "mission.prompt.")
     locked = {k: v for k, v in values.items() if k not in ALLOWED and not k.startswith(transient)
               and k not in {"stage", "include", "seed", "runtime_options.agent_model_enabled"}
@@ -104,7 +104,7 @@ class _PublicSettings(StrictContract):
     max_subs: int
     loop: bool
     exit_on_completion: bool
-    no_embed_tools: bool | None
+    embed_tools: Literal["auto", "on", "off"]
     log: bool
 
 
@@ -129,7 +129,7 @@ def public_settings(state):
     if (values.keys() - ALLOWED - {permission} or type(values.get(permission)) is not bool
             or any(path not in values or type(values[path]) is not type(public[name])
                    or values[path] != public[name]
-                   for name, path in FIELDS.items() if name in {"max_subs", "loop", "exit_on_completion", "no_embed_tools"})):
+                   for name, path in FIELDS.items() if name in {"max_subs", "loop", "exit_on_completion", "embed_tools"})):
         raise ValueError("Invalid effective Super settings. Restore the task launch record.")
     return public
 
@@ -188,7 +188,10 @@ def _validate_changes(changes):
             errors.append(key + " is not adjustable")
         elif key == FIELDS["max_subs"] and (type(value) is not int or not 1 <= value <= 128):
             errors.append("max_subs must be an integer in 1..128")
-        elif ".launch." in key and type(value) is not bool:
+        elif key == FIELDS["embed_tools"]:
+            if value not in ("auto", "on", "off"):
+                errors.append(key + " must be auto, on or off")
+        elif ".execution." in key and type(value) is not bool:
             errors.append(key + " must be a boolean")
         elif key.endswith((".model_name", ".key_name", ".model_type")) and (
                 not isinstance(value, str) or not value.strip() or value.startswith("@")):
@@ -223,7 +226,7 @@ def prepare_resume(body, original, workspace, environment):
     fixed = saved.get("resume_fixed")
     if fixed is None:
         fixed = [{k: v for k, v in layer.items() if k not in ALLOWED and k not in {
-            "multi.super.launch.loop_msg", "runtime_options.agent_mode", "plugin.search_paths"}}
+            "multi.super.execution.loop_msg", "runtime_options.agent_mode", "plugin.search_paths"}}
             for layer in initial.get("cfg_override", ())]
     changes = {}
     errors = []
@@ -243,12 +246,17 @@ def prepare_resume(body, original, workspace, environment):
                     "guide_doc_path", "no_write_targets", "ex_tools", "sys_tips"):
             if opts.get(key) and opts[key] != initial.get(key):
                 errors.append(key + " is not adjustable")
+        transport = []
         for patch in opts.get("cfg_override") or []:
             for key, value in flatten_config_values(patch).items():
                 if (key == "runtime_options.agent_mode" and value == "multi") or key == "plugin.search_paths":
                     continue
-                changes[key] = value
-        opts["cfg_override"] = []
+                if key.startswith(("ui.", "logging.", "services.mcp.", "services.web_terminal.")) or key in {
+                        "services.cmd.enabled", "services.cmd.host", "services.cmd.port"}:
+                    transport.append({key: value})
+                else:
+                    changes[key] = value
+        opts["cfg_override"] = transport
     changes.update(flatten_config_values(body.pop("override", {})))
     for name, path in FIELDS.items():
         if name in body:
@@ -264,7 +272,7 @@ def prepare_resume(body, original, workspace, environment):
     choices = stage_choices(original, workspace)
     stage = body.get("force_stage_index")
     if stage is None and choices["stage_required"]:
-        errors.append("Completed Super requires --force-stage-index (0 starts from the beginning)")
+        errors.append("Completed Super requires --from-stage (0 starts from the beginning)")
     elif stage is not None and stage not in choices["stage_choices"]:
         errors.append("force_stage_index must select the current or a completed stage")
     message = body.pop("instruction", None)

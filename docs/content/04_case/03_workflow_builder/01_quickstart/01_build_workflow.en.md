@@ -146,7 +146,7 @@ common:
       key_name: langchain
 ```
 
-In the generated project, run `python -m ucagent . example --config ./config.yaml --explain-config single`. Confirm that `agent.backend.key_name` is `langchain`, then rerun `make check`. Replace `example` here and below with the actual sample name.
+In the generated project, run `python -m ucagent config explain agent.backend.key_name --role single --config ./config.yaml`. Confirm that `agent.backend.key_name` is `langchain`, then rerun `make check`. Replace `example` below with the actual sample name.
 
 Check the sample name in the generated README. If the directory is `input/example/`, run `make run TARGET=example` here or use [runtime evaluation](02_evaluate_workflow.md#running-evaluation). For the requirements in this example, open `output/example/document.docx` and compare the table, images and fonts with `generation_report.json` and `validation_report.json`. Keep the exit code and logs on failure.
 
@@ -198,7 +198,7 @@ make WS="$HOME/work/ucagent_tasks/docx/workspace" run
 tmux attach -t ucagent_workflow_builder -r
 ```
 
-A read-only attach will not forward keystrokes to the TUI. To stop the run, switch to the writable session, type `shutdown` in UCAgent, and wait for the process to exit. `Ctrl+C` only cancels foreground work, and `q` in the TUI only detaches the view—don't kill the tmux session directly and leave child processes or permission daemons behind.
+A read-only attach will not forward keystrokes to the TUI. To stop the run, switch to the writable session, type `stop` in UCAgent, and wait for the process to exit. `Ctrl+C` only cancels foreground work, and `q` in the TUI only detaches the view—don't kill the tmux session directly and leave child processes or permission daemons behind.
 
 ## Stage Observation Table
 

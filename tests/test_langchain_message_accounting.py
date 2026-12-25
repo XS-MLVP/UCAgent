@@ -650,7 +650,6 @@ def test_backend_binds_tools_after_verify_agent_finishes_tool_setup(monkeypatch)
     model_calls = []
     vagent = SimpleNamespace(
         stream_output=False,
-        context_management_strategy="TrimAndSummaryMiddleware",
         max_summary_tokens=32,
         max_keep_msgs=10,
         max_tokens=1_000_000,
@@ -785,7 +784,6 @@ def test_runtime_message_config_only_updates_current_fields():
     )
     agent.max_tokens = 100
     agent.max_summary_tokens = 10
-    agent.context_management_strategy = "TrimAndSummaryMiddleware"
 
     assert agent.set_messages_cfg({"unknown": "200", "model": 1}) == {}
     assert agent.message_manage_node.max_tokens == agent.max_tokens == 100

@@ -12,12 +12,12 @@ Run this Bash script from the repository root to verify Adder and then Mux with 
 ```bash
 set -eo pipefail
 for dut in Adder Mux; do
-  ucagent toffee-ut workspace "$dut" --source "examples/$dut" \
+  ucagent run "examples/$dut" --dut "$dut" --app toffee-ut \
     --backend opencode --loop --exit-on-completion --log
 done
 ```
 
-The script stops on a nonzero exit code. After an interruption, check the task in Master. To resume a stopped task, replace `workspace` with its task directory and omit `--source`. Running the entire script again creates new tasks starting with Adder.
+The script stops on a nonzero exit code. After an interruption, check the task in Master. To resume a stopped task, run `ucagent resume task-1` with its actual ID. Running the entire script again creates new tasks starting with Adder.
 
 ## 2. Source Repository Example
 
@@ -27,16 +27,16 @@ The [batch example](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchR
 
 MCP batching typically uses two terminals:
 
-1. Start `ucagent toffee-ut workspace <DUT> --source <input-directory>` with `--no-loop --override runtime_options.agent_model_enabled=False --no-embed-tools --mcp-server --mcp-server-port -1 --human --exit-on-completion` so the external client accesses workflow and file tools over MCP.
+1. Start `ucagent run <input-directory> --dut <DUT> --app toffee-ut` with `--no-loop --override runtime_options.agent_model_enabled=False --embed-tools off --mcp full --mcp-port -1 --ui console --exit-on-completion` so the external client accesses workflow and file tools over MCP.
 2. In the UCAgent Console, run `mcp_server_status`. Once `state` becomes `ready`, append `/mcp` to `endpoint.url` and configure it in your code agent. At each turn stop, the client's hook fetches the next prompt.
 
 Run this command inside the numbered task directory (for example, `workspace/task-1@Adder@toffee-ut@ut/`):
 
 ```bash
-ucagent --hook-message 'continue|quit'
+ucagent hook message 'continue|quit'
 ```
 
-`--hook-message` uses the format `[config_file.yaml::]continue_key[|stop_key]`:
+`hook message` uses the format `[config_file.yaml::]continue_key[|stop_key]`:
 
 - Environment variables with matching names override `hooks` values from the config. `continue` and `quit` are built-in keys, with `/quit` as the default exit prompt.
 - Pass `'/absolute/path/to/config.yaml::my_continue|my_stop'` to load custom prompts explicitly.
@@ -68,8 +68,8 @@ If a task fails, halt the script or move it to a retry queue while keeping earli
 ## 5. Troubleshooting
 
 - **Task does not exit automatically**: Confirm all required stages passed and `--exit-on-completion` was enabled.
-- **Hook not triggered**: Run `ucagent --hook-message 'continue|quit'` directly first to check its output, then inspect the client hook command, tmux pane, and permissions.
-- **MCP connection fails**: Check `--mcp-server-port`, the client's `/mcp` URL, host, firewall, and client timeout settings.
+- **Hook not triggered**: Run `ucagent hook message 'continue|quit'` directly first to check its output, then inspect the client hook command, tmux pane, and permissions.
+- **MCP connection fails**: Check `--mcp-port`, the client's `/mcp` URL, host, firewall, and client timeout settings.
 - **Repeated execution overwrites results**: Give each independent task its own workspace to keep progress and ToffeeUT results (`ut_project/results/` by default) separate.
 
 Verify a single run first before wrapping the command in a batch loop; if you want parallel execution instead of sequential runs, see [Multi-instance Concurrent Execution](01_multirun.md).

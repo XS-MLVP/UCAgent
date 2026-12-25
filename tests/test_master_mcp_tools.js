@@ -11,6 +11,8 @@ const script = ['launch-progress.js','launch.js'].map(file => fs.readFileSync(
 /** Run the production form with minimal DOM controls and captured HTTP submissions. */
 function launchPage(backend = 'langchain', disabled = false) {
   const elements = new Map(), fields = new Map(), requests = [];
+  const controls = selector => [...fields.values()].filter(field =>
+    selector === '[data-launch-key]' || selector === '[data-launch-type="' + field.dataset.launchType + '"]');
   const getElementById = id => {
     if (!elements.has(id)) {
       const element = {id, value: '', textContent: '', disabled: false, options: [], files: [], classList: {toggle() {}},
@@ -23,7 +25,7 @@ function launchPage(backend = 'langchain', disabled = false) {
         addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); },
         dispatch(type, target) { for (const handler of this.listeners[type] || []) handler({target}); },
         closest() { return {hidden: false}; },
-        querySelectorAll() { return []; },
+        querySelectorAll(selector) { return id === 'dynamic-launch-settings' ? controls(selector) : []; },
         replaceChildren() { this.options = []; this.value = ''; }};
       let markup = '';
       Object.defineProperty(element, 'innerHTML', {
@@ -32,10 +34,14 @@ function launchPage(backend = 'langchain', disabled = false) {
           markup = value;
           if (id !== 'dynamic-launch-settings') return;
           fields.clear();
-          for (const [, tag, attributes, content] of value.matchAll(/<(input|textarea)\b([^>]*data-launch-key="[^"]+"[^>]*)>([^<]*)/g)) {
-            fields.set(attributes.match(/data-launch-key="([^"]+)"/)[1], {
-              dataset: {launchKey: attributes.match(/data-launch-key="([^"]+)"/)[1],
+          for (const [, tag, attributes, content] of value.matchAll(/<(input|textarea|select)\b([^>]*data-launch-key="[^"]+"[^>]*)>([^<]*)/g)) {
+            const key = attributes.match(/data-launch-key="([^"]+)"/)[1];
+            fields.set(key, {
+              dataset: {launchKey: key,
                 launchType: attributes.match(/data-launch-type="([^"]+)"/)[1]},
+              tagName: tag.toUpperCase(), closest: () => ({}),
+              options: tag === 'select' ? [{textContent: markup.match(new RegExp(
+                'data-launch-key="' + key + '"[^>]*><option value="">([^<]*)'))[1]}] : [],
               checked: /\bchecked\b/.test(attributes),
               value: tag === 'textarea' ? content.trim() : (attributes.match(/value="([^"]*)"/)?.[1] || ''),
             });
@@ -49,9 +55,11 @@ function launchPage(backend = 'langchain', disabled = false) {
   let preview;
   const context = vm.createContext({console, FormData, crypto:require("node:crypto").webcrypto, setTimeout:callback=>{preview=callback;return 1;}, clearTimeout:()=>{},
     fetch: () => new Promise(() => {}),
-    document: {hidden:true,addEventListener(){},getElementById, querySelector: () => getElementById(getElementById('agent-mode-multi').checked ? 'agent-mode-multi' : 'agent-mode'),
+    document: {hidden:true,addEventListener(){},getElementById, querySelector: selector =>
+      selector.startsWith('[data-launch-key=') ? fields.get(selector.split('"')[1]) :
+        getElementById(getElementById('agent-mode-multi').checked ? 'agent-mode-multi' : 'agent-mode'),
       querySelectorAll: selector => selector.startsWith('#') ? selector.split(',').map(id=>getElementById(id.slice(1))) : selector.includes('agent-mode')
-        ? [getElementById('agent-mode'), getElementById('agent-mode-multi')] : [...fields.values()],
+        ? [getElementById('agent-mode'), getElementById('agent-mode-multi')] : controls(selector),
       createElement: () => ({dataset: {}, append() {}, setAttribute() {}}), createTextNode: text => text},
   });
   vm.runInContext(script, context);
@@ -64,7 +72,7 @@ function launchPage(backend = 'langchain', disabled = false) {
   for (const [key, value] of Object.entries({'backend': backend, 'source-root': 'root-1',
     'agent-mode': 'single', 'workflow': 'toffee-ut:ut', 'dut-name': 'Adder', 'launch-mode': 'process', 'launch-profile':'standard'})) getElementById(key).value = value;
   getElementById('agent-mode-multi').value='multi';getElementById('agent-mode-multi').checked=false;
-  evaluate(`state.workflows=[{workflow:'toffee-ut:ut',source_categories:{main_verilog:'Main RTL',requirement:'Verification Needs',rtl_extra:'Extra RTL',spec:'Spec',config:'Config',misc:'Other Source'},source_suffixes:{main_verilog:['.v','.sv'],rtl_extra:['.v','.sv','.vh','.svh'],requirement:['.md'],spec:['.md']},required_source_categories:['main_verilog','requirement']}];state.selectedPath = ''; state.currentRoot={id:'root-1',name:'examples',path:'/repo/examples'}; state.selectedRoot=state.currentRoot; state.selectedFiles=new Map([['DUT.v',{path:'DUT.v',name:'DUT.v',size:20,category:'main_verilog'}],['README.md',{path:'README.md',name:'README.md',size:30,category:'requirement'}]]); state.environments=[]; renderDynamicLaunchSettings({mcp_server:true,mcp_server_no_file_tools:${disabled}});`);
+  evaluate(`state.workflows=[{workflow:'toffee-ut:ut',source_categories:{main_verilog:'Main RTL',requirement:'Verification Needs',rtl_extra:'Extra RTL',spec:'Spec',config:'Config',misc:'Other Source'},source_suffixes:{main_verilog:['.v','.sv'],rtl_extra:['.v','.sv','.vh','.svh'],requirement:['.md'],spec:['.md']},required_source_categories:['main_verilog','requirement']}];state.selectedPath = ''; state.currentRoot={id:'root-1',name:'examples',path:'/repo/examples'}; state.selectedRoot=state.currentRoot; state.selectedFiles=new Map([['DUT.v',{path:'DUT.v',name:'DUT.v',size:20,category:'main_verilog'}],['README.md',{path:'README.md',name:'README.md',size:30,category:'requirement'}]]); state.environments=[]; renderDynamicLaunchSettings({mcp_server:true,mcp_server_no_file_tools:${disabled}}, ['mcp_server','mcp_server_no_file_tools','use_skill','force_todo','extra_skill_path','seed']);`);
   evaluate('state.backendScope=backendScope()');
   const tick = () => preview();
   const checkPreview = async () => {
@@ -86,32 +94,74 @@ for (const backend of ['codex', 'opencode', 'claude', 'langchain']) {
   for (const disabled of [false, true]) {
     test(`${backend} preserves the MCP file-tool choice ${disabled} through submission`, async () => {
       const page = launchPage(backend, disabled);
-      assert.equal(page.fields.get('mcp_server_no_file_tools').checked, disabled);
+      const flag = page.fields.get('mcp_server_no_file_tools');
+      assert.equal(flag.value, '');
+      assert.equal(flag.options[0].textContent, disabled ? 'Inherit (on, Web)' : 'Inherit (off, Web)');
+      assert.deepEqual({...page.evaluate('collectLaunchSettings()')}, {});
       for (const choice of [!disabled, disabled]) {
-        page.fields.get('mcp_server_no_file_tools').checked = choice;
+        flag.value = String(choice);
+        page.getElementById('dynamic-launch-settings').dispatch('input', flag);
         await page.submit();
         const request = page.requests.at(-1);
         assert.equal(request.url, '/api/launch/start');
         assert.equal(request.body.get('backend'), backend);
         const options = JSON.parse(request.body.get('launch_options'));
-        assert.equal(options.mcp_server, true);
+        assert.equal(Object.hasOwn(options, 'mcp_server'), false);
         assert.equal(options.mcp_server_no_file_tools, choice);
       }
     });
   }
 }
 
-test('disabling MCP and leaving a stage unset survive serialization', async () => {
+for (const key of ['web_terminal', 'web_console']) {
+  test(`${key} with a configured address supports inherit, on and off`, () => {
+    const page = launchPage();
+    page.evaluate(`renderDynamicLaunchSettings({${key}:'127.0.0.1:9000'}, ['${key}'])`);
+    const choice = page.fields.get(key);
+    assert.equal(choice.options[0].textContent, 'Inherit (on, Web)');
+    const settings = () => ({...page.evaluate('collectLaunchSettings()')});
+    assert.deepEqual(settings(), {});
+    page.getElementById('launch-address-' + key).value = '127.0.0.1:9010';
+    for (const value of ['true', 'false', '']) {
+      choice.value = value;
+      page.getElementById('dynamic-launch-settings').dispatch('input', choice);
+      assert.equal(page.getElementById('address-field-' + key).hidden, value !== 'true');
+      assert.deepEqual(settings(), value ? {[key]: value === 'true' ? '127.0.0.1:9010' : false} : {});
+    }
+  });
+}
+
+test('only explicit MCP and numeric values survive serialization, including false and zero', async () => {
   const page = launchPage();
-  page.evaluate('renderDynamicLaunchSettings({mcp_server:false,force_stage_index:null})');
+  const container = page.getElementById('dynamic-launch-settings');
+  const mcp = page.fields.get('mcp_server'), seed = page.fields.get('seed');
+  mcp.value = 'false';
+  container.dispatch('input', mcp);
   await page.submit();
   let options = JSON.parse(page.requests.at(-1).body.get('launch_options'));
-  assert.equal(options.mcp_server, false);
-  assert.equal(options.force_stage_index, null);
-  page.fields.get('force_stage_index').value = '0';
+  assert.deepEqual(options, {mcp_server:false});
+  seed.value = '0';
+  container.dispatch('input', seed);
+  mcp.value = '';
+  container.dispatch('input', mcp);
   await page.submit();
   options = JSON.parse(page.requests.at(-1).body.get('launch_options'));
-  assert.equal(options.force_stage_index, 0);
+  assert.deepEqual(options, {seed:0});
+});
+
+test('task preferences reset between previews and only Single submits TODO settings', () => {
+  const page = launchPage();
+  const skill = page.fields.get('use_skill'), todo = page.fields.get('force_todo');
+  page.evaluate("showTaskPreferences({use_skill:{value:true,source:'task.yaml'}})");
+  assert.equal(skill.options[0].textContent, 'Inherit (on, task.yaml)');
+  todo.value = 'true';
+  page.getElementById('dynamic-launch-settings').dispatch('input', todo);
+  page.getElementById('dynamic-launch-settings').dispatch('input', page.fields.get('extra_skill_path'));
+  assert.equal(skill.options[0].textContent, 'Inherit (task)');
+  assert.deepEqual({...page.evaluate('collectLaunchSettings()')}, {force_todo:true});
+  page.getElementById('agent-mode-multi').checked = true;
+  page.evaluate('updateMode()');
+  assert.deepEqual({...page.evaluate('collectLaunchSettings()')}, {});
 });
 
 test('workflow, mode and configuration remain separate submission choices', async () => {
@@ -157,7 +207,7 @@ for (const backend of ['opencode', undefined]) {
   test(`backend default ${backend} comes from task launch settings`, async () => {
     const page = launchPage();
     page.context.api = async url => ({
-      '/api/launch/config': {default_args: {backend},
+      '/api/launch/config': {task_options:['mcp_server','use_skill'], default_args: {backend},
         backend_options: [{value: 'langchain'}, {value: 'opencode'}],
         launch_modes: [{value: 'process', enabled: true}], default_launch_mode: 'process'},
       '/api/launch/workflows': {workflows: [{workflow: 'toffee-ut:ut', inputs: {}}], profiles: ['standard']},
@@ -253,7 +303,7 @@ test('invalid advanced settings appear in the visible readiness reminder', () =>
 test('default ToffeeUT workflow is selected when the API has no configured default', async () => {
   const page = launchPage();
   page.context.api = async url => ({
-    '/api/launch/config': {default_args: {}, backend_options: [], launch_modes: [{value:'process',enabled:true}], default_launch_mode:'process'},
+    '/api/launch/config': {task_options:['mcp_server','use_skill'], default_args: {}, backend_options: [], launch_modes: [{value:'process',enabled:true}], default_launch_mode:'process'},
     '/api/launch/workflows': {default_workflow:'toffee-ut:ut', workflows:[{workflow:'toffee-ut:ut',inputs:{}}], profiles:['standard']},
     '/api/launch/file-roots': {roots:[]}, '/api/launch/env-preview': {items:[]},
   })[url];
@@ -604,7 +654,7 @@ test('Switching workflows recomputes roles and submits only the new preparation 
 test('Mixed YAML batch keeps its own mode, workflow and options across form changes', async () => {
   const page=launchPage('langchain');
   page.evaluate(`byId('batch-mode').checked=true;byId('launch-mode').value='docker';
-    byId('workflow-settings').value='{"skill.use_skill":false}';byId('preparation').value='{"old":1}';
+    byId('workflow-settings').value='{"skill.enabled":false}';byId('preparation').value='{"old":1}';
     state.backendScope=null;state.batchItems=[
       {root_id:'root-1',source_path:'a',path:'one.yaml',source_files:['d.v'],source_categories:{'d.v':'main_verilog'},
        fields:{workflow:'formal:formal',agent_mode:'multi',dut_name:'D'}},
@@ -733,11 +783,11 @@ test('Explicit model permission follows mixed-workflow Batch items',async()=>{
     state.batchItems=['formal:formal','toffee-ut:ut'].map((workflow,i)=>({
       root_id:'root-1',source_path:'a',path:i+'.yaml',source_files:['d.v'],
       source_categories:{'d.v':'main_verilog'},fields:{workflow,dut_name:'D',
-      ...(i?{workflow_settings:'{"skill.use_skill":false}'}:{})}}));updatePreview()`);
+      ...(i?{workflow_settings:'{"skill.enabled":false}'}:{})}}));updatePreview()`);
   await page.evaluate('launchTask()');
   const submitted=page.requests.filter(item=>item.url==='/api/launch/start');
   assert.equal(submitted.length,2);
   assert.deepEqual(JSON.parse(submitted[0].body.get('workflow_settings')),{'runtime_options.agent_model_enabled':false});
   assert.deepEqual(JSON.parse(submitted[1].body.get('workflow_settings')),{
-    'runtime_options.agent_model_enabled':false,'skill.use_skill':false});
+    'runtime_options.agent_model_enabled':false,'skill.enabled':false});
 });

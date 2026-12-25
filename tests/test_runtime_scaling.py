@@ -126,7 +126,7 @@ def test_capacity_blocked_first_page_does_not_starve_later_waiters(tmp_path, mon
     """A resource-blocked hundred-task page advances to eligible work on the next tick."""
     from ucagent.interfaces.server.api_master.server import MasterApiServer
     from ucagent.util.config import Config
-    cfg = Config({'launch': {'file_browser_roots': []}, 'management': {'max_task_count': 1}}).freeze()
+    cfg = Config({'management': {'max_task_count': 1, 'file_browser_roots': []}}).freeze()
     server = MasterApiServer(workspace=str(tmp_path), cfg=cfg)
     try:
         for number in range(101):

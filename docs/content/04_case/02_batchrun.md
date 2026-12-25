@@ -12,12 +12,12 @@
 ```bash
 set -eo pipefail
 for dut in Adder Mux; do
-  ucagent toffee-ut workspace "$dut" --source "examples/$dut" \
+  ucagent run "examples/$dut" --dut "$dut" --app toffee-ut \
     --backend opencode --loop --exit-on-completion --log
 done
 ```
 
-任一命令返回非零退出码时，脚本就会停止。中断后先在 Master 核对任务状态。要续跑已停止的任务，把 `workspace` 换成它的任务目录并省略 `--source`。重新运行整段脚本会从 Adder 开始新建任务。
+任一命令返回非零退出码时，脚本就会停止。中断后先在 Master 核对任务状态。要续跑已停止的任务，用实际编号执行 `ucagent resume task-1`。重新运行整段脚本会从 Adder 开始新建任务。
 
 ## 2. 源码仓库示例
 
@@ -27,16 +27,16 @@ done
 
 用 MCP 跑批处理通常需要开两个终端：
 
-1. 启动 `ucagent toffee-ut workspace <DUT> --source <输入目录>` 时加上 `--no-loop --override runtime_options.agent_model_enabled=False --no-embed-tools --mcp-server --mcp-server-port -1 --human --exit-on-completion`，让外部客户端通过 MCP 调用验证和文件工具。
+1. 启动 `ucagent run <输入目录> --dut <DUT> --app toffee-ut` 时加上 `--no-loop --override runtime_options.agent_model_enabled=False --embed-tools off --mcp full --mcp-port -1 --ui console --exit-on-completion`，让外部客户端通过 MCP 调用验证和文件工具。
 2. 在 UCAgent 控制台执行 `mcp_server_status`，等 `state` 变为 `ready` 后，把 `endpoint.url` 拼上 `/mcp` 作为 Code Agent 的连接地址。之后每轮停止时，由客户端的 hook 去拉取下一条提示词。
 
 在当前编号任务目录内运行（例如 `workspace/task-1@Adder@toffee-ut@ut/`）：
 
 ```bash
-ucagent --hook-message 'continue|quit'
+ucagent hook message 'continue|quit'
 ```
 
-`--hook-message` 的参数格式为 `[config_file.yaml::]continue_key[|stop_key]`：
+`hook message` 的参数格式为 `[config_file.yaml::]continue_key[|stop_key]`：
 
 - 同名环境变量优先级高于配置文件里的 `hooks`；`continue` 和 `quit` 是内置键，默认退出提示为 `/quit`。
 - 需要使用任务专属提示词时，可以用 `'/absolute/path/to/config.yaml::my_continue|my_stop'` 显式加载。
@@ -68,8 +68,8 @@ claude mcp add --transport http ucagent http://127.0.0.1:5000/mcp
 ## 5. 排障
 
 - **任务没有自动退出**：确认所有有效阶段都已通过，且启动时传了 `--exit-on-completion`。
-- **Hook 没有触发**：先在终端单独跑一遍 `ucagent --hook-message 'continue|quit'` 看看输出是否正常，再排查客户端 hook 命令、tmux pane 和执行权限。
-- **MCP 连接失败**：核对 `--mcp-server-port`、客户端填的 `/mcp` 地址、host、防火墙以及客户端超时配置。
+- **Hook 没有触发**：先在终端单独跑一遍 `ucagent hook message 'continue|quit'` 看看输出是否正常，再排查客户端 hook 命令、tmux pane 和执行权限。
+- **MCP 连接失败**：核对 `--mcp-port`、客户端填的 `/mcp` 地址、host、防火墙以及客户端超时配置。
 - **重复执行覆盖结果**：给每个独立任务分配不同的 workspace，分别保存进度和 ToffeeUT 结果（默认位于各自的 `ut_project/results/`）。
 
 建议先跑通单个任务，再把同一条命令放进批处理脚本；如果需要并行而不是串行，见[多实例并发执行](01_multirun.md)。

@@ -100,7 +100,7 @@ ID                            HOSTNAME         STATUS  AVAILABILITY  MANAGER STA
 
 Tasks have no node constraint by default, so a verification
 job may run on any available worker or manager. To constrain jobs, add arguments
-such as `--constraint` to `launch.cluster.swarm_extra_args` in Master's configuration.
+such as `--constraint` to `deployment.cluster.swarm_extra_args` in Master's configuration.
 This option requires the Docker CLI in the Master container; the Python Docker SDK path does not apply it.
 
 ## 4. Prepare the image, environment, and source path
@@ -198,7 +198,7 @@ Append `ARGS` when the default backend or another CLI option must be changed:
 ```bash
 make swarm_master \
   SWARM_MASTER_HOST=192.168.10.11 \
-  ARGS="--override launch.default_args.backend=codex --override launch.default_args.mcp_server_no_file_tools=True"
+  ARGS="--default-backend codex --override management.web.services.mcp.mode=restricted"
 ```
 
 This example selects `codex` for child Agents. It keeps Launch's default MCP service enabled and turns off its file tools. The CLI and its credentials must be available inside each task container.
@@ -212,7 +212,7 @@ On Launch, select **Single** and **Docker Swarm**, choose the workflow, tag the 
 
 The default `use_zip_workspace: false` mounts the task directory at its absolute path. Provide the same data at that path on every eligible node or constrain scheduling to nodes with that mount. A directory local to the manager alone cannot supply workers. For UVS, see the [simulator guide](15_simulators.md#uvs).
 
-For a numbered task, Master also mounts the management root’s `.ucagent/setting.yaml` read-only at the same absolute path when present. Supply a regular file on each eligible node. Use `launch.cluster.extra_mounts` for referenced files and plugin directories outside existing mounts. Keep the management root and its database private.
+For a numbered task, Master also mounts the management root’s `.ucagent/setting.yaml` read-only at the same absolute path when present. Supply a regular file on each eligible node. Use `deployment.cluster.extra_mounts` for referenced files and plugin directories outside existing mounts. Keep the management root and its database private.
 
 ## 6. Inspect services and tasks
 
@@ -294,7 +294,7 @@ docker service logs ucagent_master
 
 If `UCAGENT_MASTER_SOURCE` is set, check for the same checkout path on the task node.
 For extra local tools or directories, declare `source` and `target` in Master's
-`launch.cluster.extra_mounts`. The source path must be visible to the Master process
+`deployment.cluster.extra_mounts`. The source path must be visible to the Master process
 and exist on every eligible task node.
 
 ### The child Agent registers but verification stages do not advance

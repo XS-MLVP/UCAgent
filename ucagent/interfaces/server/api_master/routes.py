@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ucagent.core.locales import RESUME_FAILURE
+from ucagent.core.configuration.resolver import web_options
 from ucagent.runtime.task_queue import WAITING_TASK_STATUS
 from ucagent.runtime.task_contracts import StaleExecution, TaskNotFound, TaskUnavailable, task_controls
 
@@ -79,7 +81,7 @@ class RoutesMixin:
         if task.get("observed"):
             try:
                 result = self._single_endpoint(task).request("POST", "/api/cmd",
-                    params={"expected_client_id": task["client_id"]}, body={"cmd": "shutdown"})
+                    params={"expected_client_id": task["client_id"]}, body={"cmd": "stop"})
             except ValueError as error:
                 raise TaskUnavailable(str(error)) from error
             if result["data"]["state"] in {"failed", "cancelled"}:
@@ -87,7 +89,7 @@ class RoutesMixin:
             return True
         import requests
         try:
-            response = requests.post(self._cmd_proxy_url(task, "api/cmd"), json={"cmd": "shutdown"},
+            response = requests.post(self._cmd_proxy_url(task, "api/cmd"), json={"cmd": "stop"},
                 params={"expected_client_id": task["client_id"]},
                 headers=self._build_proxy_headers(task["cmd_api"].get("password", ""), {}), timeout=5)
             if response.status_code == 409:
@@ -219,7 +221,7 @@ class RoutesMixin:
                 task = next((row for row in self._live_tasks() if row.get("child_access_key")
                              and _secrets.compare_digest(row["child_access_key"], x_access_key)), None)
                 if task:
-                    allowed = {"/api/register", "/api/records", "/api/workspace-sync/status",
+                    allowed = {"/api/workflow-notices", "/api/register", "/api/records", "/api/workspace-sync/status",
                                "/api/workspace-sync/back", "/api/execution/reserve", "/api/execution/claim"}
                     if request.url.path not in allowed:
                         raise HTTPException(403, "Child credential cannot access this operation")
@@ -477,6 +479,23 @@ class RoutesMixin:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             finally:
                 shutil.rmtree(temp_dir, ignore_errors=True)
+
+        @app.post("/api/workflow-notices", dependencies=[Depends(_check_access_key)])
+        def workflow_notices(body: Dict[str, Any], request: Request):
+            """Only the current execution's private reporter can publish business events."""
+            client_id = request.state.managed_client
+            if not client_id or body.get("id") != client_id or set(body) != {"id", "items"}:
+                raise HTTPException(403, "Workflow reporter identity mismatch")
+            with self._launch_lock:
+                task = next(self._tasks.select(client=client_id, limit=1), None)
+                if not task or task.get("process_status") in {"failed", "stopped"}:
+                    raise HTTPException(409, "Workflow execution ended or changed")
+                try:
+                    self.store.receive_notices(task, body["items"])
+                except ValueError as error:
+                    raise HTTPException(400, "Invalid workflow notice page") from error
+                self.store.flush()
+                return {"received": len(body["items"])}
 
         @app.post("/api/register", summary="Register or heartbeat", dependencies=[Depends(_check_access_key)])
         def register(body: Dict[str, Any] = Body(default_factory=dict), request: Request = None):
@@ -798,12 +817,12 @@ class RoutesMixin:
             """Use the same initial workflow on the form and in its default backend list."""
             from ucagent.core.plugins import PluginError, resolve_application_selection
             catalog, workflows, profiles = self._manual_launch_definitions()
-            selectors = self.cfg.get_value("launch.default_args.applications", self.cfg.get_value("applications", []))
+            selectors = self.cfg.get_value("management.task_defaults.applications", self.cfg.get_value("applications", []))
             try:
                 _, selected = resolve_application_selection(
                     selectors, list(catalog.plugins.values()), check_dependencies=False)
             except PluginError:
-                warning("Cannot resolve launch.default_args.applications. Check the configured Launch workflow.")
+                warning("Cannot resolve management.task_defaults.applications. Check the configured Launch workflow.")
                 selected = None
             default_workflow = f"{selected[0].plugin.name}:{selected[1].name}" if selected else ""
             available_workflows = {item["workflow"] for item in workflows if not item["unavailable"]}
@@ -849,7 +868,8 @@ class RoutesMixin:
         @app.get("/api/launch/config", summary="Get launch default configuration", dependencies=[Depends(_check_password)])
         def launch_config():
             """Expose launch defaults and configured executor availability."""
-            default_args = _plain_config_value(self.cfg.get_value("launch.default_args", {}) or {})
+            from .manual_launch import FORM_OPTIONS
+            default_args = web_options(self.cfg)
             try:
                 catalog, _, _, workflow = launch_catalog()
                 target = {"agent_role": "single", "config": self._manual_default_config()}
@@ -866,6 +886,7 @@ class RoutesMixin:
                 "status": "ok",
                 "management_root": os.path.realpath(self.workspace),
                 "default_args": default_args,
+                "task_options": sorted(FORM_OPTIONS),
                 "backend_options": [{"name": name, "value": name} for name in names],
                 "launch_modes": launch_modes,
                 "default_launch_mode": default_launch_mode,
@@ -1018,7 +1039,7 @@ class RoutesMixin:
                     validate_launch_fields(body)
                     validate_public_overrides(body)
             except ValueError as error:
-                raise HTTPException(400, f"重启失败：{error}" if resume else str(error)) from error
+                raise HTTPException(400, f"{RESUME_FAILURE}{error}" if resume else str(error)) from error
 
         @app.post("/api/tasks", summary="Create and start a managed task", dependencies=[Depends(_check_password)])
         def create_task(body: Dict[str, Any] = Body(default_factory=dict)):
@@ -1140,7 +1161,7 @@ class RoutesMixin:
                     "capabilities": ["workflow", "relaunch", "history"],
                     "workspace_identity_version": IDENTITY_VERSION,
                     "resources": _plain_config_value(self.cfg.get_value("management.resources", {})),
-                    "allowed_workflows": self.cfg.get_value("launch.catalog.allowed_workflows", []),
+                    "allowed_workflows": self.cfg.get_value("management.catalog.allowed_workflows", []),
                     "workspace_roots": self.cfg.get_value("management.workspace_roots", []),
                     "source_roots": [str(path) for path in self.workflow_source_roots()]}
 
@@ -1168,9 +1189,12 @@ class RoutesMixin:
                         if action == "preview":
                             return self.management.preview(req, local_source=True)
                         return self._task_public(self.management.submit(req, local_source=True))
+                if action == "notices":
+                    return self.store.notice_page(options["after"], options["owner"])
                 if action == "check-settings":
                     for key, expected in options.items():
-                        value = self.cfg.get_value(key)
+                        from ucagent.core.configuration.sources import project_file
+                        value = project_file(self.cfg) if key == "_project_file" else self.cfg.get_value(key)
                         if (value.as_dict() if hasattr(value, "as_dict") else value) != expected:
                             raise ValueError(f"Running Master has different {key} settings. "
                                              "Use its current policy or drain it before restarting.")

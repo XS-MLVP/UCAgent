@@ -32,7 +32,7 @@
 
 ## TUI 突然消失
 
-检查 tmux 会话、进程状态、命令返回码和最后输出。在 TUI 里按 `q` 会退回 Console，实例和任务可能仍在后台运行；`Ctrl+C` 请求取消当前前景操作。要彻底停掉整个实例，在可写的 Console/TUI 输入 `shutdown` 并等待退出，详见 [TUI](../../../02_usage/04_tui.md)。
+检查 tmux 会话、进程状态、命令返回码和最后输出。在 TUI 里按 `q` 会退回 Console，实例和任务可能仍在后台运行；`Ctrl+C` 请求取消当前前景操作。要彻底停掉整个实例，在可写的 Console/TUI 输入 `stop` 并等待退出，详见 [TUI](../../../02_usage/04_tui.md)。
 
 ## Checker 报描述缺失
 

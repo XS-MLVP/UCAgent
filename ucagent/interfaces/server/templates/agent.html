@@ -2780,7 +2780,7 @@ function renderFinalization(state, scope) {
   button.hidden = !state.awaiting_finalization || !state.client_id || document.documentElement.dataset.role === "sub";
   button.onclick = null;
   if (button.hidden) return;
-  qs("#runtime-status-badge").textContent = "Stages complete · awaiting shutdown";
+  qs("#runtime-status-badge").textContent = "Stages complete · awaiting finalization";
   button.onclick = async () => {
     if (scope !== _panelRequests || state.client_id !== _runtimeClient ||
         !window.confirm("Close this execution and submit its evidence to Master for verification?")) return;
@@ -2788,7 +2788,7 @@ function renderFinalization(state, scope) {
     try {
       await apiFetch("/api/cmd?expected_client_id=" + encodeURIComponent(state.client_id), {
         method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({cmd: "shutdown", session_id: _commandSession, confirmed: true})
+        body: JSON.stringify({cmd: "stop", session_id: _commandSession, confirmed: true})
       });
     } catch (error) {
       if (scope === _panelRequests && state.client_id === _runtimeClient) showErr(error.message);

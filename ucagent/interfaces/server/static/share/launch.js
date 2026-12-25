@@ -73,7 +73,7 @@ async function loadDefinitions(){
   fillSourceRoots(roots.roots[0]?.id);
   if(selectedAgentMode()==='single'&&!byId('config').value.trim())state.backendScope=backendScope();
   renderEnvironmentTable();
-  renderDynamicLaunchSettings(config.default_args);
+  renderDynamicLaunchSettings(config.default_args,config.task_options);
   updateInputs();
   if(byId('source-root').value) await browse('');
   updateMode();
@@ -228,6 +228,10 @@ function selectedAgentMode(){
   return document.querySelector('[name="agent-mode"]:checked').value;
 }
 function updateMode(){
+  for(const key of ['interaction_mode','force_todo','use_todo_tools']){
+    const input=document.querySelector('[data-launch-key="'+key+'"]');
+    if(input){input.disabled=selectedAgentMode()!=='single';input.closest('label').hidden=input.disabled;}
+  }
   const multi=selectedAgentMode()==='multi';
   byId('launch-profile').disabled=!multi;
   byId('master').disabled=multi;
@@ -263,15 +267,25 @@ function objectField(id){
 }
 
 const FIXED_LAUNCH_KEYS=new Set(['launch_mode','backend','config','applications','agent_mode','output','workspace_base','master','use_zip_workspace']);
+const ADDRESS_SERVICES=['web_console','web_terminal'];
 /** Escape dynamic field labels and values for HTML markup. */
 function esc(value){return String(value??'').replace(/[&<>"']/g, ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));}
 /** Preserve booleans, arrays and unset numeric fields in the request. */
 function collectLaunchSettings(){
   const result={};
   for(const input of document.querySelectorAll('[data-launch-key]')){
+    if(input.disabled || !input.dataset.edited)continue;
     const kind=input.dataset.launchType;
+    if(input.tagName==='SELECT' && input.value==='')continue;
+    if(input.dataset.launchKey==='extra_skill_path' && !input.value.trim())continue;
     if(kind==='optional-boolean'){
-      if(input.value!=='')result[input.dataset.launchKey]=input.value==='true';
+      if(input.value==='')continue;
+      const key=input.dataset.launchKey;
+      result[key]=input.value==='true';
+      if(result[key]&&ADDRESS_SERVICES.includes(key)){
+        const address=byId('launch-address-'+key).value.trim();
+        if(address)result[key]=address;
+      }
     }else if(kind==='boolean')result[input.dataset.launchKey]=input.checked;
     else if(kind==='array'){
       const key=input.dataset.launchKey;
@@ -282,7 +296,12 @@ function collectLaunchSettings(){
       }else result[key]=entries;
     }
     else if(kind==='json')result[input.dataset.launchKey]=JSON.parse(input.value);
-    else if(kind==='number')result[input.dataset.launchKey]=input.value.trim()?Number(input.value):null;
+    else if(kind==='number'){
+      if(!input.value.trim())continue;
+      const value=Number(input.value);
+      if(!Number.isSafeInteger(value))throw new Error('Expected an integer');
+      result[input.dataset.launchKey]=value;
+    }
     else result[input.dataset.launchKey]=input.value;
   }
   return result;
@@ -339,29 +358,50 @@ function launchSettingLabel(key) {
   return String(key||'').replace(/_/g,' ').replace(/\b\w/g,ch=>ch.toUpperCase());
 }
 
-/** Reuse configured CLI defaults to render editable launch controls. */
-function renderDynamicLaunchSettings(config) {
+/** Render supported fields independently of defaults. Only edits enter the request. */
+function renderDynamicLaunchSettings(config,options) {
   const container=byId('dynamic-launch-settings');
-  const normalizedConfig={...(config||{})};
-  if(!Object.prototype.hasOwnProperty.call(normalizedConfig,'extra_args'))normalizedConfig.extra_args=[];
+  const normalizedConfig={};
+  const initial={use_skill:null,extra_skill_path:"",force_todo:null,use_todo_tools:null,
+    loop:null,exit_on_completion:null,log:null,enable_context_manage_tools:null,
+    embed_tools:"",interaction_mode:"",loop_msg:"",extra_args:[],ref:[],skip:[],unskip:[],no_write:[],
+    stream_output:null,human:null,tui:null,mcp_server:null,mcp_server_no_file_tools:null,
+    web_console:null,web_terminal:null,mcp_server_host:"",mcp_server_port:"",seed:"",
+    sys_tips:"",log_file:"",msg_file:"",gen_instruct_file:"",ex_tools:[],append_py_path:[],template_cfg_override:[]};
+  for(const key of options)if(key in config||key in initial)normalizedConfig[key]=config[key]??initial[key];
+  // A configured service address still needs an explicit Off choice.
+  const services=ADDRESS_SERVICES.filter(key=>key in normalizedConfig);
+  const addresses={};
+  for(const key of services){
+    if(typeof normalizedConfig[key]==='string'){
+      addresses[key]=normalizedConfig[key];
+      normalizedConfig[key]=true;
+    }
+  }
   const entries=Object.entries(normalizedConfig).filter(([key])=>!FIXED_LAUNCH_KEYS.has(key));
-  const booleanEntries=entries.filter(([,value])=>typeof value==='boolean');
-  const otherEntries=entries.filter(([,value])=>typeof value!=='boolean');
+  const booleanEntries=entries.filter(([,value])=>typeof value==='boolean'||value===null);
+  const otherEntries=entries.filter(([,value])=>typeof value!=='boolean'&&value!==null);
   const extraArgsEntry=otherEntries.find(([key])=>key==='extra_args');
-  const fieldOrder=['force_stage_index','mcp_server_port','web_console','extra_skill_path'];
+  const fieldOrder=['mcp_server_port','extra_skill_path'];
   const normalEntries=otherEntries.filter(([key])=>key!=='extra_args').sort(([a],[b])=>(fieldOrder.includes(a)?fieldOrder.indexOf(a):fieldOrder.length)-(fieldOrder.includes(b)?fieldOrder.indexOf(b):fieldOrder.length));
   const parts=[];
   if(booleanEntries.length){
     parts.push(`<div><label>CLI Flags</label><div class="chips">${booleanEntries.map(([key,value])=>`
-      <label class="pill"><input type="checkbox" data-launch-key="${esc(key)}" data-launch-type="boolean" ${value?'checked':''}>${esc(key)}</label>`).join('')}
+      <label class="pill">${esc(launchSettingLabel(key))}<select data-launch-key="${esc(key)}" data-launch-type="optional-boolean"><option value="">Inherit ${value===null?'(task)':value?'(on, Web)':'(off, Web)'}</option><option value="true">On</option><option value="false">Off</option></select></label>`).join('')}
     </div></div>`);
+  }
+  for(const key of services){
+    parts.push(`<label id="address-field-${key}" hidden>${esc(launchSettingLabel(key))} address<input id="launch-address-${key}" placeholder="HOST:PORT" value="${esc(addresses[key]||'')}"></label>`);
   }
   if(normalEntries.length){
     parts.push(`<div class="grid">${normalEntries.map(([key,value])=>{
-      if(['use_skill','force_todo','use_todo_tools','no_embed_tools'].includes(key)&&value==null)return `<label>${key==='use_skill'?'Use Skill':esc(launchSettingLabel(key))}<select data-launch-key="${esc(key)}" data-launch-type="optional-boolean"><option value="">Use workflow setting</option><option value="true">Enabled</option><option value="false">Disabled</option></select></label>`;
+      if(key==='embed_tools'||key==='interaction_mode'){
+        const modes=key==='embed_tools'?['auto','on','off']:['standard','enhanced','advanced'];
+        return `<label>${esc(launchSettingLabel(key))}<select data-launch-key="${esc(key)}" data-launch-type="string"><option value="">Inherit</option>${modes.map(mode=>`<option>${mode}</option>`).join('')}</select></label>`;
+      }
       if(Array.isArray(value))return `<label>${esc(launchSettingLabel(key))}<textarea data-launch-key="${esc(key)}" data-launch-type="array">${esc(value.join('\n'))}</textarea></label>`;
       if(value&&typeof value==='object')return `<label>${esc(launchSettingLabel(key))}<textarea data-launch-key="${esc(key)}" data-launch-type="json">${esc(JSON.stringify(value,null,2))}</textarea></label>`;
-      const type=typeof value==='number'||key==='force_stage_index'?'number':'string';
+      const type=typeof value==='number'||['seed','mcp_server_port'].includes(key)?'number':'string';
       return `<label>${esc(launchSettingLabel(key))}<input data-launch-key="${esc(key)}" data-launch-type="${type}" ${type==='number'?'inputmode="decimal"':''} value="${esc(value??'')}"></label>`;
     }).join('')}</div>`);
   }
@@ -370,7 +410,16 @@ function renderDynamicLaunchSettings(config) {
     parts.push(`<label>${esc(launchSettingLabel(key))}<textarea rows="2" data-launch-key="${esc(key)}" data-launch-type="array">${esc(Array.isArray(value)?value.join('\n'):String(value??''))}</textarea></label>`);
   }
   container.innerHTML=parts.join('');
-  container.addEventListener('input',updatePreview);
+  for(const input of container.querySelectorAll('[data-launch-type="optional-boolean"]')){
+    input.dataset.inherited=input.options[0].textContent;
+  }
+  container.addEventListener('input',event=>{
+    const input=event.target;
+    input.dataset.edited='1';
+    const key=input.dataset.launchKey;
+    if(services.includes(key))byId('address-field-'+key).hidden=input.value!=='true';
+    updatePreview();
+  });
 }
 
 /** Render the editable environment table with the same initial three-row view. */
@@ -470,8 +519,18 @@ async function refreshBackends(scope,version){
   }
 }
 
+/** Do not carry a previous workflow's defaults into a new or incomplete preview. */
+function showTaskPreferences(preferences={}){
+  for(const input of document.querySelectorAll('[data-launch-type="optional-boolean"]')){
+    const setting=preferences[input.dataset.launchKey];
+    input.options[0].textContent=input.value==='' && typeof setting?.value==='boolean'
+      ?'Inherit ('+(setting.value?'on':'off')+', '+setting.source+')':input.dataset.inherited;
+  }
+}
+
 /** Refresh the server-built command and ignore responses to superseded form edits. */
 function updatePreview(){
+  showTaskPreferences();
   clearTimeout(state.previewTimer);
   const version=++state.previewVersion;
   state.previewFields=null;
@@ -510,6 +569,7 @@ function updatePreview(){
     try{
       const data=await api('/api/launch/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(fields)});
       if(version!==state.previewVersion)return;
+      showTaskPreferences(data.preferences);
       byId('launch-preview').textContent=data.command;
       state.previewDigest=data.effective?.source_digest;
       if(data.effective)byId('launch-effective').textContent=JSON.stringify(data.effective,null,2);

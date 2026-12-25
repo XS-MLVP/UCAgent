@@ -38,30 +38,30 @@ On the Global home screen in a terminal, use these commands for a started task.
 - Continue in place: enter `/continue task-1`. Request continuation explicitly after reopening a project. Handle formal reviews and budget increases on the Super page.
 - Enter `/stop task-1` to end this execution and wait for shutdown. The task history and files remain available.
 
-In single mode, `Ctrl+C` requests cancellation of the foreground operation. Wait for it to end, address the issue, then enter `loop` to continue. `Ctrl+Q` detaches the task TUI and leaves the task running. See [runtime control](10_runtime_control.md) to shut down the instance or recover from interruption.
+In single mode, `Ctrl+C` requests cancellation of the foreground operation. Wait for it to end, address the issue, then enter `loop` to continue. `Ctrl+Q` returns from the task TUI to Console and leaves the task running. See [runtime control](10_runtime_control.md) to shut down the instance or recover from interruption.
 
 ### Restart an exited Super {#super-resume}
 
-Select the management root and the original task ID. For a live Super, use `ucagent continue ./project task-1`. Resume requires the process to exit first and never stops it automatically.
+Select the management root and the original task ID. For a live Super, use `ucagent continue task-1 --root ./project`. Resume requires the process to exit first and never stops it automatically.
 
 ```bash
-ucagent resume ./project task-1 --preview
-ucagent resume ./project task-1 --max-subs 3 --model my-model
-ucagent resume ./project task-1 --force-stage-index 0 --config ./run.yaml --no-loop
+ucagent resume --root ./project task-1 --preview
+ucagent resume --root ./project task-1 --max-subs 3 --model my-model
+ucagent resume --root ./project task-1 --from-stage 0 --config ./run.yaml --no-loop
 ```
 
 Each example is independent. Preview validates and displays settings only. A submission returns the existing task ID, a new execution ID and the process state. Wait for startup if queued or starting. Use `/resume task-1 [options]` on the Global home screen or [Resume Task](07_web_master.md#existing-task) on Web.
 
 - Unfinished work resumes saved progress. Selecting the current stage or an earlier accepted, unskipped stage resets that stage and all later progress. Completed work requires an explicit zero-based stage. History and accumulated charges remain.
-- Inherit the last successfully initialized, controllable execution's settings. Cancellation in the queue or startup failure leaves the previous defaults intact. The original goal remains in effect. Use `--loop-msg` for additional guidance on this run.
+- Inherit the last successfully initialized, controllable execution's settings. Cancellation in the queue or startup failure leaves the previous defaults intact. The original goal remains in effect. Use `--message` for additional guidance on this run.
 - Use either `--reload-config` to reread the last selected file or `--config FILE` to overlay another file. Adjustable file values override inherited values. Explicit options take precedence. The original workflow, business settings and dependencies must remain available and pass consistency checks.
-- Adjust `--backend`, `--model`, `--sub-backend`, `--sub-model`, `--max-subs` (1 to 128), `--[no-]loop`, `--[no-]log`, `--[no-]exit-on-completion` or `--[no-]embed-tools`. Use `--override multi.super.agent.cmd_timeout=600` and other supported timeout, retry and model settings. See `ucagent resume --help`.
+- Adjust `--backend`, `--model`, `--sub-backend`, `--sub-model`, `--max-subs` (1 to 128), `--[no-]loop`, `--[no-]log`, `--[no-]exit-on-completion` or `--embed-tools {auto,on,off}`. Use `--override multi.super.agent.cmd_timeout=600` and other supported timeout, retry and model settings. See `ucagent resume --help`.
 - Changing the DUT, workflow, stage definitions, output path or protected permissions, or supplying unknown or invalid options, rejects the entire request with “重启失败” (restart failed). Validation failures preserve the original execution and budget.
 
 ## 4. Verify acceptance and decide what comes next
 
 1. **Check the task.** In either mode, review completed, skipped and pending stages. After shutdown, wait for Master to report both `task_outcome=succeeded` and `evidence_status=accepted`.
 2. **Check artifacts.** Open history by task and execution ID to verify the accepted copy. In Global use `AgentStatus` and `ReadAgentArtifact`. Later executions may change the working directory.
-3. **Choose the next action.** For an accepted task, Global's `StartWorkflowTask` reuses the existing result (`reused_result`). Single mode finishes automatically when the last required stage passes `Complete`. Running `loop` after restoring that completed state does not repeat the task. To inspect results, read the report directly; submit a new task for new requirements, or use [workflow handoff](12_workflow_handoff.md) to pass accepted files to another workflow.
+3. **Choose the next action.** For an accepted task, Global's `StartWorkflowTask` reuses the existing result (`reused_result`). Single finishes stage verification when the last required stage passes `Complete`. If the task is awaiting finalization, enter `stop` in its terminal to submit the result for verification. Running `loop` after restoring that completed state does not repeat the task. To inspect results, read the report directly; submit a new task for new requirements, or use [workflow handoff](12_workflow_handoff.md) to pass accepted files to another workflow.
 
 For independent tasks, use [concurrent](../04_case/01_multirun.md) or [batch](../04_case/02_batchrun.md) runs. For failed acceptance, [troubleshoot](14_troubleshooting.md) using logs from the same execution.

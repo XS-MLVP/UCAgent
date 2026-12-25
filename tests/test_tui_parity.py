@@ -138,8 +138,9 @@ async def test_help_toggle_and_escape_preserve_input(console):
         await pilot.press("escape")
         assert not app.query("#help-overlay")
         assert entry.value == "unfinished command"
-        await pilot.press("f1", "f1")
+        await pilot.press("f1", "f1", "escape")
         assert not app.query("#help-overlay")
+        assert entry.value == "unfinished command" and app.is_running
 
 
 @pytest.mark.asyncio

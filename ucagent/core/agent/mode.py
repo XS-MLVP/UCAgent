@@ -1,6 +1,9 @@
 """Separate the public execution mode from the role of an internal child."""
 
 
+GLOBAL_DUT_NAME = "mission"
+
+
 def agent_role(cfg):
     """Resolve the controller role independently of workflow mode."""
     runtime = cfg.get_value("runtime_options", {})

@@ -14,7 +14,7 @@ Managed runs collect exact case outcomes and functional coverage the same way fo
 
 ## Select and Build the DUT
 
-Use `--application toffee-ut:ut`. With no selected backend or compiled package, the default is Verilator. The build environment needs `picker`, `verilator`, and the compiler toolchain; native coverage processing also needs `verilator_coverage`. Supported Verilator versions and array/struct requirements depend on the installed Picker release; check its [compatibility guide](https://github.com/XS-MLVP/picker/blob/master/doc/en/reference/compatibility.md). You can register a build recipe in the file passed to `--config`, for example:
+Use `--app toffee-ut:ut`. With no selected backend or compiled package, the default is Verilator. The build environment needs `picker`, `verilator`, and the compiler toolchain; native coverage processing also needs `verilator_coverage`. Supported Verilator versions and array/struct requirements depend on the installed Picker release; check its [compatibility guide](https://github.com/XS-MLVP/picker/blob/master/doc/en/reference/compatibility.md). You can register a build recipe in the file passed to `--config`, for example:
 
 ```yaml
 runtime_options:
@@ -52,7 +52,7 @@ For `RunToffee` to save per-case FST recordings (viewable with `WaveInfo` and Su
 
 - **Compilation and environment**: Picker v3.1.1 uses `UVS_HOME` and `UVD_HOME` in its [UVS build configuration](https://github.com/XS-MLVP/picker/blob/v3.1.1/template/lib/cmake/uvs.cmake) (check the matching file for other Picker versions). Put `uvs` on `PATH` and configure site licensing.
 - **Coverage and USDB queries**: Native coverage collection requires `uvcov` in the runtime environment (typically under `$UVS_HOME/bin`). USDB queries require `UVD_HOME` and locate `dap` and `usdbaccess` in the `bin` directories of `UVD_HOME` and `UVS_HOME` (real-valued variables are excluded from digital signal analysis).
-- **Browser viewing**: Opening UVD in the browser requires `uvd`, `usdbaccess`, and [Xpra](09_web_xpra.md) in the CMD service environment. If multiple design databases match, pass `--dbdir` in `cmd_api.waveform_viewers.usdb.args` to select the directory containing `ddb.db` inside the workspace.
+- **Browser viewing**: Opening UVD in the browser requires `uvd`, `usdbaccess`, and [Xpra](09_web_xpra.md) in the CMD service environment. If multiple design databases match, pass `--dbdir` in `services.cmd.waveform_viewers.usdb.args` to select the directory containing `ddb.db` inside the workspace.
 
 UVS resolves the design CDB using the original absolute path recorded at compile time, so compile in the workspace where tests will run and rebuild if you move it. Managed workflows use the prepared task directory directly. Expose the shared workspace at the same absolute path to child Agents.
 

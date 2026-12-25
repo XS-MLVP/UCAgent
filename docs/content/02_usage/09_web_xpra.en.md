@@ -16,7 +16,7 @@ The CMD service can still start if Xpra is missing, and other APIs remain availa
 Xpra uses CMD authentication. From Master, open **Xpra** on the task page. To choose a direct address and password for a managed task, include this option at launch.
 
 ```text
---export-cmd-api "127.0.0.1:8765 your-password"
+--cmd-api --cmd-listen 127.0.0.1:8765 --cmd-password-file ./cmd.password
 ```
 
 Direct access to `http://127.0.0.1:8765/api/xpra/` uses the same HTTP Basic authentication as the other CMD APIs (when no password is set on the CMD service, Xpra also allows passwordless access). HTML5 pages, static assets, and WebSockets follow the same policy, and passwords never appear in connection URLs. After signing in to CMD or Master on the management page, clicking **Open** verifies access from the session ID in the URL and connects automatically without re-entering an Xpra host, port, username, or password—though an unauthenticated browser must still sign in at the entry point first.
@@ -28,50 +28,51 @@ Because some browsers omit Basic auth headers during WebSocket handshakes, the d
 Place the following settings in the UCAgent configuration file. The CMD service uses the resolved configuration; restart the UCAgent process running CMD after editing the file:
 
 ```yaml
-cmd_api:
-  xpra:
-    executable: xpra
-    max_sessions: 5
-    terminal_command: [xterm, -e]
-    html_dir: null
-    startup_timeout: 20
-    shutdown_timeout: 5
-    presets:
-      - label: Terminal
-        name: Terminal
-        mode: console
-        command: bash -l
-        cwd: .
-        env: {}
-        idle_timeout: -1
-      - label: Browser
-        name: Browser
-        mode: gui
-        command: chromium --no-first-run --no-default-browser-check about:blank
-        cwd: .
-        env: {}
-        idle_timeout: -1
-      - label: Codex
-        name: Codex
-        mode: console
-        command: codex
-        cwd: .
-        env: {}
-        idle_timeout: -1
-      - label: OpenCode
-        name: OpenCode
-        mode: console
-        command: opencode
-        cwd: .
-        env: {}
-        idle_timeout: -1
-      - label: Qwen Code
-        name: Qwen Code
-        mode: console
-        command: qwen
-        cwd: .
-        env: {}
-        idle_timeout: -1
+services:
+  cmd:
+    xpra:
+      executable: xpra
+      max_sessions: 5
+      terminal_command: [xterm, -e]
+      html_dir: null
+      startup_timeout: 20
+      shutdown_timeout: 5
+      presets:
+        - label: Terminal
+          name: Terminal
+          mode: console
+          command: bash -l
+          cwd: .
+          env: {}
+          idle_timeout: -1
+        - label: Browser
+          name: Browser
+          mode: gui
+          command: chromium --no-first-run --no-default-browser-check about:blank
+          cwd: .
+          env: {}
+          idle_timeout: -1
+        - label: Codex
+          name: Codex
+          mode: console
+          command: codex
+          cwd: .
+          env: {}
+          idle_timeout: -1
+        - label: OpenCode
+          name: OpenCode
+          mode: console
+          command: opencode
+          cwd: .
+          env: {}
+          idle_timeout: -1
+        - label: Qwen Code
+          name: Qwen Code
+          mode: console
+          command: qwen
+          cwd: .
+          env: {}
+          idle_timeout: -1
 ```
 
 | Field | Purpose |
@@ -180,7 +181,7 @@ Interface failures return structured diagnostics via `detail`:
   "detail": {
     "error_code": "XPRA_SESSION_LIMIT",
     "message": "The maximum number of active Xpra sessions has been reached.",
-    "next_action": "Delete an unused session or increase cmd_api.xpra.max_sessions."
+    "next_action": "Delete an unused session or increase services.cmd.xpra.max_sessions."
   }
 }
 ```

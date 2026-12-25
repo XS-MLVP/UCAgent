@@ -56,9 +56,9 @@ class WorkflowCatalog:
     def __init__(self, cfg, *, selectors=(), plugins=(), allowed_workflows=()):
         """Discover installed and configured sources; explicit selections resolve conflicts."""
         try:
-            settings = CatalogSettings.model_validate(plain(cfg.get_value("launch.catalog", {})))
+            settings = CatalogSettings.model_validate(plain(cfg.get_value("management.catalog", {})))
         except ValueError as error:
-            raise ValueError(f"Invalid launch.catalog.allowed_workflows or application_selectors: {error}") from error
+            raise ValueError(f"Invalid management.catalog.allowed_workflows or application_selectors: {error}") from error
         # None means unrestricted. A disjoint intersection must stay empty.
         self.allowed = set(settings.allowed_workflows) or None
         if allowed_workflows:
@@ -88,7 +88,7 @@ class WorkflowCatalog:
                     if name in explicit_names and selector not in explicit:
                         continue
                     conflicts.add(name)
-                    raise ValueError("Multiple application sources; pin one with launch.catalog.application_selectors")
+                    raise ValueError("Multiple application sources; pin one with management.catalog.application_selectors")
                 self.plugins[name] = item
                 if selector in explicit:
                     explicit_names.add(name)
@@ -125,7 +125,7 @@ class WorkflowCatalog:
     def resolve(self, selector):
         """Resolve an exact or unambiguous workflow selection under the configured policy."""
         if ":" in selector and self.allowed is not None and selector not in self.allowed:
-            raise ValueError(f"Requested workflow {selector!r} is outside launch.catalog.allowed_workflows or the session scope")
+            raise ValueError(f"Requested workflow {selector!r} is outside management.catalog.allowed_workflows or the session scope")
         matches = [entry for ref, entry in self.entries.items()
                    if ref == selector or (":" not in selector and entry.workflow.name == selector)]
         if len(matches) != 1:

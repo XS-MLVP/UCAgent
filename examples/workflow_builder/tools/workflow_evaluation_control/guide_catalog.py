@@ -143,7 +143,7 @@ ENV-PORTABILITY|系统兼容性不足|Linux发行版、shell、Python和命令�
 ENV-SECRETS|敏感配置泄漏|令牌、代理、用户名、主机和环境转储|秘密进入脚本、报告或迁移包|critical
 ENV-CHALLENGE|环境发现缺少反证|明确支持矩阵、配置覆盖和用户约束|把已声明的平台限制误报为缺陷|low
 ENV-MAKE-001|工作区变量未传递|WS、WFB_WORKSPACE、TARGET、OUT和子make|流程运行在错误目录|critical
-ENV-MAKE-002|TUI参数组合错误|--tui、--loop、--no-history和mcp端口|界面消失或流程没有自动开始|high
+ENV-MAKE-002|TUI参数组合错误|--ui tui、--loop、--no-history和mcp端口|界面消失或流程没有自动开始|high
 ENV-MAKE-003|目标依赖产生副作用|prepare、eval、clean和session依赖|只查看报告也重置运行状态|medium
 ENV-SETUP-001|配置更新覆盖手工内容|受控标记和文件重写策略|用户自定义设置丢失|high
 ENV-SETUP-002|无交互环境永久等待|isatty、默认值和非交互模式|CI或远程运行卡死|critical

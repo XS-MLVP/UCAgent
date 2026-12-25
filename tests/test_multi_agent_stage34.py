@@ -198,7 +198,7 @@ def test_submission_cannot_bypass_review_or_skill_gate(tmp_path, gate):
     value = make_agent(tmp_path, limits={"task_max_attempts": 1},
         stages=[stage("gated", output_files=["out/result.md"], **(
             {"need_human_check": True} if gate == "human" else {"skill_list": ["probe"]}))],
-        config_overrides={"skill.use_skill": gate == "skill"})
+        config_overrides={"skill.enabled": gate == "skill"})
     submissions = []
 
     def run(sub):

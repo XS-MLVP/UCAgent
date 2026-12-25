@@ -1,6 +1,7 @@
 """Turn a local workflow invocation into one durable submission and follow that execution."""
 from __future__ import annotations
 
+from ucagent.core.locales import RESUME_FAILURE
 from dataclasses import asdict, replace
 from pathlib import Path
 import os
@@ -15,6 +16,7 @@ from ucagent.launcher.master import ensure_master, management_settings
 from ucagent.launcher.plan import LaunchRequest
 from ucagent.runtime.task_contracts import TaskUnavailable, WorkflowSelection, workflow_mode
 from ucagent.util.config import discovery_overrides, get_config
+from ucagent.util.workspace_archive import is_workspace_archive_source
 from ucagent.util.workspace_identity import read_workspace_identity, workspace_path
 
 
@@ -27,10 +29,10 @@ def _local_request(request, args):
     opts["cfg_override"] = overrides
     if not request.global_session and any(
             key == "agent_run" or key.startswith("agent_run.") for item in overrides for key in item):
-        raise ValueError("agent_run is assigned by Master. Select the workflow with --agent-mode.")
+        raise ValueError("agent_run is assigned by Master. Select the workflow with --single or --multi.")
     if request.emulate_config or request.global_session or request.temporary_prefix:
         return None
-    if str(opts["workspace"]).startswith(("http://", "https://")) or str(opts["workspace"]).endswith(".tar.gz"):
+    if is_workspace_archive_source(opts["workspace"]):
         return None
     root = workspace_path(opts["workspace"])
     identity = read_workspace_identity(root)
@@ -44,7 +46,7 @@ def _local_request(request, args):
     applications, selected = resolve_application_selection(selectors, search_paths=paths)
     if selected is None:
         if request.source is not None or request.preparation is not None:
-            raise ValueError("--source or --prepare-options requires an application workflow")
+            raise ValueError("SOURCE or --prepare requires an application workflow")
         return None
     owner, workflow = selected
     ref = f"{owner.plugin.name}:{workflow.name}"
@@ -61,8 +63,9 @@ def _local_request(request, args):
     else:
         source = Path(request.source) if request.source else root / opts["dut_name"]
         if not source.is_dir():
-            raise ValueError("Creating a workflow requires --source DUT_DIRECTORY; resume by passing its task directory")
-    config = discovery._user_config_file
+            raise ValueError("Creating a workflow requires run DUT_DIRECTORY; resume by passing its task directory")
+    from ucagent.core.configuration.sources import task_file
+    config = discovery._user_config_file if existing else task_file(discovery, ref, explicit=opts.get("config_file"))
     opts["config_file"] = str(Path(config).resolve()) if config else None
     if paths:
         opts["cfg_override"] = [*opts.get("cfg_override", []), {"plugin.search_paths": [str(p) for p in paths]}]
@@ -99,7 +102,7 @@ def _local_request(request, args):
             if payload["force_stage_index"] is None:
                 del payload["force_stage_index"]
             if request.log_file is not None or request.msg_file is not None:
-                raise ValueError("重启失败：Super log paths are managed per execution. Use --log.")
+                raise ValueError(f"{RESUME_FAILURE}Super log paths are managed per execution. Use --log.")
             if request.log:
                 payload["log"] = True
         if args.loop_msg is not None:
@@ -130,7 +133,7 @@ def claim_worker(worker, args):
     if (identity["dut"] != worker["dut_name"] or args.dut != identity["dut"]
             or workspace_path(args.workspace) != path or args.client_id != worker["client_id"]
             or bool(args.internal_super) != (worker["agent_role"] == "super")
-            or getattr(args, "subcommand", None)):
+            or args.subcommand != "run"):
         raise ValueError("Worker launch arguments do not match the scheduled execution")
     address, key = worker["master"].split()
     response = requests.post(f"http://{address}/api/execution/claim", headers={"X-Access-Key": key},
@@ -199,13 +202,13 @@ def follow(client, task, request):
     cursor = (0, None)
     announced = set()
     pending_since = None
-    interface = request.interface
-    failure = None
+    open_terminal = request.interface != "none"
     while True:
         if task["client_id"] != client_id:
             raise RuntimeError(f"{task_id} was replaced. Inspect execution {client_id} in history.")
         status = task["process_status"]
-        if status != previous:
+        waiting_for_result = request.interface != "none" and not open_terminal
+        if status != previous and not waiting_for_result:
             print(f"{task_id} {status}  {task['workspace_dir']}", file=sys.stderr, flush=True)
             previous = status
         finished = status in {"failed", "stopped"}
@@ -216,7 +219,7 @@ def follow(client, task, request):
                 if address.get("status") == "running" and service not in announced and address.get("port"):
                     print(f"{task_id} {service} http://{address['host']}:{address['port']}", file=sys.stderr, flush=True)
                     announced.add(service)
-        if interface == "none" and (live or finished) and task.get("receipt_required"):
+        if request.interface == "none" and (live or finished) and task.get("receipt_required"):
             cursor = _forward_output(client, task, cursor, live=not finished)
         if finished:
             if task.get("receipt_required") and task.get("evidence_status") not in {"accepted", "missing", "rejected"}:
@@ -227,6 +230,10 @@ def follow(client, task, request):
                 time.sleep(.25)
                 task = client.task(task_id)
                 continue
+            if waiting_for_result:
+                from ucagent.interfaces.terminal.presentation import task_exit_text
+                print(task_exit_text(task_id, client_id, task, Path(task["workspace_dir"]).parent),
+                      file=sys.stderr, flush=True)
             if error := task.get("error") or task.get("launch_error"):
                 failure = task.get("failure") or {}
                 print(f"{task_id}/{client_id} {failure.get('phase', status)}: {error}", file=sys.stderr)
@@ -242,14 +249,11 @@ def follow(client, task, request):
                     return 1
                 return 128 - code if code < 0 else code
             return 1
-        if failure:
-            raise TaskUnavailable(f"Execution status is {status}. Reattach to {task['workspace_dir']}. {failure}")
-        if interface != "none" and task.get("cmd_api", {}).get("status") == "running":
-            from ucagent.interfaces.terminal.remote import attach_terminal
-            failure = attach_terminal(client, task_id, client_id, interface)
-            if not failure:
+        if open_terminal and live:
+            from ucagent.interfaces.terminal.remote import TerminalExit, attach_terminal
+            if attach_terminal(client, task, request.interface, follow_result=True) is TerminalExit.DETACHED:
                 return 0
-            interface = "none"
+            open_terminal = False
             time.sleep(.5)
         else:
             time.sleep(.25)
@@ -274,16 +278,17 @@ def preview_cli(request, args):
     from ucagent.runtime.management.service import WorkflowAdmission
     resolved = _local_request(request, args)
     if resolved is None:
-        raise ValueError("--preview requires a direct workflow")
+        raise ValueError("plan requires a direct workflow")
     root, payload, existing, settings = resolved
     current = MasterTaskClient.discover(root)
     if current:
         if settings:
-            current.local("check-settings", settings)
+            current.local("check-settings", {k: v for k, v in settings.items() if k != "_startup_project_file"})
         if existing:
             _select_execution(current, existing, request.task_options["workspace"], payload)
         return current.local("preview", payload)
-    cfg = get_config(workspace=str(root), config_cwd=str(root), discovery=True, cfg_override=settings)
+    from ucagent.core.configuration.sources import owner_config
+    cfg = owner_config(root, settings)
     admission = WorkflowAdmission(root, cfg)
     if existing:
         from ucagent.runtime.executions import execution_owner
@@ -333,5 +338,5 @@ def submit_cli(request, args):
     try:
         return follow(client, task, request)
     except KeyboardInterrupt:
-        print(f"Detached. Reattach with ucagent attach {shlex.quote(task['workspace_dir'])}", file=sys.stderr)
+        print(f"Detached. Reattach with ucagent attach --path {shlex.quote(task['workspace_dir'])}", file=sys.stderr)
         return 130

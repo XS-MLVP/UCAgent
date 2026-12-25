@@ -77,62 +77,9 @@ def _build_web_console_command(arguments: List[str]) -> str:
     return shlex.join(cmd)
 
 
-def _parse_web_console_spec(spec: str) -> tuple[str, int, str]:
-    """Parse '--web-console [base_url[:port]] [password]' value."""
-    if not spec or str(spec).strip() == "-1":
-        return "localhost", 8000, ""
-    
-    addr_part = spec.strip()
-    password = ""
-    
-    # Support format: [ip[:port]] [password] (space separated)
-    if " " in addr_part:
-        addr_part, password = addr_part.split(" ", 1)
-        password = password.strip()
-        addr_part = addr_part.strip()
-    
-    # Now parse the address part
-    parts = addr_part.split(":", 1)
-    if len(parts) < 2:
-        raise ValueError(
-            f"Invalid --web-console value '{spec}'. Expected format: [base_url[:port]] [password]"
-        )
-    host = parts[0].strip()
-    if not host:
-        raise ValueError(
-            f"Invalid --web-console value '{spec}'. base_url cannot be empty."
-        )
-    port_str = parts[1].strip()
-    try:
-        port = int(port_str)
-    except ValueError as e:
-        raise ValueError(
-            f"Invalid --web-console value '{spec}'. Port must be an integer."
-        ) from e
-    if port == -1:
-        port = 8000
-    elif port < 1 or port > 65535:
-        raise ValueError(
-            f"Invalid --web-console value '{spec}'. Port must be in range 1..65535."
-        )
-    
-    return host, port, password
-
-
 def _resolve_web_console_bind(spec: str) -> tuple[str, int, str]:
-    """Resolve final web-console bind host/port/password with conflict policy."""
-    from ucagent.util.functions import find_available_port, is_port_free
-    host, port, password = _parse_web_console_spec(spec)
-    if ":-1" in str(spec):
-        return host, 0, password
-    if is_port_free(host, port):
-        return host, port, password
-    # Bare '--web-console' uses defaults. If default 8000 is busy, auto-increase.
-    if spec.strip() == "":
-        return host, find_available_port(start_port=port, end_port=65535), password
-    raise ValueError(
-        f"Port {port} on host '{host}' is unavailable for --web-console."
-    )
+    from ucagent.runtime.services import web_console_address
+    return web_console_address(spec, bind_automatically=True)
 
 
 def _read_web_console_capture(path: str, max_bytes: int = 256 * 1024) -> str:
@@ -170,7 +117,7 @@ def _print_web_console_abnormal_exit_output(
 ) -> bool:
     """Replay abnormal child-process output to the parent terminal.
 
-    ``--web-console`` runs the real CLI inside a PTY so its stdout/stderr are
+    ``--ui web`` runs the real CLI inside a PTY so its stdout/stderr are
     normally visible only in the browser.  When startup fails before the
     browser is useful, replay the captured tail so command-line users still see
     the exception and traceback.
@@ -213,9 +160,8 @@ def _serve_web_console(arguments: List[str], *, application: str | None,
     def command(bound_host, bound_port):
         """Publish the actual listener address to the child after an automatic bind."""
         return _build_web_console_command([
-            *([application] if application else []),
-            f"--web-console-session-host={bound_host}", f"--web-console-session-port={bound_port}",
-            *arguments,
+            arguments[0], f"--web-console-session-host={bound_host}", f"--web-console-session-port={bound_port}",
+            *arguments[1:],
         ])
     cleanup_capture = False
     if requested_capture_path:

@@ -24,7 +24,7 @@ def console_servers(tmp_path, monkeypatch):
                            sock="", password="child-secret")
     master = MasterApiServer(workspace=str(tmp_path / "master"), host="127.0.0.1", port=0,
                              sock="", password="master-secret",
-                             cfg=Config({"launch": {"file_browser_roots": [str(tmp_path)]}}).freeze())
+                             cfg=Config({'management': {'file_browser_roots': [str(tmp_path)]}}).freeze())
     try:
         assert cmd.start()[0]
         assert master.start()[0]

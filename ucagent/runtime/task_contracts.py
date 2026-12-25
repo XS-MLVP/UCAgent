@@ -4,22 +4,22 @@ import re
 from typing import Any, Literal, Protocol
 
 from ucagent.core.task.contracts import SuperResumeOptions, WorkflowRequest
-from ucagent.core.task.launch import LaunchArguments, TaskEnvironment
+from ucagent.core.task.launch import ManagedLaunchOptions, TaskEnvironment
 
 
-MANAGED_LAUNCH_FIELDS = LaunchArguments.__annotations__.keys() | WorkflowRequest.model_fields.keys() | {
+MANAGED_LAUNCH_FIELDS = ManagedLaunchOptions.__annotations__.keys() | WorkflowRequest.model_fields.keys() | {
     "agent_role", "workspace_id", "task_id", "client_id", "expected_client_id", "sub_workspace",
     "owner_session_id", "request_id", "submission_key", "submission_request", "submission_source",
     "form_digest", "client_launch", "task_environment", "env", "launch_profile", "profile",
     "application_sources", "source_files", "source_categories", "source_config", "source_config_files",
-    "source_manifest", "source_digest", "upload_root", "config_digest", "business_key",
+    "source_manifest", "source_digest", "config_root", "upload_root", "config_digest", "business_key",
     "preparation_timeout", "resources", "execution_config", "execution_policy", "effective_settings", "settings_digest",
     "failure_count", "service_requests", "output_logs", "auxiliary_workflow",
 }
 
 
 # Only Master constructs these fields after validating an execution request.
-RESUME_INTERNAL = {"switch_config", "resume_state", "resume_fixed", "resume_patch", "resume_parent", "resume_message", "resume_config"}
+RESUME_INTERNAL = {"config_mounts", "managed_defaults", "switch_config", "resume_state", "resume_fixed", "resume_patch", "resume_parent", "resume_message", "resume_config"}
 RESUME_OPTIONS = SuperResumeOptions.model_fields.keys() | {"instruction"}
 _RESUME_TARGET = {"task_id", "workspace_id", "sub_workspace", "submission_key", "expected_client_id",
                   "owner_session_id", "request_id", "retry_preparation"}
@@ -202,6 +202,10 @@ class TaskClient(Protocol):
 
     def review(self, task_id, *, index, expected_revision, message):
         """Approve the selected stage at its observed control revision."""
+        ...
+
+    def notices(self, after, owner):
+        """Read one authorized page of durable workflow facts."""
         ...
 
     def changes(self, after):

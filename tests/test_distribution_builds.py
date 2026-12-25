@@ -121,7 +121,7 @@ from ucagent.core.agent.configuration import resolve_task_configuration
 from ucagent.core.plugins import load_plugin
 from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
 from ucagent.util.config import Config
-from ucagent.util.config import load_yaml_with_env_vars, resolve_workflow_pointer_path
+from ucagent.util.config import load_yaml_with_env_vars
 root = Path(ucagent.__file__).resolve().parent
 assert root == Path.cwd() / 'ucagent'
 assert not ucagent.SOURCE_TREE_RUNTIME
@@ -131,7 +131,7 @@ for name in ('claude', 'codex', 'copilot', 'kilo', 'opencode', 'qwen'):
     if backend.files:
         backend.templates.get_template(f'templates/{name}.json.j2')
 from ucagent.core.plugins import resolve_default_task_workflow
-assert load_yaml_with_env_vars(str(root / 'core/locales/zh.yaml'))['applications'] == ['toffee-ut']
+assert load_yaml_with_env_vars(str(root / 'setting.yaml'))['applications'] == ['toffee-ut']
 workflow = Path(resolve_default_task_workflow())
 assert workflow.is_file() and workflow.is_relative_to(root)
 plugin = load_plugin(str(root / 'applications/ToffeeUT'), check_dependencies=False)
@@ -153,7 +153,7 @@ assert (SPEC / 'Model/schema.yaml').is_file()
 assert DESIGN_TEMPLATE.is_file() and PLAN_TEMPLATE.is_file()
 assert ReadDVSpec().invoke({})['path'] == 'README.md'
 from ucagent.interfaces.cli.arguments import get_args
-assert get_args(['toffee-ut', 'workspace', 'DUT']).applications == ['toffee-ut']
+assert get_args(['run', 'DUT', '--app', 'toffee-ut']).applications == ['toffee-ut']
 """
         result = subprocess.run([sys.executable, "-c", script], cwd=installed,
                                 env={**os.environ, "PYTHONPATH": str(installed), "HOME": str(tmp_path)}, capture_output=True,

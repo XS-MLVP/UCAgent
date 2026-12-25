@@ -33,20 +33,20 @@ def test_cli_web_effective_restart(offline_project):
     invoke(command(root, plugin, config, "multi"))
     client = MasterTaskClient.discover(root)
     first = client.task("task-1")
-    cli = [sys.executable, str(ROOT / "ucagent.py"), "resume", str(root), "task-1"]
-    stage = ["--force-stage-index", "0"]
+    cli = [sys.executable, str(ROOT / "ucagent.py"), "resume", "--root", str(root), "task-1"]
+    stage = ["--from-stage", "0"]
     cfg["multi"]["super"]["delegation"]["max_parallel_subs"] = 6
     config.write_text(yaml.safe_dump(cfg))
     for flags in ([], [*stage, "--override", "output=bad"], [*stage, "--max-subs", "0"],
-                  ["--force-stage-index", "1"], [*stage, "--override", "multi.super.delegation.max_parallel_subs=0"]):
+                  ["--from-stage", "1"], [*stage, "--override", "multi.super.delegation.max_parallel_subs=0"]):
         failed = subprocess.run(cli + flags, cwd=ROOT, text=True, capture_output=True, timeout=30)
         assert failed.returncode != 0 and "重启失败" in failed.stderr, failed.stderr[-500:]
         assert client.task("task-1")["client_id"] == first["client_id"]
     def preview(*flags):
         return json.loads(invoke([*cli, *stage, "--preview", *flags]).stdout)
-    directory = [sys.executable, str(ROOT / "ucagent.py"), first["workspace_dir"], "DUT", *stage, "--preview"]
-    assert json.loads(invoke([*directory, "--log", "--loop-msg", "Check output"]).stdout)["log"] is True
-    for extra in (["--override", "multi.super.launch.loop_msg=changed"], ["--log-file", "run.log"]):
+    directory = [sys.executable, str(ROOT / "ucagent.py"), "resume", "--root", str(root), "task-1", *stage, "--preview"]
+    assert json.loads(invoke([*directory, "--log", "--message", "Check output"]).stdout)["log"] is True
+    for extra in (["--override", "multi.super.execution.loop_msg=changed"], ["--log-file", "run.log"]):
         failed = subprocess.run([*directory, *extra], cwd=ROOT, capture_output=True, text=True, timeout=30)
         assert failed.returncode and "重启失败" in failed.stderr + failed.stdout
     assert preview()["max_subs"] == 4
@@ -56,7 +56,7 @@ def test_cli_web_effective_restart(offline_project):
     assert preview("--config", str(overlay))["max_subs"] == 7
     assert preview("--config", str(overlay), "--max-subs", "2")["max_subs"] == 2
     invoke([*cli, *stage, "--config", str(overlay), "--max-subs", "2", "--log",
-            "--loop-msg", "Verify input @ reset"])
+            "--message", "Verify input @ reset"])
     second = finished(client, first["client_id"])
     path = Path(second["workspace_dir"]) / ".ucagent/ucagent_info.json"
     assert json.loads(path.read_text())["multi_agent"]["previous_result"]["max_parallel_subs"] == 2
@@ -129,8 +129,8 @@ def test_no_loop_starts_controllable_super_without_dispatch(offline_project):
     invoke(command(root, plugin, config, "multi"))
     client = MasterTaskClient.discover(root)
     previous = client.task("task-1")
-    receipt = json.loads(invoke([sys.executable, str(ROOT / "ucagent.py"), "resume", str(root), "task-1",
-                                "--force-stage-index", "0", "--no-loop", "--no-exit-on-completion"]).stdout)
+    receipt = json.loads(invoke([sys.executable, str(ROOT / "ucagent.py"), "resume", "--root", str(root), "task-1",
+                                "--from-stage", "0", "--no-loop", "--no-exit-on-completion"]).stdout)
     assert receipt["client_id"] != previous["client_id"]
     deadline = time.monotonic() + 40
     while time.monotonic() < deadline:
@@ -151,7 +151,7 @@ def test_no_loop_starts_controllable_super_without_dispatch(offline_project):
         assert time.monotonic() < deadline
         time.sleep(.2)
     # A controllable run becomes the base even if the operator stops it before its first turn.
-    preview = json.loads(invoke([sys.executable, str(ROOT / "ucagent.py"), "resume", str(root),
+    preview = json.loads(invoke([sys.executable, str(ROOT / "ucagent.py"), "resume", "--root", str(root),
                                  "task-1", "--preview"]).stdout)
     assert preview["loop"] is False and preview["exit_on_completion"] is False
     assert preview["force_stage_index"] is None

@@ -72,7 +72,7 @@ my-project/
 在包含 `Adder/` 的项目目录运行：
 
 ```bash
-ucagent global --backend opencode --tui --log  # 打开 Global 对话界面，使用 OpenCode 并记录日志
+ucagent global --backend opencode --ui tui --log  # 打开 Global 对话界面，使用 OpenCode 并记录日志
 ```
 
 在 Global 对话框输入：
@@ -97,10 +97,10 @@ cd UCAgent  # 进入仓库根目录，后续源码命令在这里执行
 python3 -m venv .venv  # 在仓库内创建独立的 Python 虚拟环境
 source .venv/bin/activate  # 激活仓库的虚拟环境
 python -m pip install --upgrade pip  # 更新当前虚拟环境的 pip
-python -m pip install .  # 从当前源码安装 UCAgent 及依赖，并注册 ucagent 命令
+python -m pip install -e .  # 从当前源码安装 UCAgent 及依赖，并注册 ucagent 命令
 ```
 
-以上 Make 命令都在仓库根目录执行；每次新开终端后，先进入仓库并激活 `.venv`。Make 会直接运行本地源码，如果修改了源码并想让系统里的 `ucagent` 命令同步更新，再运行一次 `python -m pip install .` 即可。
+每次新开终端时，在仓库根目录执行 `source .venv/bin/activate`。可编辑安装让 `ucagent` 和 Make 命令直接使用当前源码，修改 Python 代码后再次运行命令即可看到更新。
 
 ### 2. 启动验证
 
@@ -122,7 +122,7 @@ make global  # 打开 Global 对话界面，等待输入验证任务
 make test_Adder  # 准备并启动编号为 task-N 的 Adder 单任务
 ```
 
-两个入口默认使用 OpenCode。`make test_Adder` 每次都会新建任务并复制输入。续跑时用 `CWD` 指定完整任务目录，例如 `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'`。Adder 有意保留位宽缺陷；若用例失败，请核对逐例结果和 CASE 报告，区分 DUT 缺陷与安装、构建或仿真器配置问题。更多 Make 参数见 `make help`。
+两个入口默认使用 OpenCode。`make test_Adder` 每次都会新建任务并复制输入。续跑时用 `CWD` 指定完整任务目录，例如 `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--ui tui --loop'`。Adder 有意保留位宽缺陷；若用例失败，请核对逐例结果和 CASE 报告，区分 DUT 缺陷与安装、构建或仿真器配置问题。更多 Make 参数见 `make help`。
 
 ## 工作流选择
 
@@ -136,7 +136,7 @@ make test_Adder  # 准备并启动编号为 task-N 的 Adder 单任务
 
 当前源码默认将新单任务指向 `toffee-ut:ut`（可通过用户配置覆盖）；pip 发布版以安装后的帮助输出为准。使用 Global 时，模型会根据对话意图挑选工作流，上面的提示词已经显式指定了 ToffeeUT。
 
-pip 用户可以通过 `ucagent --list-apps` 查看可用应用，单任务通过 `--application 应用ID:工作流名` 指定；源码仓库的 Make 入口则通过 `APPLICATION` 变量传入：
+pip 用户可以通过 `ucagent apps` 查看可用应用，单任务通过 `--app 应用ID:工作流名` 指定；源码仓库的 Make 入口则通过 `APPLICATION` 变量传入：
 
 ```bash
 make test_Adder APPLICATION=toffee-ut:ut  # 显式选择 ToffeeUT 工作流运行 Adder
@@ -157,7 +157,7 @@ Formal、RTL2Spec、DesignWithPPA、ACT4 等扩展在源码仓库中提供，不
 
 Global 中输入“继续任务 task-1”（替换为实际任务 ID）可恢复暂停任务。单任务控制台使用 `task_status` 查看进度，`loop` 继续。
 
-相同 workspace 用于恢复原项目。另建项目可指定新目录：pip 使用 `ucagent global workspace_B --backend opencode --tui --log`；源码使用 `make global WORKSPACE=workspace_B`。
+相同 workspace 用于恢复原项目。另建项目可指定新目录：pip 使用 `ucagent global --root workspace_B --backend opencode --ui tui --log`；源码使用 `make global WORKSPACE=workspace_B`。
 
 ## TUI 界面与基本操作
 
@@ -178,16 +178,16 @@ Global 中输入“继续任务 task-1”（替换为实际任务 ID）可恢复
 - `Ctrl+左/右`：调整左右面板宽度，也可用鼠标拖动分隔条。
 - `Ctrl+上/下`：调整执行界面的 Console 高度。
 - `Tab`：补全 Console 命令；`↑/↓`：浏览命令历史。
-- `PageUp / PageDown`：翻阅 Console 输出，翻到末尾恢复跟随。单任务输入行获焦时，`Esc` 会清空草稿；帮助打开时先关闭帮助。
+- `PageUp / PageDown`：翻阅 Console 输出，翻到末尾恢复跟随。`Esc` 优先关闭帮助、补全或翻页，子页再按一次返回上一级。
 - `F1` / `Ctrl+T`：在执行界面查看快捷键 / 切换主题。
 - `Ctrl+C`：只取消本会话最近的前台操作。要暂停任务，在 Single 或 Super 中输入 `pause`。
-- `Ctrl+Q`：离开 Global 首页或普通任务 TUI，任务继续运行。在 Global 的任务详情中返回上一级。
+- 在子页按 `Ctrl+Q` 返回上一级，在根页按它回到 Console。
 
 ### 常用交互命令
 
-在 **Global 对话框**中直接描述任务，也可输入 `/agents` 查看 Agent 状态、`/help` 查看命令。输入 `/quit` 离开 Global，已提交的任务继续运行。
+在 **Global 对话框**中直接描述任务，也可输入 `/agents` 查看 Agent 状态、`/help` 查看命令。输入 `/quit` 回到 Console，再输入 `q` 关闭本次 Global，已提交的任务继续运行。
 
-在 **单任务或 Super 的 Console** 中，`task_status` 查看阶段进度，`status` 查看运行统计，`tool_list` 列出工具，`loop` 继续任务，`help` 查看命令。在任务 TUI 中输入 `q` 离开界面，用 `ucagent attach <任务目录>` 重新接入。输入 `shutdown` 结束此次执行。
+在 **单任务或 Super 的 Console** 中，`task_status` 查看阶段进度，`status` 查看运行统计，`tool_list` 列出工具，`loop` 继续任务，`help` 查看命令。在任务根页输入 `q` 回到 Console，再输入 `q` 断开连接，用 `ucagent attach --path <任务目录>` 重新接入。输入 `stop` 结束此次执行。
 
 更多操作见 [TUI 使用说明](https://ucagent.open-verify.cc/content/02_usage/04_tui/)和 [Global Agent 指南](https://ucagent.open-verify.cc/content/02_usage/13_global_agent/)。
 
@@ -196,7 +196,7 @@ Global 中输入“继续任务 task-1”（替换为实际任务 ID）可恢复
 pip 安装后运行：
 
 ```bash
-ucagent ./workspace --as-master  # 启动 Web 管理服务，项目保存在 ./workspace
+ucagent master  # 启动 Web 管理服务，项目保存在 ./workspace
 ```
 
 源码仓库中运行：

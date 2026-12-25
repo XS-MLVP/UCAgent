@@ -36,13 +36,7 @@ class Agent:
     def __init__(self, workspace):
         """Keep tool lists, runtime settings and stage status local to one workspace."""
         self.workspace = str(workspace)
-        self.cfg = Config({"mission": {"name": "Service tests"}, "tools": {},
-                           "mcp_server": {"host": "127.0.0.1", "port": 0, "init_prompt": "Service test"},
-                           "launch": {"file_browser_roots": [str(workspace)],
-                                      "default_args": {"use_zip_workspace": True}},
-                           "cmd_api": {"host": "127.0.0.1", "port": 0, "xpra": {}, "waveform_viewers": {}},
-                           "master_api": {"host": "127.0.0.1", "port": 0,
-                                          "sync_workspace": {"on_stage_complete": True, "on_exit": True}}})
+        self.cfg = Config({'mission': {'name': 'Service tests'}, 'tools': {}, 'services': {'cmd': {'host': '127.0.0.1', 'port': 0, 'xpra': {}, 'waveform_viewers': {}}, 'master': {'host': '127.0.0.1', 'port': 0, 'sync_workspace': {'on_stage_complete': True, 'on_exit': True}}, 'mcp': {'host': '127.0.0.1', 'port': 0, 'init_prompt': 'Service test'}}, 'management': {'file_browser_roots': [str(workspace)]}, 'deployment': {'use_zip_workspace': True}})
         self.tool_list_base = []
         self.tool_list_task = []
         self.tool_list_ext = []
@@ -91,7 +85,7 @@ def test_ready_endpoint_uses_real_port_and_repeated_start_keeps_owner(services):
     assert result["ok"], result
     server = services.get("mcp")
     endpoint = services.require_endpoint("mcp")
-    assert endpoint["port"] > 0 and services.agent.cfg.mcp_server.port == 0
+    assert endpoint["port"] > 0 and services.agent.cfg.services.mcp.port == 0
     assert httpx.get(endpoint["url"] + "/mcp", timeout=2).status_code in {400, 405, 406}
     assert services.start_mcp()["ok"]
     assert services.get("mcp") is server
@@ -521,10 +515,10 @@ def test_stage_and_exit_sync_callbacks_preserve_order_flags_and_failure_isolatio
         assert events == ["save", "stage_complete:review"]
         result = services.sync_workspace_back(reason="manual")
         assert [row["ok"] for row in result] == [False, True]
-        services.agent.cfg.set_value("master_api.sync_workspace.on_stage_complete", False)
+        services.agent.cfg.set_value("services.master.sync_workspace.on_stage_complete", False)
         VerifyStage._sync_workspace_back_on_complete(stage, stage)
         assert events.count("save") == 1
-        services.agent.cfg.set_value("master_api.sync_workspace.on_exit", False)
+        services.agent.cfg.set_value("services.master.sync_workspace.on_exit", False)
         assert services.sync_workspace_back(reason="exit") == []
         exiting = VerifyAgent.__new__(VerifyAgent)
         exiting.cfg = services.agent.cfg
@@ -532,7 +526,7 @@ def test_stage_and_exit_sync_callbacks_preserve_order_flags_and_failure_isolatio
         exiting._sync_workspace_back_on_exit_done = False
         VerifyAgent._sync_workspace_back_on_exit(exiting)
         assert "exit" not in events
-        services.agent.cfg.set_value("master_api.sync_workspace.on_exit", True)
+        services.agent.cfg.set_value("services.master.sync_workspace.on_exit", True)
         exiting._sync_workspace_back_on_exit_done = False
         VerifyAgent._sync_workspace_back_on_exit(exiting)
         VerifyAgent._sync_workspace_back_on_exit(exiting)
@@ -667,9 +661,9 @@ def test_workflow_commands_preserve_owner_and_allow_observer_disconnect(services
     services.agent.runtime_host = SimpleNamespace(workflow_owner_url="http://127.0.0.1:8100")
     observer = "http://127.0.0.1:8200"
     services._clients[observer] = SimpleNamespace(stop=lambda timeout: (True, "closed"), is_running=False)
-    with pytest.raises(ControlError, match="--as-master"):
+    with pytest.raises(ControlError, match="ucagent master"):
         services.execute("master_api_start", {}, None)
-    with pytest.raises(ControlError, match="shutdown"):
+    with pytest.raises(ControlError, match="stop"):
         services.execute("cmd_api_stop", {}, None)
     for argv in ([], ["all"], ["127.0.0.1:8100"], ["http://127.0.0.1:8100"]):
         with pytest.raises(ControlError, match="owner"):

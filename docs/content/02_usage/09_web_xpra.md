@@ -16,7 +16,7 @@ CMD 服务缺少 Xpra 时仍可启动，其他 API 继续可用。管理页会�
 Xpra 沿用 CMD 服务的认证设置。通过 Master 进入时直接打开任务的 **Xpra** 页面。要为受管任务指定独立访问地址和密码，请在启动参数中加入以下选项。
 
 ```text
---export-cmd-api "127.0.0.1:8765 your-password"
+--cmd-api --cmd-listen 127.0.0.1:8765 --cmd-password-file ./cmd.password
 ```
 
 直接访问 `http://127.0.0.1:8765/api/xpra/` 时，使用与其他 CMD API 相同的 Basic 认证（未配置密码时允许无密码访问）；HTML5 页面、静态资源和 WebSocket 同样遵守这一策略，且密码不会写入连接 URL。登录管理页后点击 **Open**，界面会根据 URL 中的会话 ID 自动校验权限并连接，无需再填 Xpra 主机、端口或账号密码；未登录的新浏览器访问时，仍需先完成当前入口的认证。
@@ -28,50 +28,51 @@ Xpra 沿用 CMD 服务的认证设置。通过 Master 进入时直接打开任�
 将以下设置放入 UCAgent 配置文件；字段从当前生效的配置读取，修改文件后重启运行 CMD 服务的 UCAgent：
 
 ```yaml
-cmd_api:
-  xpra:
-    executable: xpra
-    max_sessions: 5
-    terminal_command: [xterm, -e]
-    html_dir: null
-    startup_timeout: 20
-    shutdown_timeout: 5
-    presets:
-      - label: Terminal
-        name: Terminal
-        mode: console
-        command: bash -l
-        cwd: .
-        env: {}
-        idle_timeout: -1
-      - label: Browser
-        name: Browser
-        mode: gui
-        command: chromium --no-first-run --no-default-browser-check about:blank
-        cwd: .
-        env: {}
-        idle_timeout: -1
-      - label: Codex
-        name: Codex
-        mode: console
-        command: codex
-        cwd: .
-        env: {}
-        idle_timeout: -1
-      - label: OpenCode
-        name: OpenCode
-        mode: console
-        command: opencode
-        cwd: .
-        env: {}
-        idle_timeout: -1
-      - label: Qwen Code
-        name: Qwen Code
-        mode: console
-        command: qwen
-        cwd: .
-        env: {}
-        idle_timeout: -1
+services:
+  cmd:
+    xpra:
+      executable: xpra
+      max_sessions: 5
+      terminal_command: [xterm, -e]
+      html_dir: null
+      startup_timeout: 20
+      shutdown_timeout: 5
+      presets:
+        - label: Terminal
+          name: Terminal
+          mode: console
+          command: bash -l
+          cwd: .
+          env: {}
+          idle_timeout: -1
+        - label: Browser
+          name: Browser
+          mode: gui
+          command: chromium --no-first-run --no-default-browser-check about:blank
+          cwd: .
+          env: {}
+          idle_timeout: -1
+        - label: Codex
+          name: Codex
+          mode: console
+          command: codex
+          cwd: .
+          env: {}
+          idle_timeout: -1
+        - label: OpenCode
+          name: OpenCode
+          mode: console
+          command: opencode
+          cwd: .
+          env: {}
+          idle_timeout: -1
+        - label: Qwen Code
+          name: Qwen Code
+          mode: console
+          command: qwen
+          cwd: .
+          env: {}
+          idle_timeout: -1
 ```
 
 | 字段 | 用途 |
@@ -180,7 +181,7 @@ curl -u :your-password \
   "detail": {
     "error_code": "XPRA_SESSION_LIMIT",
     "message": "The maximum number of active Xpra sessions has been reached.",
-    "next_action": "Delete an unused session or increase cmd_api.xpra.max_sessions."
+    "next_action": "Delete an unused session or increase services.cmd.xpra.max_sessions."
   }
 }
 ```

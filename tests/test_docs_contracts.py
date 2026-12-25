@@ -20,24 +20,49 @@ ROOT = Path(__file__).resolve().parents[1]
 CONTENT = ROOT / "docs/content"
 
 
+def test_documented_shell_commands_parse_with_the_public_cli(tmp_path, monkeypatch):
+    """Catch invalid commands in guides and example READMEs without running their workloads."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    pages = [*ROOT.glob("README*.md"), *CONTENT.rglob("*.md"), *ROOT.glob("examples/*/README.md"),
+             *ROOT.glob("ucagent/applications/*/README.md"), *ROOT.glob("ucagent/applications/*/docs/*.md")]
+    invocation = re.compile(r"\s*(?:\$ )?(?:ucagent|\S+/ucagent|python3? (?:-m ucagent|\S*ucagent\.py)) (.+)")
+    commands = set()
+    for page in pages:
+        source = page.read_text(encoding="utf-8")
+        for block in re.findall(r"```(?:bash|sh|shell|console)\n(.*?)```", source, re.DOTALL):
+            for line in block.replace("\\\n", " ").splitlines():
+                match = invocation.fullmatch(line)
+                if not match:
+                    continue
+                argv = shlex.split(match[1], comments=True)
+                try:
+                    args = get_args(argv)
+                except SystemExit as exit:
+                    assert exit.code == 0 and {"--help", "-h", "--version"}.intersection(argv), (page, line)
+                else:
+                    commands.add(args.subcommand)
+    assert {"run", "plan", "master", "global", "config", "apps"} <= commands
+
+
 @pytest.mark.parametrize("locale", ("", ".en"))
 def test_documented_toffeeut_workflow_matches_configuration(locale):
     """Check the documented ToffeeUT defaults against the workflow."""
-    assert load_yaml_with_env_vars(str(ROOT / "ucagent/core/locales/zh.yaml"))["applications"] == ["toffee-ut"]
+    assert load_yaml_with_env_vars(str(ROOT / "ucagent/setting.yaml"))["applications"] == ["toffee-ut"]
     selector = "ucagent/applications/ToffeeUT/src/toffee_ut/workflows/ut.yaml"
     toffeeut = load_yaml_with_env_vars(str(ROOT / selector))
     assert len(toffeeut["stage"]) == 21 and toffeeut["output"] == "ut_project"
     assert toffeeut["runtime_options"]["ut_line_coverage"] is None
     single = (CONTENT / f"01_start/02_normal_mode{locale}.md").read_text(encoding="utf-8")
-    assert "ucagent workspace Adder --source Adder --application toffee-ut:ut --preview" in single
-    assert "ucagent toffee-ut workspace Adder --source Adder --agent-mode single" in single
+    assert "ucagent plan Adder --app toffee-ut:ut" in single
+    assert "ucagent run Adder --app toffee-ut --single" in single
     assert f"`workspace/task-1@Adder@toffee-ut@ut/{toffeeut['output']}/docs/Report.md`" in single
     reference = (CONTENT / f"04_case/toffee_ut/options{locale}.md").read_text(encoding="utf-8")
     stages = reference.split("{#ut-stages}", 1)[1]
     assert re.findall(r"^\| `([a-z_]+)` \|", stages, re.MULTILINE) == [s["name"] for s in toffeeut["stage"]]
     assert "runtime_options.ut_line_coverage" in reference
     assert yaml.safe_load(next(block for block in re.findall(r"```yaml\n(.*?)```", reference, re.S)
-                               if "target_configs:" in block))["launch"]["target_configs"]["toffee-ut:ut"] == "/abs/ut-followup.yaml"
+                               if "target_configs:" in block))["management"]["target_configs"]["toffee-ut:ut"] == "/abs/ut-followup.yaml"
 
 
 @pytest.mark.parametrize("locale", ("", ".en"))
@@ -50,7 +75,7 @@ def test_toffeeut_guides_launch_the_workflows_offered_in_the_overview(locale):
         assert f"]({workflow.name}.md)" in overview
         page = (guides / f"{workflow.name}{locale}.md").read_text(encoding="utf-8")
         commands = re.findall(r"^(?:python -m )?ucagent (.+)$", page.replace("\\\n", " "), re.MULTILINE)
-        selections = [get_args(shlex.split(line)).applications for line in commands if "--agent-mode" in line]
+        selections = [get_args(shlex.split(line)).applications for line in commands if "--single" in line or "--multi" in line]
         assert selections, workflow.name
         for selection in selections:
             if selection == [app.name]:
@@ -66,8 +91,8 @@ def test_global_quickstart_waits_for_input_without_restricting_the_catalog(local
     startup = re.search(r"```bash\n(ucagent .*?)\n```", source, re.DOTALL)
     assert startup, "Missing the Global startup command"
     args = get_args(shlex.split(startup[1].replace("\\\n", " "))[1:])
-    assert args.global_session and args.agent_mode is None and args.backend == "opencode" and args.tui
-    assert args.workspace is None and args.dut is None and args.applications is None
+    assert args.global_session and args.agent_mode is None and args.backend == "opencode" and args.ui == "tui"
+    assert args.workspace == "workspace" and args.dut is None and args.applications is None
     assert args.log
     assert not args.loop and not args.loop_msg
     assert not args.override and not args.plugin
@@ -92,16 +117,15 @@ def test_startup_mcp_examples_select_toffeeut_with_file_tools(page, backends, lo
             tokens = shlex.split(line, comments=True)
             if not tokens or tokens[0] != "ucagent":
                 continue
-            if "--backend" not in tokens and not {"--mcp-server", "--mcp-server-no-file-tools"}.intersection(tokens):
+            if "--backend" not in tokens and "--mcp" not in tokens:
                 continue
             args = get_args(tokens[1:])
-            if not (args.mcp_server or args.mcp_server_no_file_tools or
+            if not (args.mcp in ("full", "restricted") or
                     (args.backend == "opencode" and not args.global_session)):
                 continue
             assert args.applications in (["toffee-ut"], ["toffee-ut:ut"])
-            assert not args.mcp_server_no_file_tools
-            assert bool(args.mcp_server) == (args.backend != "opencode")
-            if args.mcp_server:
+            assert args.mcp == (None if args.backend == "opencode" else "full")
+            if args.mcp:
                 assert not args.loop
             checked.add(args.backend)
     assert checked == backends
@@ -112,7 +136,7 @@ def test_startup_mcp_examples_select_toffeeut_with_file_tools(page, backends, lo
     ("test_Adder", ("BACKEND=",), True, None),
     ("test_multi_Adder", ("BACKEND=", 'PREPARE_OPTIONS={"fixture":"abc"}'), True, None),
     ("test_with_master_Adder", ("BACKEND=", "MASTER_IP=127.0.0.1"), True, None),
-    ("test_Adder", ("BACKEND=codex", "LOOP=", "ARGS=--mcp-server-port -1"), False, "codex"),
+    ("test_Adder", ("BACKEND=codex", "LOOP=", "ARGS=--mcp-port -1"), False, "codex"),
 ))
 def test_documented_make_targets_keep_mcp_and_startup_options(target, variables, loop, backend):
     """Check the real Make recipes and CLI parser without preparing workspaces."""
@@ -120,13 +144,13 @@ def test_documented_make_targets_keep_mcp_and_startup_options(target, variables,
         ["make", "--no-print-directory", "-n", target, "CMD=ucagent", *variables],
         cwd=ROOT, capture_output=True, text=True, check=True, timeout=20,
     )
-    assert result.stdout.count("--source") == 1
+    assert result.stdout.count(" run ") == 1
     launch = result.stdout.split("&& ", 1)[-1].strip()
     commands = shlex.split(launch)
     assert commands and commands[0] == "ucagent", result.stdout
     args = get_args(commands[1:])
-    assert args.dut == "Adder" and args.tui and args.human and args.stream_output
-    assert args.mcp_server and not args.mcp_server_no_file_tools
+    assert args.dut == "Adder" and args.ui == "tui" and args.stream_output
+    assert args.mcp == "full"
     assert bool(args.loop) is loop and args.backend == backend
     assert args.applications == ["toffee-ut:ut"]
     if backend is None:
@@ -140,7 +164,7 @@ def test_documented_make_targets_keep_mcp_and_startup_options(target, variables,
         assert (ROOT / args.workspace).resolve() == ROOT / "workspace"
         assert (ROOT / args.source).resolve() == ROOT / "examples/Adder"
     if target == "test_with_master_Adder":
-        assert args.master == [["127.0.0.1"]] and args.export_cmd_api == ""
+        assert args.master == [["127.0.0.1"]] and args.cmd_api is True
 
 
 @pytest.mark.parametrize("source", sorted(
@@ -285,5 +309,26 @@ def test_adder_quickstarts_use_source_inputs(page, locale, tmp_path, monkeypatch
     if page.endswith("02_normal_mode"):
         assert [bool(args.preview) for args in launches] == [True, False]
     if page.endswith("04_tui"):
-        assert launches[0].tui and not launches[0].loop
+        assert launches[0].ui == "tui" and not launches[0].loop
+    assert not (tmp_path / "workspace").exists()
+
+
+@pytest.mark.parametrize("locale", ["", ".en"])
+def test_reference_examples_and_embedding_choices(locale, tmp_path, monkeypatch):
+    """Parse complete command lines and the inline embedding examples in both guides."""
+    monkeypatch.chdir(tmp_path)
+    reference = (CONTENT / f"02_usage/03_option{locale}.md").read_text()
+    commands = re.findall(r"^ucagent (.+)$", reference, re.MULTILINE)
+    parsed = [get_args(shlex.split(line)) for line in commands]
+    assert {"plan", "run", "global", "master", "tasks", "attach", "resume", "config"} <= {
+        args.subcommand for args in parsed}
+    assert any(args.subcommand == "global" and args.once and args.loop_msg for args in parsed)
+    assert any(args.subcommand == "resume" and args.preview for args in parsed)
+    for page in ("02_usage/01_direct", "02_usage/05_faq", "03_develop/06_tool_list"):
+        text = (CONTENT / f"{page}{locale}.md").read_text()
+        snippets = re.findall(r"`([^`\n]*--embed-tools [^`\n]+)`", text)
+        modes = {get_args(["run", "Example", *shlex.split(snippet)]).embed_tools for snippet in snippets}
+        assert "on" in modes, page
+        if page.endswith("05_faq"):
+            assert modes == {"auto", "on", "off"}
     assert not (tmp_path / "workspace").exists()

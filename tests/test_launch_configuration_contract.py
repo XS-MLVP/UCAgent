@@ -66,7 +66,7 @@ def test_target_file_retains_descendant_declarations(tmp_path, monkeypatch, chil
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("GLOBAL_MODEL_NAME", "global-environment-model")
     parent_file = tmp_path / "parent.yaml"
-    parent_file.write_text("applications: []\nmulti:\n  super:\n    agent: {cmd_timeout: 17}\n    delegation: {max_parallel_subs: 2}\n    launch: {loop: false}\n  sub:\n    agent: {cmd_timeout: 31}\n    prompt: parent-prompt\n")
+    parent_file.write_text("applications: []\nmulti:\n  super:\n    agent: {cmd_timeout: 17}\n    delegation: {max_parallel_subs: 2}\n    execution: {loop: false}\n  sub:\n    agent: {cmd_timeout: 31}\n    prompt: parent-prompt\n")
     parent = resolve_agent_config(get_config(str(parent_file), workspace=str(tmp_path)), "global")
     child_file = tmp_path / "child.yaml"
     child_file.write_text("applications: []\n" + ("multi:\n  super:\n    agent: {cmd_timeout: 19}\n" if child_override else ""))
@@ -79,7 +79,7 @@ def test_target_file_retains_descendant_declarations(tmp_path, monkeypatch, chil
     assert cfg.agent.cmd_timeout == (19 if child_override else 17)
     assert cfg.agent.openai.model_name not in {"global-environment-model", "changed-after-parent-loaded"}
     assert cfg.get_value("multi.super.delegation.max_parallel_subs") == 2
-    assert cfg.get_value("multi.super.launch.loop") is False
+    assert cfg.get_value("multi.super.execution.loop") is False
     sub = resolve_agent_config(cfg, "sub")
     assert sub.agent.cmd_timeout == 31
     assert sub.get_value("multi.sub.prompt") == "parent-prompt"
@@ -134,8 +134,8 @@ def test_global_exit_setting_selects_same_interface(tmp_path, monkeypatch, sourc
     """Interface selection consumes resolved launch settings for both file and CLI input."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     file = tmp_path / "config.yaml"
-    file.write_text("applications: []\n" + ("global:\n  launch: {exit_on_completion: true}\n" if source == "file" else ""))
-    args = ["global", str(tmp_path), "--agent-mode", "multi", "--config", str(file)]
+    file.write_text("applications: []\n" + ("global:\n  execution: {exit_on_completion: true}\n" if source == "file" else ""))
+    args = ["global", "--root", str(tmp_path), "--config", str(file)]
     if source == "cli":
         args.append("--exit-on-completion")
     _, plan, _ = prepare_launch(LaunchRequest(**parse_launch_options(get_args(args))))
@@ -147,8 +147,8 @@ def test_global_message_respects_explicit_loop_choice(tmp_path, monkeypatch, cho
     """Message-triggered work remains available unless an operator explicitly disables it."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     file = tmp_path / "config.yaml"
-    file.write_text("applications: []\nglobal:\n  launch: {loop_msg: configured-work}\n")
-    args = ["global", str(tmp_path), "--agent-mode", "multi", "--config", str(file), "--exit-on-completion"]
+    file.write_text("applications: []\nglobal:\n  execution: {loop_msg: configured-work}\n")
+    args = ["global", "--root", str(tmp_path), "--config", str(file), "--exit-on-completion"]
     if choice:
         args.append(choice)
     _, plan, _ = prepare_launch(LaunchRequest(**parse_launch_options(get_args(args))))
@@ -222,10 +222,10 @@ def test_explanation_reports_effective_message_triggered_loop(tmp_path, monkeypa
     """Explanation and actual Global startup agree when a message implicitly requests work."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     file = tmp_path / "config.yaml"
-    file.write_text("global:\n  launch: {loop_msg: private-test-message}\n")
+    file.write_text("global:\n  execution: {loop_msg: private-test-message}\n")
     report = explain_agent_config(get_config(str(file), workspace=str(tmp_path)), "global")
     rows = {row["field"]: row for row in report["settings"]}
-    assert rows["global.launch.loop"]["value"] is True
-    assert rows["global.launch.loop"]["source"] == str(file)
-    assert rows["global.launch.loop"]["derived_from"] == "global.launch.loop_msg"
-    assert rows["global.launch.loop_msg"]["value"] == "<redacted>"
+    assert rows["global.execution.loop"]["value"] is True
+    assert rows["global.execution.loop"]["source"] == str(file)
+    assert rows["global.execution.loop"]["derived_from"] == "global.execution.loop_msg"
+    assert rows["global.execution.loop_msg"]["value"] == "<redacted>"

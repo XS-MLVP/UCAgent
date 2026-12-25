@@ -10,17 +10,17 @@ ToffeeUT 是 UCAgent 的单元测试应用。一个 DUT 对应一个长期验证
 使用 `uc-toffee[runner]>=2.5.0,<3`。实际编译需要 Picker 及所选仿真器（默认 Verilator）。其他后端和结果查看见[仿真器指南](../../../docs/content/02_usage/15_simulators.md)。
 
 ```bash
-python -m ucagent toffee-ut /abs/workspace MyDUT --source /abs/inputs/MyDUT --output ut_project \
-  --agent-mode single --backend opencode --no-embed-tools --mcp-server --mcp-server-port -1 --loop
+python -m ucagent run /abs/inputs/MyDUT --root /abs/workspace --app toffee-ut --output ut_project \
+  --single --backend opencode --embed-tools off --mcp full --mcp-port -1 --loop
 ```
 
 默认工作流为 `toffee-ut:ut`，默认工程目录为 `ut_project`。首次可通过 `--config` 登记 `runtime_options.ut_documents` 和 `ut_rtl_dirs`（工作区相对路径）。使用 `BuildToffeeDUT` 从真实输入构建，或通过 `ut_dut_package` 接入已有原生 DUT 包。Toffee 初始化工程骨架，ToffeeUT 补充验证规格模板；环境和用例按实际合同实现。
 
 ## 继续已有工程
 
-使用启动时返回的编号任务目录重新打开，例如 `python -m ucagent /abs/workspace/task-1@MyDUT@toffee-ut@ut MyDUT --output ut_project --tui`。工程就是工作区时用 `--output .`。已有 `testbenches/<DUT>/` 工程先核验再沿用，不搬目录、不重写可以复用的规格和测试。只接手部分工作时，可用 `toffee-ut:adopt` 盘点，或在 `ut` 用 `ut_task` 和 `ut_task_stages` 指定范围。
+使用启动时返回的编号任务目录重新打开，例如 `python -m ucagent run --standalone /abs/workspace/task-1@MyDUT@toffee-ut@ut --dut MyDUT --output ut_project --ui tui`。工程就是工作区时用 `--output .`。已有 `testbenches/<DUT>/` 工程先核验再沿用，不搬目录、不重写可以复用的规格和测试。只接手部分工作时，可用 `toffee-ut:adopt` 盘点，或在 `ut` 用 `ut_task` 和 `ut_task_stages` 指定范围。
 
-停止已准备的 Single UT 实例后，在续跑命令中加上 `--application` 选择原地辅助工作流，再指定 CASE。辅助执行保留主任务的验收结果。
+停止已准备的 Single UT 实例后，在续跑命令中加上 `--app` 选择原地辅助工作流，再指定 CASE。辅助执行保留主任务的验收结果。
 
 | 入口 | 操作者提供 | 工作内容 |
 |---|---|---|
@@ -41,4 +41,4 @@ python -m ucagent toffee-ut /abs/workspace MyDUT --source /abs/inputs/MyDUT --ou
 
 查看历史 CASE 时按报告引用的原始运行核对结果。候选通过的范围以实际复验选择为准。
 
-独立复核请先[生成交接目录](docs/examples/case-reports/bug-review.md)，再以它为 `--source` 新建任务。导入其他路径的工程时，先盘点输入并在最终任务目录重新构建和验证本地 DUT 包。工具、权限、入口及开发回归见[开发和运行契约](docs/development.md)。
+独立复核请先[生成交接目录](docs/examples/case-reports/bug-review.md)，再以它为 `ucagent run` 的输入目录 新建任务。导入其他路径的工程时，先盘点输入并在最终任务目录重新构建和验证本地 DUT 包。工具、权限、入口及开发回归见[开发和运行契约](docs/development.md)。

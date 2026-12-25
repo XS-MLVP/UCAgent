@@ -119,6 +119,19 @@ class TaskViews:
                else project_task_status(self.client.task(task_id)))
         return project_super(row)
 
+    def archived_super(self, task_id, client_id):
+        """Return the selected Sub's original parent without borrowing live controls."""
+        if self.session:
+            self.session.require_visible(self.client.task(task_id))
+        task = self.client.history(task_id, client_id=client_id)["task"]
+        if (task["task_id"], task["client_id"], task["agent_role"]) != (task_id, client_id, "super"):
+            raise ValueError("Saved Super belongs to a different execution")
+        if self.session:
+            self.session.require_visible(task)
+        row = project_super(project_task_status({**task, "cmd_api": {}}))
+        row.update(readonly=True, historical=True, connected=False, live_events=False)
+        return row
+
     def super_snapshot(self, task_id, *, previous=None, after="", before="", cache=None):
         """Return a detached detail and the caller's next bounded history cache."""
         try:

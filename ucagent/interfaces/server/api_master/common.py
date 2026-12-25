@@ -14,7 +14,8 @@ from typing import Any, Deque, Dict, List, Optional, Tuple
 from ucagent.core.task.launch import normalize_launch_mode as _normalize_launch_mode
 from ucagent.runtime.task_contracts import safe_task_name as _safe_name  # noqa: F401
 from ucagent.util.config import load_yaml_with_env_vars
-from ucagent.util.functions import find_available_port, is_port_free, replace_bash_var
+from ucagent.util.functions import replace_bash_var
+from ucagent.runtime.services import web_console_address as _resolve_web_console_spec
 from ucagent.util.log import echo_g
 
 
@@ -39,13 +40,13 @@ def validate_task_arguments(args):
     # Only supplemental task options can be appended to a validated worker
     # command. Identity, services and execution policy belong to the form.
     supplemental = {
-        "stream_output", "log", "log_file", "msg_file", "seed", "sys_tips", "ref", "skip", "unskip",
-        "no_write", "gen_instruct_file", "guide_doc_path", "extra_skill_path", "ex_tools",
+        "stream_output", "log", "log_file", "msg_file", "seed", "sys_tips", "ref",
+        "no_write", "gen_instruct_file", "guide_doc_path", "ex_tools",
         "append_py_path", "enable_context_manage_tools", "meta",
     }
     parser = build_argument_parser(discovery=True)
-    # Let argparse resolve aliases, attached short values and combined short flags.
-    # Suppress defaults so only the user's explicit fields are considered.
+    # Parse the run grammar without defaults so inherited preferences do not
+    # count as explicit form arguments, including paired boolean switches.
     for action in parser._actions:
         action.default = argparse.SUPPRESS
     parser._defaults.clear()
@@ -340,7 +341,7 @@ def _config_default_env_keys(config_files: List[str]) -> set:
             data = load_yaml_with_env_vars(config_file) or {}
         except Exception:
             continue
-        configured = data.get("launch", {}).get("default_env", []) if isinstance(data, dict) else []
+        configured = data.get("deployment", {}).get("default_env", []) if isinstance(data, dict) else []
         if not isinstance(configured, list):
             continue
         keys.clear()
@@ -371,7 +372,7 @@ def _config_default_env_bool_literals(config_files: List[str]) -> Dict[str, str]
                 node = yaml.compose(replace_bash_var(fh.read(), os.environ, yaml_quoted=True))
         except Exception:
             continue
-        launch_node = _yaml_mapping_node_value(node, "launch")
+        launch_node = _yaml_mapping_node_value(node, "deployment")
         default_env_node = _yaml_mapping_node_value(launch_node, "default_env")
         if getattr(default_env_node, "id", "") != "sequence":
             continue
@@ -397,7 +398,7 @@ def _workspace_sync_ignore_patterns_from_cfg(cfg: Any) -> List[str]:
     if cfg is None:
         return []
     try:
-        value = cfg.get_value("master_api.sync_workspace.ignore_patterns", [])
+        value = cfg.get_value("services.master.sync_workspace.ignore_patterns", [])
     except AttributeError:
         return []
     value = _plain_config_value(value)
@@ -424,11 +425,11 @@ def _normalize_cluster_master_ip_config(value: Any) -> Any:
         hosts = dict(default_hosts)
         for item in value if isinstance(value, list) else [value]:
             if not isinstance(item, dict):
-                raise ValueError("launch.cluster.master_ip entries must map launch modes to host names")
+                raise ValueError("deployment.cluster.master_ip entries must map launch modes to host names")
             for key, host in item.items():
                 mode = _normalize_launch_mode(key)
                 if not isinstance(host, str) or not host.strip():
-                    raise ValueError(f"Set a host name for launch.cluster.master_ip mode {mode}")
+                    raise ValueError(f"Set a host name for deployment.cluster.master_ip mode {mode}")
                 hosts[mode] = host.strip()
         return hosts
     host = str(value or "").strip()
@@ -442,58 +443,6 @@ def _valid_env_name(name: str) -> bool:
 def _parse_web_terminal_spec(spec: str) -> Tuple[str, int, str]:
     from ucagent.runtime.services import DEFAULT_WEB_TERMINAL
     return _parse_service_spec(spec, *DEFAULT_WEB_TERMINAL)
-
-
-def _resolve_web_console_spec(spec: Any, *, bind_automatically: bool = False) -> Tuple[str, int, str]:
-    """Resolve the requested address, deferring automatic binds to managed child listeners."""
-    raw = "" if spec in (None, True) else str(spec).strip()
-    if not raw or raw == "-1":
-        host = "localhost"
-        port = 8000
-        password = ""
-    else:
-        addr_part = raw
-        password = ""
-        # Support format: [ip[:port]] [password] (space separated)
-        if " " in addr_part:
-            addr_part, password = addr_part.split(" ", 1)
-            password = password.strip()
-            addr_part = addr_part.strip()
-
-        # Parse address part
-        parts = addr_part.split(":", 1)
-        if len(parts) < 2:
-            raise ValueError(
-                "Invalid --web-console value. Expected format: [host[:port]] [password]"
-            )
-        host = parts[0].strip()
-        if not host:
-            raise ValueError(
-                "Invalid --web-console value. host cannot be empty."
-            )
-        try:
-            port = int(parts[1].strip())
-        except ValueError as exc:
-            raise ValueError(
-                "Invalid --web-console value. Port must be an integer."
-            ) from exc
-        if port == -1:
-            port = 0 if bind_automatically else find_available_port(start_port=8000, end_port=65535)
-        elif port < 1 or port > 65535:
-            raise ValueError(
-                "Invalid --web-console value. Port must be in range 1..65535."
-            )
-        elif not is_port_free(host, port):
-            raise ValueError(f"Port {port} on host '{host}' is unavailable for --web-console.")
-    if raw in {"", "-1"}:
-        if bind_automatically:
-            port = 0
-        elif not is_port_free(host, port):
-            port = find_available_port(start_port=port, end_port=65535)
-    if bind_automatically and not port and host.lower() == "localhost":
-        # Multiple localhost addresses can each receive a different ephemeral port.
-        host = "127.0.0.1"
-    return host, port, password
 
 
 def _copy_jsonable(value: Any) -> Any:

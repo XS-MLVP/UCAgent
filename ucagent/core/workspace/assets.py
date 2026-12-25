@@ -423,7 +423,7 @@ def prepare_resources(prepared, *, runtime_hooks=(), plugin_python_import_roots=
             os.makedirs(os.path.dirname(destination), exist_ok=True)
             shutil.copy2(source, destination)
 
-        if prepared.cfg.skill.use_skill:
+        if prepared.cfg.skill.enabled:
             copy_skill_files(prepared.cfg, prepared.workspace,
                              plugin_skill_paths=resolved_plugin_skills)
         template = get_template_path(prepared.cfg.template, prepared.cfg.lang, prepared.template_dir)

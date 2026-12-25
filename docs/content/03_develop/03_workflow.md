@@ -61,25 +61,46 @@ stage:
 
 ## 3. 配置加载和模板变量 {#3-配置加载和模板变量}
 
-配置按以下顺序加载，后面的层覆盖前面的层：
+源码和安装包都从首次调用目录选择 `./config.yaml`。`--config FILE` 替换自动候选，文件必须存在。管理根默认为 `./workspace`。后台 Master 保留项目来源。DUT 内的 config.yaml 默认作为输入数据。include、ref、插件搜索目录和 profile 文件以声明文件为基准。
 
-1. `ucagent/setting.yaml`
-2. `~/.ucagent/setting.yaml`
-3. `ucagent/core/locales/<lang>.yaml`
-4. 任务工作流基线：由 `applications` 选择的应用工作流，或 `workflow_config_file` 指定的文件；该层追加 `mission.prompt.system`、`mission.prompt.tips.always` 和 `mission.prompt.tips.random`
-5. 工作区 `./.ucagent/setting.yaml`
-6. `--config` 指定的文件（未指定时会查找 `config.yaml`）
-7. CLI 参数和 `--override`
+任务在每个作用域内按下列顺序加载，后层覆盖前层。
 
-查找用户配置时，会按启动目录、`~/.ucagent/` 的顺序搜索；相对路径的 `--config` 以启动目录为基准，而不是工作区。如果未指定 `--config` 且找不到 `config.yaml`，则直接沿用其他配置层；显式指定的文件必须存在。无论是源码运行还是安装包运行，都遵循同一套搜索规则，不会额外向上搜索包的父目录，读取其他位置的配置时请传入明确路径。
+1. `ucagent/setting.yaml` 发行默认与 `core/locales/<lang>.yaml` 语言文本
+2. 所选工作流基线，追加 `mission.prompt.system` 和 `mission.prompt.tips` 中的指定提示
+3. `~/.ucagent/setting.yaml` 个人偏好
+4. 管理根的 `management.task_defaults` 与允许继承的父级声明
+5. 选中的项目或任务文件
+6. 任务工作区 `.ucagent/setting.yaml`
+7. 所选 profile 的显式字段
+8. 本次请求的显式设置
 
-`applications` 是启动期应用选择列表，详见[应用选择与组合](09_plugins.md#application-selection)。语言层默认值为 `[toffee-ut]`。纯框架运行时，可省略应用前缀和 `--application`，在工作区配置或 `--config` 文件中设置 `applications: []`，或传 `--override 'applications=[]'`；通过 CLI 显式指定的应用列表会替换配置文件中的列表。
+管理策略按发行默认、个人、项目、管理根、显式管理请求依次覆盖。新建受管任务时，按以下顺序为第 5 层选择**一份文件**。首个声明生效，已声明的文件不存在会报错。
 
-`workflow_config_file` 用于直接指定工作流基线文件（可通过配置键或 API 参数传入），建议传绝对路径，且不能同时选择另一个应用工作流。任务启动入口和 `resolve_task_configuration` 会先在 `ucagent/core/locales/` 下查找相对路径，再从 `ucagent` 包的父目录解析，并支持下文的跨应用引用；直接调用 `get_config(workflow_config_file=...)` 时，相对路径则按进程当前工作目录解析。
+1. 为本次任务显式选择的文件
+2. `management.target_configs` 中对应工作流的文件
+3. `management.profiles.<name>.config`
+4. `management.task_config`
+5. 启动时绑定的项目文件
+
+各作用域内部先按层合并，再按[角色继承规则](../02_usage/11_multi_agent.md#参数归属继承和覆盖)从 `common.agent` 解析到具体角色。`UC_ENV_CMD_BACKEND_EX_ARGS` 等环境变量在声明处提供默认值，更具体的配置可以覆盖或清空它。
+
+| 配置区域 | 管理的内容 |
+| --- | --- |
+| `common.agent`、`single.agent`、`global.agent`、`multi.super.agent`、`multi.sub.agent` | 共享及各角色的后端、连接、限制与模型设置 |
+| `single.execution`、`global.execution`、`multi.super.execution` | 循环启动、初始消息、完成退出与嵌入工具 |
+| `single.direct`、`multi.super.delegation`、`multi.sub.profiles` | Single 交互策略、Super 调度与 Sub 预设 |
+| `skill`、`tools`、`runtime_options` | 工作流能力与运行期开关 |
+| `management` | 工作流目录、任务默认值、启动预设、容量与 Web 启动偏好 |
+| `deployment` | 执行方式、集群、工作区传输与环境变量 |
+| `services`、`ui`、`logging`、`history` | 服务监听、界面、日志和工作区历史 |
+
+`applications` 是启动期应用选择列表，详见[应用选择与组合](09_plugins.md#application-selection)。发行默认值为 `[toffee-ut]`。纯框架运行时，可省略`--app`，在工作区配置或 `--config` 文件中设置 `applications: []`，或传 `--override 'applications=[]'`；通过 CLI 显式指定的应用列表会替换配置文件中的列表。
+
+`workflow_config_file` 用于直接指定工作流基线文件（可通过配置键或 API 参数传入），建议传绝对路径，且不能同时选择另一个应用工作流。文件内的相对路径以声明文件为基准，直接传入 Python API 的相对路径以调用目录为基准。用 `模块名:相对路径` 选择包内工作流时，路径须留在模块目录内。
 
 列表字段（尤其是 `stage`、`checker`、`reference_files`）由后层整体替换。需要复用已有阶段时，可以用下文的 `ref` 和 `expand` 组成所需的完整列表。
 
-管理根默认是 `<启动目录>/workspace`。显式 `--config` 仍遵循上述搜索规则。编号 Single 和 Super 的 `{WORKSPACE}` 都指向各自的任务目录。更换管理根不会改变 `{OUT}` 的名称。详见[任务工作区](../02_usage/15_workspaces.md)。
+编号 Single 和 Super 的 `{WORKSPACE}` 都指向各自的任务目录。更换管理根不会改变 `{OUT}` 的名称。详见[任务工作区](../02_usage/15_workspaces.md)。
 
 常用模板变量：
 
@@ -128,7 +149,7 @@ stage:
 - `$(ref: 文件.yaml::键路径)` 保留目标的 YAML 类型，适用于映射值和列表项。若目标是列表，`ref` 将它作为一个值放入当前位置。
 - `$(expand: 文件.yaml::键路径)` 在列表中使用，将目标列表的元素按原顺序插入当前位置，展开一层。空列表会移除该占位项。
 - 键路径用点分隔映射键，用从零开始的索引访问列表，例如 `stages.review[0].name`。每条指令占据一个完整的 YAML 标量。给指令加上 YAML 引号，指令内部的字符串可以用另一种引号。
-- `./` 和 `../` 从声明该指令的文件目录解析。普通相对路径先查该目录，再查启动目录、`~/.ucagent/` 和当前语言的启动预设目录。也支持绝对路径。
+- 所有相对路径均从声明指令的文件所在目录解析。也支持绝对路径。
 - `$(expand: app1:workflows/shared.yaml::stages.review)` 从应用 `app1` 的 `Plugin.root` 读取。应用 ID 沿用已选应用、安装入口点和 `plugin.search_paths` 的发现规则，引用的文件和符号链接必须留在应用根目录内。注意这种引用只读取配置片段，应用的工作流、工具和运行时 hook 仍由调用方另行启用；发布应用时应把被引用文件作为包数据一起打包。
 - 在目标后追加 `NAME=value` 可覆盖本次渲染的变量值。值按 YAML 类型解析，例如 `CC=123` 为整数、`CC="123"` 为字符串、`FILES=[a.md, b.md]` 为列表。参数右值都在调用方上下文中求值，例如 `SOURCE={DUT}, DUT=Server` 使 `SOURCE` 保留调用方的目标名。覆盖后的值用于文件名、键路径、目标内容和嵌套引用；示例中的 `DUT=Server` 只影响该引用的渲染。
 - 加载时先替换环境变量，再渲染模板，随后取值和组合。工作区、`--config` 和 CLI 覆盖仍按原顺序生效。对 `stage[1]` 的按索引覆盖使用展开后的下标。
@@ -191,9 +212,9 @@ stage:
 要临时改一个参数，可用 `--override` 指定配置路径。例如，在 `examples/MiniWorkflow/` 中，给[两阶段示例](08_mini_example.md)的第一阶段加上人工审核，启动前先准备好 `output/Calculator/README.md`：
 
 ```bash
-PYTHONPATH=. python3 ../../ucagent.py ./output Calculator \
+PYTHONPATH=. python3 ../../ucagent.py run --standalone ./output --dut Calculator \
   --config ./mini.yaml --guide-doc-path ./guide_doc \
-  --override 'stage[0].need_human_check=True' --tui --loop
+  --override 'stage[0].need_human_check=True' --ui tui --loop
 ```
 
 `stage[0]` 指展开引用后配置列表的第一项。检查通过后，在控制台[审核分析文档](../02_usage/02_assit.md#4-强制人工审核)，再进入下一阶段。若要长期增加一个阶段，例如让 Agent 最后再写一份摘要，按[追加阶段示例](08_mini_example.md#增加阶段)修改 YAML，把上一步的产物列为新阶段的输入，并定义检查条件。

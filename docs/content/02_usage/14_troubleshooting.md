@@ -11,7 +11,7 @@
 - 保存最后一次成功操作、首个明确报错以及该次执行（client）的输出路径，而不要只截取最后一句模型回复。
 - 保留 `.ucagent` 目录和原始检查点以便定位，不要直接删除或手动改写回执。分享日志或配置前，务必先剔除完整配置、`connection.json`、API key、MCP token 和客户端登录文件等敏感凭据。
 
-Global 的目录和文件含义见[状态与证据索引](13_global_agent.md#状态与证据索引)；single 模式的操作查询和取消见[运行控制](10_runtime_control.md#4-http-查询和控制)。排查配置问题时，可以在原启动参数后加上 `--explain-config` 核对 Agent 设置与来源（不会启动模型或服务）。
+Global 的目录和文件含义见[状态与证据索引](13_global_agent.md#状态与证据索引)；single 模式的操作查询和取消见[运行控制](10_runtime_control.md#4-http-查询和控制)。排查配置问题时，可以单独运行 `ucagent config explain --role single` 核对 Agent 设置与来源（不会启动模型或服务）。
 
 ## 按失败层次检查
 

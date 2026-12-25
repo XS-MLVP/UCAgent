@@ -62,7 +62,7 @@ class XpraSessionManager:
         self.workspace = Path(workspace).resolve()
         defaults = dict(executable="xpra", max_sessions=5, terminal_command=["xterm", "-e"],
                         html_dir=None, startup_timeout=20, shutdown_timeout=5)
-        self.options = {key: cfg.get_value("cmd_api.xpra." + key, value) if cfg is not None else value
+        self.options = {key: cfg.get_value("services.cmd.xpra." + key, value) if cfg is not None else value
                         for key, value in defaults.items()}
         self._sessions = {}
         self._lock = threading.RLock()
@@ -76,15 +76,15 @@ class XpraSessionManager:
             value = self.options[key]
             valid = type(value) is int if key == "max_sessions" else type(value) in (int, float)
             if not valid or value <= 0 or value != value or value == float("inf"):
-                self._config_error = f"cmd_api.xpra.{key} must be a positive {'integer' if key == 'max_sessions' else 'number'}."
+                self._config_error = f"services.cmd.xpra.{key} must be a positive {'integer' if key == 'max_sessions' else 'number'}."
         terminal = self.options["terminal_command"]
         if not isinstance(terminal, list) or not terminal or any(not isinstance(x, str) or not x or "\0" in x for x in terminal):
-            self._config_error = "cmd_api.xpra.terminal_command must be a nonempty list of command arguments."
+            self._config_error = "services.cmd.xpra.terminal_command must be a nonempty list of command arguments."
         if not isinstance(self.options["executable"], str) or not self.options["executable"] or "\0" in self.options["executable"]:
-            self._config_error = "cmd_api.xpra.executable must name an executable."
+            self._config_error = "services.cmd.xpra.executable must name an executable."
         html_dir = self.options["html_dir"]
         if html_dir is not None and (not isinstance(html_dir, str) or not html_dir or "\0" in html_dir):
-            self._config_error = "cmd_api.xpra.html_dir must be a directory path or null."
+            self._config_error = "services.cmd.xpra.html_dir must be a directory path or null."
         limit = self.options["max_sessions"]
         self.max_sessions = limit if type(limit) is int and limit > 0 else None
 
@@ -100,13 +100,13 @@ class XpraSessionManager:
                       max_sessions=self.max_sessions, diagnostic=None)
         if self._config_error:
             result["diagnostic"] = dict(error_code="XPRA_CONFIG_INVALID", message=self._config_error,
-                                        next_action="Correct cmd_api.xpra in the config and restart the CMD service.")
+                                        next_action="Correct services.cmd.xpra in the config and restart the CMD service.")
             return result
         executable = shutil.which(self.options["executable"])
         result["console_available"] = bool(shutil.which(self.options["terminal_command"][0]))
         if not executable:
             result["diagnostic"] = dict(error_code="XPRA_NOT_FOUND", message="The configured Xpra executable was not found.",
-                                        next_action="Install Xpra or set cmd_api.xpra.executable to its executable path.")
+                                        next_action="Install Xpra or set services.cmd.xpra.executable to its executable path.")
             return result
         try:
             probe = subprocess.run([executable, "--version"], capture_output=True, timeout=3)
@@ -116,7 +116,7 @@ class XpraSessionManager:
             html_dir = self.options["html_dir"]
             if html_dir is not None and not (Path(html_dir).expanduser().resolve() / "index.html").is_file():
                 raise XpraError(503, "XPRA_HTML5_MISSING", "The configured HTML5 directory has no index.html.",
-                                "Install xpra-html5 and correct cmd_api.xpra.html_dir.")
+                                "Install xpra-html5 and correct services.cmd.xpra.html_dir.")
             result["available"] = True
         except XpraError as exc:
             result["diagnostic"] = exc.detail
@@ -205,7 +205,7 @@ class XpraSessionManager:
             terminal[0] = shutil.which(terminal[0])
             if not terminal[0]:
                 raise XpraError(503, "XPRA_TERMINAL_NOT_FOUND", "The configured graphical terminal was not found.",
-                                "Install xterm or configure cmd_api.xpra.terminal_command.")
+                                "Install xterm or configure services.cmd.xpra.terminal_command.")
             argv = terminal + argv
         session = _Session(uuid.uuid4().hex, name or Path(argv[0]).name, mode, command,
                            str(working_dir.relative_to(self.workspace)) or ".", idle_timeout=idle_timeout, actor=actor,
@@ -215,7 +215,7 @@ class XpraSessionManager:
                 raise XpraError(503, "XPRA_STOPPING", "The CMD service is stopping.", "Restart the CMD service before creating sessions.")
             if self.list()["active_count"] >= self.options["max_sessions"]:
                 raise XpraError(409, "XPRA_SESSION_LIMIT", "The maximum number of active Xpra sessions has been reached.",
-                                "Delete an unused session or increase cmd_api.xpra.max_sessions.")
+                                "Delete an unused session or increase services.cmd.xpra.max_sessions.")
             self._sessions[session.id] = session
         try:
             directory = tempfile.TemporaryDirectory(prefix="uca-xpra-", dir="/tmp")
@@ -267,12 +267,12 @@ class XpraSessionManager:
                                     return self._snapshot(session)
                         if response.status == 404:
                             raise XpraError(503, "XPRA_HTML5_MISSING", "Xpra could not serve its HTML5 client.",
-                                            "Install xpra-html5 or set cmd_api.xpra.html_dir to its resource directory.")
+                                            "Install xpra-html5 or set services.cmd.xpra.html_dir to its resource directory.")
                 except (OSError, http.client.HTTPException):
                     pass
                 session.stop_requested.wait(0.1)
             raise XpraError(504, "XPRA_START_TIMEOUT", "Xpra did not become ready before the startup deadline.",
-                            "Inspect log_tail, verify the display/HTML5 installation, or increase cmd_api.xpra.startup_timeout.")
+                            "Inspect log_tail, verify the display/HTML5 installation, or increase services.cmd.xpra.startup_timeout.")
         except (XpraError, OSError) as exc:
             self._stop(session)
             error = exc if isinstance(exc, XpraError) else XpraError(

@@ -146,7 +146,7 @@ common:
       key_name: langchain
 ```
 
-在生成项目目录执行 `python -m ucagent . example --config ./config.yaml --explain-config single`，确认 `agent.backend.key_name` 的值为 `langchain`，再运行 `make check`。这里和下面的 `example` 均换成生成项目的实际示例名。
+在生成项目目录执行 `python -m ucagent config explain agent.backend.key_name --role single --config ./config.yaml`，确认 `agent.backend.key_name` 的值为 `langchain`，再运行 `make check`。下文的 `example` 换成生成项目的实际示例名。
 
 在当前目录按生成的 README 确认示例名。若目录是 `input/example/`，执行 `make run TARGET=example`，也可以按[运行评估](02_evaluate_workflow.md#运行评估)验证。按本例需求，打开 `output/example/document.docx`，对照 `generation_report.json` 和 `validation_report.json` 核对表格、图片和字体。失败时保留返回码和日志。
 
@@ -198,7 +198,7 @@ make WS="$HOME/work/ucagent_tasks/docx/workspace" run
 tmux attach -t ucagent_workflow_builder -r
 ```
 
-只读 attach 不会把按键传给 TUI。要停掉运行，切回可写会话，在 UCAgent 里输入 `shutdown` 并等进程彻底退出；`Ctrl+C` 只会取消前台操作，TUI 里按 `q` 也只是退出界面。别直接删掉 tmux session，以免把子进程和权限守护进程留在后台。
+只读 attach 不会把按键传给 TUI。要停掉运行，切回可写会话，在 UCAgent 里输入 `stop` 并等进程彻底退出；`Ctrl+C` 只会取消前台操作，TUI 里按 `q` 也只是退出界面。别直接删掉 tmux session，以免把子进程和权限守护进程留在后台。
 
 ## 阶段观察表
 

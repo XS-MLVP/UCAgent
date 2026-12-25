@@ -56,7 +56,7 @@ async def test_shutdown_is_explicit_instance_action_from_tui(console):
     operation = console.execute_line("sleep 30").data
     app = VerifyApp(console)
     async with app.run_test() as pilot:
-        app.query_one("#console-input", Input).value = "shutdown"
+        app.query_one("#console-input", Input).value = "stop"
         await pilot.press("enter")
     assert console.host.wait(3)["instance"] == "closed"
     assert console.host.operations.get(operation["id"])["state"] == "cancelled"
@@ -68,9 +68,9 @@ async def test_view_commands_and_help_are_local_and_blank_enter_is_idle(console)
     app = VerifyApp(console)
     async with app.run_test() as pilot:
         app.key_handler.process_command("help q")
-        assert "Leave this terminal view" in console.render_console_entries_since()
-        app.key_handler.process_command("help shutdown")
-        assert "Close the instance. Optional force" in console.render_console_entries_since()
+        assert "Leave this view" in console.render_console_entries_since()
+        app.key_handler.process_command("help stop")
+        assert "Stop the current task gracefully" in console.render_console_entries_since()
         app.key_handler.process_command("sleep 30")
         count = len(console.host.operations.list())
         await pilot.press("enter")

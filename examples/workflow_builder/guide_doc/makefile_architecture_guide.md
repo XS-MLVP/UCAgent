@@ -173,9 +173,9 @@ Python、代理、tmux 以及工作流声明的额外系统工具。`make config
 
 ### 5.3 修改 UCAgent 启动参数
 
-运行目标使用 `"$(WORKFLOW_WORKSPACE)" $(TARGET)`，并按上表传入 `--config`。各目标同时传入 `--output $(OUT)`、`--guide-doc-path ./guide_doc/`、`--append-py-path .` 和动态 `--ex-tools`，以及 `-s` 和 `--mcp-server-port $(MCP_SERVER_PORT)`。`-s` 仅启用流式输出。需要显式启动 MCP 服务时，另加 `--mcp-server`；独立的 `make test_mcp` 使用 `--mcp-server-no-file-tools`。交互目标使用 `--tui`；非交互目标由 `--loop` 和 `--exit-on-completion` 控制。
+运行目标使用 `run --standalone "$(WFB_WORKSPACE)" --dut $(TARGET)`，按目标传入 `--config`、`--output` 和 `--guide-doc-path`。`--stream` 启用流式输出。`--mcp full` 开放完整工具，`--mcp restricted` 排除文件工具，`--mcp-port` 设置端口。交互目标使用 `--ui tui`，非交互目标通过 `--loop` 和 `--exit-on-completion` 控制执行。
 
-`WORKFLOW_WORKSPACE` 默认等于 `$(CURDIR)`。`run`、`run_inc` 和 `smoke` 通过 `"$(PYTHON)" -m ucagent.interfaces.cli.automatic $(UCAGENT) -- "$(WORKFLOW_WORKSPACE)" $(TARGET)` 启动。只有本次任务完成、正常清理并以零状态退出时，自动目标才能成功。
+`run_cli` 通过 `"$(PYTHON)" -m ucagent.interfaces.cli.automatic $(UCAGENT) -- run --standalone "$(WFB_WORKSPACE)" --dut $(TARGET)` 启动。只有本次任务完成、正常清理并以零状态退出时，自动目标才能成功。
 
 需要调整时（例如添加额外的 Python path、修改 loop 行为），直接编辑对应目标的 recipe，但必须保持 `"$(WORKFLOW_WORKSPACE)" $(TARGET)` 这个参数顺序。
 

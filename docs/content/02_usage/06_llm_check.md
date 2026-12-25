@@ -28,7 +28,7 @@ export PASS_SUGGESTION_API_KEY="<api_key>"
 export PASS_SUGGESTION_API_BASE="https://<provider>/v1"
 ```
 
-Fail 和 Pass 分别配置自己的 OpenAI 兼容接口，可以选用与主模型不同的模型或配额。Master 托管任务的环境变量通过 `launch.default_env` 配置，见 [Web Master 使用指南](07_web_master.md)。
+Fail 和 Pass 分别配置自己的 OpenAI 兼容接口，可以选用与主模型不同的模型或配额。Master 托管任务的环境变量通过 `deployment.default_env` 配置，见 [Web Master 使用指南](07_web_master.md)。
 
 同样的配置可以写入项目 YAML：
 

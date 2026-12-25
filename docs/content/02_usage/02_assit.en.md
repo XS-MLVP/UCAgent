@@ -122,7 +122,7 @@ unskip_stage 3
 tool_invoke GoToStage {"index":2}
 ```
 
-`skip_stage` and `unskip_stage` operate on later stages only. `GoToStage` can select a reached, unskipped stage; it does not revalidate old artifacts. See the [CLI options](./03_option.md) for `--skip`, `--unskip`, and `--force-stage-index` at startup.
+`skip_stage` and `unskip_stage` operate on later stages only. `GoToStage` can select a reached, unskipped stage; it does not revalidate old artifacts. See the [CLI options](./03_option.md) for `--skip`, `--unskip`, and `--from-stage` at startup.
 
 ## 6. Common Commands Table
 
@@ -141,9 +141,9 @@ tool_invoke GoToStage {"index":2}
 | `pause` | Request a pause at a safe boundary | `pause` |
 | `help` | View current version commands | `help` |
 | `q` | Leave the current task view | `q` |
-| `shutdown` | Explicitly close the entire instance | `shutdown` |
+| `stop` | Explicitly close the entire instance | `stop` |
 
-In Console and TUI, `q`, `exit` and `quit` leave the current view. In the TUI you can also press `Ctrl+Q`. Use `shutdown` to end the instance. See [runtime control](10_runtime_control.md).
+Enter `q`, `exit`, `quit` or press `Ctrl+Q` at the task root to return to Console. Enter `tui` to reopen it, `q` to disconnect, or `stop` to end the execution. See [runtime control](10_runtime_control.md).
 
 The parameter format for `tool_invoke` is:
 
@@ -167,12 +167,12 @@ tool_invoke RunToffee {"targets":["testbenches/adder/tests/test_adder.py::test_a
 
 The Dashboard, Task, and Agent pages of Master allow viewing logs, stage files, and Diffs, and batch setting HM, Skip, LFail, and LPass. Page operations are similar to local commands in function, but the entry point and permissions are determined by Master configuration; see [Web Master User Guide](./07_web_master.md) for details.
 
-Use `--web-terminal` when you need browser and local terminals at the same time. See the [interface and display options](./03_option.md#interface-and-display) for how it differs from `--web-console`.
+Use `--web-terminal` when you need browser and local terminals at the same time. See the [interface and display options](./03_option.md) for how it differs from `--ui web`.
 
 ## 8. Recovery Principles {#8-recovery-principles}
 
 Keep `.ucagent/`, your inputs, and workflow outputs. Make sure the old instance and any external client have stopped, then reuse the original workspace, target name, workflow, configuration, `--backend`, and `--output`.
 
-To inspect progress first, use `--tui --no-loop` or `--human --no-loop` and check that `init_cmds` and `--icmd` contain no model commands. A direct task without an interface or service still requests one model turn when the loop is off.
+To inspect progress first, use `--ui tui --no-loop` or `--ui console --no-loop` and check that `init_cmds` and `--icmd` contain no model commands. A direct task without an interface or service still requests one model turn when the loop is off.
 
 In the TUI or Console, run `task_status` and `current_tips` to verify the restored stage and remaining work, then enter `loop` or let the external client continue.

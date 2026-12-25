@@ -1,6 +1,6 @@
 ---
 name: ucagent
-description: 帮助用户编写、校验和启动 UCAgent 工作流，或定位阶段和 Checker 问题。适用于创建任务 YAML、配置自定义 Checker 和使用 --emulate-config。
+description: 帮助用户编写、校验和启动 UCAgent 工作流，或定位阶段和 Checker 问题。适用于创建任务 YAML、配置自定义 Checker 和使用 config test。
 ---
 
 # UCAgent 工作流配置
@@ -34,7 +34,7 @@ stage:
 用空后端在临时工作区遍历阶段配置。
 
 ```bash
-ucagent --emulate-config --config task.yaml
+ucagent config test task.yaml
 ```
 
 检查输出中的配置加载、阶段描述和验收反馈。模拟会调用阶段的完成检查，配置中的 Checker 可以执行检查命令。依赖真实输入或交付物的检查，需要在任务工作区验证。
@@ -42,7 +42,7 @@ ucagent --emulate-config --config task.yaml
 将任务资料放入 `workspace/DUT/`，并使用已配置的模型启动任务。以下命令使用 LangChain。
 
 ```bash
-ucagent workspace/ DUT --config task.yaml --backend langchain --tui --loop
+ucagent run --standalone workspace/ --dut DUT --config task.yaml --backend langchain --ui tui --loop
 ```
 
 该命令使用 `workspace/` 作为执行目录，产物在 `workspace/docs/`，状态在 `workspace/.ucagent/`，加 `--log` 后日志在 `workspace/log/`。续跑使用原路径与 DUT。编号任务和 Web Master 的目录布局见[任务工作区](../docs/content/02_usage/15_workspaces.md)。

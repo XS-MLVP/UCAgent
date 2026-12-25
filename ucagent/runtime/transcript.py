@@ -4,7 +4,7 @@ import os
 import re
 from pathlib import Path
 
-from ucagent.util.redaction import REDACTED, redact_config
+from ucagent.util.redaction import REDACTED, public_text, redact_config
 
 
 def event_channel(event):
@@ -26,14 +26,6 @@ def event_channel(event):
             and kind in {"message", "reasoning", "user_input", "call", "result", "tool_detail"})):
         return "message"
     return "console"
-
-
-_CREDENTIAL = re.compile(r"""(?ix)(?:\b(?:password|passwd|secret|authorization|(?:api|access|private)[_-]?key|token)\b["']?\s*[:=]|--(?:password|passwd|token|api-key|access-key|key)(?:\s+|=)|://[^/\s]+@)""")
-
-
-def public_text(text):
-    """Withhold credential-bearing records, including quoted values and command flags."""
-    return REDACTED + "\n" if _CREDENTIAL.search(text) else text
 
 
 def failure_message(error):
@@ -65,7 +57,7 @@ def command_receipt(command, line, result):
     data = redact_config(result)
     value = json.dumps(data, ensure_ascii=False, default=str)
     text = f"ucagent> {line}\n{value}\n"
-    if _CREDENTIAL.search(text):
+    if public_text(text) != text:
         return REDACTED + "\n", None
     return text, {"line": line, "result": data}
 

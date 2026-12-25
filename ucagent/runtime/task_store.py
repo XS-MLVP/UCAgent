@@ -144,6 +144,7 @@ class TaskStore:
             "workspace": row.get("workspace_dir", ""), "business": row.get("task_id", "")})
         self.removed = self.db.collection("removed")
         self.history = self.db.collection("history", encode=self.protect_launch, decode=self.restore_launch, index=self.task_index)
+        self.notices = self.db.collection("notices", index=lambda row: {"owner": row["owner_session_id"]})
         self.displays = self.db.collection("displays", index=lambda row: {"owner": row["task_id"], "client": row["client_id"]})
         self.display_children = self.db.collection("display_children")
         self.budgets = self.db.collection("budgets")
@@ -184,7 +185,7 @@ class TaskStore:
             clients = set()
             row = self.tasks[task_id]
             clients.update(filter(None, (row.get("client_id"), row.get("registered_agent_id"))))
-            for collection in (self.history, self.displays, self.display_children, self.subs):
+            for collection in (self.history, self.displays, self.display_children, self.subs, self.notices):
                 # Slash-delimited keys distinguish task-1 from task-10 and task-11.
                 keys = self.db.connection.execute(
                     "SELECT key FROM records WHERE collection=? AND key>=? AND key<?",
@@ -318,9 +319,72 @@ class TaskStore:
             raise ValueError("Invalid private launch material. Restore the private launch files or submit a new task.")
         return {**saved, **data}
 
+    def _notice(self, task, fact):
+        """Journal a single transition under its original execution and authorization scope."""
+        if not task.get("owner_session_id") or not task.get("request_id"):
+            return
+        key = "/".join((task["task_id"], task["client_id"], fact["event"], fact["source_id"]))
+        if key not in self.notices:
+            self.notices[key] = {**{field: task.get(field) for field in (
+                "task_id", "client_id", "owner_session_id", "request_id", "workflow", "agent_role",
+                "source_workspace", "workspace_dir")}, **fact}
+
+    def receive_notices(self, task, rows):
+        """Validate a whole page before accepting any fact, including delayed relaunch exports."""
+        from ucagent.core.task.notices import WorkflowNotice
+
+        if not isinstance(rows, list) or not 1 <= len(rows) <= 20 or task.get("agent_role") not in {"single", "super"}:
+            raise ValueError("Invalid workflow notice page")
+        notices = [WorkflowNotice.model_validate(row) for row in rows]
+        if any(item.client_id != task["client_id"] for item in notices):
+            raise ValueError("Unknown workflow notice execution")
+        for item in notices:
+            self._notice(task, item.public())
+
+    def _record_outcome(self, task):
+        """Commit process termination and acceptance independently of worker telemetry."""
+        if not task or task.get("process_status") not in {"failed", "stopped"} or not task.get("owner_session_id"):
+            return
+        retirement = None
+        if task.get("launch_mode") == "process":
+            from ucagent.core.task.notices import WorkflowOutbox
+            history_root = self.root / "task_history"
+            directory = history_root / task["task_id"] / task["client_id"]
+            if (directory.resolve() != directory.absolute() or directory.parent.parent != history_root
+                    or directory.name != task["client_id"] or directory.parent.name != task["task_id"]):
+                raise ValueError("Invalid execution history directory")
+            outbox = WorkflowOutbox(directory, task["client_id"])
+            if page := outbox.pending(limit=None):
+                items = list(page.values())
+                for offset in range(0, len(items), 20):
+                    self.receive_notices(task, items[offset:offset + 20])
+                retirement = outbox, page
+        self._notice(task, {"event": "exited", "source_id": task["process_status"],
+                            "process_status": task["process_status"]})
+        if task.get("evidence_status") in {"accepted", "rejected", "missing"}:
+            self._notice(task, {"event": "verification", "source_id": str(task.get("evidence_revision") or 0)
+                                + "-" + task["evidence_status"], "evidence_status": task["evidence_status"],
+                                "task_outcome": task.get("task_outcome")})
+
+        return retirement
+
+    def notice_page(self, after, owner):
+        """Read immutable facts through private management access, never the public task feed."""
+        if type(after) is not int or after < 0 or not isinstance(owner, str) or not owner:
+            raise ValueError("Invalid notice owner or cursor")
+        with self.db.lock:
+            rows = self.db.connection.execute("""
+                SELECT c.seq,r.data FROM changes c JOIN records r
+                ON r.collection=c.collection AND r.key=c.key
+                WHERE c.collection='notices' AND c.deleted=0 AND c.seq>? AND r.owner=?
+                ORDER BY c.seq LIMIT 50""", (after, owner)).fetchall()
+            return {"items": [dict(json.loads(data), sequence=seq) for seq, data in rows],
+                    "cursor": rows[-1][0] if rows else after, "has_more": len(rows) == 50}
+
     def flush(self):
         """Publish pending management mutations in one SQLite transaction."""
         with self.db.lock:
+            retirements = [item for task in self.tasks.dirty.values() if (item := self._record_outcome(task))]
             candidates = set(self._pending_material)
             for collection in (self.tasks, self.history):
                 for key in collection.dirty:
@@ -330,6 +394,8 @@ class TaskStore:
                     if old and old[0]:
                         candidates.add(old[0])
             self.db.flush()
+            for outbox, page in retirements:
+                outbox.acknowledge(page)
             candidates.update(self._pending_material)
             for reference in candidates:
                 used = self.db.connection.execute(

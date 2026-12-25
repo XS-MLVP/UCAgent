@@ -195,7 +195,7 @@ class AgentScreen(Screen):
     BINDINGS = [Binding("escape", "back", "Back", priority=True, key_display="ESC",
                         tooltip="Return to the previous screen"),
                 Binding("ctrl+c", "interrupt", "Cancel foreground operation", priority=True),
-                Binding("ctrl+q", "back", "Back", priority=True, show=False),
+                Binding("ctrl+q", "leave", "Back / Close TUI", priority=True),
                 Binding("f1", "toggle_help", "Help"),
                 Binding("ctrl+t", "choose_theme", "Theme")]
     BINDINGS += [Binding(key, "split_" + direction, show=False, priority=True)
@@ -205,16 +205,17 @@ class AgentScreen(Screen):
     task_width = reactive(84)
     console_height = reactive(13)
 
-    def __init__(self, view, *, title=None):
+    def __init__(self, view, *, title=None, root=False):
         super().__init__()
+        self.is_task_root = root
         self.view = view
         self.title_text = title or (getattr(view, "sub_id", None) or view.task_id)
         self.cursors = {"message": None, "console": None}
         self.stream_id = None
         self._restored_identity = None
         self.result_displayed = None
-        self.history = []
-        self.history_index = 0
+        self.history = view.terminal.history if getattr(view, "terminal", None) else []
+        self.history_index = len(self.history)
         self.refreshing = False
         self._snapshot_lock = asyncio.Lock()
         self.events_refreshing = False
@@ -225,6 +226,7 @@ class AgentScreen(Screen):
         self.key_handler = self
 
     def compose(self):
+        yield Button("Close TUI" if self.is_task_root else "← Back", id="agent-back")
         with Vertical(id="app-container"):
             with Horizontal(id="main-container"):
                 yield AgentTaskPanel(id="task-panel")
@@ -296,7 +298,8 @@ class AgentScreen(Screen):
         if state is None:
             return
         self.query_one("#console-input", Input).value = state["draft"]
-        self.history = state["history"]
+        if not getattr(self.view, "terminal", None):
+            self.history = state["history"]
         self.history_index = len(self.history)
         self.cursors = state["cursors"]
         self.result_displayed = state["result_displayed"]
@@ -355,7 +358,8 @@ class AgentScreen(Screen):
         self.snapshot_data = snapshot
         role = snapshot.get("agent_role", "super").capitalize()
         self.title_text = snapshot.get("display_name") or self.title_text
-        self.title_panel.update(Text(f"{role} · {self.title_text}"))
+        suffix = (f" · {self.view.task_id} · Attempt {snapshot.get('sub_attempt') or 1}" if role == "Sub" else "")
+        self.title_panel.update(Text(f"{role} · {self.title_text}{suffix}"))
         self.task_panel.update_snapshot(snapshot)
         self.query_one(RecoveryPanel).update_snapshot(snapshot)
         self.status_bar.update_snapshot(snapshot)
@@ -438,6 +442,16 @@ class AgentScreen(Screen):
         if (self.events_refreshing or not self._is_current_page() or not self.snapshot_data
                 or self.snapshot_data.get("connection_error")
                 or (self.history_loaded_stream is not None and self.history_loaded_stream == self.stream_id)):
+            return
+        terminal = getattr(self.view, "terminal", None)
+        if terminal:
+            messages = terminal.drain_messages()
+            if messages:
+                self.messages_panel.append_message(messages)
+            text = terminal.drain_output() + terminal.completed_output()
+            if text:
+                terminal.record_console_output(text)
+                self.console_panel.append_output(text, sync_to_console=False)
             return
         self.events_refreshing = True
         stream_id = self.stream_id
@@ -535,10 +549,14 @@ class AgentScreen(Screen):
         self.snapshot_timer.stop()
 
     def command_names(self):
-        if self.snapshot_data.get("agent_role") == "sub": return set()
+        if self.snapshot_data.get("readonly") or self.snapshot_data.get("agent_role") == "sub":
+            return set()
         return {name for row in self.snapshot_data.get("commands", []) for name in (row["name"], *row["aliases"])}
 
     def complete_command(self, text):
+        if getattr(self.view, "terminal", None) and " " in text:
+            terminal = self.view.terminal
+            return terminal.complete(text.removeprefix("/"), terminal.session)
         if " " in text: return []
         prefix = "/" if text.startswith("/") else ""
         names = self.command_names() | {"back", "help", "clear", "quit"}
@@ -554,11 +572,20 @@ class AgentScreen(Screen):
         event.stop()
         text = event.command.strip()
         if not text: return
-        self.history.append(text)
-        self.history[:] = self.history[-100:]
+        if not getattr(self.view, "terminal", None):
+            self.history.append(text)
+            self.history[:] = self.history[-100:]
         self.history_index = len(self.history)
         command = text.removeprefix("/")
-        if command in {"back", "global", "quit", "exit", "q"}: self.action_back(); return
+        if command == "back":
+            self.action_back()
+            return
+        if command in {"q", "quit", "exit"}:
+            self.action_leave()
+            return
+        if command in {"global", "tui"}:
+            self.console_panel.append_output("Use Back or Close TUI to leave this page.\n", sync_to_console=False)
+            return
         if command == "clear": self.console_panel.clear_output(sync_to_console=False); return
         if command in {"subs-next", "subs-previous", "subs-first"} and isinstance(self.view, SuperAgentView):
             self.view.next_subs(first=command == "subs-first", previous=command == "subs-previous")
@@ -568,11 +595,22 @@ class AgentScreen(Screen):
             self.console_panel.echo_command(text, sync_to_console=False)
             history_help = ("/subs-next · /subs-previous · /subs-first: Sub history pages\n"
                             if isinstance(self.view, SuperAgentView) else "")
-            self.console_panel.append_output("Enter a registered command or supplemental instruction. Sub guidance goes to its Super.\n" + history_help + "Esc/back: return · Ctrl-C: cancel foreground operation · pause: pause execution · Ctrl-arrows: resize · F1: shortcuts\n" + ", ".join(sorted(self.command_names())) + "\n", sync_to_console=False)
+            navigation = "q or Ctrl+Q returns to Console." if self.is_task_root else "Esc, back, q or Ctrl+Q returns to the parent."
+            if self.snapshot_data.get("readonly"):
+                actions = "This execution is read-only."
+            elif isinstance(self.view, SubAgentView):
+                actions = "Guidance goes to the Super for this attempt. Use the Super page for controls."
+            else:
+                actions = "Enter a command or supplemental instruction. Ctrl+C cancels foreground work.\n" + ", ".join(sorted(self.command_names()))
+            self.console_panel.append_output(f"{navigation} Ctrl+arrows resize panes. F1 shows shortcuts.\n"
+                                             f"{history_help}{actions}\n", sync_to_console=False)
             return
         try:
             if not self.snapshot_data or self.snapshot_data.get("readonly"):
                 raise ValueError("This task view is read-only; reconnect or relaunch the task to control it")
+            if command.split() and command.split()[0] == "stop":
+                if isinstance(self.view, SubAgentView) or command != "stop":
+                    raise ValueError("Use stop without arguments on the selected Single or Super page.")
             if issue := self.snapshot_data.get("recovery", {}).get("issue"):
                 verb, _, message = command.partition(" ")
                 if text.startswith("/") and verb in {"resume", "reply", "budget"}:
@@ -583,20 +621,27 @@ class AgentScreen(Screen):
                                             {"issue_id": issue["id"], "action": verb, "message": message})
                     self.console_panel.append_output("Action accepted.\n", sync_to_console=False)
                     return
-            await asyncio.to_thread(self.view.submit_input, command if text.startswith("/") else text,
-                                    command=text.startswith("/") or text.split()[0] in self.command_names())
+            result = await asyncio.to_thread(self.view.submit_input, command if text.startswith("/") else text,
+                                             command=text.startswith("/") or text.split()[0] in self.command_names() | {"stop"})
+            if getattr(self.view, "terminal", None) and result:
+                self.console_panel.echo_command(text, sync_to_console=False)
+                self.console_panel.append_output(self.view.terminal.format_result(result) + "\n", sync_to_console=False)
             await self.refresh_events()
         except Exception as error:
             if self.console_panel.is_attached: self.console_panel.append_output(str(error) + "\n", sync_to_console=False)
 
     async def on_button_pressed(self, event: Button.Pressed):
         """Open the action-specific form without changing the task on selection."""
+        if event.button.id == "agent-back":
+            event.stop()
+            self.action_leave()
+            return
         if not (event.button.id or "").startswith("recovery-"):
             return
         event.stop()
         action = event.button.id.removeprefix("recovery-")
         if action == "parent":
-            self.app.open_view(self.view.parent)
+            self.action_leave()
             return
         snapshot = self.snapshot_data
         recovery = snapshot.get("recovery") or snapshot.get("parent_recovery") or {}
@@ -627,14 +672,28 @@ class AgentScreen(Screen):
             client, sub_id = event.node.data
             self.app.open_view(SubAgentView(self.view, sub_id, client_id=client))
 
+    def check_action(self, action, parameters):
+        """Hide the parent shortcut when navigation has reached the selected root."""
+        if action == "back" and self.is_task_root:
+            return bool(self.query("#help-overlay") or (hasattr(self, "input_panel") and (
+                self.input_panel.has_suggestions or self.console_panel._manual_scroll or self.messages_panel._manual_scroll)))
+        return True
+
     def action_back(self):
+        """Escape dismisses local UI before navigating and stays put at the root."""
+        self.action_leave(escape=True)
+
+    def action_leave(self, *, escape=False):
+        """Perform at most one transition per input gesture."""
         if self.query("#help-overlay"):
             self.query("#help-overlay").remove()
+        elif self.messages_panel._manual_scroll:
+            self.messages_panel.action_cancel_scroll()
         elif self.console_panel._manual_scroll:
             self.console_panel.action_exit_page_mode()
         elif self.input_panel.has_suggestions:
             self.input_panel.clear_suggestions()
-        else:
+        elif not escape or not self.is_task_root:
             self.app.close_agent_page()
 
     async def action_interrupt(self):

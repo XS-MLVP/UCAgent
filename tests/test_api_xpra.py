@@ -99,8 +99,7 @@ def xpra_config(tmp_path):
     executable = tmp_path / "xpra-test"
     executable.write_text(FAKE_XPRA.replace("#!/usr/bin/env python3", "#!" + sys.executable), encoding="utf-8")
     executable.chmod(0o700)
-    return Config({"cmd_api": {"xpra": dict(executable=str(executable), startup_timeout=2,
-                                            shutdown_timeout=.3, terminal_command=["/usr/bin/env"])}})
+    return Config({'services': {'cmd': {'xpra': dict(executable=str(executable), startup_timeout=2, shutdown_timeout=0.3, terminal_command=['/usr/bin/env'])}}})
 
 
 @pytest.fixture
@@ -153,7 +152,7 @@ def _start_listener(server):
     ("executable", ""), ("html_dir", [])])
 def test_invalid_configuration_is_an_actionable_optional_feature_error(tmp_path, xpra_config, key, value):
     """Invalid feature settings cannot silently change quotas or command behavior."""
-    xpra_config.cmd_api.xpra.from_dict({key: value})
+    xpra_config.services.cmd.xpra.from_dict({key: value})
     instance = XpraSessionManager(tmp_path, xpra_config)
     status = instance.status()
     assert not status["available"]
@@ -165,12 +164,12 @@ def test_invalid_configuration_is_an_actionable_optional_feature_error(tmp_path,
 
 def test_prerequisite_diagnostics_and_empty_list(tmp_path, xpra_config):
     """Missing binaries and HTML5 files remain distinguishable from no sessions."""
-    xpra_config.cmd_api.xpra.executable = "/no-such-xpra-binary"
+    xpra_config.services.cmd.xpra.executable = "/no-such-xpra-binary"
     instance = XpraSessionManager(tmp_path, xpra_config)
     assert instance.status()["diagnostic"]["error_code"] == "XPRA_NOT_FOUND"
     assert instance.list() == dict(sessions=[], active_count=0, max_sessions=5)
-    xpra_config.cmd_api.xpra.executable = str(tmp_path / "xpra-test")
-    xpra_config.cmd_api.xpra.html_dir = str(tmp_path / "absent-html5")
+    xpra_config.services.cmd.xpra.executable = str(tmp_path / "xpra-test")
+    xpra_config.services.cmd.xpra.html_dir = str(tmp_path / "absent-html5")
     assert XpraSessionManager(tmp_path, xpra_config).status()["diagnostic"]["error_code"] == "XPRA_HTML5_MISSING"
 
 
@@ -271,7 +270,7 @@ def test_start_failures_release_capacity_and_redact_logs(manager, behavior, stat
 
 def test_quota_is_atomic_and_stop_cancels_creation(tmp_path, xpra_config):
     """Parallel listeners cannot overbook or spawn after shutdown snapshots work."""
-    xpra_config.cmd_api.xpra.max_sessions = 1
+    xpra_config.services.cmd.xpra.max_sessions = 1
     instance = XpraSessionManager(tmp_path, xpra_config)
     try:
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -390,7 +389,7 @@ def test_rest_assets_and_structured_validation_use_one_prefix(cmd_server):
 def test_default_presets_cover_terminal_browser_and_code_agents():
     """Ship a GUI browser and console launchers with editable workspace defaults."""
     settings = load_yaml_with_env_vars(str(Path(__file__).resolve().parents[1] / "ucagent/setting.yaml"))
-    presets = settings["cmd_api"]["xpra"]["presets"]
+    presets = settings["services"]["cmd"]["xpra"]["presets"]
     assert [(p["label"], p["command"]) for p in presets] == [
         ("Terminal", "bash -l"),
         ("Browser", "chromium --no-first-run --no-default-browser-check about:blank"),
@@ -408,7 +407,7 @@ def test_presets_publish_only_configured_form_fields_without_starting_xpra(cmd_s
                    "env": {"TERM": "xterm-256color", "PROMPT_HINT": "quoted \"text\"\nnext line"}}]
     if idle_timeout is not None:
         configured[0]["idle_timeout"] = idle_timeout
-    cmd_server.agent.cfg.cmd_api.xpra.from_dict({"presets": configured})
+    cmd_server.agent.cfg.services.cmd.xpra.from_dict({"presets": configured})
     cmd_server._xpra.options["executable"] = "/missing-xpra"
     with TestClient(cmd_server._app) as client:
         client.auth = ("user", cmd_server.password)
@@ -432,8 +431,8 @@ def test_rest_rejects_invalid_idle_seconds(cmd_server, idle_timeout):
     assert cmd_server._xpra.list()["sessions"] == []
 
 
-@pytest.mark.parametrize("cfg", [None, Config(), Config({"cmd_api": {"xpra": {}}}),
-                               Config({"cmd_api": {"xpra": {"presets": []}}})])
+@pytest.mark.parametrize("cfg", [None, Config(), Config({'services': {'cmd': {'xpra': {}}}}),
+                               Config({'services': {'cmd': {'xpra': {'presets': []}}}})])
 def test_empty_or_absent_presets_hide_shortcuts_without_fallback(cmd_server, cfg):
     """Empty or unspecified lists leave manual creation available."""
     cmd_server.agent.cfg = cfg
@@ -448,7 +447,7 @@ def test_empty_or_absent_presets_hide_shortcuts_without_fallback(cmd_server, cfg
     [{"label": "Codex", "command": "codex", "password": "config-secret-value"}]])
 def test_invalid_presets_have_bounded_errors_and_preserve_manual_creation(cmd_server, configured):
     """Malformed shortcut settings never leak values or disable the session API."""
-    cmd_server.agent.cfg.cmd_api.xpra.from_dict({"presets": configured})
+    cmd_server.agent.cfg.services.cmd.xpra.from_dict({"presets": configured})
     with TestClient(cmd_server._app) as client:
         client.auth = ("user", cmd_server.password)
         response = client.get("/api/xpra/presets")
@@ -607,7 +606,7 @@ def test_master_http_and_ws_proxy_auth_prefix_and_credentials(cmd_server, tmp_pa
     port = _start_listener(cmd_server)
     session = cmd_server._xpra.create(sys.executable)
     master = MasterApiServer(workspace=str(tmp_path), host="127.0.0.1", port=0, sock="",
-                                password="master-test-password", cfg=Config({"launch":{"file_browser_roots":[], "default_args": {}}}))
+                                password="master-test-password", cfg=Config({'management': {'file_browser_roots': []}}))
     child = dict(status="running",base_url_internal=f"http://127.0.0.1:{port}",password=cmd_server.password)
     master._tasks["test"] = dict(task_id="test",cmd_api=child,launch_mode="process")
     prefix = f"/{kind}/test/cmd/api/xpra"
@@ -663,7 +662,7 @@ def test_master_http_and_ws_proxy_auth_prefix_and_credentials(cmd_server, tmp_pa
                 pass
         assert error.value.code == 4403
         assert client.get(prefix+"/sessions").status_code == 200
-        cmd_server.agent.cfg.cmd_api.xpra.from_dict({"presets": [{"label": "Proxy shortcut", "command": "codex", "mode": "console"}]})
+        cmd_server.agent.cfg.services.cmd.xpra.from_dict({"presets": [{"label": "Proxy shortcut", "command": "codex", "mode": "console"}]})
         shortcut = client.get(prefix+"/presets")
         assert shortcut.status_code == 200
         assert shortcut.json()["presets"][0]["label"] == "Proxy shortcut"
@@ -840,7 +839,7 @@ def test_sub_viewer_keeps_its_attempt_in_browser_links(cmd_server, tmp_path, pro
     if proxied:
         port = _start_listener(cmd_server)
         service = MasterApiServer(workspace=str(tmp_path / "master"), host="127.0.0.1", port=0, sock="",
-            password="master-test", cfg=Config({"launch": {"file_browser_roots": []}}))
+            password="master-test", cfg=Config({'management': {'file_browser_roots': []}}))
         service._tasks["task-1"] = dict(task_id="task-1", client_id="run-A", launch_mode="process",
             cmd_api=dict(status="running", base_url_internal=f"http://127.0.0.1:{port}", password=cmd_server.password))
         prefix = "/task/task-1/execution/run-A/cmd" + prefix

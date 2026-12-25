@@ -173,14 +173,14 @@ def test_image_refresh_and_child_image_override(swarm_make, image, present, pull
     create = next(call for call in calls if call[:3] == ["docker", "service", "create"])
     assert create[-4] == image
     command = shlex.split(create[-1])
-    args = get_args(command[command.index("--export-cmd-api") - 1:])
+    args = get_args(command[command.index("master"):])
     assert Path(args.workspace).name == "persist"
-    assert args.as_master == "0.0.0.0:8800"
-    cfg = Config({"launch": {"default_args": {}, "cluster": {"image": "old"}}})
+    assert args.listen == "0.0.0.0:8800"
+    cfg = Config({'deployment': {'cluster': {'image': 'old'}}})
     for index, value in enumerate(command):
         if value == "--override":
             cfg.set_values(get_override_dict(command[index + 1]))
-    assert cfg.get_value("launch.cluster.image") == image
+    assert cfg.get_value("deployment.cluster.image") == image
 
 
 def test_failed_image_pull_stops_before_service_creation(swarm_make):

@@ -56,7 +56,7 @@ def main(action):
             if (target.is_symlink() or target.parent.is_symlink() or not target.is_file()
                     or target.read_bytes() != source.read_bytes()):
                 raise SystemExit(f"Expected unchanged prepared input {target}. Check the selected revision and path.")
-        return subprocess.call([*command, str(workspace), *flags])
+        return subprocess.call([*command, "run", "--standalone", str(workspace), *flags])
 
     if workspace is not None:
         raise SystemExit(f"Task {workspace} already exists. Run make resume_baseline or choose a new name.")
@@ -67,7 +67,7 @@ def main(action):
             source.mkdir()
             for name, original in inputs.items():
                 shutil.copyfile(original, source / name)
-        return subprocess.call([*command, str(root), *flags, "--task-name", task_name, "--source", str(source)])
+        return subprocess.call([*command, "run", str(source), "--root", str(root), *flags, "--name", task_name])
 
 
 if __name__ == "__main__":

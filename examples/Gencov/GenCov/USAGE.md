@@ -20,8 +20,8 @@ make -C examples/Gencov gencov_IFU ARGS='--backend langchain'
 通过外部客户端以 MCP 模式运行时，直接启用包含文件工具的 MCP 服务：
 
 ```bash
-python -m ucagent "$workspace" IFU --config examples/Gencov/GenCov/gencov.yaml \
-  --no-loop --override runtime_options.agent_model_enabled=False --tui --no-embed-tools --mcp-server --mcp-server-port -1
+python -m ucagent run --standalone "$workspace" --dut IFU --config examples/Gencov/GenCov/gencov.yaml \
+  --no-loop --override runtime_options.agent_model_enabled=False --ui tui --embed-tools off --mcp full --mcp-port -1
 ```
 
 在 TUI 控制台输入 `mcp_server_status`，等 `state` 为 `ready` 后，用 `endpoint.url` 加 `/mcp` 连接客户端。[Makefile](../Makefile) 的 `gencov_mcp_IFU` 目标会禁用 MCP 文件工具；当前工作流要求用 `ReadTextFile`/`EditTextFile` 读写文件，因此用上面的命令启动。

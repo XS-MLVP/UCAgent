@@ -33,7 +33,7 @@ class ManagementConsole:
             completion="commands"))
         self.registry.register(CommandSpec("status", "Show listeners and managed tasks.", handler=self.status))
         self.registry.register(CommandSpec("quit", "Close this console and its listeners. Tasks continue.",
-            aliases=("exit", "q", "shutdown"), handler=self.shutdown))
+            aliases=("exit", "q"), handler=self.shutdown))
         self.registry.register(CommandSpec("pwd", "Show selected workspace.", owner="management"))
         self.registry.register(CommandSpec("ls", "List saved workspaces or their files.", owner="management",
                                            arguments=(Argument("path", default="."),)))
@@ -112,7 +112,6 @@ class ManagementSession(TerminalState):
         self.host = host
         self.session = CommandSession(host.workspace, repeat=False)
         self.registry = host.registry
-        self._history_writable = False
         host.output.subscribe(self.queue_output, replay=True)
 
     def record_console_command(self, command):

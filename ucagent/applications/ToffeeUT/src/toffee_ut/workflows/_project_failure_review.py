@@ -61,7 +61,7 @@ def prepare_case_context(cfg, context, *, mode):
     cfg.set_value('tools.selected_tools', list(CASE_TOOLS))
     cfg.set_value('tools.mcp_only', True)
     cfg.set_value('manager_tools', [])
-    cfg.set_value('skill.use_skill', False)
+    cfg.set_value('skill.enabled', False)
     scope = hashlib.sha256(json.dumps([project, dut, sorted(bindings)]).encode()).hexdigest()[:24]
     cfg.set_value('vmanager.progress_file', f'toffee-ut-{mode}-{scope}.json')
     cfg.freeze()

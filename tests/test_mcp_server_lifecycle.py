@@ -43,7 +43,7 @@ def _available_port() -> int:
 def _mcp_options(*, file_tools=None, plugin_tools=None):
     """Supply the tools and configuration used by a standalone service."""
     return {"tools": list(plugin_tools or []) + list(file_tools or []),
-            "cfg": Config({"mcp_server": {"init_prompt": "lifecycle test"}, "tools": {}})}
+            "cfg": Config({'tools': {}, 'services': {'mcp': {'init_prompt': 'lifecycle test'}}})}
 
 
 def test_mcp_start_waits_until_http_endpoint_is_reachable():
@@ -436,7 +436,7 @@ def test_embedded_api_start_preserves_shared_uvicorn_logging(tmp_path, kind, sho
     # Importing the SDK may initialize its own logging, so snapshot after imports.
     loggers = [logging.getLogger(name) for name in ('uvicorn', 'uvicorn.error', 'uvicorn.access', 'uvicorn.asgi')]
     before = [(logger.level, tuple(logger.handlers), logger.propagate, logger.disabled) for logger in loggers]
-    cfg = Config({'launch': {'file_browser_roots': []}, 'cmd_api': {'xpra': {}, 'waveform_viewers': {}}})
+    cfg = Config({'services': {'cmd': {'xpra': {}, 'waveform_viewers': {}}}, 'management': {'file_browser_roots': []}})
     if kind == 'cmd':
         pdb = SimpleNamespace(agent=SimpleNamespace(workspace=str(tmp_path), cfg=cfg), stdout=None)
         server = ControlApiServer(Controller(pdb.agent), port=_available_port(), sock=str(short_socket_dir / 'cmd.sock'))

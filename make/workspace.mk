@@ -10,8 +10,8 @@ OUTPUT ?=
 SRC ?= examples
 LOOP ?= --loop
 # Keep stem-dependent values recursive for each DUT target.
-WORKSPACE_ARGS = "$(CWD)/" "$(or $(DUT),$*)" $(if $(filter command line environment override,$(origin CFG)),--config "$(CFG)") $(if $(filter command line environment override,$(origin APPLICATION)),--application "$(APPLICATION)") $(if $(OUTPUT),--output "$(OUTPUT)") $(if $(BACKEND),--backend "$(BACKEND)")
-TASK_ARGS = "$(WORKSPACE)" "$(or $(DUT),$*)" --source "$(SRC)/$*" --config "$(CFG)" --application "$(APPLICATION)" $(if $(TASK_NAME),--task-name "$(TASK_NAME)") --prepare-options '$(subst ','"'"',$(PREPARE_OPTIONS))' $(if $(OUTPUT),--output "$(OUTPUT)") $(if $(BACKEND),--backend "$(BACKEND)")
+WORKSPACE_ARGS = run --standalone "$(CWD)/" --dut "$(or $(DUT),$*)" $(if $(filter command line environment override,$(origin CFG)),--config "$(CFG)") $(if $(filter command line environment override,$(origin APPLICATION)),--app "$(APPLICATION)") $(if $(OUTPUT),--output "$(OUTPUT)") $(if $(BACKEND),--backend "$(BACKEND)")
+TASK_ARGS = run "$(SRC)/$*" --root "$(WORKSPACE)" --dut "$(or $(DUT),$*)" $(if $(filter command line environment override,$(origin CFG)),--config "$(CFG)") --app "$(APPLICATION)" $(if $(TASK_NAME),--name "$(TASK_NAME)") --prepare '$(subst ','"'"',$(PREPARE_OPTIONS))' $(if $(OUTPUT),--output "$(OUTPUT)") $(if $(BACKEND),--backend "$(BACKEND)")
 TASK_CMD = $(CMD) $(TASK_ARGS)
 
 # Workspace assets
@@ -25,13 +25,13 @@ refresh_%: ## Remove copied guide_doc and skills; restart UCAgent to refresh
 # List specialized targets first for Make versions that try patterns in order.
 test_multi_%: MAX_PARALLEL_SUBS ?= 2
 test_multi_%: ## Run a workflow directly with Super and Subs
-	$(TASK_CMD) -s -hm --tui --mcp-server --loop --agent-mode multi --max-subs $(MAX_PARALLEL_SUBS) --no-embed-tools --log $(ARGS)
+	$(TASK_CMD) --stream --ui tui --mcp full --loop --multi --max-subs $(MAX_PARALLEL_SUBS) --embed-tools off --log $(ARGS)
 
 test_with_master_%: ## Prepare a numbered Single task and connect it to MASTER_IP
-	$(TASK_CMD) -s -hm --tui --mcp-server $(LOOP) --master $(MASTER_IP) --export-cmd-api $(ARGS)
+	$(TASK_CMD) --stream --ui tui --mcp full $(LOOP) --connect-master $(MASTER_IP) --cmd-api $(ARGS)
 
 test_%: ## Prepare a numbered Single task and run verification in the TUI
-	$(TASK_CMD) -s -hm --tui --mcp-server $(LOOP) $(ARGS)
+	$(TASK_CMD) --stream --ui tui --mcp full $(LOOP) $(ARGS)
 
 continue_%: ## Resume a numbered task by setting CWD to its task directory
 	@if [ "$(origin CWD)" != "command line" ] && [ "$(origin CWD)" != "environment" ]; then \

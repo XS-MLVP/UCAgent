@@ -81,14 +81,14 @@ def test_launcher_dry_run_and_immutable_configuration(tmp_path, monkeypatch, cap
     command = banner["command"]
     assert banner["input_file"] == str(source) and len(banner["configuration"]["assets"]) == 9
     assert not (tmp_path / "run").exists()
-    assert command[1] == str(tmp_path / "run/<task-directory>")
+    assert command[command.index("--standalone") + 1] == str(tmp_path / "run/<task-directory>")
     calls = []
     def child(argv, **kwargs):
         """The full public configuration is visible before starting or resuming the child."""
         output = capsys.readouterr().out
         launched = json.loads(output)
         assert "must-not-appear-in-banner" not in output
-        task = Path(argv[1])
+        task = Path(argv[argv.index("--standalone") + 1])
         assert task == tmp_path / f"run/task-1@Sstc@act4@{workflow}"
         assert argv == launched["command"] == [part.replace("<task-directory>", task.name) for part in command]
         assert launched["configuration"] == {**banner["configuration"], "workspace": str(task)}
@@ -96,17 +96,17 @@ def test_launcher_dry_run_and_immutable_configuration(tmp_path, monkeypatch, cap
         parsed = get_args(argv[1:])
         assert parsed.applications == [f"act4:{workflow}"]
         assert parsed.backend == "codex" and parsed.loop and parsed.exit_on_completion
-        assert parsed.mcp_server_no_file_tools
+        assert parsed.mcp == "restricted"
         calls.append(argv)
         return 0
 
     monkeypatch.setattr(run_config.subprocess, "call", child)
     assert run_config.main([str(source)]) == 0
-    task = Path(calls[0][1])
+    task = Path(calls[0][calls[0].index("--standalone") + 1])
     snapshot = yaml.safe_load((task / ".ucagent/act4-run.yaml").read_text())
     assert snapshot["act4_run"]["workspace"] == str(task)
     assert snapshot["act4_run"]["assets"]["tests"]["mode"] == "improve"
-    assert snapshot["skill"]["use_skill"] is False
+    assert snapshot["skill"]["enabled"] is False
     assert run_config.main([str(source)]) == 0
     source.write_text(yaml.safe_dump({**request_data(), "assets": {"tests": {"mode": "regenerate"}}}))
     for options in (["--print-command"], []):
@@ -164,10 +164,10 @@ def test_direct_start_shows_public_arguments_only(tmp_path, monkeypatch, capsys,
     settings = run_config.resolve_run_config({**request_data(), "workflow": workflow}, tmp_path)
     context = {"DUT": settings["suite"], "WORKSPACE": settings["workspace"], "OUT": settings["output"]}
     cfg = Config({"act4_run": settings, "template_overwrite": {"PROJECT": project}, "api_key": "not-public"})
-    monkeypatch.setattr("sys.argv", ["ucagent", "--backend", "codex", "--loop", "--mcp-server-port=-1", "--config-override", "token=not-public"])
+    monkeypatch.setattr("sys.argv", ["ucagent", "run", "DUT", "--backend", "codex", "--loop", "--mcp-port=-1", "--override", "token=not-public"])
     validate_input_paths(cfg, context)
     output = capsys.readouterr().out
-    assert '"--backend": "codex"' in output and '"--mcp-server-port": "-1"' in output and "not-public" not in output
+    assert '"--backend": "codex"' in output and '"--mcp-port": "-1"' in output and "not-public" not in output
     monkeypatch.setenv("ACT4_ANNOUNCED_CONFIG", str(tmp_path / "run/.ucagent/act4-run.yaml"))
     validate_input_paths(cfg, context)
     assert '"configuration":' not in capsys.readouterr().out

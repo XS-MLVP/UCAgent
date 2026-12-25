@@ -79,6 +79,10 @@ class Client(MasterTaskClient):
                 and row["process_status"] not in {"stopped", "failed"} and not row.get("task_outcome")]
         return {"active": len(rows), "waiting_human": sum(row.get("execution") == "waiting_human" for row in rows)}
 
+    def notices(self, after, owner):
+        """Read one authorized page of durable workflow facts."""
+        return {"items": [], "cursor": after, "has_more": False}
+
     def changes(self, after):
         """Expose test mutations as idempotent observations without launching work."""
         from ucagent.runtime.agent_view import task_summary

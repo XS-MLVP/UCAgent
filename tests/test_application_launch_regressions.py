@@ -126,7 +126,7 @@ def test_relaunch_recovers_saved_application_composition(tmp_path, monkeypatch, 
 def test_cluster_preserves_local_providers_and_import_roots(sample, tmp_path, monkeypatch, mode, mounted):
     """Each container executor receives exact providers with visible project and sibling paths."""
     mounts = [{"source": str(tmp_path), "target": str(tmp_path)}] if mounted else []
-    cfg = Config({"launch": {"cluster": {"extra_mounts": mounts}}}).freeze()
+    cfg = Config({'deployment': {'cluster': {'extra_mounts': mounts}}}).freeze()
     server = MasterApiServer(workspace=str(tmp_path / "master"), cfg=cfg)
     monkeypatch.setattr(server, "_append_cluster_launch_debug", lambda *args: None)
     try:
@@ -146,7 +146,7 @@ def test_cluster_preserves_local_providers_and_import_roots(sample, tmp_path, mo
             assert any(root.is_relative_to(Path(target)) and
                        Path(source) / root.relative_to(target) == root for source, target in context["mounts"])
         assert len(context["mounts"]) == (1 if mounted else 2)
-        assert "--application" in context["command"]
+        assert "--app" in context["command"]
     finally:
         server.stop()
 
@@ -189,17 +189,18 @@ def test_cluster_keeps_installed_provider_without_host_mount(sample, tmp_path, m
 
 @pytest.mark.parametrize("mode", ["docker", "docker_swarm", "k8s"])
 def test_cluster_worker_grant_stays_out_of_commands_and_diagnostics(tmp_path, mode):
-    server = MasterApiServer(workspace=str(tmp_path / "master"), cfg=Config({"launch": {}}).freeze())
+    server = MasterApiServer(workspace=str(tmp_path / "master"), cfg=Config({}).freeze())
     try:
         workspace = tmp_path / "task"
         workspace.mkdir()
         grant = {"task_id": "task-1", "client_id": "run-1", "agent_role": "single",
                  "master": "master:8000 fixture-grant", "workspace": str(workspace),
-                 "launch_config": {"layers": [], "overrides": [{"skill.use_skill": False}]}}
+                 "launch_config": {"layers": [], "overrides": [{"skill.enabled": False}]}}
         log = tmp_path / "diagnostic.txt"
         task = {"task_id": "task-1", "cli_args_structured": {"worker": grant},
                 "stdout_log_path": str(log), "resolved_command": [
-                    "python", "ucagent.py", str(workspace), "DUT", "--master", "observer:8765", "fixture-observer"]}
+                    "python", "ucagent.py", "run", "--standalone", str(workspace), "--dut", "DUT",
+                    "--connect-master", "observer:8765", "--override", "agent.api_key=fixture-observer"]}
         context = server._cluster_launch_context(task, {}, {"workspace_dir": str(workspace)}, mode)
         assert json.loads(context["env"]["UCAGENT_CLUSTER_WORKER"]) == grant
         assert "fixture-grant" not in str(context["command"])

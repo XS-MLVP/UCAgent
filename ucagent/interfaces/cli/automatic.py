@@ -62,11 +62,10 @@ def _verify_receipt(stream, expected, pid):
 
 def run(command, arguments, log=None):
     """Require a normal process exit and exactly one matching receipt, independently of stdout."""
-    parser = argparse.ArgumentParser(allow_abbrev=False, add_help=False)
-    parser.add_argument("workspace")
-    parser.add_argument("dut")
-    parser.add_argument("--config", required=True)
-    args, _ = parser.parse_known_args(arguments)
+    from ucagent.interfaces.cli.arguments import get_args
+    args = get_args(arguments)
+    if args.subcommand != "run":
+        raise ValueError("Automatic verification requires run")
     expected = dict(identity=completion_identity(args.workspace, args.dut, args.config, arguments), nonce=secrets.token_hex(24))
     with tempfile.TemporaryFile() as stream:
         payload = json.dumps(expected).encode() + b"\n"
@@ -100,7 +99,7 @@ def main():
     parser.add_argument("--log")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     if "--" not in sys.argv:
-        parser.error("expected COMMAND -- WORKSPACE DUT --config FILE")
+        parser.error("expected COMMAND -- run SOURCE [--config FILE]")
     boundary = sys.argv.index("--")
     options = parser.parse_args(sys.argv[1:boundary])
     if not options.command:

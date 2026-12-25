@@ -1,6 +1,7 @@
 """Persistent Global conversations referencing tasks owned by the shared Master."""
 from __future__ import annotations
 
+from ucagent.core.locales import RESUME_FAILURE
 import copy
 from contextlib import contextmanager
 from ucagent.core.orchestration import policy
@@ -107,6 +108,21 @@ class GlobalSession:
             with self.lock:
                 self.delivery = None
 
+    def _current_notification(self, event_id):
+        """A queued state change can become historical before the model acts on it."""
+        from ucagent.runtime.task_contracts import TaskNotFound
+
+        task_id = event_id.partition(":")[0]
+        reference = self.references.get(task_id)
+        if not reference or reference.get("deleted"):
+            return False
+        try:
+            row = self._session_status(project_task_status(self.client.task(task_id)))
+        except TaskNotFound:
+            return False
+        return (row["orchestrated"] and self._visible(row)
+                and event_id == self._notification_key(row, reference))
+
     def dispatch(self, action, **arguments):
         """Route a tool call through a fixed surface using only session-owned authority."""
         queries = {"list_duts": self.list_duts, "list_agents": self.list_agents,
@@ -122,7 +138,9 @@ class GlobalSession:
             raise ValueError("Unknown Global action")
         with self.lock:
             delivery = self.delivery
-            denied = policy.turn_authorization(action, delivery)
+            current = bool(action == "start_workflow" and delivery and delivery["event_id"]
+                           and self._current_notification(delivery["event_id"]))
+            denied = policy.turn_authorization(action, delivery, current_notification=current)
             if denied:
                 return denied
             if self.closed:
@@ -170,11 +188,11 @@ class GlobalSession:
                     self.host.request_shutdown("global_reconciliation_failed", exit_code=1)
                 return
 
-    def submit_input(self, text, *, session_id=None):
+    def submit_input(self, text, *, session_id=None, once=False):
         """Queue a durable user request in the existing single model-operation owner."""
         if self.inbox is None:
             raise RuntimeError("Global conversation runtime is not attached")
-        return self.inbox.submit(text, session_id=session_id)
+        return self.inbox.submit(text, session_id=session_id, once=once)
 
     def cancel_turn(self, operation_id, *, session_id):
         """Interrupt only the Global conversation turn observed by this operator."""
@@ -188,6 +206,10 @@ class GlobalSession:
     def _source_exclusions(self):
         """Exclude registered managed outputs from DUT discovery and source fingerprints."""
         self.duts.excluded_paths = workspace_exclusions(self.workspace, self.client.workspaces())
+
+    def visible_task(self, row):
+        """Filter a complete Master summary without consulting a closed session database."""
+        return bool(row.get("workflow") and self._visible(row))
 
     def _visible(self, row, *, sub_id=None):
         """Keep model tools within the selected workflow catalog and authorized source roots."""
@@ -209,7 +231,13 @@ class GlobalSession:
         roots = self.duts.roots
         return any(source.is_relative_to(root) for root in roots)
 
-    def start_workflow(self, request, *, request_id="operator", control_id=None, continuation_message=None, applications=None, plugins=(), allow_continue=True):
+    def _task_file(self, workflow, profile):
+        from ucagent.core.configuration.sources import select_task_file
+        default = self.cfg.get_value("management.task_config") if self.cfg is not None else None
+        return select_task_file(self.settings.launch.target_configs.get(workflow), profile.config,
+                                default, self.config_file)
+
+    def start_workflow(self, request, *, request_id="operator", control_id=None, continuation_message=None, applications=None, plugins=(), allow_continue=True, initial_options=None):
         """Reuse one compatible task by default, continuing exited work through Master relaunch."""
         if self.closed:
             raise RuntimeError("Global session is closing")
@@ -236,12 +264,12 @@ class GlobalSession:
         schema = getattr(entry.workflow, "preparation_schema", None) or PreparationOptions
         options = schema.model_validate(spec.preparation).model_dump(exclude_unset=True)
         profile = self.settings.launch.profiles[spec.launch_profile]
+        from ucagent.core.task.profiles import initial_profile
+        profile = initial_profile(profile, initial_options)
         from ucagent.core.agent.settings import child_launch_config
         parent_cfg = self.cfg
         execution_config = child_launch_config(parent_cfg, spec.agent_mode) if parent_cfg is not None else {"layers": [], "overrides": []}
-        config = self.settings.launch.target_configs.get(spec.workflow) or profile.config or self.config_file
-        if config and not Path(config).is_absolute():
-            config = str((self.workspace / config).resolve())
+        config = self._task_file(spec.workflow, profile)
         applications = list(applications) if applications is not None else [spec.workflow]
         identity = {"agent_mode": spec.agent_mode, "applications": applications, "plugin": list(plugins), "workflow": spec.workflow, "source_workspace": str(source), "dut_name": dut,
                     "preparation": options, "config": config, "override": profile.config_overrides(spec.agent_mode),
@@ -315,7 +343,7 @@ class GlobalSession:
             self.save()
         return self.agent_status(task["task_id"])
 
-    def start_initial_task(self, *, workflow, dut_name, agent_mode="multi", task_name=None, preparation=None, source_workspace=None, instruction=None, applications=None, plugins=()):
+    def start_initial_task(self, *, workflow, dut_name, agent_mode="multi", task_name=None, preparation=None, source_workspace=None, instruction=None, applications=None, plugins=(), initial_options=None):
         """Resolve a CLI task with the same default reuse rule as model tool calls."""
         with self.lock:
             self.startup_sequence += 1
@@ -325,7 +353,7 @@ class GlobalSession:
             source_workspace=source_workspace,
             preparation=preparation if preparation is not None else {},
             instruction=instruction or f"Verify {dut_name} with {workflow}."), request_id=request_id, control_id=request_id,
-            continuation_message=instruction or "", applications=applications, plugins=plugins)
+            continuation_message=instruction or "", applications=applications, plugins=plugins, initial_options=initial_options)
 
     def context_tasks(self, request_id=None):
         """Inject a bounded set of request-related/current facts; explicit tools query other history."""
@@ -475,16 +503,16 @@ class GlobalSession:
         """Request a new execution with only explicit, user-authorized settings."""
         from ucagent.runtime.task_contracts import validate_resume_options
         if options is not None and not isinstance(options, dict):
-            raise ValueError("重启失败：Expected a mapping of options")
+            raise ValueError(f"{RESUME_FAILURE}Expected a mapping of options")
         options = {**(options or {}), **changes}
         if message != "":
             if "instruction" in options:
-                raise ValueError("重启失败：Supply guidance once")
+                raise ValueError(f"{RESUME_FAILURE}Supply guidance once")
             options["instruction"] = message
         try:
             validate_resume_options(options)
         except ValueError as error:
-            raise ValueError(f"重启失败：{error}") from error
+            raise ValueError(f"{RESUME_FAILURE}{error}") from error
         message = options.pop("instruction", "")
         if "config" in options:
             options["config"] = str((self.workspace / Path(options["config"]).expanduser()).resolve())
@@ -506,7 +534,7 @@ class GlobalSession:
                 raise ValueError("Execution changed. Reopen the task.")
             policy.authorize_control(row, request_id)
             if intent == "resume" and row["agent_role"] != "super":
-                raise ValueError("重启失败：Select a Super task.")
+                raise ValueError(f"{RESUME_FAILURE}Select a Super task.")
             if row.get("agent_role") == "single" and not row["orchestrated"]:
                 return self._control_single(row, "continue", message, request_id, key, control_id)
             previous = self.controls.get(key)
@@ -520,7 +548,7 @@ class GlobalSession:
             exited = row["process_status"] in {"stopped", "failed"}
             if intent == "resume" and not exited:
                 return {**row, "accepted": False, "duplicate": False, "error_code": "RESUME_FAILED",
-                        "error": "重启失败：Super process has not exited.",
+                        "error": f"{RESUME_FAILURE}Super process has not exited.",
                         "next_action": "Use Continue for a live process or wait for the process to exit."}
             if intent == "continue" and row["agent_role"] == "super" and exited:
                 raise ValueError("Super has exited. Use /resume TASK_ID or ResumeWorkflowTask.")
@@ -571,20 +599,20 @@ class GlobalSession:
                            "retry_preparation": bool(preparation and preparation.get("status") != "ready")}
                 if row["agent_role"] == "super":
                     if payload["retry_preparation"] and options:
-                        raise ValueError("重启失败：Retry preparation before changing launch options.")
+                        raise ValueError(f"{RESUME_FAILURE}Retry preparation before changing launch options.")
                     payload.update(options or {})
                     if continuation["message"] and not payload["retry_preparation"]:
                         payload["instruction"] = continuation["message"]
                 else:
                     from ucagent.core.agent.settings import child_launch_config
                     profile = self.settings.launch.profiles[row.get("launch_profile", "standard")]
-                    config = self.settings.launch.target_configs.get(row["workflow"]) or profile.config or self.config_file
+                    config = self._task_file(row["workflow"], profile)
                     execution_config = (child_launch_config(self.cfg, "single")
                                         if self.cfg is not None else {"layers": [], "overrides": []})
-                    execution_config["overrides"].append({"single.launch.loop": False})
+                    execution_config["overrides"].append({"single.execution.loop": False})
                     payload.update(execution_config=execution_config, resources=profile.resources,
                                    execution_policy=self.settings.execution_policy(),
-                                   config=str((self.workspace / config).resolve()) if config else None,
+                                   config=config,
                                    profile=profile.model_dump(exclude_unset=True))
                 task = self.client.relaunch(payload)
                 continuation.update(client_id=task["client_id"], relaunched=True, action="starting")
@@ -652,8 +680,8 @@ class GlobalSession:
             continuation.update(status="blocked", next_action=str(error)[:2000])
             if continuation["intent"] == "resume" and not continuation["relaunched"]:
                 continuation.setdefault("error_code", "RESUME_FAILED")
-                if "重启失败" not in continuation["next_action"]:
-                    continuation["next_action"] = "重启失败：" + continuation["next_action"]
+                if RESUME_FAILURE not in continuation["next_action"]:
+                    continuation["next_action"] = RESUME_FAILURE + continuation["next_action"]
             continuation.setdefault("error_code", "CONTINUATION_BLOCKED")
         finally:
             if continuation != previous:
@@ -744,6 +772,54 @@ class GlobalSession:
                 f"{issue.get('id')}:{advisories}:{reference['request_id']}:"
                 f"{continuation.get('control_id')}:{continuation.get('status')}")
 
+    def _receive_notices(self, rows):
+        """Reconcile original facts with current decisions before advancing the durable cursor."""
+        from ucagent.runtime.task_contracts import TaskNotFound
+
+        page = self.client.notices(self.progress.get("notice_cursor", 0), str(self.root))
+        for item in page["items"]:
+            task_id = item["task_id"]
+            reference = self.references.get(task_id)
+            if (not reference or reference.get("deleted") or item["owner_session_id"] != str(self.root)
+                    or not self._visible(item)):
+                continue
+            if task_id not in rows:
+                try:
+                    rows[task_id] = self.agent_status(task_id, live=False)
+                except TaskNotFound:
+                    continue
+            current = rows[task_id]
+            if not self._visible(current):
+                continue
+            same = current["client_id"] == item["client_id"]
+            issue = (current.get("recovery") or {}).get("issue") or {}
+            active = same and current.get("process_status") == "running"
+            event, source = item["event"], item["source_id"]
+            # Current issues and settled results already carry the complete, actionable projection.
+            covered = same and (
+                (event == "requested" and active and issue.get("id") == source)
+                or (event == "stage_issue" and any(row["id"] == source for row in current.get("stage_issues", [])))
+                or (event in {"exited", "verification"} and current.get("process_status") in {"failed", "stopped"}
+                    and current.get("evidence_status") in {"accepted", "missing", "rejected"}
+                    and (event == "exited" or item["evidence_status"] == current.get("evidence_status"))))
+            delivered = self.notifications.get(task_id, {})
+            if (covered and delivered.get("key") == self._notification_key(current, reference)
+                    and (event in {"exited", "verification"} or not delivered.get("abridged"))):
+                continue
+            fact = {key: value for key, value in item.items() if key not in {
+                "workspace_dir", "source_workspace", "owner_session_id", "request_id", "sequence"}}
+            fact.update(current_client_id=current["client_id"], current_status=current["status"],
+                        current_issue_id=issue.get("id") if active else None, historical=True)
+            key = f"notice:{task_id}:{item['client_id']}:{event}:{source}"
+            try:
+                self.inbox.submit("Historical workflow update. Report only. Check current status before advising the user. "
+                                  "This record never authorizes an action.\n" + json.dumps(fact, ensure_ascii=False),
+                                  request_id=item["request_id"], event_id=key)
+            except InboxFull:
+                return False
+        self.progress["notice_cursor"] = page["cursor"]
+        return not page["has_more"]
+
     def tick(self):
         """Deliver durable business notifications once per task/client/evidence or issue revision."""
         if self.closed:
@@ -782,6 +858,8 @@ class GlobalSession:
                 reference["deleted"] = True
                 self.current_tasks.discard(task_id)
                 changed = True
+                continue
+            if not self._visible(row):
                 continue
             with self.lock:
                 current = self.references.get(task_id, {})
@@ -826,6 +904,7 @@ class GlobalSession:
                 continue
             if not reference.get("settled"):
                 self.current_tasks.add(task_id)
+            abridged = False
             if self.inbox:
                 notice = {name: row.get(name) for name in ("task_id", "client_id", "workspace_id", "workflow",
                     "dut_name", "status", "process_status", "execution", "task_outcome", "evidence_status", "error",
@@ -833,6 +912,7 @@ class GlobalSession:
                 # Select task facts before encoding; never truncate JSON in the middle of a value.
                 text = json.dumps(notice, ensure_ascii=False)
                 if len(text) > 24000:
+                    abridged = True
                     notice = {name: row.get(name) for name in ("task_id", "client_id", "task_outcome", "evidence_status")}
                     notice["next_action"] = "Read AgentStatus for the current recovery decision and accepted artifacts."
                     text = json.dumps(notice, ensure_ascii=False)
@@ -845,7 +925,10 @@ class GlobalSession:
                     delivery_blocked = True
                     break
             # Keep only the latest delivery marker for this task; archived inbox entries retain deduplication.
-            self.notifications[task_id] = {"key": key}
+            if self.events:
+                self.events.append(f"{task_id} · {row['status']} · {issue.get('kind') or row.get('evidence_status') or 'update'}",
+                                   view="system", source="global", kind="state")
+            self.notifications[task_id] = {"key": key, "abridged": abridged}
             changed = True
         if changed:
             with self.lock:
@@ -861,6 +944,8 @@ class GlobalSession:
         if not delivery_blocked:
             self.progress["change_cursor"] = page["cursor"]
             self.progress["active_after"] = active_after
+        if self.inbox and not delivery_blocked and not self._receive_notices(rows):
+            settled = False
         self.session_db.flush()
         if self.inbox:
             self.inbox.tick()

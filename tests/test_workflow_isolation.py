@@ -32,13 +32,13 @@ def test_global_connection_is_not_a_worker_default(tmp_path, monkeypatch):
 def test_global_has_no_workflow_mode(tmp_path, monkeypatch, mode):
     """The optional initial workflow selection must never set the session's own mode."""
     monkeypatch.setenv("HOME", str(tmp_path))
-    req = LaunchRequest(**parse_launch_options(get_args(["global", str(tmp_path), "--agent-mode", mode])))
+    req = LaunchRequest(**parse_launch_options(get_args(["global", "--root", str(tmp_path), "--ui", "tui", "--start", "DUT", "--" + mode])))
     assert req.initial_agent_mode == mode
     assert not any("runtime_options.agent_mode" in override for override in req.task_options["cfg_override"])
     prepared, _, _ = prepare_launch(req)
     assert prepared.cfg.get_value("runtime_options.agent_mode") is None
     assert prepared.cfg.get_value("agent_run.agent_role") == "global"
-    assert prepared.initial_workflow is None
+    assert prepared.initial_workflow is not None
 
 
 def test_direct_imports_do_not_pull_in_orchestration():
@@ -58,7 +58,7 @@ def test_catalog_intersection_does_not_reopen_a_disjoint_session():
     from ucagent.core.task.catalog import WorkflowCatalog
     from ucagent.util.config import Config
 
-    cfg = Config({"launch": {"catalog": {"allowed_workflows": ["toffee-ut:ut"]}}})
+    cfg = Config({'management': {'catalog': {'allowed_workflows': ['toffee-ut:ut']}}})
     shared = WorkflowCatalog(cfg)
     assert set(shared.entries) == {"toffee-ut:ut"}
     restricted = WorkflowCatalog(cfg, allowed_workflows=["toffee-ut:adopt"])
@@ -73,10 +73,7 @@ def test_session_limits_are_bounded_without_changing_root_limits(tmp_path):
     from ucagent.runtime.management.service import WorkflowAdmission
     from ucagent.util.config import Config
 
-    cfg = Config({"agent_run": {"agent_role": "global"},
-                  "launch": {"profiles": {"standard": {"resources": ["sim"]}}},
-                  "management": {"max_parallel_supers": 4, "max_runs_per_request": 6, "resources": {"sim": 1}},
-                  "global": {"policy": {"max_parallel_supers": 1, "max_runs_per_request": 30}}})
+    cfg = Config({'agent_run': {'agent_role': 'global'}, 'management': {'max_parallel_supers': 4, 'max_runs_per_request': 6, 'resources': {'sim': 1}, 'profiles': {'standard': {'resources': ['sim']}}}, 'global': {'policy': {'max_parallel_supers': 1, 'max_runs_per_request': 30}}})
     session = load_global_settings(cfg)
     assert session.execution_policy() == {"max_parallel_supers": 1, "max_runs_per_request": 6,
                                           "resources": {"sim": 1}}
@@ -93,7 +90,7 @@ def test_config_discovery_does_not_create_user_files(tmp_path, monkeypatch):
     assert not (tmp_path / "home").exists()
 
 
-@pytest.mark.parametrize("key", ["multi.unknown", "master_api.unrecognized", "runtime_options.agent_mdoe", "launch.default_args.unknown"])
+@pytest.mark.parametrize("key", ["multi.unknown", "services.master.unrecognized", "runtime_options.agent_mdoe", "management.task_defaults.unknown"])
 def test_unknown_settings_fail_in_task_configuration(tmp_path, key):
     from ucagent.core.agent.configuration import resolve_task_configuration
     with pytest.raises(ValueError, match=key.partition(".")[0]):
@@ -101,7 +98,7 @@ def test_unknown_settings_fail_in_task_configuration(tmp_path, key):
 
 
 @pytest.mark.parametrize("key", ["global.agent.connection.api_key", "management.max_task_count",
-                                  "launch.profiles.standard.task", "agent_run.result_path", "runtime_options.agent_mode"])
+                                  "management.profiles.standard.task", "agent_run.result_path", "runtime_options.agent_mode"])
 def test_private_declarations_and_workflow_settings_cannot_replace_operator_policy(key):
     from ucagent.core.task.profiles import WorkflowLaunchProfile
     from ucagent.runtime.management.settings import child_launch_context
@@ -122,7 +119,7 @@ def test_preview_and_dispatch_project_the_same_worker_settings(tmp_path, monkeyp
     role = "super" if mode == "multi" else "single"
     req = {"agent_role": role, "owner_session_id": "planner", "request_id": "req", "task_id": "task-1",
            "client_id": "execution", "workspace_id": "task-1",
-           "profile": {"task": {"skill.use_skill": False}, "super": {"agent": {"cmd_timeout": 97}}},
+           "profile": {"task": {"skill.enabled": False}, "super": {"agent": {"cmd_timeout": 97}}},
            "execution_config": {"layers": [], "overrides": [{"multi.super.agent.cmd_timeout": 11}] if mode == "multi" else []}}
     _, preview = resolve_child_settings(str(tmp_path), {}, None, req, {})
     token = LAUNCH_CONFIG.set(child_launch_context(req, result_path=tmp_path / "receipt"))
@@ -132,9 +129,9 @@ def test_preview_and_dispatch_project_the_same_worker_settings(tmp_path, monkeyp
         LAUNCH_CONFIG.reset(token)
     assert preview.agent.cmd_timeout == worker.agent.cmd_timeout
     assert (worker.agent.cmd_timeout == 11) == (mode == "multi")
-    assert preview.skill.use_skill is worker.skill.use_skill is False
+    assert preview.skill.enabled is worker.skill.enabled is False
     assert worker.agent_run.client_id == "execution"
-    assert preview.agent_run.client_id is None
+    assert preview.get_value("agent_run.client_id") is None
 
 
 def test_role_cannot_be_forged_by_a_file_or_cli_override(tmp_path):
@@ -142,7 +139,7 @@ def test_role_cannot_be_forged_by_a_file_or_cli_override(tmp_path):
     file.write_text("agent_run:\n  agent_role: global\n")
     for flags in (["--config", str(file)], ["--override", "agent_run.agent_role=global"]):
         with pytest.raises(ValueError, match="agent_run"):
-            parse_launch_options(get_args([str(tmp_path), "DUT", *flags]))
+            parse_launch_options(get_args(["run", "--standalone", str(tmp_path), "--dut", "DUT", *flags]))
 
 
 def test_workspace_identities_and_controller_locks_are_independent(tmp_path):
@@ -234,18 +231,19 @@ def test_master_preserves_profile_task_keys_without_session_flags(tmp_path, monk
 
     monkeypatch.setenv("HOME", str(tmp_path))
     file = tmp_path / "launch.yaml"
-    file.write_text("launch:\n  profiles:\n    standard:\n      task: {runtime_options.ut_workers: 3}\n"
-                    "  target_configs: {'toffee-ut:ut': target.yaml}\nmanagement: {resources: {'sim.a': 2}}\n")
+    file.write_text("management:\n  profiles:\n    standard:\n      task: {runtime_options.ut_workers: 3}\n"
+                    "  target_configs: {'toffee-ut:ut': target.yaml}\n  resources: {'sim.a': 2}\n")
     request = LaunchRequest(**parse_launch_options(get_args([
-        "global", str(tmp_path / "project"), "--config", str(file), "--output", "custom", "--max-subs", "4"])))
+        "global", "--root", str(tmp_path / "project"), "--start", "DUT", "--config", str(file), "--output", "custom", "--max-subs", "4"])))
     prepared, _, _ = prepare_launch(request)
     settings = management_settings(request, prepared.cfg)
-    profile = settings["launch.profiles"]["standard"]
+    profile = settings["management.profiles"]["standard"]
     assert profile["task"] == {"runtime_options.ut_workers": 3}
     assert "super" not in profile and "global" not in settings
-    assert settings["launch.target_configs"] == {"toffee-ut:ut": "target.yaml"}
+    assert settings["management.target_configs"] == {"toffee-ut:ut": str(tmp_path / "target.yaml")}
     assert settings["management.resources"] == {"sim.a": 2}
-    assert prepared.cfg.get_value("launch.profiles.standard.task.output") == "custom"
+    assert request.initial_options["output"] == "custom"
+    assert prepared.cfg.get_value("management.profiles.standard.task.output") is None
 
 
 @pytest.mark.parametrize("version", [None, -1])
@@ -265,7 +263,7 @@ def test_corrupt_queued_task_without_a_directory_cannot_acquire_a_new_identity(t
     with pytest.raises(ValueError, match="workspace identity"):
         TaskStore(path.parent)
     with pytest.raises(ValueError, match="workspace identity"):
-        prepare_launch(LaunchRequest(**parse_launch_options(get_args(["global", str(root)]))))
+        prepare_launch(LaunchRequest(**parse_launch_options(get_args(["global", "--root", str(root), "--ui", "tui"]))))
     assert not (root / "global").exists()
     assert path.read_bytes() == before
 
@@ -290,9 +288,9 @@ def test_master_catalog_is_inherited_even_without_the_operator_config(tmp_path, 
 
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     root = tmp_path / "project"
-    client = ensure_master(root, settings={"launch.catalog.allowed_workflows": ["toffee-ut:ut"]})
+    client = ensure_master(root, settings={"management.catalog.allowed_workflows": ["toffee-ut:ut"]})
     try:
-        prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(get_args(["global", str(root)]))))
+        prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(get_args(["global", "--root", str(root), "--ui", "tui"]))))
         assert set(prepared.global_catalog.entries) == {"toffee-ut:ut"}
     finally:
         client.local("stop")
@@ -309,20 +307,20 @@ def test_global_sources_do_not_reconfigure_the_master(tmp_path, monkeypatch):
     file = tmp_path / "policy.yaml"
     file.write_text("management: {workspace_roots: ['../inputs']}\n")
     flags = [str(root), "--config", str(file)]
-    request = LaunchRequest(**parse_launch_options(get_args(["global", *flags, "--source", str(source)])))
+    request = LaunchRequest(**parse_launch_options(get_args(["global", "--root", *flags, "--start", str(source)])))
     prepared, _, _ = prepare_launch(request)
     settings = management_settings(request, prepared.cfg)
     assert settings["management.workspace_roots"] == ["../inputs"]
     client = ensure_master(root, settings=settings)
     try:
-        request = LaunchRequest(**parse_launch_options(get_args(["global", str(root)])))
+        request = LaunchRequest(**parse_launch_options(get_args(["global", "--root", str(root), "--ui", "tui"])))
         inherited, _, _ = prepare_launch(request)
         assert inherited.cfg.get_value("management.workspace_roots") == [str(source.parent)]
         from ucagent.launcher.management import management_request
-        request = management_request(get_args([*flags, "--as-master"]))
+        request = management_request(get_args(["master", *flags]))
         assert ensure_master(root, settings=request.settings).generation == client.generation
         request = LaunchRequest(**parse_launch_options(get_args([
-            "global", str(root), "--source", str(tmp_path / "outside")])))
+            "global", "--root", str(root), "--start", str(tmp_path / "outside")])))
         with pytest.raises(ValueError, match="outside"):
             prepare_launch(request)
     finally:

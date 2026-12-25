@@ -28,7 +28,7 @@ export PASS_SUGGESTION_API_KEY="<api_key>"
 export PASS_SUGGESTION_API_BASE="https://<provider>/v1"
 ```
 
-Fail and Pass each have their own OpenAI-compatible connection settings and can use a different model or quota from the main model. For environment variables in Master-managed tasks, configure `launch.default_env` as described in the [Web Master Guide](07_web_master.md).
+Fail and Pass each have their own OpenAI-compatible connection settings and can use a different model or quota from the main model. For environment variables in Master-managed tasks, configure `deployment.default_env` as described in the [Web Master Guide](07_web_master.md).
 
 The same configuration can be written into the project YAML:
 

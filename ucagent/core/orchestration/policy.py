@@ -1,13 +1,13 @@
 """Stateless Global choices given a resolved catalog, task facts and a live instruction."""
 
 
-def turn_authorization(action, delivery):
-    """Only a live user turn can control existing work. Events may request downstream work."""
+def turn_authorization(action, delivery, *, current_notification=False):
+    """Only a live user turn can control existing work. Current events may request downstream work."""
     if not delivery:
         return {"accepted": False, "error_code": "NO_ACTIVE_USER_TURN",
                 "error": "No user instruction is being processed.",
                 "next_action": "Submit a new user instruction before starting, continuing, pausing or ending a task."}
-    if delivery["event_id"] is not None and action != "start_workflow":
+    if delivery["event_id"] is not None and (action != "start_workflow" or not current_notification):
         return {"accepted": False, "error_code": "USER_INSTRUCTION_REQUIRED",
                 "error": "A task notification does not authorize task control.",
                 "next_action": "Report the task state and wait for an explicit user instruction."}

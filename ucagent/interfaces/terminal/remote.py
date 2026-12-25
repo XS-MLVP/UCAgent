@@ -1,7 +1,11 @@
 """Non-owning console and TUI session attached to one specific live execution."""
 from __future__ import annotations
 
+from contextlib import closing
+from copy import copy
+from enum import Enum, auto
 from pathlib import Path
+import sys
 import threading
 import time
 from uuid import uuid4
@@ -33,6 +37,7 @@ class RemoteTerminal(TerminalState):
         self._activity = {"instance": "ready", "operations": []}
         self._done = []
         self.failure = None
+        self.stop_requested = False
         self.host = self.views = self.registry = self
         self.output = OutputBuffer()
         self.output.subscribe(self.queue_output)
@@ -95,10 +100,17 @@ class RemoteTerminal(TerminalState):
             raise ControlError("connection", str(error)) from error
         if error := data.get("error"):
             raise ControlError(error["code"], error["message"], **error["details"])
+        if (data.get("result") or {}).get("command") == "stop":
+            self.stop_requested = True
         self.session.cwd = Path(data["cwd"])
         self.session.last_command = data["last_command"]
         self.record_cmd_history(data["last_command"])
         return CommandResult(**data["result"]) if data["result"] else None
+
+    def drain_console(self):
+        """Display model events once when no separate Messages pane is consuming them."""
+        with self._lock:
+            return self.drain_output() + self.drain_messages()
 
     def completed_output(self):
         with self._lock:
@@ -129,9 +141,16 @@ class RemoteTerminal(TerminalState):
 
     def attach_control(self, name, *, interrupt, messages=False):
         self._controls[name] = interrupt
+        if messages and self._released:
+            self.call("display", messages=True)
 
     def detach_control(self, name):
         self._controls.pop(name, None)
+        if name.startswith("tui:") and not self.failure and self._activity["instance"] == "ready":
+            try:
+                self.call("display", messages=False)
+            except (TaskUnavailable, ValueError) as error:
+                self.failure = str(error)
 
     def interrupt(self):
         handler = next(reversed(self._controls.values()), None)
@@ -139,7 +158,7 @@ class RemoteTerminal(TerminalState):
 
     def release_startup(self):
         if not self._released and not self.failure:
-            self.call("ready")
+            self.call("ready", messages=any(name.startswith("tui:") for name in self._controls))
             self._released = True
 
     def close(self):
@@ -154,27 +173,137 @@ class RemoteTerminal(TerminalState):
                 pass
 
 
-def attach_terminal(client, task_id, client_id, interface):
-    """Attach one front end using the same command IDs and view registry as the runtime."""
-    from contextlib import closing
+def run_terminal(terminal, interface, *, task=None, client=None, sub=None, attempt=None):
+    """Keep one server session, output cursor and foreground owner through every UI change."""
     import signal
     from ucagent.interfaces.terminal.console import Console
     from ucagent.interfaces.terminal.tui import enter_tui
 
+    factory = enter_tui
+    if task and task["agent_role"] == "super":
+        from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView, SubAgentView
+        from ucagent.interfaces.terminal.tui.global_app import AttachApp
+        from ucagent.interfaces.terminal.tui.page_state import PageStateStore
+        from ucagent.runtime.views.tasks import TaskViews
+
+        root = SuperAgentView(TaskViews(client), task["task_id"], snapshot=task, terminal=terminal)
+        initial = root
+        if sub:
+            initial = SubAgentView(root, sub, client_id=terminal.client_id, attempt=attempt)
+            initial.snapshot()
+        pages = PageStateStore()
+
+        def factory(session):
+            """Select a child once and always reopen on the Super root."""
+            nonlocal initial
+            app = AttachApp(initial, terminal=session)
+            app.page_states = pages
+            initial = root
+            app.run()
+            return ""
+    elif sub:
+        raise ValueError("Select a Super task to open a Sub.")
+    console = Console(terminal, session=terminal, tui_factory=factory)
+    previous = signal.getsignal(signal.SIGINT)
+    try:
+        signal.signal(signal.SIGINT, lambda *_: terminal.interrupt())
+        if interface == "tui":
+            console.output.write(factory(terminal))
+            console.output.flush()
+        if not terminal.failure and terminal.snapshot()["instance"] == "ready" and not terminal.stop_requested:
+            console.run()
+    finally:
+        signal.signal(signal.SIGINT, previous)
+        terminal.save_cmd_history()
+    return terminal.failure
+
+
+class TerminalExit(Enum):
+    """A disconnected user can leave immediately. A closing worker still needs its receipt."""
+    DETACHED = auto()
+    CLOSING = auto()
+
+
+def attach_terminal(client, task, interface, *, sub=None, attempt=None, follow_result=False) -> TerminalExit:
+    """Bind to the selected execution and distinguish a disconnection from natural completion."""
+    from ucagent.interfaces.terminal.presentation import task_exit_text
+
+    task_id, client_id = task["task_id"], task["client_id"]
+    root = Path(task["workspace_dir"]).parent
+
     def request(method, path, **kwargs):
+        """Keep the selected task on each request through the private Master proxy."""
         return client.cmd(task_id, path.removeprefix("/api/"), method=method, **kwargs)
 
     with closing(RemoteTerminal(request, client_id)) as terminal:
-        previous = signal.getsignal(signal.SIGINT)
+        failure = run_terminal(terminal, interface, task=task, client=client, sub=sub, attempt=attempt)
+    reader = copy(client)
+    deadline = time.monotonic() + 5
+    try:
+        while True:
+            reader.timeout = max(.1, deadline - time.monotonic())
+            current = reader.task(task_id)
+            ended = current["process_status"] in {"stopped", "failed"}
+            if current["client_id"] != client_id or ended or time.monotonic() >= deadline:
+                break
+            if not (terminal.stop_requested or failure or terminal.snapshot()["instance"] != "ready"):
+                if current.get("cmd_api", {}).get("status") == "running":
+                    reader.timeout = max(.1, deadline - time.monotonic())
+                    current = reader.status(task_id)
+                break
+            time.sleep(.2)
+    except (ValueError, TaskUnavailable):
+        current = None
+    closing_task = current and current["client_id"] == client_id and (
+        current["process_status"] in {"stopped", "failed", "stopping"} or terminal.stop_requested)
+    if closing_task and follow_result:
+        # The caller will print the final status after checking this execution's receipt.
+        return TerminalExit.CLOSING
+    print(task_exit_text(task_id, client_id, current, root), file=sys.stderr, flush=True)
+    if closing_task:
+        return TerminalExit.CLOSING
+    if terminal.stop_requested:
+        raise TaskUnavailable(f"Cannot confirm the stop request for {task_id}/{client_id}.")
+    if failure:
+        raise TaskUnavailable(failure)
+    return TerminalExit.DETACHED
+
+
+def connect_workspace(client, interface, *, process=None):
+    """Detach independently of the workspace lease, waiting only for actual worker completion."""
+    import shlex
+    import subprocess
+    from ucagent.runtime.agent_view import terminal_status
+
+    with closing(RemoteTerminal(client.transport.request, client.client_id)) as terminal:
+        failure = run_terminal(terminal, interface)
+    task = client.task_id
+    if process and (failure or terminal.stop_requested or terminal.snapshot()["instance"] != "ready"):
         try:
-            signal.signal(signal.SIGINT, lambda *_: terminal.interrupt())
-            if interface == "tui":
-                enter_tui(terminal)
-            else:
-                Console(terminal, session=terminal, tui_factory=enter_tui).run()
-        finally:
-            signal.signal(signal.SIGINT, previous)
-        return terminal.failure
+            code = process.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            if failure:
+                raise TaskUnavailable(f"Cannot confirm {task} status. {failure}") from None
+        else:
+            print(f"{task} is stopped.", file=sys.stderr)
+            return code
+    try:
+        row = client.snapshot()
+        status = terminal_status({**row, "process_status": "running"})
+    except (TaskUnavailable, ValueError):
+        from ucagent.runtime.executions import execution_owner, saved_snapshot
+        owner = execution_owner(client.workspace)
+        status = "unknown"
+        if owner and owner["client_id"] == client.client_id and "pid" not in owner:
+            saved = saved_snapshot(client.workspace, client.client_id)
+            if saved.get("final") and saved.get("process_status") == "stopped":
+                status = "stopped"
+                failure = None
+    suffix = " in the background" if status in {"idle", "running"} else ""
+    print(f"{task} is {status}{suffix}.", file=sys.stderr)
+    if status not in {"stopping", "stopped", "unknown"}:
+        print("Reattach with " + shlex.join(["ucagent", "attach", "--path", str(client.workspace)]), file=sys.stderr)
+    return int(bool(failure))
 
 
 def run_browser_terminal(workspace, task_id, client_id, interface):
@@ -194,9 +323,93 @@ def run_browser_terminal(workspace, task_id, client_id, interface):
         if task.get("cmd_api", {}).get("status") == "running":
             break
         time.sleep(.2)
-    failure = attach_terminal(client, task_id, client_id, interface)
-    if failure:
-        raise TaskUnavailable(failure)
+    attach_terminal(client, task, interface)
+
+
+class GlobalConnection(TerminalState):
+    """Expose only the scoped conversation and task controls of an attached Global client."""
+
+    def __init__(self, client):
+        """Keep one user identity and message position when switching views."""
+        super().__init__(result_formatter=format_result, operation_formatter=format_operation)
+        self.client = client
+        self.host = self.registry = self
+        self.session = CommandSession(client.workspace, id=client.session_id)
+        self.output = OutputBuffer()
+        self.prompt = "(Global) "
+        self.cursor, self.generation = 0, None
+        self.next_poll = 0.0
+
+    def snapshot(self):
+        """Keep the console responsive between remote reads."""
+        return self.client.state
+
+    def drain_output(self):
+        """Transfer only scoped conversation messages, without redelivering the TUI tail."""
+        if time.monotonic() < self.next_poll:
+            return ""
+        self.next_poll = time.monotonic() + .4
+        try:
+            self.client.state = self.client.snapshot()
+            page = self.client.views.conversation(self.cursor, self.generation)
+        except (TaskUnavailable, ValueError) as error:
+            self.client.state = {**self.client.state, "instance": "closed"}
+            return f"Global connection closed. {error}\n"
+        self.cursor, self.generation = page["cursor"], page["generation"]
+        return "".join(row["text"] for row in page["data"])
+
+    def complete(self, line, session):
+        """Offer only commands supported on this connection."""
+        return [cmd for cmd in ("q", "tui", "/agents", "/pause", "/stop", "/continue", "/help") if cmd.startswith(line)]
+
+    def execute_line(self, line, *, confirmed=False):
+        """Never expose the controller's local command registry through attachment."""
+        from ucagent.core.orchestration.display import session_summary
+
+        self.record_cmd_history(line)
+        verb, _, task_id = line.partition(" ")
+        try:
+            if line in {"/help", "help"}:
+                return CommandResult("navigation", "tui · q · /agents · /pause TASK · /stop TASK · /continue TASK")
+            if line == "/agents":
+                return CommandResult("agents", session_summary(self.client.views.tasks()))
+            if verb in {"/pause", "/stop", "/continue"} and task_id:
+                row = self.client.initial_snapshot(task_id)
+                return CommandResult("control", self.client.control(verb[1:], task_id, row["client_id"]))
+            if line.startswith("/") or verb in {"stop", "loop"}:
+                raise ValueError("Use /help for available Global commands.")
+            return CommandResult("message", self.client.submit_input(line))
+        except (TaskUnavailable, ValueError) as error:
+            raise ControlError("global", str(error)) from error
+
+    def format_result(self, result):
+        """Use the same command result presentation as local sessions."""
+        return format_result(result)
+
+    def cancel_foreground(self):
+        """The controller verifies both turn and submitting session before cancelling."""
+        operation = self.client.snapshot()["inbox"]["active_operation"]
+        return self.client.cancel_turn(operation) if operation else False
+
+
+def global_terminal(client):
+    """Return an attached Global UI to a non-owning console on the same transport."""
+    from ucagent.interfaces.terminal.console import Console
+    from ucagent.interfaces.terminal.tui.global_app import GlobalApp
+
+    connection = GlobalConnection(client)
+
+    def show(session):
+        """Hand the conversation cursor back to Console after Textual restores the terminal."""
+        app = GlobalApp(remote=client)
+        app.run()
+        session.cursor, session.generation = app.cursor, app.event_generation
+
+    try:
+        show(connection)
+        Console(connection, session=connection, tui_factory=show).run()
+    finally:
+        connection.output.close()
 
 
 if __name__ == "__main__":

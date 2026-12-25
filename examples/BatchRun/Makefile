@@ -10,7 +10,7 @@ CFG ?=
 
 .PHONY: api_batch mcp_batch
 api_batch: backend_args := --backend langchain --loop
-mcp_batch: backend_args := --no-loop --override runtime_options.agent_model_enabled=False --mcp-server --mcp-server-host 127.0.0.1 --mcp-server-port -1 --human
+mcp_batch: backend_args := --no-loop --override runtime_options.agent_model_enabled=False --mcp full --mcp-host 127.0.0.1 --mcp-port -1 --ui console
 api_batch mcp_batch:
 	@mkdir -p "$(BATCH_OUTPUT)"
 	@set -euo pipefail; \
@@ -18,9 +18,9 @@ api_batch mcp_batch:
 		batch=$$(mktemp -d "$$output/$@.XXXXXX"); \
 		printf 'Batch workspace: %s\n' "$$batch"; \
 		for dut in $(DUTS); do \
-			$(PYTHON) "$(REPO_ROOT)/ucagent.py" "$$batch" "$$dut" \
-				--source "$(REPO_ROOT)/examples/$$dut" --application "$(APPLICATION)" \
-				--prepare-options '$(subst ','"'"',$(PREPARE_OPTIONS))' --agent-mode single \
-				--no-embed-tools --exit-on-completion --log \
+			$(PYTHON) "$(REPO_ROOT)/ucagent.py" run --root "$$batch" --dut "$$dut" \
+				"$(REPO_ROOT)/examples/$$dut" --app "$(APPLICATION)" \
+				--prepare '$(subst ','"'"',$(PREPARE_OPTIONS))' --single \
+				--embed-tools off --exit-on-completion --log \
 				$(backend_args) $(if $(strip $(CFG)),--config "$(CFG)") $(ARGS); \
 		done

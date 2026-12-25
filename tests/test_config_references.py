@@ -59,7 +59,7 @@ stage:
     settings = tmp_path / "config.yaml"
     settings.write_text('stage[1].output_files[0]: "{OUT}/override.md"\n')
     (tmp_path / "Adder").mkdir()
-    args = get_args([str(tmp_path), "Adder", "--config", str(settings), "--output", "results",
+    args = get_args(["run", "--standalone", str(tmp_path), "--dut", "Adder", "--config", str(settings), "--output", "results",
                      "--override", "workflow_config_file=" + str(workflow), "--override", "stage[2].task[0].cc=7"])
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     first, second, third = prepared.cfg.stage
@@ -199,7 +199,8 @@ def test_reference_search_prefers_declaring_directory_and_respects_explicit_rela
     source.write_text('value: "$(ref: shared.yaml::value)"\n')
     assert get_config(source).value == "nearby"
     nearby.unlink()
-    assert get_config(source).value == "startup"
+    with pytest.raises(ConfigReferenceError, match="was not found"):
+        get_config(source)
     source.write_text('value: "$(ref: ./shared.yaml::value)"\n')
     with pytest.raises(ConfigReferenceError, match="was not found"):
         get_config(source)

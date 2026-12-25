@@ -180,7 +180,7 @@ def panel_snapshot(controller, *, include_outcomes=False) -> PanelSnapshot:
     return {"mission": controller.mission_info(include_outcomes=include_outcomes),
             "statistics": controller.status(),
             "backend": cfg.get_value("agent.backend.key_name", "unknown"),
-            "use_skills": cfg.get_value("skill.use_skill", False),
+            "use_skills": cfg.get_value("skill.enabled", False),
             "tools": controller.tool_list(include_schema=False)}
 
 
@@ -296,7 +296,7 @@ def runtime_agent_display(host, task, *, final=False):
             "mission": {"mission_name": task["mission_name"], "current_index": task["task_index"], "stages": stages},
             "statistics": host.controller.status(),
             "backend": agent.cfg.agent.backend.get_value("key_name", "unknown"),
-            "use_skills": agent.cfg.get_value("skill.use_skill", False),
+            "use_skills": agent.cfg.get_value("skill.enabled", False),
             "tools": [{"name": row["name"], "call_count": row["call_count"],
                        "is_hot": False if final else row["is_hot"]}
                       for row in host.controller.tool_list(include_schema=False)],
@@ -315,3 +315,22 @@ def runtime_sub_snapshot(host, sub_id):
              "task_id": host.agent.cfg.get_value("agent_run.task_id")}
     label_sub_agents([child])
     return project_sub_status(child, host.snapshot())
+
+
+def terminal_status(row):
+    """Distinguish execution activity from a live process, cleanup and receipt collection."""
+    process = row.get("process_status")
+    if process in {"stopped", "failed"}:
+        return "stopped"
+    if process != "running":
+        return task_status(row)
+    if row.get("connection_error"):
+        return "unknown"
+    if row.get("instance") in {"closing", "closed", "failed"}:
+        return "stopping"
+    if row.get("awaiting_finalization"):
+        return "awaiting finalization"
+    state = row.get("execution")
+    if state == "waiting_human" or ((row.get("recovery") or {}).get("issue") and state != "paused"):
+        return "waiting for input"
+    return state or "unknown"

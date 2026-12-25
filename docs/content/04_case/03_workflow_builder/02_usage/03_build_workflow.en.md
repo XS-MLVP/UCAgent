@@ -86,4 +86,4 @@ Before intervening, save the last TUI output and task details. Call `RoleInfo` f
 
 Verify that the implementation plan adds concrete detail beyond user requirements, the workflow build spec is self-consistent, developer docs cite real business source files, and config placeholders and self-references have been checked. Speed alone proves nothing.
 
-To stop an instance, enter `shutdown` in the Console or TUI and wait for cleanup and process exit. SIGINT only requests a pause or cancellation, and exiting the TUI does not stop the task. If model streaming errors auto-retry, keep observing; after the process exits, keep `.ucagent` for a restart. During recovery, check the saved stage index first rather than blindly adding `--no-history`.
+To stop an instance, enter `stop` in the Console or TUI and wait for cleanup and process exit. SIGINT only requests a pause or cancellation, and exiting the TUI does not stop the task. If model streaming errors auto-retry, keep observing; after the process exits, keep `.ucagent` for a restart. During recovery, check the saved stage index first rather than blindly adding `--no-history`.

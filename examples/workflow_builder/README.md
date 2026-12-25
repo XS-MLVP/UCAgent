@@ -63,7 +63,7 @@ make regression
 tmux attach -t ucagent_workflow_builder -r
 ```
 
-`Ctrl+C` 取消前台操作；输入 `q` 或按 `Ctrl+Q` 退出 TUI 并回到 Console。要关闭实例，使用 `shutdown`。
+`Ctrl+C` 取消前台操作；输入 `q` 或按 `Ctrl+Q` 退出 TUI 并回到 Console。要关闭实例，使用 `stop`。
 
 ## 组件关系
 

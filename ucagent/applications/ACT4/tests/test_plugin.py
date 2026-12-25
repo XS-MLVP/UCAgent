@@ -228,7 +228,7 @@ def test_agent_starts_with_complete_workflow(
     expected_manual = "riscv-isa-manual"
     overrides = [
         {"common.agent.backend.key_name": "langchain"},
-        {"skill.use_skill": skill_enabled},
+        {"skill.enabled": skill_enabled},
         {"common.agent.langfuse.enable": False},
     ]
     if manual_setting != "default":
@@ -294,7 +294,7 @@ def test_agent_starts_with_complete_workflow(
                     assert (workspace / reference).is_file(), reference
         assert not (guide / "dut_fixture.md").exists()
         assert not (workspace / "act4_assets/tests").exists()
-        assert agent.cfg.skill.use_skill is skill_enabled
+        assert agent.cfg.skill.enabled is skill_enabled
         assert agent.cfg.single.direct.max_stalled_rounds == 3
         input_task = "\n".join(next(stage.task for stage in agent.cfg.stage if stage.name == "prepare_generation_inputs"))
         assert "discover" in input_task and "extend" in input_task and "manual_exclusions" in input_task

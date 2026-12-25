@@ -952,7 +952,7 @@ def get_str_array_diff(str_list1, str_list2):
     return only_in_1, only_in_2
 
 
-def replace_bash_var(in_str, data: dict, *, yaml_quoted=False, used_keys=None):
+def replace_bash_var(in_str, data: dict, *, yaml_quoted=False, used_keys=None, substitutions=None):
     """
     Replace bash-like variables in the input string with values from the data dictionary.
 
@@ -983,7 +983,21 @@ def replace_bash_var(in_str, data: dict, *, yaml_quoted=False, used_keys=None):
             return f'"{default}"'
         return str(data[key]) if key in data else default
 
-    return re.sub(pattern, replace_match, in_str)
+    if substitutions is None:
+        return re.sub(pattern, replace_match, in_str)
+
+    offset = 0
+
+    def track(match):
+        """Record positions in rendered YAML without retaining any substituted values."""
+        nonlocal offset
+        replacement = replace_match(match)
+        key = match.group("key")
+        substitutions.append((match.start() + offset, key, key in data))
+        offset += len(replacement) - len(match.group())
+        return replacement
+
+    return re.sub(pattern, track, in_str)
 
 
 def make_llm_tool_ret(ret, check_pass=True):
@@ -1320,8 +1334,8 @@ def copy_skill_files(cfg, workspace, plugin_skill_paths=None):
     dst_path = get_workspace_skill_root(workspace)
     copy_tasks = []
     # additional skills path
-    if cfg.skill.extra_skill_path:
-        extra_skill_path = os.path.abspath(cfg.skill.extra_skill_path)
+    if cfg.skill.extra_path:
+        extra_skill_path = os.path.abspath(cfg.skill.extra_path)
         copy_tasks.append((extra_skill_path, os.path.join(dst_path, "ext")))
     for plugin_name, plugin_skill_path in plugin_skill_paths or []:
         source = os.path.abspath(plugin_skill_path)

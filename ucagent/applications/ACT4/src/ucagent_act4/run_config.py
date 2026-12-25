@@ -164,7 +164,7 @@ def run_settings(cfg) -> dict | None:
 def ucagent_config(settings: dict) -> dict:
     """Project resolved run choices into the native UCAgent configuration layer."""
     return {"act4_run": settings, "single": {"direct": {"max_stalled_rounds": settings["limits"]["stalled_rounds"]}},
-            "skill": {"use_skill": settings["runtime"]["use_skill"]}}
+            "skill": {"enabled": settings["runtime"]["use_skill"]}}
 
 
 def bound_task(root: Path) -> Path | None:
@@ -244,9 +244,9 @@ def main(argv=None) -> int:
 
         def announce(task):
             """Keep previews free of allocation side effects and report the actual directory on launch."""
-            command = ["ucagent", str(task), settings["suite"], "--application", f"act4:{settings['workflow']}",
+            command = ["ucagent", "run", "--standalone", str(task), "--dut", settings["suite"], "--app", f"act4:{settings['workflow']}",
                        "--config", str(task / ".ucagent/act4-run.yaml"), "--output", settings["output"], "--backend", "codex",
-                       "--mcp-server-no-file-tools", "--mcp-server-port", str(settings["runtime"]["mcp_port"]), "--loop", "--exit-on-completion"]
+                       "--mcp", "restricted", "--mcp-port", str(settings["runtime"]["mcp_port"]), "--loop", "--exit-on-completion"]
             print(json.dumps({"configuration": {**settings, "workspace": str(task)}, "command": command,
                               "input_file": str(source), "run_root": str(root)}, ensure_ascii=False, indent=2), flush=True)
             return command

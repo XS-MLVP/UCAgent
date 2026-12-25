@@ -34,7 +34,7 @@ docker run -it --rm --name ucagent-server \
 使用 UCAgent 已配置的后端时，运行 `make formal_Adder` 打开 TUI，输入 `loop` 开始执行。使用外部 Code Agent 时，固定本次 MCP 端口并开启控制面板：
 
 ```bash
-make formal_Adder ARGS="--no-loop --override runtime_options.agent_model_enabled=False --mcp-server --mcp-server-port 5000 --export-cmd-api"
+make formal_Adder ARGS="--no-loop --override runtime_options.agent_model_enabled=False --mcp full --mcp-port 5000 --cmd-api"
 ```
 
 保持 UCAgent 运行。在另一个终端启动已配好模型的 Code Agent，并连接 `http://127.0.0.1:5000/mcp`；形式化检查可能耗时较长，按任务调整客户端超时。在 Docker 中使用 `docker exec -it ucagent-server bash` 进入同一个容器再启动 Code Agent：
@@ -57,7 +57,7 @@ MCP Server 地址：`http://localhost:5000/mcp`，超时建议设置 300 秒以�
 
 ### WebUI 界面
 
-显式启用 `--export-cmd-api` 时，控制面板默认在 UCAgent 进程所在环境的 `http://127.0.0.1:8765/`，可查看任务进度、执行日志和工作区文件。上面的 Docker 命令没有发布端口，两个回环地址都指容器内部。若要从宿主机浏览器查看面板，创建容器时在镜像名前加 `-p 127.0.0.1:8765:8765`，并在容器内把 Make 参数中的 `--export-cmd-api` 改为 `--export-cmd-api 0.0.0.0:8765`。Code Agent 仍在容器内连接 MCP。下图是界面示意，实际内容取决于本次产物和可用查看器。
+显式启用 `--cmd-api` 时，控制面板默认在 UCAgent 进程所在环境的 `http://127.0.0.1:8765/`，可查看任务进度、执行日志和工作区文件。上面的 Docker 命令没有发布端口，两个回环地址都指容器内部。若要从宿主机浏览器查看面板，创建容器时在镜像名前加 `-p 127.0.0.1:8765:8765`，并在容器内把 Make 参数中的 `--cmd-api` 改为 `--cmd-api 0.0.0.0:8765`。Code Agent 仍在容器内连接 MCP。下图是界面示意，实际内容取决于本次产物和可用查看器。
 
 ![UCAgent WebUI](../../.github/assets/formal_webui.png)
 

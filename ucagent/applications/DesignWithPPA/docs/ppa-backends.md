@@ -4,7 +4,7 @@
 两个工作流的 PPA 分析使用解析后的 `design_with_ppa.ppa` 配置。`unit-design-tdd` 的
 `AnalyzePPA` 工具和 `RunDesignConsistency` 也使用该配置。默认组合是 `yosys_opensta` 和
 ASAP7 RVT/TT，执行布局布线前的面积、时序与基于独立性能波形的功耗估算。当前内置一个分析
-后端；其他工具通过 Python 接口接入。该设置独立于 RTL 仿真和 `ucagent --backend`。
+后端；其他工具通过 Python 接口接入。该设置独立于 RTL 仿真和 `ucagent run` 的 `--backend`。
 
 ## 配置默认分析与其他 PDK
 
@@ -169,7 +169,7 @@ class ProjectBackend(PPABackend):
 后端代码和 wrapper 都属于可信的本地扩展，不在 Python 沙箱内运行。必须通过提供的
 runner 启动子进程；进程内长计算定期检查 deadline，耗时阶段提交 progress。
 后端自行检查所需命令和许可证；自定义后端不会触发默认 Yosys/OpenSTA 分析。
-`ucagent --validate-plugin` 检查描述、资源和 Python 依赖；`make check-deps` 仍检查默认工具链。
+`ucagent plugin validate` 检查描述、资源和 Python 依赖；`make check-deps` 仍检查默认工具链。
 通过 `ucagent` 直接启动使用自定义后端的工作流时，安装实际分析后端所需的命令和工作流的
 构建依赖即可。两个工作流均使用 Yosys 做综合检查或模块接口提取。
 

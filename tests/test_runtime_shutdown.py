@@ -40,7 +40,8 @@ def test_pending_operation_retains_closing_state_until_actual_return(tmp_path):
 def test_shutdown_request_returns_http_response_before_listener_cleanup(tmp_path):
     """The HTTP request only posts shutdown; the host drains its listener independently."""
     host, runtime = make_host(tmp_path)
-    runtime.agent.cfg.set_value("launch", {"file_browser_roots": [str(tmp_path)], "default_args": {"use_zip_workspace": True}})
+    runtime.agent.cfg.set_value("management.file_browser_roots", [str(tmp_path)])
+    runtime.agent.cfg.set_value("deployment.use_zip_workspace", True)
     server = MasterApiServer(workspace=str(tmp_path), cfg=runtime.agent.cfg, host="127.0.0.1", port=0, sock="")
     app = FastAPI()
 
@@ -89,7 +90,7 @@ def test_real_mcp_final_complete_returns_result_before_host_stops_server(tmp_pat
 
     host, runtime = make_host(tmp_path, exit_on_completion=True)
     runtime.agent.cfg.set_value("mcp_server", {"init_prompt": "Host lifecycle test"})
-    runtime.agent.cfg.set_value("master_api.sync_workspace.on_stage_complete", False)
+    runtime.agent.cfg.set_value("services.master.sync_workspace.on_stage_complete", False)
     host.attach_control("test-review")
     host.start()
     assert runtime.manager.exit()["exit"] is False

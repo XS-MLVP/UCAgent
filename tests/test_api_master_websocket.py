@@ -22,7 +22,7 @@ def test_master_listeners_support_text_and_binary_websockets(tmp_path, tcp):
         server = MasterApiServer(
             workspace=str(tmp_path), host="127.0.0.1", port=0, tcp=tcp,
             sock="" if tcp else socket_path,
-            cfg=Config({"launch": {"file_browser_roots": []}}).freeze(),
+            cfg=Config({'management': {'file_browser_roots': []}}).freeze(),
         )
 
         @server._app.websocket("/transport-test")

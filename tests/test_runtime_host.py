@@ -12,10 +12,12 @@ from ucagent.runtime.host import RuntimeHost
 from ucagent.util.functions import load_ucagent_info
 
 
-def make_host(tmp_path, **kwargs):
+def make_host(tmp_path, *, global_service=None, **kwargs):
     """Attach the host to a real stage runtime without constructing a debugger."""
     runtime = build_runtime(tmp_path)
-    runtime.agent.cfg.set_value("master_api", {"sync_workspace": {"on_exit": True}})
+    if global_service is not None:
+        runtime.agent.global_service = global_service
+    runtime.agent.cfg.set_value("services.master", {"sync_workspace": {"on_exit": True}})
     host = RuntimeHost(runtime.agent, controller=runtime.control, operations=runtime.owner, **kwargs)
     from ucagent.launcher.launch import configure_services
     configure_services(host.services)
@@ -173,7 +175,7 @@ def test_interactive_completion_waits_for_explicit_shutdown_before_verification(
     assert not host.snapshot()["awaiting_finalization"]
     host.complete_mission()
     assert host.snapshot()["awaiting_finalization"] and host.snapshot()["instance"] == "ready"
-    host.registry.execute("shutdown", CommandSession(tmp_path))
+    host.registry.execute("stop", CommandSession(tmp_path))
     assert host.wait(3)["instance"] == "closed"
     assert not host.snapshot()["awaiting_finalization"]
 

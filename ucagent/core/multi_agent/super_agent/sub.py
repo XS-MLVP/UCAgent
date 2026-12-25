@@ -332,7 +332,7 @@ class SubSession:
                 for name in self.cfg.get_value("manager_tools", []):
                     if name in allowed:
                         tools.append(self.stage_manager.manager_tool_registry[name]().bind(self.stage_manager))
-            if self.cfg.get_value("skill.use_skill", False):
+            if self.cfg.get_value("skill.enabled", False):
                 from ucagent.core.tools.skill import ListSkill, RunSkillScript
                 tools.append(ListSkill(self.workspace).bind(self))
                 if "RunSkillScript" in allowed and "RunSkillScript" in parent_names:

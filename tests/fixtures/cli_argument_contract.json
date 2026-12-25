@@ -1,904 +1,978 @@
 {
-  "help": {
-    "options": [
-      "-h",
-      "--help"
-    ],
-    "default": "==SUPPRESS==",
-    "const": null,
-    "nargs": 0,
-    "type": null,
+  "--app": {
     "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "workspace": {
-    "options": [],
+    "const": null,
     "default": null,
-    "const": null,
-    "nargs": "?",
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "dut": {
-    "options": [],
-    "default": null,
-    "const": null,
-    "nargs": "?",
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "workspace_base": {
-    "options": [
-      "--workspace-base"
-    ],
-    "default": "/tmp/ucagent_workspace_base",
-    "const": null,
+    "hidden": false,
     "nargs": null,
-    "type": "str",
-    "choices": null,
+    "options": [
+      "--app"
+    ],
     "required": false,
-    "hidden": false
+    "type": null
   },
-  "config": {
+  "--append-py-path": {
+    "choices": null,
+    "const": null,
+    "default": [],
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--append-py-path"
+    ],
+    "required": false,
+    "type": "str"
+  },
+  "--backend": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--backend"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--client-id": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--client-id"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--cmd-api": {
+    "choices": null,
+    "const": true,
+    "default": null,
+    "hidden": false,
+    "nargs": 0,
+    "options": [
+      "--cmd-api"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--cmd-listen": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--cmd-listen"
+    ],
+    "required": false,
+    "type": "address"
+  },
+  "--cmd-password-file": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--cmd-password-file"
+    ],
+    "required": false,
+    "type": "Path"
+  },
+  "--config": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
     "options": [
       "--config"
     ],
-    "default": null,
-    "const": null,
-    "nargs": null,
-    "type": "str",
-    "choices": null,
     "required": false,
-    "hidden": false
+    "type": null
   },
-  "plugin": {
-    "options": [
-      "--plugin"
-    ],
-    "default": null,
-    "const": null,
-    "nargs": null,
-    "type": "str",
+  "--connect-key-file": {
     "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "applications": {
-    "options": [
-      "--application"
-    ],
-    "default": null,
     "const": null,
+    "default": [],
+    "hidden": false,
     "nargs": null,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "explain_config": {
     "options": [
-      "--explain-config"
+      "--connect-key-file"
     ],
+    "required": false,
+    "type": "Path"
+  },
+  "--connect-master": {
+    "choices": null,
+    "const": null,
+    "default": [],
+    "hidden": false,
+    "nargs": 1,
+    "options": [
+      "--connect-master"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--context-tools": {
+    "choices": null,
+    "const": true,
     "default": null,
-    "const": "current",
-    "nargs": "?",
-    "type": null,
+    "hidden": false,
+    "nargs": 0,
+    "options": [
+      "--context-tools"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--dut": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--dut"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--embed-tools": {
     "choices": [
-      "current",
-      "single",
-      "global",
-      "super",
-      "sub"
+      "auto",
+      "on",
+      "off"
     ],
-    "required": false,
-    "hidden": false
-  },
-  "list_apps": {
-    "options": [
-      "--list-apps"
-    ],
-    "default": false,
-    "const": true,
-    "nargs": 0,
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "list_plugins": {
-    "options": [
-      "--list-plugins"
-    ],
-    "default": false,
-    "const": true,
-    "nargs": 0,
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "plugin_help": {
-    "options": [
-      "--plugin-help"
-    ],
-    "default": null,
     "const": null,
+    "default": null,
+    "hidden": false,
     "nargs": null,
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "validate_plugin": {
     "options": [
-      "--validate-plugin"
+      "--embed-tools"
     ],
+    "required": false,
+    "type": null
+  },
+  "--ex-tools": {
+    "choices": null,
+    "const": null,
     "default": [],
-    "const": null,
+    "hidden": false,
     "nargs": null,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "template_dir": {
     "options": [
-      "--template-dir"
+      "--ex-tools"
     ],
-    "default": null,
-    "const": null,
-    "nargs": null,
-    "type": "str",
-    "choices": null,
     "required": false,
-    "hidden": false
+    "type": "str"
   },
-  "template_overwrite": {
-    "options": [
-      "--template-overwrite"
-    ],
-    "default": false,
+  "--exit-on-completion": {
+    "choices": null,
     "const": true,
+    "default": null,
+    "hidden": false,
     "nargs": 0,
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "template_cfg_override": {
     "options": [
-      "--template-cfg-override"
+      "--exit-on-completion"
     ],
+    "required": false,
+    "type": null
+  },
+  "--extract-dir": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--extract-dir"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--force-todo": {
+    "choices": null,
+    "const": true,
+    "default": null,
+    "hidden": false,
+    "nargs": 0,
+    "options": [
+      "--force-todo"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--from-stage": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--from-stage"
+    ],
+    "required": false,
+    "type": "int"
+  },
+  "--gen-instruct-file": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--gen-instruct-file"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--guide-doc-path": {
+    "choices": null,
+    "const": null,
     "default": [],
-    "const": null,
+    "hidden": false,
     "nargs": null,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "output": {
     "options": [
-      "--output"
+      "--guide-doc-path"
     ],
+    "required": false,
+    "type": "str"
+  },
+  "--history": {
+    "choices": null,
+    "const": true,
     "default": null,
-    "const": null,
-    "nargs": null,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "override": {
+    "hidden": false,
+    "nargs": 0,
     "options": [
-      "--override"
+      "--history"
     ],
+    "required": false,
+    "type": null
+  },
+  "--icmd": {
+    "choices": null,
+    "const": null,
     "default": [],
-    "const": null,
+    "hidden": false,
     "nargs": null,
-    "type": "get_override_dict",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "stream_output": {
     "options": [
-      "--stream-output",
-      "-s"
+      "--icmd"
     ],
-    "default": false,
-    "const": true,
-    "nargs": 0,
-    "type": null,
-    "choices": null,
     "required": false,
-    "hidden": false
+    "type": "str"
   },
-  "human": {
-    "options": [
-      "--human",
-      "-hm"
-    ],
-    "default": false,
-    "const": true,
-    "nargs": 0,
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "interaction_mode": {
-    "options": [
-      "--interaction-mode",
-      "-im"
-    ],
-    "default": null,
-    "const": null,
-    "nargs": null,
-    "type": "str",
+  "--interaction-mode": {
     "choices": [
       "standard",
       "enhanced",
       "advanced"
     ],
-    "required": false,
-    "hidden": false
-  },
-  "force_todo": {
-    "options": [
-      "--force-todo",
-      "--no-force-todo",
-      "-fp"
-    ],
-    "default": null,
     "const": null,
-    "nargs": 0,
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "use_todo_tools": {
-    "options": [
-      "--use-todo-tools",
-      "--no-use-todo-tools",
-      "-utt"
-    ],
     "default": null,
-    "const": null,
-    "nargs": 0,
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "emulate_config": {
+    "hidden": false,
+    "nargs": null,
     "options": [
-      "--emulate-config"
+      "--interaction-mode"
     ],
+    "required": false,
+    "type": null
+  },
+  "--internal-super": {
+    "choices": null,
+    "const": true,
     "default": false,
-    "const": true,
+    "hidden": true,
     "nargs": 0,
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "use_skill": {
-    "options": [
-      "--use-skill",
-      "--no-use-skill"
-    ],
-    "default": "==SUPPRESS==",
-    "const": null,
-    "nargs": 0,
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "extra_skill_path": {
-    "options": [
-      "--extra-skill-path"
-    ],
-    "default": null,
-    "const": null,
-    "nargs": null,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "seed": {
-    "options": [
-      "--seed"
-    ],
-    "default": null,
-    "const": null,
-    "nargs": null,
-    "type": "int",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "tui": {
-    "options": [
-      "--tui"
-    ],
-    "default": false,
-    "const": true,
-    "nargs": 0,
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "web_console": {
-    "options": [
-      "--web-console"
-    ],
-    "default": null,
-    "const": "",
-    "nargs": "?",
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "web_terminal": {
-    "options": [
-      "--web-terminal"
-    ],
-    "default": null,
-    "const": "",
-    "nargs": "?",
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "sys_tips": {
-    "options": [
-      "--sys-tips"
-    ],
-    "default": "",
-    "const": null,
-    "nargs": null,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "ex_tools": {
-    "options": [
-      "--ex-tools",
-      "-et"
-    ],
-    "default": [],
-    "const": null,
-    "nargs": null,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "no_embed_tools": {
-    "options": [
-      "--no-embed-tools"
-    ],
-    "default": "==SUPPRESS==",
-    "const": true,
-    "nargs": "?",
-    "type": "<lambda>",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "loop": {
-    "options": [
-      "--loop",
-      "--no-loop",
-      "-l"
-    ],
-    "default": null,
-    "const": null,
-    "nargs": 0,
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "loop_msg": {
-    "options": [
-      "--loop-msg"
-    ],
-    "default": null,
-    "const": null,
-    "nargs": null,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "log": {
-    "options": [
-      "--log"
-    ],
-    "default": false,
-    "const": true,
-    "nargs": 0,
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "log_file": {
-    "options": [
-      "--log-file"
-    ],
-    "default": null,
-    "const": null,
-    "nargs": null,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "msg_file": {
-    "options": [
-      "--msg-file"
-    ],
-    "default": null,
-    "const": null,
-    "nargs": null,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "mcp_server": {
-    "options": [
-      "--mcp-server"
-    ],
-    "default": null,
-    "const": true,
-    "nargs": 0,
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "mcp_server_no_file_tools": {
-    "options": [
-      "--mcp-server-no-file-tools"
-    ],
-    "default": false,
-    "const": true,
-    "nargs": 0,
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "mcp_server_host": {
-    "options": [
-      "--mcp-server-host"
-    ],
-    "default": null,
-    "const": null,
-    "nargs": null,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "mcp_server_port": {
-    "options": [
-      "--mcp-server-port"
-    ],
-    "default": null,
-    "const": null,
-    "nargs": null,
-    "type": "int",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "force_stage_index": {
-    "options": [
-      "--force-stage-index"
-    ],
-    "default": null,
-    "const": null,
-    "nargs": null,
-    "type": "int",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "no_write": {
-    "options": [
-      "--no-write",
-      "-nw"
-    ],
-    "default": null,
-    "const": null,
-    "nargs": "+",
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "gen_instruct_file": {
-    "options": [
-      "--gen-instruct-file",
-      "-gif"
-    ],
-    "default": "AGENTS.md",
-    "const": null,
-    "nargs": null,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "guide_doc_path": {
-    "options": [
-      "--guide-doc-path"
-    ],
-    "default": [],
-    "const": null,
-    "nargs": null,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "agent_mode": {
-    "options": [
-      "--agent-mode"
-    ],
-    "default": null,
-    "const": null,
-    "nargs": null,
-    "type": null,
-    "choices": [
-      "single",
-      "multi"
-    ],
-    "required": false,
-    "hidden": false
-  },
-  "internal_super": {
     "options": [
       "--internal-super"
     ],
-    "default": false,
-    "const": true,
-    "nargs": 0,
-    "type": null,
-    "choices": null,
     "required": false,
-    "hidden": true
+    "type": null
   },
-  "internal_switch_config": {
+  "--internal-switch-config": {
+    "choices": null,
+    "const": true,
+    "default": false,
+    "hidden": true,
+    "nargs": 0,
     "options": [
       "--internal-switch-config"
     ],
-    "default": false,
+    "required": false,
+    "type": null
+  },
+  "--log": {
+    "choices": null,
     "const": true,
-    "nargs": 0,
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": true
-  },
-  "source": {
-    "options": [
-      "--source"
-    ],
     "default": null,
-    "const": null,
-    "nargs": null,
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "preview": {
+    "hidden": false,
+    "nargs": 0,
     "options": [
-      "--preview"
+      "--log"
     ],
-    "default": false,
+    "required": false,
+    "type": null
+  },
+  "--log-file": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--log-file"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--loop": {
+    "choices": null,
     "const": true,
+    "default": null,
+    "hidden": false,
     "nargs": 0,
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "task_name": {
     "options": [
-      "--task-name"
+      "--loop"
     ],
-    "default": null,
-    "const": null,
-    "nargs": null,
-    "type": null,
-    "choices": null,
     "required": false,
-    "hidden": false
+    "type": null
   },
-  "prepare_options": {
+  "--loop-msg": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
     "options": [
-      "--prepare-options"
+      "--loop-msg"
     ],
-    "default": null,
-    "const": null,
-    "nargs": null,
-    "type": "parse_preparation_options",
-    "choices": null,
     "required": false,
-    "hidden": false
+    "type": null
   },
-  "max_parallel_subs": {
+  "--max-subs": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
     "options": [
       "--max-subs"
     ],
+    "required": false,
+    "type": "int"
+  },
+  "--mcp": {
+    "choices": [
+      "full",
+      "restricted",
+      "off"
+    ],
+    "const": null,
     "default": null,
-    "const": null,
+    "hidden": false,
     "nargs": null,
-    "type": "int",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "backend": {
     "options": [
-      "--backend"
+      "--mcp"
     ],
+    "required": false,
+    "type": null
+  },
+  "--mcp-host": {
+    "choices": null,
+    "const": null,
     "default": null,
-    "const": null,
+    "hidden": false,
     "nargs": null,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "append_py_path": {
     "options": [
-      "--append-py-path",
-      "-app"
+      "--mcp-host"
     ],
-    "default": [],
+    "required": false,
+    "type": null
+  },
+  "--mcp-port": {
+    "choices": null,
     "const": null,
-    "nargs": null,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "ref": {
-    "options": [
-      "--ref"
-    ],
-    "default": [],
-    "const": null,
-    "nargs": null,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "skip": {
-    "options": [
-      "--skip"
-    ],
-    "default": [],
-    "const": null,
-    "nargs": null,
-    "type": "int",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "unskip": {
-    "options": [
-      "--unskip"
-    ],
-    "default": [],
-    "const": null,
-    "nargs": null,
-    "type": "int",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "icmd": {
-    "options": [
-      "--icmd"
-    ],
-    "default": [],
-    "const": null,
-    "nargs": null,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "master": {
-    "options": [
-      "--master"
-    ],
-    "default": [],
-    "const": null,
-    "nargs": "+",
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "client_id": {
-    "options": [
-      "--client-id"
-    ],
     "default": null,
-    "const": null,
+    "hidden": false,
     "nargs": null,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "export_cmd_api": {
     "options": [
-      "--export-cmd-api"
+      "--mcp-port"
     ],
-    "default": null,
-    "const": "",
-    "nargs": "?",
-    "type": "str",
-    "choices": null,
     "required": false,
-    "hidden": false
+    "type": "int"
   },
-  "no_history": {
-    "options": [
-      "--no-history"
-    ],
-    "default": false,
-    "const": true,
-    "nargs": 0,
-    "type": null,
+  "--meta": {
     "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "enable_context_manage_tools": {
-    "options": [
-      "--enable-context-manage-tools"
-    ],
-    "default": false,
-    "const": true,
-    "nargs": 0,
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "exit_on_completion": {
-    "options": [
-      "--exit-on-completion",
-      "--no-exit-on-completion",
-      "-eoc"
-    ],
-    "default": null,
     "const": null,
-    "nargs": 0,
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "upgrade": {
-    "options": [
-      "--upgrade"
-    ],
     "default": null,
-    "const": "",
-    "nargs": "?",
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "version": {
-    "options": [
-      "--version"
-    ],
-    "default": "==SUPPRESS==",
-    "const": null,
-    "nargs": 0,
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "check": {
-    "options": [
-      "--check"
-    ],
-    "default": null,
-    "const": null,
-    "nargs": 0,
-    "type": null,
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "hook_message": {
-    "options": [
-      "--hook-message"
-    ],
-    "default": null,
-    "const": null,
-    "nargs": 1,
-    "type": "str",
-    "choices": null,
-    "required": false,
-    "hidden": false
-  },
-  "meta": {
+    "hidden": true,
+    "nargs": null,
     "options": [
       "--meta"
     ],
+    "required": false,
+    "type": "get_meta_pair"
+  },
+  "--model": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--model"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--msg-file": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--msg-file"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--multi": {
+    "choices": null,
+    "const": "multi",
+    "default": null,
+    "hidden": false,
+    "nargs": 0,
+    "options": [
+      "--multi"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--name": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--name"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--no-cmd-api": {
+    "choices": null,
+    "const": false,
+    "default": null,
+    "hidden": false,
+    "nargs": 0,
+    "options": [
+      "--no-cmd-api"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--no-context-tools": {
+    "choices": null,
+    "const": false,
+    "default": null,
+    "hidden": false,
+    "nargs": 0,
+    "options": [
+      "--no-context-tools"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--no-exit-on-completion": {
+    "choices": null,
+    "const": false,
+    "default": null,
+    "hidden": false,
+    "nargs": 0,
+    "options": [
+      "--no-exit-on-completion"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--no-force-todo": {
+    "choices": null,
+    "const": false,
+    "default": null,
+    "hidden": false,
+    "nargs": 0,
+    "options": [
+      "--no-force-todo"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--no-history": {
+    "choices": null,
+    "const": false,
+    "default": null,
+    "hidden": false,
+    "nargs": 0,
+    "options": [
+      "--no-history"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--no-log": {
+    "choices": null,
+    "const": false,
+    "default": null,
+    "hidden": false,
+    "nargs": 0,
+    "options": [
+      "--no-log"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--no-loop": {
+    "choices": null,
+    "const": false,
+    "default": null,
+    "hidden": false,
+    "nargs": 0,
+    "options": [
+      "--no-loop"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--no-skills": {
+    "choices": null,
+    "const": false,
+    "default": null,
+    "hidden": false,
+    "nargs": 0,
+    "options": [
+      "--no-skills"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--no-stream": {
+    "choices": null,
+    "const": false,
+    "default": null,
+    "hidden": false,
+    "nargs": 0,
+    "options": [
+      "--no-stream"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--no-todo-tools": {
+    "choices": null,
+    "const": false,
+    "default": null,
+    "hidden": false,
+    "nargs": 0,
+    "options": [
+      "--no-todo-tools"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--no-web-terminal": {
+    "choices": null,
+    "const": false,
+    "default": null,
+    "hidden": false,
+    "nargs": 0,
+    "options": [
+      "--no-web-terminal"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--output": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--output"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--override": {
+    "choices": null,
+    "const": null,
     "default": [],
-    "const": null,
+    "hidden": false,
     "nargs": null,
-    "type": "get_meta_pair",
-    "choices": null,
-    "required": false,
-    "hidden": true
-  },
-  "web_console_session_host": {
     "options": [
-      "--web-console-session-host"
+      "--override"
     ],
-    "default": null,
-    "const": null,
-    "nargs": null,
-    "type": "str",
-    "choices": null,
     "required": false,
-    "hidden": true
+    "type": "get_override_dict"
   },
-  "web_console_session_port": {
+  "--overwrite-template": {
+    "choices": null,
+    "const": true,
+    "default": false,
+    "hidden": false,
+    "nargs": 0,
     "options": [
-      "--web-console-session-port"
+      "--overwrite-template"
     ],
-    "default": null,
-    "const": null,
-    "nargs": null,
-    "type": "int",
-    "choices": null,
     "required": false,
-    "hidden": true
+    "type": null
   },
-  "web_console_capture_path": {
+  "--plugin": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--plugin"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--prepare": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--prepare"
+    ],
+    "required": false,
+    "type": "parse_preparation_options"
+  },
+  "--protect": {
+    "choices": null,
+    "const": null,
+    "default": [],
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--protect"
+    ],
+    "required": false,
+    "type": "str"
+  },
+  "--ref": {
+    "choices": null,
+    "const": null,
+    "default": [],
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--ref"
+    ],
+    "required": false,
+    "type": "str"
+  },
+  "--root": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--root"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--seed": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--seed"
+    ],
+    "required": false,
+    "type": "int"
+  },
+  "--single": {
+    "choices": null,
+    "const": "single",
+    "default": null,
+    "hidden": false,
+    "nargs": 0,
+    "options": [
+      "--single"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--skill-path": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--skill-path"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--skills": {
+    "choices": null,
+    "const": true,
+    "default": null,
+    "hidden": false,
+    "nargs": 0,
+    "options": [
+      "--skills"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--skip": {
+    "choices": null,
+    "const": null,
+    "default": [],
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--skip"
+    ],
+    "required": false,
+    "type": "int"
+  },
+  "--standalone": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--standalone"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--stream": {
+    "choices": null,
+    "const": true,
+    "default": null,
+    "hidden": false,
+    "nargs": 0,
+    "options": [
+      "--stream"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--sys-tips": {
+    "choices": null,
+    "const": null,
+    "default": "",
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--sys-tips"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--template-dir": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--template-dir"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--template-values": {
+    "choices": null,
+    "const": null,
+    "default": [],
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--template-values"
+    ],
+    "required": false,
+    "type": "str"
+  },
+  "--terminal-listen": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--terminal-listen"
+    ],
+    "required": false,
+    "type": "address"
+  },
+  "--terminal-password-file": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--terminal-password-file"
+    ],
+    "required": false,
+    "type": "Path"
+  },
+  "--todo-tools": {
+    "choices": null,
+    "const": true,
+    "default": null,
+    "hidden": false,
+    "nargs": 0,
+    "options": [
+      "--todo-tools"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--ui": {
+    "choices": [
+      "none",
+      "console",
+      "tui",
+      "web"
+    ],
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--ui"
+    ],
+    "required": false,
+    "type": null
+  },
+  "--unskip": {
+    "choices": null,
+    "const": null,
+    "default": [],
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--unskip"
+    ],
+    "required": false,
+    "type": "int"
+  },
+  "--web-console-capture-path": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": true,
+    "nargs": null,
     "options": [
       "--web-console-capture-path"
     ],
-    "default": "",
-    "const": null,
-    "nargs": null,
-    "type": "str",
-    "choices": null,
     "required": false,
-    "hidden": true
+    "type": null
+  },
+  "--web-console-session-host": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": true,
+    "nargs": null,
+    "options": [
+      "--web-console-session-host"
+    ],
+    "required": false,
+    "type": "str"
+  },
+  "--web-console-session-port": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": true,
+    "nargs": null,
+    "options": [
+      "--web-console-session-port"
+    ],
+    "required": false,
+    "type": "int"
+  },
+  "--web-listen": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--web-listen"
+    ],
+    "required": false,
+    "type": "address"
+  },
+  "--web-password-file": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": null,
+    "options": [
+      "--web-password-file"
+    ],
+    "required": false,
+    "type": "Path"
+  },
+  "--web-terminal": {
+    "choices": null,
+    "const": true,
+    "default": null,
+    "hidden": false,
+    "nargs": 0,
+    "options": [
+      "--web-terminal"
+    ],
+    "required": false,
+    "type": null
+  },
+  "-h": {
+    "choices": null,
+    "const": null,
+    "default": "==SUPPRESS==",
+    "hidden": false,
+    "nargs": 0,
+    "options": [
+      "-h",
+      "--help"
+    ],
+    "required": false,
+    "type": null
+  },
+  "source": {
+    "choices": null,
+    "const": null,
+    "default": null,
+    "hidden": false,
+    "nargs": "?",
+    "options": [],
+    "required": false,
+    "type": null
   }
 }

@@ -63,13 +63,13 @@ For concurrent edit protection, request the current SHA-256 with `ReadTextFile(i
 | `ResetToDo` / `GetToDoSummary` / `ToDoState` | Clear plan, read summary, or get status |
 | `SemanticSearchInGuideDoc` | Search indexed runtime guidance under the workspace's `guide_doc/` |
 | `MemoryPut` / `MemoryGet` | Write or retrieve memory by scope |
-| `ArbitContextSummary` | Replace conversation context with a supplied summary. Requires LangChain's message management node and `--enable-context-manage-tools`. Excluded from the standard single MCP inventory. |
+| `ArbitContextSummary` | Replace conversation context with a supplied summary. Requires LangChain's message management node. Enable with `tools.context_management: true` or `--context-tools`. Excluded from the standard single MCP inventory. |
 
-Use `--use-todo-tools` to enable ToDo tools for the Agent. The standard single-mode MCP inventory does not include them. Search and memory tools require an embedding model and are disabled by default on the CLI; use `--no-embed-tools false` to enable them. Planning, memory, and skill usage cannot replace Checker validation.
+Use `--todo-tools` to enable ToDo tools for the Agent. The standard single-mode MCP inventory does not include them. Search and memory tools require an embedding model and are disabled by default for Single. Enable them with `--backend langchain --embed-tools on`. Planning, memory, and skill usage cannot replace Checker validation.
 
 ## Assembly and MCP Scope
 
-In single mode, `--mcp-server-no-file-tools` omits the file operation tool group while keeping the basic `ReadTextFile`, stage tools, and registered extension tools (whether startup succeeds still depends on tools required by the workflow; see [MCP Integration](../01_start/03_mcp_mode.md)). This option only hides the standard file tool group—external clients and custom tools must still enforce workspace permissions on their own. Multi endpoints expose role-specific tools instead of this single-mode inventory.
+In single mode, `--mcp restricted` omits the file operation tool group while keeping the basic `ReadTextFile`, stage tools, and registered extension tools (whether startup succeeds still depends on tools required by the workflow; see [MCP Integration](../01_start/03_mcp_mode.md)). This option only hides the standard file tool group—external clients and custom tools must still enforce workspace permissions on their own. Multi endpoints expose role-specific tools instead of this single-mode inventory.
 
 The default `tools.ignore_tools` configuration includes `RunBashCommand`, `WorkDiff`, and `WorkCommit`. Filter rules are jointly determined by `tools.ignore_tools` and `tools.selected_tools`; adjustments should be confirmed via `tool_list` and MCP tool discovery results. CLI options are documented in [Parameter Description](../02_usage/03_option.md).
 

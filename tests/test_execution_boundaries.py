@@ -19,7 +19,7 @@ def test_management_parser_rejects_task_flags_before_startup(tmp_path):
     """A mistaken workflow flag must fail before any management or task IO."""
     root = tmp_path / "new"
     with pytest.raises(SystemExit):
-        get_args([str(root), "--as-master", "--loop"])
+        get_args(["master", str(root), "--loop"])
     assert not root.exists()
 
 

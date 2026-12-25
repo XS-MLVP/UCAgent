@@ -330,7 +330,7 @@ def test_pause_after_last_child_retains_pending_submission(tmp_path, monkeypatch
 @pytest.mark.parametrize("restart", [False, True])
 def test_continuation_before_first_plan_preserves_launch_goal(tmp_path, monkeypatch, restart):
     """Cancelling startup or deferring its loop must not lose the task's initial instruction."""
-    overrides = {"multi.super.launch.loop_msg": "Verify reset against the original specification"}
+    overrides = {"multi.super.execution.loop_msg": "Verify reset against the original specification"}
     agent = make_agent(tmp_path, config_overrides=overrides)
     if restart:
         agent._startup_cleanup.close()
@@ -352,7 +352,7 @@ def test_continuation_before_first_plan_preserves_launch_goal(tmp_path, monkeypa
         service.workflow_thread.join(5)
         assert service.workflow_state == "completed", service.status()
         context = planner.contexts[0]
-        assert context["user_instruction"] == overrides["multi.super.launch.loop_msg"]
+        assert context["user_instruction"] == overrides["multi.super.execution.loop_msg"]
         assert context["operator_guidance"][-1]["message"] == "Continue"
     finally:
         agent._startup_cleanup.close()

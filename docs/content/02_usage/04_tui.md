@@ -1,16 +1,25 @@
 
 # TUI 终端界面
 
-在终端界面（TUI）里可以查看任务进度、阅读模型和工具的消息、输入命令。启动时加 `--tui`，或在普通 Console 输入 `tui`。
+在终端界面（TUI）里可以查看任务进度、阅读模型和工具的消息、输入命令。启动时加 `--ui tui`，或在普通 Console 输入 `tui`。
 
 ## 确认自己在哪个界面
 
 - **看到 Agents 树**：你在 Global 编排界面。通过 [Global](13_global_agent.md) 对话，选中已有任务查看进度。
-- **看到 Mission 和 Console**：你正在查看执行详情。如果是从 Agents 树点进来的，按 `Esc` 返回 Global。以下用 single 界面演示如何查看阶段、运行命令和控制执行。
+- **看到 Mission 和 Console** 时，你正在查看执行详情。直接启动或接入 Single、Super 时，任务本身就是根页。
 
-用 `ucagent attach workspace/task-1@Adder@toffee-ut@ut` 接入已有的 Single 或 Super 执行，也可以用 `ucagent attach workspace --agent task-1`。用 `ucagent attach workspace` 进入 Global。终端会话各自保留工作目录、草稿、前台操作和滚动位置。断开窗口不会结束任务。用 `--execution CLIENT_ID` 指定历史执行，详情见 [Global Agent](13_global_agent.md)。
+| 入口 | 从当前页面逐级返回 |
+|---|---|
+| Global 树直接选 Sub，或经 Super 进入 | Sub → 所属 Super → Global → Global Console |
+| 直接在 Super 选 Sub，或 `ucagent attach TASK --sub ID` | Sub → 所属 Super → Super Console |
+| Global 选择 Single | Single → Global → Global Console |
+| 直接启动或接入 Single | Single → Single Console |
 
-查看某次 Sub 尝试时，在管理根执行 `ucagent attach workspace --agent task-1 --sub stage-001-prepare-sub-001 --execution CLIENT_ID --attempt 2`。请替换任务、Sub 和执行标识。`--attempt` 从 1 开始，必须同时指定 `--sub` 和 `--execution`。指定的历史不存在时显示错误，不会切换到最近一次尝试。
+同一 Sub 的标题、布局、帮助和输入方式与入口无关。补充指导经所属 Super 发送，并绑定当前尝试。历史尝试只读。
+
+用 `ucagent attach --path workspace/task-1@Adder@toffee-ut@ut` 接入已有的 Single 或 Super 执行，也可以用 `ucagent attach task-1 --root workspace`。用 `ucagent attach --path workspace` 进入 Global。终端会话各自保留工作目录、草稿、前台操作和滚动位置。断开窗口不会结束任务。用 `--execution CLIENT_ID` 指定历史执行，详情见 [Global Agent](13_global_agent.md)。
+
+查看某次 Sub 尝试时，在管理根执行 `ucagent attach task-1 --root workspace --sub stage-001-prepare-sub-001 --execution CLIENT_ID --attempt 2`。请替换任务、Sub 和执行标识。`--attempt` 从 1 开始，必须同时指定 `--sub` 和 `--execution`。指定的历史不存在时显示错误，不会切换到最近一次尝试。
 
 ## 界面组成
 
@@ -21,7 +30,7 @@
 要复现上图，先[准备 DUT 输入](../01_start/02_normal_mode.md#21-准备-dut)，再从项目目录新建任务。
 
 ```bash
-ucagent toffee-ut workspace Adder --source Adder --agent-mode single --backend opencode --tui
+ucagent run Adder --app toffee-ut --single --backend opencode --ui tui
 ```
 
 输入 `tool_invoke UTProject {"action":"inspect"}`，核对输出中的 `Adder/Adder.v` 和 `Adder/README.md`。确认无误后输入 `loop` 开始验证。任务已在运行时，直接接入该任务或从 Global 的 **Agents** 树打开。
@@ -61,7 +70,7 @@ ToffeeUT 的阶段标题显示最近核对的数量，例如 `[场景: 86 | 矩�
 
 CLI 任务输入沿用与 LangChain 一致的简洁展示预览，发送给模型的仍是完整上下文；用户输入或文件正文中的 JSON 则保持原样显示。
 
-上述限制仅作用于界面渲染和回放，模型上下文、`Check`/`Complete` 证据与原始操作结果都会完整保留。超过 64 KiB 的操作结果会在通知中给出查询入口；如果实例开启了 CMD API，可通过 `GET /api/operations/{operation_id}` 获取完整结果。受管任务的本机控制连接由启动器配置。要指定浏览器访问地址，启动时按[运行控制](10_runtime_control.md)设置 `--export-cmd-api`。
+上述限制仅作用于界面渲染和回放，模型上下文、`Check`/`Complete` 证据与原始操作结果都会完整保留。超过 64 KiB 的操作结果会在通知中给出查询入口；如果实例开启了 CMD API，可通过 `GET /api/operations/{operation_id}` 获取完整结果。受管任务的本机控制连接由启动器配置。要指定浏览器访问地址，启动时按[运行控制](10_runtime_control.md)设置 `--cmd-api`。
 
 大量输出会分批显示，界面回滚历史也有限；能否从磁盘找回早期输出取决于运行时日志归档配置，测试日志位置见[运行排障](14_troubleshooting.md#卡顿与内存占用)。
 
@@ -69,13 +78,13 @@ CLI 任务输入沿用与 LangChain 一致的简洁展示预览，发送给模�
 
 **全局操作**
 
-- 在 Single 或 Super 任务中，按 Enter 执行命令。`loop [说明]` 启动或继续模型循环，`pause` 请求在安全边界暂停，`shutdown` 结束实例。
-- `q`、`quit`、`exit` 或 `Ctrl+Q` 离开当前视图，控制器和子任务继续运行。在 Global 首页和任务详情中也可输入 `/quit`。在详情页按 Esc 返回上一级。在本地 Global 首页输入 `/shutdown` 可关闭 Global 控制器。
+- 在 Single 或 Super 任务中，按 Enter 执行命令。`loop [说明]` 启动或继续模型循环，`pause` 请求在安全边界暂停，`stop` 结束实例。
+- 子页按 Esc、输入 `back` 或点击 **Back** 返回一级。`q`、`quit`、`exit` 或 Ctrl+Q 在子页也只返回一级，在根页与点击 **Close TUI** 一样回到 Console。
 - `Ctrl+C` 只请求取消当前会话正在执行的前台操作。空闲时保持界面打开。要暂停另一个终端启动的任务，使用 `pause`。
 - Esc：
   - 若帮助面板已打开，关闭帮助面板；
   - Message 面板获焦时，退出手动滚动并返回末尾；
-  - 单任务的输入行获焦时，即使正在分页也会清空当前输入。
+  - 关闭补全或退出翻页后，再按 Esc 才会从子页返回。根页保持原位。
 - Tab：聚焦输入行，或在输入行中补全命令；连续按 Tab 可浏览候选项。Shift+Tab 切到上一个可聚焦控件。
 - 输入行获焦时，Shift+Left / Shift+Right 选择文本。输出区获焦时，Shift+Right 清除当前显示，不删除日志文件。
 
@@ -104,11 +113,12 @@ CLI 任务输入沿用与 LangChain 一致的简洁展示预览，发送给模�
 - Ctrl+T：打开主题选择器弹窗。选中主题后按 Enter 确认，按 Esc 取消并恢复原主题。
 - F1：显示/隐藏快捷键帮助面板。
 
-用 `--tui` 或 `ucagent attach` 进入受管任务时，离开后回到发起命令的终端，可用 `ucagent attach <任务目录>` 重新接入。从 Console 输入 `tui` 打开的界面会返回原 Console。TUI 中空回车不会重复上一条命令。详见[运行控制](10_runtime_control.md)。
+直接用 `--ui tui` 或 `ucagent attach` 接入活动任务时，关闭 TUI 后也会回到 Console。输入 `tui` 重新打开当前任务根页，输入 `q` 断开连接。可用 `ucagent attach --path <任务目录>` 重新接入。TUI 中空回车不会重复上一条命令。详见[运行控制](10_runtime_control.md)。
 
 ## 命令与用法
 
 - 普通命令：直接输入并回车，例如 `loop`、`task_status`、`current_tips` 和 `help`。
+- 在任务中输入 `config_explain skill.enabled` 查看当前生效值及来源。它读取启动时解析的配置，不会重新加载文件。
 - 历史命令：用 Up / Down 选择历史命令，再按 Enter 执行。
 - 清屏：输入 `clear` 并回车，仅清空 Console Output（保留 Message 面板内容和日志文件）。
 - 后台命令：命令末尾添加 `&` 可将该操作放到当前会话后台执行，完成后在 Output 提示；这种方式不会增加模型并发名额，Ctrl+C 也只作用于活动前台操作。
@@ -134,7 +144,7 @@ messages_config max_tokens 131072
 
 `status` 只用三个紧凑字段显示消息压缩状态：`ProviderTokens` 按 `input/output/total` 显示服务端累计 token，`Context` 按 `当前值/阈值` 显示预估 token 和消息数，`Compression` 显示最近一次压缩的原因和前后规模。服务端未返回 usage 时，`ProviderTokens` 显示 `unavailable`；详细配置使用 `messages_config` 查看。
 
-Messages 和 Console Output 默认跟随最新内容。手动浏览后滚动到末尾可恢复跟随。按 Esc 时先确认焦点所在：输入行获焦时会清空草稿。
+Messages 和 Console Output 默认跟随最新内容。手动浏览后滚动到末尾可恢复跟随。
 
 ## 与 Web Master 协同使用
 

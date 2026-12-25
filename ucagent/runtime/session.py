@@ -49,6 +49,7 @@ class TerminalState:
         self._operation_formatter = operation_formatter
         self.prompt = "(UnityChip) "
         self.history = []
+        self._history_writable = False
         self.tui_console_state = ConsoleState([])
         self.tui_messages_state = None
         self._lock = threading.RLock()
@@ -270,4 +271,4 @@ class RuntimeSession(TerminalState):
 
     def format_result(self, result):
         """Render the same command result for either local display."""
-        return self._result_formatter(result, use_skills=self.agent.cfg.get_value("skill.use_skill", False))
+        return self._result_formatter(result, use_skills=self.agent.cfg.get_value("skill.enabled", False))

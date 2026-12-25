@@ -705,12 +705,12 @@ def test_repo_workflow_configuration_and_stage_lifecycle(repo_case, monkeypatch,
 
     workflow = next(w for w in get_plugin().workflows if w.name == "repo-module-tdd")
     monkeypatch.setenv("SOURCE_PATH", str(repo_case.source))
-    cfg = get_config(None, [{"skill.use_skill": skills_enabled}], str(repo_case.workspace), workflow_config_file=str(workflow.config_file))
+    cfg = get_config(None, [{"skill.enabled": skills_enabled}], str(repo_case.workspace), workflow_config_file=str(workflow.config_file))
     cfg.un_freeze()
     cfg._temp_cfg = {"OUT": "design", "DUT": "task"}
     cfg.update_template({"OUT": "design", "DUT": "task", "WORKSPACE": str(repo_case.workspace)})
     cfg.freeze()
-    assert cfg.skill.use_skill is skills_enabled
+    assert cfg.skill.enabled is skills_enabled
     profile = cfg.multi.super.delegation.default_profile
     allowed = cfg.get_value(f"multi.sub.profiles.{profile}.allowed_tools")
     assert {"RunDesignTests", "RunRepoValidation"} <= set(allowed)

@@ -52,7 +52,7 @@ def _collect_mcp_tools(agent: Any, no_file_ops: bool) -> List[Any]:
     if missing:
         raise ValueError(
             f"Required workflow MCP tools are unavailable: {', '.join(missing)}. "
-            "Start MCP with --mcp-server without --mcp-server-no-file-tools "
+            "Start MCP with --mcp full without --mcp restricted "
             "(Console: start_mcp_server without --no-file-ops), and check "
             "tools.ignore_tools/selected_tools and the workflow tool registrations."
         )
@@ -108,7 +108,7 @@ class McpServer:
                 return False, f"Failed to create MCP server: {error}"
             server.log_actor = self.log_actor
             self._server = server
-            info("Init Prompt:\n" + self.cfg.get_value("mcp_server.init_prompt", ""))
+            info("Init Prompt:\n" + self.cfg.get_value("services.mcp.init_prompt", ""))
 
             def _run():
                 """Serve the captured instance, retaining startup failures for the caller."""

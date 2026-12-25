@@ -20,7 +20,7 @@ from test_multi_launch import process_fixture
 def managed(process_fixture):
     """Use a real declared plugin and preparation with no model or simulator requests."""
     workspace, plugin, config = process_fixture
-    cfg = Config({'launch': {'file_browser_roots': [], 'default_args': {'launch_mode': ['process']}}, 'management': {'max_task_count': 4, 'workspace_roots': [], 'resources': {'sim': 1}}, 'cmd_api': {'port': 8765}}).freeze()
+    cfg = Config({'management': {'max_task_count': 4, 'workspace_roots': [], 'resources': {'sim': 1}, 'file_browser_roots': []}, 'services': {'cmd': {'port': 8765}}, 'deployment': {'launch_mode': ['process']}}).freeze()
     server = MasterApiServer(workspace=str(workspace), cfg=cfg, password="operator-test", access_key="report-test")
     request = {'workflow': 'multi-evidence:verify', 'applications': ['multi-evidence:verify'], 'application_sources': [str(plugin)], 'config': str(config), 'source_workspace': str(workspace), 'dut_name': 'DUT', 'instruction': 'Verify evidence', "agent_role": 'super', 'profile': {'super': {'agent': {'backend': {'key_name': 'fixture_multi'}}}, 'max_attempts': 3}, 'owner_session_id': 'default', 'request_id': 'request-000001', 'submission_key': 'submit-1', 'execution_policy': {'max_parallel_supers': 1, 'max_runs_per_request': 3, 'resources': {'sim': 1}}, 'resources': ['sim'], 'use_zip_workspace': False}
     yield server, request
@@ -175,9 +175,8 @@ def test_accepted_history_survives_workspace_changes_and_relaunch(managed, monke
 def test_relaunch_stage_selection_is_explicit(managed, monkeypatch, rewind):
     """Old defaults and prior stage selections cannot silently reset resumed progress."""
     server, request = managed
-    server.cfg = Config({**server.cfg.as_dict(), "launch": {
-        "default_args": {"launch_mode": ["process"], "force_stage_index": 0}}}).freeze()
-    task = prepare(server, request)
+    server.cfg = Config({**server.cfg.as_dict(), 'deployment': {'launch_mode': ['process']}}).freeze()
+    task = prepare(server, dict(request, force_stage_index=0))
     complete(server, task)
     assert task["cli_args_structured"]["force_stage_index"] == 0
 
@@ -269,7 +268,7 @@ def test_scoped_credentials_and_late_heartbeat_cannot_release_new_capacity(manag
         server._merge_task_agent_runtime_info(task, {"extra": {"runtime": {
             "execution": execution, "subs_drained": True, "reservation": "new-reservation"}}})
         assert task["execution_reserved"] is False
-        task["resolved_command"] = ["ucagent", "--master", "127.0.0.1:1", "child-test", "--override", "secret=value"]
+        task["resolved_command"] = ["ucagent", "run", "DUT", "--connect-master", "127.0.0.1:1", "--override", "secret=child-test"]
         response = client.get(f"/api/task/{task['task_id']}/command", auth=("", "operator-test"))
         assert "child-test" not in response.text and "secret=value" not in response.text
 
@@ -435,11 +434,26 @@ def test_workspace_output_root_cannot_escape_master(managed, tmp_path):
     assert not server._workspaces and not list(outside.iterdir())
 
 
+@pytest.mark.parametrize("setting, enabled", [(False, False), (True, True), (None, False)])
+def test_child_terminal_respects_explicit_choice(managed, monkeypatch, setting, enabled):
+    """Disabling the terminal must not allocate a port or enable it in the child."""
+    server, _ = managed
+    monkeypatch.setattr(server, "_start_task_process", lambda task, env: SimpleNamespace(pid=99999999, poll=lambda: None))
+    monkeypatch.setattr(server, "_build_ucagent_command", lambda *args: (["ucagent"], {}))
+    ws = reserve_workspace(server)
+    req = {"workspace_id": ws["workspace_id"], "launch_mode": "process", "web_terminal": setting}
+    prepared = {"workspace_dir": ws["workspace_dir"], "dut_name": "DUT"}
+    task = server._launch_validated_task(req, ws, prepared)
+    assert task["terminal_api"]["enabled"] is enabled
+    assert bool(task["terminal_api"].get("port")) is enabled
+    assert task["cli_args_structured"]["service_requests"]["web_terminal"] is setting
+
+
 def test_pending_child_services_reserve_ports_before_binding(managed, monkeypatch):
     """Rapid Web/Multi launches cannot select ports already assigned to starting children."""
     server, _ = managed
     monkeypatch.setattr("ucagent.interfaces.server.api_master.server.find_available_port", lambda start_port, **kw: start_port)
-    monkeypatch.setattr("ucagent.interfaces.server.api_master.common.is_port_free", lambda *args: True)
+    monkeypatch.setattr("ucagent.util.functions.is_port_free", lambda *args: True)
     monkeypatch.setattr(server, "_start_task_process", lambda task, env: SimpleNamespace(pid=99999999, poll=lambda: None))
     monkeypatch.setattr(server, "_build_ucagent_command", lambda *args: (["ucagent"], {}))
     tasks = []
@@ -896,7 +910,7 @@ def test_managed_automatic_services_bind_in_child(managed, monkeypatch):
         assert task[name]["port"] == 0 and not task[name]["base_url_internal"]
     args = task["cli_args_structured"]
     assert args["export_cmd_api"].split()[0].endswith(":0")
-    assert args["web_console"].split()[0] == "127.0.0.1:-1"
+    assert args["web_console"].split()[0] == "127.0.0.1:0"
     assert args["web_terminal"].split()[0].endswith(":0")
 
 
@@ -904,9 +918,9 @@ def test_master_web_console_uses_one_loopback_address_and_keeps_explicit_auth():
     """The automatically reported port must identify one listener without losing its password."""
     from ucagent.interfaces.server.api_master.common import _resolve_web_console_spec
 
-    assert _resolve_web_console_spec("localhost:-1 test-only", bind_automatically=True) == (
+    assert _resolve_web_console_spec("localhost:0 test-only", bind_automatically=True) == (
         "127.0.0.1", 0, "test-only")
-    assert _resolve_web_console_spec("0.0.0.0:-1", bind_automatically=True) == ("0.0.0.0", 0, "")
+    assert _resolve_web_console_spec("0.0.0.0:0", bind_automatically=True) == ("0.0.0.0", 0, "")
     with pytest.raises(ValueError, match="Port must be an integer") as exc:
         _resolve_web_console_spec("localhost:invalid test-only", bind_automatically=True)
     assert "test-only" not in str(exc.value)

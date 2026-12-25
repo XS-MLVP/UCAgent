@@ -12,10 +12,10 @@
 本流程仅适用于已准备的 Single UT 编号任务目录。停止原任务实例，沿用原来的 DUT 和工程目录（来自 Global 的 CASE 请先[定位任务工作区](project.md#from-global)）。为了把可用工具限制在复核范围内，自动复核只支持由 UCAgent 管理的 OpenCode 或 LangChain，下面以 [OpenCode](../../01_start/00_installation.md#3-配置模型后端) 为例：
 
 ```bash
-ucagent /abs/workspace MyDUT --output ut_project \
-  --application toffee-ut:review \
+ucagent run --standalone /abs/workspace --dut MyDUT --output ut_project \
+  --app toffee-ut:review \
   --override "runtime_options.ut_review_cases=['BUG-001-CASE-001']" \
-  --agent-mode single --backend opencode --no-embed-tools --tui --loop
+  --single --backend opencode --embed-tools off --ui tui --loop
 ```
 
 先让 Agent 调用 `ReviewUTCase(action="list")` 查看每个用例的 `availability`：

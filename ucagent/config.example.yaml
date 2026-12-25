@@ -1,0 +1,11 @@
+# Project settings. Omitted fields inherit defaults, including command-client environment settings.
+lang: zh
+skill:
+  enabled: true
+# single:
+#   agent:
+#     backend:
+#       key_name: opencode
+#   execution:
+#     loop: true
+#     embed_tools: auto

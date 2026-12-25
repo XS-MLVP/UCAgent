@@ -8,9 +8,9 @@ from ucagent.interfaces.terminal.presentation import format_result
 from ucagent.runtime.control.commands import CommandResult
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("command", ["q", "quit", "exit", "shutdown", "/q", "/quit"])
-async def test_global_console_detach_and_explicit_shutdown(global_session, command):
-    """Only an explicit shutdown closes the Global instance."""
+@pytest.mark.parametrize("command", ["q", "quit", "exit", "/q", "/quit"])
+async def test_global_console_quit_closes_only_controller(global_session, command):
+    """A root TUI returns to its Console, which owns the Global controller."""
     frontend, runtime, seen = global_session
     app = GlobalApp(frontend)
     async with app.run_test(size=(100, 30)) as pilot:
@@ -19,14 +19,12 @@ async def test_global_console_detach_and_explicit_shutdown(global_session, comma
     assert frontend.host.snapshot()["instance"] == "ready"
     terminal = Console(frontend.host, session=frontend, output_stream=io.StringIO())
     terminal.display_result(terminal.execute_line(command))
-    if command != "shutdown":
-        assert terminal.detached and frontend.host.snapshot()["instance"] == "ready"
-        terminal.execute_line("shutdown")
+    assert terminal.detached
     assert frontend.host.wait(3)["instance"] == "closed"
     assert not runtime.inbox.items and seen == []
 
 
-def test_global_console_formats_message_receipts_and_reserves_force(global_session):
+def test_global_console_formats_message_receipts_and_requires_stop_target(global_session):
     frontend, runtime, _ = global_session
     terminal = Console(frontend.host, session=frontend, output_stream=io.StringIO())
     result = terminal.execute_line("Please verify the DUT")
@@ -34,10 +32,10 @@ def test_global_console_formats_message_receipts_and_reserves_force(global_sessi
     assert "Message: queued" in terminal.output.getvalue()
     assert runtime.inbox.items[-1]["text"] == "Please verify the DUT"
     assert terminal.execute_line("   ") is None
-    calls = []
-    frontend.host.force_exit = calls.append
-    terminal.display_result(terminal.execute_line("shutdown force"))
-    assert calls == [130] and len(runtime.inbox.items) == 1
+    from ucagent.runtime.control.controller import ControlError
+    with pytest.raises(ControlError, match="TASK_ID"):
+        terminal.execute_line("stop")
+    assert frontend.host.snapshot()["instance"] == "ready" and len(runtime.inbox.items) == 1
 
 
 def test_global_console_interrupt_is_owned_and_loop_is_never_a_prompt(global_session):

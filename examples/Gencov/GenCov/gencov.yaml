@@ -12,10 +12,11 @@ mission:
       输出：功能覆盖率 Verilog 文件（含 HVP feature 标签注释）、UVM 适配覆盖封装文件，以及一致性检查报告。
       过程需拆分为细粒度步骤，便于检查与复用。
 
-mcp_server:
-  init_prompt: >
-    请通过工具`RoleInfo`获取你的角色信息和基本指导，然后完成任务。请使用工具`ReadTextFile`读取文件，用`EditTextFile`创建和编辑文件。
-    工作区根目录为 UCAgent 启动时传入的 workspace，所有路径必须使用配置中给出的相对路径（如 {DUT}/spec/...、{OUT}/...），不要使用 ../ 或绝对路径，也不要用 Bash 读文件。
+services:
+  mcp:
+    init_prompt: >
+      请通过工具`RoleInfo`获取你的角色信息和基本指导，然后完成任务。请使用工具`ReadTextFile`读取文件，用`EditTextFile`创建和编辑文件。
+      工作区根目录为 UCAgent 启动时传入的 workspace，所有路径必须使用配置中给出的相对路径（如 {DUT}/spec/...、{OUT}/...），不要使用 ../ 或绝对路径，也不要用 Bash 读文件。
 
 # 禁止直接修改 HVP、RTL、文档与骨架目录
 un_write_dirs:
@@ -27,12 +28,6 @@ un_write_dirs:
 
 # 不使用预定义模板
 template: ""
-
-# TUI 界面配置
-tui:
-  task_width: 50
-  console_height: 19
-  status_height: 10
 
 stage:
   - name: collect_inputs

@@ -11,7 +11,7 @@ An unresponsive interface does not necessarily mean the model disconnected—the
 - Save the last successful operation, the first explicit error, and the output paths for that execution (`client_id`) rather than only copying the final model reply.
 - Keep `.ucagent` and existing checkpoints intact for diagnosis; do not delete them or manually rewrite receipts. Before sharing logs or configuration, strip out full settings, `connection.json`, API keys, MCP tokens, and client login files.
 
-See the [State and Evidence Index](13_global_agent.md#state-and-evidence-index) for Global directories, and [Runtime Control](10_runtime_control.md#4-http-queries-and-control) for operation queries and cancellation in single mode. To inspect resolved Agent settings and their sources without starting models or services, append `--explain-config` to the original launch command.
+See the [State and Evidence Index](13_global_agent.md#state-and-evidence-index) for Global directories, and [Runtime Control](10_runtime_control.md#4-http-queries-and-control) for operation queries and cancellation in single mode. To inspect resolved Agent settings and their sources without starting models or services, run `ucagent config explain --role single` separately.
 
 ## Identify the Failure Layer
 

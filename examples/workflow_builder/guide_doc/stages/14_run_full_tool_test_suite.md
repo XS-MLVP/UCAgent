@@ -14,7 +14,7 @@
 ## 详细执行步骤
 
 1. 分别通过 `WorkflowCommandRunner(workflow_root='{TEST_WORKFLOW_ROOT}', command=...)` 运行 `make check_tool_specs`、`make check_tools`、`make test_tools` 和 `make test_mcp`。
-2. 【硬性约束】本阶段严禁在 {TEST_WORKFLOW_ROOT} 下启动任何 TUI 会话（禁止 make run_tui、make run、make tmux 或任何 --tui 参数）。子 UCAgent 必须由 make test_mcp 以 headless 模式启动。TUI 会造成 Ctrl+C 冲突和文件权限残留。
+2. 【硬性约束】本阶段严禁在 {TEST_WORKFLOW_ROOT} 下启动任何 TUI 会话（禁止 make run_tui、make run、make tmux 或任何 --ui tui 参数）。子 UCAgent 必须由 make test_mcp 以 headless 模式启动。TUI 会造成 Ctrl+C 冲突和文件权限残留。
 3. 保留 Builder 生成的 `.workflow/tool_tests/run_mcp_tests.py`。若 `make test_mcp` 失败，用本轮日志定位并修正 spec、工具、注册或子流程环境。
 4. 测试命令完成后再读取本阶段新产生的 direct 和 MCP 日志汇总、每个工具的 PASS/FAIL 行和必要失败片段，逐个确认 requirements_manifest.required_tools 被发现并真实调用成功；日志不是阶段开始前保证存在的 reference，不能预先写入 reference_files，也不能只看命令退出码。不得为了复核通过项再全文读取 fixture、工具源码、runner、Makefile 或旧日志。
 5. 确认测试子进程及其监听端口已释放、文件权限恢复。用 `WorkflowPlanAppender` 追加本阶段规划，再调用 `Check`；集成检查通过后写 journal 并 `Complete`。

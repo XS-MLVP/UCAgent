@@ -36,13 +36,13 @@ CLI 标识不是原生文件名；组合目标需保留完整范围。生成路�
 ```bash
 python3 -m pip install ./ucagent/applications/ACT4
 ucagent --version
-ucagent --list-apps
-ucagent --validate-plugin act4
+ucagent apps
+ucagent plugin validate act4
 command -v codex
 codex --version
 ```
 
-确认 `act4` 列为 application。核对源码时使用 `python3 -m ucagent --validate-plugin ./ucagent/applications/ACT4`；
+确认 `act4` 列为 application。核对源码时使用 `python3 -m ucagent plugin validate ./ucagent/applications/ACT4`；
 该命令只校验指定源码；`act4-run`、`act4-status` 由安装包提供，等价源码入口见[运行配置](run-configuration.md)。安装态版本及源码发现规则见
 [源码与安装态](development.md#源码与安装态)。应用注册校验不下载编译器或参考模型。
 

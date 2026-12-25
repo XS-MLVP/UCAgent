@@ -54,7 +54,8 @@ def test_cli_project_concurrent_clients_and_history(tmp_path, monkeypatch, web_m
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     server, browser = web_master
     root = single_task(Path(server.workspace), "Adder")
-    command = cli_command(root, human=True) + ["--export-cmd-api", "127.0.0.1:0", "--exit-on-completion", "--loop"]
+    command = cli_command(root, human=True) + ["--cmd-api", "--cmd-listen", "127.0.0.1:0", "--exit-on-completion", "--loop"]
+    command.remove("--no-history")
     log = tmp_path / "execution.log"
     with log.open("w") as output:
         process = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output, stderr=output)

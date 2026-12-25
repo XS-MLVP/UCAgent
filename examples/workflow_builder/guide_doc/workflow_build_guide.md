@@ -190,5 +190,5 @@ make configure-check
 
 - 用 `ReadTextFile` 查看子工作流 `workflow/.workflow/logs/` 下的相关检查日志。外层 `.ucagent/` 由操作者管理。
 - 若工具响应中断，先核对已经落盘的文件，再用更小批次继续；共享配置、注册表、实现计划和汇总测试结果串行更新。
-- 若 `Complete` 报告外层历史快照权限错误，保留业务产物，请操作者通过 `make run` 重启。操作者用 `Ctrl+C` 取消前台操作，用 `q` 或 `Ctrl+Q` 退出 TUI，用 `shutdown` 关闭实例。
+- 若 `Complete` 报告外层历史快照权限错误，保留业务产物，请操作者通过 `make run` 重启。操作者用 `Ctrl+C` 取消前台操作，用 `q` 或 `Ctrl+Q` 退出 TUI，用 `stop` 关闭实例。
 - 若 `WorkflowGuideDocGenerator` 报 `GUIDEDOC-GEN-SPEC-006`，按 `guide_doc/guide_doc_generation_guide.md` 的「操作契约标记」修正相应 spec 后重新生成。

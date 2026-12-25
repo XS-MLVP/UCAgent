@@ -39,20 +39,20 @@ def test_workflow_launch_examples_start_codex_and_exit_after_completion(document
     text = (PROJECT / document).read_text(encoding="utf-8")
     examples = re.findall(r"```bash\n(.*?)\n```", text, flags=re.DOTALL)
     commands = [line for example in examples for line in example.replace("\\\n", " ").splitlines()
-                if "--application act4:" in line]
+                if "--app act4:" in line]
     assert commands or "act4-run " in text or "run-configuration.md" in text or "act4_run_guide.md" in text
     for command in commands:
         assert "--backend codex" in command
         assert "--loop" in command
         assert "--exit-on-completion" in command
-        assert "--mcp-server-no-file-tools" in command
+        assert "--mcp restricted" in command
         arguments = shlex.split(command)
         monkeypatch.setattr("sys.argv", arguments[arguments.index("ucagent"):])
         parsed = get_args()
         assert parsed.backend == "codex"
         if document == "docs/xiangshan.md":
             assert parsed.source == "$ACT4_SOURCE"
-        assert parsed.mcp_server_no_file_tools and parsed.loop and parsed.exit_on_completion
+        assert parsed.mcp == "restricted" and parsed.loop and parsed.exit_on_completion
 
 
 def test_documentation_links_resolve_after_moving_setup_and_targets() -> None:

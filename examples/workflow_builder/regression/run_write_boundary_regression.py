@@ -29,7 +29,7 @@ def main() -> int:
     assert config["output"] == "wfgen" and "OUT ?= wfgen" in makefile
     assert "NORMALIZED_OUT := $(patsubst %/,%,$(OUT))" in makefile
     assert 'RUN_LOOP_ARGS ?= --loop --loop-msg "$(RUN_LOOP_MSG)"' in makefile
-    assert "--tui $(RUN_LOOP_ARGS) $(RUN_EXTRA)" in makefile
+    assert "--ui tui $(RUN_LOOP_ARGS) $(RUN_EXTRA)" in makefile
     assert "make run RUN_LOOP_ARGS=" in makefile
     assert 'chmod -R u+w "$(WFB_WORKSPACE)/.ucagent/history"' in makefile
     assert 'rm -rf "$(WFB_WORKSPACE)/.ucagent/history"' not in makefile

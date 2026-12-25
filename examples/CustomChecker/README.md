@@ -27,8 +27,8 @@ UCAgent 内置了常用的 Checker，但在真实项目中往往需要额外的�
 
     ```bash
     workspace=$(mktemp -d)
-    ucagent "$workspace" fish --config ./joke.yaml --append-py-path "$PWD" \
-      --no-loop --override runtime_options.agent_model_enabled=False --no-embed-tools --tui --mcp-server --mcp-server-port -1
+    ucagent run --standalone "$workspace" --dut fish --config ./joke.yaml --append-py-path "$PWD" \
+      --no-loop --override runtime_options.agent_model_enabled=False --embed-tools off --ui tui --mcp full --mcp-port -1
     ```
 
 2. 在控制台执行 `tool_invoke Check`，应看到 `JOKE_UNREADABLE`。用 `mcp_server_status` 查询地址，等 `state` 为 `ready` 后，把 `endpoint.url` 加 `/mcp` 交给[外部客户端](../../docs/content/01_start/03_mcp_mode.md)。

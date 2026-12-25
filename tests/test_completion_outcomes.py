@@ -175,10 +175,10 @@ def save(self):
 MultiAgentService.save_state = save
 '''}
     provider.write_text(provider.read_text() + injections[fault])
-    command = [sys.executable, str(ROOT / 'ucagent.py'), 'global', str(workspace), 'DUT', '--agent-mode', 'multi',
-        '--override', 'launch.catalog.application_selectors=' + json.dumps([str(plugin)]),
-        '--config', str(config), '--application', 'multi-evidence:verify',
-        '--exit-on-completion', '--no-embed-tools', '--no-history']
+    command = [sys.executable, str(ROOT / 'ucagent.py'), 'global', '--root', str(workspace), '--start', str(workspace), '--dut', 'DUT', '--multi',
+        '--override', 'management.catalog.application_selectors=' + json.dumps([str(plugin)]),
+        '--config', str(config), '--app', 'multi-evidence:verify',
+        '--exit-on-completion', '--embed-tools', 'off']
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=70)
     tasks = stored_records(workspace / '.ucagent/master_db/management.sqlite3', 'tasks')
     task = next(iter(tasks.values()))

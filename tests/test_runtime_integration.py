@@ -122,8 +122,11 @@ def test_real_master_stays_alive_without_model_and_shuts_down_via_http(tmp_path)
     write_workspace_identity(saved, "single", "DUT", task_id="task-1", workflow="toffee-ut:ut", prepared=True)
     (saved / ".ucagent/ucagent_info.json").write_text('{"stage_index": 1, "mission_name": "Saved DUT"}')
     import sys
-    command = [sys.executable, "-m", "ucagent", str(tmp_path), "--as-master", "127.0.0.1:0", "--export-cmd-api", f"127.0.0.1:{port} operator-test",
-               "--as-master-password", "dashboard-test"]
+    (tmp_path / "cmd.key").write_text("operator-test")
+    (tmp_path / "dashboard.key").write_text("dashboard-test")
+    command = [sys.executable, "-m", "ucagent", "master", str(tmp_path), "--listen", "127.0.0.1:0",
+               "--cmd-api", "--cmd-listen", f"127.0.0.1:{port}", "--cmd-password-file", str(tmp_path / "cmd.key"),
+               "--password-file", str(tmp_path / "dashboard.key")]
     logfile = tmp_path / "master.log"
     with logfile.open("w") as output:
         process = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output, stderr=output)
@@ -161,7 +164,7 @@ def test_real_master_stays_alive_without_model_and_shuts_down_via_http(tmp_path)
                 assert httpx.get(web + "/api/tasks", auth=("", "dashboard-test")).status_code == 200
                 assert "dashboard-test" not in logfile.read_text() and "operator-test" not in logfile.read_text()
                 assert client.get("/api/runtime/status").json()["data"]["instance"] == "ready"
-                assert client.post("/api/cmd", json={"cmd": "shutdown"}).status_code == 200
+                assert client.post("/api/cmd", json={"cmd": "quit"}).status_code == 200
             process.wait(timeout=10)
             assert process.returncode == 0, logfile.read_text()
         finally:
@@ -171,11 +174,11 @@ def test_real_master_stays_alive_without_model_and_shuts_down_via_http(tmp_path)
 
 
 def test_force_exit_requires_explicit_process_owned_action(tmp_path):
-    """Ordinary quit drains; only an explicit force argument calls process termination."""
+    """Only the process owner can request immediate termination."""
     called = []
     host, runtime = make_host(tmp_path, force_exit=called.append)
     host.start()
-    host.registry.execute("shutdown force", runtime.session)
+    host.force_terminate()
     assert called == [130]
     result = host.wait(3)
     assert result["close_reason"] == "forced_exit"
@@ -311,7 +314,7 @@ def test_external_process_calls_real_mcp_check_complete_and_exit(tmp_path):
 
     host, runtime = make_host(tmp_path, exit_on_completion=False)
     runtime.agent.cfg.set_value("mcp_server", {"init_prompt": "External lifecycle test"})
-    runtime.agent.cfg.set_value("master_api.sync_workspace.on_stage_complete", False)
+    runtime.agent.cfg.set_value("services.master.sync_workspace.on_stage_complete", False)
     runtime.control.review_stage(0, runtime.manager.control_revision, True, "Review accepted")
     tools = [ToolDoCheck().set_function(runtime.manager.tool_check),
              ToolDoComplete().set_function(runtime.manager.tool_complete),

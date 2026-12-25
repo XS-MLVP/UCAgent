@@ -3,7 +3,7 @@ export PYTHONPATH := $(CURDIR)/src$(if $(PYTHONPATH),:$(PYTHONPATH))
 .PHONY: validate test package
 
 validate:
-	ucagent --validate-plugin .
+	ucagent plugin validate .
 
 test:
 	python3 -m pytest -q

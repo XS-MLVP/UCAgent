@@ -107,11 +107,12 @@ def _prepare_task(workspace: Path, module: str, workflow: str) -> Path:
 
 
 def _task_command(task: Path, module: str, selected: str, config_file: Path | None,
-                  output: str, flags: list[str]) -> list[str]:
+                  output: str, flags: list[str], *, reuse: bool = True) -> list[str]:
+    target = ["--standalone", str(task)] if reuse else [str(task), "--root", str(task)]
     return [
-        sys.executable, "-P", "-m", "ucagent", str(task), module, "--application", selected,
-        *(["--config", str(config_file)] if config_file else []), "--output", output,
-        *flags, "--mcp-server",
+        sys.executable, "-P", "-m", "ucagent", "run", *target, "--dut", module,
+        "--app", selected, *(["--config", str(config_file)] if config_file else []),
+        "--output", output, *flags, "--mcp", "full",
     ]
 
 
@@ -134,7 +135,8 @@ def generation_command(config_file: Path, *, prepare: bool, specifications=None)
 
     selected = f"rtl2spec:{workflow}"
     identity = read_workspace_identity(workspace)
-    flags = ["--no-history"]
+    reuse = bool(identity) or prepare or bool(files)
+    flags: list[str] = []
     if identity and identity.get("agent_mode") == "multi":
         raise ValueError("A Super task cannot be used as a Single task workspace")
     if identity and identity.get("agent_mode") == "single" and settings.specifications:
@@ -146,13 +148,11 @@ def generation_command(config_file: Path, *, prepare: bool, specifications=None)
                 or launch.get("config", str(config_file)) != str(config_file)
                 or launch.get("output", settings.output) != settings.output):
             raise ValueError("Resume requires the original task directory, module, workflow, config and output")
-        flags = []
+        pass
     elif prepare or files:
         workspace = _prepare_task(workspace, settings.module, workflow)
         flags.extend(stage_specifications(workspace, files))
-    else:
-        flags.extend(["--source", str(workspace)])
-    command = _task_command(workspace, settings.module, selected, config_file, settings.output, flags)
+    command = _task_command(workspace, settings.module, selected, config_file, settings.output, flags, reuse=reuse)
     return workspace, selected, command
 
 

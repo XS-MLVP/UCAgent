@@ -11,8 +11,8 @@
 toffee-ut prepare-review /abs/ut-workspace MyDUT \
   --report /abs/ut-workspace/ut_project/docs/bugs/open/BUG-001-CASE-001-输出不符/report.md \
   --review-mode reproduce --output /abs/reviews/bug-001
-ucagent /abs/review-tasks MyDUT --source /abs/reviews/bug-001 \
-  --application toffee-ut:bug_review --output review --agent-mode single --backend opencode --tui --loop
+ucagent run /abs/reviews/bug-001 --root /abs/review-tasks --dut MyDUT \
+  --app toffee-ut:bug_review --output review --single --backend opencode --ui tui --loop
 ```
 
 `reproduce` 是默认模式。若已授权试修且原构建可按相同配方重建，准备时选 `--review-mode fix`。已有只读复现工作区不能靠编辑报告升级为试修工作区。

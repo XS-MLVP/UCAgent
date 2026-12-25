@@ -99,7 +99,7 @@ ID                            HOSTNAME         STATUS  AVAILABILITY  MANAGER STA
 - `Drain` 表示节点暂不接收任务。维护结束且准备恢复调度时，在 manager 上执行 `docker node update --availability active swarm-worker-1`（换成实际节点名），再用 `docker node ls` 确认 `Ready` 和 `Active`。
 
 验证任务默认没有节点约束，因此可被调度到任一可用 worker 或 manager；若需要
-限制任务节点，可在 Master 配置的 `launch.cluster.swarm_extra_args` 中加入
+限制任务节点，可在 Master 配置的 `deployment.cluster.swarm_extra_args` 中加入
 `--constraint` 等 `docker service create` 参数。该选项要求 Master 容器内有 Docker CLI；Python Docker SDK 路径不应用这些参数。
 
 ## 4. 准备镜像、环境变量和源码路径
@@ -193,7 +193,7 @@ make swarm_master \
 ```bash
 make swarm_master \
   SWARM_MASTER_HOST=192.168.10.11 \
-  ARGS="--override launch.default_args.backend=codex --override launch.default_args.mcp_server_no_file_tools=True"
+  ARGS="--default-backend codex --override management.web.services.mcp.mode=restricted"
 ```
 
 这个示例选择 `codex` 作为子 Agent 的 backend；保留 Launch 默认启用的 MCP，关闭其中的文件工具。所选 CLI 及其认证须在任务容器内可用。
@@ -207,7 +207,7 @@ make swarm_master \
 
 默认 `use_zip_workspace: false`，容器按绝对路径挂载任务目录。请确保所有可调度节点在该路径访问同一份数据，或将任务限制在已有该挂载的节点。仅在 manager 本机创建目录无法供其他 worker 使用。UVS 的路径要求见[仿真器指南](15_simulators.md#uvs)。
 
-启动编号任务时，若管理根下有 `.ucagent/setting.yaml`，Master 会按相同绝对路径只读挂载该文件。请在各可调度节点提供普通文件，避免使用符号链接。设置中引用的其他文件和插件目录若不在已有挂载内，请通过 `launch.cluster.extra_mounts` 单独提供，避免暴露整个管理根和 Master 数据库。
+启动编号任务时，若管理根下有 `.ucagent/setting.yaml`，Master 会按相同绝对路径只读挂载该文件。请在各可调度节点提供普通文件，避免使用符号链接。设置中引用的其他文件和插件目录若不在已有挂载内，请通过 `deployment.cluster.extra_mounts` 单独提供，避免暴露整个管理根和 Master 数据库。
 
 ## 6. 验证 service 和任务
 
@@ -288,7 +288,7 @@ docker service logs ucagent_master
 ```
 
 如果使用了 `UCAGENT_MASTER_SOURCE`，确认任务节点上有同一路径的源码。若任务需要
-访问额外的本地工具或目录，在 Master 的 `launch.cluster.extra_mounts` 中声明
+访问额外的本地工具或目录，在 Master 的 `deployment.cluster.extra_mounts` 中声明
 `source` 和 `target`；来源路径须能被 Master 进程看到，并存在于每个可能的任务节点。
 
 ### 子 Agent 已注册，但验证阶段没有推进

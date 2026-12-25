@@ -122,7 +122,7 @@ unskip_stage 3
 tool_invoke GoToStage {"index":2}
 ```
 
-`skip_stage` 与 `unskip_stage` 只修改尚未运行的后续阶段。`GoToStage` 可切换到已到达且未跳过的阶段，但不会自动重验旧产物。启动时的 `--skip`、`--unskip` 和 `--force-stage-index` 见[参数说明](./03_option.md)。
+`skip_stage` 与 `unskip_stage` 只修改尚未运行的后续阶段。`GoToStage` 可切换到已到达且未跳过的阶段，但不会自动重验旧产物。启动时的 `--skip`、`--unskip` 和 `--from-stage` 见[参数说明](./03_option.md)。
 
 ## 6. 常用命令表
 
@@ -141,9 +141,9 @@ tool_invoke GoToStage {"index":2}
 | `pause` | 请求在安全边界暂停 | `pause` |
 | `help` | 查看当前版本命令 | `help` |
 | `q` | 离开当前任务界面 | `q` |
-| `shutdown` | 明确关闭整个实例 | `shutdown` |
+| `stop` | 明确关闭整个实例 | `stop` |
 
-Console 和 TUI 中的 `q`、`exit`、`quit` 都离开当前视图，TUI 也可按 `Ctrl+Q`。用 `shutdown` 结束实例。详见[运行控制](10_runtime_control.md)。
+任务根页输入 `q`、`exit`、`quit` 或按 `Ctrl+Q` 回 Console。在 Console 输入 `tui` 重新打开界面，输入 `q` 断开连接，输入 `stop` 结束本次执行。详见[运行控制](10_runtime_control.md)。
 
 `tool_invoke` 的参数格式是：
 
@@ -167,12 +167,12 @@ tool_invoke RunToffee {"targets":["testbenches/adder/tests/test_adder.py::test_a
 
 Master 的 Dashboard、Task 和 Agent 页面可以查看日志、阶段文件和 Diff，并批量设置 HM、Skip、LFail、LPass。页面操作和本地命令作用相近，但入口和权限由 Master 配置决定；详细说明见 [Web Master 使用指南](./07_web_master.md)。
 
-需要浏览器终端与本地终端同时可用时，使用 `--web-terminal`；与 `--web-console` 的区别见[参数说明](./03_option.md#界面与显示)。
+需要浏览器终端与本地终端同时可用时，使用 `--web-terminal`；与 `--ui web` 的区别见[参数说明](./03_option.md)。
 
 ## 8. 恢复原则 {#8-恢复原则}
 
 恢复前保留 `.ucagent/`、输入文件和工作流产物，确认旧实例与外部客户端均已停止，并沿用原工作区、目标名、工作流、配置、`--backend` 和 `--output`。
 
-想先核对进度，请使用 `--tui --no-loop` 或 `--human --no-loop`，并确认 `init_cmds` 和 `--icmd` 中没有模型命令。无界面、无服务的直接任务即使关闭循环也会发起单次模型执行。
+想先核对进度，请使用 `--ui tui --no-loop` 或 `--ui console --no-loop`，并确认 `init_cmds` 和 `--icmd` 中没有模型命令。无界面、无服务的直接任务即使关闭循环也会发起单次模型执行。
 
 进入 TUI 或 Console 后，先用 `task_status` 与 `current_tips` 核对恢复的阶段和剩余工作，确认无误再输入 `loop` 或让外部客户端继续。

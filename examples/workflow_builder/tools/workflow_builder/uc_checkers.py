@@ -589,7 +589,7 @@ class WorkflowMinimalInitChecker(WorkflowBuildConfigChecker):
                 "--output $(OUT)",
                 "--guide-doc-path ./guide_doc/",
                 "--append-py-path .",
-                "--mcp-server-port $(MCP_SERVER_PORT)",
+                "--mcp-port $(MCP_SERVER_PORT)",
                 "--loop",
                 "--loop-msg",
                 "--exit-on-completion",

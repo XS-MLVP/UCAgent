@@ -1,5 +1,6 @@
 from master_workspace_fixture import reserve_workspace, ready_workspace
 import os
+from pathlib import Path
 import json
 import shutil
 import sys
@@ -62,13 +63,7 @@ def test_task_record_reuses_launch_workspace_task_id():
 
 def test_master_server_uses_passed_config_for_launch_defaults():
     with tempfile.TemporaryDirectory() as master_ws:
-        cfg = Config({
-            "launch": {
-                "file_browser_roots": [],
-                "default_args": {"launch_mode": "docker_swarm"},
-                "cluster": {"image": "123123123"},
-            },
-        }).freeze()
+        cfg = Config({'management': {'file_browser_roots': []}, 'deployment': {'launch_mode': 'docker_swarm', 'cluster': {'image': '123123123'}}}).freeze()
 
         server = MasterApiServer(workspace=master_ws, cfg=cfg)
 
@@ -78,18 +73,7 @@ def test_master_server_uses_passed_config_for_launch_defaults():
 
 def test_task_workspace_archive_uses_sync_workspace_ignore_patterns():
     with tempfile.TemporaryDirectory() as master_ws:
-        cfg = Config({
-            "launch": {"file_browser_roots": []},
-            "master_api": {
-                "sync_workspace": {
-                    "ignore_patterns": [
-                        "*.pyc",
-                        "__pycache__",
-                        "reports/",
-                    ],
-                },
-            },
-        }).freeze()
+        cfg = Config({'services': {'master': {'sync_workspace': {'ignore_patterns': ['*.pyc', '__pycache__', 'reports/']}}}, 'management': {'file_browser_roots': []}}).freeze()
         server = MasterApiServer(workspace=master_ws, cfg=cfg)
         ws = reserve_workspace(server)
         workspace_dir = ws["workspace_dir"]
@@ -185,12 +169,12 @@ def test_task_launch_command_preserves_human_mode():
             {"host": "0.0.0.0", "port": 8765, "password": "pw"},
         )
 
-        assert "--human" in argv
+        assert argv[argv.index("--ui") + 1] == "console"
 
 
 @pytest.mark.parametrize(
     ("use_skill", "expected_option"),
-    [(True, "--use-skill"), (False, "--no-use-skill")],
+    [(True, "--skills"), (False, "--no-skills")],
 )
 def test_task_launch_command_preserves_skill_mode(use_skill, expected_option):
     with tempfile.TemporaryDirectory() as master_ws:
@@ -208,12 +192,7 @@ def test_task_launch_command_preserves_skill_mode(use_skill, expected_option):
 def test_task_launch_command_auto_selects_mcp_port_from_default_args():
     """Parallel tasks each need their own MCP port instead of the shared config default."""
     with tempfile.TemporaryDirectory() as master_ws:
-        cfg = Config({
-            "launch": {
-                "file_browser_roots": [],
-                "default_args": {"launch_mode": ["process"], "mcp_server_port": -1},
-            },
-        }).freeze()
+        cfg = Config({'management': {'file_browser_roots': [], 'web': {'services': {'mcp': {'port': -1}}}}, 'deployment': {'launch_mode': ['process']}}).freeze()
         server = MasterApiServer(workspace=master_ws, cfg=cfg)
 
         argv, _env = server._build_ucagent_command(
@@ -222,18 +201,13 @@ def test_task_launch_command_auto_selects_mcp_port_from_default_args():
             {"host": "0.0.0.0", "port": 8765, "password": "pw"},
         )
 
-        assert argv[argv.index("--mcp-server-port") + 1] == "-1"
+        assert argv[argv.index("--mcp-port") + 1] == "-1"
 
 
 def test_task_launch_command_prefers_requested_mcp_port_over_default():
     """An explicit launch request port overrides the auto-select default."""
     with tempfile.TemporaryDirectory() as master_ws:
-        cfg = Config({
-            "launch": {
-                "file_browser_roots": [],
-                "default_args": {"launch_mode": ["process"], "mcp_server_port": -1},
-            },
-        }).freeze()
+        cfg = Config({'management': {'file_browser_roots': [], 'web': {'services': {'mcp': {'port': -1}}}}, 'deployment': {'launch_mode': ['process']}}).freeze()
         server = MasterApiServer(workspace=master_ws, cfg=cfg)
 
         argv, _env = server._build_ucagent_command(
@@ -242,20 +216,12 @@ def test_task_launch_command_prefers_requested_mcp_port_over_default():
             {"host": "0.0.0.0", "port": 8765, "password": "pw"},
         )
 
-        assert argv[argv.index("--mcp-server-port") + 1] == "5001"
+        assert argv[argv.index("--mcp-port") + 1] == "5001"
 
 
 def test_launch_request_env_overrides_default_env():
     with tempfile.TemporaryDirectory() as master_ws:
-        cfg = Config({
-            "launch": {
-                "default_env": [
-                    {"ENABLE_LLM_PASS_SUGGESTION": True},
-                    {"PASS_SUGGESTION_MODEL": "default-model"},
-                    "OPENAI_API_KEY",
-                ],
-            },
-        }).freeze()
+        cfg = Config({'deployment': {'default_env': [{'ENABLE_LLM_PASS_SUGGESTION': True}, {'PASS_SUGGESTION_MODEL': 'default-model'}, 'OPENAI_API_KEY']}}).freeze()
         server = MasterApiServer(workspace=master_ws, cfg=cfg)
 
         _argv, env = server._build_ucagent_command(
@@ -275,15 +241,7 @@ def test_launch_request_env_overrides_default_env():
 
 def test_launch_request_env_resolves_references_from_same_payload():
     with tempfile.TemporaryDirectory() as master_ws:
-        cfg = Config({
-            "launch": {
-                "default_env": [
-                    {"ENABLE_LLM_SUGGESTION": True},
-                    {"ENABLE_LLM_FAIL_SUGGESTION": "$ENABLE_LLM_SUGGESTION"},
-                    {"ENABLE_LLM_PASS_SUGGESTION": "$ENABLE_LLM_SUGGESTION"},
-                ],
-            },
-        }).freeze()
+        cfg = Config({'deployment': {'default_env': [{'ENABLE_LLM_SUGGESTION': True}, {'ENABLE_LLM_FAIL_SUGGESTION': '$ENABLE_LLM_SUGGESTION'}, {'ENABLE_LLM_PASS_SUGGESTION': '$ENABLE_LLM_SUGGESTION'}]}}).freeze()
         server = MasterApiServer(workspace=master_ws, cfg=cfg)
 
         _argv, env = server._build_ucagent_command(
@@ -307,10 +265,7 @@ def test_launch_env_preview_resolves_ordered_references_like_workers(tmp_path, m
     """Default references must agree with the child and keep indirect credentials masked."""
     monkeypatch.delenv("LABEL", raising=False)
     monkeypatch.delenv("JOB_TOKEN", raising=False)
-    cfg = Config({"launch": {"default_env": [
-        {"LABEL": "Example"}, {"COPY": "$LABEL"},
-        {"JOB_TOKEN": "private-example"}, {"FIRST": "$JOB_TOKEN"}, {"SECOND": "$FIRST"},
-    ]}}).freeze()
+    cfg = Config({'deployment': {'default_env': [{'LABEL': 'Example'}, {'COPY': '$LABEL'}, {'JOB_TOKEN': 'private-example'}, {'FIRST': '$JOB_TOKEN'}, {'SECOND': '$FIRST'}]}}).freeze()
     server = MasterApiServer(workspace=str(tmp_path), cfg=cfg)
     try:
         preview = {item["key"]: item for item in server._launch_env_preview()}
@@ -328,7 +283,7 @@ def test_launch_env_preview_preserves_default_env_bool_literal_case():
         with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False, encoding="utf-8") as handle:
             handle.write(
                 """
-launch:
+deployment:
   default_env:
     - "LOWER_TRUE": true
     - "LOWER_FALSE": false
@@ -338,16 +293,7 @@ launch:
             )
             config_path = handle.name
         try:
-            cfg = Config({
-                "launch": {
-                    "default_env": [
-                        {"LOWER_TRUE": True},
-                        {"LOWER_FALSE": False},
-                        {"TITLE_TRUE": True},
-                        {"TITLE_FALSE": False},
-                    ],
-                },
-            })
+            cfg = Config({'deployment': {'default_env': [{'LOWER_TRUE': True}, {'LOWER_FALSE': False}, {'TITLE_TRUE': True}, {'TITLE_FALSE': False}]}})
             object.__setattr__(cfg, "_loaded_config_files", [config_path])
             cfg.freeze()
             server = MasterApiServer(workspace=master_ws, cfg=cfg)
@@ -367,12 +313,12 @@ def test_launch_env_preview_ignores_stale_bool_literal_from_overridden_default_e
         config_paths = []
         for content in (
             """
-launch:
+deployment:
   default_env:
     - "ENABLED": true
 """,
             """
-launch:
+deployment:
   default_env:
     - "ENABLED": "yes"
     - "OTHER": false
@@ -382,14 +328,7 @@ launch:
                 handle.write(content)
                 config_paths.append(handle.name)
         try:
-            cfg = Config({
-                "launch": {
-                    "default_env": [
-                        {"ENABLED": "yes"},
-                        {"OTHER": False},
-                    ],
-                },
-            })
+            cfg = Config({'deployment': {'default_env': [{'ENABLED': 'yes'}, {'OTHER': False}]}})
             object.__setattr__(cfg, "_loaded_config_files", list(config_paths))
             cfg.freeze()
             server = MasterApiServer(workspace=master_ws, cfg=cfg)
@@ -404,7 +343,7 @@ launch:
 
 
 def test_config_as_dict_omits_loaded_config_files_metadata():
-    cfg = Config({"launch": {"default_env": []}})
+    cfg = Config({'deployment': {'default_env': []}})
     object.__setattr__(cfg, "_loaded_config_files", ["/tmp/setting.yaml"])
 
     assert "_loaded_config_files" not in cfg.as_dict()
@@ -434,15 +373,7 @@ def test_master_source_empty_does_not_override_container_launch(monkeypatch):
 
 def test_docker_host_master_keeps_host_gateway_and_publishes_task_ports():
     with tempfile.TemporaryDirectory() as master_ws:
-        cfg = Config({
-            "launch": {
-                "cluster": {
-                    "image": "ucagent:test",
-                    "master_ip": [{"docker": "host.docker.internal"}],
-                    "docker_network": "ucagent_net",
-                },
-            },
-        }).freeze()
+        cfg = Config({'deployment': {'cluster': {'image': 'ucagent:test', 'master_ip': [{'docker': 'host.docker.internal'}], 'docker_network': 'ucagent_net'}}}).freeze()
         server = MasterApiServer(workspace=master_ws, cfg=cfg)
         task = {"task_id": "task1", "stdout_log_path": os.path.join(master_ws, "stdout.log")}
         open(task["stdout_log_path"], "w", encoding="utf-8").close()
@@ -462,8 +393,7 @@ def test_docker_host_master_keeps_host_gateway_and_publishes_task_ports():
             {"host": "0.0.0.0", "port": 8765, "password": "pw"},
         )
 
-        master_index = argv.index("--master")
-        assert argv[master_index + 1] == "host.docker.internal:8800"
+        assert _env["UCAGENT_PARENT_ENDPOINT"].split()[0] == "host.docker.internal:8800"
         assert server._docker_extra_args(server._launch_cluster_config())[0] == "--add-host=host.docker.internal:host-gateway"
         assert server._published_ports(
             {"enabled": True, "port": 8765},
@@ -480,15 +410,7 @@ def test_docker_host_master_keeps_host_gateway_and_publishes_task_ports():
 
 def test_docker_container_master_uses_configured_network_alias_for_task():
     with tempfile.TemporaryDirectory() as master_ws:
-        cfg = Config({
-            "launch": {
-                "cluster": {
-                    "image": "ucagent:test",
-                    "master_ip": [{"docker": "ucagent_master"}],
-                    "docker_network": "ucagent_net",
-                },
-            },
-        }).freeze()
+        cfg = Config({'deployment': {'cluster': {'image': 'ucagent:test', 'master_ip': [{'docker': 'ucagent_master'}], 'docker_network': 'ucagent_net'}}}).freeze()
         server = MasterApiServer(workspace=master_ws, cfg=cfg)
         task = {"task_id": "task1", "stdout_log_path": os.path.join(master_ws, "stdout.log")}
         open(task["stdout_log_path"], "w", encoding="utf-8").close()
@@ -508,9 +430,8 @@ def test_docker_container_master_uses_configured_network_alias_for_task():
             master_host,
         )
 
-        master_index = argv.index("--master")
-        assert argv[master_index + 1] == "ucagent_master:8800"
-        assert argv[2] == "http://ucagent_master:8800/api/workspace/ws1.tar.gz"
+        assert _env["UCAGENT_PARENT_ENDPOINT"].split()[0] == "ucagent_master:8800"
+        assert argv[argv.index("--standalone") + 1] == "http://ucagent_master:8800/api/workspace/ws1.tar.gz"
         assert server._published_ports(
             {"enabled": True, "port": 8765},
             {"enabled": True, "port": 8818},
@@ -931,11 +852,12 @@ def test_super_survives_disconnected_master_diagnostic_pipes():
         import sys
         from ucagent.launcher import entry
 
-        def run():
+        def run(*, cli):
             "Emit diagnostic echoes after the parent has closed both read ends."
+            assert cli is True
             for stream in (sys.stdout, sys.stderr):
                 print('command', file=stream, flush=True)
-                print('shutdown', file=stream, flush=True)
+                print('stop', file=stream, flush=True)
             return True
 
         entry.run = run
@@ -1176,7 +1098,10 @@ def test_container_management_settings_are_a_read_only_file(tmp_path, monkeypatc
     settings = tmp_path / ".ucagent/setting.yaml"
     settings.write_text("runtime_options:\n  ut_workers: 7\n")
     target = str(settings)
-    task = {"task_id": prepared["task_id"], "resolved_command": ["python", "ucagent.py", "/task", "Adder"],
+    project = tmp_path / "project.yaml"
+    project.write_text("seed: 1")
+    task = {"task_id": prepared["task_id"], "cli_args_structured": {"config_mounts": [str(project)]},
+            "resolved_command": ["python", "ucagent.py", "run", "--standalone", "/task", "--dut", "Adder"],
             "stdout_log_path": "", "stderr_log_path": ""}
     mounts = server._cluster_mounts(prepared)
     assert (target, target) in mounts
@@ -1188,7 +1113,6 @@ def test_container_management_settings_are_a_read_only_file(tmp_path, monkeypatc
     client.api.create_service.return_value = {"ID": "test"}
     client.api.inspect_service.return_value = {"Spec": {"TaskTemplate": {"Networks": [{"Target": "ucagent_net"}]}}}
     monkeypatch.setattr(server, "_docker_sdk_client", lambda: client)
-    monkeypatch.setattr(server, "_write_docker_env_file", lambda *args: "/tmp/unused")
     monkeypatch.setattr(server, "_start_external_log_capture", lambda *args: None)
     monkeypatch.setattr(server, "_docker_sdk_log_capture", lambda *args: None)
     monkeypatch.setattr(server, "_remove_exited_swarm_service_before_launch", lambda *args: None)
@@ -1196,26 +1120,35 @@ def test_container_management_settings_are_a_read_only_file(tmp_path, monkeypatc
     def execute(argv, **kwargs):
         """Capture the Docker command without contacting an executor."""
         commands.append(argv)
+        assert "fixture-worker-secret" not in " ".join(argv)
+        private = Path(argv[argv.index("--env-file") + 1])
+        assert private.stat().st_mode & 0o077 == 0
+        assert "UCAGENT_CMD_PASSWORD=fixture-worker-secret" in private.read_text().splitlines()
         return 0, "test", ""
     monkeypatch.setattr(server, "_run_control_command", execute)
-    args = task, {}, prepared, {}, {}, {}
+    args = task, {"UCAGENT_CMD_PASSWORD": "fixture-worker-secret"}, prepared, {}, {}, {}
     if mode == "k8s":
         pod = server._k8s_manifest(*args)["spec"]["template"]["spec"]
         volume = next(vol for vol in pod["volumes"] if vol["hostPath"]["path"] == target)
         assert volume["hostPath"]["type"] == "File"
         bindings = {vol["mountPath"]: vol for vol in pod["containers"][0]["volumeMounts"]}
         assert bindings[target]["readOnly"] and not bindings[prepared["workspace_dir"]]["readOnly"]
+        assert bindings[str(project)]["readOnly"]
     else:
         getattr(server, "_start_task_" + mode)(*args)
         if cli:
             assert f"type=bind,source={target},target={target},readonly" in commands[0]
+            assert f"type=bind,source={project},target={project},readonly" in commands[0]
+            assert "--env-file" in commands[0]
+            assert not Path(commands[0][commands[0].index("--env-file") + 1]).exists()
         elif mode == "docker":
             volumes = client.containers.run.call_args.kwargs["volumes"]
             assert volumes[target] == {"bind": target, "mode": "ro"}
+            assert volumes[str(project)] == {"bind": str(project), "mode": "ro"}
             assert volumes[prepared["workspace_dir"]]["mode"] == "rw"
         else:
             mounts = client.api.create_service.call_args.kwargs["task_template"]["ContainerSpec"]["Mounts"]
-            assert [item["Target"] for item in mounts if item["ReadOnly"]] == [target]
+            assert [item["Target"] for item in mounts if item["ReadOnly"]] == [target, str(project)]
     server.stop()
 
 

@@ -18,8 +18,8 @@ Running multiple instances simply isolates tasks from each other; each task keep
 This example uses Adder and Mux from the repository. Open two terminals at the repository root and [configure LangChain](../02_usage/01_direct.md#1-configure-the-model) in each. Run one command in each terminal:
 
 ```bash
-ucagent toffee-ut workspace Adder --source examples/Adder --backend langchain --tui --loop
-ucagent toffee-ut workspace Mux --source examples/Mux --backend langchain --tui --loop
+ucagent run examples/Adder --app toffee-ut --backend langchain --ui tui --loop
+ucagent run examples/Mux --app toffee-ut --backend langchain --ui tui --loop
 ```
 
 If `workspace/` starts empty and Adder gets the first ID, the outputs go to:
@@ -29,7 +29,7 @@ workspace/task-1@Adder@toffee-ut@ut/ut_project/
 workspace/task-2@Mux@toffee-ut@ut/ut_project/
 ```
 
-Concurrent launches can get IDs in either order. Record the actual directories. The OpenCode and tmux examples below are alternative ways to launch new tasks. Each invocation with a management root and `--source` creates a task. To [resume a task](../01_start/02_normal_mode.md), wait for the original process to exit, replace `workspace` with the full task directory (such as `workspace/task-1@Adder@toffee-ut@ut`), and omit `--source` and its argument.
+Concurrent launches may receive IDs in either order. Each `ucagent run SOURCE` creates a new task. Record its ID and [resume a stopped task](../01_start/02_normal_mode.md) with `ucagent resume task-1`, substituting its actual ID.
 
 ## 3. MCP/Code Agent Concurrent Execution
 
@@ -38,14 +38,14 @@ Built-in CLI backends allocate a private session directory and MCP endpoint for 
 Run one command in each terminal at the repository root:
 
 ```bash
-ucagent toffee-ut workspace Adder --source examples/Adder \
-  --backend opencode --tui --loop
+ucagent run examples/Adder --app toffee-ut \
+  --backend opencode --ui tui --loop
 
-ucagent toffee-ut workspace Mux --source examples/Mux \
-  --backend opencode --tui --loop
+ucagent run examples/Mux --app toffee-ut \
+  --backend opencode --ui tui --loop
 ```
 
-If external clients drive the tasks, start each instance with `--no-loop --override runtime_options.agent_model_enabled=False --no-embed-tools --mcp-server --mcp-server-port -1 --human` and omit `--loop`. Run `mcp_server_status` in each Console and append `/mcp` to that instance's `endpoint.url` for its client. See [MCP Integration](../01_start/03_mcp_mode.md).
+If external clients drive the tasks, start each instance with `--no-loop --override runtime_options.agent_model_enabled=False --embed-tools off --mcp full --mcp-port -1 --ui console` and omit `--loop`. Run `mcp_server_status` in each Console and append `/mcp` to that instance's `endpoint.url` for its client. See [MCP Integration](../01_start/03_mcp_mode.md).
 
 ## 4. Managing Sessions with tmux
 
@@ -53,9 +53,9 @@ You can place each instance in its own tmux pane:
 
 ```bash
 tmux new-session -d -s ucagent_multi -c "$PWD" \
-  'ucagent toffee-ut workspace Adder --source examples/Adder --backend langchain --tui --loop'
+  'ucagent run examples/Adder --dut Adder --app toffee-ut --backend langchain --ui tui --loop'
 tmux split-window -h -t ucagent_multi -c "$PWD" \
-  'ucagent toffee-ut workspace Mux --source examples/Mux --backend langchain --tui --loop'
+  'ucagent run examples/Mux --dut Mux --app toffee-ut --backend langchain --ui tui --loop'
 
 tmux attach-session -t ucagent_multi
 ```
@@ -81,7 +81,7 @@ Direct CLI workflows and **Launch** submissions share the queue for their manage
 
 ## 6. Troubleshooting
 
-- **Port Conflict**: Assign a distinct `--mcp-server-port` to each MCP Server, or pass `-1` to pick an open port automatically and record the actual port in your client config.
+- **Port Conflict**: Assign a distinct `--mcp-port` to each MCP Server, or pass `-1` to pick an open port automatically and record the actual port in your client config.
 - **Artifacts Overwriting**: Verify that each task has its own workspace, `--output`, `.ucagent/`, and client config directory.
 - **Task Stuck in Waiting**: Check the Master's concurrency cap and Launch Queue; for directly launched instances, inspect processes, logs, and model API rate limits.
 - **Client Cannot Connect**: Confirm UCAgent started with the expected MCP flags, the client targets the `/mcp` endpoint, and the host/port and permissions match.

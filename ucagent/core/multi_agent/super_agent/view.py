@@ -207,4 +207,4 @@ class SubDisplay:
                                   "captured_at": time.time(),
                                   "changed_files": files, "tools": tools, "statistics": stats,
                                   "backend": sub.cfg.agent.backend.key_name,
-                                  "use_skills": sub.cfg.get_value("skill.use_skill", False)})
+                                  "use_skills": sub.cfg.get_value("skill.enabled", False)})

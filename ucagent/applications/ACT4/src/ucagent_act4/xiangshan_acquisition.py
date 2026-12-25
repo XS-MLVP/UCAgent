@@ -182,15 +182,15 @@ class XiangShanAcquisition:
             "workspace": str(attempt), "output": "act4_assets", "target_context": json.dumps(request, ensure_ascii=False),
             "upstream": {"act4_root": str(self.roots["upstream"]), "act4_ref": "HEAD", "manual_root": str(manual)}}, attempt.parent)
         with generation_run(settings, request=request) as (task, configuration, _):
-            argv = [sys.executable, "-m", "ucagent", str(task), job["suite"],
-                    "--application", f"act4:{workflow_name}",
+            argv = [sys.executable, "-m", "ucagent", "run", "--standalone", str(task), "--dut", job["suite"],
+                    "--app", f"act4:{workflow_name}",
                     "--config", str(configuration),
                     "--output", "act4_assets", "--backend", backend, "--loop", "--exit-on-completion",
                     "--loop-msg", "Read handoff-request.json and guide_doc/act4_asset_authoring_guide.md. "
                     "Generate only the declared missing suite using the selected native style and all its checks. "
                     "Do not modify unrelated suites or replace trap scenarios with table-driven tests."]
             if backend == "codex":
-                argv.extend(["--mcp-server-no-file-tools", "--mcp-server-port", "-1"])
+                argv.extend(["--mcp", "restricted", "--mcp-port", "-1"])
             import_roots = [str(Path(ucagent.__file__).resolve().parent.parent), str(Path(__file__).resolve().parent.parent)]
             import_roots += [path for path in self.environment.get("PYTHONPATH", "").split(os.pathsep) if path and path not in import_roots]
             environment = {**self.environment, "PYTHONPATH": os.pathsep.join(import_roots)}

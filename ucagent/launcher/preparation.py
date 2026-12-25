@@ -2,10 +2,11 @@
 
 from ucagent.core.agent.configuration import resolve_task_configuration
 from ucagent.launcher.plan import LaunchRequest, build_launch_plan
-from ucagent.launcher.workspace import prepare_workspace, _is_workspace_archive_source
+from ucagent.launcher.workspace import prepare_workspace
+from ucagent.util.workspace_archive import is_workspace_archive_source
 from ucagent.util.log import init_log_logger, init_msg_logger
 from ucagent.util.config import get_config, discovery_overrides
-from ucagent.core.agent.mode import agent_role
+from ucagent.core.agent.mode import GLOBAL_DUT_NAME, agent_role
 from ucagent.util.workspace_identity import (
     controller_lock, global_workspace, read_workspace_identity, source_roots,
     workspace_path, workspace_role, write_workspace_identity,
@@ -17,7 +18,10 @@ import os
 def prepare_launch(request: LaunchRequest, *, cleanup=None):
     """Resolve workspace, workflow, configuration and launch plan once for application assembly."""
     options = dict(request.task_options)
-    ephemeral = bool(request.temporary_prefix or _is_workspace_archive_source(options.get("workspace")))
+    if request.global_session:
+        # The controller owns one progress file across submissions for different DUTs.
+        options["dut_name"] = GLOBAL_DUT_NAME
+    ephemeral = bool(request.temporary_prefix or is_workspace_archive_source(options.get("workspace")))
     options["workspace"] = prepare_workspace(
         options.get("workspace") or str(workspace_path()), options["dut_name"], request.workspace_base,
         temporary_prefix=request.temporary_prefix, create_workspace=request.create_workspace,
@@ -48,7 +52,7 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
                 resolve_application_selection,
             )
             if role == "single" and identity and workspace_role(identity) == "super":
-                raise ValueError("A Super directory cannot be a Single management root. Use a separate root and --source.")
+                raise ValueError("A Super directory cannot be a Single management root. Use a separate root and SOURCE.")
             existing = identity and workspace_role(identity) == role
             if existing and identity.get("prepared") is not True:
                 raise ValueError("Task preparation is incomplete. Retry preparation or create a new task.")
@@ -59,7 +63,7 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
                 application_selectors, search_paths=configured_plugin_search_paths(discovery))
             workflow_task = selected is not None
             if not workflow_task and (request.source is not None or request.preparation is not None):
-                raise ValueError("--source or --prepare-options requires an application workflow")
+                raise ValueError("SOURCE or --prepare requires an application workflow")
             if existing:
                 auxiliary = check_task_workflow(identity, selected)
         if role == "single" and ephemeral and workflow_task and not identity:
@@ -118,11 +122,11 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
         overrides = options.get("cfg_override")
         overrides = list(overrides) if isinstance(overrides, list) else [overrides or {}]
         if manager and manager.allowed_workflows:
-            configured = discovery.get_value("launch.catalog.allowed_workflows", [])
+            configured = discovery.get_value("management.catalog.allowed_workflows", [])
             if configured and set(configured) != set(manager.allowed_workflows):
-                raise ValueError("Running Master has different launch.catalog.allowed_workflows settings. "
+                raise ValueError("Running Master has different management.catalog.allowed_workflows settings. "
                                  "Use global.policy.allowed_workflows to narrow this session.")
-            overrides.append({"launch.catalog.allowed_workflows": manager.allowed_workflows})
+            overrides.append({"management.catalog.allowed_workflows": manager.allowed_workflows})
         overrides.append({"management.workspace_roots": [str(path) for path in resolved]})
         options["cfg_override"] = overrides
     if role == "global":
@@ -193,14 +197,9 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
             write_workspace_identity(root, role, options["dut_name"], task_id=identity["task_id"],
                                      workflow=identity["workflow"], task_name=identity.get("task_name"),
                                      launch=workspace_launch)
-    from ucagent.core.agent.settings import launch_settings
-    from ucagent.core.backends import get_backend_class
-    launch = launch_settings(prepared.cfg)
+    from ucagent.core.configuration.resolver import embedding_enabled
     if options.get("no_embed_tools") is None:
-        options["no_embed_tools"] = launch.no_embed_tools
-    if options["no_embed_tools"] is None:
-        options["no_embed_tools"] = (role == "single"
-                                      or not get_backend_class(prepared.cfg).capabilities.model_rounds)
+        options["no_embed_tools"] = not embedding_enabled(prepared.cfg)
     from dataclasses import replace
     prepared = replace(prepared, launch_root=str(root))
     options["initial_workflow"] = prepared.initial_workflow

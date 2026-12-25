@@ -1,202 +1,182 @@
 
 # 命令行参数
 
-## 参数与选项
+用 `ucagent --help` 列出命令，`ucagent 命令 --help` 查看对应选项，`ucagent run --app ID --help` 查看应用帮助。源码和安装包都读取调用目录的 `config.yaml`。
 
-先用 `ucagent --help` 查看当前版本支持的参数。下面是命令格式：方括号表示可省略，尖括号中的内容替换为实际值。
+## 选择命令
 
-```text
-ucagent [application] <workspace> <dut> [options]
-ucagent global [workspace] [dut] [options]
-ucagent [workspace] --as-master [options]
-ucagent attach <workspace> [--agent <task_id> [--sub <sub_id>]] [--execution <execution_id>] [--attempt <number>]
-ucagent tasks <root>
-ucagent {pause,continue,stop,cancel} <root> <task-id>
-ucagent resume <root> <task-id> [options]
-ucagent delete <root> <task-id> [--yes]
-ucagent clean-workspace [--workspace <workspace-dir>]
-```
+| 命令 | 用途 |
+| --- | --- |
+| `run SOURCE` / `plan SOURCE` | 运行工作流，或仅预览 JSON 而不分配任务。目录名默认用作 DUT 名，发行默认工作流为 `toffee-ut:ut`。 |
+| `run ARCHIVE --dut NAME` | 解压本地或 HTTP(S) 的 `.tar.gz` 归档，省略 `--root`。 |
+| `run --standalone PATH --dut NAME` | 直接使用工作区。需要应用时显式指定。 |
+| `global` / `master [ROOT]` | 打开 [Global 会话](13_global_agent.md)或 [Web Master](07_web_master.md)。 |
+| `tasks` / `attach TASK` / `attach --path PATH` | 列出任务编号，接入当前执行或浏览保存状态。 |
+| `pause TASK` / `continue TASK` | 暂停或继续仍在运行的执行。 |
+| `cancel TASK` / `stop TASK` / `resume TASK` | 取消等待中的工作、停止当前执行或重启已退出的任务。角色限制见[任务生命周期](00_lifecycle.md)。 |
+| `delete TASK` / `clean-workspace PATH` | 永久删除受管任务或清理工作区。 |
+| `config init [FILE]` | 创建示例配置，已有文件不会被覆盖。 |
+| `config show [PATH]` / `config explain [PATH]` | 查看公开配置值或追溯来源，PATH 为点分字段名。 |
+| `config validate [FILE]` / `config test FILE` | 只读校验配置，或在临时工作区演练配置。 |
+| `apps` / `plugins` / `plugin show ID` / `plugin validate ID` | 发现应用与插件、查看说明或检查依赖。 |
+| `doctor` / `upgrade` / `hook message KEY` | 检查安装、从主分支升级或输出工作区钩子消息。 |
 
-新建直接任务默认选择 `toffee-ut:ut`，也可用 `ucagent toffee-ut <workspace> <dut>` 显式指定；可用 `ucagent --list-apps` 查看当前支持的应用。当工作目录与某个应用或子命令同名时，请使用带 `./` 的路径避免歧义。
+## 命令示例
 
-用 `--source <dir>` 新建并启动[编号任务](15_workspaces.md)。`clean-workspace` 用于彻底删除一个已停止的工作区（默认目标目录为 `workspace/`），详见[工作区清理](15_workspaces.md#清理工作区与开发缓存)。
-
-### 输入
-
-`workspace` 指定工作区，`dut` 是直接启动时的目标名。目标目录里放哪些文件由[工作流](../04_case/applications.md)决定。例如，[文档生成示例](../03_develop/08_mini_example.md)读取项目的 `README.md`；[ToffeeUT 单元验证](../01_start/02_normal_mode.md)使用待测电路的源码、依赖和规格。
-
-### 输出
-
-`--output` 指定工作流的产物目录。省略时采用工作流的 `output` 设置，未声明时使用 `output/`。例如，文档生成示例写入 `documents/`，[ToffeeUT 默认工程](../04_case/toffee_ut/project.md#paths)位于 `ut_project/`。
-
-### 任务与工作区
-
-| 参数      | 必填 | 说明                                                         | 示例     |
-| :-------- | :--: | :----------------------------------------------------------- | :------- |
-| workspace | 位置参数；Global/Master 可省略 | 任务工作区，也可传本地 `.tar.gz` 或 HTTP(S) 压缩包 URL；省略时使用启动目录下的 `workspace/` | ./workspace |
-| dut | 直接任务必填；Global 可省略 | 任务目标名，在硬件工作流中通常是待测设计的名称 | Adder |
-
-| 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| --workspace-base | | path | /tmp/ucagent_workspace_base | 压缩包工作区的解压基目录；有效工作区为 `<base>/<archive-name>/workspace` |
-| --output                |      | dir                        | 工作流 `output` 声明 | 输出目录名                                                      |
-
-### 配置与工作流
-
-| 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| --config                |      | path                       | 无         | 配置文件路径，如 `--config config.yaml`                         |
-| --plugin | | id/path（可多次） | 配置值 | 加载无工作流的普通插件 |
-| --application | | app[:workflow]（可多次） | 配置值 | 加载应用；单应用可用默认流程，多应用须显式指定唯一流程 |
-| --override              |      | A.B.C=VALUE[,X.Y=VAL2,...] | 无         | 以点号路径覆盖配置，可重复使用；值按 Python 字面量解析，布尔值写 `True/False`，未解析的值作为字符串 |
-| --explain-config | | [current/single/global/super/sub] | 关闭；省略作用域用 `current` | 显示脱敏配置及来源，不验证启动条件，例如 `ucagent ./workspace Adder --explain-config` |
-
-### 执行与模型
-
-| 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| --interaction-mode   | -im  | standard/enhanced/advanced | standard | 交互模式；enhanced 含规划与记忆管理，advanced 含自适应策略    |
-| --seed | | int | 随机 | 命令行优先，其次使用任务配置的 `seed`，两者均未指定时随机生成。 |
-| --sys-tips           |      | str                        | 空       | 覆盖系统提示词                                                |
-| --loop / --no-loop   | -l   | flag                       | Single 关，Super 开 | 控制启动时是否进入自动循环，可配合 `--loop-msg` |
-| --loop-msg           |      | str                        | 空       | 进入循环时注入的首条消息                                      |
-| --agent-mode | | single / multi | 未指定 | 选择单条工作流的执行方式。直接启动默认 Single，`ucagent global` 的初始任务默认 Multi。见[多 Agent](11_multi_agent.md) |
-| --source | | 路径 | 未指定 | 新任务的 DUT 来源目录 |
-| --preview | | flag | 否 | 以 JSON 预检新建或续跑的直接工作流，不分配任务或执行编号 |
-| --prepare-options | | JSON 对象 | 未指定 | 新建工作流任务的工作区准备参数 |
-| --task-name | | str | 未指定 | 为新建 Single 或首个 Super 指定自定义任务名 |
-| --max-subs | | int | 未指定 | 每个 Super 的 Sub 并发上限，范围 1—128 |
-| --backend               |      | str                        | 无         | 指定后端（覆盖配置文件设置）                                    |
-| --icmd               |      | str（可多次）              | []       | 启动时执行的初始命令，可多次使用                              |
-| --exit-on-completion / --no-exit-on-completion | -eoc | flag                       | Single 关，Super 开 | 满足本次任务的收尾条件后自动退出，详见 [Multi](11_multi_agent.md) |
-
-### 界面与显示
-
-| 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| --stream-output      | -s   | flag                       | 关闭     | 流式输出到控制台                                              |
-| --human              | -hm  | flag                       | 关闭     | 启动普通 Console 交互入口                                   |
-| --tui                |      | flag                       | 关闭     | 启用终端 TUI 界面                                              |
-| --web-console        |      | [host[:port]] [password]   | 关闭     | 启用浏览器 Web UI（独立模式）。默认 `localhost:8000`。**注意：仅提供 Web 界面，不提供本地命令行交互** |
-| --web-terminal | | [host[:port]] [password] | 关闭 | 启动 Web Terminal，同时保留本地交互。默认 `localhost:8000`，托管任务由 Master 分配端口。 |
-
-`--web-console` 提供独立 Web 会话；`--web-terminal` 可与本地终端同时使用。例如：
+每行独立执行。接入和续跑时，将 `task-1` 替换为已有任务编号。
 
 ```bash
-ucagent toffee-ut workspace Adder --source Adder --tui --web-console '127.0.0.1:8000 mysecret'
-ucagent toffee-ut workspace Adder --source Adder --human --web-terminal '127.0.0.1:8818 mysecret'
+ucagent plan Adder --app toffee-ut
+ucagent run Adder --app toffee-ut:ut --ui tui --mcp full
+ucagent run Adder --app toffee-ut --multi --no-skills --loop
+ucagent run --standalone ./work --dut Example --config job.yaml
+ucagent global --start Adder --single
+ucagent global --message "List tasks" --once
+ucagent master
+ucagent tasks
+ucagent attach task-1
+ucagent resume task-1 --preview
+ucagent config explain skill.enabled --role single
 ```
 
-Master 的 Dashboard、Launch、Task 和 Agent 页面见 [Web Master 使用指南](07_web_master.md)。
+## 如何判断配置是否生效
 
-### 阶段与历史
+帮助和下表中的 `--[no-]skills` 表示两种互斥写法。输入 `--skills` 开启，输入 `--no-skills` 关闭，省略则继承配置。工作流默认开启技能。其他成对开关遵循同一规则。Global 的 Single 专属选项仅用于 `--start SOURCE --single` 指定的首个任务。`--once`、`--overwrite-template` 等一次性操作仅在本次明确请求时执行。
 
-| 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| --force-stage-index |      | int             | 未指定 | 从指定阶段重置进度，编号从 0 开始。已完成的 Super 重跑时必填，未完成时可选当前或之前已通过的阶段 |
-| --ref               |      | str（可多次）   | []     | 指定阶段需读取的参考文件，格式：`[stage_index:]file_path1[,file_path2]` |
-| --skip              |      | int（可多次）   | []     | 跳过指定阶段索引，可重复提供                  |
-| --unskip            |      | int（可多次）   | []     | 取消跳过指定阶段索引，可重复提供              |
-| --no-history         |      | flag                       | 关闭     | 独立运行时跳过历史加载。受管任务保留历史 |
+| 设置 | Web Launch | Global | 任务 TUI |
+| --- | --- | --- | --- |
+| 技能与执行偏好 | 未编辑的字段继承配置，预览显示部分开关的来源 | 搭配 `--start SOURCE` 设置首任务的技能，`--backend` 作用于 Global 自身 | 输入 `config_explain skill.enabled` 查看当前会话的值和来源 |
+| 查看任务 | 提交前预览 | `--once` 在首轮对话或提交后退出 | 通过 `attach` 查看当前或已保存的执行 |
+| 续跑 | 使用 Resume Task | `/resume TASK` 只传本次修改 | 在外部终端运行 `ucagent resume TASK --preview` |
 
-### 文档、模板与文件保护
-
-| 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| --template-dir          |      | path                       | 无         | 自定义模板目录                                                  |
-| --template-overwrite    |      | flag                       | 否         | 独立运行时允许重新渲染已有模板。受管任务保留已有文件 |
-| --template-cfg-override |      | path（可多次）             | []         | 从 YAML 文件覆盖模板配置，可多次使用                            |
-| --no-write          | -nw  | path1 path2 ... | 无     | 禁止写入指定文件或目录；路径必须位于 workspace 内，非通配路径必须已存在 |
-| --gen-instruct-file     | -gif | file                       | AGENTS.md | 在 workspace 下生成外部 Agent 的引导文件（存在则覆盖）          |
-| --guide-doc-path         |      | path（可多次）             | 无         | 选择自定义 guide_doc 目录或追加文件                   |
-
-### 工具与技能
-
-| 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| --force-todo / --no-force-todo     | -fp  | flag      | 否     | 在 standard 模式下也启用 ToDo 工具，并在每轮提示中附带 ToDo 信息 |
-| --use-todo-tools / --no-use-todo-tools | -utt | flag      | 否     | 启用 ToDo 相关工具（不限于 standard 模式）                       |
-| --use-skill / --no-use-skill | | flag                       | 开启       | 显式启用/关闭技能 SKILL；未指定时使用配置值，内置配置默认开启 |
-| --extra-skill-path      |      | path                       | 无         | 除默认 SKILL 外，额外使用指定路径下的 SKILL；不能与 `--no-use-skill` 同时使用 |
-| --ex-tools       | -et  | name1[,name2...] | 无     | 逗号分隔的外部工具类名列表（如：SqThink），可多次使用 |
-| --no-embed-tools |      | `true_or_false`（可省略值） | `true` | 禁用内置的检索/记忆类嵌入工具；裸参数或 `true` 表示禁用，传 `false` 才启用 |
-| --append-py-path    | -app | path（可多次）  | []     | 添加 Python 路径或文件用于模块加载            |
-| --enable-context-manage-tools |      | flag      | 关闭   | 为提供消息管理节点的 LangChain 后端启用 `ArbitContextSummary` |
-
-ToDo 工具用于记录计划，不替代阶段验收。步骤索引从 1 开始，新建计划需要 2–20 步；工具用途见[工具列表](../03_develop/06_tool_list.md)。
-
-### MCP 与 HTTP 服务
-
-| 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| --mcp-server               |      | flag      | 否        | 启动 MCP Server（含文件工具）     |
-| --mcp-server-no-file-tools |      | flag      | 否        | 启动 MCP Server 并省略文件操作工具组；仍须满足[工作流必需工具](../01_start/03_mcp_mode.md) |
-| --mcp-server-host          |      | host      | 127.0.0.1 | Server 监听地址                   |
-| --mcp-server-port          |      | int       | 5000      | Server 端口；使用 -1 自动选择可用端口 |
-| --export-cmd-api    |      | [ip[:port]][ passwd] | 关闭 | 启动 CMD API 服务器，默认 `127.0.0.1:8765`，可指定密码启用 HTTP Basic Auth |
-
-### Master 管理与连接
-
-| 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| --as-master         |      | [ip[:port]]   | 关闭   | 作为 Master API 服务器启动；不指定地址则使用默认值                |
-| --master            |      | host[:port] [key] | [] | 连接到 Master API 服务器，可指定 access_key，可多次使用           |
-| --client-id         |      | str           | 无     | 连接 Master 时使用的客户端标识（配合 --master 使用）              |
-| --as-master-key     |      | str           | 无     | 客户端注册时需提供的访问密钥（配合 --as-master 使用）             |
-| --as-master-password|      | str           | 无     | HTTP Basic Auth 密码保护 Master API（配合 --as-master 使用）      |
-
-### 日志与记录
-
-| 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| --log      |      | flag      | 否     | 启用日志                         |
-| --log-file |      | path      | 自动   | 日志输出文件；相对路径按启动工作区解析 |
-| --msg-file |      | path      | 自动   | 消息日志文件；相对路径按启动工作区解析 |
-
-### 检查与管理操作
-
-| 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| --list-apps             |      | flag                       | 否         | 列出可发现的应用 ID、类型和简介后退出 |
-| --list-plugins          |      | flag                       | 否         | 列出可发现的扩展 ID、类型（`application` 或 `plugin`）和简介后退出 |
-| --plugin-help           |      | id/path                    |            | 显示应用或插件的说明和自定义帮助后退出 |
-| --validate-plugin       |      | name/path（可多次）        | []         | 校验插件清单、兼容性、依赖、命令和资源后退出                    |
-| --emulate-config        |      | flag                       | 否         | 遍历配置中的阶段并执行检查                                |
-| --version     |      | flag        |        | 输出版本并退出                                          |
-| --upgrade     |      | [pip_args]  | 否     | 从 GitHub main 分支升级 UCAgent，可选传递 pip 额外参数  |
-| --check       |      | flag        | 否     | 检查默认配置、语言目录、模板与 guide_doc 是否存在后退出 |
-| --hook-message|      | str         | 无     | Hook continue/complete key 用于自定义提示处理（Code Agent 使用） |
-
-### 示例
-
-打开 Global，等待输入任务：
+配置覆盖详见[加载顺序](../03_develop/03_workflow.md)。例如，下面的命令可追溯外部命令行客户端的附加参数，并隐藏参数原文。
 
 ```bash
-ucagent global --backend opencode --tui
+export UC_ENV_CMD_BACKEND_EX_ARGS="-m deepseek-flash"
+ucagent config explain common.agent.cli_backend.extra_args --role single
 ```
 
-以下示例从[单任务指南](../01_start/02_normal_mode.md)中的 `Adder/` 新建任务，按需选择一条。使用 LangChain 直连模型并开始执行。
+`environment` 记录加载时变量是否已设置，`overridden` 表示存在后续声明或后端专用覆盖，`cleared` 表示生效参数为空。
 
-```bash
-ucagent toffee-ut workspace Adder --source Adder --backend langchain --tui --loop
-```
+## 各命令支持的选项
 
-为手动连接的外部客户端启动 [MCP 服务](../01_start/03_mcp_mode.md)，自动选择端口：
+组合参数前先看适用命令。管理根默认是 `./workspace`，密码和注册密钥文件均只写一个非空行。
 
-```bash
-ucagent toffee-ut workspace Adder --source Adder --no-loop --no-embed-tools \
-  --mcp-server --mcp-server-port -1 --tui
-```
+### 工作流与输入
 
-临时覆盖配置：
+| 参数 | 适用命令 | 功能 |
+| --- | --- | --- |
+| `--standalone PATH` | run, plan | 直接使用工作区，须提供 `--dut`，省略 SOURCE 和 `--root` |
+| `--root DIR` | run, plan, global, resume, attach, tasks, pause, continue, stop, cancel, delete, config | 管理根目录，默认 ./workspace |
+| `--dut NAME` | run, plan, global | 指定 DUT 名，默认使用输入目录名 |
+| `--app ID[:FLOW]` | run, plan, global, config | 选择应用或工作流，可重复 |
+| `--plugin ID` | run, plan, global | 加载普通扩展，可重复 |
+| `--name NAME` | run, plan, global | 附加任务名称 |
+| `--prepare JSON` | run, plan, global | 传入工作流准备参数的 JSON 对象 |
+| `--output DIR` | run, plan, global | 指定产物目录，默认取工作流声明 |
+| `--extract-dir DIR` | run | 设置归档解压基目录 |
+| `--single` | run, plan, global | 使用 Single 执行 |
+| `--multi` | run, plan, global | 使用 Super 与 Sub 执行 |
 
-```bash
-ucagent toffee-ut workspace Adder --source Adder --tui \
-  --override 'runtime_options.ut_reference_model=True' \
-  --override 'common.agent.conversation_summary.max_tokens=16384'
-```
+### 配置与诊断
 
-`--override` 在 YAML 加载后处理，取值可使用 Python 字面量（如 `True` 或 `['toffee-ut:ut']`）。在 shell 中为整个 `键=值` 参数加引号；多个覆盖项可分别传入。YAML 布尔值写作 `true/false`。配置优先级和列表替换规则见[工作流配置](../03_develop/03_workflow.md#3-配置加载和模板变量)。
+| 参数 | 适用命令 | 功能 |
+| --- | --- | --- |
+| `--config FILE` | run, plan, global, master, resume, config, apps, plugins, plugin | 替换调用目录的 `config.yaml`，续跑时选择配置叠加文件 |
+| `--override PATH=VALUE` | run, plan, global, master, resume, config, config test, apps, plugins, plugin | 设置本次请求的配置项，可重复。同一标量不能指定冲突值 |
+| `--role {single,global,super,sub}` | config | 选择查看配置的角色 |
+| `--version` | ucagent | 显示版本号并退出 |
+| `--pip-args ARGS` | upgrade | 向 pip install 传递附加参数 |
+
+### 会话与执行
+
+| 参数 | 适用命令 | 功能 |
+| --- | --- | --- |
+| `--start SOURCE` | global | 提交首个工作流，默认 Multi |
+| `--once` | global | 首轮对话或首次提交后退出，需配合 `--message` 或 `--start` |
+| `--message TEXT` | global, resume | Global 对话、首任务指令或本次续跑指导 |
+| `--loop-msg TEXT` | run, plan | 循环启动指令 |
+| `--backend NAME` | run, plan, global, resume | 选择当前角色的模型后端 |
+| `--model NAME` | run, plan, global, resume | 设置当前角色的连接模型，不改写外部客户端参数 |
+| `--[no-]skills` | run, plan, global | 启用或关闭工作流技能 |
+| `--skill-path DIR` | run, plan, global | 附加技能目录，需启用技能 |
+| `--[no-]loop` | run, plan, global, resume | 启用或关闭自动执行 |
+| `--[no-]exit-on-completion` | run, plan, global, resume | 启用或关闭完成后自动退出 |
+| `--max-subs N` | run, plan, global, resume | 限制并行 Sub 数量，仅 Multi，范围 1–128 |
+| `--embed-tools {auto,on,off}` | run, plan, global, resume | 自动选择、启用或关闭嵌入工具 |
+| `--interaction-mode {standard,enhanced,advanced}` | run, plan, global | 设置 Single 交互方式 |
+| `--[no-]force-todo` | run, plan, global | 是否要求 Single 使用待办清单 |
+| `--[no-]todo-tools` | run, plan, global | 启用或关闭 Single 待办工具 |
+| `--[no-]context-tools` | run, plan, global | 启用或关闭上下文管理工具，对应 `tools.context_management` |
+| `--seed N` | run, plan, global | 指定随机种子 |
+| `--sys-tips TEXT` | run, plan | 设置 Single 或 Super 的任务提示 |
+
+### 阶段、模板与工具
+
+| 参数 | 适用命令 | 功能 |
+| --- | --- | --- |
+| `--from-stage N` | run, plan, resume | 指定起始阶段索引，从 0 开始 |
+| `--skip N` | run, plan | 跳过指定阶段，索引从 0 开始。同一阶段不能同时指定 `--unskip` |
+| `--unskip N` | run, plan | 启用指定阶段 |
+| `--ref [N:]FILES` | run, plan | 按阶段添加逗号分隔的文件，可重复。默认第 0 阶段，`--ref=-1:FILE` 用于全部阶段 |
+| `--protect PATH` | run, plan, global | 保护工作区路径，每个路径传一次 |
+| `--[no-]history` | run, plan | 启用或关闭独立工作区的历史记录 |
+| `--overwrite-template` | run, plan | 仅本次覆盖独立工作区模板 |
+| `--template-dir DIR` | run, plan | 指定独立工作区模板目录 |
+| `--template-values FILE` | run, plan, global | 从文件提供模板变量 |
+| `--gen-instruct-file FILE` | run, plan, global | 在工作区内生成指令文件 |
+| `--ex-tools TOOLS` | run, plan, global | 加载附加工具 |
+| `--append-py-path DIR` | run, plan, global | 增加 Python 导入目录 |
+| `--guide-doc-path PATH` | run, plan, global | 附加指导文档 |
+| `--icmd COMMAND` | run, plan, global | 按顺序执行启动命令 |
+
+### 界面、日志与服务
+
+| 参数 | 适用命令 | 功能 |
+| --- | --- | --- |
+| `--ui {none,console,tui,web}` | run, plan, global, master | none 不读取本地输入，console 打开命令行，tui 先打开可返回 Console 的界面。仅 run 和 plan 可选 web 浏览器终端 |
+| `--[no-]stream` | run, plan, global | 启用或关闭流式输出 |
+| `--[no-]log` | run, plan, global, master, resume | 启用或关闭默认日志，显式文件路径仍生效 |
+| `--log-file FILE` | run, plan, global, master | 指定系统日志文件 |
+| `--msg-file FILE` | run, plan, global, master | 指定消息日志文件 |
+| `--[no-]cmd-api` | run, plan, global, master | 启用或关闭命令服务 |
+| `--cmd-listen HOST:PORT` | run, plan, global, master | 命令服务的 HOST:PORT |
+| `--cmd-password-file FILE` | run, plan, global, master | 从文件读取命令服务密码 |
+| `--[no-]web-terminal` | run, plan, master | 启用或关闭网页终端 |
+| `--no-web-terminal` | global | 关闭从配置继承的网页终端 |
+| `--terminal-listen HOST:PORT` | run, plan, master | 网页终端的 HOST:PORT |
+| `--terminal-password-file FILE` | run, plan, master | 从文件读取终端服务密码 |
+| `--web-listen HOST:PORT` | run, plan | Web 界面监听地址 HOST:PORT |
+| `--web-password-file FILE` | run, plan | 从文件读取 Web 界面密码 |
+| `--mcp {full,restricted,off}` | run, plan, global | full 开放全部已配置工具，restricted 排除文件工具，off 关闭监听 |
+| `--mcp-host HOST` | run, plan, global | MCP 监听主机 |
+| `--mcp-port PORT` | run, plan, global | MCP 端口，-1 自动分配 |
+
+### 管理与注册
+
+| 参数 | 适用命令 | 功能 |
+| --- | --- | --- |
+| `--listen HOST:PORT` | master | Master 默认监听 `127.0.0.1:8800`，端口 0 自动分配 |
+| `--key-file FILE` | master | 从文件读取注册密钥 |
+| `--password-file FILE` | master | 从文件读取网页密码 |
+| `--default-backend NAME` | master | 设置受管任务的默认后端 |
+| `--connect-master HOST[:PORT]` | run, plan, global | 注册到 Master，可重复 |
+| `--connect-key-file FILE` | run, plan, global | 若提供，按每个 `--connect-master` 的顺序一一配对 |
+| `--client-id ID` | run, plan, global | 注册客户端标识 |
+
+### 查看、恢复与清理
+
+| 参数 | 适用命令 | 功能 |
+| --- | --- | --- |
+| `--path PATH` | attach | 直接打开任务目录或 Global 根目录，与任务编号和 `--root` 互斥 |
+| `--sub ID` | attach | 选择 Super 下的 Sub |
+| `--execution ID` | attach | 按客户端编号选择历史执行 |
+| `--attempt N` | attach | 选择 Sub 尝试，从 1 开始，须同时指定 `--sub` 和 `--execution` |
+| `--preview` | resume | 校验并预览续跑设置，不启动执行 |
+| `--reload-config` | resume | 重读上次选择的配置文件，与 `--config` 互斥 |
+| `--sub-backend NAME` | resume | 选择 Sub 后端 |
+| `--sub-model NAME` | resume | 选择 Sub 模型 |
+| `--yes` | delete | 跳过永久删除确认 |
 
 ## 环境变量说明
 
@@ -216,8 +196,10 @@ UCAgent 在加载配置文件时解析环境变量占位符。使用已登录的
 | `OPENAI_REASONING_EFFORT` | LangChain 后端的思考程度；按当前 OpenAI 或兼容模型服务支持的字符串原样传递 | `xhigh` |
 | `OPENAI_TEMPERATURE` | OpenAI 模型 temperature 参数 | 未设置 |
 | `OPENAI_TOP_P` | OpenAI 模型 top_p 参数 | 未设置 |
+| `UC_MODEL_TYPE` | LangChain 模型提供方 | `openai` |
+| `ANTHROPIC_BASE_URL` | Anthropic 服务地址 | 按服务配置 |
 | `ANTHROPIC_MODEL` | Anthropic Claude 模型名称 | `claude-3-7-sonnet-20250219` |
-| `ANTHROPIC_API_KEY` | Anthropic API 密钥 | 无（需配置） |
+| `ANTHROPIC_AUTH_TOKEN` | Anthropic API 密钥 | 无（需配置） |
 | `GOOGLE_GENAI_MODEL` | Google Gemini 模型名称 | `gemini-2.5-pro` |
 | `GOOGLE_GENAI_API_KEY` | Google 生成式 AI API 密钥 | 无（需配置） |
 

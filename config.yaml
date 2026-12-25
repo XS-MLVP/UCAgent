@@ -1,13 +1,20 @@
 ####################################################################################################
-# This is an example config.yaml file for ucagent. It demonstrates the config load order, include logic,
-# Config load order:
-# 1. Built-in default config: ucagent/setting.yaml
-# 2. User config: ~/.ucagent/setting.yaml
-# 3. Language config: ucagent/core/locales/{lang}.yaml
-# 4. Selected task workflow baseline
-# 5. Workspace config: <workspace>/.ucagent/setting.yaml, when workspace is provided
-# 6. The config file requested by --config, or ./config.yaml when present
-# 7. CLI/config overrides; template values are rendered after loading
+# Source and installed commands discover this file in the invocation directory.
+# Use --config FILE to select a different project file.
+#
+# Task settings within each scope, from lowest to highest priority
+# 1. Package defaults and selected language
+# 2. Selected workflow baseline
+# 3. Personal settings in ~/.ucagent/setting.yaml
+# 4. Managed task defaults and inherited worker declarations
+# 5. One selected project or task file
+# 6. Task workspace .ucagent/setting.yaml
+# 7. Explicit fields in the selected launch profile
+# 8. Explicit settings in this request
+#
+# Resolve common.agent before the selected role. For example, a value under
+# single.agent overrides the same field under common.agent.
+# Inspect the source with ucagent config explain skill.enabled --role single.
 #
 # Include logic:
 # - Only a top-level "include" key is treated as a loader directive.
@@ -18,8 +25,7 @@
 #       - extra.yaml
 # - Included files are merged in list order before this file is merged.
 # - Absolute include paths are used directly.
-# - Relative include paths are resolved first relative to the current YAML file,
-#   then relative to the current working directory.
+# - Relative include paths are resolved relative to the declaring YAML file.
 # - The top-level "include" key itself is not kept in the final config.
 #
 # Override/merge logic:
@@ -29,7 +35,7 @@
 # - List values normally replace the previous list.
 # - A string value beginning with "+" appends to an existing list when the key
 #   points directly at that list. For example:
-#     launch.default_args.extra_args: "+--verbose"
+#     plugin.selectors: "+example-plugin"
 # - "@delete" deletes an existing key or list item when used with override syntax.
 # - Use "@@delete" when the literal string "@delete" is needed.
 # - Values starting with "@base64:" are base64-decoded by override syntax.
@@ -43,7 +49,7 @@
 #     stage[1:2]: {name: repeated_stage}
 # - Insert before an index with size 0:
 #     stage[1:0]: {name: inserted_stage}
-# - Append by inserting at the end:
+# - Insert immediately before the last item:
 #     stage[-1:0]: {name: before_last_stage}
 # - Delete one item:
 #     stage[1]: "@delete"

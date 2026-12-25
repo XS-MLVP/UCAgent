@@ -32,9 +32,13 @@ class AgentView:
 class SuperAgentView(AgentView):
     """Retain one screen's child page, cache and explicit command actions."""
 
-    def __init__(self, views: TaskViews, task_id, *, snapshot=None):
+    def __init__(self, views: TaskViews, task_id, *, snapshot=None, terminal=None, archived_client=None):
         """Seed first paint from the already selected Global tree row."""
         super().__init__(views, task_id)
+        self.archived_client = archived_client
+        self.terminal = terminal
+        if terminal:
+            self.session_id = terminal.session.id
         self.sub_cursor = ""
         self.sub_before = ""
         self.history = None
@@ -44,14 +48,20 @@ class SuperAgentView(AgentView):
     def initial_snapshot(self):
         """Read saved presentation without waiting for live telemetry."""
         if self.last_snapshot is None:
-            self.last_snapshot = self.views.initial_snapshot(self.task_id)
+            self.last_snapshot = (self.views.archived_super(self.task_id, self.archived_client)
+                                  if self.archived_client else self.views.initial_snapshot(self.task_id))
         return self.last_snapshot
 
     def snapshot(self):
         """Discard a completed request when navigation has already changed its page."""
+        if self.archived_client:
+            return self.initial_snapshot()
         after, before = self.sub_cursor, self.sub_before
         row, history = self.views.super_snapshot(self.task_id, previous=self.last_snapshot,
                                                 after=after, before=before, cache=self.history)
+        selected = self.terminal.client_id if self.terminal else (self.last_snapshot or {}).get("client_id")
+        if selected and row["client_id"] != selected:
+            raise ValueError("Execution changed. Reopen the task.")
         if (after, before) == (self.sub_cursor, self.sub_before):
             self.last_snapshot, self.history = row, history
         return self.last_snapshot
@@ -72,6 +82,9 @@ class SuperAgentView(AgentView):
         row = self.last_snapshot or self.initial_snapshot()
         if row.get("readonly"):
             raise ValueError("This execution is read-only")
+        if self.terminal:
+            import shlex
+            return self.terminal.execute_line(text if command else "workflow_message " + shlex.quote(text))
         return self.views.send(row, text, command=command, session_id=self.session_id)
 
     def recover(self, snapshot, request):
@@ -82,6 +95,8 @@ class SuperAgentView(AgentView):
 
     def cancel_operation(self):
         """Cancel only work submitted in this page's foreground."""
+        if self.terminal:
+            return {"cancelled": self.terminal.cancel_foreground()}
         return self.views.cancel_foreground(self.last_snapshot or self.initial_snapshot(), self.session_id)
 
 
@@ -98,7 +113,11 @@ class SubAgentView(AgentView):
     def initial_snapshot(self):
         """Use the saved tree selection or fetch only the pinned archive."""
         if self.last_snapshot is None:
-            self.snapshot(live=False)
+            parent = self.parent.initial_snapshot()
+            selected = self.client_id or parent["client_id"]
+            available = any(row["sub_id"] == self.sub_id and row["client_id"] == selected
+                            for row in parent.get("children", []))
+            self.snapshot(live=not available and selected == parent["client_id"] and parent.get("live_events"))
         return self.last_snapshot
 
     def snapshot(self, *, live=True):
@@ -116,7 +135,8 @@ class SubAgentView(AgentView):
         snapshot = self.last_snapshot or self.snapshot()
         if snapshot["readonly"]:
             raise ValueError("This Sub execution is read-only; open the current Super page")
-        if command:
+        words = text.strip().removeprefix("/").split(maxsplit=1)
+        if command or (words and words[0] in {"stop", "global"}):
             raise ValueError("Run control commands from the parent Super page")
         return self.views.send(snapshot, text, command=False, session_id=self.session_id)
 

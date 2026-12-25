@@ -2,13 +2,13 @@
 from typing import Any
 
 from pydantic import Field, model_validator
-from ucagent.core.agent.settings import AgentSettings, LaunchSettings, plain
+from ucagent.core.agent.settings import AgentSettings, DirectSettings, LaunchSettings, plain
 from ucagent.core.multi_agent.super_agent.contracts import DelegationSettings
 from ucagent.core.task.contracts import StrictContract
 
 _PROTECTED_SECTIONS = frozenset({
     "applications", "workflow_config_file", "plugin", "agent_run", "global", "management",
-    "launch", "master_api", "cmd_api", "mcp_server", "web_terminal", "web_console",
+    "services", "deployment", "ui", "logging", "history",
 })
 
 
@@ -20,15 +20,22 @@ def is_protected_override(key):
     return section.partition("[")[0] in _PROTECTED_SECTIONS
 
 
+class SingleOverrides(StrictContract):
+    agent: AgentSettings = Field(default_factory=AgentSettings, repr=False)
+    direct: DirectSettings = Field(default_factory=DirectSettings)
+    execution: LaunchSettings = Field(default_factory=LaunchSettings)
+
+
 class SuperOverrides(StrictContract):
-    """Sparse Super settings using the same execution/delegation/launch definitions."""
+    """Apply only explicitly configured Super agent, delegation and execution settings."""
     agent: AgentSettings = Field(default_factory=AgentSettings, repr=False)
     delegation: DelegationSettings = Field(default_factory=DelegationSettings)
-    launch: LaunchSettings = Field(default_factory=LaunchSettings)
+    execution: LaunchSettings = Field(default_factory=LaunchSettings)
 
 
 class WorkflowLaunchProfile(StrictContract):
     """Store operator-controlled execution and failure-budget policy."""
+    single: SingleOverrides = Field(default_factory=SingleOverrides)
     super: SuperOverrides = Field(default_factory=SuperOverrides)
     max_attempts: int = Field(default=2, ge=1, le=10)
     preparation_timeout: int = Field(default=900, ge=1, le=86400)
@@ -52,6 +59,7 @@ class WorkflowLaunchProfile(StrictContract):
         from ucagent.util.config import flatten_config_values
         overrides = dict(self.task)
         if agent_mode == "single":
+            overrides.update(flatten_config_values(self.single.model_dump(exclude_unset=True), "single"))
             return overrides
         if agent_mode != "multi":
             raise ValueError("Select single or multi for a workflow launch profile")
@@ -70,6 +78,13 @@ class WorkflowLaunchProfile(StrictContract):
 class ManagementPolicy(StrictContract):
     """Root-wide scheduling ceilings, independent of any submitting session."""
 
+    catalog: dict[str, Any] = Field(default_factory=dict)
+    profiles: dict[str, Any] = Field(default_factory=dict)
+    target_configs: dict[str, str] = Field(default_factory=dict)
+    task_config: str | None = None
+    task_defaults: dict[str, Any] = Field(default_factory=dict)
+    web: dict[str, Any] = Field(default_factory=dict)
+    file_browser_roots: list[str | dict[str, str]] = Field(default_factory=list)
     resources: dict[str, int] = Field(default_factory=dict)
     workspace_roots: list[str] = Field(default_factory=list)
     max_parallel_supers: int = Field(default=2, ge=1, le=32)
@@ -102,12 +117,27 @@ class WorkflowLaunchSettings(StrictContract):
     @classmethod
     def from_config(cls, cfg, management):
         """Read only workflow presets, without interpreting transport or UI settings."""
-        settings = cls(profiles=plain(cfg.get_value("launch.profiles", {})),
-                       target_configs=plain(cfg.get_value("launch.target_configs", {})))
+        settings = cls(profiles=plain(cfg.get_value("management.profiles", {})),
+                       target_configs=plain(cfg.get_value("management.target_configs", {})))
         for name, profile in settings.profiles.items():
             if not name.strip() or set(profile.resources) - management.resources.keys():
                 raise ValueError("Invalid profile name or unknown profile resource")
-        allowed = cfg.get_value("launch.catalog.allowed_workflows", [])
+        allowed = cfg.get_value("management.catalog.allowed_workflows", [])
         if allowed and set(settings.target_configs) - set(allowed):
-            raise ValueError("launch.target_configs references a workflow outside the shared catalog")
+            raise ValueError("management.target_configs references a workflow outside the shared catalog")
         return settings
+
+
+def initial_profile(profile, initial_options):
+    """Apply one initial submission without modifying the catalog's reusable profile."""
+    if initial_options:
+        data = profile.model_dump(exclude_unset=True)
+        patch = dict(initial_options)
+        if "max_parallel_subs" in patch:
+            data.setdefault("super", {}).setdefault("delegation", {})["max_parallel_subs"] = patch.pop("max_parallel_subs")
+        for key in list(patch):
+            if key.startswith("single.direct."):
+                data.setdefault("single", {}).setdefault("direct", {})[key.rsplit(".", 1)[1]] = patch.pop(key)
+        data.setdefault("task", {}).update(patch)
+        profile = type(profile).model_validate(data)
+    return profile

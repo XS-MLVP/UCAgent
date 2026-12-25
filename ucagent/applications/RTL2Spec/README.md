@@ -45,8 +45,8 @@ python -m pip install -e . -e ./ucagent/applications/RTL2Spec
 两种方式安装后都可在仓库外执行，无需模型或 FM-Agent 即可检查安装：
 
 ```bash
-ucagent --validate-plugin dvspec
-ucagent --validate-plugin rtl2spec
+ucagent plugin validate dvspec
+ucagent plugin validate rtl2spec
 rtl2spec --help
 ```
 

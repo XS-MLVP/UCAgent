@@ -18,9 +18,11 @@ _CHANNEL = ContextVar("automatic_completion", default=None)
 
 def completion_identity(workspace, dut, config, arguments):
     """Bind the exact command, package and input selected by this invocation."""
-    path = Path(config).resolve()
-    return dict(workspace=str(Path(workspace).resolve()), dut=dut, config=str(path),
-                digest=hashlib.sha256(path.read_bytes()).hexdigest(),
+    path = Path(config or "config.yaml").resolve()
+    if config is None and not path.is_file():
+        path = None
+    return dict(workspace=str(Path(workspace).resolve()), dut=dut, config=str(path) if path else None,
+                digest=hashlib.sha256(path.read_bytes()).hexdigest() if path else None,
                 arguments=hashlib.sha256(json.dumps(list(arguments)).encode()).hexdigest(),
                 package=str(Path(__file__).resolve()))
 

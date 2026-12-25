@@ -163,6 +163,8 @@ class Controller:
             else:
                 stage.do_hmcheck_fail(message)
             self.agent._need_human = not approved
+            if getattr(self, "host", None) is not None:
+                self.host.record_review(index, approved)
         result = {"stage_index": index, "approved": approved, "message": message,
                   "control_revision": ticket["control_revision"]}
         if "operation" in ticket:
@@ -517,6 +519,14 @@ class Controller:
         """Render via the agent's policy-aware template owner."""
         self.agent.render_template(tmp_overwrite=force)
         return {"overwrite": force}
+
+    def config_explain(self, key=None):
+        """Explain public settings using the running task's resolved configuration."""
+        from ucagent.core.configuration.explain import explain_configuration
+        try:
+            return explain_configuration(self.agent.cfg, key)
+        except ValueError as exc:
+            raise ControlError("not_found", str(exc)) from exc
 
     def config_detail(self, key=None):
         """Read a detached configuration subtree with credentials masked at every scope."""

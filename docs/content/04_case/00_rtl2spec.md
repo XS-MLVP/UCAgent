@@ -32,7 +32,7 @@ python -m pip install -e . -e ./ucagent/applications/RTL2Spec
 两种方式都可在独立任务目录中检查应用并导出配置，无需启动模型：
 
 ```bash
-ucagent --validate-plugin rtl2spec
+ucagent plugin validate rtl2spec
 rtl2spec --init generic
 ```
 

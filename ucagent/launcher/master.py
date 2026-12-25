@@ -19,7 +19,8 @@ from ucagent.interfaces.server.api_master.server import MasterApiServer
 from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
 from ucagent.runtime.services import start_http_listeners
 from ucagent.runtime.task_contracts import TaskUnavailable
-from ucagent.util.config import WORKER_FDS, Config, flatten_config_values, get_config, resolve_user_config_file
+from ucagent.core.configuration.sources import owner_config, project_file
+from ucagent.util.config import WORKER_FDS, Config, flatten_config_values, get_config
 from ucagent.util.persistence import DirectoryLease
 from ucagent.util.workspace_identity import read_workspace_identity, workspace_entry_path
 
@@ -36,17 +37,16 @@ def management_root(workspace):
 def management_settings(request, cfg, *, management=False):
     """Pass only explicitly configured management sections to the root owner."""
     opts = request if management else request.task_options
-    sections = ("master_api", "launch", "cmd_api", "management", "plugin.search_paths")
+    sections = ("services.master", "deployment", "services.cmd", "management", "plugin.search_paths")
     configured = set()
-    explicit = opts.get("config_file")
-    selected = resolve_user_config_file(explicit, str(Path.home()), cfg.get_value("lang", "zh")) if explicit else None
+    selected = project_file(cfg)
     file_settings = Config()
     for layer in cfg.__dict__.get("_config_layers", ()):
         if layer["kind"] != "file":
             continue
         # Keep the mapping intact. Profile tasks contain dotted keys, target configs contain app:workflow.
         values = layer["values"]
-        file_settings.merge_from_dict({key: values[key] for key in ("launch", "management") if key in values})
+        file_settings.merge_from_dict({key: values[key] for key in ("deployment", "management") if key in values})
         if selected and Path(layer["source"]).resolve() == Path(selected).resolve():
             configured.update(flatten_config_values(values))
     overrides = opts.get("cfg_override") or []
@@ -55,8 +55,8 @@ def management_settings(request, cfg, *, management=False):
             if field == "management.workspace_roots" or field.startswith("management.workspace_roots["):
                 file_settings.set_value(field, value)
                 configured.add("management.workspace_roots")
-            if not management and (field.startswith("launch.profiles.")
-                                       or field == "launch.catalog.application_selectors"):
+            if not management and (field.startswith("management.profiles.")
+                                       or field == "management.catalog.application_selectors"):
                 # Session-specific provider selection and task flags do not reconfigure the root.
                 continue
             configured.add(field)
@@ -64,15 +64,19 @@ def management_settings(request, cfg, *, management=False):
         # Publish only requested root policy, before implicit source roots and Global flags.
         result = {}
         for key in ("management.resources", "management.max_parallel_supers", "management.max_runs_per_request",
-                    "management.max_task_count", "management.workspace_roots", "launch.catalog.allowed_workflows",
-                    "launch.catalog.application_selectors", "launch.profiles", "launch.target_configs"):
+                    "management.max_task_count", "management.workspace_roots", "management.catalog.allowed_workflows",
+                    "management.catalog.application_selectors", "management.profiles", "management.target_configs"):
             if any(field == key or field.startswith(key + ".") for field in configured):
-                source = file_settings if key in ("launch.profiles", "launch.catalog.application_selectors",
+                source = file_settings if key in ("management.profiles", "management.catalog.application_selectors",
                                                    "management.workspace_roots") else cfg
                 value = source.get_value(key)
                 result[key] = value.as_dict() if hasattr(value, "as_dict") else value
+        if selected:
+            # Explicit task files seed a cold owner, but never reconfigure a running one.
+            key = "_project_file" if request.global_session or not opts.get("config_file") else "_startup_project_file"
+            result[key] = selected
         return result
-    result = {}
+    result = {"_project_file": selected}
     for key in sections:
         if any(field == key or field.startswith(key + ".") for field in configured):
             value = cfg.get_value(key)
@@ -102,7 +106,7 @@ def ensure_master(workspace, *, timeout=30, idle_seconds=60, settings=None):
             client = MasterTaskClient.discover(root)
             if client is not None:
                 if settings and process is None:
-                    client.local("check-settings", settings)
+                    client.local("check-settings", {k: v for k, v in settings.items() if k != "_startup_project_file"})
                 return client
             if process is not None and process.poll() is not None:
                 raise RuntimeError(f"Master startup failed. Inspect {directory / 'startup.log'}")
@@ -123,7 +127,11 @@ def ensure_master(workspace, *, timeout=30, idle_seconds=60, settings=None):
                     str(Path(__file__).resolve().parents[2]), env.get("PYTHONPATH")]))
                 log = os.open(directory / "startup.log", os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
                 with os.fdopen(log, "ab") as stream, tempfile.TemporaryFile() as policy:
-                    policy.write(json.dumps(settings or {}).encode("utf-8"))
+                    startup = dict(settings or {})
+                    if "_project_file" not in startup and "_startup_project_file" not in startup:
+                        project = Path.cwd() / "config.yaml"
+                        startup["_project_file"] = str(project.resolve()) if project.is_file() else None
+                    policy.write(json.dumps(startup).encode("utf-8"))
                     policy.seek(0)
                     env["UCAGENT_MASTER_SETTINGS_FD"] = str(policy.fileno())
                     process = subprocess.Popen(
@@ -151,8 +159,7 @@ class LocalMaster:
             raise ValueError("Master connection belongs to a different root or host")
         if not prior.get("automatic"):
             prior = {}
-        cfg = get_config(workspace=str(self.root), config_cwd=str(self.root), discovery=True,
-                         cfg_override=settings)
+        cfg = owner_config(self.root, settings)
         self.server = MasterApiServer(
             workspace=str(self.root), cfg=cfg, host="127.0.0.1", port=prior.get("port", 0), sock="",
             password=prior.get("password") or secrets.token_urlsafe(32),

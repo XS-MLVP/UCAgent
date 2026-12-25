@@ -163,7 +163,7 @@ CHECK_INTERVAL=120
 
 ### 3.9 `停止运行`
 
-在约定 tmux pane 的 UCAgent Console/TUI 输入 `shutdown` 并回车，等待清理和业务进程
+在约定 tmux pane 的 UCAgent Console/TUI 输入 `stop` 并回车，等待清理和业务进程
 真正退出。`Ctrl-C` 只请求取消前台操作，TUI 的 `q` 只退出界面，不能作为进程退出确认。
 没有可用输入入口时，先核对目标 UCAgent PID，再发送 `SIGTERM` 请求正常关闭。
 默认保留 tmux shell 和正式产物，不杀 session、不删除 history、不清理 tmp；清理期间持续观察，
@@ -289,7 +289,7 @@ inc_runs、用户明确要求保留的日志或仍在运行进程使用的 profi
   路径搜索和目录同步相关函数。
 - 历史恢复、权限或 `.ucagent/history` 异常：查看 `ucagent/core/stage/vmanager.py` 中的历史同步和进度保存，以及 `ucagent/core/workspace/` 的文件权限处理。
 - MCP 接入问题：继续阅读 `ucagent/interfaces/server/api_mcp.py` 和 `ucagent/runtime/services.py` 的服务启动部分。
-- TUI 不出现或颜色异常：阅读 `tui/` 和 CLI 对 `--tui` 的处理，同时检查是否存在真实
+- TUI 不出现或颜色异常：阅读 `tui/` 和 CLI 对 `--ui tui` 的处理，同时检查是否存在真实
   TTY，不要先修改业务配置。
 
 ### 5.2 UCAgent 认识提示词
@@ -298,8 +298,8 @@ inc_runs、用户明确要求保留的日志或仍在运行进程使用的 profi
 本阶段只读 UCAgent，不修改源码，不启动子工作流。
 
 依次阅读：
-1. ucagent/interfaces/cli/arguments.py 中 --loop、--loop-msg、--tui、--no-history、--mcp-server、
-   --mcp-server-port、--config、--output、--guide-doc-path 的定义和传递位置。
+1. ucagent/interfaces/cli/arguments.py 中 --loop、--loop-msg、--ui tui、--no-history、--mcp full、
+   --mcp-port、--config、--output、--guide-doc-path 的定义和传递位置。
 2. ucagent/core/agent/configuration.py 中 Config 加载、template_overwrite；
    ucagent/core/agent/construction.py 中工具注册、stage manager 构建和进度加载。
 3. ucagent/core/stage/vstage.py 中 reference_files 初始化、ReadTextFile 回调、output_files

@@ -30,11 +30,11 @@ runtime_options:
 下面的命令会启动默认工作流，请按上一步的范围和原工程设置补上对应的 `--config`。如果想在交付后自动复现本轮失败，记得在启动前[配好失败跟进](options.md#case-followup)。
 
 ```bash
-ucagent toffee-ut /abs/workspace MyDUT --output ut_project \
-  --agent-mode single --backend opencode --no-embed-tools --tui --loop
+ucagent run MyDUT --root /abs/workspace --app toffee-ut --output ut_project \
+  --single --backend opencode --embed-tools off --ui tui --loop
 ```
 
-源码示例用 `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'` 续跑，并重传[原来的 Make 参数](../../02_usage/15_workspaces.md)。按实际走到的阶段检查结果：
+源码示例用 `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--ui tui --loop'` 续跑，并重传[原来的 Make 参数](../../02_usage/15_workspaces.md)。按实际走到的阶段检查结果：
 
 | 到了哪一步 | 核对什么 |
 | --- | --- |

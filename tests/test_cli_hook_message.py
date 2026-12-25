@@ -18,7 +18,7 @@ def _run_hook(workspace: Path, config: Path, key: str) -> subprocess.CompletedPr
         [
             sys.executable,
             str(REPOSITORY_ROOT / "ucagent.py"),
-            "--hook-message",
+            "hook", "message",
             f"{config}::{key}",
         ],
         cwd=workspace,

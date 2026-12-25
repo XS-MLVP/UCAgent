@@ -8,15 +8,17 @@
 在源码仓库中任选一条命令提交 Adder 验证。每次提交都会新建一个任务。
 
 ```bash
-ucagent workspace Adder --application toffee-ut:ut --source examples/Adder \
-  --agent-mode multi --backend opencode --max-subs 2 --tui --loop
+ucagent run examples/Adder --app toffee-ut:ut \
+  --multi --backend opencode --max-subs 2 --ui tui --loop
 
 make test_multi_Adder BACKEND=opencode
 ```
 
 Master 准备[任务工作区](15_workspaces.md)并启动 Super。空工作区中的首个任务使用 `workspace/task-1@Adder@toffee-ut@ut/`。`--output` 选择工作流产物目录。通过 [Web Launch](07_web_master.md) 提交时，选择 Multi 和启动 Profile 后确认。需要对话选型或跨工作流交付时，可以在终端开启 [Global](13_global_agent.md)。
 
-直接启动 Multi 时，`--backend` 选择 Super 后端，Sub 后端由 `multi.sub.agent` 设置。`--max-subs` 可设为 1–128。每个外部 CLI 需准备好模型连接或登录凭据，通过带认证的会话专属 MCP 端点调用工具。`--mcp-server` 可另外为独立启动的客户端开放工具服务。
+直接启动 Multi 或接入 Super 时，TUI 以 Super 为根页。从 Sub 返回所属 Super，再关闭界面回到 Super Console。用 `ucagent attach task-1 --root workspace --sub ID` 可直接进入指定 Sub。在 Super Console 输入 `q` 保留 Super 和 Sub，输入 `stop` 请求它们一起收尾。
+
+直接启动 Multi 时，`--backend` 选择 Super 后端，Sub 后端由 `multi.sub.agent` 设置。`--max-subs` 可设为 1–128。每个外部 CLI 需准备好模型连接或登录凭据，通过带认证的会话专属 MCP 端点调用工具。`--mcp full` 可另外为独立启动的客户端开放工具服务。
 
 ## 架构与职责
 
@@ -59,7 +61,7 @@ flowchart TB
 
 ## 配置与 Sub profile
 
-将以下设置写入 `--config` 指定的文件。直接启动 Multi 会读取 `multi.super` 和 `multi.sub`。Web Multi 或 Global 选用的 `launch.profiles` 还可覆盖 Super 设置。
+将以下设置写入 `--config` 指定的文件。直接启动 Multi 会读取 `multi.super` 和 `multi.sub`。Web Multi 或 Global 选用的 `management.profiles` 还可覆盖 Super 设置。
 
 ```yaml
 runtime_options:
@@ -68,7 +70,7 @@ common:
   agent:
     backend:
       key_name: opencode
-launch:
+management:
   profiles:
     standard:
       super:
@@ -139,16 +141,16 @@ vmanager:
 | `common.agent` | backend 定义、`model_type`、`connection`、各 provider、`embed`、`cli_backend`、`conversation_summary`、`rate_limiter`、`langfuse`、`cmd_timeout`、`call_time_out`、工具心跳限制、`session`、`loop_settings`、`recursion_limit` |
 | `single.agent` | 公共 Agent 字段在 single 中的局部覆盖 |
 | `single.direct` | `interaction_mode`、`force_todo`、`use_todo_tools`、`autonomous_stage_work`、`max_stalled_rounds` |
-| `single.launch` / `global.launch` / `multi.super.launch` | `no_embed_tools`、`loop`、`loop_msg`、`exit_on_completion` |
-| `global` | 编排会话的 `agent`、`launch`、`prompts` 和会话限制 `policy` |
-| `launch` | 共享的 `catalog`、`profiles` 和 `target_configs` |
+| `single.execution` / `global.execution` / `multi.super.execution` | `embed_tools`、`loop`、`loop_msg`、`exit_on_completion` |
+| `global` | 编排会话的 `agent`、`execution`、`prompts` 和会话限制 `policy` |
+| `management.catalog` / `management.profiles` / `management.target_configs` | 共享工作流目录、启动预设和各工作流的任务文件 |
 | `management` | 同根的来源目录、任务槽位、具名资源和执行上限 |
 | `multi.super` | `agent`；并发、profile 选择、执行额度和任务规范 `delegation`；`prompt` |
 | `multi.sub` | `agent`、`profiles`、`prompt`；每个 profile 可声明 `agent` 局部覆盖、提示词、工具白名单和自定义命令 |
 
 工作流自身的 `stage`、`mission`、`tools`、`skill`、文件权限、模板以及应用 `runtime_options` 仍归属工作流；服务地址、TUI 布局和 Master 启动表单属于入口配置，不会作为 Agent 公共字段向下继承；`vmanager.checker_repeat_failures` 则由共享阶段验收引擎使用。
 
-配置文件按「包默认 → 用户配置 → 语言 → 所选工作流 → 工作区配置 → 显式配置文件 → 启动覆盖」的顺序加载，各作用域在解析字段前会保留各自的来源层次：
+每个作用域先按[配置加载顺序](../03_develop/03_workflow.md#3-配置加载和模板变量)合并，再按角色继承。即使共享字段来自后加载的文件，更具体的角色字段仍可覆盖它。
 
 - single：`common.agent` → `single.agent`。
 - Global：`common.agent` → `global.agent`。
@@ -160,9 +162,9 @@ vmanager:
 - **跨文件继承**。若子任务另选配置文件，Single 继承公共设置，Multi 还继承 Super/Sub 声明。显式指定的角色覆盖只传给对应的执行器。目标工作流、工作区和配置文件可覆盖同一作用域的值。`global.agent`、`GLOBAL_*` 和 `make global GLOBAL_BACKEND=…` 只选择编排会话自身的模型或后端。要共用连接请配置 `common.agent`。
 - **缺省与合并**：每个实例使用独立配置副本。省略字段表示继承，明确写入的 `false`、`0` 和空列表会生效；字典递归合并，列表整体替换。
 - **连接配置**：`connection` 中的空值或 `null` 表示继承，如需明确清空连接字段请设置对应的 provider 原生字段。连接简写在所属作用域的每个来源层生效；同一来源中原生 provider 字段优先级高于简写，后加载文件或启动覆盖则两种写法均可覆盖前层。
-- **子配置传递**：父级声明的 Super/Sub 设置、profile、提示词、`delegation` 与 `launch` 配置也会传递到独立子配置中，子配置内的同作用域声明继续按加载顺序覆盖。
+- **子配置传递**：父级声明的 Super/Sub 设置、profile、提示词、`delegation` 与 `execution` 配置也会传递到独立子配置中，子配置内的同作用域声明继续按加载顺序覆盖。
 
-`no_embed_tools: null` 会保留各启动入口的默认策略（single CLI 默认关闭内部 embedding 工具，multi 按 backend 能力决定，直接 Python 构造默认开启），显式 `true` / `false` 优先；其他 launch 和 ToDo 开关未传时继承作用域配置，传入 `--no-*` 可显式关闭。Global 的 `launch.loop_msg` 可触发初始请求，但显式的 `launch.loop: false` 或 `--no-loop` 优先；YAML 与 CLI 中的 `exit_on_completion` 采用同一套默认界面判断逻辑。
+`embed_tools: auto` 在 Single 下关闭嵌入工具，在 Global 和 Super 下按后端是否支持模型轮次决定。显式选择用 `--embed-tools on` 或 `--embed-tools off`，YAML 中写成带引号的 `"on"` 或 `"off"`。Global 的 `global.execution.loop_msg` 或 `--message` 可触发首轮对话，`global.execution.loop: false` 或 `--no-loop` 可阻止自动启动。
 
 `common.agent.recursion_limit` 控制 LangChain 单次图执行的递归预算（默认 `100000`）。由于 Sub 的执行预算由 Super 的 delegation 控制，Sub 不会使用顶层循环的 `loop_settings` 或构造 embedding 工具，因此在 `multi.sub.agent` 和角色覆盖中不允许显式声明这两项（继承自父级的公共值在配置解释中会标为不适用）。
 
@@ -176,12 +178,12 @@ vmanager:
 以上环境变量用于填充对应作用域的 `agent.connection`（公共连接位于 `common.agent.openai`、`anthropic`、`google_genai`）。环境变量替换发生在 YAML 加载阶段：例如 `export UC_ENV_CMD_BACKEND_EX_ARGS="-m deepseek-flash"` 会设置包配置的 `common.agent.cli_backend.extra_args`，后续配置文件或作用域覆盖仍可替换它。另外，特定 backend 的 `backend.<name>.args.extra_args` 优先级高于通用的 CLI 参数。
 
 ```bash
-ucagent ./workspace DUT --agent-mode single --override single.agent.cmd_timeout=1800
-ucagent ./project Adder --source examples/Adder --agent-mode multi --override multi.super.agent.backend.key_name=codex --override multi.sub.agent.call_time_out=900
-ucagent ./project Adder --agent-mode multi --explain-config sub
+ucagent run --standalone ./workspace --dut DUT --single --override single.agent.cmd_timeout=1800
+ucagent run examples/Adder --root ./project --multi --override multi.super.agent.backend.key_name=codex --override multi.sub.agent.call_time_out=900
+ucagent config explain --role sub --root ./project
 ```
 
-`--explain-config [single|global|super|sub]` 只加载并解析配置，不创建运行时资源或启动模型：它会输出最终生效字段、适用范围、作用域和来源文件，以及当前层的 launch、direct/policy/delegation 和 profile 覆盖（密钥、消息正文及任意 backend/provider 参数会脱敏；省略作用域则默认查看当前 Agent；尚未选定的未来子任务 workflow/profile 不在预览范围内）。Python 调用方也可直接从 `ucagent` 导入 `resolve_agent_config(cfg, scope)` 和 `explain_agent_config(cfg, scope)`，运行时统一读取 `cfg.agent`。
+`ucagent config explain [PATH] [--role single|global|super|sub]` 只加载并解析配置，不创建运行时资源或启动模型：它会输出最终生效字段、适用范围、作用域和来源文件，以及当前层的 `execution`、direct/policy/delegation 和 profile 覆盖（密钥、消息正文及任意 backend/provider 参数会脱敏；省略作用域则默认查看当前 Agent；尚未选定的未来子任务 workflow/profile 不在预览范围内）。Python 调用方也可直接从 `ucagent` 导入 `resolve_agent_config(cfg, scope)` 和 `explain_agent_config(cfg, scope)`，运行时统一读取 `cfg.agent`。
 
 ## 规划、连续执行与验收
 
@@ -291,7 +293,7 @@ common:
 
 内置客户端配置限制了该会话可用的原生工具和 MCP 权限，端点按工作流或角色发布工具；调整自定义客户端配置时，请核对实际 CLI 版本的权限模型。
 
-提交后，系统先等 MCP 响应收拢，再结束通用 CLI 后端的当前轮次；取消 CLI 时信号作用于其整个进程组。只要实际模型请求、子进程或在途工具尚未退出，状态就保持 pending，不会提前释放资源（Console 的退出超时与强退见[运行控制](10_runtime_control.md)）。
+提交后，系统先等 MCP 响应收拢，再结束通用 CLI 后端的当前轮次；取消 CLI 时信号作用于其整个进程组。只要实际模型请求、子进程或在途工具尚未退出，状态就保持 pending，不会提前释放资源（Console 的停止超时见[运行控制](10_runtime_control.md)）。
 
 启用 `--log` 后（`make global` 默认开启），`<project>/log/global/ucagent-log.log` 记录调度事件，`<project>/log/global/ucagent-msg.log` 记录消息文本，可用 `--log-file/--msg-file` 覆盖。事件关联 backend/session/sub_id/sub_attempt，消息正文保持文本过滤，外部事件的原始字典和未知 CLI 事件分别留在调试通道与私有 stdout 中；必要的 planning_token/step_token 会保留在实际协议内。
 
@@ -305,7 +307,7 @@ LangChain 版本的 Super 与 Sub 使用各自独立的 Langfuse callback，并�
 
 Sub 显示 **Verified** 表示分配给它的子任务已经通过；要确认整个工作流是否成功完成，请核对 Master 返回的 `task_outcome=succeeded` 和 `evidence_status=accepted`，再[检查交付文件](00_lifecycle.md)。
 
-进程重启后不会原样重放中断前的 Sub 队列，而是由 Super 根据已保存进度重新派发（若子树步骤已全部通过但缺少最终提交，恢复流程会新建一个收尾 Sub 来提交并验收已有结果）。Sub 不能继续委派。Master 负责管理执行进程，`--as-master` 与 `--agent-mode multi` 不能用于同一次启动。
+进程重启后不会原样重放中断前的 Sub 队列，而是由 Super 根据已保存进度重新派发（若子树步骤已全部通过但缺少最终提交，恢复流程会新建一个收尾 Sub 来提交并验收已有结果）。Sub 不能继续委派。Master 负责管理执行进程，`master` 与 `--multi` 不能用于同一次启动。
 
 跨工作流串联由 Global 在上游验收通过后启动后续 Single 或 Multi 任务，详见[工作流接力](12_workflow_handoff.md)。
 

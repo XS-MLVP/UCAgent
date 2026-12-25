@@ -67,9 +67,9 @@ def main():
     if len(targets) != 1:
         parser.error("Configure exactly one local /mcp server in ~/.iflow/settings.json")
     name, key = targets[0]
-    cli = get_args([str(args.root.resolve()), "Adder", "--source", "examples/Adder",
-                    "--application", "toffee-ut:ut", "--mcp-server", "--mcp-server-port", "-1",
-                    "--no-loop", "--no-embed-tools", "--override", "runtime_options.agent_model_enabled=False"])
+    cli = get_args(["run", "examples/Adder", "--root", str(args.root.resolve()), "--dut", "Adder",
+                    "--app", "toffee-ut:ut", "--mcp", "full", "--mcp-port", "-1",
+                    "--no-loop", "--embed-tools", "off", "--override", "runtime_options.agent_model_enabled=False"])
     client, task = admit_cli(LaunchRequest(**parse_launch_options(cli)), cli)
     task_id, run = task["task_id"], task["client_id"]
     print(task_id, run, task["workspace_dir"], flush=True)

@@ -26,7 +26,7 @@ def test_superseded_dashboard_stops_network_activity(tmp_path):
     expect = playwright_api.expect
     master = MasterApiServer(
         workspace=str(tmp_path), host="127.0.0.1", port=0, sock="",
-        cfg=Config({"launch": {"file_browser_roots": []}}).freeze(),
+        cfg=Config({'management': {'file_browser_roots': []}}).freeze(),
     )
 
     def is_agent_list(exchange):
@@ -111,7 +111,7 @@ def test_task_actions_remain_reachable_across_layouts(tmp_path):
     expect = playwright_api.expect
     master = MasterApiServer(
         workspace=str(tmp_path), host="127.0.0.1", port=0, sock="",
-        cfg=Config({"launch": {"file_browser_roots": []}}).freeze(),
+        cfg=Config({'management': {'file_browser_roots': []}}).freeze(),
     )
 
     def task_page(route):
@@ -176,7 +176,7 @@ def test_existing_launch_choices_and_lost_receipt(tmp_path):
     playwright_api = pytest.importorskip("playwright.sync_api")
     expect = playwright_api.expect
     master = MasterApiServer(workspace=str(tmp_path), host="127.0.0.1", port=0, sock="",
-                             cfg=Config({"launch": {"file_browser_roots": []}}).freeze())
+                             cfg=Config({'management': {'file_browser_roots': []}}).freeze())
     writes, delayed, errors = [], [], []
     rows = [{"task_id": "task-" + str(index), "client_id": "run-" + str(index),
              "agent_role": "super" if index in (2, 3) else "single",

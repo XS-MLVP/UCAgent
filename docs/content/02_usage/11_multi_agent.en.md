@@ -8,15 +8,17 @@ In `multi` a Super owns one workflow and delegates stage work to Subs. In `singl
 From the source checkout, use either command to submit the same Adder workflow. Each submission creates a separate task.
 
 ```bash
-ucagent workspace Adder --application toffee-ut:ut --source examples/Adder \
-  --agent-mode multi --backend opencode --max-subs 2 --tui --loop
+ucagent run examples/Adder --app toffee-ut:ut \
+  --multi --backend opencode --max-subs 2 --ui tui --loop
 
 make test_multi_Adder BACKEND=opencode
 ```
 
 Master prepares the [task workspace](15_workspaces.md) and starts the Super. The first task in a new root uses `workspace/task-1@Adder@toffee-ut@ut/`. Use `--output` to select the workflow's output directory. In [Web Launch](07_web_master.md), select Multi and a launch profile, then confirm the task. For interactive workflow selection or handoff, open [Global](13_global_agent.md) in a terminal.
 
-`--backend` selects the Super backend for a direct Multi task. Configure Subs under `multi.sub.agent`. `--max-subs` accepts 1–128. Each external CLI needs a configured model connection or login and uses an authenticated, session-specific MCP endpoint. Add `--mcp-server` to expose tools to standalone clients.
+Direct Multi launches and Super attachments open on the Super page. Go back from a Sub to its Super, then close the TUI to return to Super Console. Use `ucagent attach task-1 --root workspace --sub ID` to open a Sub directly. In Super Console, `q` leaves the Super and Subs running and `stop` requests cleanup for the whole execution.
+
+`--backend` selects the Super backend for a direct Multi task. Configure Subs under `multi.sub.agent`. `--max-subs` accepts 1–128. Each external CLI needs a configured model connection or login and uses an authenticated, session-specific MCP endpoint. Add `--mcp full` to expose tools to standalone clients.
 
 ## Architecture and Responsibilities
 
@@ -68,7 +70,7 @@ common:
   agent:
     backend:
       key_name: opencode
-launch:
+management:
   profiles:
     standard:
       super:
@@ -139,16 +141,16 @@ See [multi-agent.yaml](../../examples/multi-agent.yaml) for a workflow launch ex
 | `common.agent` | Backend declarations, `model_type`, `connection`, provider settings, `embed`, `cli_backend`, `conversation_summary`, `rate_limiter`, `langfuse`, `cmd_timeout`, `call_time_out`, tool heartbeat limits, `session`, `loop_settings`, `recursion_limit` |
 | `single.agent` | Sparse overrides of the common Agent fields |
 | `single.direct` | `interaction_mode`, `force_todo`, `use_todo_tools`, `autonomous_stage_work`, `max_stalled_rounds` |
-| `single.launch` / `global.launch` / `multi.super.launch` | `no_embed_tools`, `loop`, `loop_msg`, `exit_on_completion` |
-| `global` | Session `agent`, `launch`, `prompts` and optional `policy` limits |
-| `launch` | Shared `catalog`, `profiles` and `target_configs` |
+| `single.execution` / `global.execution` / `multi.super.execution` | `embed_tools`, `loop`, `loop_msg`, `exit_on_completion` |
+| `global` | Session `agent`, `execution`, `prompts` and optional `policy` limits |
+| `management.catalog` / `management.profiles` / `management.target_configs` | Shared workflows, launch profiles and per-workflow task files |
 | `management` | Root source directories, task slots, named resources and execution limits |
 | `multi.super` | `agent`; `delegation` for concurrency, profile selection, limits and task contracts; `prompt` |
 | `multi.sub` | `agent`, `profiles`, `prompt`; each profile has its own sparse `agent` override, prompt, tool allowlist and optional command |
 
 Workflow definitions (`stage`, `mission`, `tools`, `skill`, file permissions, templates, and application `runtime_options`) stay workflow-owned, while service addresses, TUI layout, and Master launch forms stay entry-point settings and are not inherited as common Agent fields. `vmanager.checker_repeat_failures` belongs to the shared stage acceptance engine.
 
-Configuration files load in order: package defaults → user settings → locale → selected workflow → workspace settings → explicit config → startup overrides. Each scope retains its source layers before resolving fields as follows:
+Merge each scope in [configuration precedence order](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables) before applying role inheritance. A more specific role can override a shared field even if the shared field comes from a later file.
 
 - Single: `common.agent` → `single.agent`.
 - Global: `common.agent` → `global.agent`.
@@ -160,9 +162,9 @@ Inheritance and merging follow these rules:
 - **Inheritance across files** passes common defaults to Single and Multi. Multi also inherits Super/Sub declarations. Explicit role overrides reach only their intended workers. The target workflow, workspace and config file can override values in the same scope. `global.agent`, `GLOBAL_*` and `make global GLOBAL_BACKEND=…` affect the orchestrator alone. Configure a shared connection under `common.agent`.
 - **Defaults and merging**: Each instance receives its own copy. Omitting a field inherits it, while explicit `false`, `0`, and `[]` take effect. Mappings merge recursively and lists replace wholesale.
 - **Connection fields**: Empty or `null` values in `connection` inherit; set native provider fields to clear a value explicitly. Connection shorthand applies per source layer within its scope—within a single source, native provider fields take precedence, while later files or startup overrides replace earlier values regardless of which form is used.
-- **Sub-configuration propagation**: Parent Super/Sub settings, profiles, prompts, `delegation`, and `launch` settings also flow down into separate child configs, where same-scope declarations override them in load order.
+- **Sub-configuration propagation**: Parent Super/Sub settings, profiles, prompts, `delegation`, and `execution` settings also flow down into separate child configs, where same-scope declarations override them in load order.
 
-`no_embed_tools: null` keeps each entry point's default (the single CLI disables internal embedding tools, multi selects based on backend capabilities, and direct Python construction keeps them enabled), while explicit `true` or `false` takes precedence. Unspecified launch/ToDo flags inherit scope settings, and `--no-*` flags explicitly turn off enabled options. Global `launch.loop_msg` can trigger initial work unless `launch.loop: false` or `--no-loop` disables it; YAML and CLI `exit_on_completion` share the same default interface selection logic.
+`embed_tools: auto` disables embedding tools for Single. Global and Super use the backend’s model-round capability. Use `--embed-tools on` or `--embed-tools off` to choose explicitly. Quote `"on"` and `"off"` in YAML. A Global message (`global.execution.loop_msg` or `--message`) requests an initial turn unless `global.execution.loop: false` or `--no-loop` disables it.
 
 `common.agent.recursion_limit` sets the LangChain graph recursion budget per invocation (default `100000`). Because Super delegation manages Sub execution budgets, Subs do not use top-level `loop_settings` or build embedding tools—declaring `loop_settings` or `embed` under `multi.sub.agent` or profile overrides is rejected, and inherited parent values are marked inapplicable in config explanations.
 
@@ -176,12 +178,12 @@ Inheritance and merging follow these rules:
 These environment variables populate the matching scope's `agent.connection`, while shared provider settings live under `common.agent.openai`, `anthropic`, and `google_genai`. Environment substitution runs when YAML loads: for instance, `UC_ENV_CMD_BACKEND_EX_ARGS="-m deepseek-flash"` fills the package default for `common.agent.cli_backend.extra_args`, which later config files or scope overrides can replace. Per-backend `backend.<name>.args.extra_args` overrides that Agent's shared CLI arguments.
 
 ```bash
-ucagent ./workspace DUT --agent-mode single --override single.agent.cmd_timeout=1800
-ucagent ./project Adder --source examples/Adder --agent-mode multi --override multi.super.agent.backend.key_name=codex --override multi.sub.agent.call_time_out=900
-ucagent ./project Adder --agent-mode multi --explain-config sub
+ucagent run --standalone ./workspace --dut DUT --single --override single.agent.cmd_timeout=1800
+ucagent run examples/Adder --root ./project --multi --override multi.super.agent.backend.key_name=codex --override multi.sub.agent.call_time_out=900
+ucagent config explain --role sub --root ./project
 ```
 
-`--explain-config [single|global|super|sub]` loads and resolves configuration without creating Agent runtime resources or starting a model: it prints the resolved fields, applicability, scopes, source files, and active launch, direct/policy/delegation, and Sub profile overrides (redacting credentials, message bodies, and arbitrary backend/provider arguments). Omit the scope to inspect the current Agent; unselected future child workflows/profiles are not included. Python callers can also import `resolve_agent_config(cfg, scope)` and `explain_agent_config(cfg, scope)` from `ucagent` (runtime code reads `cfg.agent`).
+`ucagent config explain [PATH] [--role single|global|super|sub]` loads and resolves configuration without creating Agent runtime resources or starting a model: it prints the resolved fields, applicability, scopes, source files, and active `execution`, direct/policy/delegation, and Sub profile overrides (redacting credentials, message bodies, and arbitrary backend/provider arguments). Omit the scope to inspect the current Agent; unselected future child workflows/profiles are not included. Python callers can also import `resolve_agent_config(cfg, scope)` and `explain_agent_config(cfg, scope)` from `ucagent` (runtime code reads `cfg.agent`).
 
 ## Planning, Continuous Execution, and Acceptance
 
@@ -291,7 +293,7 @@ Adjust the arguments, MCP config format, credential syntax, and event fields abo
 
 Built-in client profiles restrict native tools and MCP permissions for each session (endpoints publish tools per workflow or role), including for a direct Super with delegation disabled: Codex uses explicit session IDs with a read-only native sandbox while UCAgent enforces MCP file checks, and OpenCode uses a dedicated Agent with session-scoped tool permissions (both disable inherited MCP endpoints). When customizing a CLI profile, verify both native and MCP permissions against your actual CLI version.
 
-After submission, the MCP response settles before the CLI backend completes the turn, and CLI cancellation targets its process group. Status stays `pending` and resources remain held until model requests, child processes, and in-flight tools exit (see [Runtime Control](10_runtime_control.md) for Console shutdown timeouts and forced exit).
+After submission, the MCP response settles before the CLI backend completes the turn, and CLI cancellation targets its process group. Status stays `pending` and resources remain held until model requests, child processes, and in-flight tools exit (see [Runtime Control](10_runtime_control.md) for Console stop timeouts).
 
 When `--log` is enabled (the default in `make global`), `<project>/log/global/ucagent-log.log` records scheduling events and `<project>/log/global/ucagent-msg.log` records messages (overridable via `--log-file/--msg-file`), tagged with backend, session, `sub_id`, and `sub_attempt`. Message logs keep text-body filtering, keeping raw external dictionaries and unknown CLI events in debug/private stdout while retaining required `planning_token` and `step_token` values in the protocol.
 
@@ -305,7 +307,7 @@ LangChain Supers and Subs use separate Langfuse callbacks linked to the same run
 
 **Verified** on a Sub means its assigned subtask passed. To confirm the overall task succeeded, check that Master reports both `task_outcome=succeeded` and `evidence_status=accepted`, then [inspect the delivered files](00_lifecycle.md).
 
-After a restart, the interrupted Sub queue is not replayed verbatim; instead, Super redispatches from saved workflow progress (if all substages passed without a final submission, recovery spawns a finalization Sub to submit and accept the existing result). Subs cannot delegate further. Master manages worker processes. The same invocation cannot select both `--as-master` and `--agent-mode multi`.
+After a restart, the interrupted Sub queue is not replayed verbatim; instead, Super redispatches from saved workflow progress (if all substages passed without a final submission, recovery spawns a finalization Sub to submit and accept the existing result). Subs cannot delegate further. Master manages worker processes. The same invocation cannot select both `master` and `--multi`.
 
 For cross-workflow handoffs, Global launches a downstream Single or Multi workflow after upstream acceptance; see [Workflow Handoff](12_workflow_handoff.md).
 

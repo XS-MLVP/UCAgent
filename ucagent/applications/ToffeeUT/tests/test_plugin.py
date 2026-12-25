@@ -156,7 +156,7 @@ def test_document_route_and_skill_toggle_render_one_common_workflow(tmp_path, mo
         path.write_text("Independent supplied contract\n")
     loaded = LoadedPlugin(get_plugin(), "toffee-ut", "test")
     result = resolve_task_configuration(str(tmp_path), "Block", plugins=[loaded], applications=["toffee-ut:ut"],
-                                        cfg_override=[{"skill.use_skill": skills}])
+                                        cfg_override=[{"skill.enabled": skills}])
     stages = {stage.name: stage for stage in result.cfg.stage}
     available = {f"ext/toffee-ut/{path.parent.name}" for path in (ROOT / "src/toffee_ut/skills").rglob("SKILL.md")}
     available.add('ext/toffee-ut/toffee')
@@ -312,7 +312,7 @@ def test_model_free_agent_requires_real_stage_artifacts_with_or_without_skills(
     monkeypatch.setenv("HOME", str(project / "home"))
     agent = VerifyAgent(workspace=str(project), dut_name="Block", output="ut_project",
         plugins=[LoadedPlugin(get_plugin(), "toffee-ut", "test")], applications=["toffee-ut:ut"],
-        cfg_override=[{"common.agent.backend.key_name": "langchain"}, {"skill.use_skill": skills}, {"common.agent.langfuse.enable": False},
+        cfg_override=[{"common.agent.backend.key_name": "langchain"}, {"skill.enabled": skills}, {"common.agent.langfuse.enable": False},
                       {"runtime_options.ut_rtl_dirs": ["inputs/Block.sv"]},
                       {"runtime_options.ut_simulator": "verilator"},
                       {"runtime_options.ut_documents": ["inputs/interface.md"]},

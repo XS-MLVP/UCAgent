@@ -11,13 +11,13 @@
 
 ## 2. 预览任务 {#22-准备单元测试工作区}
 
-`--source` 指向原始输入目录，`workspace` 是管理根，`Adder` 是 DUT 名称。可以先从项目目录预览启动参数。预览不会分配任务编号。
+`SOURCE` 指向原始输入目录，`workspace` 是管理根，`Adder` 是 DUT 名称。可以先从项目目录预览启动参数。预览不会分配任务编号。
 
 ```bash
-ucagent workspace Adder --source Adder --application toffee-ut:ut --preview
+ucagent plan Adder --app toffee-ut:ut
 ```
 
-使用仓库示例时，在仓库根目录运行，并把本节和第 4 步的 `--source Adder` 换成 `--source examples/Adder`。第 4 步启动后，首个任务的目录结构如下。
+使用仓库示例时，在仓库根目录运行，并把本节和第 4 步的 `Adder` 换成 `examples/Adder`。第 4 步启动后，首个任务的目录结构如下。
 
 ```text
 workspace/task-1@Adder@toffee-ut@ut/
@@ -38,15 +38,15 @@ workspace/task-1@Adder@toffee-ut@ut/
 提交一次即可。Master 会分配编号，准备输入，准备成功后自动启动工作流。
 
 ```bash
-ucagent toffee-ut workspace Adder --source Adder --agent-mode single \
-  --backend opencode --tui --loop
+ucagent run Adder --app toffee-ut --single \
+  --backend opencode --ui tui --loop
 ```
 
-顶层名不同或需要多个源文件时，按[仿真器指南](../02_usage/15_simulators.md)登记构建配方，将 `--config <文件>` 加到上面的 `ucagent toffee-ut` 启动命令。
+顶层名不同或需要多个源文件时，按[仿真器指南](../02_usage/15_simulators.md)登记构建配方，将 `--config <文件>` 加到上面的 `ucagent run` 启动命令。
 
-`--loop` 在 TUI 就绪后开始执行。省略它时，可以在控制台输入 `loop` 或 `loop "补充要求"`。续跑时把 `workspace` 换成实际任务目录（例如 `workspace/task-1@Adder@toffee-ut@ut`），去掉 `--source Adder`，保留原 DUT、工作流、配置和输出目录。源码示例用 `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'`，重新传入[原有 Make 参数](../02_usage/15_workspaces.md)。
+`--loop` 在 TUI 就绪后开始执行。省略它时，可以在控制台输入 `loop` 或 `loop "补充要求"`。续跑第一个任务可使用 `ucagent resume task-1`。源码示例用 `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--ui tui --loop'`，重新传入[原有 Make 参数](../02_usage/15_workspaces.md)。
 
-任务还在运行时，用 `ucagent attach workspace --agent task-1` 重新接入，替换成实际编号。按 `Ctrl+Q` 只离开任务界面。需要重新启动时，在任务控制台输入 `shutdown`，等该次执行停止后再续跑。
+任务还在运行时，用 `ucagent attach task-1 --root workspace` 重新接入，替换成实际编号。按 `Ctrl+Q` 返回 Console。需要重新启动时，在任务控制台输入 `stop`，等该次执行停止后再续跑。
 
 ## 5. 运行中干预 {#25-运行中干预}
 

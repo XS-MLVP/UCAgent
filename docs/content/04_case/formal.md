@@ -6,12 +6,12 @@ Formal（`formal:formal`）使用 SVA 和 FormalMC 对 RTL 做形式化验证；
 ## 1. 准备
 
 - **输入**：准备顶层 `<DUT>.v` 或 `<DUT>.sv` 和完整依赖，顶层模块名应与文件名一致，端口采用 ANSI 声明。建议另附 `README.md` 说明预期行为。CLI 准备输入时会把已有的 `<DUT>_Doc/` 复制到 `<DUT>/Doc/`。
-- **ROM 初始化文件**：用 `--source` 新建任务时，`$readmemh` 和 `$readmemb` 的文件名必须能在原始 RTL 目录内唯一定位。例如 `Adder.sv` 旁有 `logic/rom.hex`，写作 `$readmemh("logic/rom.hex", rom)`。仅从任务的 `formal_test/tests/` 才能找到文件的路径会在准备阶段报错。用 Web Launch 时，保留目录层次并把 ROM 文件标为 **Other Source**。
+- **ROM 初始化文件**：用 `ucagent run SOURCE` 新建任务时，`$readmemh` 和 `$readmemb` 的文件名必须能在原始 RTL 目录内唯一定位。例如 `Adder.sv` 旁有 `logic/rom.hex`，写作 `$readmemh("logic/rom.hex", rom)`。仅从任务的 `formal_test/tests/` 才能找到文件的路径会在准备阶段报错。用 Web Launch 时，保留目录层次并把 ROM 文件标为 **Other Source**。
 - **依赖**：源码模式自动发现 Formal。要在仓库外使用开发版，按[同源码配套安装](../01_start/00_installation.md#local-wheels)。单独安装正式包需要 Python ≥ 3.11 和 `UCAgent>=2.6.0,<4.0.0`。
 
 ```bash
 python -m pip install ./ucagent/applications/Formal
-ucagent --validate-plugin formal
+ucagent plugin validate formal
 ```
 
 要执行真正的形式化证明，环境里必须在 `PATH` 上找到华大九天 `FormalMC` 并配好有效授权（Python 安装包和 Docker 镜像里都不自带该工具）。
@@ -27,7 +27,7 @@ make formal_Adder
 这条命令会用 `examples/Formal/Adder` 准备好 `workspace/task-N@Adder@formal@formal/` 并打开 TUI，进入后输入 `loop` 即可启动。示例里的 Adder 把 `sum` 故意少写了一位，跑完预期会出现反例供分析。如果要验证自己的 DUT，按下面方式启动：
 
 ```bash
-ucagent formal ./formal-workspace Adder --source /path/to/Adder --tui
+ucagent run /path/to/Adder --root ./formal-workspace --app formal --ui tui
 ```
 
 ## 3. 检查点

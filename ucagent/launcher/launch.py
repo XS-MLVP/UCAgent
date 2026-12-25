@@ -15,7 +15,7 @@ from ucagent.launcher.plan import LaunchRequest
 from ucagent.launcher.master import management_settings
 
 
-def run_application(request: LaunchRequest):
+def run_application(request: LaunchRequest, *, standalone_ready=None):
     """Prepare one task and retain startup cleanup until its host accepts ownership."""
     with ExitStack() as workspace_cleanup:
         prepared, plan, agent_options = prepare_launch(request, cleanup=workspace_cleanup)
@@ -51,7 +51,7 @@ def run_application(request: LaunchRequest):
         from ucagent.runtime.executions import prepare_run, publish_owner
         from ucagent.interfaces.terminal.console import Console
         from ucagent.runtime.session import RuntimeSession
-        from ucagent.interfaces.terminal.presentation import format_result, format_operation
+        from ucagent.interfaces.terminal.presentation import format_result, format_operation, management_exit_text
         from ucagent.interfaces.server.api_cmd.server import ControlApiServer
         from ucagent.interfaces.terminal.tui import enter_tui
         if request.global_session:
@@ -143,19 +143,24 @@ def run_application(request: LaunchRequest):
                             words = shlex.split(command)
                             if words and words[0] in {"chat", "loop", "continue", "c", "cont", "next_round_with_message"}:
                                 if len(words) > 1:
-                                    host.agent_sessions.submit_input(" ".join(words[1:]))
+                                    host.agent_sessions.submit_input(" ".join(words[1:]), once=request.once)
                             else:
                                 remaining.append(command)
                         commands = remaining
                     if prepared.initial_workflow and not request.emulate_config:
-                        host.agent_sessions.start_initial_task(
-                            workflow=prepared.initial_workflow, agent_mode=request.initial_agent_mode or "multi", task_name=request.task_name,
+                        submission = host.agent_sessions.start_initial_task(
+                            workflow=prepared.initial_workflow, initial_options=request.initial_options, agent_mode=request.initial_agent_mode or "multi", task_name=request.task_name,
                             preparation=request.preparation, source_workspace=request.source,
                             applications=prepared.initial_applications, plugins=prepared.initial_plugins,
-                            dut_name=prepared.dut_name,
-                            instruction=request.initial_instruction or prepared.cfg.get_value("global.launch.loop_msg"),
+                            dut_name=request.task_options["dut_name"],
+                            instruction=request.initial_instruction or prepared.cfg.get_value("global.execution.loop_msg"),
                         )
-                    if request.emulate_config:
+                    if request.once and prepared.initial_workflow:
+                        if not submission.get("task_id") or submission.get("accepted") is False:
+                            raise ValueError(submission.get("next_action") or "Initial task was not accepted")
+                        host.output.emit(f"Submitted {submission['task_id']}\n")
+                        host.request_shutdown("global_submission_confirmed")
+                    elif request.emulate_config:
                         agent.emulate_config()
                         host.request_shutdown("emulation_finished")
                     else:
@@ -163,15 +168,21 @@ def run_application(request: LaunchRequest):
                         host.startup.start(commands, session, wait_for_display=(request.interface == "tui"),
                                            interactive=mode in {"console", "service"},
                                            default_model=plan.default_model)
-                        if request.interface == "tui":
+                        if standalone_ready:
+                            standalone_ready(host)
+                        elif request.interface == "tui":
                             console.output.write(enter_tui(session))
                             console.output.flush()
-                        if local_console:
+                        if local_console and not standalone_ready:
                             console.run()
                             # EOF is a launch-policy decision; detaching a view never shuts down its host.
-                            if host.snapshot()["instance"] == "ready" and host.services.status("cmd")["state"] != "ready":
+                            if host.snapshot()["instance"] == "ready" and (request.global_session or host.services.status("cmd")["state"] != "ready"):
                                 host.request_shutdown("console_eof")
                     state = wait_for_result(host, prepared, request)
+                if request.global_session and local_console and not request.once:
+                    sessions = host.agent_sessions
+                    print(management_exit_text(sessions.client, sessions.workspace,
+                                               visible=sessions.visible_task), file=sys.stderr, flush=True)
                 if state["exit_code"]:
                     for error in state.get("errors", []):
                         print(f"Cleanup failed ({error['step']}): {error['message']}")
@@ -222,6 +233,10 @@ def configure_workflow_execution(agent):
         host.events.identity = {"task_id": agent.cfg.get_value("agent_run.task_id"),
                                 "client_id": agent.cfg.get_value("agent_run.client_id")}
         multi = getattr(agent, "multi_agent", None)
+        from ucagent.core.task.notices import WorkflowOutbox
+        host.notice_outbox = WorkflowOutbox(path.parent, host.events.identity["client_id"])
+        if multi is not None:
+            multi.bind_notice_outbox(host.notice_outbox)
         owner = multi if multi is not None else host.operations
         gate_lock = threading.RLock()
         def execution_gate():

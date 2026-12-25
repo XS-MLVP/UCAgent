@@ -63,10 +63,10 @@ def preview_services(tmp_path, monkeypatch):
     (root / "ut_project/results/wrong.txt").write_text("Outside the selected child", encoding="utf-8")
 
     cmd = ControlApiServer(Controller(SimpleNamespace(
-        workspace=str(root), cfg=Config({"cmd_api": {"xpra": {}, "waveform_viewers": {}}}),
+        workspace=str(root), cfg=Config({'services': {'cmd': {'xpra': {}, 'waveform_viewers': {}}}}),
     )), port=0, sock="", password="child-preview")
     master = MasterApiServer(workspace=str(master_root), port=0, sock="", password="master-preview",
-                             cfg=Config({"launch": {"file_browser_roots": []}}).freeze())
+                             cfg=Config({'management': {'file_browser_roots': []}}).freeze())
     (master_root / "private-alias").symlink_to(master_root / ".ucagent/master_db", target_is_directory=True)
     try:
         assert cmd.start()[0]
@@ -401,11 +401,11 @@ def test_saved_workspace_opens_launch_before_registration(tmp_path, monkeypatch)
     viewer = tmp_path / "viewer"
     viewer.mkdir()
     cmd = ControlApiServer(Controller(SimpleNamespace(
-        workspace=str(viewer), cfg=Config({"cmd_api": {"xpra": {}, "waveform_viewers": {}}}),
+        workspace=str(viewer), cfg=Config({'services': {'cmd': {'xpra': {}, 'waveform_viewers': {}}}}),
     )), port=0, sock="", password="local-viewer")
     cmd.controller.workspace_access.task_root = root
     master = MasterApiServer(workspace=str(root), host="127.0.0.1", port=0, sock="", password="operator",
-                             cfg=Config({"launch": {"file_browser_roots": []}}).freeze())
+                             cfg=Config({'management': {'file_browser_roots': []}}).freeze())
     # Exercise actual admission while keeping the selected workspace in the queue.
     monkeypatch.setattr(master.management, "capacity", lambda *args, **kwargs: False)
     try:

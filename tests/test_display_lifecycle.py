@@ -184,7 +184,7 @@ def test_capture_display_is_local_durable_and_freezes_final_values(tmp_path):
         tool_list=lambda **kwargs: [{'name': 'Check', 'call_count': 8, 'is_hot': True}],
         changed_files=lambda **kwargs: [{'path': 'result.txt'}])
     agent = SimpleNamespace(workspace=str(tmp_path), cfg=Config({'agent_run': {'task_id': 'task', 'client_id': 'run'},
-        'agent': {'backend': {'key_name': 'fixture'}}, 'skill': {'use_skill': False}}))
+        'agent': {'backend': {'key_name': 'fixture'}}, 'skill': {'enabled': False}}))
     agent.runtime_host = SimpleNamespace(agent=agent, controller=controller)
     service = object.__new__(ServiceManager)
     service.agent, service.controller, service._lock = agent, controller, threading.RLock()

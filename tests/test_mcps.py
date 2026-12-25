@@ -50,7 +50,7 @@ def mcp_server():
         tool_list_task=[],
         tool_list_ext=[],
         tool_list_file=[],
-        cfg=Config({"mcp_server": {"init_prompt": "MCP test"}, "tools": {}}),
+        cfg=Config({'tools': {}, 'services': {'mcp': {'init_prompt': 'MCP test'}}}),
     )
     server = McpServer(agent.tool_list_base, cfg=agent.cfg, host="127.0.0.1", port=port)
     ok, message = server.start(timeout=5)
@@ -259,12 +259,7 @@ def test_mcp_file_tools_create_read_and_edit_with_workflow_requirements(tmp_path
 
     output = tmp_path / "out"
     output.mkdir()
-    cfg = Config({
-        "mcp_server": {"init_prompt": "File tools acceptance"}, "tools": {},
-        "runtime_options": {"required_mcp_tools": [
-            "ReadTextFile", "EditTextFile", "ReplaceStringInFile", "DeleteTextLines",
-        ]},
-    })
+    cfg = Config({'tools': {}, 'runtime_options': {'required_mcp_tools': ['ReadTextFile', 'EditTextFile', 'ReplaceStringInFile', 'DeleteTextLines']}, 'services': {'mcp': {'init_prompt': 'File tools acceptance'}}})
     agent = SimpleNamespace(
         cfg=cfg, tool_list_base=[ReadTextFile(str(tmp_path))],
         tool_list_task=[], tool_list_ext=[],

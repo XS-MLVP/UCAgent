@@ -11,13 +11,13 @@ Keep the top RTL, auxiliary sources, headers and independent requirements under 
 
 ## 2. Preview the task {#22-prepare-the-unit-testing-workspace}
 
-Use `--source` for the input directory, `workspace` for the management root and `Adder` for the DUT name. You can preview the launch from the project directory without allocating a task ID.
+Use `SOURCE` for the input directory, `workspace` for the management root and `Adder` for the DUT name. You can preview the launch from the project directory without allocating a task ID.
 
 ```bash
-ucagent workspace Adder --source Adder --application toffee-ut:ut --preview
+ucagent plan Adder --app toffee-ut:ut
 ```
 
-For the bundled example, run from the repository root and use `--source examples/Adder` here and in step 4. After you launch in step 4, the first task has the following layout.
+For the bundled example, run from the repository root and use `examples/Adder` here and in step 4. After you launch in step 4, the first task has the following layout.
 
 ```text
 workspace/task-1@Adder@toffee-ut@ut/
@@ -38,15 +38,15 @@ Step 4 reuses the [OpenCode model you configured during installation](00_install
 Submit the task once. Master assigns a task ID, prepares the inputs and starts the workflow when preparation succeeds.
 
 ```bash
-ucagent toffee-ut workspace Adder --source Adder --agent-mode single \
-  --backend opencode --tui --loop
+ucagent run Adder --app toffee-ut --single \
+  --backend opencode --ui tui --loop
 ```
 
-If the top name differs or you need multiple source files, register a build recipe as shown in the [simulator guide](../02_usage/15_simulators.md). Add `--config <file>` to the `ucagent toffee-ut` launch command above.
+If the top name differs or you need multiple source files, register a build recipe as shown in the [simulator guide](../02_usage/15_simulators.md). Add `--config <file>` to the `ucagent run` launch command above.
 
-`--loop` starts execution when the TUI is ready. If you omit it, enter `loop` or `loop "additional requirements"` in the console. To resume, replace `workspace` with the actual task directory (for example `workspace/task-1@Adder@toffee-ut@ut`), omit `--source Adder` and keep the original DUT, workflow, configuration and output directory. For the source example, use `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'` with your [original Make overrides](../02_usage/15_workspaces.md).
+`--loop` starts execution when the TUI is ready. If you omit it, enter `loop` or `loop "additional requirements"` in the console. To resume the first task, run `ucagent resume task-1`. For the source example, use `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--ui tui --loop'` with your [original Make overrides](../02_usage/15_workspaces.md).
 
-For a running task, reconnect with `ucagent attach workspace --agent task-1`, substituting the actual ID. Pressing `Ctrl+Q` detaches the task view. To restart, enter `shutdown` in the task console and wait for that execution to stop before resuming.
+For a running task, reconnect with `ucagent attach task-1 --root workspace`, substituting the actual ID. Pressing `Ctrl+Q` returns to Console. To restart, enter `stop` in the task console and wait for that execution to stop before resuming.
 
 ## 5. Intervention During Execution {#25-intervention-during-execution}
 

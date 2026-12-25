@@ -61,25 +61,46 @@ Stage history preserves regular output files and symbolic links themselves:
 
 ## 3. Configuration Loading and Template Variables {#3-configuration-loading-and-template-variables}
 
-Configuration is loaded in the following order, with later layers overriding earlier ones:
+Source and installed commands select `./config.yaml` from the original invocation directory. `--config FILE` replaces this choice and must exist. The management root defaults to `./workspace`. A detached Master keeps its bound project. A task input named config.yaml is data unless explicitly selected. Resolve includes, references, plugin search paths and profile files relative to the declaring file.
 
-1. `ucagent/setting.yaml`
-2. `~/.ucagent/setting.yaml`
-3. `ucagent/core/locales/<lang>.yaml`
-4. Task workflow baseline, selected from `applications` or supplied through `workflow_config_file`. This layer appends `mission.prompt.system`, `mission.prompt.tips.always`, and `mission.prompt.tips.random`.
-5. Workspace `./.ucagent/setting.yaml`
-6. File specified by `--config` (defaults to `config.yaml` if omitted)
-7. CLI arguments and `--override`
+For each task scope, values are applied in this order, from lowest to highest priority.
 
-When selecting an application workflow, its configuration baseline is inserted after the language default configuration and before the workspace configuration; see [Plugin Development and Release](09_plugins.md). User configuration is searched in the startup directory and `~/.ucagent/`, in that order (relative `--config` paths resolve from the startup directory, not the workspace). When `--config` is omitted and no `config.yaml` exists, that layer is skipped; an explicitly specified file must exist. Both source checkouts and installed packages follow these same rules without searching the package's parent directory—pass an explicit path to load a configuration stored elsewhere.
+1. Package defaults in `ucagent/setting.yaml` and locale text in `core/locales/<lang>.yaml`
+2. The selected workflow baseline, including its additions to `mission.prompt.system` and `mission.prompt.tips`
+3. Personal settings in `~/.ucagent/setting.yaml`
+4. Managed task defaults in `management.task_defaults` and permitted parent declarations
+5. The selected project or task file
+6. Task workspace `.ucagent/setting.yaml`
+7. Explicit fields in the selected profile
+8. Explicit settings in the current request
+
+Management policies merge package, personal, project, management-root and explicit management settings in order. For a new managed task, the following list selects **one file** for step 5. The first declaration wins. A missing selected file is an error.
+
+1. A file explicitly selected for this task
+2. `management.target_configs` for the workflow
+3. `management.profiles.<name>.config`
+4. `management.task_config`
+5. The project file bound at startup
+
+Within each scope, later layers win. Then apply [role inheritance](../02_usage/11_multi_agent.md#configuration-scopes-and-precedence) from `common.agent` to the specific role. Environment substitutions such as `UC_ENV_CMD_BACKEND_EX_ARGS` supply defaults where declared. A more specific setting can replace or clear them.
+
+| Configuration area | What it controls |
+| --- | --- |
+| `common.agent`, `single.agent`, `global.agent`, `multi.super.agent`, `multi.sub.agent` | Shared and role-specific backend, connection, limits and model settings |
+| `single.execution`, `global.execution`, `multi.super.execution` | Loop startup and message, exit on completion and embedding tools |
+| `single.direct`, `multi.super.delegation`, `multi.sub.profiles` | Single interaction strategy, Super scheduling and Sub profiles |
+| `skill`, `tools`, `runtime_options` | Workflow capabilities and runtime switches |
+| `management` | Workflow catalog, task defaults, profiles, limits and Web launch preferences |
+| `deployment` | Execution modes, cluster settings, workspace transport and environment |
+| `services`, `ui`, `logging`, `history` | Listeners, interface, output logs and workspace history |
 
 Later configuration layers replace each list as a whole, including `stage`, `checker`, and `reference_files`. Use `ref` and `expand` below to build a complete list from reusable stages.
 
-`applications` selects applications at startup; see [Application selection and composition](09_plugins.md#application-selection). The language layer defaults to `[toffee-ut]`. For framework-only execution, omit the application prefix and `--application`, then set `applications: []` in the workspace settings or `--config` file, or pass `--override 'applications=[]'`. An explicit CLI application list replaces the configured list.
+`applications` selects applications at startup; see [Application selection and composition](09_plugins.md#application-selection). The package defaults to `[toffee-ut]`. For framework-only execution, omit `--app`, then set `applications: []` in the workspace settings or `--config` file, or pass `--override 'applications=[]'`. An explicit CLI application list replaces the configured list.
 
-`workflow_config_file` is a configuration key or API argument for selecting a file baseline. Prefer an absolute path and avoid selecting a conflicting application workflow. The task launcher and `resolve_task_configuration` search for relative paths under `ucagent/core/locales/` and then the parent of the `ucagent` package. They also support the cross-application references below. Direct calls to `get_config(workflow_config_file=...)` resolve relative paths against the current working directory.
+`workflow_config_file` is a configuration key or API argument for selecting a file baseline. Prefer an absolute path and avoid selecting a conflicting application workflow. File declarations resolve relative to the declaring file. Direct Python API arguments resolve from the caller’s working directory. A `module:relative-path` workflow must remain inside the module directory.
 
-The management root defaults to `<launch-directory>/workspace`. Explicit `--config` paths follow the search rules above. In a numbered Single or Super workflow, `{WORKSPACE}` is the task directory. Changing the management root does not rename `{OUT}`. See [Task Workspaces](../02_usage/15_workspaces.md).
+In a numbered Single or Super workflow, `{WORKSPACE}` is the task directory. Changing the management root does not rename `{OUT}`. See [Task Workspaces](../02_usage/15_workspaces.md).
 
 Common template variables:
 
@@ -128,7 +149,7 @@ stage:
 - `$(ref: file.yaml::key.path)` preserves the target's YAML type. Use it as a mapping value or a list item. A list target occupies one position as a single value.
 - `$(expand: file.yaml::key.path)` splices the target list's items into the enclosing list in order, one level deep. An empty list removes the placeholder item.
 - Separate mapping keys with dots and use zero-based list indexes, as in `stages.review[0].name`. Write each directive as a complete YAML scalar. Quote the scalar and use the other quote style for parameter strings inside it.
-- `./` and `../` resolve from the declaring file's directory. Other relative paths try that directory first, then the startup directory, `~/.ucagent/`, and the launch presets for the current language. Absolute paths are also supported.
+- Resolve all relative paths from the file that declares the directive. Absolute paths are also supported.
 - `$(expand: app1:workflows/shared.yaml::stages.review)` reads from the `Plugin.root` of application `app1`. Application IDs use the selected applications and the existing discovery rules for installed entry points and `plugin.search_paths`. Files and symlinks must stay inside the application root. A reference reads configuration data. The caller selects which workflows, tools, and runtime hooks to activate. Include shared YAML files as package data when publishing an application.
 - Append `NAME=value` parameters to override template values for the reference. Values use YAML types. For example, `CC=123` is an integer, `CC="123"` is a string, and `FILES=[a.md, b.md]` is a list. Each right-hand side uses the caller's context, so `SOURCE={DUT}, DUT=Server` keeps the original target name in `SOURCE`. The resulting context applies to the filename, key path, target content, and nested references. `DUT=Server` changes only that reference's rendering.
 - The loader substitutes environment variables, renders templates, then selects and combines the fragments. Workspace, `--config`, and CLI overrides retain their usual precedence. An indexed override such as `stage[1]` sees the expanded list.
@@ -191,9 +212,9 @@ Use `BatchTask` to track progress when a stage processes a collection of files o
 For a temporary change, pass a configuration path to `--override`. This example requires approval of the first stage in the [two-stage example](08_mini_example.md). Prepare `output/Calculator/README.md` and run this in `examples/MiniWorkflow/`:
 
 ```bash
-PYTHONPATH=. python3 ../../ucagent.py ./output Calculator \
+PYTHONPATH=. python3 ../../ucagent.py run --standalone ./output --dut Calculator \
   --config ./mini.yaml --guide-doc-path ./guide_doc \
-  --override 'stage[0].need_human_check=True' --tui --loop
+  --override 'stage[0].need_human_check=True' --ui tui --loop
 ```
 
 `stage[0]` selects the first item in the configuration list after reference expansion. Once checks pass, [review the analysis](../02_usage/02_assit.md#4-forced-human-review) in Console to advance. For a permanent new stage, such as a final summary, follow the [example of adding a stage](08_mini_example.md#adding-a-stage). Use the previous output as input and define your checks in YAML.
