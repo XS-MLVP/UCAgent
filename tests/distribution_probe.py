@@ -46,6 +46,53 @@ class SubmissionClient:
         return project_task_status(self.task(task_id))
 
 
+def check_command_configuration(project):
+    """Exercise the real client argv with automatic project loading in every installation layout."""
+    import yaml
+    from ucagent.core.agent.settings import resolve_agent_config
+    from ucagent.core.backends import get_backend
+    from ucagent.util.config import Config, get_config
+
+    path = project / "config.yaml"
+    cases = 0
+    with patch.dict(os.environ, UC_ENV_CMD_BACKEND_EX_ARGS="-m deepseek-flash"):
+        for role, scope in (("single", "single"), ("global", "global"), ("super", "multi.super"), ("sub", "multi.sub")):
+            generic = "common.agent.cli_backend.extra_args"
+            specific = "common.agent.backend.opencode.args.extra_args"
+            client = scope + ".agent.cli_backend.extra_args"
+            for layer, changes, model in (
+                ({}, {}, "deepseek-flash"),
+                ({generic: '-m "project model"'}, {}, "project model"),
+                ({client: "-m role"}, {generic: "-m common"}, "role"),
+                ({}, {client: ""}, None),
+                ({specific: "-m backend"}, {client: "-m generic"}, "backend"),
+            ):
+                document = Config({"applications": []})
+                document.set_values(layer)
+                path.write_text(yaml.safe_dump(document.as_dict()))
+                for version in (1, 2):
+                    options = {"common.agent.backend.opencode.args.version": version,
+                               "common.agent.backend.opencode.args.executable": sys.executable}
+                    raw = get_config(None, [options, changes], str(project))
+                    assert Path(raw._user_config_file) == path
+                    backend = get_backend(SimpleNamespace(workspace=str(project), test_tools=[], message_echo=lambda *x: None),
+                                          resolve_agent_config(raw, role))
+                    backend.init()
+                    try:
+                        backend.endpoint = {"url": "http://127.0.0.1:5678/mcp", "token": "fixture"}
+                        for session in (None, "test-session"):
+                            backend.cli_session_id = session
+                            argv = backend.build_argv()
+                            assert [argv[i + 1] for i, k in enumerate(argv) if k == "-m"] == ([model] if model else [])
+                            assert ("--session" in argv) == bool(session)
+                            cases += 1
+                    finally:
+                        backend.close()
+    path.unlink()
+    assert cases == 80
+    return cases
+
+
 def probe(expected_root, workspace):
     """Return comparable resource and launch facts with installation paths normalized."""
     import ucagent
@@ -72,8 +119,8 @@ def probe(expected_root, workspace):
     assert ucagent_lib_path() == str(root)
     os.chdir(workspace)
     os.environ["HOME"] = str(workspace / "home")
-    assert resolve_user_config_file(None, os.environ["HOME"], "zh") is None
-    report = {"backends": [], "workflows": {}}
+    assert resolve_user_config_file(None) is None
+    report = {"backends": [], "workflows": {}, "client_argv": check_command_configuration(workspace)}
 
     def normalized(value):
         """Remove only run locations and declared build version from comparable text."""
@@ -108,7 +155,7 @@ def probe(expected_root, workspace):
         (work / "Adder").mkdir(parents=True)
         (work / "Adder/Adder.v").write_text("module Adder; endmodule\n")
         task = resolve_task_configuration(str(work), "Adder", applications=[application],
-            cfg_override={"skill.use_skill": skills, "common.agent.backend.key_name": "langchain"}, seed=0)
+            cfg_override={"skill.enabled": skills, "common.agent.backend.key_name": "langchain"}, seed=0)
         imports = [str(path) for plugin in task.plugins
                    for path in (plugin.python_import_root, *plugin.extra_python_import_roots) if path is not None]
         resources = prepare_resources(task, runtime_hooks=create_plugin_runtime_hooks(task.plugins),
@@ -140,7 +187,7 @@ def probe(expected_root, workspace):
     for config_name in (None, "custom.yaml"):
         project = workspace / ("global-default" if config_name is None else "global-configured")
         project.mkdir()
-        flags = ["global", str(project), "--agent-mode", "multi", "--backend", "opencode", "--tui"]
+        flags = ["global", "--root", str(project), "--backend", "opencode", "--ui", "tui"]
         if config_name:
             (workspace / config_name).write_text("multi:\n  super:\n    agent: {cmd_timeout: 37}\n")
             flags.extend(["--config", str(workspace / config_name)])

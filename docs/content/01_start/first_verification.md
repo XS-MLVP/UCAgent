@@ -47,7 +47,7 @@ ls Adder
 ## 2. 启动 Global，提交任务
 
 ```bash
-ucagent global --backend opencode --tui --log
+ucagent global --backend opencode --ui tui --log
 ```
 
 顶部显示 `Global · Idle`、右侧任务树为空时，Global 正在等你输入。可以输入 `/help` 看操作提示。在底部输入框键入下面这句话，按 **Enter** 提交：
@@ -127,4 +127,4 @@ PY
 
 **完成标志**：你能指出本次运行、完整用例 ID、预期与实际输出，并说明报告还有哪些未验证范围。示例 RTL 故意有缺陷；具体用例数由本次验证计划决定。
 
-输入 `/quit` 离开视图，Global 和子任务继续运行。要关闭 Global 控制器，在本地 Global 首页输入 `/shutdown`。接下来可以[核对交付范围](06_summary.md)，或[换成自己的 DUT](02_normal_mode.md)。
+在 Global 首页输入 `/quit` 回到 Console，再输入 `q` 关闭此次 Global，已受理的任务继续运行。接下来可以[核对交付范围](06_summary.md)，或[换成自己的 DUT](02_normal_mode.md)。

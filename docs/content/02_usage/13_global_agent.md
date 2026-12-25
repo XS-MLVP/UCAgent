@@ -5,14 +5,16 @@ Global 是管理根内的工作流编排会话。可以在同一会话中查询�
 
 每个任务独立选择 Single 或 Multi。`StartWorkflowTask` 默认使用 `agent_mode="multi"`，也接受 `agent_mode="single"`。暂停、恢复和验收见[任务生命周期](00_lifecycle.md)。
 
-`ucagent global` 只在终端启动会话。`--agent-mode` 和 Make 的 `GLOBAL_AGENT_MODE` 只选择首个工作流，省略时默认为 Multi。没有首任务时会话可空闲，后续请求逐个选模式。`--backend` 和 `GLOBAL_BACKEND` 只影响 Global，执行器的共用设置放在 `common.agent`，单独设置见[角色配置](11_multi_agent.md#参数归属继承和覆盖)。
+`ucagent global` 只在终端启动会话。`--single` / `--multi` 和 Make 的 `GLOBAL_AGENT_MODE` 只选择首个工作流，省略时默认为 Multi。没有首任务时会话可空闲，后续请求逐个选模式。`--backend` 和 `GLOBAL_BACKEND` 只影响 Global，执行器的共用设置放在 `common.agent`，单独设置见[角色配置](11_multi_agent.md#参数归属继承和覆盖)。
 
 ## 启动与输入
 
 先[安装 UCAgent 并连接模型](../01_start/00_installation.md)，再从项目目录启动 Global：
 
+用 `ucagent global --message "列出任务" --once` 在一轮对话后退出。`ucagent global --start Adder --once` 等 Master 确认提交后退出，任务继续由 Master 执行。若需等到任务结束并回传结果，使用 `--exit-on-completion`。
+
 ```bash
-ucagent global --backend opencode --tui --log
+ucagent global --backend opencode --ui tui --log
 ```
 
 默认创建或打开 `./workspace` 下的[任务工作区](15_workspaces.md)。在对话框里可以先问：
@@ -23,15 +25,15 @@ ucagent global --backend opencode --tui --log
 
 > 用 ToffeeUT 验证启动目录下的 Adder/。按 README.md 里的要求运行测试，完成后告诉我报告在哪里、哪些要求还没有验证。
 
-同时指定 DUT 和工作流时，Global 可直接提交首个任务。以下示例使用 Single，省略 `--agent-mode single` 则以 Multi 执行。
+同时指定 DUT 和工作流时，Global 可直接提交首个任务。以下示例使用 Single，省略 `--single` 则以 Multi 执行。
 
 ```bash
-ucagent global workspace Adder --application toffee-ut:ut --source Adder --agent-mode single --tui
+ucagent global --root workspace --dut Adder --app toffee-ut:ut --start Adder --single --ui tui
 ```
 
-`--loop-msg` 可补充首任务的要求，未指定工作流时可用它发起对话。Global 默认继续等待指令。加上 `--exit-on-completion` 后，会在结果验收和最终回复完成后退出，任务失败时返回非零退出码。
+`--message` 可补充首任务的要求，未指定工作流时可用它发起对话。Global 默认继续等待指令。加上 `--exit-on-completion` 后，会在结果验收和最终回复完成后退出，任务失败时返回非零退出码。
 
-在源码仓库中可用 `make global GLOBAL_BACKEND=opencode`。`GLOBAL_DUT` 和 `GLOBAL_TASK_WORKFLOW` 指定首个任务，`GLOBAL_WORKFLOW` 限制会话可选的工作流。`GLOBAL_UI=--human` 切换到 Console，`WORKSPACE=workspace_B` 选择另一套项目。其余参数见 `make global_help`。
+在源码仓库中可用 `make global GLOBAL_BACKEND=opencode`。`GLOBAL_DUT` 和 `GLOBAL_TASK_WORKFLOW` 指定首个任务，`GLOBAL_WORKFLOW` 限制会话可选的工作流。`GLOBAL_UI='--ui console'` 切换到 Console，`WORKSPACE=workspace_B` 选择另一套项目。其余参数见 `make global_help`。
 
 Global 请求 Master 准备并执行任务，你可以在右侧边栏选中任务查看进度。ToffeeUT 的报告和运行证据位于任务工作区的 `ut_project/`（参见[结果分析](../01_start/06_summary.md)），其他 ToffeeUT 工作流和已有工程操作见[用户指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)。
 
@@ -55,7 +57,6 @@ management:
   resources: {simulator: 1}
   max_parallel_supers: 5
   max_runs_per_request: 30
-launch:
   catalog:
     application_selectors: []
     allowed_workflows: [toffee-ut:ut]
@@ -65,7 +66,7 @@ launch:
       super:
         agent: {}
         delegation: {max_parallel_subs: 2}
-        launch: {no_embed_tools: null}
+        execution: {embed_tools: auto}
       max_attempts: 2
       preparation_timeout: 900
       resources: [simulator]
@@ -75,26 +76,32 @@ global:
     max_runs_per_request: 12
 ```
 
-- `launch.catalog.allowed_workflows` 同时限制 Web 与 Global。`global.policy.allowed_workflows` 可进一步收窄会话范围。空列表表示该层不追加限制，两个非空列表没有交集时目录为空。
+- `management.catalog.allowed_workflows` 同时限制 Web 与 Global。`global.policy.allowed_workflows` 可进一步收窄会话范围。空列表表示该层不追加限制，两个非空列表没有交集时目录为空。
 - `management` 规定同一工作区的上限。`global.policy` 只能进一步降低本会话的 Super 并发数和每请求启动次数。示例中本会话最多并行执行 2 个 Super，每个请求最多启动 12 次。Single 也消耗该请求的启动预算。
-- 两种模式共用启动 Profile 的 `task`、资源和重试设置，只有 Multi 应用 `super`。直接 CLI Multi 使用空 Profile，失败次数上限默认为 2。包内 `standard` 将上限设为 10，示例显式改为 2。
-- 启动时发现安装的插件、仓库内插件及 `plugin.search_paths` 中的插件；`launch.catalog.application_selectors` 可显式指定来源并消除同名冲突。目录发现会导入插件声明，不激活业务工具或阶段；只配置可信插件路径。单个插件加载失败不会阻止其他插件使用。
+- 两种模式共用启动 Profile 的 `task`、资源和重试设置，Single 应用 `single`，Multi 应用 `super`。直接 CLI Multi 使用空 Profile，失败次数上限默认为 2。包内 `standard` 将上限设为 10，示例显式改为 2。
+- 启动时发现安装的插件、仓库内插件及 `plugin.search_paths` 中的插件；`management.catalog.application_selectors` 可显式指定来源并消除同名冲突。目录发现会导入插件声明，不激活业务工具或阶段；只配置可信插件路径。单个插件加载失败不会阻止其他插件使用。
 - 目录使用 `application-ID:workflow-name` 标识工作流，列出用途、输入、输出、准备参数及不可用原因。UCAgent wheel 内置 ToffeeUT，Formal 等插件须已安装或位于配置的搜索路径。新增插件后重启 Global 重新发现。
-- Profile 用 `super.agent` 覆盖执行设置、`super.delegation` 覆盖调度设置、`super.launch` 覆盖启动行为；省略的字段继承。详见[参数归属、继承和覆盖](11_multi_agent.md#参数归属继承和覆盖)。
-- `launch.profiles` 是操作者定义的启动参数。Global 选择名称，不提供任意 shell、argv 或配置覆盖。目录查询不会返回 profile 的秘密配置值。
-- 子级配置文件优先级为 `launch.target_configs[workflow]`、profile 的 `config`、Global 启动配置。CLI 的任务配置覆盖、输出目录和显式 Skill 开关传给子级；启动模式与进程身份由框架固定。
-- `super.launch.no_embed_tools: null` 根据 backend 能力选择工具路径；`true` 强制使用外部工具。需要 MCP 时监听本机动态分配端口。
+- Profile 用 `super.agent` 覆盖执行设置、`super.delegation` 覆盖调度设置、`super.execution` 覆盖启动行为；省略的字段继承。详见[参数归属、继承和覆盖](11_multi_agent.md#参数归属继承和覆盖)。
+- `management.profiles` 是操作者定义的启动参数。Global 选择名称，不提供任意 shell、argv 或配置覆盖。目录查询不会返回 profile 的秘密配置值。
+- Global 依次检查 `management.target_configs[workflow]`、所选 profile 的 `config`、`management.task_config`、已绑定的项目文件，只使用首个声明的文件。`--start SOURCE` 搭配的 `--output`、`--skills`、`--no-skills` 和 `--skill-path` 只作用于首个任务。
+- `super.execution.embed_tools: auto` 按后端能力启用嵌入工具，`"off"` 显式关闭。需要 MCP 时监听本机动态分配的端口。
 - `max_parallel_supers` 限制同时准备或执行的 Super；profile 的 `super.delegation.max_parallel_subs` 限制该 Super 的 Sub 数量。
 - profile 的 `resources` 消耗同名容量。例如 simulator 容量为 1 时，申请它的 Single 和 Multi 任务串行执行。
 - `max_runs_per_request` 限制一个用户请求及其结果触发的后续启动，重试也消耗预算。`max_attempts` 限制失败序列中初次执行与重试的总次数；主动取消不作为失败计数，重连不消耗启动预算，原地续跑不会清零失败消耗。
-- 管理根默认为启动目录下的 `workspace/`，可用位置参数或 `WORKSPACE` 指定。管理根保存运行状态，与 DUT 源码位置分开。默认搜索管理根和首次启动目录。非空 `management.workspace_roots` 可替换额外来源根列表，配置中的相对路径按管理根解析。
+- 管理根默认为启动目录下的 `workspace/`，命令行用 `--root DIR` 指定，Make 用 `WORKSPACE` 指定。管理根保存运行状态，与 DUT 源码位置分开。默认搜索管理根和首次启动目录。非空 `management.workspace_roots` 可替换额外来源根列表，配置中的相对路径按管理根解析。
 - Global 在 `global/.ucagent/` 恢复会话。Master 持久保存任务身份及已验收的证据。
 
 ### 默认会话、续跑与自动退出
 
 关闭后重开 Global 会恢复任务关联、请求状态以及最近的用户/助手消息。之前被中断的模型调用会标为 `interrupted`（不会自动重放工具调用，且底层模型客户端的私有上下文不保证恢复）。同一管理根只允许一个 Master 写入数据库，同一管理根只允许一个 Global 控制器。
 
-用 `--task-name Adder`、`GLOBAL_TASK_NAME=Adder` 或 `StartWorkflowTask(task_name="Adder", …)` 指定自定义任务名。新名称创建独立任务，重复名称只复用业务身份一致的任务。名称已被不兼容的任务占用时会报错。未指定名称时按默认规则匹配。控制任务时使用 `ListAgents` 返回的 ID。目录命名见[任务工作区](15_workspaces.md)。
+在 Global 首页输入 `q` 回到 Console。在启动它的 Console 输入 `q` 关闭本次控制器，停止自动跟进，并列出有权查看的运行中 Single 和 Super。已受理的任务继续运行。通过 attach 接入时，退出只断开当前连接。
+
+**离线重要消息**。受管任务先在本次执行中保存阶段问题、人工请求和处理结果，Master 按执行和事件去重，持久化确认后任务端清除待发记录。Master 还记录退出和验收结果。Global 离线时，Super 继续调度允许执行的工作，需要授权的事项仍须等待。可以通过 Web 或接入任务处理。
+
+使用同一管理根重开 Global 即可，无需重复指定首个任务的 `--start` 和 `--dut`。Global 先核对当前状态，再按任务关联和当前权限补收重要变化。消息写入收件箱后才推进接收位置。过期请求和旧执行的消息只供核对，不能据此自动续跑、审核或追加预算。中断的回合需重新核对。普通输出留在任务记录中，删除任务会清除其 Master 通知记录。
+
+用 `--name Adder`、`GLOBAL_TASK_NAME=Adder` 或 `StartWorkflowTask(task_name="Adder", …)` 指定自定义任务名。新名称创建独立任务，重复名称只复用业务身份一致的任务。名称已被不兼容的任务占用时会报错。未指定名称时按默认规则匹配。控制任务时使用 `ListAgents` 返回的 ID。目录命名见[任务工作区](15_workspaces.md)。
 
 同根任务按目录权限展示。用 `AgentStatus(task_id, view="message")` 或 `view="console"` 查看最近最多 8192 个字符。只有关联本会话和请求的 Single、Multi 计入请求预算、触发结果通知并参与自动退出判断。查看人工提交的任务不会授予模型控制权。
 
@@ -129,7 +136,7 @@ Global 将控制记录保存在会话的 `session.sqlite3` 中。若控制记录
 
 ## 终端界面与导航
 
-Global 会话仅在终端交互，不支持 `--web-console`、`--web-terminal` 或 `terminal_api_start`。`ucagent attach` 可以连接本机控制器，正常退出后可浏览保存的任务树。强制退出时可能只保留初始快照和部分输出。Web Master 展示同根 Single 和 Super，可从 Super 进入 Sub。
+Global 会话仅在终端交互，不支持 `--ui web`、`--web-terminal` 或 `terminal_api_start`。`ucagent attach` 可以连接本机控制器，正常退出后可浏览保存的任务树。强制退出时可能只保留初始快照和部分输出。Web Master 展示同根 Single 和 Super，可从 Super 进入 Sub。
 
 Global TUI 主体是对话，侧栏显示 Single、Super、Sub、工作流和执行状态。主对话只显示用户输入、模型消息及后端已公开输出的 thinking/reasoning；工具和框架日志、准备输出、`global_message: succeeded` 等操作结果与投递通知不进入 Messages。Global 请求失败显示在独立提示栏，实时事件仍可在 Console/API 查看；显式输入 `/help` 等界面命令时仍显示其响应。选择 Agent 打开详细消息，避免所有子级工具输出混在主对话里。
 
@@ -162,7 +169,6 @@ Console 保留滚动位置和自动跟随状态。`clear` / Shift-Right 只清�
 | `/resume TASK_ID [选项]` | 重启已退出的 Super，参见[重启规则](00_lifecycle.md#super-resume) |
 | `/help` | 查看 Global 界面命令 |
 | `q`、`quit`、`exit` 或 `Ctrl+Q` | 离开当前界面。输入命令可带 `/`。详情页返回上一级。 |
-| `/shutdown` | 关闭本地 Global 控制器，托管任务继续运行。 |
 | Escape 或 `/back` | 从 Agent 页面返回上一级；优先关闭帮助、补全或 Console 翻页模式 |
 | Ctrl-Left/Right 或 Ctrl-H/L | 调整 Global 左右分区；在 Super/Sub 页面调整左右分区 |
 | Ctrl-Up/Down 或 Ctrl-K/J | 在 Super/Sub 页面调整上下分区 |
@@ -174,13 +180,13 @@ Console 保留滚动位置和自动跟随状态。`clear` / Shift-Right 只清�
 
 ## 从另一终端查看
 
-直接接入 Single 或 Super 时传任务目录，也可以传管理根和 `--agent`。单独传管理根可查看 Global。以下示例中的任务与 Sub 标识请按实际 Agent 树填写。
+使用 `attach TASK --root DIR` 或 `attach --path TASK_DIR` 接入 Single 或 Super。使用 `attach --path ROOT` 查看 Global。以下示例中的任务与 Sub 标识请按实际 Agent 树填写。
 
 ```bash
-ucagent attach workspace/task-1@Adder@toffee-ut@ut
-ucagent attach workspace
-ucagent attach workspace --agent task-1
-ucagent attach workspace --agent task-1 --sub stage-001-prepare-sub-001
+ucagent attach --path workspace/task-1@Adder@toffee-ut@ut
+ucagent attach --path workspace
+ucagent attach task-1 --root workspace
+ucagent attach task-1 --root workspace --sub stage-001-prepare-sub-001
 ```
 
 `attach` 复用已有控制进程，关闭查看窗口不停止执行。进程结束后可只读查看已保存的执行。用 `--execution CLIENT_ID` 选择受管任务的历史执行。查看特定 Sub 尝试时再加 `--sub SUB_ID --attempt 2`，尝试编号从 1 开始。Global 按工作流目录和源目录范围限制可见任务。
@@ -261,7 +267,7 @@ task-1@Adder@toffee-ut@ut@Adder/log/<run_id>/<client_id>/
 - **Super 与 Sub 页**：Super 保留 Mission / Messages / Console 布局，并在 Messages 上方显示执行状态卡（暂停时展开原因、当前规划消耗和可用操作，区分 Agent 报告、条件检查和调用证据；额度弹窗按明确增量提交追加，审核延续原有入口与版本校验）。Sub 只展示自身分配阶段、工具统计、工具结果与自身 Console，并在尝试结束后提示“交由 Super 处理”及父 Super 入口（在 Sub 输入框键入的文字会作为指导传给 Super）。
 - **快照与历史排序**：Sub 列表与历史按阶段、启动时间和序号排序（旧执行标为 `previous run`）。正常结束任务会等待 Sub 收尾并保存最终展示快照，结束后详情变为只读并停止计时；运行期间也会定期保存快照，若异常退出则显示最后一次保存的内容并标注最终快照不可用（已完成 Sub 保留原结果，未完成 Sub 按任务终态标为 `cancelled` 或 `interrupted`；展示快照不替代验收证据）。
 
-Super 进程仍在时用 `/continue TASK_ID`。退出后用 `/resume TASK_ID`，例如 `/resume task-1 --force-stage-index 0 --max-subs 3`。工具调用通过 `message` 提供本次指导。预算追加与正式审核仍走 [Super 操作入口](11_multi_agent.md#分类处理暂停与恢复)。
+Super 进程仍在时用 `/continue TASK_ID`。退出后用 `/resume TASK_ID`，例如 `/resume task-1 --from-stage 0 --max-subs 3`。工具调用通过 `message` 提供本次指导。预算追加与正式审核仍走 [Super 操作入口](11_multi_agent.md#分类处理暂停与恢复)。
 
 
 ## 长时间运行与历史查询

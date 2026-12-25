@@ -63,13 +63,13 @@
 | `ResetToDo` / `GetToDoSummary` / `ToDoState` | 清空计划、读取摘要或状态 |
 | `SemanticSearchInGuideDoc` | 对工作区 `guide_doc/` 中索引的运行指导资料进行语义检索 |
 | `MemoryPut` / `MemoryGet` | 按 scope 写入或检索记忆 |
-| `ArbitContextSummary` | 用指定摘要替换对话上下文；仅 LangChain 提供消息管理节点且启用 `--enable-context-manage-tools` 时可用，不在标准 single MCP 工具组中 |
+| `ArbitContextSummary` | 用指定摘要替换对话上下文；仅 LangChain 提供消息管理节点且通过 `tools.context_management: true` 或 `--context-tools` 启用时可用，不在标准 single MCP 工具组中 |
 
-用 `--use-todo-tools` 启用 ToDo 工具供 Agent 使用；single 的标准 MCP 工具集合不包含这组工具。检索和记忆工具依赖嵌入模型，CLI 默认不装配，可用 `--no-embed-tools false` 启用。规划、记忆和技能使用都不能替代 Checker 验收。
+用 `--todo-tools` 启用 ToDo 工具供 Agent 使用；single 的标准 MCP 工具集合不包含这组工具。检索和记忆工具依赖嵌入模型，Single 默认不装配，可用 `--backend langchain --embed-tools on` 启用。规划、记忆和技能使用都不能替代 Checker 验收。
 
 ## 装配与 MCP 范围
 
-single 模式下，`--mcp-server-no-file-tools` 会省略文件操作工具组，但仍保留基础的 `ReadTextFile`、阶段工具和已注册的扩展工具（能否正常启动还取决于工作流是否依赖被省略的工具，详见 [MCP 接入](../01_start/03_mcp_mode.md)）。因此该选项只控制标准文件工具组的暴露，外部客户端和自定义工具仍需各自遵守工作区读写权限。multi 模式按角色分配工具，不能直接套用 single 的工具清单。
+single 模式下，`--mcp restricted` 会省略文件操作工具组，但仍保留基础的 `ReadTextFile`、阶段工具和已注册的扩展工具（能否正常启动还取决于工作流是否依赖被省略的工具，详见 [MCP 接入](../01_start/03_mcp_mode.md)）。因此该选项只控制标准文件工具组的暴露，外部客户端和自定义工具仍需各自遵守工作区读写权限。multi 模式按角色分配工具，不能直接套用 single 的工具清单。
 
 默认配置的 `tools.ignore_tools` 包含 `RunBashCommand`、`WorkDiff`、`WorkCommit`。过滤规则由 `tools.ignore_tools` 和 `tools.selected_tools` 共同决定，调整后应以 `tool_list` 及 MCP 工具发现结果确认。CLI 选项见[参数说明](../02_usage/03_option.md)。
 

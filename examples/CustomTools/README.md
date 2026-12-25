@@ -36,12 +36,12 @@ class MyCustomTool(UCTool):
 
 ```bash
 workspace=$(mktemp -d)
-ucagent "$workspace" demo --override 'applications=[]' --override 'stage=[]' --no-loop --override runtime_options.agent_model_enabled=False --tui \
+ucagent run --standalone "$workspace" --dut demo --override 'applications=[]' --override 'stage=[]' --no-loop --override runtime_options.agent_model_enabled=False --ui tui \
   --append-py-path "$PWD" --ex-tools my_tools.MyCustomTool
 ```
 
 `--append-py-path`（`-app`）加入 Python 模块搜索目录，`--ex-tools`（`-et`）按模块路径和类名加载工具。
 
-在 TUI 控制台执行 `tool_list MyCustomTool` 确认工具已注册，再执行 `tool_invoke MyCustomTool`，应返回 `MyCustomTool has been executed successfully.`。通过 MCP 调用时，启动命令另加 `--mcp-server-no-file-tools --mcp-server-port -1`。在控制台输入 `mcp_server_status`，等 `state` 为 `ready` 后，将 `endpoint.url` 加上 `/mcp` 作为客户端地址。
+在 TUI 控制台执行 `tool_list MyCustomTool` 确认工具已注册，再执行 `tool_invoke MyCustomTool`，应返回 `MyCustomTool has been executed successfully.`。通过 MCP 调用时，启动命令另加 `--mcp restricted --mcp-port -1`。在控制台输入 `mcp_server_status`，等 `state` 为 `ready` 后，将 `endpoint.url` 加上 `/mcp` 作为客户端地址。
 
 `make mcp_tool` 创建缺失的 `output/`，通过 `--override applications=[]` 启动框架并加载自定义工具。重复启动保留文件和隐藏状态。`make clean` 会删除整个 `output/`，请先停止实例并备份需要保留的结果。带参数的工具示例见[定制工具指南](../../docs/content/03_develop/05_customize.md)。

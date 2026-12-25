@@ -104,9 +104,9 @@ class WorkflowAdmission:
         """Only the authenticated local CLI can select an application outside the browser catalog."""
         if local_source and req.get("client_launch") and not req.get("owner_session_id"):
             return
-        catalog = CatalogSettings.model_validate(plain(self.cfg.get_value("launch.catalog", {})))
+        catalog = CatalogSettings.model_validate(plain(self.cfg.get_value("management.catalog", {})))
         if catalog.allowed_workflows and req["workflow"] not in catalog.allowed_workflows:
-            raise ValueError("Workflow is outside launch.catalog.allowed_workflows for this Master")
+            raise ValueError("Workflow is outside management.catalog.allowed_workflows for this Master")
 
     def apply_policy(self, req):
         """Bound each caller's limits by the operator policy before allocating a task."""
@@ -625,7 +625,7 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
         for field in ("agent_role", "task_name", "dut_name", "workflow"):
             if field in body and body[field] != current[field]:
                 raise ValueError(f"Cannot change {field} when resuming a task")
-        for field in ("source_workspace", "source_config", "source_config_files", "source_manifest", "source_digest", "config_digest",
+        for field in ("source_workspace", "source_config", "source_config_files", "config_root", "source_manifest", "source_digest", "config_digest",
                       "source_files", "source_categories", "inputs", "application_sources", "applications"):
             if field in body and body[field] != original.get(field):
                 raise ValueError(f"Cannot change {field} when resuming a task")

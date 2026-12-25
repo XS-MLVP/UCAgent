@@ -15,7 +15,7 @@ from ucagent.util.text_buffer import DISPLAY_CHARS
 class TerminalRequest(BaseModel):
     """Caller cursors are independent of command identity, directory and foreground ownership."""
     model_config = ConfigDict(extra="forbid", strict=True)
-    action: Literal["open", "read", "submit", "complete", "cancel", "ready", "close", "files"]
+    action: Literal["open", "read", "submit", "complete", "cancel", "ready", "display", "close", "files"]
     session_id: str = Field(pattern=r"^[a-f0-9]{32}$")
     line: str = Field(default="", max_length=100000)
     foreground: bool = True
@@ -24,6 +24,7 @@ class TerminalRequest(BaseModel):
     generation: str | None = None
     completion: int = Field(default=0, ge=0)
     panel: bool = False
+    messages: bool = False
 
 
 def register_terminal_session(app, server, select):
@@ -35,18 +36,21 @@ def register_terminal_session(app, server, select):
     @app.post("/api/terminal/session")
     def terminal(request: Request, body: TerminalRequest, expected_client_id: str):
         target = select(request)
-        if target.is_sub or "actor" in request.query_params:
+        if hasattr(host, "agent_sessions") or target.is_sub or "actor" in request.query_params:
             raise HTTPException(403, "Open a terminal only on the selected live execution")
         if not expected_client_id or host.events.identity.get("client_id") != expected_client_id:
             raise HTTPException(409, "Execution changed. Reopen the terminal.")
         now = time.monotonic()
+        control = "terminal:" + body.session_id
         with lock:
             for key, (_, _, last) in tuple(sessions.items()):
                 if now - last > 300:
                     sessions.pop(key)
+                    host.detach_control("terminal:" + key)
             existing = sessions.get(body.session_id)
             if body.action == "close":
                 sessions.pop(body.session_id, None)
+                host.detach_control(control)
                 return {"closed": True}
             if existing is None:
                 if body.action != "open":
@@ -59,8 +63,12 @@ def register_terminal_session(app, server, select):
         with session_lock:
             if body.action == "open":
                 return {"id": session.id, "workspace": str(session.workspace), "panel": host.views.panel()}
-            if body.action == "ready":
-                host.startup.release()
+            if body.action in {"ready", "display"}:
+                if host.snapshot()["instance"] == "ready":
+                    host.detach_control(control)
+                    host.attach_control(control, messages=body.messages)
+                if body.action == "ready":
+                    host.startup.release()
                 return {"ready": True}
             if body.action == "files":
                 return {"files": host.views.changed_files(5)}

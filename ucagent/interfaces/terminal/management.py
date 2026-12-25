@@ -3,7 +3,7 @@
 from ucagent.version import banner
 
 
-def format_management_info(state, *, startup=False):
+def format_management_info(state, *, startup=False, interactive=True):
     """Render only the public listener information from the current Master console."""
     lines = [banner] if startup else []
     lines.append(f"Workspace: {state['workspace']}")
@@ -19,32 +19,37 @@ def format_management_info(state, *, startup=False):
             lines.append(f"{name} ready at {address}")
             if endpoint.get("started_at"):
                 lines.append(f"  started at {endpoint['started_at']}")
-    if startup:
+    if startup and interactive:
         lines.append("Type 'help' for commands, 'status' for tasks and services, or 'tui' for the dashboard.")
     return "\n".join(lines)
 
 
 def management_tui(session):
-    """Display the management session and return to its Console on Escape."""
+    """Display the management session and return to its Console on q or Ctrl+Q."""
     from rich.text import Text
     from textual.app import App, ComposeResult
-    from textual.widgets import Input, RichLog, Static
+    from textual.widgets import Button, Input, RichLog, Static
     from textual.binding import Binding
     from ucagent.runtime.control.controller import ControlError
 
     class Dashboard(App):
-        BINDINGS = [Binding("escape,ctrl+q", "quit", "Console", priority=True),
+        BINDINGS = [Binding("ctrl+q", "quit", "Close TUI", priority=True),
                     Binding("ctrl+c", "cancel_input", "Clear input", priority=True)]
 
         def action_cancel_input(self):
             """No foreground task runs in the dashboard. Clear only the operator input."""
             self.query_one(Input).value = ""
-        CSS = "#tasks {height: auto; max-height: 60%;} RichLog {height: 1fr;}"
+        CSS = "Button {height: 1; border: none;} #tasks {height: auto; max-height: 60%;} RichLog {height: 1fr;}"
 
         def compose(self) -> ComposeResult:
+            yield Button("Close TUI")
             yield Static("Connecting to Master…", id="tasks", markup=False)
             yield RichLog(wrap=True)
-            yield Input(placeholder="help · master_api_list --queue · Esc to return")
+            yield Input(placeholder="help · master_api_list --queue · q to return")
+
+        def on_button_pressed(self, event: Button.Pressed):
+            """Close only the dashboard."""
+            self.exit()
 
         def on_mount(self):
             """Show the banner once in the scrollable log, keeping the task list live."""

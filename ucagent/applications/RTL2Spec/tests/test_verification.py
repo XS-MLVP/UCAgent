@@ -289,7 +289,7 @@ def test_two_missions_keep_the_explicit_toffee_workflow_isolated(tmp_path, monke
         """Publish only the existing core completion record, without starting an Agent."""
         events.append("upstream")
         assert "--loop" in command and "--exit-on-completion" in command
-        assert command[command.index("--mcp-server-port") + 1] == "-1"
+        assert command[command.index("--mcp-port") + 1] == "-1"
         assert kwargs == {"check": False}
         assert os.environ["CONTINUATION_SENTINEL"] == "unchanged"
         assert Path(command[4]) == execution
@@ -319,7 +319,7 @@ def test_two_missions_keep_the_explicit_toffee_workflow_isolated(tmp_path, monke
         args = get_args(command[4:])
         assert not args.plugin and args.applications == ["toffee-ut:ut"]
         assert args.mcp_server and not args.mcp_server_no_file_tools
-        assert command[command.index("--mcp-server-port") + 1] == "-1"
+        assert command[command.index("--mcp-port") + 1] == "-1"
         selected_config = Path(command[command.index("--config") + 1])
         data = yaml.safe_load(selected_config.read_text())
         assert not {"mission", "tools", "stage", "template", "template_overwrite", "fmagent"}.intersection(data)

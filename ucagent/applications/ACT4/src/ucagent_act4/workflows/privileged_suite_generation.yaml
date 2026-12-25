@@ -181,9 +181,10 @@ mission:
       random:
         - "Complete 超时时先定位失败项，再按需调大 timeout。"
 
-mcp_server:
-  init_prompt: >
-    通过工具`RoleInfo`获取你的角色信息和基本指导，然后完成任务。使用工具`ReadTextFile`读取文件，所做的修改不要超出当前目录。
+services:
+  mcp:
+    init_prompt: >
+      通过工具`RoleInfo`获取你的角色信息和基本指导，然后完成任务。使用工具`ReadTextFile`读取文件，所做的修改不要超出当前目录。
 
 # 固定版本的原生计划和 ISA 输入保持可追溯；派生证据只写入 {OUT}。
 un_write_dirs:
@@ -208,11 +209,6 @@ guide_doc:
 # 不使用预定义模板
 template: ""
 
-# TUI界面配置
-tui:
-  task_width: 83
-  console_height: 23
-  status_height: 12
 
 common:
   agent:

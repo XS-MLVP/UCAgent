@@ -65,7 +65,7 @@ def generation_command(config_file: Path, *, prepare: bool) -> tuple[Path, str, 
 
     selected = f"rtl2spec:{workflow}"
     identity = read_workspace_identity(workspace)
-    flags = ["--no-history"]
+    reuse = bool(identity) or prepare
     if identity and identity.get("agent_mode") == "multi":
         raise ValueError("A Super task cannot be used as a Single task workspace")
     if identity and identity.get("agent_mode") == "single":
@@ -74,7 +74,6 @@ def generation_command(config_file: Path, *, prepare: bool) -> tuple[Path, str, 
                 or launch.get("config", str(config_file)) != str(config_file)
                 or launch.get("output", settings.output) != settings.output):
             raise ValueError("Resume requires the original task directory, module, workflow, config and output")
-        flags = []
     elif prepare:
         from .plugin import get_plugin
 
@@ -82,12 +81,11 @@ def generation_command(config_file: Path, *, prepare: bool) -> tuple[Path, str, 
         workspace = prepare_new_task(workspace_root=workspace, source=workspace, dut=settings.module,
                                      workflow_ref=selected, workflow=descriptor)
         print(f"RTL2Spec task: {workspace}", flush=True)
-    else:
-        flags.extend(["--source", str(workspace)])
+    target = ["--standalone", str(workspace)] if reuse else [str(workspace), "--root", str(workspace)]
     command = [
-        sys.executable, "-P", "-m", "ucagent", str(workspace), settings.module,
-        "--application", selected, "--config", str(config_file), "--output", settings.output,
-        *flags, "--mcp-server",
+        sys.executable, "-P", "-m", "ucagent", "run", *target, "--dut", settings.module,
+        "--app", selected, "--config", str(config_file), "--output", settings.output,
+        "--mcp", "full",
     ]
     return workspace, selected, command
 

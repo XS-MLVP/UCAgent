@@ -28,9 +28,9 @@ Web Master is not just a status display; it is a complete task management entry 
 
 ### 2.1 Starting Master
 
-The management console connects to the workspace Master without creating an Agent, workflow or model session. Use `help` for commands and `status` for listeners and tasks. `--backend` sets the default backend for child tasks only. Run `loop` and `chat` in a task terminal.
+The management console connects to the workspace Master without creating an Agent, workflow or model session. Use `help` for commands and `status` for listeners and tasks. `--default-backend` sets the default backend for child tasks only. Run `loop` and `chat` in a task terminal.
 
-In the management TUI, `q`, `Ctrl+Q` or `Esc` returns to the management Console. `Ctrl+C` clears input. In the management Console, `q` closes that console and releases its listeners. Background tasks keep running in both cases.
+In the management TUI, enter `q`, press Ctrl+Q or click **Close TUI** to return to Console. Esc stays at the root and Ctrl+C clears input. Enter `tui` to reopen the panel or `q` to close this management process and release its listeners. The terminal lists running top-level tasks in this root. Background tasks continue. Closing a browser tab only disconnects that client. `--ui none` skips local input.
 
 ```bash
 
@@ -44,7 +44,7 @@ make as_master WORKSPACE=workspace_B
 
 # Installed command
 
-ucagent ./workspace --as-master --export-cmd-api
+ucagent master
 ```
 
 The terminal shows the UCAgent logo and version, workspace path, and the address and start time of each active service. Open the Web page at the address on the `master ready at` line. Enter `tui` for live tasks and press `Esc` to return to the console.
@@ -52,16 +52,18 @@ The terminal shows the UCAgent logo and version, workspace path, and the address
 Default access address:
 
 ```text
-http://localhost:8800
+http://127.0.0.1:8800
 ```
+
+The default listener is `127.0.0.1:8800`. `--listen 127.0.0.1:0` asks the OS for a free port. An occupied fixed port fails at startup. For remote access, choose an explicit network address and set `--password-file` for the dashboard and `--key-file` for registration. Protect both files. The optional command service uses `--cmd-password-file`.
 
 If password protection is required:
 
 ```bash
-ucagent ./workspace --as-master --export-cmd-api --as-master-password "your_password"
+ucagent master --password-file ./master.password --key-file ./registration.key
 ```
 
-This password protects the HTTP pages as well as all four task/agent terminal and Web Console WebSocket proxies—each proxy authenticates Master credentials first before connecting upstream with child credentials. Without a password, pages and proxies allow unauthenticated access, so never expose a passwordless Master on an untrusted network. For heartbeat registration, pass `--as-master-key <key>` on Master and `--master <host:port> <key>` to each Agent.
+This password protects the HTTP pages as well as all four task/agent terminal and Web Console WebSocket proxies—each proxy authenticates Master credentials first before connecting upstream with child credentials. Without a password, pages and proxies allow unauthenticated access, so never expose a passwordless Master on an untrusted network. For heartbeat registration, pass `--key-file FILE` on Master and `--connect-master HOST:PORT --connect-key-file FILE` to each Agent.
 
 Starting Master itself requires no model URL, API key, or model name. To spawn child Agents from the Launch page, set the model environment variables on the Master process so child environments can inherit them.
 
@@ -71,11 +73,11 @@ To run Master and child Agents in Docker Swarm, set up a 2- or 3-node cluster fo
 
 Use **Launch → New Task** to select a DUT directory and workflow, enter the module name, and choose **Single** or **Multi**. Single creates an independent verification task. Multi creates a Super that delegates to Subs according to its workflow. Each new task gets a separate directory under the Master management root.
 
-CLI, Make, Web and Global share one Master, preparation queue and execution capacity per root. Local submission starts a loopback service on demand. `--as-master` adds a separately authenticated Web listener. Closing it or leaving a page keeps tasks running. Open the listener with `--as-master` at the management root. A managed workflow rejects `master_api_start` inside its own task directory. Start and access Global sessions in a terminal. Web displays and manages the workflows they submit. File sources affect Launch browsing only. See [Task workspaces](15_workspaces.md).
+CLI, Make, Web and Global share one Master, preparation queue and execution capacity per root. Local submission starts a loopback service on demand. `master` adds a separately authenticated Web listener. Closing it or leaving a page keeps tasks running. Open the listener with `master` at the management root. A managed workflow rejects `master_api_start` inside its own task directory. Start and access Global sessions in a terminal. Web displays and manages the workflows they submit. File sources affect Launch browsing only. See [Task workspaces](15_workspaces.md).
 
 The background Master exits after 60 idle seconds by default. Queued work, preparation, executions, uploads, pending acceptance, a Global controller or a Web listener keep it alive. The next submission discovers or starts the service. Keep capacity and deployment settings in `.ucagent/setting.yaml` under the management root. If explicit settings conflict with the running Master, let its work drain before restarting with the new policy.
 
-Remote Agents can send heartbeats with `--master`. Registration alone leaves the remote directory outside local task management.
+Remote Agents can send heartbeats with `--connect-master`. Registration alone leaves the remote directory outside local task management.
 
 ### Shared Management for Single, Multi and Global
 
@@ -84,11 +86,11 @@ One Master writes each management root. Direct Single and Multi tasks and those 
 - New tasks receive persistent sequential IDs such as `task-1`, and completed records remain accessible.
 - In-place relaunches keep `task_id/workspace_id` while assigning a new `client_id`, and store preparation logs and accepted artifacts under `.ucagent/master_db/task_history/` (see [Global Agent](13_global_agent.md) for Global/Super/Sub text log locations).
 
-Set project options in `.ucagent/setting.yaml` under the management root or pass `--override management.max_task_count=1` when starting Master. The limit must be a positive integer. Listener and workspace synchronization settings belong under `master_api`.
+Set project options in `.ucagent/setting.yaml` under the management root or pass `--override management.max_task_count=1` when starting Master. The limit must be a positive integer. Listener and workspace synchronization settings belong under `services.master`.
 
-`launch.default_args.launch_mode` accepts a single executor or an ordered, nonempty list such as `[docker, process]`. Launch selects the first available choice. If none is available, fix the environment or change the list. Each submission selects one executor. Master reports unknown settings, invalid executor names and incorrect types at startup.
+`deployment.launch_mode` accepts a single executor or an ordered, nonempty list such as `[docker, process]`. Launch selects the first available choice. If none is available, fix the environment or change the list. Each submission selects one executor. Master reports unknown settings, invalid executor names and incorrect types at startup.
 
-Declare `launch.default_env` as an ordered list. A name such as `TEAM_JOB` requires a value. A single-entry mapping sets a scalar default or references a variable such as `$TEAM_JOB`. References can use earlier assignments. Names use letters, digits and underscores and cannot begin with a digit. The preview masks credentials through chains of references.
+Declare `deployment.default_env` as an ordered list. A name such as `TEAM_JOB` requires a value. A single-entry mapping sets a scalar default or references a variable such as `$TEAM_JOB`. References can use earlier assignments. Names use letters, digits and underscores and cannot begin with a digit. The preview masks credentials through chains of references.
 
 `management.max_task_count` limits concurrent tasks in the root. Named resources draw on shared capacity. Only Supers count toward `max_parallel_supers`. Paused tasks release their resources once active writers have drained. See [Global Agent](13_global_agent.md) for orchestration rules.
 
@@ -100,26 +102,26 @@ To delete a task permanently, enter `delete_task task-2`, check the directory, t
 
 ### 2.2 Connecting Agent to Master
 
-Tasks in the same management root already use its local Master. Add `--master` to report heartbeats to an additional Master. Choose one example to start a task from the `Adder/` inputs in the [single-task guide](../01_start/02_normal_mode.md). Replace `your_key` with the registration key when required.
+Tasks in the same management root already use its local Master. Add `--connect-master` to report heartbeats to an additional Master. Choose one example to start a task from the `Adder/` inputs in the [single-task guide](../01_start/02_normal_mode.md).
 
 ```bash
-ucagent toffee-ut workspace Adder --source Adder --tui --master 127.0.0.1:8800 your_key
+ucagent run Adder --app toffee-ut --ui tui --connect-master 127.0.0.1:8800 --connect-key-file ./registration.key
 ```
 
 When no registration key is configured:
 
 ```bash
-ucagent toffee-ut workspace Adder --source Adder --tui --master 127.0.0.1:8800
+ucagent run Adder --app toffee-ut --ui tui --connect-master 127.0.0.1:8800
 ```
 
 ### 2.3 Single-host container startup
 
-These commands publish the management port only on localhost. They persist tasks, execution records and waveform signing keys separately. The `--export-cmd-api` flag enables **Saved Workspaces**.
+These commands publish the management port only on localhost. They persist tasks, execution records and waveform signing keys separately. The `--cmd-api` flag enables **Saved Workspaces**.
 
 ```bash
 mkdir -p web_management
 mkdir -p -m 700 web_executions
-docker run --init -it --rm -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" -v "$PWD/web_executions:/root/.ucagent/executions" -v ucagent_web_waveform_keys:/root/.ucagent/waveform_keys ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --export-cmd-api  # Start Master inside the container
+docker run --init -it --rm -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" -v "$PWD/web_executions:/root/.ucagent/executions" -v ucagent_web_waveform_keys:/root/.ucagent/waveform_keys ghcr.io/xs-mlvp/ucagent:latest ucagent master /workspaces --listen 0.0.0.0:8800 --cmd-api  # Start Master inside the container
 ```
 
 The example assumes the container runs as root. When recreating it after `--rm`, reuse the same user, mounts and absolute container paths.
@@ -128,12 +130,12 @@ The example assumes the container runs as root. When recreating it after `--rm`,
 - `web_executions/` mounts at `~/.ucagent/executions/` for local connection details, Web Single stage snapshots, events and retained files. Without this mount, tasks can still appear while their events and files are unavailable.
 - The named volume `ucagent_web_waveform_keys` keeps the keys under `~/.ucagent/waveform_keys/` so **Wave** can reopen existing signed waveform links. Use a separate volume name for each independent deployment. Keep both the keys and execution records private and outside the workspace.
 
-Visit `http://localhost:8800`. Container paths are rooted at `/workspaces`; place DUT inputs in the host mount directory or upload them through Launch. Configure model clients inside the container; host login state is not available unless mounted.
+Visit `http://127.0.0.1:8800`. Container paths are rooted at `/workspaces`; place DUT inputs in the host mount directory or upload them through Launch. Configure model clients inside the container; host login state is not available unless mounted.
 
 If child agents use LangChain, [configure the model API](01_direct.md#1-configure-the-model) on the host, then use this command instead of the `docker run` above. Bare variable names after `-e` let Docker read the current environment:
 
 ```bash
-docker run --init -it --rm -e OPENAI_API_BASE -e OPENAI_API_KEY -e OPENAI_MODEL -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" -v "$PWD/web_executions:/root/.ucagent/executions" -v ucagent_web_waveform_keys:/root/.ucagent/waveform_keys ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --export-cmd-api --backend langchain  # Pass API settings to child Agents
+docker run --init -it --rm -e OPENAI_API_BASE -e OPENAI_API_KEY -e OPENAI_MODEL -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" -v "$PWD/web_executions:/root/.ucagent/executions" -v ucagent_web_waveform_keys:/root/.ucagent/waveform_keys ghcr.io/xs-mlvp/ucagent:latest ucagent master /workspaces --listen 0.0.0.0:8800 --cmd-api --default-backend langchain  # Pass API settings to child Agents
 ```
 
 Alternatively, create `~/.ucagent_docker_env` and replace the placeholders below. Unlike a shell configuration, it must omit `export`, and comments must be on separate lines:
@@ -146,7 +148,7 @@ OPENAI_API_BASE=https://<provider>/v1
 ```
 
 ```bash
-docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" -v "$PWD/web_executions:/root/.ucagent/executions" -v ucagent_web_waveform_keys:/root/.ucagent/waveform_keys ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --export-cmd-api --backend langchain  # Load child-Agent API settings from a file
+docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" -v "$PWD/web_executions:/root/.ucagent/executions" -v ucagent_web_waveform_keys:/root/.ucagent/waveform_keys ghcr.io/xs-mlvp/ucagent:latest ucagent master /workspaces --listen 0.0.0.0:8800 --cmd-api --default-backend langchain  # Load child-Agent API settings from a file
 ```
 
 Choose either `-e` or `--env-file`. Keep credential files private and out of version control. If `ghcr.io` is inaccessible, you can try `ghcr.nju.edu.cn/xs-mlvp/ucagent:latest`, the mirror used in the project's Make configuration; availability depends on the mirror. For multiple hosts, see [Docker Swarm Deployment](11_docker_swarm.md).
@@ -170,7 +172,7 @@ Master applies search and status filters before pagination. If a task is missing
 After restarting Master, use the same `WORKSPACE` and the address printed at startup. **Task status** shows the primary task state. Hover over it to inspect the process state. A paused task can have a `running` process.
 
 - **Running**. Once CMD is available, **Open** connects to the current execution.
-- **Stopped** or **Failed**. **Open** shows saved stages and files for a prepared task directory directly under this management root when a progress file is available. Viewing it leaves the process stopped. **Saved Workspaces** lists these local snapshots. Both views require the Master's CMD service, enabled by `make as_master` or `--export-cmd-api`.
+- **Stopped** or **Failed**. **Open** shows saved stages and files for a prepared task directory directly under this management root when a progress file is available. Viewing it leaves the process stopped. **Saved Workspaces** lists these local snapshots. Both views require the Master's CMD service, enabled by `make as_master` or `--cmd-api`.
 - Select **Task ID**, then **Resume task in Launch** or **Retry preparation in Launch** to [review an existing task](#existing-task). From **Saved progress** or **Saved Workspaces → Open**, optionally select one stage and click **Open in Launch**. These links only prefill the form. Choose **View execution** to inspect results.
 
 Opening another Dashboard tab in the same browser shows **Dashboard opened in another tab** on the previous tab. The previous tab stops contacting Master and cancels pending requests. Choose **Reactivate this tab** to reload it and resume refreshes.
@@ -206,7 +208,7 @@ Use Launch to confirm new tasks, new executions and preparation retries. Opening
 4. Edit values in **Environment Variables**. The table initially shows three rows, with controls to adjust the visible count, expand all rows, add variables and delete rows. Inherited credentials stay masked. Only explicitly edited values are submitted as overrides. Only environment variables configured as required block launch. Literal values and references continue to use inherited values.
 5. A yellow reminder lists missing requirements such as the DUT directory, required file categories for the workflow, workflow or environment variables. Complete them, review **Resolved Command Preview** and click **Launch Task**. The receipt links to the task and shows both the task ID and the execution ID. Failed submissions show the reason. **Latest Response** is initially collapsed and can be expanded to inspect the receipt. Open the task from the receipt. Edit the inputs to preview the next task.
 
-The browser starts in the `examples/` directory beside the source installation. Directories in `launch.file_browser_roots` appear as additional roots. If none of these directories exist, the browser opens the Master workspace. Paths added with **Add Path** last for the current Master process. Put paths in the configuration to retain them across restarts. Launch copies only the selected files, preserves their paths relative to the DUT source directory, and writes prepared files into a new task directory.
+The browser starts in the `examples/` directory beside the source installation. Directories in `management.file_browser_roots` appear as additional roots. If none of these directories exist, the browser opens the Master workspace. Paths added with **Add Path** last for the current Master process. Put paths in the configuration to retain them across restarts. Launch copies only the selected files, preserves their paths relative to the DUT source directory, and writes prepared files into a new task directory.
 
 Follow the selected workflow's input requirements.
 
@@ -238,11 +240,11 @@ files:
   config: [defaults.yaml]
 ```
 
-To inspect a Single launch and its history, select **Advanced task options → Current Agent model → Disabled** and clear `loop`, `tui`, `mcp_server` and `exit_on_completion` under **CLI Flags**. Click **Launch Task**. Verify that `runtime_options.ut_run_seed` is `42` and `runtime_options.agent_model_enabled` is `false` in the task’s `.ucagent/runtime_config.json`.
+To inspect a Single launch and its history, select **Advanced task options → Current Agent model → Disabled** and set `loop`, `tui`, `mcp_server` and `exit_on_completion` to **Off** under **CLI Flags**. Click **Launch Task**. Verify that `runtime_options.ut_run_seed` is `42` and `runtime_options.agent_model_enabled` is `false` in the task’s `.ucagent/runtime_config.json`.
 
 **Execution progress** tracks each task ID and execution ID separately, including Batch and Resume Task submissions. Submitted work may still be queued, preparing or waiting for input. **Verified** requires both a successful outcome and accepted evidence. If a reply is lost, retry the unchanged form to check that submission. Refreshing the page reads confirmed executions from the same management root. **Dismiss** only clears this tab’s tracking list.
 
-Leave **Config Path** blank to use the Multi profile configuration, then `launch.default_args.config`, then the default `config.yaml` search. Relative defaults are resolved from the Master management root before starting the child. A file named `config.yaml` selected as **Other Source** stays a data file. Set **Config Path** explicitly to override the default.
+Select one task file in **Config Path**. If empty, the first declared file wins in this order — `management.target_configs` for the workflow, the selected profile, `management.task_config`, then the project bound at Master startup. A missing selection is an error. Resolve relative declarations from their containing file. Keep external files and their references inside the selected browse root. Within the DUT, mark the file and its local dependencies as **Config**. A `config.yaml` marked **Other Source** stays input data.
 
 The **Backend** list follows the selected mode, workflow, Multi launch profile and **Config Path**. A valid selection is retained when these change. Preview and submission also check the configured default when the backend field is empty. If the backend is unavailable, choose a valid one or correct the configuration.
 
@@ -252,19 +254,20 @@ Use `dut` for the module and `task_name` for an optional task name. Each YAML fi
 
 ### 4.2 Settings and Execution
 
-The form builds CLI controls from `launch.default_args`. Backend and Use Skill inherit the workflow and task configuration by default. Administrators can set explicit defaults and operators can select values on the form. The command preview reuses the executor's command builder. Task paths, client identities and service ports use placeholders until launch. Previewing does not allocate a task ID or create a task directory, and credentials are masked.
+The form submits only edited options. Once the preview is ready, **Inherit** shows the resolved value and source for Skills, context management tools, looping, exit on completion and Single-only TODO switches. Select **Inherit** to clear your override. Configure the interface and services in `management.web` and managed task defaults in `management.task_defaults`. Backend and Use Skill inherit the workflow and task configuration by default. Administrators can set explicit defaults and operators can select values on the form. The command preview reuses the executor's command builder. Task paths, client identities and service ports use placeholders until launch. Previewing does not allocate a task ID or create a task directory, and credentials are masked.
 
 | Control | Effect |
 | --- | --- |
 | **Launch Mode Availability** | Shows availability and the reason for the selected executor. Valid `launch_mode` values are `process`, `docker`, `docker_swarm` and `k8s`. Multi uses `process` only. |
 | **Workspace Base** | Sets the archive extraction location. Web Launch prepares numbered tasks directly under the management root, regardless of this field. |
 | **Master Override** | Adds an extra heartbeat observer for Single at `host:port [access_key]`. The current Master retains scheduling and acceptance. The form disables this field for Multi. |
-| **Force Stage Index** | Uses zero-based stage numbers. Normally leave it blank. Section 3.1 describes the effect of rewinding. |
+| **Web Terminal** and **Web Console** | Select **Inherit** to use the configured service settings, **On** to optionally enter a listening address, or **Off** to disable the service. |
+| **Stage index** (resume) | Uses zero-based stage numbers. Normally leave it blank. Section 3.1 describes the effect of rewinding. |
 | **Extra Args** | Enter one argument per line, with an option and its value on separate lines. Add supplemental task options such as `--log`, a seed or reference files. Dedicated fields and task policy control the application, configuration, execution mode, history, services and identity. Run management commands separately in a terminal. |
 
 Fill in simple preparation fields and required artifacts under **Workflow**. Each artifact needs `task_id`, `client_id` and `path` from an accepted execution. **Advanced task options** accepts workflow settings and complex preparation options as JSON objects.
 
-Single supports configured processes and containers. Container nodes need the task directory mounted at the same absolute path. Keep the reporting listener reachable from the container until the execution ends. Multi runs local Super processes using `launch.profiles`, `management.max_parallel_supers` and named resource capacities in `management.resources`. Preview and submission validate preparation options. Web Multi checks the business configuration against the first dispatch. Restore the original settings or create a new task if they changed.
+Single supports configured processes and containers. Container nodes need the task directory mounted at the same absolute path. Master mounts the external task configuration and each local YAML dependency read-only. Make these files accessible on every execution node. Declare worker environment variables in `deployment.default_env`. The shipped list includes `UC_ENV_CMD_BACKEND_EX_ARGS` and its `_N` and `_C` variants. Keep the reporting listener reachable from the container until the execution ends. Multi runs local Super processes using `management.profiles`, `management.max_parallel_supers` and named resource capacities in `management.resources`. Preview and submission validate preparation options. Web Multi checks the business configuration against the first dispatch. Restore the original settings or create a new task if they changed.
 
 ### 4.3 Parallel Task Limit and Waiting Queue
 
@@ -382,7 +385,7 @@ Scripts can query `GET /api/dashboard?scope=tasks` for managed tasks or `scope=c
 
 1. Task stuck in starting: First check the command and environment variable expansion results
 2. For a failed task, confirm the execution ID and check `failure.phase`, `failure.message` and `failure.next_action`. `evidence_error` records receipt or acceptance problems separately. If a receipt is missing, investigate any startup or execution error first.
-3. Agent not registered: Check --master address, key, and network connectivity
+3. Agent not registered: Check --connect-master address, key, and network connectivity
 4. Task always waiting: Parallel tasks have reached the `management.max_task_count` limit; the queue position is visible in the details page, wait for automatic launch or cancel the task
 
 For `HTTP listeners failed to start`, the error identifies the service and conflicting TCP address or Unix socket path. Automatically generated socket paths fall back to a unique name when occupied; service status and heartbeats report the actual path. An explicitly configured `--sock` path still fails on a conflict, and existing paths are never automatically deleted.
@@ -401,7 +404,7 @@ Management records live in `.ucagent/master_db/management.sqlite3`. See [Task Wo
 
 The left sidebar shows stages, tool call counts, then Agent Status. Each panel scrolls independently. Drag the horizontal separators to adjust panel heights; proportions are saved automatically and Reset UI restores the defaults. Agent Status wraps multiple fields onto each row as space allows.
 
-When the Agent shows **Stages complete · awaiting shutdown**, inspect the results, then click **Finish & verify** and confirm. Return to Tasks for Master’s acceptance decision. See [Runtime Control](10_runtime_control.md) for exit policies.
+When the Agent shows **Stages complete · awaiting finalization**, inspect the results, then click **Finish & verify** and confirm. Return to Tasks for Master’s acceptance decision. See [Runtime Control](10_runtime_control.md) for exit policies.
 
 ### 6.1 Stage Quick Controls
 

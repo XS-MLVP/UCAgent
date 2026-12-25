@@ -257,7 +257,7 @@ async def test_observations():
     copytree(plugin.root / "guide_doc", project / "guide_doc")
     plugins = [LoadedPlugin(plugin, "toffee-ut", "test")]
     resolved = resolve_task_configuration(str(project), "Block", plugins=plugins, applications=["toffee-ut:ut"],
-                                          cfg_override=[{"skill.use_skill": skills}])
+                                          cfg_override=[{"skill.enabled": skills}])
     if skills:
         copy_skill_files(resolved.cfg, str(project), resolved.skill_paths)
     stages = get_root_stage(resolved.cfg, str(project), ReadTextFile(str(project)),
@@ -415,7 +415,7 @@ def test_line_mapping_then_specification_review(project, monkeypatch, documents,
     plugins = [LoadedPlugin(get_plugin(), "toffee-ut", "test")]
     result = resolve_task_configuration(str(project), "Block", plugins=plugins,
                                         applications=["toffee-ut:ut"],
-                                        cfg_override=[{"skill.use_skill": False,
+                                        cfg_override=[{"skill.enabled": False,
                                                        "runtime_options.ut_documents": documents,
                                                        "runtime_options.ut_rtl_dirs": ["inputs/Block.sv"]}])
     stages = get_root_stage(result.cfg, str(project), ReadTextFile(str(project)),

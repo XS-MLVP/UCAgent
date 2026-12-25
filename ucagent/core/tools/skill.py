@@ -289,7 +289,7 @@ class ListSkill(UCTool):
         """
         skills_path = Path(fc.get_workspace_skill_root(self.workspace))
         if not skills_path.exists():
-            raise ValueError(f"Skill directory not found: {skills_path}. You need to start UCAgent with arg(--use-skill) to copy skills into the workspace.")
+            raise ValueError(f"Skill directory not found: {skills_path}. You need to start UCAgent with arg(--skills) to copy skills into the workspace.")
         skills = _list_skills(self.workspace)
 
         if not skills:
@@ -394,7 +394,7 @@ class RunSkillScript(UCTool):
         """
         skills_path = Path(fc.get_workspace_skill_root(self.workspace))
         if not skills_path.exists():
-            return f"Skill directory not found: {skills_path}. You need to start UCAgent with arg(--use-skill) to copy skills into the workspace."
+            return f"Skill directory not found: {skills_path}. You need to start UCAgent with arg(--skills) to copy skills into the workspace."
         skills = _list_skills(self.workspace)
         skill_by_path_name = {skill["name"]: skill for skill in skills}
 

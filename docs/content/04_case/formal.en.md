@@ -6,12 +6,12 @@ Formal (`formal:formal`) verifies RTL properties using SVA and FormalMC; choose 
 ## 1. Setup
 
 - **Input**: Supply `<DUT>.v` or `<DUT>.sv` with all dependencies. The top module name must match the filename stem and use ANSI port declarations. Include a separate `README.md` describing the expected behavior if available. The CLI copies `<DUT>_Doc/` to `<DUT>/Doc/` when present.
-- **ROM initialization files**: When creating a task with `--source`, use filenames for `$readmemh` and `$readmemb` that resolve uniquely inside the original RTL tree. For example, if the directory containing `Adder.sv` also contains `logic/rom.hex`, write `$readmemh("logic/rom.hex", rom)`. Paths that resolve only from the task’s `formal_test/tests/` directory fail during preparation. In Web Launch, preserve the directory structure and label ROM files **Other Source**.
+- **ROM initialization files**: When creating a task with `ucagent run SOURCE`, use filenames for `$readmemh` and `$readmemb` that resolve uniquely inside the original RTL tree. For example, if the directory containing `Adder.sv` also contains `logic/rom.hex`, write `$readmemh("logic/rom.hex", rom)`. Paths that resolve only from the task’s `formal_test/tests/` directory fail during preparation. In Web Launch, preserve the directory structure and label ROM files **Other Source**.
 - **Dependencies**: Source mode discovers Formal automatically. For development outside the checkout, install [matched development wheels](../01_start/00_installation.md#local-wheels). The standalone package requires Python ≥ 3.11 and `UCAgent>=2.6.0,<4.0.0`.
 
 ```bash
 python -m pip install ./ucagent/applications/Formal
-ucagent --validate-plugin formal
+ucagent plugin validate formal
 ```
 
 Actual formal proofs require Huada Empyrean `FormalMC` on `PATH` with an active license; neither the Python package nor the Docker image includes it.
@@ -27,7 +27,7 @@ make formal_Adder
 This prepares `workspace/task-N@Adder@formal@formal/` from `examples/Formal/Adder` and opens the TUI; enter `loop` to begin. Adder's `sum` is intentionally one bit too narrow, so expect a counterexample to diagnose. For your own DUT, run:
 
 ```bash
-ucagent formal ./formal-workspace Adder --source /path/to/Adder --tui
+ucagent run /path/to/Adder --root ./formal-workspace --app formal --ui tui
 ```
 
 ## 3. Checkpoints

@@ -52,13 +52,13 @@ def cli_command(tmp_path, *, human=False, backend="test", require_mcp=False):
     (tmp_path / "DUT").mkdir(exist_ok=True)
     (tmp_path / "DUT/README.md").write_text("# DUT\nTest configuration\n")
     (tmp_path / "runtime_test_backend.py").write_text(BACKEND)
-    config = {'applications': [], 'common': {'agent': {'backend': {'key_name': backend, 'test': {'clss': 'runtime_test_backend.TestBackend'}}, 'langfuse': {'enable': False}, 'loop_settings': {'max_loop_retry': 1, 'retry_delay_start': 0, 'retry_delay_end': 0}}}, 'skill': {'use_skill': False}, 'vmanager': {'llm_suggestion': {'check_fail_refinement': {'enable': False}, 'check_pass_refinement': {'enable': False}}}, 'stage': [{'name': 'review', 'desc': 'Evidence', 'task': ['Verify evidence'], 'need_human_check': human, 'checker': []}]}
+    config = {'applications': [], 'common': {'agent': {'backend': {'key_name': backend, 'test': {'clss': 'runtime_test_backend.TestBackend'}}, 'langfuse': {'enable': False}, 'loop_settings': {'max_loop_retry': 1, 'retry_delay_start': 0, 'retry_delay_end': 0}}}, 'skill': {'enabled': False}, 'vmanager': {'llm_suggestion': {'check_fail_refinement': {'enable': False}, 'check_pass_refinement': {'enable': False}}}, 'stage': [{'name': 'review', 'desc': 'Evidence', 'task': ['Verify evidence'], 'need_human_check': human, 'checker': []}]}
     if require_mcp:
         (tmp_path / "require-mcp").touch()
     path = tmp_path / "runtime.yaml"
     path.write_text(yaml.safe_dump(config))
-    return [sys.executable, str(ROOT / "ucagent.py"), str(tmp_path), "DUT", "--config", str(path),
-            "--no-embed-tools", "--no-history", "--append-py-path", str(tmp_path)]
+    return [sys.executable, str(ROOT / "ucagent.py"), "run", "--standalone", str(tmp_path), "--dut", "DUT", "--config", str(path),
+            "--embed-tools", "off", "--no-history", "--append-py-path", str(tmp_path)]
 
 
 def run_cli(command, *, input=None):
@@ -101,21 +101,29 @@ def test_real_cli_human_wait_without_control_returns_nonzero(tmp_path):
 
 def test_real_cli_initial_commands_work_without_entering_console(tmp_path):
     """User initialization is sequential and runs before the default model action."""
-    result = run_cli(cli_command(tmp_path, backend="langchain") + ["--icmd", "shell printf ready > initial.txt", "--icmd", "shutdown"])
+    result = run_cli(cli_command(tmp_path, backend="langchain") + ["--icmd", "shell printf ready > initial.txt", "--icmd", "stop"])
     assert result.returncode == 0, result.stdout + result.stderr
     assert (tmp_path / "initial.txt").read_text() == "ready"
 
 
-def test_real_cli_console_can_query_and_quit(tmp_path):
-    """Human console stdin uses the registry and exits through the common host."""
-    result = run_cli(cli_command(tmp_path, backend="langchain") + ["--human"], input="pwd\nquit\n")
+def test_real_cli_console_can_query_and_quit(tmp_path, monkeypatch):
+    """A standalone CLI keeps its private command endpoint until the execution stops."""
+    from ucagent.interfaces.server.workspace_client import WorkspaceClient
+    monkeypatch.setenv("HOME", str(tmp_path.parent / "standalone-home"))
+    result = run_cli(cli_command(tmp_path, backend="langchain") + ["--ui", "console"], input="pwd\nquit\n")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "cwd:" in result.stdout
+    client = WorkspaceClient(tmp_path)
+    try:
+        assert "cwd:" in result.stdout
+        assert "Reattach with ucagent attach --path" in result.stderr
+        assert client.snapshot()["instance"] == "ready"
+    finally:
+        client.request("cmd", body={"cmd": "stop"})
 
 
 def test_real_cli_mcp_is_ready_before_backend_and_closes_on_completion(tmp_path):
     """External-backend prerequisites use the actual ready port before any model work."""
-    command = cli_command(tmp_path, require_mcp=True) + ["--mcp-server", "--mcp-server-port", "0", "--exit-on-completion", "--loop"]
+    command = cli_command(tmp_path, require_mcp=True) + ["--mcp", "full", "--mcp-port", "0", "--exit-on-completion", "--loop"]
     result = run_cli(command)
     assert result.returncode == 0, result.stdout + result.stderr
     assert int((tmp_path / "ready-port").read_text()) > 0
@@ -127,7 +135,7 @@ def test_real_cli_headless_http_review_complete_exit(tmp_path):
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
-    command = cli_command(tmp_path, human=True) + ["--export-cmd-api", f"127.0.0.1:{port}", "--exit-on-completion", "--loop"]
+    command = cli_command(tmp_path, human=True) + ["--cmd-api", "--cmd-listen", f"127.0.0.1:{port}", "--exit-on-completion", "--loop"]
     logfile = tmp_path / "cli.log"
     with logfile.open("w") as output:
         process = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output, stderr=output)
@@ -160,11 +168,11 @@ def test_real_cli_headless_http_review_complete_exit(tmp_path):
 
 
 def test_real_cli_tui_returns_to_console_and_quits(tmp_path, wait_for_pty_exit):
-    """The default --tui entrypoint detaches into Console and closes through explicit shutdown."""
+    """The default --ui tui entrypoint detaches into Console and closes through explicit shutdown."""
     import pty
     import select
     master, slave = pty.openpty()
-    process = subprocess.Popen(cli_command(tmp_path, backend="langchain") + ["--tui"], cwd=ROOT,
+    process = subprocess.Popen(cli_command(tmp_path, backend="langchain") + ["--ui", "tui"], cwd=ROOT,
         stdin=slave, stdout=slave, stderr=slave, env={**os.environ, "TERM": "xterm-256color"})
     os.close(slave)
     received = bytearray()
@@ -179,7 +187,7 @@ def test_real_cli_tui_returns_to_console_and_quits(tmp_path, wait_for_pty_exit):
             assert time.monotonic() < deadline, received.decode(errors="replace")[-4000:]
             if select.select([master], [], [], 0.1)[0]:
                 received.extend(os.read(master, 65536))
-        os.write(master, b"shutdown\n")
+        os.write(master, b"stop\n")
         wait_for_pty_exit(process, master, received)
     finally:
         if process.poll() is None:
@@ -222,7 +230,7 @@ def test_real_cli_tui_streaming_loop_starts_with_output_capture(tmp_path, wait_f
         '        Path(self.vagent.workspace, "tui-model-started").write_text("ready")\n'
         '        manager = self.vagent.stage_manager'))
     master, slave = pty.openpty()
-    process = subprocess.Popen(command + ["-s", "-hm", "--tui", "-l"], cwd=ROOT,
+    process = subprocess.Popen(command + ["--stream", "--ui", "tui", "--loop"], cwd=ROOT,
                                stdin=slave, stdout=slave, stderr=slave,
                                env={**os.environ, "TERM": "xterm-256color"})
     os.close(slave)
@@ -249,7 +257,7 @@ def test_real_cli_tui_streaming_loop_starts_with_output_capture(tmp_path, wait_f
         read_until(alt_screen_exit)
         read_until(b"FIRST_TUI_OUTPUT")
         read_until(b"(UnityChip) ", start=received.index(alt_screen_exit))
-        os.write(master, b"shutdown\n")
+        os.write(master, b"stop\n")
         wait_for_pty_exit(process, master, received)
     finally:
         if process.poll() is None:
@@ -270,7 +278,7 @@ def test_real_cli_service_queries_do_not_probe_main_model(tmp_path):
     config["common"]["agent"]["openai"] = {"api_mode": "invalid-test-protocol"}
     path.write_text(yaml.safe_dump(config))
     logfile = tmp_path / "service.log"
-    command += ["--mcp-server", "--mcp-server-port", "0", "--export-cmd-api", f"127.0.0.1:{port}"]
+    command += ["--mcp", "full", "--mcp-port", "0", "--cmd-api", "--cmd-listen", f"127.0.0.1:{port}"]
     with logfile.open("w") as output:
         process = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output, stderr=output)
         try:
@@ -289,7 +297,7 @@ def test_real_cli_service_queries_do_not_probe_main_model(tmp_path):
                 assert state["execution"] == "idle"
                 response = client.post("/api/cmd", json={"cmd": "status", "session_id": "operator"})
                 assert response.status_code == 200, response.text
-                response = client.post("/api/cmd", json={"cmd": "shutdown", "session_id": "operator"})
+                response = client.post("/api/cmd", json={"cmd": "stop", "session_id": "operator"})
                 assert response.status_code == 200, response.text
             process.wait(timeout=10)
             assert process.returncode == 0, logfile.read_text()

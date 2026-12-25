@@ -58,7 +58,7 @@ def test_workspace_paths_and_exclusive_execution(tmp_path, monkeypatch, mode):
     for name in ('A', 'B'):
         project = (single_workspace(tmp_path, "DUT", "toffee-ut:ut", name) if mode == 'single'
                    else tmp_path / name)
-        args = [*(['global'] if mode == 'multi' else []), str(project), 'DUT', '--agent-mode', mode, '--config', str(config), '--log']
+        args = [*(['global', '--root', str(project), '--ui', 'tui'] if mode == 'multi' else ['run', '--standalone', str(project), '--dut', 'DUT']), '--config', str(config), '--log']
         request = LaunchRequest(**parse_launch_options(get_args(args)))
         with ExitStack() as cleanup:
             prepared, _, _ = prepare_launch(request, cleanup=cleanup)
@@ -81,7 +81,7 @@ def test_master_uses_persistent_default_and_separate_control_state(tmp_path, mon
     """The management process never writes a single project's execution checkpoint."""
     monkeypatch.chdir(tmp_path)
     from ucagent.launcher.management import management_request
-    request = management_request(get_args(["--as-master"]))
+    request = management_request(get_args(["master"]))
     assert request.root == tmp_path / "workspace"
     assert not request.root.exists()
     assert read_workspace_identity(tmp_path / 'workspace') is None
@@ -91,8 +91,7 @@ def test_master_uses_persistent_default_and_separate_control_state(tmp_path, mon
 def web_master(tmp_path):
     """Serve authenticated task APIs using isolated management storage."""
     server = MasterApiServer(workspace=str(tmp_path / 'manager'), host='127.0.0.1', port=0, sock='',
-        password='test-password', cfg=Config({'launch': {'file_browser_roots': [str(tmp_path)],
-            'default_args': {'launch_mode': ['process']}}}))
+        password='test-password', cfg=Config({'management': {'file_browser_roots': [str(tmp_path)]}, 'deployment': {'launch_mode': ['process']}}))
     with TestClient(server._app) as client:
         client.auth = ('', 'test-password')
         yield server, client
@@ -308,7 +307,7 @@ def test_web_inherits_safe_cli_launch_selection(web_master, tmp_path, monkeypatc
     root = single_workspace(Path(server.workspace), workflow='toffee-ut:ut')
     config = tmp_path / 'cli.yaml'
     config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: langchain\n')
-    request = LaunchRequest(**parse_launch_options(get_args([str(root), 'DUT', '--config', str(config)])))
+    request = LaunchRequest(**parse_launch_options(get_args(['run', '--standalone', str(root), '--dut', 'DUT', '--config', str(config)])))
     prepare_launch(request)
     data = read_workspace_identity(root)
     assert data['launch']['config'] == str(config)
@@ -319,7 +318,7 @@ def test_web_inherits_safe_cli_launch_selection(web_master, tmp_path, monkeypatc
     assert received['config'] == str(config) and received['applications'] == []
 
 
-@pytest.mark.parametrize("plugin_root", ["../plugin", "{WORKSPACE}/../plugin"])
+@pytest.mark.parametrize("plugin_root", ["../../plugin", "{WORKSPACE}/../plugin"])
 def test_web_resolves_applications_from_project_configuration(web_master, process_fixture, plugin_root):
     """A local CLI workflow opens in Web without adding its plugin to the manager config."""
     server, _ = web_master
@@ -346,7 +345,7 @@ def test_global_sources_are_separate_from_workspace_storage(tmp_path, monkeypatc
     for name in ('workspace', 'workspace_B'):
         root = tmp_path / name
         request = LaunchRequest(**parse_launch_options(get_args([
-            'global', str(root), '--agent-mode', 'multi', '--config', str(config)])))
+            'global', '--root', str(root), '--ui', 'tui', '--config', str(config)])))
         with ExitStack() as cleanup:
             prepared, _, _ = prepare_launch(request, cleanup=cleanup)
             roots = prepared.cfg.get_value('management.workspace_roots')
@@ -366,11 +365,11 @@ def test_real_global_prepares_external_source_in_project(process_fixture):
     source = workspace.parent / 'examples/DUT'
     source.mkdir(parents=True)
     (workspace / 'DUT.v').rename(source / 'DUT.v')
-    command = [sys.executable, str(ROOT / 'ucagent.py'), 'global', str(workspace), '--agent-mode', 'multi',
-        '--config', str(config), '--exit-on-completion', '--no-embed-tools',
-        '--override', 'launch.catalog.application_selectors=' + json.dumps([str(plugin)]),
-        '--override', 'launch.catalog.allowed_workflows=["multi-evidence:verify"]',
-        '--loop-msg', 'Verify examples/DUT using the evidence workflow']
+    command = [sys.executable, str(ROOT / 'ucagent.py'), 'global', '--root', str(workspace),
+        '--config', str(config), '--exit-on-completion', '--embed-tools', 'off',
+        '--override', 'management.catalog.application_selectors=' + json.dumps([str(plugin)]),
+        '--override', 'management.catalog.allowed_workflows=["multi-evidence:verify"]',
+        '--message', 'Verify examples/DUT using the evidence workflow']
     result = subprocess.run(command, cwd=workspace.parent, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout[-6000:] + result.stderr[-6000:]
     assert not (workspace / 'DUT.v').exists() and not (workspace / 'DUT').exists()
@@ -389,7 +388,7 @@ def test_configured_source_roots_replace_launch_directory(tmp_path, monkeypatch)
     outside.mkdir(parents=True)
     config = tmp_path / 'config.yaml'
     config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: langchain\n')
-    request = LaunchRequest(**parse_launch_options(get_args(['global', str(root), '--agent-mode', 'multi',
+    request = LaunchRequest(**parse_launch_options(get_args(['global', '--root', str(root), '--ui', 'tui',
         '--config', str(config), '--override', 'management.workspace_roots=' + json.dumps([str(allowed)])])))
     prepared, _, _ = prepare_launch(request)
     roots = prepared.cfg.get_value('management.workspace_roots')
@@ -407,11 +406,11 @@ def test_master_observes_stops_and_reopens_cli_single_in_place(tmp_path, monkeyp
     config = tmp_path / "offline.yaml"
     config.write_text("applications: []\ntemplate: null\nstage: []\ncommon:\n  agent:\n    backend:\n"
                       "      key_name: langchain\n    langfuse:\n      enable: false\n")
-    args = [sys.executable, str(ROOT / "ucagent.py"), str(single), "DUT", "--config", str(config),
-            "--backend", "langchain", "--no-embed-tools", "--export-cmd-api", "127.0.0.1:0"]
+    args = [sys.executable, str(ROOT / "ucagent.py"), "run", "--standalone", str(single), "--dut", "DUT", "--config", str(config),
+            "--backend", "langchain", "--embed-tools", "off", "--cmd-api", "--cmd-listen", "127.0.0.1:0"]
     log = tmp_path / "cli.log"
     server = MasterApiServer(workspace=str(root), host="127.0.0.1", port=0, sock="",
-        cfg=Config({"launch": {"file_browser_roots": [], "default_args": {"launch_mode": ["process"]}}}))
+        cfg=Config({'management': {'file_browser_roots': []}, 'deployment': {'launch_mode': ['process']}}))
     key = workspace_task_id(single)
     relaunched = None
     with log.open("w") as output:
@@ -441,7 +440,7 @@ def test_master_observes_stops_and_reopens_cli_single_in_place(tmp_path, monkeyp
             server._discover_singles()
             assert client.task(key)["process_status"] == "stopped"
             relaunched = server._run_relaunch({"task_id": key, "expected_client_id": first["client_id"],
-                                               "loop": False, "no_embed_tools": True})
+                                               "loop": False, "embed_tools": "off"})
             assert relaunched["client_id"] != first["client_id"]
             assert relaunched["agent_role"] == "single" and relaunched["workspace_dir"] == str(single)
             deadline = time.monotonic() + 25
@@ -482,32 +481,32 @@ def test_reopen_inherits_workflow_and_root_settings(tmp_path):
     """Reopening Formal keeps its declared workflow and loads overrides in task order."""
     root = tmp_path / "manager"
     (root / ".ucagent").mkdir(parents=True)
-    (root / ".ucagent/setting.yaml").write_text("vmanager:\n  checker_repeat_failures: 7\n")
-    def launch(path, *args):
+    (root / ".ucagent/setting.yaml").write_text("management:\n  task_defaults:\n    vmanager:\n      checker_repeat_failures: 7\n")
+    def launch(path, *args, source=None):
         """Resolve a real CLI launch without running an Agent."""
-        request = LaunchRequest(**parse_launch_options(get_args([str(path), "Adder", "--backend", "langchain", *args])))
+        request = LaunchRequest(**parse_launch_options(get_args(["run", str(source), "--root", str(path), "--dut", "Adder", "--backend", "langchain", *args] if source else ["run", "--standalone", str(path), "--dut", "Adder", "--backend", "langchain", *args])))
         with ExitStack() as cleanup:
             return prepare_launch(allocated_launch(request), cleanup=cleanup)[0]
-    prepared = launch(root, "--application", "formal:formal", "--source", str(ROOT / "examples/Adder"))
+    prepared = launch(root, "--app", "formal:formal", source=ROOT / "examples/Adder")
     target = Path(prepared.workspace)
     assert prepared.cfg.get_value("vmanager.checker_repeat_failures") == 7
     (target / ".ucagent/setting.yaml").write_text("vmanager:\n  checker_repeat_failures: 16\n")
     resumed = launch(target)
     assert resumed.workflow_ref == "formal:formal" and resumed.cfg.get_value("vmanager.checker_repeat_failures") == 16
     with pytest.raises(ValueError, match="does not match"):
-        launch(target, "--application", "toffee-ut:ut")
+        launch(target, "--app", "toffee-ut:ut")
     assert read_workspace_identity(target)["launch"]["applications"] == ["formal:formal"]
     source = tmp_path / "empty"
     source.mkdir()
     with pytest.raises(RuntimeError, match="preparation failed"):
-        launch(root, "--application", "formal:formal", "--source", str(source))
+        launch(root, "--app", "formal:formal", source=source)
     partial = next(root.glob("task-2@*"))
     with pytest.raises(ValueError, match="incomplete"):
         launch(partial)
     cfg = tmp_path / "empty.yaml"
     cfg.write_text("applications: []\ntemplate: null\nstage: []\n")
     with pytest.raises(ValueError, match="requires an application"):
-        launch(root, "--source", str(source), "--config", str(cfg))
+        launch(root, "--config", str(cfg), source=source)
 
 
 def test_deleted_single_stays_removed_after_discovery(web_master, monkeypatch, tmp_path):
@@ -531,15 +530,15 @@ def test_single_preserves_relative_management_plugin_roots(process_fixture, monk
     root, plugin, _ = process_fixture
     (root / ".ucagent").mkdir()
     (root / ".ucagent/setting.yaml").write_text(
-        f"plugin:\n  search_paths: [../{plugin.name}]\napplications: [multi-evidence:verify]\n")
+        f"plugin:\n  search_paths: [../../{plugin.name}]\napplications: [multi-evidence:verify]\n")
     monkeypatch.chdir(root.parent)
     request = LaunchRequest(**parse_launch_options(get_args([
-        str(root), "DUT", "--source", str(root), "--backend", "langchain"])))
+        "run", str(root), "--root", str(root), "--dut", "DUT", "--backend", "langchain"])))
     with ExitStack() as cleanup:
         task = prepare_launch(allocated_launch(request), cleanup=cleanup)[0]
     assert task.workflow_ref == "multi-evidence:verify"
     monkeypatch.chdir(task.workspace)
-    request = LaunchRequest(**parse_launch_options(get_args([task.workspace, "DUT", "--backend", "langchain"])))
+    request = LaunchRequest(**parse_launch_options(get_args(["run", "--standalone", task.workspace, "--dut", "DUT", "--backend", "langchain"])))
     with ExitStack() as cleanup:
         resumed = prepare_launch(request, cleanup=cleanup)[0]
     assert resumed.workflow_ref == task.workflow_ref
@@ -556,8 +555,8 @@ def test_in_place_adoption_keeps_primary_workflow(tmp_path, monkeypatch):
     (target / "Adder").mkdir()
     (target / "Adder/Adder.v").write_text("module Adder; endmodule")
     (target / "Adder/README.md").write_text("Adder")
-    for extra, workflow in (([], "ut"), (["--application", "toffee-ut:adopt"], "adopt"), ([], "ut")):
-        args = get_args([str(target), "Adder", "--backend", "langchain", "--no-embed-tools", *extra])
+    for extra, workflow in (([], "ut"), (["--app", "toffee-ut:adopt"], "adopt"), ([], "ut")):
+        args = get_args(["run", "--standalone", str(target), "--dut", "Adder", "--backend", "langchain", "--embed-tools", "off", *extra])
         with ExitStack() as cleanup:
             task = prepare_launch(LaunchRequest(**parse_launch_options(args)), cleanup=cleanup)[0]
             assert task.workflow_ref == f"toffee-ut:{workflow}"

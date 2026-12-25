@@ -11,13 +11,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from ucagent.core.task.launch import MasterApiSettings, LaunchConfiguration
 from ucagent.util.config import CONFIG_METADATA, Config, flatten_config_values
 from ucagent.util.viewer_settings import XpraSettings, validate_viewers
 
 
 CONFIG_SECTIONS = frozenset({
-    "agent_run", "cmd_api", "common", "guide_doc", "hist_ignore_pattern", "hooks", "init_cmds",
-    "lang", "global", "management", "launch", "markdown", "master_api", "mcp_server", "multi", "plugin", "runtime_options",
+    "agent_run", "services", "logging", "history", "ui", "common", "guide_doc", "hist_ignore_pattern", "hooks", "init_cmds",
+    "lang", "global", "management", "deployment", "markdown", "multi", "plugin", "runtime_options",
     "single", "skill", "template", "template_overwrite", "tools", "tui", "un_write_dirs", "vibe_coding",
     "vmanager", "write_dirs", "mission", "applications", "workflow_config_file", "output", "stage", "manager_tools", "include",
     "seed", "_temp_cfg", "ex_tools",
@@ -33,8 +34,8 @@ class StrictSettings(BaseModel):
 class SkillSettings(StrictSettings):
     """Skill availability and optional stage-independent guidance."""
 
-    use_skill: bool = True
-    extra_skill_path: str = ""
+    enabled: bool = True
+    extra_path: str = ""
     max_skill_list_count: int = Field(default=15, ge=0)
     enable_skill_list: list[str] = Field(default_factory=list)
     disable_skill_list: list[str] = Field(default_factory=list)
@@ -80,6 +81,7 @@ class McpSettings(StrictSettings):
     """MCP startup declarations."""
 
     host: str = ""
+    mode: Literal["full", "restricted", "off"] = "off"
     port: int = Field(default=5000, ge=-1, le=65535)
     init_prompt: str = ""
 
@@ -96,6 +98,7 @@ class GeneratedTool(StrictSettings):
 class ToolSettings(StrictSettings):
     """Framework-owned tool filters and generated registrations."""
 
+    context_management: bool = False
     selected_tools: list[str] = Field(default_factory=list)
     ignore_tools: list[str] = Field(default_factory=list)
     mcp_only: bool = False
@@ -121,11 +124,9 @@ class GuideSettings(StrictSettings):
 
 
 class DisplaySettings(StrictSettings):
-    """Terminal layout dimensions."""
+    """Terminal demo commands, independent of live pane dimensions."""
 
-    task_width: int = 84
-    console_height: int = 13
-    status_height: int = 7
+    demo_cmds: list[str] = Field(default_factory=list)
 
 
 class MarkdownSettings(StrictSettings):
@@ -151,6 +152,7 @@ class CommandServiceSettings(StrictSettings):
     """Validate service options before starting any network listeners."""
 
     host: str = ""
+    enabled: bool = False
     port: int = Field(default=8765, ge=0, le=65535)
     waveform_viewers: dict[str, dict[str, Any]] = Field(default_factory=dict)
     xpra: XpraSettings = Field(default_factory=XpraSettings)
@@ -163,12 +165,45 @@ class CommandServiceSettings(StrictSettings):
         return value
 
 
+class TerminalSettings(StrictSettings):
+    enabled: bool = False
+    host: str = "127.0.0.1"
+    port: int = Field(default=0, ge=0, le=65535)
+
+
+class ServiceSettings(StrictSettings):
+    cmd: CommandServiceSettings = Field(default_factory=CommandServiceSettings)
+    mcp: McpSettings = Field(default_factory=McpSettings)
+    master: MasterApiSettings = Field(default_factory=MasterApiSettings)
+    web_console: TerminalSettings = Field(default_factory=TerminalSettings)
+    web_terminal: TerminalSettings = Field(default_factory=TerminalSettings)
+
+
+class InterfaceSettings(StrictSettings):
+    mode: Literal["none", "console", "tui", "web"] | None = None
+    stream: bool = False
+
+
+class LogSettings(StrictSettings):
+    enabled: bool = False
+    file: str | None = None
+    message_file: str | None = None
+
+
+class HistorySettings(StrictSettings):
+    enabled: bool = True
+
+
 class FrameworkSettings(StrictSettings):
     """Check framework-owned subtrees without inserting defaults into sparse patches."""
 
     guide_doc: GuideSettings = Field(default_factory=GuideSettings)
     tui: DisplaySettings = Field(default_factory=DisplaySettings)
-    cmd_api: CommandServiceSettings = Field(default_factory=CommandServiceSettings)
+    services: ServiceSettings = Field(default_factory=ServiceSettings)
+    ui: InterfaceSettings = Field(default_factory=InterfaceSettings)
+    history: HistorySettings = Field(default_factory=HistorySettings)
+    logging: LogSettings = Field(default_factory=LogSettings)
+    deployment: LaunchConfiguration = Field(default_factory=LaunchConfiguration)
     markdown: MarkdownSettings = Field(default_factory=MarkdownSettings)
     mission: MissionSettings = Field(default_factory=MissionSettings)
     vibe_coding: VibeSettings = Field(default_factory=VibeSettings)
@@ -176,7 +211,6 @@ class FrameworkSettings(StrictSettings):
     skill: SkillSettings = Field(default_factory=SkillSettings)
     plugin: PluginSettings = Field(default_factory=PluginSettings)
     vmanager: ManagerSettings = Field(default_factory=ManagerSettings)
-    mcp_server: McpSettings = Field(default_factory=McpSettings)
     tools: ToolSettings = Field(default_factory=ToolSettings)
     seed: int | None = None
     manager_tools: list[str] = Field(default_factory=list)
@@ -203,6 +237,7 @@ def validate_task_layer(cfg, patch, origin):
                 raise ValueError("runtime_options must be a mapping")
             if type(runtime.get_value("agent_model_enabled", True)) is not bool:
                 raise ValueError("runtime_options.agent_model_enabled must be a boolean")
+        validate_domains(cfg, touched)
         if "stage" in touched and cfg.has_attr("stage"):
             stage_declarations(cfg.stage, partial=True)
     except ValueError as exc:
@@ -248,7 +283,6 @@ class CLISettings(StrictSettings):
 class SummarySettings(StrictSettings):
     """Independent token and message limits for conversation compression."""
 
-    context_management_strategy: Literal["TrimAndSummaryMiddleware"] = "TrimAndSummaryMiddleware"
     max_tokens: int | None = Field(default=None, ge=0)
     model_context_size: int = Field(default=204800, gt=0)
     max_summary_tokens: int = Field(default=8192, gt=0)
@@ -267,7 +301,6 @@ class SummarySettings(StrictSettings):
 def initialize_message_limits(agent):
     """Use the same resolved execution limits in a primary Agent and every Sub."""
     settings = SummarySettings.model_validate(plain(agent.cfg.get_value("agent.conversation_summary", {})))
-    agent.context_management_strategy = settings.context_management_strategy
     for key, value in settings.limits().items():
         setattr(agent, key, value)
 
@@ -358,10 +391,45 @@ class DirectSettings(StrictSettings):
 class LaunchSettings(StrictSettings):
     """Optional startup choices resolved after workflow selection."""
 
-    no_embed_tools: bool | None = None
+    embed_tools: Literal["auto", "on", "off"] = "auto"
     loop: bool = False
     loop_msg: str | None = None
     exit_on_completion: bool = False
+
+
+def validate_domains(cfg, touched):
+    """Check each updated domain before the next file or override is merged."""
+    from ucagent.core.multi_agent.super_agent.contracts import DelegationSettings, SubProfile
+    from ucagent.core.orchestration.session_contracts import GlobalPolicy
+    from ucagent.core.task.profiles import ManagementPolicy, WorkflowLaunchProfile
+    from ucagent.core.task.catalog import CatalogSettings
+
+    if "runtime_options" in touched:
+        agent_scope(cfg)
+        required = cfg.get_value("runtime_options.required_mcp_tools", [])
+        if not isinstance(required, list) or not all(isinstance(item, str) and item.strip() for item in required):
+            raise ValueError("runtime_options.required_mcp_tools must be a list of tool names")
+    if "management" in touched:
+        policy = ManagementPolicy.from_config(cfg)
+        CatalogSettings.model_validate(policy.catalog)
+        for profile in policy.profiles.values():
+            WorkflowLaunchProfile.model_validate(profile)
+        from ucagent.core.configuration.resolver import validate_defaults
+        validate_defaults(policy)
+    if "global" in touched:
+        GlobalPolicy.model_validate(plain(cfg.get_value("global.policy", {})))
+    for scope in ("single", "global", "common", "multi.super", "multi.sub"):
+        if scope.split(".")[0] not in touched:
+            continue
+        agent_patch(cfg.get_value(scope + ".agent", {}))
+        LaunchSettings.model_validate(plain(cfg.get_value(scope + ".execution", {})))
+    if "single" in touched:
+        DirectSettings.model_validate(plain(cfg.get_value("single.direct", {})))
+    if "multi" in touched:
+        if cfg.get_value("multi.super.delegation") is not None:
+            DelegationSettings.model_validate(plain(cfg.get_value("multi.super.delegation")))
+        for profile in plain(cfg.get_value("multi.sub.profiles", {})).values():
+            SubProfile.model_validate(profile)
 
 
 def validate_scopes(cfg, *, config_sections=()):
@@ -376,15 +444,13 @@ def validate_scopes(cfg, *, config_sections=()):
                            "plugin business sections must be declared by the plugin.")
     from ucagent.core.multi_agent.super_agent.contracts import DelegationSettings, SubProfile
     from ucagent.core.task.catalog import CatalogSettings
-    from ucagent.core.task.launch import DeploymentSettings
     from ucagent.core.task.profiles import ManagementPolicy, WorkflowLaunchSettings
-    DeploymentSettings(master_api=plain(cfg.get_value("master_api", {})), launch=plain(cfg.get_value("launch", {})))
     scopes = {
-        "common": {"agent"}, "single": {"agent", "direct", "launch"},
+        "common": {"agent"}, "single": {"agent", "direct", "execution"},
         "multi": {"super", "sub"},
-        "global": {"agent", "policy", "prompts", "launch"},
+        "global": {"agent", "policy", "prompts", "execution"},
         "global.policy": {"allowed_workflows", "max_parallel_supers", "max_runs_per_request"},
-        "multi.super": {"agent", "delegation", "prompt", "launch"},
+        "multi.super": {"agent", "delegation", "prompt", "execution"},
         "multi.sub": {"agent", "profiles", "prompt"},
         "agent_run": {"agent_role", "task_id", "workspace_id", "client_id", "result_path", "resume"},
     }
@@ -397,7 +463,7 @@ def validate_scopes(cfg, *, config_sections=()):
     unknown_options = set(runtime) - declared
     if unknown_options:
         raise ValueError("Unknown runtime_options fields: " + ", ".join(sorted(unknown_options)))
-    agent_scope(cfg)
+    validate_domains(cfg, set(cfg.as_dict()))
     for path, fields in scopes.items():
         value = plain(cfg.get_value(path, {}))
         if not isinstance(value, dict):
@@ -406,8 +472,8 @@ def validate_scopes(cfg, *, config_sections=()):
             raise ValueError(f"Unknown {path} fields: {', '.join(sorted(unknown))}")
         if "agent" in value:
             agent_patch(value["agent"])
-        if "launch" in value:
-            LaunchSettings.model_validate(value["launch"])
+        if "execution" in value:
+            LaunchSettings.model_validate(value["execution"])
     DirectSettings.model_validate(plain(cfg.get_value("single.direct", {})))
     threshold = cfg.get_value("vmanager.checker_repeat_failures", 8)
     if type(threshold) is not int or not 1 <= threshold <= 100:
@@ -423,9 +489,11 @@ def validate_scopes(cfg, *, config_sections=()):
         SubProfile.model_validate(value)
         if unsupported & value.get("agent", {}).keys():
             raise ValueError("Sub profile agent settings do not support loop_settings or embed")
-    CatalogSettings.model_validate(plain(cfg.get_value("launch.catalog", {})))
+    CatalogSettings.model_validate(plain(cfg.get_value("management.catalog", {})))
     policy = ManagementPolicy.from_config(cfg)
-    if cfg.get_value("launch.profiles") is not None:
+    from ucagent.core.configuration.resolver import validate_defaults
+    validate_defaults(policy)
+    if cfg.get_value("management.profiles") is not None:
         WorkflowLaunchSettings.from_config(cfg, policy)
 
 
@@ -459,7 +527,7 @@ def scope_path(scope):
 def launch_settings(cfg):
     """Read launch policy from the selected scope after configuration loading."""
     scope = cfg.__dict__.get("_execution_scope") or agent_scope(cfg)
-    path = scope_path(scope) + ".launch"
+    path = scope_path(scope) + ".execution"
     values = plain(cfg.get_value(path, {}))
     default_source = str(Path(__file__).resolve().parents[2] / "setting.yaml")
     explicit_loop = any("loop" in layer["values"] and layer["source"] != default_source
@@ -477,7 +545,7 @@ def agent_patch(value):
 def worker_scopes(agent_mode):
     """Limit inherited settings to the roles that can execute this workflow."""
     if agent_mode == "single":
-        return ("common.agent", "single.agent", "single.direct", "single.launch")
+        return ("common.agent", "single.agent", "single.direct", "single.execution")
     if agent_mode == "multi":
         return ("common.agent", "multi.super", "multi.sub")
     raise ValueError("Choose single or multi for a workflow worker")
@@ -491,7 +559,10 @@ def child_launch_config(cfg, agent_mode):
     # plus operator overrides explicitly addressed to Single.
     paths = scopes if agent_mode == "multi" else ("common.agent",)
     for layer in cfg.__dict__.get("_config_layers", [{"source": "programmatic configuration", "kind": "file", "values": cfg.as_dict()}]):
-        if layer["kind"] == "override":
+        source = Path(layer["source"])
+        package = Path(__file__).resolve().parents[2]
+        if (layer["kind"] == "override" or source == package / "setting.yaml"
+                or source == Path.home() / ".ucagent/setting.yaml" or source.parent == package / "core/locales"):
             continue
         values = Config()
         original = Config(layer["values"])
@@ -540,6 +611,15 @@ def scope_declarations(cfg, path):
     return declarations
 
 
+def agent_paths(scope):
+    """Ordered YAML declaration paths for a role's effective agent settings."""
+    paths = ["common.agent"]
+    if scope == "sub":
+        paths.append("multi.super.agent")
+    paths.append(scope_path(scope) + ".agent")
+    return paths
+
+
 def resolve_agent_config(cfg, scope=None, *, profile_agent=None):
     """Resolve ordered declarations into one independent runtime execution projection."""
     validate_scopes(cfg)
@@ -559,11 +639,8 @@ def resolve_agent_config(cfg, scope=None, *, profile_agent=None):
     result = Config(deepcopy(data))
     if templates is not None:
         result._temp_cfg = deepcopy(templates)
-    paths = ["common.agent"]
-    if scope == "sub":
-        paths.append("multi.super.agent")
-    paths.append(scope_path(scope) + ".agent")
-    declarations = [{**layer, "path": path} for path in paths for layer in scope_declarations(cfg, path)]
+    declarations = [{**layer, "path": path} for path in agent_paths(scope)
+                    for layer in scope_declarations(cfg, path)]
     if profile_agent is not None:
         declarations.append({"path": "profile.agent", "source": "profile.agent", "values": profile_agent})
     provider = next((layer["values"]["model_type"] for layer in reversed(declarations)
@@ -604,21 +681,53 @@ def execution_config(cfg):
     return cfg if cfg.__dict__.get("_execution_resolved") else resolve_agent_config(cfg)
 
 
+def _command_argument_source(resolved, declarations, key, value):
+    """Describe command argument precedence without exposing the command or reading the environment."""
+    field = key.split(".", 1)[1]
+    backend = resolved.get_value("agent.backend.key_name")
+    specific = f"backend.{backend}.args.{field}"
+    origins = resolved.__dict__.get("_execution_origins", {})
+    winner = specific if specific in origins else key
+    selected = resolved.get_value("agent." + winner, value)
+    detail = {"cleared": selected == "", "overridden": winner != key}
+    if winner != key:
+        detail["overridden_by"] = {"field": "agent." + winner, **origins[winner]}
+    history = []
+    environment = resolved.__dict__.get("_config_environment", {})
+    for target in dict.fromkeys([key, winner]):
+        for path in agent_paths(resolved.__dict__["_execution_scope"]):
+            name = path + "." + target
+            for source in declarations.get(name, ()):
+                variables = environment.get(source, {}).get(name, {})
+                history.append({"field": name, "source": source, "environment": variables})
+    if history:
+        detail["declarations"] = history
+        detail["overridden"] = len(history) > 1 or winner != key
+    return detail
+
+
 def execution_rows(resolved):
     """Describe effective execution values without exposing provider or arbitrary client secrets."""
     origins = resolved.__dict__.get("_execution_origins", {})
     scope = resolved.__dict__.get("_execution_scope")
+    declarations = {}
+    for layer in resolved.__dict__.get("_config_layers", ()):
+        for path in flatten_config_values(layer["values"]):
+            if ".agent.cli_backend." in path or ".agent.backend." in path:
+                declarations.setdefault(path, []).append(layer["source"])
     rows = []
     for key, value in flatten_config_values(resolved.agent.as_dict()).items():
         group, _, field = key.partition(".")
         safe_provider_fields = {"model_name", "max_tokens", "api_mode", "responses_probe_timeout",
                                 "reasoning_effort", "temperature", "top_p", "dims"}
-        sensitive = (group in {"openai", "anthropic", "google_genai", "embed"} and field not in safe_provider_fields
+        sensitive = (group in {"connection", "openai", "anthropic", "google_genai", "embed"} and field not in safe_provider_fields
                      or group == "langfuse" and field != "enable"
                      or group == "backend" and key != "backend.key_name"
                      or group == "cli_backend" and field != "context_size")
         applicable = scope != "sub" or group not in {"embed", "loop_settings"}
-        rows.append({"field": "agent." + key, "value": "<redacted>" if sensitive else value,
+        details = (_command_argument_source(resolved, declarations, key, value)
+                   if group == "cli_backend" and field in {"extra_args", "extra_new_args", "extra_resume_args"} else {})
+        rows.append({"field": "agent." + key, "value": "<redacted>" if sensitive else value, **details,
                      "applicable": applicable,
                      **({"reason": "Not consumed by Sub execution"} if not applicable else {}),
                      **origins.get(key, {"scope": "schema default", "source": "schema default"})})
@@ -631,7 +740,7 @@ def explain_agent_config(cfg, scope=None):
     selected = resolved.__dict__["_execution_scope"]
     base = scope_path(selected)
     report = {"scope": selected, "fields": execution_rows(resolved), "settings": []}
-    sections = [base + ".launch"] if selected != "sub" else []
+    sections = [base + ".execution"] if selected != "sub" else []
     if selected == "single":
         sections.append("single.direct")
     elif selected == "global":
@@ -640,10 +749,10 @@ def explain_agent_config(cfg, scope=None):
     elif selected == "super":
         sections.append("multi.super.delegation")
     for section in sections:
-        values = (launch_settings(resolved).model_dump() if section.endswith(".launch")
+        values = (launch_settings(resolved).model_dump() if section.endswith(".execution")
                   else plain(resolved.get_value(section, {})))
         for key, value in flatten_config_values(values).items():
-            derived = (section.endswith(".launch") and key == "loop" and value
+            derived = (section.endswith(".execution") and key == "loop" and value
                        and not resolved.get_value(section + ".loop", False))
             source_key = "loop_msg" if derived else key
             source = next((layer["source"] for layer in reversed(scope_declarations(resolved, section))

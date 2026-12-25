@@ -33,7 +33,7 @@ export EMBED_OPENAI_API_KEY="$OPENAI_API_KEY"
 export EMBED_OPENAI_API_BASE="$OPENAI_API_BASE"
 ```
 
-Single mode disables embedding tools by default. To enable them, append `--no-embed-tools false` to the launch command or set `single.launch.no_embed_tools` to `false`.
+Single mode disables embedding tools by default. To enable them, append `--embed-tools on` to the launch command or set `single.execution.embed_tools` to `"on"`.
 
 You can also write the same keys into the project `config.yaml`:
 
@@ -64,8 +64,8 @@ Prepare [inputs](15_workspaces.md) for your workflow. The example below uses the
 Run this command from the project directory to start verification with LangChain.
 
 ```bash
-ucagent toffee-ut workspace Adder --source Adder --agent-mode single \
-  --backend langchain --tui --loop
+ucagent run Adder --app toffee-ut --single \
+  --backend langchain --ui tui --loop
 ```
 
 If you omit `--loop`, enter `loop` in the TUI to start.
@@ -74,10 +74,10 @@ Common parameters:
 
 - `--config <path>`: Specifies the project configuration; if not specified, the hierarchical default configuration is used.
 - `--output <name>`: Changes the output directory under the workspace. This example defaults to `ut_project`.
-- `--human` / `-hm`: Opens the ordinary interactive Console. Stage settings determine whether human review is required.
-- `--tui`: Opens the terminal UI. See [interface and display options](./03_option.md#interface-and-display) for browser access.
+- `--ui console`: Opens the ordinary interactive Console. Stage settings determine whether human review is required.
+- `--ui tui`: Opens the terminal UI. See [interface and display options](./03_option.md) for browser access.
 - `--skip <index>`, `--unskip <index>`: Skip or restore a stage by its runtime index. Use `task_status` to look up the index.
-- `--no-write <path ...>`: Protects paths inside the workspace. Relative paths are resolved from the launch directory. See [CLI options](./03_option.md) for details.
+- `--protect PATH`: Protects paths inside the workspace. Relative paths are resolved from the launch directory. See [CLI options](./03_option.md) for details.
 
 ## 4. Common Actions in the TUI
 

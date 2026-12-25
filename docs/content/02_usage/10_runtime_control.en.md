@@ -10,7 +10,7 @@ External agents invoke tools through the MCP protocol. MCP shares the running in
 If a Single instance is running, use its Console. For a new instance, start from the `Adder/` inputs in the [ToffeeUT example](../01_start/02_normal_mode.md).
 
 ```bash
-ucagent toffee-ut workspace Adder --source Adder --human --loop --export-cmd-api 127.0.0.1:8765
+ucagent run Adder --app toffee-ut --ui console --loop --cmd-api --cmd-listen 127.0.0.1:8765
 ```
 
 Run these commands in that Console, checking each service with its status command once started:
@@ -25,12 +25,12 @@ tui
 You can then connect an MCP client to `http://127.0.0.1:5000/mcp` or open `http://127.0.0.1:8765/` in a browser. Pressing `q` in the TUI returns to the same Console, and running `tui` again reuses the local session. You can also enable all of these interfaces at startup:
 
 ```bash
-ucagent toffee-ut workspace Adder --source Adder --human --tui --loop \
-  --mcp-server --mcp-server-host 127.0.0.1 --mcp-server-port 5000 \
-  --export-cmd-api 127.0.0.1:8765
+ucagent run Adder --app toffee-ut --ui tui --loop \
+  --mcp full --mcp-host 127.0.0.1 --mcp-port 5000 \
+  --cmd-api --cmd-listen 127.0.0.1:8765
 ```
 
-Use one of these launch approaches. For a running task, reconnect with `ucagent attach workspace/task-1@Adder@toffee-ut@ut` or open its execution in [Master](07_web_master.md). Use a separate [workspace](15_workspaces.md) for an independent task.
+Use one of these launch approaches. For a running task, reconnect with `ucagent attach --path workspace/task-1@Adder@toffee-ut@ut` or open its execution in [Master](07_web_master.md). Use a separate [workspace](15_workspaces.md) for an independent task.
 
 Once `mcp_server_status` or `cmd_api_status` returns `state: ready`, check `endpoint` for the actual address. Use `stop_mcp_server` to stop MCP independently. Managed workflows need the command service and their owning Master connection for terminal access and result delivery. They reject `cmd_api_stop` and any `connect_master_close` that would disconnect the owner. To remove an extra observer, specify its address alone.
 
@@ -75,27 +75,27 @@ After making manual fixes, follow [Human intervention and stage review](02_assit
 | `pause` | Pause the current execution at a safe boundary. Let any running tool finish first. |
 | `pause_status` and `clear_pause` | Check or clear the pause flag. Clearing it starts no work. |
 | `loop [instruction]` | Start or continue the current task's model loop. `continue`, `c` and `cont` invoke the same command with the same optional instruction. Use `next_round` for one round. |
-| `q`, `quit` or `exit` | Leave the current task Console or TUI. Direct managed sessions return to the invoking terminal. A TUI opened from Console returns to that Console. `Ctrl+Q` also detaches the TUI. |
-| `shutdown` | Request instance shutdown from Console, TUI, or the HTTP command API |
-| `shutdown force` | Terminate the process immediately without waiting for saves or cleanup; use only when forced exit is necessary |
+| `q`, `quit`, `exit` | Go up one page, return from the root to Console, or disconnect the task Console while execution continues. |
+| `stop` | End the selected execution from a writable Single or Super Console, task page or HTTP command API. Sub pages reject this command. |
+| `tui` | Reopen the root TUI from the same interactive Console and retain foreground ownership. |
 
 After a cancellation request, an operation may stay in `cancelling` briefly while tools or subprocesses finish unwinding. Wait until it reaches `cancelled`, `failed`, or `succeeded` before starting conflicting work. To cancel work from another HTTP session, target its operation ID; stop manually launched external MCP clients using that client's own controls.
 
-A normal `shutdown` stops accepting new work, cancels active model requests, waits for running tools to return safely, then saves stage state, syncs the workspace, notifies connected clients and closes services. The entire shutdown sequence shares a default 5-second timeout. Repeating `shutdown` leaves that timer unchanged.
+A normal `stop` stops accepting new work, cancels active model requests, waits for running tools to return safely, then saves stage state, syncs the workspace, notifies connected clients and closes services. The entire shutdown sequence shares a default 5-second timeout. Repeating `stop` leaves that timer unchanged.
 
-If cleanup exceeds the timeout, the instance stays in `closing` and reports which task, tool or cleanup step is still running. Enter `shutdown` to refresh the status. Use `shutdown force` only if losing pending saves or logs is acceptable.
+On timeout, the instance stays in `closing` and reports outstanding work. A stop request can leave it `stopping` until process exit confirms `stopped`. When using `ucagent stop TASK` from the shell, Master may terminate the executor if its command service is unavailable or rejects the request. Unsaved progress can be lost.
 
 The LangChain backend cancels main model calls, summaries, and protocol probes asynchronously, while synchronous tools and Checkers finish at safe boundaries. Custom providers that only support synchronous calls cannot be interrupted mid-request; status output notes this limitation. For OS signals, `SIGTERM` triggers shutdown, while `SIGINT` cancels the local foreground operation (or requests a pause if no local interface is attached).
 
-EOF and `q` detach a managed Console. Reconnect with `ucagent attach <task-directory>`. Leaving a standalone local Console requests shutdown if its command service is unavailable. To close an instance over HTTP, use `shutdown`.
+EOF or `q` disconnects the task Console for direct launches, Make, attach and browser sessions. The exit summary distinguishes running, idle, paused, waiting for input and awaiting finalization. If status is unknown, check the task before acting. Follow the reconnect hint or use `ucagent attach --path <task-directory>`. Process exit and evidence acceptance are reported separately.
 
-In Single mode, the last required stage’s successful `Complete` finishes the mission and stops its timer. Calling `Exit` again preserves the original end time. In Multi mode, Super must still collect the task results and finish its final turn. One-shot runs and instances with `--exit-on-completion` finish automatically. With `--no-exit-on-completion` in interactive or service mode, a managed workflow remains available for inspection and reports that it is awaiting shutdown. Enter `shutdown` or confirm **Finish & verify** on the Web Agent page. Master marks `evidence_status=accepted` only after it receives the final receipt, confirms execution exit and validates the evidence. Reopening stages clears the pending completion until the checks pass again.
+In Single mode, the last required stage’s successful `Complete` finishes the mission and stops its timer. Calling `Exit` again preserves the original end time. In Multi mode, Super must still collect the task results and finish its final turn. One-shot runs and instances with `--exit-on-completion` finish automatically. With `--no-exit-on-completion` in interactive or service mode, a managed workflow remains available for inspection and reports that it is awaiting finalization. Enter `stop` or confirm **Finish & verify** on the Web Agent page. Master marks `evidence_status=accepted` only after it receives the final receipt, confirms execution exit and validates the evidence. Reopening stages clears the pending completion until the checks pass again.
 
 ## 4. HTTP Queries and Control {#4-http-queries-and-control}
 
-`--export-cmd-api` and `cmd_api_start` expose the web dashboard and command API for the running Agent. The API does not depend on the TUI, and closing the browser leaves the instance running. If a service password is set, add `-u ':<password>'` to the `curl` examples below.
+`--cmd-api` and `cmd_api_start` expose the web dashboard and command API for the running Agent. The API does not depend on the TUI, and closing the browser leaves the instance running. If a service password is set, add `-u ':<password>'` to the `curl` examples below.
 
-After `cmd_api_start` starts a TCP listener, UCAgent attempts to open the dashboard in the host machine's default browser. If the browser launch fails, the log prints the URL to open manually. Use `cmd_api_start --no-browser` or the `--export-cmd-api` startup option for service-only startup.
+After `cmd_api_start` starts a TCP listener, UCAgent attempts to open the dashboard in the host machine's default browser. If the browser launch fails, the log prints the URL to open manually. Use `cmd_api_start --no-browser` or the `--cmd-api` startup option for service-only startup.
 
 | Endpoint | Purpose |
 | --- | --- |

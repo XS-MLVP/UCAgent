@@ -8,6 +8,7 @@ UCAgent defines tasks as workflows, executes them with an Agent and tools, and a
 | Directory | Responsibility |
 | --- | --- |
 | `core/agent/` | Task configuration, Agent-owned construction, execution, messages and statistics |
+| `core/configuration/` | Project and task file selection, shared validation and redacted explanations |
 | `core/backends/` | LangChain and command-line backends with client configuration templates in `assets/` |
 | `core/interaction/` | Enhanced execution, reflection and adaptive tool orchestration |
 | `core/stage/` | Stage progression, Check/Complete, history, human/model review |
@@ -30,7 +31,7 @@ UCAgent defines tasks as workflows, executes them with an Agent and tools, and a
 | `applications/` | Independently owned workflow projects and their documents/templates/skills and domain implementations |
 | `util/` | Shared configuration, file policy, logging and other foundation functions |
 
-`core/` ships with concrete backends and tools alongside the core Agent runtime, not just abstract interfaces. Plugin resources stay bundled with their workflows and are selected and materialized during core initialization, while root `setting.yaml` holds the cross-layer default settings.
+`core/` ships with concrete backends and tools alongside the core Agent runtime, not just abstract interfaces. Plugin resources stay bundled with their workflows and are selected and materialized during core initialization, while `ucagent/setting.yaml` holds the cross-layer default settings.
 
 ## Directory Dependency Direction
 
@@ -126,6 +127,10 @@ Plugins register tools, Checkers, resources, stage hooks, and commands through e
 During Agent construction, the standard assembly path allocates tools and services by role: single keeps business tools; Global holds discovery, launch, and result tools; Super holds delegation tools and leaves business tools to authorized Subs. The outer layer injects process launchers, MCP endpoints, and presentation capabilities without reverse imports from core. Global handles cross-workflow orchestration across Single and Multi tasks. See [Workflow Handoff](../02_usage/12_workflow_handoff.md).
 
 ## Boundaries of Configuration and Resources
+
+`interfaces/cli/arguments.py` defines command syntax and help. `interfaces/cli/options.py` converts explicit flags into launch requests, keeping omitted preferences distinct from `false`. `core/configuration/sources.py` selects one task file. `util/config.py` merges the layers and records their sources, then `core/agent/settings.py` resolves the active role. `launcher/plan.py` uses those results to decide which services and model work to start.
+
+`config explain` resolves the project for a new request. The task command `config_explain` reads the live session’s resolved settings. Both use `core/configuration/explain.py` to limit output to public fields.
 
 Variables such as `{DUT}` and `{OUT}` in workflow configurations are rendered right after the configuration loads. In contrast, guide_doc files are read as-is at runtime—listing a file in `reference_files` does not trigger variable substitution in its body. Only initial templates copied into the workspace go through template rendering. See [Template Files and Generated Outputs](04_template.md) for how to author both.
 

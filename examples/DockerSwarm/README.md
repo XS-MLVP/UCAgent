@@ -19,7 +19,7 @@ export OPENAI_MODEL="<your-model>"
 # 3. 创建 Master service，并将 Launch 默认模式设为 docker_swarm
 make swarm_master \
   SWARM_MASTER_HOST=192.168.10.11 \
-  ARGS="--override launch.default_args.backend=codex --override launch.default_args.mcp_server_no_file_tools=True"
+  ARGS="--default-backend codex --override management.web.services.mcp.mode=restricted"
 ```
 
 将 `SWARM_MASTER_HOST` 换成运行 Make 的主机和浏览器都可访问的地址。示例为子任务选择 `codex`，并关闭默认启用的 MCP 服务中的文件工具；CLI 及认证须在任务容器中可用。

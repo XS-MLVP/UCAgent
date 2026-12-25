@@ -76,6 +76,7 @@ exclude = ["ucagent.applications.*"]
 [tool.setuptools.package-data]
 ucagent = [
     "setting.yaml",
+    "config.example.yaml",
     "SKILL.md",
     "core/locales/*.yaml",
     "core/orchestration/global.yaml",

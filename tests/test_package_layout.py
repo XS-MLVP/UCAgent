@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import sysconfig
 import tomllib
 
 import pytest
@@ -31,8 +32,8 @@ def test_launch_entrypoints_work_outside_repository(tmp_path, entry):
     result = subprocess.run([sys.executable, *suffix, "--help"], cwd=tmp_path,
         env={**os.environ, "PYTHONPATH": str(ROOT)}, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
-    assert "Configuration and workflows" in result.stdout
-    assert "MCP and HTTP services" in result.stdout
+    assert "run SOURCE" in result.stdout
+    assert "config" in result.stdout and "doctor" in result.stdout
 
 
 def test_console_script_metadata_resolves_to_the_public_cli():
@@ -41,6 +42,21 @@ def test_console_script_metadata_resolves_to_the_public_cli():
     path, symbol = metadata["project"]["scripts"]["ucagent"].split(":")
     assert path == "ucagent.launcher.entry"
     assert callable(getattr(importlib.import_module(path), symbol))
+
+
+def test_installed_help_matches_checkout_outside_repository(tmp_path):
+    """Exercise the installed executable without letting PYTHONPATH mask a stale package."""
+    executable = Path(sysconfig.get_path("scripts")) / ("ucagent.exe" if os.name == "nt" else "ucagent")
+    if not executable.is_file():
+        pytest.skip("Console entrypoint comparison requires an installed UCAgent")
+    env = dict(os.environ, COLUMNS="100", NO_COLOR="1")
+    env.pop("PYTHONPATH", None)
+    for args in (["--help"], ["run", "--help"], ["master", "--help"]):
+        source = subprocess.run([sys.executable, ROOT / "ucagent.py", *args], cwd=tmp_path,
+                                env=env, capture_output=True, text=True, timeout=30, check=True)
+        installed = subprocess.run([executable, *args], cwd=tmp_path, env=env,
+                                   capture_output=True, text=True, timeout=30, check=True)
+        assert installed.stdout == source.stdout, f"Help from {executable} differs from {ROOT / 'ucagent.py'}"
 
 
 def test_shared_application_and_workspace_do_not_depend_on_cli():
@@ -81,9 +97,7 @@ def test_workspace_source_lifetime_is_entrypoint_independent():
 def test_self_check_uses_package_resource_paths(capsys):
     """CLI self-check locates settings under the package rather than its nested adapter directory."""
     from ucagent.interfaces.cli.actions import do_check
-    with pytest.raises(SystemExit) as result:
-        do_check()
-    assert result.value.code == 0
+    assert do_check() == 0
     assert str(ROOT / "ucagent/setting.yaml") in capsys.readouterr().out
 
 
@@ -109,9 +123,9 @@ def test_python_launch_request_preserves_explicit_workflow_input(tmp_path):
         return {"TASK_LABEL": values["DUT"]}
 
     request = LaunchRequest(task_options={"workspace": str(tmp_path), "dut_name": "DUT", "output": None,
-        "config_file": str(Path(__file__).parent / "fixtures/runtime/framework.yaml"), "cfg_override": [{"common.agent.backend.key_name": "langchain"}],
+        "config_file": str(Path(__file__).parent / "fixtures/runtime/framework.yaml"), "cfg_override": [{"common.agent.backend.key_name": "langchain", "single.execution.embed_tools": "off"}],
         "workflow_config_file": str(workflow), "template_context_factory": template_context,
-        "template_target": "rendered", "no_embed_tools": True})
+        "template_target": "rendered"})
     prepared, plan, options = prepare_launch(request)
     assert prepared.workflow_config_file == str(workflow)
     assert prepared.template_context == {"TASK_LABEL": "DUT"}
@@ -120,10 +134,10 @@ def test_python_launch_request_preserves_explicit_workflow_input(tmp_path):
     assert plan.backend == "langchain"
 
 
-def test_master_rejects_emulation():
+def test_master_rejects_workflow_mode():
     from ucagent.interfaces.cli.arguments import get_args
     with pytest.raises(SystemExit):
-        get_args(["--as-master", "--emulate-config"])
+        get_args(["master", "--single"])
 
 
 def test_launch_logging_opens_after_workspace_source_is_ready(tmp_path, monkeypatch):
@@ -141,7 +155,7 @@ def test_launch_logging_opens_after_workspace_source_is_ready(tmp_path, monkeypa
     monkeypatch.setattr("ucagent.launcher.preparation.init_log_logger", open_log)
     monkeypatch.setattr("ucagent.launcher.preparation.init_msg_logger", open_log)
     request = LaunchRequest(task_options={"workspace": str(workspace), "dut_name": "empty", "output": None,
-        "config_file": str(Path(__file__).parent / "fixtures/runtime/framework.yaml"), "cfg_override": [{"common.agent.backend.key_name": "langchain"}], "no_embed_tools": True},
+        "config_file": str(Path(__file__).parent / "fixtures/runtime/framework.yaml"), "cfg_override": [{"common.agent.backend.key_name": "langchain", "single.execution.embed_tools": "off"}]},
         create_workspace=True, log=True)
     prepare_launch(request)
     assert events == ["log", "log"]
@@ -173,10 +187,13 @@ def test_web_console_child_entrypoint_exists_in_current_package():
     """Web terminal subprocesses use the same public package file as Master children."""
     import shlex
     from ucagent.interfaces.server.api_terminal import _build_web_console_command
-    command = shlex.split(_build_web_console_command(["toffee-ut", "workspace", "DUT"]))
+    from ucagent.interfaces.cli.arguments import get_args
+    arguments = ["run", "DUT", "--app", "toffee-ut", "--ui", "web"]
+    command = shlex.split(_build_web_console_command(arguments))
     assert command[3] == str(ROOT / "ucagent/__main__.py")
     assert Path(command[3]).is_file()
-    assert command[4:] == ["toffee-ut", "workspace", "DUT"]
+    assert command[4:] == arguments
+    assert get_args(command[4:]).applications == ["toffee-ut"]
 
 
 def test_plugin_discovery_group_is_independent_of_loader_module():
@@ -198,7 +215,7 @@ def test_user_config_does_not_search_package_parent(tmp_path, monkeypatch, confi
     cwd.mkdir()
     monkeypatch.chdir(cwd)
     monkeypatch.setattr(config, "__file__", str(package / "util/config.py"))
-    assert config.resolve_user_config_file(config_name, str(tmp_path / "home"), "zh") is None
+    assert config.resolve_user_config_file(config_name) is None
 
 
 def test_user_config_search_preserves_user_files(tmp_path, monkeypatch):
@@ -207,12 +224,13 @@ def test_user_config_search_preserves_user_files(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     home = tmp_path / "home"
     (home / ".ucagent").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
     user = home / ".ucagent/config.yaml"
     user.write_text("{}\n")
-    assert Path(resolve_user_config_file(None, str(home), "zh")) == user
+    assert resolve_user_config_file(None) is None
     local = tmp_path / "config.yaml"
     local.write_text("{}\n")
-    assert Path(resolve_user_config_file(None, str(home), "zh")) == local
+    assert Path(resolve_user_config_file(None)) == local
 
 
 
@@ -228,7 +246,7 @@ def test_master_default_browser_root_is_repository_examples(tmp_path, monkeypatc
     server = object.__new__(MasterApiServer)
     server.workspace = str(tmp_path / "management")
     Path(server.workspace).mkdir()
-    server.cfg = Config({"launch": {"file_browser_roots": roots}})
+    server.cfg = Config({'management': {'file_browser_roots': roots}})
     root, = server._resolve_launch_roots()
     assert root["name"] == "examples" and root["path"] == str(ROOT / "examples")
     assert root["id"].startswith("root-") and root["id"] != server._resolve_launch_roots()[0]["id"]
@@ -243,13 +261,13 @@ def test_master_explicit_browser_roots_are_preserved(tmp_path):
     root.mkdir()
     server = object.__new__(MasterApiServer)
     server.workspace = str(tmp_path / "management")
-    server.cfg = Config({"launch": {"file_browser_roots": [{"name": "RTL", "path": str(root)}]}})
+    server.cfg = Config({'management': {'file_browser_roots': [{'name': 'RTL', 'path': str(root)}]}})
     roots = server._resolve_launch_roots()
     assert [(item["name"], item["path"]) for item in roots] == [
         ("examples", str(ROOT / "examples")), ("RTL", str(root))]
     assert len({item["id"] for item in roots}) == 2
     # A stale browser must never address a different source at the same position after restart.
-    server.cfg = Config({"launch": {"file_browser_roots": [str(tmp_path)]}})
+    server.cfg = Config({'management': {'file_browser_roots': [str(tmp_path)]}})
     assert {item["id"] for item in roots}.isdisjoint(item["id"] for item in server._resolve_launch_roots())
 
 

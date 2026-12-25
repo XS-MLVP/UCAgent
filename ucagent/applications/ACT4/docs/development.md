@@ -220,13 +220,13 @@ validation-plan 核对原生 ci.yaml 排除项及最终 run_cmd，已知偏离�
 ## 源码与安装态
 
 在仓库根目录执行 Python 会优先导入当前 checkout，不一定使用环境中已安装的核心。
-缺少生成的 `ucagent/_version.py` 时，源码版本显示 `2.0.0+source.code`。核心在源码树运行时跳过 `requires_ucagent` 检查，即使可编辑安装已生成版本文件。验证发行版兼容性需从仓库外运行非可编辑安装的核心，记录 `ucagent --version`，并用 `ucagent --validate-plugin act4` 确认实际应用来源。
+缺少生成的 `ucagent/_version.py` 时，源码版本显示 `2.0.0+source.code`。核心在源码树运行时跳过 `requires_ucagent` 检查，即使可编辑安装已生成版本文件。验证发行版兼容性需从仓库外运行非可编辑安装的核心，记录 `ucagent --version`，并用 `ucagent plugin validate act4` 确认实际应用来源。
 
 共同开发核心和应用时，在仓库根目录运行 `python3 -m pip install -e .`，再安装
-插件开发依赖。用 `python3 -m ucagent --validate-plugin ./ucagent/applications/ACT4` 核对源码。源码核心可从仓库中的 `ucagent/applications/` 发现 `act4`；用安装态核心加载未安装的源码应用时，在核心配置的 `plugin.search_paths` 中指定 ACT4 源码目录。避免让同一个 `act4` ID 同时命中已安装发行包和显式源码搜索路径。
+插件开发依赖。用 `python3 -m ucagent plugin validate ./ucagent/applications/ACT4` 核对源码。源码核心可从仓库中的 `ucagent/applications/` 发现 `act4`；用安装态核心加载未安装的源码应用时，在核心配置的 `plugin.search_paths` 中指定 ACT4 源码目录。避免让同一个 `act4` ID 同时命中已安装发行包和显式源码搜索路径。
 
-单独验证已安装核心与当前 ACT4 源码的组合时，在仓库外运行 `ucagent --validate-plugin /absolute/path/to/UCAgent/ucagent/applications/ACT4`。
-运行测试同样使用绝对测试路径及 `--import-mode=importlib`，并确认 Python 实际导入的是预期核心。`ucagent --validate-plugin` 只校验注册和依赖；需要核对操作命令时使用 `ucagent --help`、`act4-run --help` 和 `act4-status --help`。
+单独验证已安装核心与当前 ACT4 源码的组合时，在仓库外运行 `ucagent plugin validate /absolute/path/to/UCAgent/ucagent/applications/ACT4`。
+运行测试同样使用绝对测试路径及 `--import-mode=importlib`，并确认 Python 实际导入的是预期核心。`ucagent plugin validate` 只校验注册和依赖；需要核对操作命令时使用 `ucagent --help`、`act4-run --help` 和 `act4-status --help`。
 
 ## 脚本入口
 
@@ -267,7 +267,7 @@ PYTHONPATH=ucagent/applications/ACT4/src:ucagent/applications/ACT4/tests:. \
 下次构建或安装会重新生成。不要手工维护其中的文件，也不要删除当前 Python 环境的
 `site-packages/*.dist-info/` 来替代卸载。
 
-在仓库外验证同一检出的框架和 ACT4 时，按[同源码配套安装](../../../../docs/content/01_start/00_installation.md#local-wheels)构建，并在独立环境中运行 `ucagent --validate-plugin act4`。
+在仓库外验证同一检出的框架和 ACT4 时，按[同源码配套安装](../../../../docs/content/01_start/00_installation.md#local-wheels)构建，并在独立环境中运行 `ucagent plugin validate act4`。
 
 ## 验证与打包
 
@@ -283,7 +283,7 @@ make package
 也可在 UCAgent 根目录直接加载源码：
 
 ```bash
-python3 ucagent.py --validate-plugin ./ucagent/applications/ACT4
+python3 ucagent.py plugin validate ./ucagent/applications/ACT4
 PYTHONPATH=ucagent/applications/ACT4/src python3 -m pytest -q ucagent/applications/ACT4/tests
 ```
 

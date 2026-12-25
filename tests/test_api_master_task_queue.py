@@ -33,10 +33,7 @@ def _finish_task(server, task_id):
 @contextmanager
 def _queue_server(max_task_count):
     with tempfile.TemporaryDirectory() as master_ws:
-        cfg = Config({
-            "launch": {"file_browser_roots": [], "default_args": {"launch_mode": ["process"]}},
-            "management": {"max_task_count": max_task_count},
-        }).freeze()
+        cfg = Config({'management': {'max_task_count': max_task_count, 'file_browser_roots': []}, 'deployment': {'launch_mode': ['process']}}).freeze()
         server = MasterApiServer(workspace=master_ws, cfg=cfg)
         yield server
 
@@ -81,19 +78,13 @@ def test_max_task_count_defaults_only_when_omitted():
         assert server._max_task_count() == 100
         server.stop()
 
-        cfg = Config({
-            "launch": {"file_browser_roots": []},
-            "management": {"max_task_count": 3},
-        }).freeze()
+        cfg = Config({'management': {'max_task_count': 3, 'file_browser_roots': []}}).freeze()
         server = MasterApiServer(workspace=master_ws, cfg=cfg)
         assert server._max_task_count() == 3
         server.stop()
 
         for invalid in ("abc", "3", True, 0, -2, None):
-            cfg = Config({
-                "launch": {"file_browser_roots": []},
-                "management": {"max_task_count": invalid},
-            }).freeze()
+            cfg = Config({'management': {'max_task_count': invalid, 'file_browser_roots': []}}).freeze()
             with pytest.raises(ValueError, match="max_task_count"):
                 MasterApiServer(workspace=master_ws, cfg=cfg)
 

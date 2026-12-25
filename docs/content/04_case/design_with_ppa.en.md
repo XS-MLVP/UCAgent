@@ -14,7 +14,7 @@ You need Python 3.11+, the UCAgent checkout, Picker, Verilator (including `veril
 
 ```bash
 python3 -m pip install -e . 'vcdvcd>=2.3.5,<3'
-ucagent --validate-plugin ./ucagent/applications/DesignWithPPA
+ucagent plugin validate ./ucagent/applications/DesignWithPPA
 command -v verilator
 command -v verilator_coverage
 ```

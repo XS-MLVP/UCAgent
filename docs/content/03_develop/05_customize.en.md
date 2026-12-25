@@ -112,11 +112,11 @@ class TextLength(UCTool, BaseReadWrite):
 
 `to_mcp_tool` requires `args_schema` to be a subclass of Pydantic `BaseModel` and does not support LangChain-injected arguments. In single mode, MCP exposes registered external tools that pass the workflow's tool filters:
 
-- `--mcp-server`: Includes the file operations tool group.
-- `--mcp-server-no-file-tools`: Omits this group. The basic `ReadTextFile`, external tools and an enabled `RunSkillScript` may still be available. Custom tools and scripts must enforce their own read and write boundaries.
-- The default endpoint is `http://127.0.0.1:5000/mcp`. Use `--mcp-server-host` or `--mcp-server-port` to change it.
+- `--mcp full`: Includes the file operations tool group.
+- `--mcp restricted`: Omits this group. The basic `ReadTextFile`, external tools and an enabled `RunSkillScript` may still be available. Custom tools and scripts must enforce their own read and write boundaries.
+- The default endpoint is `http://127.0.0.1:5000/mcp`. Use `--mcp-host` or `--mcp-port` to change it.
 
-The console can also execute `start_mcp_server [host] [port]`. Use `--mcp-server-no-file-tools` or `start_mcp_server --no-file-ops [host] [port]` only when the workflow does not require the omitted tools; see [MCP Integration](../01_start/03_mcp_mode.md) for validation rules.
+The console can also execute `start_mcp_server [host] [port]`. Use `--mcp restricted` or `start_mcp_server --no-file-ops [host] [port]` only when the workflow does not require the omitted tools; see [MCP Integration](../01_start/03_mcp_mode.md) for validation rules.
 
 Start MCP for a task with `Hello` registered, then connect with the MCP SDK installed with UCAgent:
 

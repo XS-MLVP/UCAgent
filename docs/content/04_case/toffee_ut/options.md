@@ -62,12 +62,12 @@ runtime_options:
 然后在启动目录的 `global.yaml` 中[给工作流指定配置文件](../../02_usage/13_global_agent.md#配置工作流目录)，路径换成上一步文件的绝对路径：
 
 ```yaml
-launch:
+management:
   target_configs:
     "toffee-ut:ut": /abs/ut-followup.yaml
 ```
 
-运行 `ucagent global --backend opencode --config global.yaml --tui` 提交新的 `toffee-ut:ut` 任务，完成后查看 `follow_up_failed_cases` 阶段以及各 CASE 旁的 `reproduce.md`。如果要对已有报告单独复核，先[定位原任务工作区](project.md#from-global)。
+运行 `ucagent global --backend opencode --config global.yaml --ui tui` 提交新的 `toffee-ut:ut` 任务，完成后查看 `follow_up_failed_cases` 阶段以及各 CASE 旁的 `reproduce.md`。如果要对已有报告单独复核，先[定位原任务工作区](project.md#from-global)。
 
 ## 主验证阶段名速查 {#ut-stages}
 

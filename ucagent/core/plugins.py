@@ -1182,7 +1182,7 @@ def pinned_application_sources(environ=None):
 def configured_application_selectors(cfg, *, skip_default=False):
     """Read application intent, optionally excluding the framework's direct-task default."""
     source = cfg.__dict__.get("_config_sources", {}).get("applications", "")
-    if skip_default and Path(source).parent == Path(__file__).resolve().parent / "locales":
+    if skip_default and Path(source) == Path(__file__).resolve().parents[1] / "setting.yaml":
         return []
     return cfg.get_value("applications", [])
 
@@ -1215,7 +1215,7 @@ def check_task_workflow(identity, selected):
     return True
 
 
-def resolve_default_task_workflow(config_file=None, cfg_override=None, workspace=None, lang=None):
+def resolve_default_task_workflow(config_file=None, cfg_override=None, workspace=None):
     """Resolve configured application selection or an explicit file baseline without starting a task."""
     from ucagent.util.config import get_config, discovery_overrides, resolve_workflow_pointer_path
     cfg = get_config(config_file, discovery_overrides(cfg_override), workspace, discovery=True)
@@ -1224,7 +1224,7 @@ def resolve_default_task_workflow(config_file=None, cfg_override=None, workspace
     _, selected = resolve_application_selection(configured_application_selectors(cfg, skip_default=pointer is not None),
         search_paths=configured_plugin_search_paths(cfg), check_dependencies=False)
     if pointer is not None:
-        path = resolve_workflow_pointer_path(pointer, lang or cfg.get_value("lang", "zh"))
+        path = resolve_workflow_pointer_path(pointer)
         if selected and Path(path).resolve() != selected[1].config_file.resolve():
             raise PluginError("workflow_config_file conflicts with the selected application workflow")
         return path
@@ -1366,15 +1366,10 @@ def load_pointer_workflow_plugin(
     workflow_file: str | Path,
     loaded_plugins: list[LoadedPlugin],
 ) -> tuple[LoadedPlugin, PluginWorkflow] | None:
-    """Activate the local plugin that owns the framework pointer workflow.
+    """Resolve the owner of an explicitly selected workflow configuration file.
 
-    The default launch loads no explicit plugins, but the pointer workflow
-    config may live inside a local plugin project (ucagent/applications/<name>/...); load
-    that project so the workflow's template, skill, and guide-doc resources
-    become available exactly as on the explicit --application path. A
-    pointer file inside a pip-installed plugin package (no local manifest)
-    activates the installed entry-point plugin that owns it. Returns the
-    (plugin, workflow) pair matching the pointer file.
+    A local manifest or installed entry point supplies the same template,
+    Skills and guide documents as selecting the workflow with --app.
     """
 
     project = find_owning_plugin_project(workflow_file)

@@ -76,6 +76,19 @@ def execution_order(stages):
             yield stage
 
 
+def validate_stage_selection(cfg, skip=None, unskip=None, start=None):
+    """Check explicit startup edits against the same indices the stage manager will execute."""
+    if not skip and not unskip and start is None:
+        return
+    count = sum(1 for _ in execution_order(stage_declarations(cfg.get_value("stage", []))))
+    for name, indices in (("skip", skip or ()), ("unskip", unskip or ()),
+                          ("force_stage_index", () if start is None else (start,))):
+        if any(type(index) is not int or not 0 <= index < count for index in indices):
+            raise ValueError(f"{name} must identify a stage in the selected workflow")
+    if set(skip or ()).intersection(unskip or ()):
+        raise ValueError("Conflicting skip and unskip requests for the same stage")
+
+
 def stage_plan_digest(cfg):
     """Bind saved decisions to their resolved workflow, declarations and required evidence."""
     stages = stage_declarations(cfg.get_value("stage", []))
@@ -88,7 +101,7 @@ def stage_plan_digest(cfg):
     plan = {
         "applications": cfg.get_value("applications", []),
         "output": cfg.get_value("output"),
-        "skill": cfg.get_value("skill.use_skill"),
+        "skill": cfg.get_value("skill.enabled"),
         "stages": [declaration(stage) for stage in stages],
     }
     encoded = json.dumps(plan, ensure_ascii=False, sort_keys=True, default=str).encode()

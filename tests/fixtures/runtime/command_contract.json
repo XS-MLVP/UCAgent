@@ -56,6 +56,10 @@
       "aliases": [],
       "owner": "control"
     },
+    "config_explain": {
+      "aliases": [],
+      "owner": "control"
+    },
     "connect_master_close": {
       "aliases": [],
       "owner": "services"
@@ -279,7 +283,7 @@
       "aliases": [],
       "owner": "control"
     },
-    "shutdown": {
+    "stop": {
       "aliases": [],
       "owner": "host"
     },
@@ -324,10 +328,6 @@
       "owner": "control"
     },
     "stop_mcp_server": {
-      "aliases": [],
-      "owner": "services"
-    },
-    "stop_tasks": {
       "aliases": [],
       "owner": "services"
     },

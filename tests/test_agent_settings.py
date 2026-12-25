@@ -179,24 +179,24 @@ def test_profile_transport_keeps_omitted_values_and_targeted_child_settings():
     """Master command preparation preserves inherited defaults and explicit false/zero values."""
     from ucagent.interfaces.server.api_master.managed import ManagedWorkflowMixin
     profile = WorkflowLaunchProfile.model_validate({"super": {"agent": {"cmd_timeout": 0},
-        "launch": {"loop": False, "exit_on_completion": False}}, "task": {"skill.use_skill": False}})
+        "execution": {"loop": False, "exit_on_completion": False}}, "task": {"skill.enabled": False}})
     assert profile.config_overrides("multi") == {"multi.super.agent.cmd_timeout": 0,
-        "multi.super.launch.loop": False, "multi.super.launch.exit_on_completion": False,
-        "skill.use_skill": False}
+        "multi.super.execution.loop": False, "multi.super.execution.exit_on_completion": False,
+        "skill.enabled": False}
     assert profile.describe()["backend"] is None
     assert profile.describe()["max_parallel_subs"] is None
     req = {"agent_role": "super", "profile": profile.model_dump(exclude_unset=True),
            "task_id": "task", "client_id": "client", "workspace_id": "ws", "instruction": "work",
-           "backend": "opencode", "loop": True, "no_embed_tools": True,
+           "backend": "opencode", "loop": True, "embed_tools": "on",
            "execution_config": {"layers": [{"source": "parent.yaml", "kind": "file",
                "values": {"common": {"agent": {"cli_backend": {"extra_args": "-m inherited"}}}}}],
                "overrides": [{"multi.sub.agent.cmd_timeout": 5}]}}
     result = ManagedWorkflowMixin._managed_launch_request(SimpleNamespace(_db_dir="/tmp/test-db"), req)
-    assert "backend" not in result and "no_embed_tools" not in result
+    assert "backend" not in result and "embed_tools" not in result
     assert result["use_skill"] is False
     assert "override" not in result
     context = result["launch_config"]
-    assert context["overrides"][0]["multi.super.launch.loop"] is False
+    assert context["overrides"][0]["multi.super.execution.loop"] is False
     assert context["overrides"][1]["multi.sub.agent.cmd_timeout"] == 5
     assert context["layers"][0]["values"]["common"]["agent"]["cli_backend"]["extra_args"] == "-m inherited"
 
@@ -214,13 +214,13 @@ def test_cli_false_values_override_yaml_and_final_plan(tmp_path, monkeypatch):
     """Explicit negative launch flags take effect after the workflow and file layers."""
     monkeypatch.setenv("HOME", str(tmp_path))
     config = tmp_path / "launch.yaml"
-    config.write_text("applications: []\nsingle:\n  launch:\n    loop: true\n    exit_on_completion: true\n"
+    config.write_text("applications: []\nsingle:\n  execution:\n    loop: true\n    exit_on_completion: true\n"
                       "  direct:\n    force_todo: true\n    use_todo_tools: true\n")
-    request = LaunchRequest(**parse_launch_options(get_args([str(tmp_path), "DUT", "--config", str(config),
-        "--no-loop", "--no-exit-on-completion", "--no-force-todo", "--no-use-todo-tools"])))
+    request = LaunchRequest(**parse_launch_options(get_args(["run", "--standalone", str(tmp_path), "--dut", "DUT", "--config", str(config),
+        "--no-loop", "--no-exit-on-completion", "--no-force-todo", "--no-todo-tools"])))
     prepared, plan, _ = prepare_launch(request)
     assert not any(cmd.startswith("loop") for cmd in plan.commands)
-    assert prepared.cfg.get_value("single.launch.exit_on_completion") is False
+    assert prepared.cfg.get_value("single.execution.exit_on_completion") is False
     assert prepared.cfg.get_value("single.direct.force_todo") is False
     assert prepared.cfg.get_value("single.direct.use_todo_tools") is False
 
@@ -290,8 +290,8 @@ def test_explain_cli_does_not_create_runtime_resources(tmp_path, monkeypatch):
     construct = Mock(side_effect=AssertionError("inspection must not construct an Agent"))
     output = Mock()
     monkeypatch.setattr("ucagent.core.agent.execution.VerifyAgent", construct)
-    monkeypatch.setattr("ucagent.launcher.entry.info", output)
-    assert run([str(tmp_path), "DUT", "--config", str(config), "--explain-config"]) is True
+    monkeypatch.setattr("ucagent.core.configuration.explain.print", output, raising=False)
+    assert run(["config", "explain", "--root", str(tmp_path), "--config", str(config)]) is True
     construct.assert_not_called()
     report = json.loads(output.call_args.args[0])
     assert report["scope"] == "single"
@@ -346,12 +346,12 @@ def test_unknown_scope_names_fail(path, value):
 
 
 @pytest.mark.parametrize("path, invalid", [
-    ("skill.use_skill", "false"), ("plugin.unknown_probe", []), ("tools.unknown_probe", {}),
-    ("cmd_api.xpra.presets", [{"label": "test", "command": "bash", "unknown_probe": True}]),
-    ("cmd_api.xpra.max_sessions", True), ("cmd_api.waveform_viewers", {"bad": {"kind": "web", "url": "//foreign/"}}),
-    ("guide_doc.enable", 1), ("tui.unknown_probe", 4), ("cmd_api.unknown_probe", "value"),
+    ("skill.enabled", "false"), ("plugin.unknown_probe", []), ("tools.unknown_probe", {}),
+    ("services.cmd.xpra.presets", [{"label": "test", "command": "bash", "unknown_probe": True}]),
+    ("services.cmd.xpra.max_sessions", True), ("services.cmd.waveform_viewers", {"bad": {"kind": "web", "url": "//foreign/"}}),
+    ("guide_doc.enable", 1), ("tui.unknown_probe", 4), ("services.cmd.unknown_probe", "value"),
     ("vmanager.llm_suggestion.check_pass_refinement.enable", "false"),
-    ("mcp_server.port", True), ("stage[0].ignore", 0), ("stage[0].skip", "false"),
+    ("services.mcp.port", True), ("stage[0].ignore", 0), ("stage[0].skip", "false"),
     ("stage[0].checker[0].unknown_probe", False), ("stage[0].stage[0].force_use_skill", "false"),
 ])
 def test_task_declaration_precedes_runtime_side_effects(tmp_path, path, invalid):
@@ -373,13 +373,13 @@ stage:
 
 
 @pytest.mark.parametrize("key, value, valid", [
-    ("skill.use_skill", "false", False), ("stage[0].skip", "true", False),
-    ("cmd_api.xpra.max_sessions", False, 3), ("master_api.port", -1, 8800),
-    ("single.launch.loop", "false", False), ("single.direct.use_todo_tools", "true", True),
+    ("skill.enabled", "false", False), ("stage[0].skip", "true", False),
+    ("services.cmd.xpra.max_sessions", False, 3), ("services.master.port", -1, 8800),
+    ("single.execution.loop", "false", False), ("single.direct.use_todo_tools", "true", True),
     ("multi.super.agent.rate_limiter.enabled", 1, False), ("common.agent.cmd_timeout", -1, 10),
     ("runtime_options.agent_mode", "unknown", "single"), ("runtime_options.required_mcp_tools", False, []),
     ("management.max_task_count", 0, 1), ("global.policy.max_parallel_supers", False, 3),
-    ("launch.default_args.tui", "false", False), ("multi.super.delegation.max_parallel_subs", True, 2),
+    ("management.web.ui.stream", "false", False), ("multi.super.delegation.max_parallel_subs", True, 2),
 ])
 def test_invalid_layer_cannot_be_hidden_by_an_override(tmp_path, key, value, valid):
     """A newer valid declaration must not erase a malformed earlier user setting."""

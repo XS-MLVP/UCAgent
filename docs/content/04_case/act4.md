@@ -21,11 +21,11 @@ ACT4 是需要单独安装的应用，用于生成与审查 RISC-V ACT4 测试�
 
 ```bash
 python3 -m pip install ./ucagent/applications/ACT4
-ucagent --validate-plugin act4
+ucagent plugin validate act4
 act4-run ucagent/applications/ACT4/examples/generation.yaml --print-command
 ```
 
-`--validate-plugin` 会列出 `act4` 及其三个工作流。`--print-command` 只做预检，首次预检时用 `<task-directory>` 占位，不分配任务编号。在 JSON 的 `command` 中确认 `--application` 后为 `act4:privileged-suite-generation`、`--output` 后为 `act4_assets`，再正式启动：
+`plugin validate` 会列出 `act4` 及其三个工作流。`--print-command` 只做预检，首次预检时用 `<task-directory>` 占位，不分配任务编号。在 JSON 的 `command` 中确认 `--app` 后为 `act4:privileged-suite-generation`、`--output` 后为 `act4_assets`，再正式启动：
 
 ```bash
 act4-run ucagent/applications/ACT4/examples/generation.yaml
@@ -55,11 +55,11 @@ act4-status output/act4-Sstc
 ACT4_WORKSPACE="$PWD/output/xiangshan-Vector"
 ACT4_SOURCE="$PWD/inputs/xiangshan-Vector"
 mkdir -p "$ACT4_SOURCE"
-ucagent "$ACT4_WORKSPACE" Vector --source "$ACT4_SOURCE" \
-  --application act4:xiangshan-v3-handoff --output act4_xiangshan \
-  --backend codex --mcp-server-no-file-tools --loop --exit-on-completion
+ucagent run "$ACT4_SOURCE" --root "$ACT4_WORKSPACE" --dut Vector \
+  --app act4:xiangshan-v3-handoff --output act4_xiangshan \
+  --backend codex --mcp restricted --loop --exit-on-completion
 ```
 
-首次启动会把输入复制到编号任务目录，例如 `$ACT4_WORKSPACE/task-1@Vector@act4@xiangshan-v3-handoff/`。续跑时把命令中的 `"$ACT4_WORKSPACE"` 换成实际任务目录，去掉 `--source "$ACT4_SOURCE"`。完成后在任务目录的 `act4_xiangshan/` 下核对 `final.md`、`delivery/` 和 `Vector-kunminghu-v3.tar.gz`。
+首次启动会把输入复制到编号任务目录，例如 `$ACT4_WORKSPACE/task-1@Vector@act4@xiangshan-v3-handoff/`。续跑时执行 `ucagent resume task-1 --root "$ACT4_WORKSPACE"`，按实际情况替换任务编号。完成后在任务目录的 `act4_xiangshan/` 下核对 `final.md`、`delivery/` 和 `Vector-kunminghu-v3.tar.gz`。
 
 该路线面向 Kunminghu V3 单 hart SimTop 整核环境。如果本地没有匹配的 `emu`，状态会显示为 `built_not_run`，只代表资产已构建但尚未实际运行，仍需在匹配环境上实测才能确认整核测试通过。资源版本与交付条件见[香山交付指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ACT4/docs/xiangshan.md)。

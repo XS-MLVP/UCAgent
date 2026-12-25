@@ -49,7 +49,7 @@ class VerifyAgent:
         use_todo_tools: bool | None = None,
         reference_files: dict = None,
         no_history: bool = False,
-        enable_context_manage_tools: bool = False,
+        enable_context_manage_tools: bool | None = None,
         exit_on_completion: bool | None = None,
         meta: Optional[Dict[str, Any]] = None,
         plugins: Optional[List[Any]] = None,
@@ -214,7 +214,7 @@ class VerifyAgent:
     def get_default_system_prompt(self, sys_tips=None):
         """Render mission guidance with the invariant runtime-state boundary."""
         system = (sys_tips or self.cfg.mission.prompt.get_value("system", "")).strip()
-        if self.cfg.skill.use_skill:
+        if self.cfg.skill.enabled:
             formatted_skill_list = list_skills_in_format(_list_skills(self.workspace),self.workspace,self.cfg.skill.get_value("general_skill_list", []))
             skill_prompt = self.cfg.mission.prompt.get_value("skill_system", "").replace("{general_skill_list}", formatted_skill_list)
             system = system.replace("{skill_system}", skill_prompt)
@@ -278,7 +278,7 @@ class VerifyAgent:
         if self._sync_workspace_back_on_exit_done:
             return
         self._sync_workspace_back_on_exit_done = True
-        if not self.cfg.get_value("master_api.sync_workspace.on_exit", True):
+        if not self.cfg.get_value("services.master.sync_workspace.on_exit", True):
             return
         services = getattr(self, "services", None)
         if services is not None:

@@ -38,7 +38,7 @@ def test_adoption_accepts_unregistered_project_and_has_no_execution_tools(tmp_pa
     root.mkdir()
     original = root / "monitor.py"
     original.write_text("# Existing partial implementation, not a native test.\n")
-    result = prepare(tmp_path, monkeypatch, workflow="adopt", **{"skill.use_skill": skills})
+    result = prepare(tmp_path, monkeypatch, workflow="adopt", **{"skill.enabled": skills})
     assert result.cfg.manager_tools == [] and result.template_dir is None
     assert {"UTProject", "BuildToffeeDUT", "RunToffee", "RunBashCommand"} <= set(result.cfg.tools.ignore_tools)
     assert len(result.cfg.stage) == 3 and not (root / "workspace.json").exists()
@@ -55,7 +55,7 @@ def test_adoption_accepts_unregistered_project_and_has_no_execution_tools(tmp_pa
     save_ucagent_info(str(tmp_path), {"stage_index": 10})
     agent = VerifyAgent(workspace=str(tmp_path), dut_name="Block", output="ut_project",
         plugins=[LoadedPlugin(get_plugin(), "toffee-ut", "test")], applications=["toffee-ut:adopt"],
-        cfg_override=[{"common.agent.backend.key_name": "langchain", "common.agent.langfuse.enable": False, "skill.use_skill": skills}],
+        cfg_override=[{"common.agent.backend.key_name": "langchain", "common.agent.langfuse.enable": False, "skill.enabled": skills}],
         no_embed_tools=True, no_history=True)
     try:
         assert agent.stage_manager.get_current_stage().name == "adoption_task_scope"
@@ -80,7 +80,7 @@ def test_explicit_child_selection_does_not_run_parent_acceptance_or_siblings(tmp
     chosen = ["functional_specification_review", "implemente_function_checks_in_batch",
               "env_fixture_implementation", "evaluate_env_fixture"]
     result = prepare(tmp_path, monkeypatch, **{
-        "skill.use_skill": skills, "runtime_options.ut_task": "Repair monitor sampling",
+        "skill.enabled": skills, "runtime_options.ut_task": "Repair monitor sampling",
         "runtime_options.ut_task_stages": list(reversed(chosen))})
     assert len(result.cfg.stage) == 21
     assert list(stage_catalog([row.as_dict() for row in result.cfg.stage])) == list(stage_catalog())
@@ -104,7 +104,7 @@ def test_explicit_child_selection_does_not_run_parent_acceptance_or_siblings(tmp
 def test_text_review_requires_mapping_in_the_explicit_scope(tmp_path, monkeypatch, skills):
     """Selected text and PDF reviews both require the mapping stage."""
     review, mapping = 'functional_specification_review', 'functional_line_mapping_gap_analysis'
-    options = {'runtime_options.ut_task': 'Review sources', 'skill.use_skill': skills,
+    options = {'runtime_options.ut_task': 'Review sources', 'skill.enabled': skills,
                'runtime_options.ut_task_stages': [review], 'runtime_options.ut_documents': ['spec.md']}
     (tmp_path / 'spec.md').write_text('The output is sampled on acceptance.\n')
     with pytest.raises(ValueError, match=mapping):

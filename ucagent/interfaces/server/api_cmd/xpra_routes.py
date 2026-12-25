@@ -77,7 +77,7 @@ def register_xpra_routes(app, server, *, allow_waveform=True):
         """Publish configured form defaults without launching or probing programs."""
         cfg = getattr(server.agent, "cfg", None)
         try:
-            configured = cfg.get_value("cmd_api.xpra.presets", []) if cfg is not None else []
+            configured = cfg.get_value("services.cmd.xpra.presets", []) if cfg is not None else []
         except AttributeError:
             configured = []
         if isinstance(configured, list):
@@ -87,7 +87,7 @@ def register_xpra_routes(app, server, *, allow_waveform=True):
         except ValidationError as exc:
             # Validation errors may contain configured env values; return only locations.
             raise XpraError(503, "XPRA_PRESETS_INVALID", "The configured Xpra session presets have invalid fields.",
-                            "Correct cmd_api.xpra.presets in the config and restart the CMD service. Manual session creation remains available.",
+                            "Correct services.cmd.xpra.presets in the config and restart the CMD service. Manual session creation remains available.",
                             fields=[".".join(str(part) for part in error["loc"]) for error in exc.errors()[:10]]) from None
         return JSONResponse({"presets": [item.model_dump() for item in validated]},
                             headers={"Cache-Control": "no-store"})

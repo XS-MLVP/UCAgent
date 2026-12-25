@@ -30,7 +30,8 @@ Screen { background: $background; }
 #global-pages { display: none; height: 3; }
 #global-pages Button { width: 1fr; min-width: 0; }
 #global-input { height: 3; margin: 0 1; }
-#session-status { height: auto; padding: 0 1; }
+#session-status { width: 1fr; padding: 0 1; }
+#global-header, #global-close, #agent-back { height: 1; border: none; }
 #global-attention { height: auto; max-height: 2; padding: 0 1; color: $warning; }
 """
 
@@ -41,22 +42,48 @@ class SessionApp(App):
         self.pages = {}
         from ucagent.interfaces.terminal.tui.page_state import PageStateStore
         self.page_states = PageStateStore()
+    task_root = False
+
     def open_view(self, view):
-        key = view.task_id + (f"/{view.client_id}/{view.sub_id}" if isinstance(view, SubAgentView) else "")
+        """Cache widgets by execution, actor and explicit attempt, independent of navigation origin."""
+        child = isinstance(view, SubAgentView)
+        parent = view.parent if child else view
+        archived_client = parent.archived_client if isinstance(parent, SuperAgentView) else None
+        client = archived_client or (parent.last_snapshot or {}).get("client_id")
+        key = f"{view.task_id}/{view.client_id or client}/{view.sub_id}/{view.attempt}" if child else f"{view.task_id}/{client}"
+
+        if not child and archived_client:
+            key += "/saved"
         if key not in self.pages:
-            page = AgentScreen(view)
+            page = AgentScreen(view, root=self.task_root and not child)
             self.pages[key] = page
             self.install_screen(page, key)
         self.pages[key] = self.pages.pop(key)
+        if self.pages[key] in self.screen_stack:
+            return
         self.push_screen(key)
         self.call_after_refresh(self.release_hidden_pages)
 
     def close_agent_page(self):
-        if isinstance(self, AttachApp) and len(self.screen_stack) <= 2: self.exit()
-        elif len(self.screen_stack) > 1:
-            self.pop_screen()
-            self.call_after_refresh(self.release_hidden_pages)
-        else: self.exit()
+        """A direct child selection has a logical parent even before that page is mounted."""
+        page = self.screen
+        if page.is_task_root:
+            page.save_ui_state()
+            self.exit()
+            return
+        self.pop_screen()
+        if isinstance(page.view, SubAgentView):
+            parent = page.view.parent
+            selected = page.view.client_id
+            target = self.screen.view if isinstance(self.screen, AgentScreen) else parent
+            if selected and selected != (target.last_snapshot or {}).get("client_id"):
+                # A tree may group several executions. Never expose another run's controls on Back.
+                if isinstance(self.screen, AgentScreen):
+                    self.pop_screen()
+                self.open_view(SuperAgentView(parent.views, parent.task_id, archived_client=selected))
+            elif not isinstance(self.screen, AgentScreen):
+                self.open_view(parent)
+        self.call_after_refresh(self.release_hidden_pages)
 
     async def release_hidden_pages(self):
         """Keep two recent hidden pages for drafts; release every older page and its buffers."""
@@ -77,7 +104,7 @@ class SessionApp(App):
 class GlobalApp(SessionApp):
     TITLE = "UCAgent · Global"
     BINDINGS = [Binding("ctrl+c", "interrupt", "Cancel foreground operation", priority=True),
-                Binding("ctrl+q", "detach", "Detach", priority=True)]
+                Binding("ctrl+q", "detach", "Close TUI", priority=True)]
     BINDINGS += [Binding(key, "split_" + direction, show=False, priority=True)
                  for key, direction in (("ctrl+left", "left"), ("ctrl+right", "right"),
                                         ("ctrl+h", "left"), ("ctrl+l", "right"))]
@@ -115,7 +142,9 @@ class GlobalApp(SessionApp):
         self.session_output = ""
 
     def compose(self):
-        yield Static(f"Global | {self.runtime.workspace} | /help", id="session-status")
+        with Horizontal(id="global-header"):
+            yield Static(f"Global | {self.runtime.workspace} | /help", id="session-status")
+            yield Button("Close TUI", id="global-close")
         with Horizontal(id="global-body"):
             yield MessagesPanel(id="global-conversation")
             yield VerticalSplitter("tree_width", invert=True, owner=self, id="global-split")
@@ -165,6 +194,12 @@ class GlobalApp(SessionApp):
     def on_resize(self):
         """Clamp the split again when the terminal viewport changes."""
         self.call_after_refresh(lambda: setattr(self, "tree_width", self.tree_width))
+
+    def check_action(self, action, parameters):
+        """Leave task-page bindings and shortcuts entirely to the selected task screen."""
+        if action in {"detach", "interrupt", "split_left", "split_right"} and isinstance(self.screen, AgentScreen):
+            return False
+        return super().check_action(action, parameters)
 
     def action_split_left(self):
         """Move the visible divider left on the active page."""
@@ -350,6 +385,10 @@ class GlobalApp(SessionApp):
             waiting = [a for a in state["agents"] if a["status"] == "waiting_human"]
             self.status_panel.update(Text(f"Global · {status_label(task_status(self.host.snapshot() if self.host else self.runtime.state))} | {active} active · {self.counts['waiting_human']} need attention | {pending} queued messages | /next: more tasks · /first · /help"))
             notice = "Earlier output is no longer in memory; saved text logs are available only when logging was enabled." if page.get("gap") else ""
+            if inbox.get("historical"):
+                notice = f"{inbox['historical']} historical update(s) pending. Check current task status before acting."
+            if inbox.get("interrupted"):
+                notice = f"{inbox['interrupted']} interrupted turn(s). Verify task status before issuing new instructions."
             if waiting:
                 selected = waiting[0]
                 notice = f"⏸ {selected.get('dut_name', '')} · {reason_label(selected.get('recovery', {}).get('issue'))}   /open {selected['task_id']} for details and recovery"
@@ -381,7 +420,7 @@ class GlobalApp(SessionApp):
             if self.readonly and text == "/help":
                 panel.append_message("/agents · /next · /previous · /first · /open TASK_ID · /quit\n")
             elif text == "/help":
-                panel.append_message("/agents · /next · /previous · /first · /open TASK_ID · /pause TASK_ID · /stop TASK_ID · /continue TASK_ID · /resume TASK_ID [options] · q: detach · /shutdown: close controller · Ctrl-Q: detach · Drag divider / Ctrl-Left/Right: resize\n")
+                panel.append_message("/agents · /next · /previous · /first · /open TASK_ID · /pause TASK_ID · /stop TASK_ID · /continue TASK_ID · /resume TASK_ID [options] · q or Ctrl-Q: close TUI · Drag divider / Ctrl-Left/Right: resize\n")
             elif text == "/agents":
                 panel.append_message(str(self.runtime.root) + "\n" + session_summary(await asyncio.to_thread(self.views.tasks)) + "\n")
             elif text in {"/next", "/previous", "/first"}:
@@ -414,11 +453,8 @@ class GlobalApp(SessionApp):
                 else:
                     result = await asyncio.to_thread(self.runtime.control, action, task_id, row["client_id"])
                 panel.append_message(session_summary(result) + "\n")
-            elif text.removeprefix("/") == "shutdown":
-                if self.host:
-                    self.host.request_shutdown("operator_exit")
-                else:
-                    panel.append_message("Use shutdown on the local Global controller. Use q to detach.\n")
+            elif text.removeprefix("/") == "stop":
+                panel.append_message("Select a task with /stop TASK_ID.\n")
             elif text.startswith("/"): panel.append_message("Unknown interface command. Use /help.\n")
             else:
                 if text.split(maxsplit=1)[0] == "loop":
@@ -446,7 +482,10 @@ class GlobalApp(SessionApp):
 
     async def on_button_pressed(self, event: Button.Pressed):
         """Expose page navigation to both mouse and keyboard users."""
-        if (event.button.id or "").startswith("tasks-"):
+        if event.button.id == "global-close":
+            event.stop()
+            self.action_detach()
+        elif (event.button.id or "").startswith("tasks-"):
             await self.navigate_tasks(event.button.id.removeprefix("tasks-"))
             event.stop()
 
@@ -491,8 +530,10 @@ class GlobalApp(SessionApp):
             self.runtime.cancel_turn(operation_id)
 
     def action_detach(self):
-        if isinstance(self.screen, AgentScreen): self.screen.action_back()
-        else: self.exit()
+        if isinstance(self.screen, AgentScreen):
+            self.screen.action_leave()
+        elif len(self.screen_stack) == 1:
+            self.exit()
 
     def on_unmount(self):
         # A shutdown request can arrive before the first mount finishes.
@@ -520,7 +561,24 @@ class GlobalApp(SessionApp):
         finally: self._release_capture()
 
 class AttachApp(SessionApp):
-    def __init__(self, view):
+    """Own a task navigation stack with no Global page or controller."""
+
+    task_root = True
+
+    def __init__(self, view, *, terminal=None):
+        """Share the execution connection across all live presentations."""
         super().__init__()
         self.view = view
-    def on_mount(self): self.open_view(self.view)
+        self.terminal = terminal
+
+    def _check_connection(self):
+        """Return control to the launcher when the selected worker stops."""
+        if self.terminal.snapshot()["instance"] in {"closing", "closed", "failed"}:
+            self.exit()
+
+    def on_mount(self):
+        """Release initial execution once the selected task UI is ready."""
+        self.open_view(self.view)
+        if self.terminal:
+            self.terminal.release_startup()
+            self.set_interval(.2, self._check_connection)

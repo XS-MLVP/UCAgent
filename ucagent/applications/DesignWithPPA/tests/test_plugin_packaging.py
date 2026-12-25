@@ -85,7 +85,7 @@ def test_make_targets_prefer_ucagent_source_from_makefile_location(
     )
     assert result.returncode == 0, result.stderr
     assert f"{sys.executable} {REPOSITORY_ROOT / 'ucagent.py'}" in result.stdout
-    assert "ucagent --validate-plugin" not in result.stdout
+    assert "ucagent plugin validate" not in result.stdout
 
 
 
@@ -107,8 +107,8 @@ def test_make_targets_fall_back_to_installed_ucagent_without_source(
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert "ucagent --validate-plugin" in result.stdout
-    assert "ucagent.py --validate-plugin" not in result.stdout
+    assert "ucagent plugin validate" in result.stdout
+    assert "ucagent.py plugin validate" not in result.stdout
 
 
 

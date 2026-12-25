@@ -109,7 +109,7 @@ def test_real_stage_dispatch_prepares_and_verifies_inputs(inputs, tmp_path, kind
     checker = factory(kind, suite)
     stage = VerifyStage(
         cfg=Config({"_temp_cfg": {"OUT": "out", "DUT": suite}, "hist_ignore_pattern": [],
-                    "skill": {"use_skill": False}}),
+                    "skill": {"enabled": False}}),
         workspace=str(tmp_path), name="prepare_generation_inputs", description="Freeze specification inputs",
         task=[], reference_files=[], skill_list=[], output_files=[],
         checker=[Config({"name": "generation_inputs", "clss": "ACT4GenerationInputsChecker",
@@ -409,7 +409,7 @@ def test_native_assets_accept_real_stage_dispatch_with_prepared_inputs(inputs, t
             "  description: Compare timer state\n  expectation: Expected timer value\n"
             "  check: Compare signature\n  rules: [timer_rule]\n")
     stage = VerifyStage(
-        cfg=Config({"_temp_cfg": {"OUT": "out", "DUT": suite}, "hist_ignore_pattern": [], "skill": {"use_skill": skills}}),
+        cfg=Config({"_temp_cfg": {"OUT": "out", "DUT": suite}, "hist_ignore_pattern": [], "skill": {"enabled": skills}}),
         workspace=str(tmp_path), name="native_assets", description="Validate captured plan scope",
         task=[], reference_files=[], skill_list=[], output_files=[],
         checker=[Config({"name": "native_assets", "clss": "ACT4NativeAssetsChecker", "extra_args": {},

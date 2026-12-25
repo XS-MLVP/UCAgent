@@ -320,9 +320,9 @@ def test_generated_workflow_launches(tmp_path, isolated_make, monkeypatch, custo
         argv = shlex.split(launch.split(';', 1)[0].split('2>&1', 1)[0])
         if target in ("run", "run_inc", "smoke"):
             assert "ucagent.interfaces.cli.automatic" in result.stdout and argv.pop(0) == "--"
-        assert argv[:2] == [str(workspace), 'task']
+        assert argv[:5] == ['run', '--standalone', str(workspace), '--dut', 'task']
         args = get_args(argv)
-        assert args.stream_output and not args.mcp_server
+        assert args.stream_output and args.mcp in (None, "off")
         assert args.mcp_server_port == (5012 if custom else -1)
 
 

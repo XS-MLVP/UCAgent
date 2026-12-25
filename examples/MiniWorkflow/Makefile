@@ -36,10 +36,10 @@ run:
 	@echo "项目: $(PROJECT)"
 	@echo ""
 	@test -d "output/$(PROJECT)" || cp -r "$(PROJECT)" output/
-	PYTHONPATH="$(CURDIR):$${PYTHONPATH:-}" $(CMD) ./output/ $(PROJECT) \
+	PYTHONPATH="$(CURDIR):$${PYTHONPATH:-}" $(CMD) run --standalone ./output/ --dut $(PROJECT) \
 		--config ./mini.yaml \
 		--guide-doc-path ./guide_doc/ \
-		-s -hm --tui $(ARGS)
+		--stream --ui tui $(ARGS)
 
 test:
 ifdef UCAGENT_PY

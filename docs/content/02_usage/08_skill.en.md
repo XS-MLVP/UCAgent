@@ -5,14 +5,14 @@ Skills bundle reusable task methods, scripts, and reference materials into a sin
 
 ## Enabling and Configuration
 
-Skills are enabled by default. Append `--use-skill` or `--no-use-skill` to the launch command to override `skill.use_skill`. To disable skills in YAML:
+Workflow tasks enable Skills by default. Global itself has no Skills. With `global --start SOURCE`, the Skill flags apply only to the initial task. Append `--skills` or `--no-skills` to the launch command to override `skill.enabled`. To disable skills in YAML:
 
 ```yaml
 skill:
-  use_skill: false
+  enabled: false
 ```
 
-`--extra-skill-path <path>` adds a custom skill collection and enables skill support. It cannot be combined with `--no-use-skill`. At initialization, workflow skills are copied to `.ucagent/skills/ext/<application-id>/` and the contents of the extra collection to `.ucagent/skills/ext/`. Tools use these workspace copies; restart UCAgent after editing the source so it recopies the files.
+`--skill-path <path>` adds an existing directory. If the configuration disables Skills, also supply `--skills`. It cannot be combined with `--no-skills`. At initialization, workflow skills are copied to `.ucagent/skills/ext/<application-id>/` and the contents of the extra collection to `.ucagent/skills/ext/`. Tools use these workspace copies; restart UCAgent after editing the source so it recopies the files.
 
 ## Stage Skills and General Skills
 
@@ -39,7 +39,7 @@ stage:
 Connect a model and start in the directory containing `skills/` and `workspace/`:
 
 ```bash
-ucagent ./workspace Calculator --config ./analysis.yaml --extra-skill-path ./skills --tui --loop
+ucagent run --standalone ./workspace --dut Calculator --config ./analysis.yaml --skills --skill-path ./skills --ui tui --loop
 ```
 
 The first `ListSkill` call should show `ext/analysis`. Inspect `workspace/output/notes.md` after completion. Add the skill to `skill.general_skill_list` to make it available on demand to other stages. When editing an existing workflow, add the skill fields to the original stage instead of [replacing the entire list](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables) with a single stage.
@@ -92,7 +92,7 @@ If the current stage has nothing for a skill to process, still call `ListSkill`,
 | `RunSkillScript` | Finds scripts in skills discoverable in the workspace, runs them in order and records usage only if all succeed |
 | `SetSkillUsage` | Validates and saves evidence for current stage-specific skills |
 
-`ListSkill` lists available stage skills first, then adds available skills from `skill.general_skill_list`. The total limit `skill.max_skill_list_count` (default: `15`; `0` means unlimited) only limits the general skills added. Identifiers are relative to `.ucagent/skills/`, for example `ext/toffee-ut/requirements-boundary`. If you load `<path>/analysis/SKILL.md` with `--extra-skill-path <path>`, add `ext/analysis` to the appropriate `skill_list` or `skill.general_skill_list` to include it in `ListSkill`.
+`ListSkill` lists available stage skills first, then adds available skills from `skill.general_skill_list`. The total limit `skill.max_skill_list_count` (default: `15`; `0` means unlimited) only limits the general skills added. Identifiers are relative to `.ucagent/skills/`, for example `ext/toffee-ut/requirements-boundary`. If you load `<path>/analysis/SKILL.md` with `--skill-path <path>`, add `ext/analysis` to the appropriate `skill_list` or `skill.general_skill_list` to include it in `ListSkill`.
 
 The stage's `skill_list` identifies skills whose usage is checked. It does not limit which skills the script tool can discover. When reusing a workspace, use `ListSkill` to check the scripts present and verify their versions and paths. Scripts must also enforce their own input and output boundaries.
 

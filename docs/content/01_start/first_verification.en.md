@@ -47,7 +47,7 @@ Check that both `Adder.v` and `README.md` appear. Stay in the directory containi
 ## 2. Start Global and submit the task
 
 ```bash
-ucagent global --backend opencode --tui --log
+ucagent global --backend opencode --ui tui --log
 ```
 
 `Global · Idle` and an empty agent tree mean Global is waiting for your request. Enter `/help` for a list of commands. Type the following in the bottom input and press **Enter**:
@@ -127,4 +127,4 @@ If the test is missing, ask Global to cover this boundary. This may create a new
 
 **You are done** when you can identify the run, exact test ID, expected and observed values, and what remains untested. The RTL has a deliberate defect. The number of tests depends on the verification plan.
 
-Enter `/quit` to leave the view. Global and its tasks continue running. Use `/shutdown` on the local Global home screen to close the controller. Next, [review delivery scope](06_summary.md) or [try your own DUT](02_normal_mode.md).
+Enter `/quit` on Global home to return to Console, then `q` to close this controller. Accepted tasks continue running. Next, [review delivery scope](06_summary.md) or [try your own DUT](02_normal_mode.md).

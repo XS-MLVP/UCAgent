@@ -18,7 +18,7 @@ DASHBOARD_WORKSPACE ?=
 PLUGIN ?= $(CURDIR)
 BACKEND ?= opencode
 PORT ?= 8000
-DF_ARGS ?= -hm --tui --override common.agent.call_time_out=36000 --override common.agent.cmd_timeout=36000
+DF_ARGS ?= --ui tui --override common.agent.call_time_out=36000 --override common.agent.cmd_timeout=36000
 ARGS ?=
 CHISEL_JAVA_HOME ?= $(HOME)/.local/share/ucagent-toolchains/jdk-17
 MILL ?= mill
@@ -55,7 +55,7 @@ help:
 	@echo "Overrides: CASE=... CASE_SOURCE_ROOT=... WORKSPACE_ROOT=... VERILOG_WORKSPACE=... CHISEL_WORKSPACE=... CASE_LIBRARY_PATHS=... OUTPUT=... BACKEND=... ARGS='...' PORT=8000"
 
 validate:
-	$(UCAGENT) --validate-plugin "$(PLUGIN)"
+	$(UCAGENT) plugin validate "$(PLUGIN)"
 
 test:
 	PATH="$(PYTHON_BIN_DIR):$${PATH}" PYTHONPATH="$(LOCAL_PYTHONPATH):$${PYTHONPATH}" $(PYTHON) -m pytest -q tests
@@ -135,19 +135,19 @@ prepare-repo-demo-source:
 run-repo: validate check-deps prepare-repo-case
 	SOURCE_PATH="$(SOURCE_PATH)" PATH="$(PYTHON_BIN_DIR):$${PATH}" $(UCAGENT) "$(REPO_WORKSPACE)" "$(CASE)" \
 		--override 'plugin.search_paths=["$(PLUGIN)"]' \
-		--application design-with-ppa:repo-module-tdd \
-		--backend "$(BACKEND)" --mcp-server-no-file-tools --output "$(OUTPUT)" \
-		--stream-output --loop $(DF_ARGS) $(ARGS)
+		--app design-with-ppa:repo-module-tdd \
+		--backend "$(BACKEND)" --mcp restricted --output "$(OUTPUT)" \
+		--stream --loop $(DF_ARGS) $(ARGS)
 
 run: validate check-deps prepare-verilog-case
 	PATH="$(PYTHON_BIN_DIR):$${PATH}" $(UCAGENT) "$(VERILOG_WORKSPACE)" "$(CASE)" \
 		--override 'plugin.search_paths=["$(PLUGIN)"]' \
-		--application design-with-ppa:unit-design-tdd \
+		--app design-with-ppa:unit-design-tdd \
 		--backend "$(BACKEND)" \
-		--mcp-server-no-file-tools \
+		--mcp restricted \
 		--output "$(OUTPUT)" \
 		--override 'design_with_ppa.rtl.library_paths=$(CASE_LIBRARY_PATHS)' \
-		--stream-output \
+		--stream \
 		--loop $(DF_ARGS) $(ARGS)
 
 chisel-toolchain:
@@ -160,15 +160,15 @@ chisel-toolchain:
 run-chisel: validate check-deps chisel-toolchain prepare-chisel-case
 	PATH="$(PYTHON_BIN_DIR):$${PATH}" JAVA_HOME="$(CHISEL_JAVA_HOME)" $(UCAGENT) "$(CHISEL_WORKSPACE)" "$(CASE)" \
 		--override 'plugin.search_paths=["$(PLUGIN)"]' \
-		--application design-with-ppa:unit-design-tdd \
+		--app design-with-ppa:unit-design-tdd \
 		--backend "$(BACKEND)" \
-		--mcp-server-no-file-tools \
+		--mcp restricted \
 		--output "$(OUTPUT)" \
 		--override 'design_with_ppa.rtl.library_paths=$(CASE_LIBRARY_PATHS)' \
 		--override design_with_ppa.rtl.language=chisel \
 		--override 'design_with_ppa.rtl.source_glob=$(OUTPUT)/rtl/*.scala' \
 		--override design_with_ppa.rtl.source_template=chisel-7 \
-		--stream-output \
+		--stream \
 		--loop $(DF_ARGS) $(ARGS)
 
 package:

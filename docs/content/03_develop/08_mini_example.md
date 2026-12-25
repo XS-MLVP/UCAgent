@@ -35,10 +35,10 @@ make run ARGS="--backend opencode --loop"
 ```bash
 mkdir -p output/Calculator
 cp Calculator/README.md output/Calculator/
-PYTHONPATH=. python3 ../../ucagent.py ./output/ Calculator \
+PYTHONPATH=. python3 ../../ucagent.py run --standalone ./output/ --dut Calculator \
   --config ./mini.yaml \
   --guide-doc-path ./guide_doc/ \
-  -s -hm --tui --backend opencode --loop
+  -s -hm --ui tui --backend opencode --loop
 ```
 
 省略 `--loop` 时，可在 TUI 中输入 `loop` 开始。`PYTHONPATH=.` 用于导入当前目录的 `my_tools` 和 `my_checkers`，Makefile 会自动加入该路径。
@@ -46,7 +46,7 @@ PYTHONPATH=. python3 ../../ucagent.py ./output/ Calculator \
 要在另一终端手动连接 Codex 时，改用：
 
 ```bash
-make run ARGS="--mcp-server --backend=codex"
+make run ARGS="--mcp full --backend=codex"
 ```
 
 该命令不自动进入模型循环。另一个终端先进入 `examples/MiniWorkflow/output/`，再按 [MCP 接入](../01_start/03_mcp_mode.md#33-手动双终端接入以-codex-为例)配置并启动 Codex。Mini 的任务要求使用 `EditTextFile`，因此这里启用完整 MCP 文件工具。

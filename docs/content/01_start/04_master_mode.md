@@ -8,18 +8,18 @@ Master 可在浏览器中创建任务、操作同一工作区内的已有任务�
 在安装 UCAgent 的环境中启动 Master，默认工作区为 `./workspace`：
 
 ```bash
-ucagent --as-master --export-cmd-api
+ucagent master --cmd-api
 ```
 
 需要指定管理目录时，改用下面的命令：
 
 ```bash
-ucagent ./web_management --as-master --export-cmd-api
+ucagent master ./web_management --cmd-api
 ```
 
 源码仓库根目录下，等价的 Make 入口分别是 `make as_master` 和 `make as_master WORKSPACE=./web_management`。选择一种启动方式即可。
 
-在本机浏览器打开启动信息中 `master ready at` 后的地址（通常为 `http://127.0.0.1:8800`）。也可以输入 `master_api_status` 查看 `endpoint.url`。Master 默认监听 `0.0.0.0:8800`，默认端口被占用时会另选可用端口。可在 `--as-master` 后指定监听地址。需要保护面板时加 `--as-master-password <password>`，需要限制客户端注册时加 `--as-master-key <key>`。
+在本机浏览器打开启动信息中 `master ready at` 后的地址，默认是 `http://127.0.0.1:8800`。也可以输入 `master_api_status` 查看 `endpoint.url`。固定端口被占用时启动会失败，加 `--listen 127.0.0.1:0` 可让系统分配端口。用 `--password-file FILE` 设置面板密码，用 `--key-file FILE` 设置注册密钥。
 
 ## 2. 打开或创建任务
 

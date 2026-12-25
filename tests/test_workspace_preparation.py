@@ -198,8 +198,7 @@ def test_dut_listing_is_bounded_and_does_not_guess_from_partial_search(tmp_path)
 def test_formal_cli_preview_checks_real_inputs_without_creating_a_task(tmp_path):
     source = raw_dut(tmp_path / "source")
     root = tmp_path / "tasks"
-    result = subprocess.run([sys.executable, "-m", "ucagent", str(root), "Adder", "--application", "formal:formal",
-                             "--source", str(source), "--preview"], cwd=ROOT, capture_output=True, text=True, timeout=30)
+    result = subprocess.run([sys.executable, "-m", "ucagent", "plan", str(source), "--root", str(root), "--dut", "Adder", "--app", "formal:formal"], cwd=ROOT, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
     assert json.loads(result.stdout)["workflow"] == "formal:formal" and not root.exists()
 
@@ -224,8 +223,8 @@ import sys
 
 args = sys.argv[1:]
 failure = os.environ["BATCH_TEST_FAILURE"]
-dut = args[1]
-workspace = Path(args[0]) / f"task-{1 if dut == 'Adder' else 2}@{dut}@toffee-ut@ut"
+dut = args[args.index("--dut") + 1]
+workspace = Path(args[args.index("--root") + 1]) / f"task-{1 if dut == 'Adder' else 2}@{dut}@toffee-ut@ut"
 workspace.mkdir()
 (workspace / "launch.json").write_text(json.dumps(args[2:]))
 if dut == "Mux":
@@ -256,12 +255,12 @@ if dut == "Mux":
             assert args[args.index("--backend") + 1] == backend
         else:
             assert "--no-loop" in args and "runtime_options.agent_model_enabled=False" in args
-        assert args[args.index("--application") + 1] == "toffee-ut:ut"
-        assert json.loads(args[args.index("--prepare-options") + 1]) == {}
-        assert "--exit-on-completion" in args and "--tui" not in args
+        assert args[args.index("--app") + 1] == "toffee-ut:ut"
+        assert json.loads(args[args.index("--prepare") + 1]) == {}
+        assert "--exit-on-completion" in args and "tui" not in args
         assert ("--loop" in args) == (target == "api_batch")
         if target == "mcp_batch":
-            assert "--mcp-server" in args and args[args.index("--mcp-server-port") + 1] == "-1"
+            assert args[args.index("--mcp") + 1] == "full" and args[args.index("--mcp-port") + 1] == "-1"
 
 
 @pytest.mark.parametrize("change", ["modify", "add", "remove"])
@@ -435,10 +434,10 @@ def test_continue_preserves_launch_settings_without_preparation():
     task_workspace = "workspace/task-1@Adder@toffee-ut@ut"
     preview = make_preview("continue_Adder", f"CWD={task_workspace}", "PYTHON=/tmp/selected-python",
                            "CFG=/tmp/custom config.yaml", "BACKEND=langchain", "OUTPUT=verification")
-    assert "--source" not in preview
     command = next(shlex.split(line) for line in preview.splitlines() if "ucagent" in line)
     assert command[:2] == ["/tmp/selected-python", "ucagent.py"]
     args = get_args(command[2:])
+    assert args.source is None and Path(args.standalone) == Path(task_workspace)
     assert args.dut == "Adder" and args.config == "/tmp/custom config.yaml"
     assert Path(args.workspace).name == Path(task_workspace).name
     assert args.output == "verification" and args.backend == "langchain"
@@ -448,7 +447,7 @@ def test_continue_preserves_launch_settings_without_preparation():
     inherited = get_args(command[2:])
     assert inherited.config is None and inherited.applications is None
     preview = make_preview("continue_Adder", f"CWD={task_workspace}", "APPLICATION=toffee-ut:review")
-    assert "--application toffee-ut:review" in shlex.join(shlex.split(preview.splitlines()[-1]))
+    assert "--app toffee-ut:review" in shlex.join(shlex.split(preview.splitlines()[-1]))
 
 
 def test_python_selection_applies_to_preparation_and_execution():
@@ -460,12 +459,12 @@ def test_python_selection_applies_to_preparation_and_execution():
 def test_global_without_initial_task_and_formal_remain_distinct():
     """Changing ordinary Make defaults does not submit a task on bare Global or replace Formal."""
     preview = make_preview("global")
-    command = next(shlex.split(line) for line in preview.splitlines() if "--agent-mode" in line)
+    command = next(shlex.split(line) for line in preview.splitlines() if " global " in line)
     args = get_args(command[2:])
     assert args.global_session and args.applications is None and args.dut is None
     assert Path(args.workspace) == ROOT / "workspace"
     formal = make_preview("formal_Adder", "CMD=ucagent")
-    assert formal.count("--application formal:formal") == 1
+    assert formal.count("--app formal:formal") == 1
 
 
 @pytest.mark.parametrize("target", ["test_Adder", "formal_Adder", "global", "as_master"])
@@ -481,14 +480,14 @@ def test_incremental_and_multirun_use_current_entrypoints():
                             cwd=ROOT, text=True, capture_output=True, timeout=20)
     assert result.returncode == 0, result.stderr
     command = next(shlex.split(line) for line in result.stdout.replace('\\\n', '').splitlines()
-                   if '--application' in line)
+                   if '--app' in line)
     script_index = next(index for index, token in enumerate(command) if token.endswith('/ucagent.py'))
     launch_args = command[script_index + 1:]
     assert launch_args[0] == "--"
-    launch_args[0] = "/tmp/tasks"
+    launch_args[:1] = ["run", "--standalone", "/tmp/tasks"]
     args = get_args(launch_args)
     assert args.applications == ['toffee-ut:ut'] and args.config.endswith('/toffee_ut.yaml')
-    assert args.mcp_server and not args.mcp_server_no_file_tools
+    assert args.mcp == "full"
 
 
 @pytest.mark.parametrize("end", ["ready", "stopped", "failed", "replaced", "timeout"])

@@ -18,7 +18,7 @@ from test_global_agent import runtime, start
 
 @pytest.fixture
 def global_session(runtime, tmp_path):
-    host, _ = make_host(tmp_path / "global-host", mode="console")
+    host, _ = make_host(tmp_path / "global-host", mode="console", global_service=runtime)
     host.agent_sessions = runtime
     runtime.host = host
     runtime.events = host.events
@@ -310,12 +310,19 @@ async def test_attach_only_opens_an_existing_view(global_session, navigation, ro
                                       "SUB DETAILS" if role == "sub" else "SUPER DETAILS")
         await pilot.pause()
         assert len(runtime.client.rows) == 1
+        if role == "sub":
+            if navigation == "keyboard":
+                await pilot.press("escape")
+            else:
+                assert await pilot.click("#agent-back")
+            await wait_for_agent_messages(pilot, agent_id, "SUPER DETAILS")
+        await pilot.press("escape")
+        assert app.is_running and app.screen.is_task_root
+        assert not app.screen.query("#agent-tree")
         if navigation == "keyboard":
-            await pilot.press("escape")
+            await pilot.press("ctrl+q")
         else:
-            footer = app.screen.query_one("#agent-footer")
-            back = next(key for key in footer.query("FooterKey") if key.key == "escape")
-            assert await pilot.click(back)
+            assert await pilot.click("#agent-back")
         await pilot.pause()
         assert not app.is_running
     assert runtime.agent_status(agent_id)["status"] == "running"
@@ -334,7 +341,8 @@ async def test_interrupt_targets_the_visible_agent(global_session):
     app = GlobalApp(frontend)
     async with app.run_test(size=(120, 38)) as pilot:
         app.open_view(View(runtime.task_views, agent_id))
-        page = app.pages[agent_id]
+        page = app.screen
+        assert page.view.task_id == agent_id
         async with asyncio.timeout(5):
             while app.screen is not page or not page.snapshot_data or page.snapshot_data.get("readonly"):
                 await pilot.pause(.02)
@@ -893,9 +901,14 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
         """Use the archived transcript for exactly the selected historical execution."""
         if path.endswith("/subs"):
             return {"subs": [{key: old[key] for key in ("sub_id", "client_id", "status", "sub_attempt")}], "cursor": "old", "has_more": False}
+        if path.endswith("/execution/client-1"):
+            return {"task": {**task, "client_id": "client-1", "process_status": "stopped",
+                             "children": [old], "cmd_api": {}}}
         if "/sub/client-1/" in path:
             return {"sub": old}
         if path.endswith("/events"):
+            if not params.get("sub_id"):
+                return {"available": True, "data": [], "cursor": 0, "has_more": False}
             event_reads.append(dict(params))
             text = "Message from client-1" if params["view"] == "message" else "Saved command from client-1"
             return {"available": True, "data": [{"id": 1, "text": text}], "cursor": 1, "has_more": False}
@@ -919,7 +932,7 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
         await parent_page.refresh_snapshot()
         tree = parent_page.query_one("#sub-tree", Tree)
         old_node = next(node for node in tree.root.children if node.data == ("client-1", sub_id))
-        new_node = next(node for node in tree.root.children if node.data == ("client-2", sub_id))
+        assert any(node.data == ("client-2", sub_id) for node in tree.root.children)
         assert "Verified" in old_node.label.plain
         await parent_page.on_tree_node_selected(Tree.NodeSelected(old_node))
         await wait_for_agent_messages(pilot, sub_id, "Original result")
@@ -938,16 +951,34 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
         with pytest.raises(ValueError, match="read-only"):
             old_page.view.submit_input("do not send to replacement")
         await pilot.press("escape")
-        await parent_page.on_tree_node_selected(Tree.NodeSelected(new_node))
-        await wait_for_agent_messages(pilot, sub_id, "Message from client-2")
-        assert app.screen is not old_page
-        assert "Message from client-1" not in panel_text(app.screen.messages_panel)
-        await pilot.press("escape")
-        await parent_page.on_tree_node_selected(Tree.NodeSelected(old_node))
+        await pilot.pause(.2)
+        assert app.screen.snapshot_data["client_id"] == "client-1"
+        assert app.screen.snapshot_data["readonly"]
+        with pytest.raises(ValueError, match="read-only"):
+            app.screen.view.submit_input("stop", command=True)
+        archived = app.screen
+        saved_node = next(node for node in archived.query_one("#sub-tree", Tree).root.children
+                          if node.data == ("client-1", sub_id))
+        await archived.on_tree_node_selected(Tree.NodeSelected(saved_node))
         await pilot.pause(.2)
         assert app.screen is old_page
         assert panel_text(old_page.messages_panel).count("Original result") == 1
         assert sum(row["client_id"] == "client-1" for row in event_reads) == 2
+        await pilot.press("escape")
+        assert app.screen is archived
+        await pilot.press("escape")
+        assert len(app.screen_stack) == 1
+        app.open_agent(task_id)
+        await pilot.pause(.2)
+        current = app.screen
+        await current.refresh_snapshot()
+        assert current.snapshot_data["client_id"] == "client-2"
+        new_node = next(node for node in current.query_one("#sub-tree", Tree).root.children
+                        if node.data == ("client-2", sub_id))
+        await current.on_tree_node_selected(Tree.NodeSelected(new_node))
+        await wait_for_agent_messages(pilot, sub_id, "Message from client-2")
+        assert app.screen is not old_page
+        assert "Message from client-1" not in panel_text(app.screen.messages_panel)
 
 
 @pytest.mark.parametrize("empty", [False, True])
@@ -1268,7 +1299,7 @@ async def test_older_hidden_pages_release_their_widgets(global_session):
             app.screen.action_back()
             await pilot.pause(.05)
             await app.release_hidden_pages()
-        assert list(app.pages) == tasks[-2:]
+        assert [page.view.task_id for page in app.pages.values()] == tasks[-2:]
         assert all(not app.is_screen_installed(task_id) for task_id in tasks[:-2])
 
 
@@ -1292,7 +1323,7 @@ async def test_evicted_page_restores_draft_and_messages(global_session):
             app.screen.action_back()
             await pilot.pause(.05)
             await app.release_hidden_pages()
-        assert tasks[0] not in app.pages
+        assert tasks[0] not in [page.view.task_id for page in app.pages.values()]
         app.open_agent(tasks[0])
         await wait_for_agent_messages(pilot, tasks[0], 'SUPER DETAILS')
         assert app.screen.query_one('#console-input', Input).value == 'Keep this unfinished guidance'

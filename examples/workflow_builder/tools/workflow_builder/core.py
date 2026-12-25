@@ -801,15 +801,15 @@ run: prepare_runtime
 \t@mkdir -p $(OUT)
 \t$(UCAGENT_SETUP_CMD) && {{ \\
 \tgenerated_tools="$$( $(GENERATED_TOOLS_CMD) )" || exit $$?; \\
-\t"$(PYTHON)" -m ucagent.interfaces.cli.automatic $(UCAGENT) -- "$(WORKFLOW_WORKSPACE)" $(TARGET) \\
+\t"$(PYTHON)" -m ucagent.interfaces.cli.automatic $(UCAGENT) -- run --standalone "$(WORKFLOW_WORKSPACE)" --dut $(TARGET) \\
 \t\t--config ./config.yaml \\
 \t\t--override vmanager.progress_file=workflow-default-$(TARGET).json \\
 \t\t--output $(OUT) \\
 \t\t--guide-doc-path ./guide_doc/ \\
 \t\t--append-py-path . \\
 \t\t--ex-tools "$$generated_tools" \\
-\t\t--mcp-server-port $(MCP_SERVER_PORT) \\
-\t\t-s -hm --loop --loop-msg "$(RUN_MSG)" --no-embed-tools --exit-on-completion; \\
+\t\t--mcp-port $(MCP_SERVER_PORT) \\
+\t\t--stream --loop --loop-msg "$(RUN_MSG)" --embed-tools off --exit-on-completion; \\
 \t}}
 
 run_tui: prepare_runtime
@@ -819,15 +819,15 @@ run_tui: prepare_runtime
 \t@mkdir -p $(OUT)
 \t$(UCAGENT_SETUP_CMD) && {{ \\
 \tgenerated_tools="$$( $(GENERATED_TOOLS_CMD) )" || exit $$?; \\
-\t$(UCAGENT) "$(WORKFLOW_WORKSPACE)" $(TARGET) \\
+\t$(UCAGENT) run --standalone "$(WORKFLOW_WORKSPACE)" --dut $(TARGET) \\
 \t\t--config ./config.yaml \\
 \t\t--override vmanager.progress_file=workflow-default-$(TARGET).json \\
 \t\t--output $(OUT) \\
 \t\t--guide-doc-path ./guide_doc/ \\
 \t\t--append-py-path . \\
 \t\t--ex-tools "$$generated_tools" \\
-\t\t--mcp-server-port $(MCP_SERVER_PORT) \\
-\t\t-s -hm --no-embed-tools --tui --no-history; \\
+\t\t--mcp-port $(MCP_SERVER_PORT) \\
+\t\t--stream --embed-tools off --ui tui --no-history; \\
 \t}}
 
 smoke: TARGET := $(SMOKE_TARGET)
@@ -838,15 +838,15 @@ smoke: prepare_runtime
 \t@mkdir -p $(OUT) .workflow/logs
 \t$(UCAGENT_SETUP_CMD) && {{ \\
 \tgenerated_tools="$$( $(GENERATED_TOOLS_CMD) )" || exit $$?; \\
-\t"$(PYTHON)" -m ucagent.interfaces.cli.automatic --log .workflow/logs/smoke.log $(UCAGENT) -- "$(WORKFLOW_WORKSPACE)" $(TARGET) \\
+\t"$(PYTHON)" -m ucagent.interfaces.cli.automatic --log .workflow/logs/smoke.log $(UCAGENT) -- run --standalone "$(WORKFLOW_WORKSPACE)" --dut $(TARGET) \\
 \t\t--config ./config.yaml \\
 \t\t--override vmanager.progress_file=workflow-smoke-$(TARGET).json \\
 \t\t--output $(OUT) \\
 \t\t--guide-doc-path ./guide_doc/ \\
 \t\t--append-py-path . \\
 \t\t--ex-tools "$$generated_tools" \\
-\t\t--mcp-server-port $(MCP_SERVER_PORT) \\
-\t\t-s --loop --loop-msg "$(SMOKE_MSG)" --no-embed-tools --no-history --exit-on-completion; \\
+\t\t--mcp-port $(MCP_SERVER_PORT) \\
+\t\t--stream --loop --loop-msg "$(SMOKE_MSG)" --embed-tools off --no-history --exit-on-completion; \\
 \t}}
 
 run_inc: prepare_runtime
@@ -857,15 +857,15 @@ run_inc: prepare_runtime
 \t@mkdir -p $(OUT)
 \t$(UCAGENT_SETUP_CMD) && {{ \\
 \tgenerated_tools="$$( $(GENERATED_TOOLS_CMD) )" || exit $$?; \\
-\t"$(PYTHON)" -m ucagent.interfaces.cli.automatic $(UCAGENT) -- "$(WORKFLOW_WORKSPACE)" $(TARGET) \\
+\t"$(PYTHON)" -m ucagent.interfaces.cli.automatic $(UCAGENT) -- run --standalone "$(WORKFLOW_WORKSPACE)" --dut $(TARGET) \\
 \t\t--config ./config/inc.yaml \\
 \t\t--override vmanager.progress_file=workflow-inc-$(TARGET).json \\
 \t\t--output $(OUT) \\
 \t\t--guide-doc-path ./guide_doc/ \\
 \t\t--append-py-path . \\
 \t\t--ex-tools "$$generated_tools" \\
-\t\t--mcp-server-port $(MCP_SERVER_PORT) \\
-\t\t-s -hm --loop --loop-msg "$(INC_MSG)" --no-embed-tools --exit-on-completion; \\
+\t\t--mcp-port $(MCP_SERVER_PORT) \\
+\t\t--stream --loop --loop-msg "$(INC_MSG)" --embed-tools off --exit-on-completion; \\
 \t}}
 
 run_inc_tui: prepare_runtime
@@ -875,15 +875,15 @@ run_inc_tui: prepare_runtime
 \t@mkdir -p $(OUT)
 \t$(UCAGENT_SETUP_CMD) && {{ \\
 \tgenerated_tools="$$( $(GENERATED_TOOLS_CMD) )" || exit $$?; \\
-\t$(UCAGENT) "$(WORKFLOW_WORKSPACE)" $(TARGET) \\
+\t$(UCAGENT) run --standalone "$(WORKFLOW_WORKSPACE)" --dut $(TARGET) \\
 \t\t--config ./config/inc.yaml \\
 \t\t--override vmanager.progress_file=workflow-inc-$(TARGET).json \\
 \t\t--output $(OUT) \\
 \t\t--guide-doc-path ./guide_doc/ \\
 \t\t--append-py-path . \\
 \t\t--ex-tools "$$generated_tools" \\
-\t\t--mcp-server-port $(MCP_SERVER_PORT) \\
-\t\t-s -hm --no-embed-tools --tui --no-history; \\
+\t\t--mcp-port $(MCP_SERVER_PORT) \\
+\t\t--stream --embed-tools off --ui tui --no-history; \\
 \t}}
 
 session:

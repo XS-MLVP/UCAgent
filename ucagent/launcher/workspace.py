@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 
+from ucagent.util.workspace_archive import is_workspace_archive_source
 from ucagent.version import __version__
 
 class WorkspaceArchiveError(ValueError):
@@ -70,17 +71,6 @@ def _extractall_workspace_archive(tf: tarfile.TarFile, extract_dir: str) -> None
         tf.extractall(extract_dir, filter=data_filter)
     else:
         tf.extractall(extract_dir)
-
-
-def _is_workspace_archive_source(workspace: str) -> bool:
-    """Recognize local and HTTP tarball inputs."""
-    raw = str(workspace or "").strip()
-    if not raw:
-        return False
-    parsed = urlparse(raw)
-    if parsed.scheme in ("http", "https"):
-        return parsed.path.lower().endswith(".tar.gz")
-    return raw.lower().endswith(".tar.gz")
 
 
 def _archive_name_from_source(source: str) -> str:
@@ -254,9 +244,9 @@ def _safe_extract_workspace_archive(archive_path: str, extract_dir: str, dut_nam
 def _prepare_workspace_archive_source(workspace: str, dut_name: str, workspace_base: str) -> str:
     """Resolve an ordinary workspace or safely materialize an archive."""
     parsed = urlparse(str(workspace or ""))
-    if parsed.scheme in ("http", "https") and not _is_workspace_archive_source(workspace):
+    if parsed.scheme in ("http", "https") and not is_workspace_archive_source(workspace):
         raise WorkspaceArchiveError(f"Remote workspace URL must point to a .tar.gz archive: {workspace}")
-    if not _is_workspace_archive_source(workspace):
+    if not is_workspace_archive_source(workspace):
         return workspace
     if not dut_name:
         raise WorkspaceArchiveError("DUT name is required when workspace is a .tar.gz archive")
@@ -312,7 +302,7 @@ def prepare_workspace(workspace, dut_name, workspace_base="/tmp/ucagent_workspac
         workspace = temporary.name
     if workspace is None or dut_name is None:
         raise ValueError("workspace and dut_name are required")
-    if cleanup is not None and not _is_workspace_archive_source(workspace):
+    if cleanup is not None and not is_workspace_archive_source(workspace):
         from ucagent.util.persistence import directory_scope
         cleanup.enter_context(directory_scope(workspace))
     if create_workspace:
@@ -323,7 +313,7 @@ def prepare_workspace(workspace, dut_name, workspace_base="/tmp/ucagent_workspac
         with open(os.path.join(dut_path, "__init__.py"), "w", encoding="utf-8"):
             pass
     effective = _prepare_workspace_archive_source(workspace, dut_name, workspace_base)
-    if cleanup is not None and _is_workspace_archive_source(workspace):
+    if cleanup is not None and is_workspace_archive_source(workspace):
         from ucagent.util.persistence import directory_scope
         cleanup.enter_context(directory_scope(effective))
     return effective

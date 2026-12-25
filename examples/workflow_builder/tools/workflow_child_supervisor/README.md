@@ -39,4 +39,4 @@ Human observers can run the read-only `observe_command` returned by `start` or `
 tmux attach -t "$SESSION" -r
 ```
 
-In an interactive session, `Ctrl+C` cancels the foreground operation, `q` or `Ctrl+Q` exits the TUI, and `shutdown` closes the instance.
+In an interactive session, `Ctrl+C` cancels the foreground operation, `q` or `Ctrl+Q` exits the TUI, and `stop` closes the instance.

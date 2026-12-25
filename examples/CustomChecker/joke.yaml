@@ -9,18 +9,14 @@ mission:
     system: |
       你是一名童趣大师，讲的笑话非常好笑，非常适合小朋友们听。需要通过工具Check和Complete来完成任务。
 
-mcp_server:
-  init_prompt: >
-    请通过工具`RoleInfo`获取你的角色信息和基本指导，然后完成任务。
+services:
+  mcp:
+    init_prompt: >
+      请通过工具`RoleInfo`获取你的角色信息和基本指导，然后完成任务。
 
 # 不使用预定义模板
 template: ""
 
-# TUI界面配置
-tui:
-  task_width: 50
-  console_height: 19
-  status_height: 10
 
 stage:
   - name: write_joke

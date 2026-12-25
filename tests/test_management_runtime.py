@@ -521,7 +521,7 @@ def test_offline_relaunch_keeps_identity_history_and_rejects_stale_controls(proc
 def test_submission_source_cannot_bypass_policy_or_worker_validation(process_fixture):
     """A display label or caller-provided preview cannot authorize private declarations or a retry."""
     workspace, plugin, config = process_fixture
-    cfg = Config({"launch": {"catalog": {"allowed_workflows": ["multi-evidence:verify"]}}})
+    cfg = Config({'management': {'catalog': {'allowed_workflows': ['multi-evidence:verify']}}})
     owner = MasterManagement(workspace, cfg)
     try:
         req = {**_workflow_request(workspace, plugin, config), "submission_source": "web",
@@ -535,7 +535,7 @@ def test_submission_source_cannot_bypass_policy_or_worker_validation(process_fix
         assert task["cli_args_structured"]["effective_settings"]["backend"] == "fixture_multi"
         owner.stop_task(task["task_id"], expected_client_id=task["client_id"],
                         shutdown=pytest.fail, terminate=pytest.fail)
-        cfg.set_value("launch.catalog.allowed_workflows", ["toffee-ut:ut"])
+        cfg.set_value("management.catalog.allowed_workflows", ["toffee-ut:ut"])
         retry = {"task_id": task["task_id"], "expected_client_id": task["client_id"],
                  "retry_preparation": True, "submission_key": "next"}
         with pytest.raises(ValueError, match="allowed_workflows"):

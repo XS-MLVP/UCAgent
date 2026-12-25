@@ -108,7 +108,7 @@ def clean_workspace(workspace):
     """Delete one stopped, managed workspace without deleting independent nested workspaces."""
     target = _workspace_path(workspace)
     if is_numbered_task_id(target.name.partition('@')[0]) and has_task_store(target.parent):
-        raise ValueError(f"Use ucagent delete {target.parent} {target.name} for a managed task")
+        raise ValueError(f"Use ucagent delete {target.name} --root {target.parent} for a managed task")
     return _remove_workspace(target, scope='cli')
 
 
@@ -237,7 +237,7 @@ def main(argv=None):
                     # The standalone cleaner starts with -S. Re-enter the checkout with
                     # normal dependencies for an authenticated request to its Master.
                     os.execv(sys.executable, [sys.executable, "-B", "-m", "ucagent", "delete",
-                                              str(target.parent), args.name, "--yes"])
+                                              args.name, "--root", str(target.parent), "--yes"])
                 removed = target.name != args.name.partition('@')[0] and _remove_workspace(target, scope='task')
             else:
                 target = _workspace_path(args.workspace)

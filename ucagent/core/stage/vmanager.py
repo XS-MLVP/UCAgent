@@ -940,7 +940,7 @@ class StageManager(object):
             ToolAllStageJournal().set_function(self.tool_get_all_journal),
             ToolSetCurrentStageJournal().set_function(self.tool_set_journal),
         ]
-        if self.agent.cfg.skill.use_skill:
+        if self.agent.cfg.skill.enabled:
             tools.append(ToolSetSkillUsage().set_function(self.tool_set_skill_usage))
         if self.stage_work is not None:
             tools.append(ToolStageWork().set_function(self.tool_stage_work))
@@ -1107,7 +1107,7 @@ class StageManager(object):
                 "need_fail_llm_suggestion": self.stage_need_llm_fail_suggestion(stage),
                 "need_pass_llm_suggestion": self.stage_need_llm_pass_suggestion(stage),
             }
-            if self.cfg.skill.use_skill and stage.skill_list:
+            if self.cfg.skill.enabled and stage.skill_list:
                 stage_status["skill_list"] = list(stage.skill_list.keys())
             ret["stage_list"].append(stage_status)
         ret["process"] = f"{self.stage_index}/{len(self.stages)}"
@@ -1172,7 +1172,7 @@ class StageManager(object):
         skill_cfg = getattr(stage_cfg, "skill", None)
         if skill_cfg is None:
             skill_cfg = getattr(getattr(self, "cfg", None), "skill", None)
-        if skill_cfg is not None and not bool(getattr(skill_cfg, "use_skill", True)):
+        if skill_cfg is not None and not bool(getattr(skill_cfg, "enabled", True)):
             return "Skill support is disabled; no stage-specific Skill usage needs to be recorded."
 
         if not isinstance(skill_usage, dict):

@@ -10,9 +10,9 @@
 ## 2. 在原工作区盘点
 
 ```bash
-ucagent /abs/workspace MyDUT --output ut_project \
-  --application toffee-ut:adopt --override vmanager.progress_file=adopt.json \
-  --agent-mode single --backend opencode --tui --loop
+ucagent run --standalone /abs/workspace --dut MyDUT --output ut_project \
+  --app toffee-ut:adopt --override vmanager.progress_file=adopt.json \
+  --single --backend opencode --ui tui --loop
 ```
 
 续跑同一次接入时，重新执行上面的 CLI 命令并保留相同的 `--override`。Web 不会自动恢复任意 CLI 覆盖项。也可把 `vmanager.progress_file` 写入接入专用配置文件，通过 `--config` 指定。

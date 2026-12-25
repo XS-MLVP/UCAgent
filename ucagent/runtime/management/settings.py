@@ -8,6 +8,7 @@ import yaml
 
 from ucagent.core.agent.settings import worker_scopes
 from ucagent.core.task.catalog import CatalogEntry
+from ucagent.core.task.launch import ExecutionOptions, SingleLaunchOptions
 from ucagent.core.task.profiles import WorkflowLaunchProfile
 from ucagent.runtime.task_contracts import workflow_mode
 from ucagent.core.plugins import load_plugin
@@ -52,7 +53,10 @@ def check_execution_settings(workspace, cfg, req, *, dispatch=False):
     if dispatch and req.get("effective_settings") and (
             req["effective_settings"] != settings or req.get("settings_digest") != effective.get("settings_digest")):
         raise ValueError("Task settings changed while queued. Review the configuration and submit again.")
-    req.update(effective_settings=settings, settings_digest=effective["settings_digest"])
+    req.update(effective_settings=settings, settings_digest=effective["settings_digest"],
+               managed_defaults=effective["managed_defaults"])
+    if "config_mounts" in effective:
+        req["config_mounts"] = effective["config_mounts"]
     if "resume_state" in effective:
         req["resume_state"] = effective["resume_state"]
 
@@ -60,6 +64,8 @@ def check_execution_settings(workspace, cfg, req, *, dispatch=False):
 def submission_settings(workspace, cfg, req, workflow):
     """Resolve only the public business choices without constructing an Agent or running launch hooks."""
     validate_managed_options(req)
+    from ucagent.core.agent.settings import plain
+    req["managed_defaults"] = plain(cfg.get_value("management.task_defaults", {}))
     environment = launch_environment(req, default_environment(cfg))
     sources = req.get("application_sources", [])
     providers = {}
@@ -72,12 +78,22 @@ def submission_settings(workspace, cfg, req, workflow):
     entry = CatalogEntry(req["workflow"], owner, workflow)
     names, resolved = resolve_child_settings(workspace, providers, entry, req, environment)
     settings = effective_settings(resolved, names)
+    from ucagent.core.configuration.resolver import validate_skill_request
+    validate_skill_request(resolved, [req.get("override", {}), req.get("profile", {}).get("task", {}),
+                                      *req.get("client_launch", {}).get("task_options", {}).get("cfg_override", [])])
     from ucagent.core.agent.settings import launch_settings
     from ucagent.runtime.control.commands import validate_model_startup, validate_backend_services
     client = req.get("client_launch")
     commands = list(resolved.get_value("init_cmds", []))
     loop = launch_settings(resolved).loop
     if client:
+        # The original CLI only saw the management root. Rebuild presentation
+        # preferences from the admitted task, including its explicit CLI overrides.
+        if not req.get("resume_parent"):
+            client.update(log=resolved.get_value("logging.enabled", False),
+                          log_file=resolved.get_value("logging.file"),
+                          msg_file=resolved.get_value("logging.message_file"))
+        client["task_options"]["stream_output"] = resolved.get_value("ui.stream", False)
         commands.extend(client.get("commands", ()))
         automatic = client["interface"] == "none" and not client["services"]
         mcp = "mcp" in client["services"]
@@ -85,8 +101,6 @@ def submission_settings(workspace, cfg, req, workflow):
         commands.extend(req.get("icmd") or ())
         # Super executes its profile. The generic Web defaults may also contain
         # Single flags, which are removed when the worker command is built.
-        if req["agent_role"] == "single" and not req.get("owner_session_id"):
-            loop = req.get("loop", True)
         automatic = False
         mcp = req.get("mcp_server") or req.get("mcp_server_no_file_tools")
     requested = validate_model_startup(resolved, commands, automatic=automatic, loop=loop)
@@ -101,11 +115,10 @@ def submission_settings(workspace, cfg, req, workflow):
                 raise ValueError("Business configuration changed. Restore the original inputs, stage plan and protected settings.")
         req["resume_state"] = state
     validate_backend_services(resolved, requested, mcp)
-    rewind = req.get("force_stage_index")
-    from ucagent.core.agent.stages import execution_order, stage_declarations
-    if rewind is not None and (type(rewind) is not int or rewind < 0 or
-                               rewind >= sum(1 for _ in execution_order(stage_declarations(resolved.get_value("stage", []))))):
-        raise ValueError("force_stage_index must identify a stage in the selected workflow")
+    from ucagent.core.agent.stages import validate_stage_selection
+    options = (client or {}).get("task_options", {})
+    validate_stage_selection(resolved, options.get("stage_skip_list", req.get("skip")),
+                             options.get("stage_unskip_list", req.get("unskip")), req.get("force_stage_index"))
     return settings
 
 
@@ -121,11 +134,18 @@ def child_launch_context(req, *, result_path=None):
         for path in flatten_config_values(values):
             if not any(path == scope or path.startswith(scope + ".") for scope in scopes):
                 raise ValueError("Invalid private launch settings. Only worker declarations can be inherited.")
+    if defaults := req.get("managed_defaults"):
+        from ucagent.core.configuration.resolver import validate_defaults
+        from ucagent.core.task.profiles import ManagementPolicy
+        validate_defaults(ManagementPolicy(task_defaults=defaults))
+        context["layers"].insert(0, {"source": "management.task_defaults", "kind": "file", "values": defaults})
     if mode == "multi" or req.get("owner_session_id"):
         profile = WorkflowLaunchProfile.model_validate(req["profile"])
         patch = profile.config_overrides(mode)
         if mode == "single":
-            patch.update({"single.launch.loop": True, "single.launch.exit_on_completion": True})
+            if any(patch.get("single.execution." + name) is False for name in ("loop", "exit_on_completion")):
+                raise ValueError("Unattended execution requires loop and exit_on_completion")
+            patch.update({"single.execution.loop": True, "single.execution.exit_on_completion": True})
         context["overrides"].insert(0, patch)
     if req.get("resume_patch") is not None:
         from ucagent.runtime.management.resume import ALLOWED
@@ -134,7 +154,7 @@ def child_launch_context(req, *, result_path=None):
         # Config overrides reserve '@'. These values are already decoded.
         context["overrides"].append({key: value.replace("@", "@@") if isinstance(value, str) else value
                                      for key, value in req["resume_patch"].items()})
-        context["overrides"].append({"multi.super.launch.loop_msg": None})
+        context["overrides"].append({"multi.super.execution.loop_msg": None})
     identity = {"runtime_options.agent_mode": mode}
     if mode == "multi":
         identity["agent_run.agent_role"] = "super"
@@ -156,7 +176,7 @@ def effective_settings(resolved, names):
     return {"backend": backend,
             "agent_model_enabled": resolved.get_value("runtime_options.agent_model_enabled", True),
             "output": resolved.get_value("output") or "output",
-            "use_skill": resolved.get_value("skill.use_skill", False)}
+            "use_skill": resolved.get_value("skill.enabled", False)}
 
 
 def resolve_child_settings(workspace, providers, entry, req, environment):
@@ -180,35 +200,49 @@ def _resolve_child_settings(workspace, providers, entry, req, environment):
             task["single.agent.backend.key_name"] = req["backend"]
         if "profile" not in req:
             if req.get("use_skill") is not None:
-                task["skill.use_skill"] = req["use_skill"]
-            for key in ("loop", "loop_msg", "exit_on_completion", "no_embed_tools"):
+                task["skill.enabled"] = req["use_skill"]
+            for key in ExecutionOptions.__annotations__:
                 if req.get(key) is not None:
-                    task[f"single.launch.{key}"] = req[key]
-            for key in ("interaction_mode", "force_todo", "use_todo_tools"):
+                    task[f"single.execution.{key}"] = req[key]
+            for key in SingleLaunchOptions.__annotations__:
                 if req.get(key) is not None:
                     task[f"single.direct.{key}"] = req[key]
         output = client.get("output")
         if output is None:
             output = req.get("output")
-        options = dict(config_file=req.get("config"), workspace=workspace, config_cwd=workspace,
+        # A submission has no task workspace until allocation. Never merge the owner's
+        # local settings into the child or hash them as workflow inputs.
+        identity = read_workspace_identity(workspace) if workspace else None
+        task_workspace = workspace if identity and identity["kind"] == "workflow" else None
+        options = dict(config_file=req.get("config"), workspace=task_workspace, auto_config=False,
                        cfg_override=[task, *(client.get("cfg_override") or [])], workflow_config_file=entry.workflow.config_file if entry else None)
         local_configs = ({Path(req["config"])} if req.get("source_config") and
                          Path(req["config"]).resolve() == Path(req["source_workspace"]) / req["source_config"] else set())
 
+        external_configs = ({Path(req["config"]).resolve()} if req.get("config") and not req.get("source_config")
+                            else set())
+
         def check_local_path(parent, reference):
-            """Resolve copied YAML only from selected Config files, before any lookup fallback."""
+            """Keep each YAML dependency inside its selected input boundary."""
+            if parent in external_configs:
+                path = (parent.parent / reference).resolve()
+                if req.get("config_root") and not path.is_relative_to(req["config_root"]):
+                    raise ValueError("Referenced configuration must stay within the selected browse root")
+                external_configs.add(path)
+                return
             if parent not in local_configs:
                 return
             source = Path(req["source_workspace"])
             candidate = parent.parent / reference
             path = candidate.resolve()
-            if (not path.is_relative_to(source) or path != Path(os.path.abspath(candidate)) or not candidate.is_file()
+            if (reference.is_absolute() or not path.is_relative_to(source) or path != Path(os.path.abspath(candidate)) or not candidate.is_file()
                     or req["source_categories"].get(path.relative_to(source).as_posix()) != "config"):
                 raise RuntimeError(f"Select {reference} referenced by {parent.name} as Config in the DUT directory "
                                    "or add it to files.config.")
             local_configs.add(path)
 
-        discovery = ConfigFileRender(discover=True, environment=environment, check_local_path=check_local_path)
+        cache = {}
+        discovery = ConfigFileRender(discover=True, environment=environment, check_local_path=check_local_path, cache=cache)
         cfg = get_config(**options, renderer=discovery)
         selected = {ref.split(":", 1)[0] for ref in req.get("applications", ())}
         sources = {name: item for name, item in providers.items() if name in selected}
@@ -229,7 +263,7 @@ def _resolve_child_settings(workspace, providers, entry, req, environment):
                                   categories=req.get("source_categories") or {})
         overrides = options.pop("cfg_override")
         cfg, _, _, renderer = render_task_values(
-            partial(get_config, options.pop("config_file"), **options), partial(ConfigFileRender, environment=environment,
+            partial(get_config, options.pop("config_file"), **options), partial(ConfigFileRender, environment=environment, cache=cache,
                                                    check_local_path=check_local_path),
             overrides, application_root, workspace, req.get("dut_name"), output, factory)
         if local_configs:
@@ -242,6 +276,10 @@ def _resolve_child_settings(workspace, providers, entry, req, environment):
             sections = tuple(section for plugin in sources.values() for section in plugin.plugin.config_sections)
             object.__setattr__(cfg, "_plugin_config_sections", sections)
         resolved = resolve_agent_config(cfg, req["agent_role"])
+        if not resolved.get_value("history.enabled", True):
+            raise ValueError("Managed workflows require history")
+        if req.get("launch_mode") in {"docker", "docker_swarm", "k8s"}:
+            req["config_mounts"] = sorted(map(str, external_configs))
         req["settings_digest"] = renderer.input_digest()
     except (AssertionError, TypeError, ValueError, OSError, yaml.YAMLError) as error:
         raise ValueError(failure_message(error)) from error

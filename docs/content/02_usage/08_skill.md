@@ -5,14 +5,14 @@
 
 ## 启用和配置
 
-内置配置默认启用技能。要覆盖配置，在原启动命令后追加 `--use-skill` 或 `--no-use-skill`。未传开关时，按配置中的 `skill.use_skill` 决定。要在 YAML 中关闭技能：
+普通工作流默认启用技能，Global 会话自身关闭技能。使用 `global --start SOURCE` 时，技能开关只作用于首个任务。要覆盖配置，在原启动命令后追加 `--skills` 或 `--no-skills`。未传开关时，按配置中的 `skill.enabled` 决定。要在 YAML 中关闭技能：
 
 ```yaml
 skill:
-  use_skill: false
+  enabled: false
 ```
 
-`--extra-skill-path <path>` 添加自定义技能集合并启用技能支持，不能与 `--no-use-skill` 同时使用。初始化时，工作流提供的技能复制到 `.ucagent/skills/ext/<应用 ID>/`，额外集合的内容复制到 `.ucagent/skills/ext/`。工具读取和运行工作区副本；修改来源后重启 UCAgent，让它重新复制文件。
+`--skill-path <path>` 指定已有的技能目录。配置已关闭技能时，须同时传入 `--skills`，不能与 `--no-skills` 同时使用。初始化时，工作流提供的技能复制到 `.ucagent/skills/ext/<应用 ID>/`，额外集合的内容复制到 `.ucagent/skills/ext/`。工具读取和运行工作区副本；修改来源后重启 UCAgent，让它重新复制文件。
 
 ## 阶段技能与通用技能
 
@@ -39,7 +39,7 @@ stage:
 连接模型后，在包含 `skills/` 和 `workspace/` 的目录里启动：
 
 ```bash
-ucagent ./workspace Calculator --config ./analysis.yaml --extra-skill-path ./skills --tui --loop
+ucagent run --standalone ./workspace --dut Calculator --config ./analysis.yaml --skills --skill-path ./skills --ui tui --loop
 ```
 
 第一次调用 `ListSkill` 时应能看到 `ext/analysis`。结束后核对 `workspace/output/notes.md`。想让其他阶段也能按需使用这份技能，把它加入 `skill.general_skill_list`。修改已有工作流时，在原阶段上添加技能字段，避免用单个阶段[替换完整列表](../03_develop/03_workflow.md#3-配置加载和模板变量)。
@@ -92,7 +92,7 @@ ucagent ./workspace Calculator --config ./analysis.yaml --extra-skill-path ./ski
 | `RunSkillScript` | 在工作区可发现的技能中查找脚本，顺序执行，全部成功后登记使用 |
 | `SetSkillUsage` | 验证并保存当前阶段专用技能的证据 |
 
-`ListSkill` 会先列出当前阶段技能，再从 `skill.general_skill_list` 中补充可用通用技能。`skill.max_skill_list_count`（默认 `15`，`0` 表示不限）只限制补入后列表的总条数，不会截断阶段专用技能。技能标识以 `.ucagent/skills/` 为基准（例如 `ext/toffee-ut/requirements-boundary`）；通过 `--extra-skill-path <path>` 加载 `<path>/analysis/SKILL.md` 时，只需把 `ext/analysis` 加入对应的 `skill_list` 或 `skill.general_skill_list`，即可出现在 `ListSkill` 结果中。
+`ListSkill` 会先列出当前阶段技能，再从 `skill.general_skill_list` 中补充可用通用技能。`skill.max_skill_list_count`（默认 `15`，`0` 表示不限）只限制补入后列表的总条数，不会截断阶段专用技能。技能标识以 `.ucagent/skills/` 为基准（例如 `ext/toffee-ut/requirements-boundary`）；通过 `--skill-path <path>` 加载 `<path>/analysis/SKILL.md` 时，只需把 `ext/analysis` 加入对应的 `skill_list` 或 `skill.general_skill_list`，即可出现在 `ListSkill` 结果中。
 
 `RunSkillScript.commands` 是非空数组，每项为三个字符串：`[skill_name, script_filename, args]`。脚本名不含目录或 runner；没有脚本参数时以空字符串作为第三项。若上述 `ext/analysis` 已列出脚本 `analyze.py`，调用形式为：
 

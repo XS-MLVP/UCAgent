@@ -32,12 +32,12 @@ python3 -m venv ~/.venvs/ucagent
 source ~/.venvs/ucagent/bin/activate
 python -m pip install UCAgent
 ucagent --version
-ucagent --list-apps
+ucagent apps
 ```
 
 用 `python -m pip install --upgrade UCAgent` 升级。新终端中重新执行 `source ~/.venvs/ucagent/bin/activate`。
 
-安装后即可[连接模型](#3-配置模型后端)。跟随快速开始时，确认 `ucagent --list-apps` 列出了 `toffee-ut`；若缺少该应用，在独立环境中改用源码安装。
+安装后即可[连接模型](#3-配置模型后端)。跟随快速开始时，确认 `ucagent apps` 列出了 `toffee-ut`；若缺少该应用，在独立环境中改用源码安装。
 
 ### 路径 B：源码安装
 
@@ -49,10 +49,10 @@ cd UCAgent
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install .
+python -m pip install -e .
 ```
 
-这一步会把当前源码、依赖和 `ucagent` 命令装进 `.venv`；Make 命令则直接运行仓库里的本地源码。新开终端时先进入仓库并执行 `source .venv/bin/activate`；以后修改了源码，重新运行一次 `python -m pip install .` 即可更新已安装的 `ucagent` 命令。
+每次新开终端时，在仓库根目录执行 `source .venv/bin/activate`。可编辑安装让 `ucagent` 和 Make 命令直接使用当前源码，修改 Python 代码后再次运行命令即可看到更新。
 
 ### 安装包与工作流的关系
 
@@ -60,7 +60,7 @@ python -m pip install .
 
 Formal、RTL2Spec、DesignWithPPA、ACT4 不随框架 wheel 分发；源码中的扩展也有各自的依赖要求。
 
-`python -m ucagent --list-apps` 列出当前环境发现的应用，`python -m ucagent toffee-ut --help` 查看启动参数。下图在源码仓库运行，安装版只需确认有 `toffee-ut` 即可继续。其他应用的输入要求见[按任务选择应用](../04_case/applications.md)。
+`python -m ucagent apps` 列出当前环境发现的应用，`python -m ucagent run --app toffee-ut --help` 查看启动参数。下图在源码仓库运行，安装版只需确认有 `toffee-ut` 即可继续。其他应用的输入要求见[按任务选择应用](../04_case/applications.md)。
 
 ![源码环境的应用清单，最后一行是 toffee-ut](available-apps.png)
 
@@ -73,7 +73,7 @@ python -m pip install build 'setuptools>=80' 'setuptools-scm>=8' wheel 'tomlkit>
 python make/build_local.py dist/local
 python -m pip install dist/local/*.whl
 python -m pip check
-ucagent --list-apps
+ucagent apps
 ```
 
 构建会包含当前未提交的源码修改和 Git 可见的新文件，在临时副本中生成 6 个 wheel。也可只安装框架和需要的应用，例如 `dist/local/ucagent-*.whl dist/local/ucagent_formal-*.whl`。同组包带有相同的 `+src.<标识>` 后缀，安装和运行时都会核对框架的完整版本。修改源码后重新构建并配套安装。已安装的应用不要再用 `plugin.search_paths` 重复指定。这些 wheel 仅供本地使用。
@@ -126,7 +126,7 @@ python -m pip install uc-picker
 ```bash
 python -m pip check
 python -m ucagent --version
-python -m ucagent --list-apps
+python -m ucagent apps
 ```
 
 确认 `pip check` 显示 `No broken requirements found`，版本号正常显示。使用应用时，确认它出现在列表中。使用 OpenCode 时，还应在第 3 步收到模型的实际回复。如果用 uv 创建的环境没有安装 pip，可改用 `uv pip check` 检查依赖。

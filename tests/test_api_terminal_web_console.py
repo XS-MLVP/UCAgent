@@ -35,7 +35,7 @@ def test_web_console_child_preserves_application_and_end_of_options(application,
 
     monkeypatch.setattr(api_terminal, "WebTerminalServer", Server)
     api_terminal._serve_web_console(
-        ["--web-console=localhost:8443", "--", "workspace with spaces", "DUT"],
+        ["run", "--ui", "web", "--root", "workspace with spaces", *(["--app", application] if application else []), "--", "DUT"],
         application=application, spec="localhost:8443", capture_path=str(tmp_path / "console.log"),
     )
 
@@ -116,11 +116,10 @@ def test_cli_writes_exception_to_web_console_capture_arg():
         command = shlex.join([
             sys.executable,
             os.path.abspath(os.path.join(current_dir, "..", "ucagent", "__main__.py")),
-            "/tmp/no-workspace",
-            "NoDut",
-            "--no-use-skill",
-            "--extra-skill-path",
-            "bad-skill-path",
+            "run", "--standalone", "/tmp/no-workspace", "--dut", "NoDut",
+            "--no-skills",
+            "--skill-path",
+            "/tmp",
             "--web-console-capture-path",
             capture.name,
         ])
@@ -136,7 +135,7 @@ def test_cli_writes_exception_to_web_console_capture_arg():
 
         output = open(capture.name, "rb").read().decode("utf-8", "replace")
         assert "UCAgent encountered an error" in output
-        assert "--extra-skill-path cannot be used with --no-use-skill" in output
+        assert "--skill-path requires --skills" in output
     finally:
         os.unlink(capture.name)
 
@@ -170,7 +169,7 @@ def test_web_console_default_capture_is_removed_after_exit(monkeypatch):
             with open(paths[-1], "wb") as stream:
                 stream.write(b"normal completion")
     monkeypatch.setattr(api_terminal, "WebTerminalServer", Server)
-    api_terminal._serve_web_console(["--web-console=localhost:8443"], application=None,
+    api_terminal._serve_web_console(["run", "DUT", "--ui", "web", "--web-listen", "localhost:8443"], application=None,
                                     spec="localhost:8443", capture_path="")
     assert paths and all(not os.path.exists(path) for path in paths)
 
@@ -183,7 +182,7 @@ def test_automatic_web_console_command_uses_bound_port(tmp_path):
         """Ask the child to record the actual listener address supplied by the server."""
         return shlex.join([sys.executable, "-c", f"print({(host, port)!r})"])
 
-    host, port, password = api_terminal._resolve_web_console_bind("127.0.0.1:-1 test-password")
+    host, port, password = api_terminal._resolve_web_console_bind("127.0.0.1:0 test-password")
     assert port == 0 and password == "test-password"
     server = WebTerminalServer(command, host=host, port=port, password=password,
                                process_output_capture_path=str(capture))
@@ -200,9 +199,9 @@ def test_private_startup_failure_reaches_parent_without_replay(tmp_path, console
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    command = [sys.executable, "-m", "ucagent", ".", "Sample"]
+    command = [sys.executable, "-m", "ucagent", "run", "--standalone", ".", "--dut", "Sample"]
     if console:
-        command.append("--web-console=127.0.0.1:-1")
+        command.extend(["--ui", "web"])
     with tempfile.TemporaryFile() as launch, tempfile.TemporaryFile() as diagnostic:
         launch.write(b'{"invalid": "private-value"}')
         launch.seek(0)

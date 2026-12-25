@@ -1,6 +1,5 @@
-"""Task-free management operations and argparse actions."""
+"""Task-free management operations and external hook responses."""
 
-import argparse
 from contextlib import redirect_stdout
 import io
 import json
@@ -15,61 +14,30 @@ from ucagent.util.config import discovery_overrides
 
 current_dir = str(Path(ucagent.__file__).resolve().parent)
 
-class CheckAction(argparse.Action):
-    """Custom action for --check flag that exits after checking."""
-    def __init__(self, option_strings, dest, **kwargs):
-        """Configure the action arity and state."""
-        super().__init__(option_strings, dest, nargs=0, **kwargs)
 
-    def __call__(self, parser, namespace, values, option_string=None):
-        """Execute the requested management action and report its exit status."""
-        do_check()
-        parser.exit()
+def hook_message(key: str) -> int:
+    """Return the hook protocol status only after the CLI has parsed all arguments."""
+    from ucagent.util.functions import get_ucagent_hook_msg
+    from ucagent.util.progress import read_progress, runtime_progress_path
 
-
-class HookMessageAction(argparse.Action):
-    """Custom action for --hook-message flag."""
-    def __init__(self, option_strings, dest, **kwargs):
-        """Configure the action arity and state."""
-        super().__init__(option_strings, dest, nargs=1, **kwargs)
-        self.need_agent_exit = kwargs.get("need_agent_exit", True)
-
-    def __call__(self, parser, namespace, values, option_string=None):
-        """Execute the requested management action and report its exit status."""
-        from ucagent.util.functions import get_ucagent_hook_msg
-        from ucagent.util.progress import read_progress, runtime_progress_path
-        # Hook stdout is a protocol response; config-loading logs must not enter it.
-        with redirect_stdout(io.StringIO()):
-            success, continue_msg, stop_msg = get_interaction_messages(values[0])
-            msg = ""
-            status_data = {}
-            if success:
-                status_data = read_progress(runtime_progress_path("."))
-                msg = get_ucagent_hook_msg(
-                    msg_continue=continue_msg, msg_cmp=stop_msg, msg_exit=stop_msg,
-                    msg_init=continue_msg, msg_wait_hm="", workspace=".",
-                    need_agent_exit=self.need_agent_exit, status_data=status_data,
-                )
+    # Only the response belongs on stdout. Configuration discovery can emit logs.
+    with redirect_stdout(io.StringIO()):
+        success, continue_msg, stop_msg = get_interaction_messages(key)
         if not success:
-            parser.exit(1)
-        if msg:
-            print(msg.strip())
-            parser.exit(0)
-        terminal = bool(
-            status_data.get("is_agent_exit", False)
-            or status_data.get("is_wait_human_check", False)
-            or (
-                status_data.get("all_completed", False)
-                and not self.need_agent_exit
-            )
+            return 1
+        status = read_progress(runtime_progress_path("."))
+        message = get_ucagent_hook_msg(
+            msg_continue=continue_msg, msg_cmp=stop_msg, msg_exit=stop_msg,
+            msg_init=continue_msg, msg_wait_hm="", workspace=".",
+            need_agent_exit=True, status_data=status,
         )
-        if terminal:
-            parser.exit(0)
-        print(
-            "Hook message is not configured for the current active state.",
-            file=sys.stderr,
-        )
-        parser.exit(1)
+    if message:
+        print(message.strip())
+        return 0
+    if status.get("is_agent_exit") or status.get("is_wait_human_check"):
+        return 0
+    print("Hook message is not configured for the current active state.", file=sys.stderr)
+    return 1
 
 
 def upgrade(extra_pip_args: str = "") -> None:
@@ -103,7 +71,7 @@ def upgrade(extra_pip_args: str = "") -> None:
     sys.exit(1)
 
 
-def do_check() -> None:
+def do_check() -> int:
     """Check current default configurations."""
     import glob
     def echo_g(msg: str):
@@ -112,13 +80,18 @@ def do_check() -> None:
     def echo_r(msg: str):
         """Print a failed self-check observation."""
         print(f"\033[91m{msg}\033[0m")
+    missing = []
     def check_exist(msg, file_path: str, indent=0):
         """Report each matching path or the missing path pattern."""
         indent_str = '  ' * indent
         file_list = glob.glob(file_path)  # expand wildcards
         for f in file_list:
             echo_g(f"{indent_str}Check\t{msg}\t{f}\t[Found]")
-        if len(file_list) == 0:
+        if not file_list:
+            if msg == "user_config":
+                print(f"Optional user settings absent at {file_path}")
+                return
+            missing.append(msg)
             echo_r(f"{indent_str}Check\t{msg}\t{file_path}\t[Error, Not Found]")
     # 1. Check default config file
     default_config_path = os.path.join(current_dir, "setting.yaml")
@@ -129,8 +102,7 @@ def do_check() -> None:
 
     check_exist("core_locales", os.path.join(current_dir, "core/locales/*.yaml"))
     check_exist("backend_assets", os.path.join(current_dir, "core/backends/assets/*"))
-    # exit after check
-    sys.exit(0)
+    return int(bool(missing))
 
 
 def discovery_search_paths(args):
@@ -168,7 +140,6 @@ def plugin_help_text(plugin: Plugin) -> str:
 
 def run_management_commands(args):
     """Execute a task-free request and report whether startup is finished."""
-    # --upgrade: run before workspace/dut validation, then exit
     if getattr(args, 'upgrade', None) is not None:
         upgrade(args.upgrade)
         sys.exit(0)
@@ -189,7 +160,7 @@ def run_management_commands(args):
                 with redirect_stdout(sys.stderr):
                     plugin = load_plugin(name, search_paths=search_paths, check_dependencies=False).plugin
             except Exception:
-                print(f"Cannot inspect {name!r}. Run ucagent --validate-plugin {name} for details.", file=sys.stderr)
+                print(f"Cannot inspect {name!r}. Run ucagent plugin validate {name} for details.", file=sys.stderr)
                 continue
             if not args.list_apps or plugin.kind == "application":
                 description = " ".join(plugin.description.split())

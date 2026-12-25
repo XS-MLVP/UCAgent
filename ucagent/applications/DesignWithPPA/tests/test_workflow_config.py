@@ -227,7 +227,7 @@ def test_invalid_environment_limit_rejects_full_workflow_initialization(
     )
     cfg = get_config(None, None, str(tmp_path), workflow_config_file=str(workflow))
     cfg.un_freeze()
-    cfg.set_value("skill.use_skill", False)
+    cfg.set_value("skill.enabled", False)
     cfg._temp_cfg = _template_context("output", str(tmp_path))
     cfg.update_template(cfg._temp_cfg)
     plugin = get_plugin()
@@ -286,7 +286,7 @@ def test_invalid_environment_optimization_control_rejects_workflow(
     monkeypatch.setenv(environment_name, environment_value)
     cfg = get_config(None, None, str(tmp_path), workflow_config_file=str(workflow))
     cfg.un_freeze()
-    cfg.set_value("skill.use_skill", False)
+    cfg.set_value("skill.enabled", False)
     cfg._temp_cfg = _template_context("output", str(tmp_path))
     cfg.update_template(cfg._temp_cfg)
     plugin = get_plugin()
@@ -307,7 +307,7 @@ def test_invalid_environment_optimization_control_rejects_workflow(
 def test_workflow_config_precedence_and_runtime_export(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Workspace, explicit config, and override must supersede the workflow layer."""
+    """Merge workflow, selected project, workspace and request in increasing precedence."""
 
     workflow = (
         PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
@@ -332,8 +332,9 @@ def test_workflow_config_precedence_and_runtime_export(
     )
     assert cfg.get_value("design_with_ppa.min_optimization_iterations") == 9
     loaded = cfg._loaded_config_files
-    assert loaded.index(str(workflow)) < loaded.index(str(workspace_setting))
-    assert loaded.index(str(workspace_setting)) < loaded.index(str(explicit))
+    assert loaded.index(str(workflow)) < loaded.index(str(explicit)) < loaded.index(str(workspace_setting))
+    without_request = get_config(str(explicit), workspace=str(tmp_path), workflow_config_file=str(workflow))
+    assert without_request.get_value("design_with_ppa.min_optimization_iterations") == 6
     cfg.un_freeze()
     cfg._temp_cfg = {"DUT": "dut", "OUT": "output"}
     cfg.freeze()
@@ -1001,7 +1002,7 @@ def test_rendered_workflow_exposes_only_selected_rtl_language(
     )
     base_context = {"DUT": "dut", "OUT": "output", "WORKSPACE": str(tmp_path)}
     cfg.un_freeze()
-    cfg.set_value("skill.use_skill", False)
+    cfg.set_value("skill.enabled", False)
     cfg._temp_cfg = base_context
     cfg.update_template(base_context)
     cfg.update_template(build_rtl_template_context(cfg, base_context))
@@ -1211,7 +1212,7 @@ def test_workflow_constructs_with_optional_skills(
         workflow_config_file=str(workflow_path),
     )
     cfg.un_freeze()
-    cfg.set_value("skill.use_skill", skills_enabled)
+    cfg.set_value("skill.enabled", skills_enabled)
     cfg._temp_cfg = _template_context("output", str(tmp_path))
     cfg.update_template(cfg._temp_cfg)
     profile = cfg.multi.super.delegation.default_profile
@@ -1284,7 +1285,7 @@ def test_workflow_constructs_chisel_specific_source_gate(tmp_path: Path) -> None
     )
     base_context = {"DUT": "dut", "OUT": "output", "WORKSPACE": str(tmp_path)}
     cfg.un_freeze()
-    cfg.set_value("skill.use_skill", False)
+    cfg.set_value("skill.enabled", False)
     cfg._temp_cfg = base_context
     cfg.update_template(base_context)
     language_context = build_rtl_template_context(cfg, base_context)

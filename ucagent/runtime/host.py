@@ -40,6 +40,8 @@ class RuntimeHost:
         self.force_exit = force_exit
         self.mode = mode
         self.workflow_owner_url = workflow_owner_url
+        self.notice_outbox = None
+        self._review_notice = None
         self.exit_on_completion = exit_on_completion
         self.shutdown_timeout = lifecycle_timeout(shutdown_timeout)
         self.instance_state = "starting"
@@ -250,7 +252,7 @@ class RuntimeHost:
         if self.exit_on_completion or self.mode == "once":
             self.request_shutdown("mission_completed")
         elif self.workflow_owner_url:
-            self.output.emit("Workflow stages complete. Run shutdown to finish and submit evidence to Master.\n")
+            self.output.emit("Workflow stages complete. Run stop to finish and submit evidence to Master.\n")
         self._wake.set()
 
     def reopen_mission(self):
@@ -290,7 +292,7 @@ class RuntimeHost:
             return
         status = self.shutdown_status()
         self.output.emit("Shutdown grace period expired; waiting for: " + "; ".join(status["pending"])
-                         + ". Continue waiting or enter shutdown force to terminate without further cleanup.\n")
+                         + ". Cleanup is still running. Forced process termination can lose progress.\n")
 
     def request_shutdown(self, reason="shutdown", *, exit_code=0):
         """Stop admission once and start one grace deadline without blocking the caller."""
@@ -309,7 +311,7 @@ class RuntimeHost:
             self.operations.stop_accepting()
             self.services.stop_accepting()
             self.output.emit(f"Shutting down: cancelling tasks; grace period {self.shutdown_timeout:g}s. "
-                             "Console remains available for shutdown / shutdown force.\n")
+                             "Use stop to check pending cleanup.\n")
             self._shutdown_timer.start()
         self._wake.set()
         # Failed startup still closes in the background so force-exit remains usable.
@@ -324,15 +326,19 @@ class RuntimeHost:
         """Handle lifetime commands through the same registry as other entrypoints."""
         if command == "pause":
             return self.pause()
-        if command == "shutdown":
-            if arguments.get("force"):
-                if self.force_exit is None:
-                    raise ControlError("unavailable", "This runtime does not own process termination.")
-                self.request_shutdown("forced_exit", exit_code=130)
-                self.force_exit(130)
+        if command == "stop":
+            if getattr(self, "agent_sessions", None) is not None:
+                raise ControlError("invalid_argument", "Select a task with /stop TASK_ID.")
             result = self.request_shutdown()
             return {**result, "shutdown": self.shutdown_status()}
         raise ControlError("unknown_command", f"Unknown host command '{command}'.")
+
+    def force_terminate(self):
+        """Reserve immediate termination for a process owner outside the command registry."""
+        if self.force_exit is None:
+            raise ControlError("unavailable", "This runtime does not own process termination.")
+        self.request_shutdown("forced_exit", exit_code=130)
+        self.force_exit(130)
 
     def _supervise(self):
         """Observe operation boundaries and process cleanup on a dedicated owner thread."""
@@ -398,6 +404,18 @@ class RuntimeHost:
             with self._lock:
                 waiting = self.execution_state == "waiting_human"
                 has_control = bool(self._controls) or self.services.status("cmd")["state"] == "ready"
+                if (self.notice_outbox and service is None and waiting and self._review_notice is None
+                        and self.agent._need_human):
+                    from uuid import uuid4
+                    request_id = uuid4().hex
+                    try:
+                        self.notice_outbox.publish("requested", request_id, "review",
+                            "Human review is required.", stage_index=self.agent.stage_manager.stage_index)
+                    except (OSError, ValueError) as error:
+                        self.record_warning("review notification", error)
+                        self.request_shutdown("notification_storage_failure", exit_code=2)
+                    else:
+                        self._review_notice = request_id
             if waiting and not has_control and self.mode == "once":
                 self.task_outcome = "blocked"
                 self.request_shutdown("human_review_unavailable", exit_code=2)
@@ -405,6 +423,18 @@ class RuntimeHost:
                   and not self.startup.active and not active_models):
                 self.task_outcome = "blocked"
                 self.request_shutdown(self.stop_reason, exit_code=2)
+
+    def record_review(self, index, approved):
+        """Retain the decision without exporting the operator's private review message."""
+        if not self.notice_outbox:
+            return
+        from uuid import uuid4
+        with self._lock:
+            self.notice_outbox.publish("review", uuid4().hex, "review",
+                "Approved" if approved else "Rejected", stage_index=index)
+            if self._review_notice and approved:
+                self.notice_outbox.publish("resolved", self._review_notice, "review", "Approved", stage_index=index)
+                self._review_notice = None
 
     def record_warning(self, step, error):
         """Retain nonessential presentation or telemetry failures without changing execution results."""

@@ -56,7 +56,7 @@ def selected_extensions(discovery, plugin_selectors, loaded, *, check_dependenci
                               check_dependencies=check_dependencies)
     for item in extensions:
         if item.plugin.kind != "plugin":
-            raise ValueError(f"{item.plugin.name!r} is an application; select it with --application {item.plugin.name}")
+            raise ValueError(f"{item.plugin.name!r} is an application; select it with --app {item.plugin.name}")
         if any(previous.plugin.name == item.plugin.name for previous in loaded):
             raise ValueError(f"Extension {item.plugin.name!r} was selected more than once")
     return extensions
@@ -165,7 +165,7 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
     workspace = os.path.abspath(workspace)
     configuration_workspace = configuration_workspace or workspace
     read_config = partial(get_config, config_file, workspace=configuration_workspace, config_cwd=config_cwd)
-    new_renderer = partial(ConfigFileRender, environment=environment, used_keys=used_keys)
+    new_renderer = partial(ConfigFileRender, environment=environment, used_keys=used_keys, cache={})
     discovery = read_config(discovery_overrides(cfg_override), renderer=new_renderer(discover=True))
     from ucagent.core.agent.mode import agent_role
     role = agent_role(discovery)
@@ -206,18 +206,18 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
         workflow_config_file = str(Path(__file__).resolve().parents[1] / "orchestration" / "global.yaml")
         cfg_override = list(cfg_override or []) if isinstance(cfg_override, list) else [cfg_override or {}]
         cfg_override.append({
-            "launch.catalog.application_selectors": normalized,
+            "management.catalog.application_selectors": normalized,
             "applications": [],
             "stage": [], "manager_tools": [], "template": None,
             "output": "mission", "write_dirs": ["mission"],
-            "skill.use_skill": False, "ex_tools": [],
+            "skill.enabled": False, "ex_tools": [],
             "runtime_options.required_mcp_tools": [],
         })
         loaded, selected, workflow_ref, canonical_applications = [], None, None, ()
         plugin_guide_doc_paths, plugin_skill_paths, plugin_runtime_config_keys = (), (), ()
         template_dir = template_target = template_context_factory = output = None
     elif workflow_config_file is not None:
-        workflow_config_file = resolve_workflow_pointer_path(workflow_config_file, discovery.get_value("lang", "zh"))
+        workflow_config_file = resolve_workflow_pointer_path(workflow_config_file)
         if selected is not None and Path(workflow_config_file).resolve() != selected[1].config_file.resolve():
             raise ValueError("workflow_config_file conflicts with the selected application workflow")
         if selected is None:
@@ -265,7 +265,10 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
     object.__setattr__(cfg, "_plugin_config_sections", sections)
     validate_scopes(cfg, config_sections=sections)
     cfg = resolve_agent_config(cfg)
-    docs, skills = collect_plugin_resources(loaded, selected, include_package_skills=cfg.skill.use_skill)
+    from ucagent.core.configuration.resolver import validate_skill_request
+    if role != "global":
+        validate_skill_request(cfg, cfg_override if isinstance(cfg_override, list) else [cfg_override])
+    docs, skills = collect_plugin_resources(loaded, selected, include_package_skills=cfg.skill.enabled)
     docs = tuple(dict.fromkeys(os.path.realpath(p) for p in [*docs, *(plugin_guide_doc_paths or ())]))
     skills = tuple(dict.fromkeys((name, os.path.realpath(p)) for name, p in [*skills, *(plugin_skill_paths or ())]))
     cfg.un_freeze()

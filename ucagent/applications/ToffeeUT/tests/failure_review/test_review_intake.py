@@ -199,9 +199,9 @@ def test_followup_selection_requires_its_own_original_receipt(original, monkeypa
     assert not receipt.exists()
     assert 'ut_task_stages' in diagnostic['next_action'] and 'follow_up_failed_cases' in diagnostic['next_action']
     monkeypatch.setenv('HOME', str(original.parent / 'home'))
-    launch = {'workspace': str(original), 'dut_name': 'Block', 'output': 'ut_project', 'no_embed_tools': True,
+    launch = {'workspace': str(original), 'dut_name': 'Block', 'output': 'ut_project',
               'plugins': [LoadedPlugin(get_plugin(), 'toffee-ut', 'test')], 'applications': ['toffee-ut:ut']}
-    options = {'common.agent.backend.key_name': 'langchain', 'skill.use_skill': False, 'common.agent.langfuse.enable': False}
+    options = {'single.execution.embed_tools': 'off', 'common.agent.backend.key_name': 'langchain', 'skill.enabled': False, 'common.agent.langfuse.enable': False}
     # Simulate an interrupted full delivery with follow-up disabled, using the real progress writer.
     full = VerifyAgent(**launch, cfg_override=options)
     try:
@@ -473,7 +473,7 @@ def test_super_delegates_followup_to_a_tool_enabled_sub(original, monkeypatch):
     monkeypatch.setenv('HOME', str(original.parent / 'home'))
     agent = VerifyAgent(workspace=str(original), dut_name='Block', output='ut_project',
         plugins=[LoadedPlugin(get_plugin(), 'toffee-ut', 'test')], applications=['toffee-ut:ut'],
-        cfg_override={'runtime_options.agent_mode': 'multi', 'agent_run.agent_role': 'super', 'multi.super.delegation.max_parallel_subs': 1, 'runtime_options.ut_case_followup': 'reproduce', 'runtime_options.ut_task': 'Reproduce the recorded CASE', 'runtime_options.ut_task_stages': ['follow_up_failed_cases'], 'common.agent.backend.key_name': 'langchain', 'multi.sub.profiles.default.agent.backend.key_name': 'langchain', 'multi.sub.profiles.toffee_ut_runner.agent.backend.key_name': 'langchain', 'multi.sub.profiles.toffee_case_reviewer.agent.backend.key_name': 'langchain', 'skill.use_skill': False, 'common.agent.langfuse.enable': False, 'vmanager.llm_suggestion.check_fail_refinement.enable': False, 'vmanager.llm_suggestion.check_pass_refinement.enable': False}, no_embed_tools=True, no_history=True)
+        cfg_override={'runtime_options.agent_mode': 'multi', 'agent_run.agent_role': 'super', 'multi.super.delegation.max_parallel_subs': 1, 'runtime_options.ut_case_followup': 'reproduce', 'runtime_options.ut_task': 'Reproduce the recorded CASE', 'runtime_options.ut_task_stages': ['follow_up_failed_cases'], 'common.agent.backend.key_name': 'langchain', 'multi.sub.profiles.default.agent.backend.key_name': 'langchain', 'multi.sub.profiles.toffee_ut_runner.agent.backend.key_name': 'langchain', 'multi.sub.profiles.toffee_case_reviewer.agent.backend.key_name': 'langchain', 'skill.enabled': False, 'common.agent.langfuse.enable': False, 'vmanager.llm_suggestion.check_fail_refinement.enable': False, 'vmanager.llm_suggestion.check_pass_refinement.enable': False}, no_embed_tools=True, no_history=True)
     service = agent.multi_agent
 
     def run(sub):

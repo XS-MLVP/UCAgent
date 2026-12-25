@@ -172,8 +172,8 @@ def test_swarm_launch_does_not_force_human_check():
     makefile = (Path(current_dir).parent / "make/master.mk").read_text().replace("\\\n", " ")
     overrides = next(line for line in makefile.splitlines() if line.startswith("SWARM_OVERRIDE :="))
     keys = re.findall(r"--override\s+([^=\s]+)=", overrides)
-    assert "launch.default_args.launch_mode" in keys
-    assert all(key.startswith("launch.cluster.") or key == "launch.default_args.launch_mode" for key in keys)
+    assert "deployment.launch_mode" in keys
+    assert all(key.startswith("deployment.cluster.") or key == "deployment.launch_mode" for key in keys)
 
 
 @pytest.mark.parametrize("value", [True, -1, 1.5, "3", None])

@@ -21,7 +21,7 @@ class WorkspaceClient:
             raise ValueError("No active controller or execution history for this workspace")
         self.client_id = client_id or owner["client_id"]
         self.session_id = uuid4().hex
-        self.task_id = workspace_task_id(self.workspace) if owner["role"] == "single" else workspace_key(self.workspace)
+        self.task_id = owner.get("task_id") or (workspace_task_id(self.workspace) if owner["role"] == "single" else workspace_key(self.workspace))
         self.transport = None
         if self.client_id == owner["client_id"] and "port" in owner:
             self.transport = ApiClient(f"http://127.0.0.1:{owner['port']}", owner["password"])
@@ -66,6 +66,16 @@ class WorkspaceClient:
         if not self.transport:
             return archived_actor(self.workspace, self.client_id, task_id)
         return self.request("session/actor", task_id=task_id, live=False)
+
+    def archived_super(self, task_id, client_id):
+        """Fetch only the selected historical parent via the scoped Global route."""
+        if not self.transport:
+            row = self.initial_snapshot(task_id)
+        else:
+            row = self.request("session/actor", task_id=task_id, client_id=client_id, live=False)
+        if row["client_id"] != client_id or not row["readonly"]:
+            raise ValueError("Saved Super is unavailable for this execution")
+        return row
 
     def super_snapshot(self, task_id, *, previous, after, before, cache):
         """Retain only the current page's history cursors in this client."""

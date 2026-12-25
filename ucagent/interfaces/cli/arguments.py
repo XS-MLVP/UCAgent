@@ -5,16 +5,17 @@ import ast
 import io
 import json
 import tokenize
-import re
+from pathlib import Path
 import sys
 from typing import Any, Dict, List, Optional, Union
 
-from ucagent.core.plugins import Plugin
-from ucagent.interfaces.cli.actions import CheckAction, HookMessageAction, discovery_search_paths, plugin_help_text
+from ucagent.interfaces.cli.actions import discovery_search_paths, plugin_help_text
+from ucagent.util.workspace_archive import is_workspace_archive_source
 from ucagent.version import __version__
 
 OverrideDict = Dict[str, Any]
 OverrideValues = Union[OverrideDict, List[OverrideDict]]
+
 
 def parse_preparation_options(value):
     """Parse a JSON object for the workflow's preparation options."""
@@ -41,7 +42,7 @@ def get_override_dict(override_str: Optional[str]) -> OverrideValues:
         return {}
     overrides: List[OverrideDict] = []
     seen = set()
-    # The Master emits Python literals; split only separators outside containers and strings.
+    # Split PATH=VALUE pairs only at commas outside literals and containers.
     separators, depth = [], 0
     offsets = [0]
     for line in override_str.splitlines(keepends=True):
@@ -65,7 +66,7 @@ def get_override_dict(override_str: Optional[str]) -> OverrideValues:
         try:
             value = ast.literal_eval(value)
         except (ValueError, SyntaxError):
-            value = value.strip()
+            value = {"true": True, "false": False, "null": None}.get(value, value)
         overrides.append({key: value})
         seen.add(key)
     if len(overrides) == len(seen):
@@ -130,690 +131,465 @@ def parse_reference_files(ref_args: List[str]) -> Dict[int, List[str]]:
     return ref_dict
 
 
-class _TaskArgumentParser(argparse.ArgumentParser):
-    """Append an application's help text when argparse formats help."""
-
-    def __init__(self, *, application: Plugin | None = None, **kwargs):
-        """Bind the selected application to this task parser."""
-        super().__init__(**kwargs)
-        self.application = application
-
-    def format_help(self) -> str:
-        """Render framework options followed by the application's help, if any."""
-        help_text = super().format_help()
-        if self.application is not None:
-            custom_help = plugin_help_text(self.application)
-            if custom_help:
-                help_text += f"\n{custom_help}\n"
-        return help_text
+# The same paired preferences appear in several command grammars.
+_PREFERENCES = {
+    "skills": "skills",
+    "loop": "automatic execution",
+    "exit-on-completion": "exit on completion",
+    "stream": "streaming model output",
+    "context-tools": "context management tools",
+    "force-todo": "required TODOs for Single",
+    "todo-tools": "TODO tools for Single",
+    "history": "history (standalone only)",
+    "cmd-api": "the HTTP command API",
+    "web-terminal": "the browser terminal",
+    "log": "logging",
+}
 
 
-def build_argument_parser(prog="ucagent", *, discovery=False, global_session=False, application: Plugin | None = None) -> argparse.ArgumentParser:
-    """Build grouped help without reading arguments or constructing an Agent."""
-    examples = ("Examples:\n"
-                "  %(prog)s workspace Adder --source examples/Adder --tui\n"
-                "  %(prog)s workspace Adder --source examples/Adder --mcp-server")
-    if global_session:
-        prog = "ucagent global"
-        examples = ("Examples:\n  %(prog)s workspace --tui\n"
-                    "  %(prog)s workspace Adder --source examples/Adder --application toffee-ut:ut --agent-mode multi")
-    elif prog == "ucagent":
-        examples = ("The default workflow for a new direct task is toffee-ut:ut.\n"
-                    "Subcommands: global, attach, tasks, pause, continue, resume, stop, cancel, delete, clean-workspace. Use --list-apps to list applications.\n\n"
-                    + examples + "\n  %(prog)s toffee-ut workspace Adder --source examples/Adder"
-                    "\n  %(prog)s --as-master\n  %(prog)s --list-apps")
-    parser = _TaskArgumentParser(
-        application=application,
-        description="Global terminal workflow orchestration" if global_session else "UCAgent - UnityChip Verification Agent",
-        allow_abbrev=False,
-        prog=prog,
-        usage="%(prog)s [application | subcommand] [workspace] [dut] [options]" if prog == "ucagent"
-        else "%(prog)s [workspace] [dut] [options]",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=examples,
-        add_help=not discovery,
-        exit_on_error=not discovery,
-    )
+class PreferenceHelp(argparse.RawDescriptionHelpFormatter):
+    """Combine visible switch pairs for display without changing the parser's actions."""
 
-    task = parser.add_argument_group('Task and workspace')
-    configuration = parser.add_argument_group('Configuration and workflows')
-    execution = parser.add_argument_group('Execution and models')
-    interface = parser.add_argument_group('Interface and display')
-    stages = parser.add_argument_group('Stages and history')
-    resources = parser.add_argument_group('Documents, templates and file protection')
-    tools = parser.add_argument_group('Tools and skills')
-    services = parser.add_argument_group('MCP and HTTP services')
-    master = parser.add_argument_group('Master management and connections')
-    logging = parser.add_argument_group('Logs and recording')
-    management = parser.add_argument_group('Checks and management')
+    def __init__(self, prog):
+        """Leave room for the longest paired option at standard terminal widths."""
+        super().__init__(prog, max_help_position=30)
 
-    task.add_argument(
-        "workspace",
-        type=str,
-        nargs="?",
-        default=None,
-        help=(
-            "Workspace directory, local .tar.gz archive, or http(s) .tar.gz URL to run the agent in. "
-            "Defaults to ./workspace. Relative paths are resolved from the launch directory."
-        )
-    )
+    def add_arguments(self, actions):
+        """Keep one-sided options literal when a command permits only one direction."""
+        visible = {flag for action in actions if action.help != argparse.SUPPRESS
+                   for flag in action.option_strings}
+        pairs = {name for name in _PREFERENCES if {"--" + name, "--no-" + name} <= visible}
+        for action in actions:
+            flag = action.option_strings[0] if action.option_strings else ""
+            if flag.startswith("--no-") and flag[5:] in pairs:
+                continue
+            name = flag.removeprefix("--")
+            if name in pairs:
+                action = argparse.Action([f"--[no-]{name}"], action.dest, nargs=0,
+                                         help=f"Enable or disable {_PREFERENCES[name]}")
+            self.add_argument(action)
 
-    task.add_argument(
-        "dut",
-        type=str,
-        nargs="?",
-        default=None,
-        help="DUT name (sub-directory name in workspace), e.g., DualPort, Adder, ALU. Optional for management commands."
-    )
 
-    task.add_argument(
-        "--workspace-base",
-        type=str,
-        default="/tmp/ucagent_workspace_base",
-        help=(
-            "Base directory used when workspace is a .tar.gz archive or an http(s) .tar.gz URL. "
-            "The archive is extracted under this directory and the effective workspace becomes "
-            "<workspace-base>/<archive-name>/workspace. Defaults to /tmp/ucagent_workspace_base "
-            "and is created automatically if missing."
-        )
-    )
+def switch(parser, name, dest=None, *, default=None, visible=True, disable_only=False):
+    """Omission inherits a preference. The two explicit values are mutually exclusive."""
+    dest = dest or name.replace("-", "_")
+    group = parser.add_mutually_exclusive_group()
+    for prefix, action, verb in (("", "store_true", "Enable"), ("no-", "store_false", "Disable")):
+        show = visible and (not disable_only or prefix == "no-")
+        group.add_argument("--" + prefix + name, dest=dest, action=action, default=default,
+                           help=f"{verb} {_PREFERENCES[name]}" if show else argparse.SUPPRESS)
 
-    configuration.add_argument(
-        "--config",
-        type=str,
-        default=None,
-        help="Path to the configuration file"
-    )
 
-    configuration.add_argument(
-        "--plugin",
-        action="append",
-        default=None,
-        type=str,
-        help=(
-            "Activate an installed UCAgent plugin name or a local plugin project path; "
-            "can be used multiple times"
-        ),
-    )
+class Scalar(argparse.Action):
+    """Track explicitly assigned values independently from parser defaults."""
 
-    configuration.add_argument(
-        "--application",
-        dest="applications",
-        action="append",
-        type=str,
-        default=None,
-        help="Load an application ID, optionally :workflow-name; repeat for additional applications. Multiple applications require exactly one explicit workflow",
-    )
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = vars(namespace).setdefault("_assigned", {})
+        if self.dest in seen and seen[self.dest] != values:
+            raise argparse.ArgumentError(self, "conflicting values for the same option")
+        seen[self.dest] = values
+        setattr(namespace, self.dest, values)
 
-    configuration.add_argument(
-        "--explain-config", nargs="?", const="current", choices=["current", "single", "global", "super", "sub"],
-        help="Print resolved Agent settings and sources with secrets redacted, then exit without starting agents",
-    )
 
-    management.add_argument(
-        "--list-apps",
-        action="store_true",
-        help="List available applications with IDs, types and brief descriptions, then exit",
-    )
+class CommandParser(argparse.ArgumentParser):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.register("action", None, Scalar)
 
-    management.add_argument(
-        "--list-plugins",
-        action="store_true",
-        default=False,
-        help="List discoverable extensions with IDs, types and brief descriptions, then exit",
-    )
+    def parse_known_args(self, args=None, namespace=None):
+        parsed, remaining = super().parse_known_args(args, namespace)
+        vars(parsed).pop("_assigned", None)
+        return parsed, remaining
 
-    management.add_argument(
-        "--plugin-help",
-        metavar="ID_OR_PATH",
-        help="Show an application or plugin's description and custom help, then exit",
-    )
 
-    management.add_argument(
-        "--validate-plugin",
-        action="append",
-        default=[],
-        type=str,
-        help="Validate an installed plugin name or local plugin project path and exit",
-    )
+def address(value):
+    host, sep, port = value.rpartition(":")
+    if (not sep or not host or any(c.isspace() for c in host) or not port.isdecimal()
+            or not 0 <= int(port) <= 65535):
+        raise argparse.ArgumentTypeError("expected HOST:PORT with a port in 0..65535")
+    return value
 
-    resources.add_argument(
-        "--template-dir",
-        type=str,
-        default=None,
-        help="Path to the template directory"
-    )
 
-    resources.add_argument(
-        "--template-overwrite",
-        action="store_true",
-        default=False,
-        help="Overwrite existing templates in the workspace"
-    )
+_COMMANDS = {
+    "Launch": {
+        "run SOURCE": "Run a workflow from a DUT directory, archive or standalone workspace.",
+        "plan SOURCE": "Preview a workflow as JSON without starting it or allocating a task.",
+        "global": "Open a Global session and optionally submit an initial workflow.",
+        "master [ROOT]": "Open the Web Master and management console.",
+    },
+    "Manage tasks": {
+        "tasks": "List task IDs, current executions, status and available actions.",
+        "attach TASK": "Open the task TUI. q goes up one page or returns from a live root to Console.",
+        "pause TASK": "Pause a running task.",
+        "continue TASK": "Continue a paused task.",
+        "stop TASK": "Stop the current execution and keep its workspace.",
+        "cancel TASK": "Cancel pending work for a task.",
+        "resume TASK": "Restart a recorded Single or Super execution.",
+        "delete TASK": "Permanently delete a task, its workspace, logs and history.",
+        "clean-workspace PATH": "Remove a workspace after checking its ownership and activity.",
+    },
+    "Configure and inspect": {
+        "config ACTION": "Create, inspect, validate or test a configuration.",
+        "apps": "List available workflow applications.",
+        "plugins": "List applications and ordinary plugins.",
+        "plugin ACTION ID": "Show a plugin's help or validate its dependencies.",
+        "doctor": "Check the installation, settings files and packaged assets.",
+        "upgrade": "Upgrade from the main branch using the current Python interpreter.",
+        "hook message KEY": "Print a hook message for the current workspace state.",
+    },
+}
+_DESCRIPTIONS = {syntax.split()[0]: desc for group in _COMMANDS.values() for syntax, desc in group.items()}
+_ROOT_HELP = "Management root (default ./workspace)"
+_PREFERENCE_HELP = "For --[no-]NAME, use --NAME to enable or --no-NAME to disable. Omit both to inherit."
 
-    resources.add_argument(
-        "--template-cfg-override",
-        action="append",
-        default=[],
-        type=str,
-        help="Override template configuration settings from yaml file (can be used multiple times)"
-    )
 
-    task.add_argument(
-        "--output",
-        type=str,
-        default=None,
-        help="Output directory name for verification results; defaults to the workflow 'output' declaration, or 'output'"
-    )
+def _command_summary():
+    """List the public command syntax and purpose by group."""
+    sections = []
+    for title, commands in _COMMANDS.items():
+        lines = [f"  {syntax:<21} {text}" for syntax, text in commands.items()]
+        sections.append("\n".join([title, *lines]))
+    return "\n\n".join([*sections, "Use ucagent COMMAND --help for details."])
 
-    configuration.add_argument(
-        "--override",
-        action="append",
-        type=get_override_dict,
-        default=[],
-        help="Override configuration settings in the format A.B.C=value (can be used multiple times)"
-    )
 
-    interface.add_argument(
-        "--stream-output", "-s",
-        action="store_true",
-        default=False,
-        help="Stream output to the console"
-    )
+def _examples(*commands):
+    """Keep each shell example on its own copyable line."""
+    return "Examples:\n" + "\n".join(f"  ucagent {command}" for command in commands)
 
-    interface.add_argument(
-        "--human", "-hm",
-        action="store_true",
-        default=False,
-        help="Enable human input mode at the beginning of the run"
-    )
 
-    execution.add_argument(
-        "--interaction-mode",  "-im",
-        type=str,
-        choices=["standard", "enhanced", "advanced"],
-        default=None,
-        help="Set the interaction mode: 'standard' (default), 'enhanced' (planning & memory), or 'advanced' (adaptive strategies)"
-    )
+def _override(parser, *, visible=True, **kwargs):
+    description = "Set a dotted configuration path for this request (repeatable)"
+    parser.add_argument("--override", type=get_override_dict, action="append", metavar="PATH=VALUE",
+                        help=description if visible else argparse.SUPPRESS, **kwargs)
 
-    tools.add_argument(
-        "--force-todo", "-fp",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="Enable ToDo related tools and force attaching ToDo info at every tips and workflow tool calls"
-    )
 
-    tools.add_argument(
-        "--use-todo-tools", "-utt",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="Enable ToDo related tools"
-    )
+def _configuration(parser, *, visible=True):
+    parser.add_argument("--config", metavar="FILE",
+                        help="Select a file in place of ./config.yaml" if visible else argparse.SUPPRESS)
+    _override(parser, default=[], visible=visible)
 
-    management.add_argument(
-        "--emulate-config",
-        action="store_true",
-        default=False,
-        help="Traverse configured stages and run their checks"
-    )
 
-    tools.add_argument(
-        "--use-skill",
-        action=argparse.BooleanOptionalAction,
-        default=argparse.SUPPRESS,
-        help="Enable or disable skill support (enabled by default)"
-    )
-
-    tools.add_argument(
-        "--extra-skill-path",
-        type=str,
-        default=None,
-        help="Path to an additional skills directory. Requires skill support to be enabled."
-    )
-
-    execution.add_argument(
-        "--seed",
-        type=int,
-        default=None,
-        help="Seed for random number generation"
-    )
-
-    interface.add_argument(
-        "--tui",
-        action="store_true",
-        default=False,
-        help="Enable TUI mode (Textual UI by default)"
-    )
-
-    if global_session:
-        parser.set_defaults(web_console=None, web_terminal=None)
+def _interface(parser, *, master=False, global_session=False):
+    group = parser.add_argument_group("Interface and services")
+    choices = ["none", "console", "tui"]
+    if master:
+        description = "tui opens the dashboard. q returns to Console. q in the launching Console closes the listeners."
+    elif global_session:
+        description = "tui opens the task tree. q returns to Console. q in the launching Console stops Global."
     else:
-        interface.add_argument(
-            "--web-console",
-            type=str,
-            nargs="?",
-            const="",
-            default=None,
-            metavar="[host[:port]] [password]",
-            help=(
-                "Start browser-based terminal. "
-                "Bare '--web-console' uses defaults (localhost:8000, no auth). "
-                "Use '--web-console [host[:port]] [password]' to customize host/port "
-                "and optionally enable HTTP Basic Auth. "
-                "e.g. --web-console '0.0.0.0:8000 mysecret' "
-                "NOTE: --web-console runs in standalone mode and does NOT provide "
-                "local command-line interaction."
-            )
-        )
+        choices.append("web")
+        description = ("tui opens the task screen. web opens a browser terminal. q returns from the root TUI "
+                       "to Console. In Console, q disconnects and stop ends the task.")
+    group.add_argument("--ui", choices=choices,
+                       help="none skips local input. console opens a prompt. " + description)
+    switch(group, "cmd-api")
+    group.add_argument("--cmd-listen", type=address, metavar="HOST:PORT", help="Bind the enabled command API")
+    group.add_argument("--cmd-password-file", type=Path, metavar="FILE", help="Read the command API password")
+    # Global may explicitly turn off an inherited browser terminal.
+    switch(group, "web-terminal", "terminal_enabled", disable_only=global_session)
+    group.add_argument("--terminal-listen", type=address, metavar="HOST:PORT",
+                       help=argparse.SUPPRESS if global_session else "Bind the enabled Web Terminal")
+    group.add_argument("--terminal-password-file", type=Path, metavar="FILE",
+                       help=argparse.SUPPRESS if global_session else "Read the Web Terminal password")
+    if not master:
+        group.add_argument("--web-listen", type=address, metavar="HOST:PORT",
+                           help=argparse.SUPPRESS if global_session else "Bind the Web Console (--ui web)")
+        group.add_argument("--web-password-file", type=Path, metavar="FILE",
+                           help=argparse.SUPPRESS if global_session else "Read the Web Console password (--ui web)")
+    switch(group, "log")
+    group.add_argument("--log-file", metavar="FILE", help="Write the system log to FILE")
+    group.add_argument("--msg-file", metavar="FILE", help="Write the message log to FILE")
 
-        interface.add_argument(
-            "--web-terminal",
-            type=str,
-            nargs="?",
-            const="",
-            default=None,
-            metavar="[host[:port]][ password]",
-            help=(
-                "Start Web Terminal server (terminal_api_start) at agent startup. "
-                "Bare '--web-terminal' uses defaults (localhost:8000, no auth). "
-                "Use '--web-terminal [host[:port]] [password]' to customize address "
-                "and optionally enable HTTP Basic Auth. "
-                "e.g. --web-terminal '0.0.0.0:8818 mysecret' "
-                "Unlike --web-console, --web-terminal provides BOTH web-based terminal "
-                "AND local command-line interaction simultaneously."
-            )
-        )
 
-    execution.add_argument(
-        "--sys-tips",
-        type=str,
-        default="",
-        help="System tips to be used in the agent"
-    )
-
-    tools.add_argument(
-        "--ex-tools", "-et",
-        action='append', default=[], type=str,
-        help="List of external tools to be used by the agent, supported multiple times. E.g., --ex-tools my_tools.MyCustomTool,my_tools.AnotherTool"
-    )
-
-    tools.add_argument(
-        "--no-embed-tools",
-        nargs="?",
-        const=True,
-        default=argparse.SUPPRESS,
-        metavar="true_or_false",
-        type=lambda x: x.lower() not in ("false", "0", "no"),
-        help="Disable embedded tools in the agent. Bare '--no-embed-tools' (or '--no-embed-tools true') disables them; '--no-embed-tools false' keeps them enabled."
-    )
-
-    execution.add_argument(
-        "--loop", "-l",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="Start or disable the agent loop immediately"
-    )
-
-    execution.add_argument(
-        "--loop-msg",
-        type=str,
-        default=None,
-        help="Message to be sent to the agent at the start of the loop"
-    )
-
-    logging.add_argument(
-        "--log",
-        action="store_true",
-        default=False,
-        help="Enable logging"
-    )
-
-    logging.add_argument(
-        "--log-file",
-        type=str,
-        default=None,
-        help="Path to the log file"
-    )
-
-    logging.add_argument(
-        "--msg-file",
-        type=str,
-        default=None,
-        help="Path to the message file"
-    )
-
-    services.add_argument(
-        "--mcp-server",
-        action="store_true",
-        default=None,
-        help="Run the MCP server"
-    )
-
-    services.add_argument(
-        "--mcp-server-no-file-tools",
-        action="store_true",
-        default=False,
-        help="Run the MCP server without file operations tools"
-    )
-
-    services.add_argument(
-        "--mcp-server-host",
-        type=str,
-        default=None,
-        help="Host for the MCP server"
-    )
-
-    services.add_argument(
-        "--mcp-server-port",
-        type=int,
-        default=None,
-        help="Port for the MCP server. Use -1 to auto-select an available port."
-    )
-
-    stages.add_argument(
-        "--force-stage-index",
-        type=int,
-        default=None,
-        help="Reset progress from a zero-based stage. Required for a completed Super. Otherwise omit to resume saved progress."
-    )
-
-    resources.add_argument(
-        "--no-write", "-nw",
-        type=str,
-        nargs="+",
-        default=None,
-        help="List of files or directories that cannot be written to during the run"
-    )
-
-    resources.add_argument(
-        "--gen-instruct-file", "-gif",
-        type=str,
-        default="AGENTS.md",
-        help="Generate instruction file at the specified workspace path. If the file exists, it will be overwritten. eg: --gen-instruct-file GEMINI.md"
-    )
-
-    resources.add_argument(
-        "--guide-doc-path",
-        action='append', default=[], type=str,
-        help="Path to the custom guide_doc directory or file to append (can be used multiple times). If no path specified, the default guide_doc from the package will be used."
-    )
-
-    execution.add_argument("--agent-mode", choices=["single", "multi"], default=None,
-                        help="Execute one workflow using a Single or a Super with Subs. Use ucagent global for orchestration.")
-    task.add_argument("--source", help="DUT source directory for a new task")
+def build_argument_parser(prog="ucagent run", *, discovery=False, global_session=False, application=None):
+    """Build the task grammar, also used to validate supplemental Web arguments."""
+    command = "global" if global_session else "plan" if prog == "ucagent plan" else "run"
+    usage = ("%(prog)s [--root DIR] [--start SOURCE] [--message TEXT] [options]" if global_session
+             else "%(prog)s SOURCE [options]\n       %(prog)s --standalone PATH --dut NAME [options]")
+    examples = {
+        "run": ("run Adder", "run Adder --ui tui --no-skills"),
+        "plan": ("plan Adder", "plan Adder --multi --max-subs 2"),
+        "global": ("global", 'global --message "List tasks" --once'),
+    }
+    description = [_DESCRIPTIONS[command], _PREFERENCE_HELP]
     if global_session:
-        parser.set_defaults(preview=False, internal_super=False, internal_switch_config=False)
+        description.extend(["With --start, mode, skills and workflow inputs apply to the initial task only.",
+                            "Single-specific options require --start SOURCE --single.",
+                            "Use --once without a UI, startup commands or a completion policy."])
     else:
-        parser.add_argument("--internal-super", action="store_true", help=argparse.SUPPRESS)
-        parser.add_argument("--internal-switch-config", action="store_true", help=argparse.SUPPRESS)
-        task.add_argument("--preview", action="store_true", help="Print redacted workflow settings without allocating a task")
-    execution.add_argument("--task-name", help="Append a custom name to a new Single or Super task directory")
-    execution.add_argument("--prepare-options", type=parse_preparation_options,
-                           help="Workflow preparation options as a JSON object for the new task")
-    execution.add_argument("--max-subs", dest="max_parallel_subs", type=int, default=None,
-                        help="Maximum concurrent Subs per Super (1..128)")
-    execution.add_argument(
-        "--backend",
-        type=str,
-        default=None,
-        help="Specify the backend to use (overrides config file setting)"
-    )
-
-    tools.add_argument('--append-py-path', '-app', action='append', default=[], type=str,
-                        help='Append additional Python paths or files for module loading (can be used multiple times)')
-
-    stages.add_argument('--ref', action='append', default=[], type=str,
-                        help='Reference files need to read on specified stages, format: [stage_index:]file_path1[,file_path2] (can be used multiple times)')
-
-    stages.add_argument('--skip', action='append', default=[], type=int,
-                        help='Skip the specified stage index (can be used multiple times)')
-
-    stages.add_argument('--unskip', action='append', default=[], type=int,
-                        help='Unskip the specified stage index (can be used multiple times)')
-
-    execution.add_argument("--icmd", action="append", default=[], type=str,
-                        help="Initial command(s) to run at the start of the agent (can be used multiple times)")
-
-    master.add_argument(
-        "--master",
-        nargs="+",
-        action="append",
-        default=[],
-        metavar="host[:port]",
-        help=(
-            "Connect this agent to a Master API server (can be used multiple times). "
-            "Format: host[:port] [access_key]. "
-            "E.g. --master 192.168.1.10:8800 --master 192.168.1.20:8800 secretkey"
-        )
-    )
-
-    master.add_argument(
-        "--client-id",
-        type=str,
-        default=None,
-        help="Client identifier used when connecting to a master. Passed to connect_master_to --id."
-    )
-
-    services.add_argument(
-        "--export-cmd-api",
-        type=str,
-        nargs="?",
-        const="",
-        default=None,
-        metavar="[host[:port]][ password]",
-        help=(
-            "Start the CMD API server (ControlApiServer) as part of agent startup. "
-            "Bare '--export-cmd-api' uses default host/port (127.0.0.1:8765). "
-            "'--export-cmd-api host[:port]' binds to the given address. "
-            "Append a password after a space to enable HTTP Basic Auth, "
-            "e.g. --export-cmd-api '0.0.0.0:8765 mysecret'."
-        )
-    )
-
-    stages.add_argument("--no-history", action="store_true", default=False,
-                        help="Disable history loading from previous runs in the workspace")
-
-    tools.add_argument("--enable-context-manage-tools", action="store_true", default=False,
-                        help="Enable context management tools. This is useful when you run UCAgent in the API mode.")
-
-    execution.add_argument("--exit-on-completion", "-eoc", action=argparse.BooleanOptionalAction, default=None,
-                        help="Exit automatically after all tasks complete; --no-exit-on-completion keeps the session open.")
-
-
-    management.add_argument(
-        "--upgrade",
-        nargs="?",
-        const="",
-        default=None,
-        metavar="pip_extra_args",
-        help="Upgrade UCAgent to the latest version from GitHub main branch. "
-             "Optional value is passed as extra arguments to pip install (e.g. --upgrade '--index-url https://...'). "
-             "workspace and dut positional args are not required when this flag is used."
-    )
-
-    if discovery:
-        parser.add_argument("-h", "--help", action="store_true", dest="_help_requested")
-    else:
-        management.add_argument(
-            "--version", action="version", version="UCAgent Version: " + __version__,
-        )
-        management.add_argument(
-            "--check", action=CheckAction, help="Check current default configurations and exit",
-        )
-        management.add_argument(
-            "--hook-message", type=str, default=None, action=HookMessageAction,
-            help=("Hook continue | complete key for custom prompt processing (For Code Agent use)"
-                  " Format: [config_file.yaml::]continue_prompt_key[|stop_prompt_key]"),
-        )
-
-    # Internal transport options remain hidden and colocated.
-    parser.add_argument(
-        "--meta",
-        action="append",
-        default=[],
-        type=get_meta_pair,
-        metavar="key=value",
-        help=argparse.SUPPRESS,
-    )
-
+        description.append("New tasks default to Single, toffee-ut:ut and Skills enabled.")
+    if command == "run":
+        description.append("For a local or HTTP(S) .tar.gz archive, use --dut NAME and omit --root.")
+    p = CommandParser(prog=prog, usage=usage, description="\n".join(description),
+        allow_abbrev=False, add_help=not discovery, exit_on_error=not discovery,
+        epilog=plugin_help_text(application) if application else _examples(*examples[command]),
+        formatter_class=PreferenceHelp)
+    task = p.add_argument_group("Workflow and inputs")
     if global_session:
-        parser.set_defaults(web_console_session_host=None, web_console_session_port=None, web_console_capture_path="")
+        task.add_argument("--start", dest="source", metavar="SOURCE",
+                          help="Submit a directory as the initial task (default Multi)")
+        task.add_argument("--once", action="store_true",
+                          help="Exit after one message or submission (requires --message or --start)")
+        task.add_argument("--message", dest="loop_msg", metavar="TEXT",
+                          help="Send a Global message or guide the initial task")
+        p.set_defaults(standalone=None)
     else:
-        parser.add_argument(
-            "--web-console-session-host",
-            type=str,
-            default=None,
-            help=argparse.SUPPRESS,
-        )
-
-        parser.add_argument(
-            "--web-console-session-port",
-            type=int,
-            default=None,
-            help=argparse.SUPPRESS,
-        )
-
-        parser.add_argument(
-            "--web-console-capture-path",
-            type=str,
-            default="",
-            help=argparse.SUPPRESS,
-        )
-
-    return parser
-
-
-def management_arguments(arguments):
-    """Recognize an explicit management flag using argparse's option boundaries."""
-    probe = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
-    probe.add_argument("--as-master", nargs="?", const="")
-    parsed, _ = probe.parse_known_args(arguments)
-    if parsed.as_master is None:
-        return None
-    parser = build_management_parser()
-    args = parser.parse_args(arguments)
-    args.override = [item for group in args.override for item in (group if isinstance(group, list) else [group])]
-    return args
+        task.add_argument("source", nargs="?", metavar="SOURCE",
+                          help="DUT directory" if command == "plan" else "DUT directory, .tar.gz file or archive URL")
+        task.add_argument("--standalone", metavar="PATH",
+                          help="Use a workspace directly with --dut, without SOURCE or --root")
+        task.add_argument("--loop-msg", metavar="TEXT", help="Supply the initial workflow instruction")
+        p.set_defaults(once=False)
+    task.add_argument("--root", metavar="DIR", help=_ROOT_HELP)
+    task.add_argument("--dut", metavar="NAME", help="DUT name (default input directory name)")
+    task.add_argument("--app", dest="applications", action="append", metavar="ID[:FLOW]",
+                      help="Select an application (repeatable, specify one flow with multiple apps)")
+    task.add_argument("--plugin", action="append", metavar="ID", help="Load an ordinary extension (repeatable)")
+    task.add_argument("--name", dest="task_name", metavar="NAME", help="Label the workflow task")
+    task.add_argument("--prepare", dest="prepare_options", type=parse_preparation_options, metavar="JSON",
+                      help="Supply workflow preparation options as a JSON object")
+    task.add_argument("--output", metavar="DIR", help="Override the workflow output directory")
+    task.add_argument("--extract-dir", dest="workspace_base", metavar="DIR",
+                      help="Base directory for .tar.gz extraction" if command == "run" else argparse.SUPPRESS)
+    _configuration(task)
+    mode = task.add_mutually_exclusive_group()
+    mode.add_argument("--single", dest="agent_mode", action="store_const", const="single",
+                      help="Use one Single agent")
+    mode.add_argument("--multi", dest="agent_mode", action="store_const", const="multi",
+                      help="Use a Super with Sub agents")
+    execution = p.add_argument_group("Execution and tools")
+    for name, dest in (("skills", "use_skill"), ("loop", None), ("exit-on-completion", None),
+                       ("stream", "stream_output"), ("context-tools", "enable_context_manage_tools")):
+        switch(execution, name, dest)
+    switch(execution, "force-todo")
+    switch(execution, "todo-tools", "use_todo_tools")
+    switch(execution, "history", visible=not global_session)
+    execution.add_argument("--skill-path", dest="extra_skill_path", metavar="DIR",
+                           help="Add a directory of Skills when enabled")
+    execution.add_argument("--embed-tools", choices=("auto", "on", "off"),
+                           help="Select embedding tools by role and backend or force on/off")
+    execution.add_argument("--max-subs", dest="max_parallel_subs", type=int, metavar="N",
+                           help="Limit concurrent Subs (Multi only, 1..128)")
+    execution.add_argument("--backend", metavar="NAME",
+                           help="Select the Global backend" if global_session else "Select the Single or Super backend")
+    execution.add_argument("--model", metavar="NAME", help="Set the current role's model connection")
+    execution.add_argument("--interaction-mode", choices=("standard", "enhanced", "advanced"),
+                           help="Choose the Single interaction strategy")
+    execution.add_argument("--seed", type=int, metavar="N", help="Set the random seed")
+    if global_session:
+        p.set_defaults(sys_tips="")
+    else:
+        execution.add_argument("--sys-tips", default="", metavar="TEXT", help="Set the Single or Super task prompt")
+    execution.add_argument("--from-stage", dest="force_stage_index", type=int, metavar="N",
+                           help=argparse.SUPPRESS if global_session else "Start at stage N (zero-based)")
+    execution.add_argument("--overwrite-template", dest="template_overwrite", action="store_true",
+                           help=argparse.SUPPRESS if global_session else "Replace standalone template files for this invocation")
+    execution.add_argument("--template-dir", metavar="DIR",
+                           help=argparse.SUPPRESS if global_session else "Use a custom standalone template directory")
+    execution.add_argument("--gen-instruct-file", metavar="FILE", help="Generate a workspace instruction file")
+    for name, value, purpose in (
+        ("ex-tools", "TOOLS", "Load comma-separated extra tools"),
+        ("append-py-path", "DIR", "Extend the Python import path"),
+        ("guide-doc-path", "PATH", "Add workflow guidance"),
+        ("icmd", "COMMAND", "Run a startup command in argument order"),
+        ("ref", "[N:]FILES", "Add comma-separated references (stage 0 by default, -1 for all)"),
+        ("skip", "N", "Skip zero-based stage N"),
+        ("unskip", "N", "Enable skipped stage N"),
+        ("protect", "PATH", "Protect a workspace path against writes"),
+        ("template-values", "FILE", "Read template values from YAML"),
+    ):
+        execution.add_argument("--" + name, action="append", default=[], metavar=value,
+            dest={"protect": "no_write", "template-values": "template_cfg_override"}.get(name, name.replace("-", "_")),
+            type=int if name in ("skip", "unskip") else str,
+            help=argparse.SUPPRESS if global_session and name in ("ref", "skip", "unskip") else purpose + " (repeatable)")
+    _interface(p, global_session=global_session)
+    network = p.add_argument_group("MCP and Master connections")
+    network.add_argument("--mcp", choices=("full", "restricted", "off"),
+                         help="Expose configured tools, exclude file tools, or disable MCP")
+    network.add_argument("--mcp-host", dest="mcp_server_host", metavar="HOST", help="Set the MCP bind host")
+    network.add_argument("--mcp-port", dest="mcp_server_port", type=int, metavar="PORT",
+                         help="Set the MCP port (-1 for automatic allocation)")
+    network.add_argument("--connect-master", dest="master", action="append", nargs=1, default=[], metavar="HOST[:PORT]",
+                         help="Register with a Master (repeatable)")
+    network.add_argument("--connect-key-file", type=Path, action="append", default=[], metavar="FILE",
+                         help="Read one key per --connect-master in the same order")
+    network.add_argument("--client-id", metavar="ID", help="Set the client ID for registration")
+    # Private worker transport is never part of the public command reference.
+    for name in ("internal-super", "internal-switch-config"):
+        p.add_argument("--" + name, action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--meta", action="append", type=get_meta_pair, help=argparse.SUPPRESS)
+    for name in ("host", "port"):
+        p.add_argument("--web-console-session-" + name, type=int if name == "port" else str, help=argparse.SUPPRESS)
+    p.add_argument("--web-console-capture-path", help=argparse.SUPPRESS)
+    return p
 
 
 def build_management_parser():
-    """Expose the exact operator options to CLI help and documentation checks."""
-    parser = argparse.ArgumentParser(prog="ucagent", allow_abbrev=False,
-        description="Open the Web listener and control console of a workspace Master.")
-    parser.add_argument("workspace", nargs="?", help="Management root (default ./workspace)")
-    parser.add_argument("--as-master", nargs="?", const="", required=True, metavar="HOST[:PORT]")
-    parser.add_argument("--as-master-key", default="", help="Worker registration key")
-    parser.add_argument("--as-master-password", default="", help="Dashboard authentication password")
-    parser.add_argument("--export-cmd-api", nargs="?", const="", metavar="ADDRESS")
-    parser.add_argument("--web-terminal", nargs="?", const="", metavar="ADDRESS")
-    parser.add_argument("--tui", action="store_true", help="Open the management TUI")
-    parser.add_argument("--backend", help="Default backend for child tasks")
-    parser.add_argument("--config", help="Configuration file")
-    parser.add_argument("--override", type=get_override_dict, action="append", default=[])
-    parser.add_argument("--log", action="store_true")
-    parser.add_argument("--log-file")
-    parser.add_argument("--msg-file")
-    parser.set_defaults(subcommand="master")
-    return parser
+    """Describe Master startup with the default root or an explicit listener."""
+    p = CommandParser(prog="ucagent master", usage="%(prog)s [ROOT] [options]", allow_abbrev=False,
+                      description=_DESCRIPTIONS["master"] + "\n" + _PREFERENCE_HELP,
+                      formatter_class=PreferenceHelp,
+                      epilog=_examples("master", "master ./workspace --listen 127.0.0.1:0"))
+    p.add_argument("workspace", nargs="?", default="workspace", metavar="ROOT", help=_ROOT_HELP)
+    p.add_argument("--listen", type=address, metavar="HOST:PORT",
+                   help="Bind Master (default 127.0.0.1:8800, port 0 for automatic allocation)")
+    p.add_argument("--key-file", type=Path, metavar="FILE", help="Read the client registration key")
+    p.add_argument("--password-file", type=Path, metavar="FILE", help="Read the Web dashboard password")
+    p.add_argument("--default-backend", dest="backend", metavar="NAME",
+                   help="Set the default backend for managed tasks")
+    _configuration(p)
+    _interface(p, master=True)
+    return p
 
 
-def get_args(argv=None) -> argparse.Namespace:
-    """Parse supplied arguments, preserving explicit flags and override order."""
-    from ucagent.core.plugins import PluginError, available_plugin_names, load_plugin
-    arguments = list(sys.argv[1:] if argv is None else argv)
-    global_session = arguments[:1] == ["global"]
-    if global_session:
-        arguments = arguments[1:]
-    # Optional app names share the first positional slot with workspace paths.
-    # Ask argparse for the leading positional and preserve the full task parser
-    # when an option or the end-of-options marker comes first.
-    selector = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
-    selector.add_argument("arguments", nargs=argparse.REMAINDER)
-    parsed, leading_options = selector.parse_known_args(arguments)
-    name, *remaining = parsed.arguments or [""]
-    if not global_session and not leading_options and name == "resume":
-        from .resume import resume_arguments
-        return argparse.Namespace(subcommand="resume", **resume_arguments(remaining))
-    if not global_session and not leading_options and name in {"attach", "clean-workspace", "tasks", "pause", "continue", "stop", "cancel", "delete"}:
-        from .attach import add_attach_arguments
-
-        commands = argparse.ArgumentParser(prog="ucagent")
-        subparsers = commands.add_subparsers(dest="subcommand", required=True)
-        add_attach_arguments(subparsers.add_parser("attach", description="Open a running workspace or its saved execution in the TUI", allow_abbrev=False))
-        clean = subparsers.add_parser("clean-workspace", description="Delete one stopped workspace, including its inputs and history", allow_abbrev=False)
-        clean.add_argument("--workspace", default="workspace", help="Workspace directory to delete (default: ./workspace)")
-        for action, purpose in (
-                ("tasks", "List managed tasks"), ("pause", "Pause the current execution"),
-                ("continue", "Continue a live execution"), ("stop", "Stop and keep the task"),
-                ("cancel", "Withdraw a queued submission"), ("delete", "Permanently delete a stopped task and its files")):
-            command = subparsers.add_parser(action, description=purpose, allow_abbrev=False)
-            command.add_argument("root", help="Management root")
-            if action != "tasks":
-                command.add_argument("task", help="Task ID such as task-1")
-            if action == "delete":
-                command.add_argument("--yes", action="store_true", help="Confirm permanent deletion without prompting")
-        args = commands.parse_args(arguments)
-        if args.subcommand == "attach" and args.sub and not args.agent:
-            commands.error("--sub requires --agent")
-        return args
-
-    if not global_session:
-        management = management_arguments(arguments)
-        if management is not None:
-            return management
-    parser = build_argument_parser(global_session=global_session)
-    application = None
-    if not leading_options and re.fullmatch(r"[a-zA-Z0-9]+(?:[._-][a-zA-Z0-9]+)*(?::[a-zA-Z0-9]+(?:[._-][a-zA-Z0-9]+)*)?", name):
-        candidate = name.split(":", 1)[0].casefold()
-        known = candidate in available_plugin_names(include_bundled=True)
-        try:
-            probe, _ = build_argument_parser(discovery=True).parse_known_args(remaining)
-        except argparse.ArgumentError as error:
-            parser.error(str(error))
-        if known or probe.dut is not None or probe._help_requested:
-            paths = discovery_search_paths(probe)
-            discovered = known or candidate in available_plugin_names(paths)
-            if discovered:
-                if probe.append_py_path:
-                    from ucagent.util.functions import append_python_path
-                    append_python_path(probe.append_py_path)
-                try:
-                    loaded = load_plugin(candidate, search_paths=paths, check_dependencies=False)
-                except PluginError as error:
-                    parser.error(str(error))
-                if loaded is not None and loaded.plugin.kind == "application":
-                    application = name.casefold()
-                    parser = build_argument_parser(f"ucagent {application}", application=loaded.plugin, global_session=global_session)
-    task_arguments = remaining if application else arguments
-    probe, _ = build_argument_parser(discovery=True).parse_known_args(task_arguments)
-    help_applications = ([application] if application else []) + (probe.applications or [])
-    if probe._help_requested and help_applications:
-        from ucagent.core.plugins import resolve_application_selection
-        try:
-            _, selected = resolve_application_selection(help_applications,
-                search_paths=discovery_search_paths(probe), check_dependencies=False)
-        except PluginError as error:
-            parser.error(str(error))
-        parser = build_argument_parser(f"ucagent {application}" if application else "ucagent",
-                                       application=selected[0].plugin, global_session=global_session)
-    args = parser.parse_args(task_arguments)
-    if application:
-        args.applications = [application, *(args.applications or [])]
-    args.global_session = global_session
-    args._application_prefix = application
-    args._task_arguments = task_arguments
-    args._no_embed_tools_explicit = hasattr(args, "no_embed_tools")
-    if not args._no_embed_tools_explicit:
-        args.no_embed_tools = None
-    args._use_skill_explicit = hasattr(args, "use_skill")
-    if not args._use_skill_explicit:
-        args.use_skill = True
-    merged_override = []
-    for override in args.override or []:
-        if isinstance(override, list):
-            merged_override.extend(override)
-        else:
-            merged_override.append(override)
-    args.override = merged_override
-    args.meta = get_meta_dict(args.meta)
+def _normalize(args):
+    from ucagent.core.configuration.resolver import check_conflicts
+    args.override = [item for value in args.override for item in (value if isinstance(value, list) else [value])]
+    if any(key == "agent_run" or key.startswith("agent_run.") for item in args.override for key in item):
+        raise ValueError("agent_run is reserved for internal launches. Select the workflow with --single or --multi.")
+    check_conflicts(args.override)
+    if args.config:
+        args.config = str(Path(args.config).expanduser().resolve())
     return args
+
+
+def get_args(argv=None):
+    """Dispatch by command. Only explicit application help needs plugin discovery."""
+    words = list(sys.argv[1:] if argv is None else argv)
+    top = CommandParser(prog="ucagent", allow_abbrev=False, usage="ucagent COMMAND [options]",
+        description=_command_summary() if words else "Use ucagent --help to list all commands.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=_examples("run Adder --ui tui", "plan Adder", "global", "master", "tasks", "apps", "config init"))
+    top.add_argument("--version", action="version", version=__version__,
+                     help="Print the installed version and exit")
+    if not words or words[0].startswith("-"):
+        top.parse_args(words or ["-h"])
+    cmd, *rest = words
+    if cmd == "resume":
+        from .resume import resume_arguments
+        return argparse.Namespace(subcommand=cmd, **resume_arguments(rest))
+    p = CommandParser(prog="ucagent " + cmd, allow_abbrev=False, description=_DESCRIPTIONS.get(cmd))
+    p.set_defaults(subcommand=cmd)
+    if cmd in ("tasks", "pause", "continue", "stop", "cancel", "delete", "attach", "clean-workspace"):
+        if cmd == "clean-workspace":
+            p.add_argument("workspace", metavar="PATH", help="Workspace directory to remove")
+        else:
+            p.add_argument("--root", metavar="DIR", help=_ROOT_HELP)
+            if cmd == "attach":
+                from .attach import add_attach_arguments
+                add_attach_arguments(p)
+            elif cmd != "tasks":
+                p.add_argument("task", metavar="TASK", help="Task ID from ucagent tasks (for example task-1)")
+            if cmd == "delete":
+                p.add_argument("--yes", action="store_true",
+                               help="Skip interactive confirmation of permanent deletion")
+        a = p.parse_args(rest)
+        if cmd == "attach":
+            if a.root and a.path:
+                p.error("--root cannot be combined with --path")
+            a.workspace = a.path or a.root or "workspace"
+        elif cmd != "clean-workspace":
+            a.root = a.root or "workspace"
+        return a
+    if cmd == "master":
+        a = _normalize(build_management_parser().parse_args(rest))
+        a.subcommand = cmd
+        return a
+    test = cmd == "config" and rest[:1] == ["test"]
+    if cmd in ("run", "plan", "global") or test:
+        global_session = cmd == "global"
+        p = build_argument_parser("ucagent " + cmd, global_session=global_session)
+        if test:
+            test_parser = CommandParser(prog="ucagent config test", allow_abbrev=False,
+                                        description="Exercise configuration in a temporary workspace with a test DUT.")
+            test_parser.add_argument("file", metavar="FILE", help="Configuration file to exercise")
+            _override(test_parser, default=[])
+            opts = test_parser.parse_args(rest[1:])
+            a = p.parse_args([])
+            a.config, a.override = opts.file, opts.override
+        else:
+            if ("--help" in rest or "-h" in rest) and any(x == "--app" or x.startswith("--app=") for x in rest):
+                from ucagent.core.plugins import resolve_application_selection
+                probe, _ = build_argument_parser(discovery=True, global_session=global_session).parse_known_args(rest)
+                probe.workspace = probe.root
+                _, selected = resolve_application_selection(probe.applications,
+                    search_paths=discovery_search_paths(probe), check_dependencies=False)
+                if selected:
+                    p.epilog = plugin_help_text(selected[0].plugin) or p.epilog
+            a = p.parse_args(rest)
+        if global_session and (a.internal_super or a.internal_switch_config):
+            p.error("Private worker options cannot be used by Global")
+        if a.standalone and (a.source or a.root or not a.dut):
+            p.error("use run --standalone PATH --dut NAME without SOURCE or --root")
+        if not (test or global_session or a.source or a.standalone):
+            p.error("SOURCE is required")
+        if global_session and not a.source and any(x is not None for x in (
+                a.agent_mode, a.dut, a.applications, a.task_name, a.prepare_options, a.max_parallel_subs,
+                a.output, a.use_skill, a.extra_skill_path)):
+            p.error("initial task options require --start SOURCE")
+        if a.once and not (a.source or a.loop_msg):
+            p.error("--once requires --message or --start")
+        if not a.standalone and (a.history is not None or a.template_overwrite or a.template_dir):
+            p.error("history and template replacement require --standalone")
+        location = a.source or a.standalone or ""
+        archive = is_workspace_archive_source(location)
+        if not archive and location.startswith(("http://", "https://")):
+            p.error("remote workspaces must be .tar.gz archives")
+        if a.workspace_base is not None and not archive:
+            p.error("--extract-dir requires a .tar.gz workspace archive")
+        if a.source and not a.dut:
+            if archive:
+                p.error("archive inputs require --dut NAME")
+            a.dut = Path(a.source).expanduser().resolve().name
+        a.workspace = a.standalone or a.root or "workspace"
+        if a.source and archive:
+            if global_session or cmd == "plan" or a.root:
+                p.error("archives require run SOURCE --dut NAME without --root")
+            a.workspace, a.source = a.source, None
+        a.subcommand, a.global_session, a.preview, a.emulate_config = cmd, global_session, cmd == "plan", test
+        if a.connect_key_file and len(a.connect_key_file) != len(a.master):
+            p.error("Provide one --connect-key-file per --connect-master, or omit key files")
+        a._task_arguments = words
+        a.meta = get_meta_dict(a.meta)
+        return _normalize(a)
+    if cmd in ("doctor", "upgrade", "hook", "plugin", "apps", "plugins", "config"):
+        p.set_defaults(list_apps=cmd == "apps", list_plugins=cmd == "plugins", plugin_help=None,
+                       validate_plugin=None, workspace=None, dut=None, output=None, append_py_path=[])
+        if cmd == "hook":
+            p.add_argument("action", choices=["message"], help="Read progress and emit the matching prompt")
+            p.add_argument("key", metavar="KEY", help="Use '[FILE::]CONTINUE_KEY[|STOP_KEY]'")
+        if cmd == "upgrade":
+            p.add_argument("--pip-args", dest="upgrade", default="", metavar="ARGS",
+                           help="Pass extra arguments to pip install")
+        if cmd == "plugin":
+            p.add_argument("action", choices=["show", "validate"],
+                           help="Show plugin help or check the plugin and its dependencies")
+            p.add_argument("selector", metavar="ID", help="Plugin ID or local plugin path")
+        if cmd == "config":
+            p.formatter_class = argparse.RawDescriptionHelpFormatter
+            p.description = """Manage project settings. Source and installed commands use ./config.yaml.
+
+  init [FILE]      Create an example file without replacing an existing file.
+  show [PATH]      Print public effective values as JSON.
+  explain [PATH]   Include sources and role inheritance for public values.
+  validate [FILE]  Check configuration without launching a task.
+  test FILE        Exercise a temporary task. See ucagent config test --help."""
+            p.epilog = _examples("config init", "config explain skill.enabled --role single")
+            p.add_argument("action", choices=["init", "show", "explain", "validate", "test"],
+                           help="Choose a configuration operation")
+            p.add_argument("path", nargs="?", metavar="PATH",
+                           help="File name or dotted field path, depending on the operation")
+            p.add_argument("--role", choices=["single", "global", "super", "sub"],
+                           help="Inspect the effective settings for this role")
+            p.add_argument("--app", dest="applications", action="append", metavar="ID[:FLOW]",
+                           help="Choose a workflow baseline (repeatable)")
+            p.add_argument("--root", default="workspace", metavar="DIR", help=_ROOT_HELP)
+        _configuration(p, visible=cmd in ("apps", "plugins", "plugin", "config"))
+        a = p.parse_args(rest)
+        if cmd == "plugin":
+            if a.action == "show":
+                a.plugin_help = a.selector
+            else:
+                a.validate_plugin = [a.selector]
+        return _normalize(a)
+    top.error(f"unknown command {cmd!r}")

@@ -1,7 +1,7 @@
 
 # 任务工作区
 
-管理根容纳可选的 Global 会话和各任务目录。创建 Single 或 Multi 时传管理根和 `--source`，用任务目录续跑时传原目录和 DUT 名。也可用管理根和任务编号[重启 Super](00_lifecycle.md#super-resume)。相对路径默认按启动目录解析。
+用 `ucagent run SOURCE` 创建 Single 或 Multi 任务，用 `ucagent resume TASK` 重启已停止的任务。两者均可用 `--root` 指定管理根。管理根还可容纳 Global 会话。命令行相对路径按启动目录解析。
 
 ```text
 workspace/
@@ -30,31 +30,31 @@ make test_Adder WORKSPACE=workspace
 make test_multi_Adder WORKSPACE=workspace TASK_NAME=Adder
 ```
 
-仓库中有多个 Adder，上例通过 `SRC` 选择 `examples/Adder`。当源码唯一时，也可使用 `make global GLOBAL_DUT=Adder GLOBAL_TASK_WORKFLOW=toffee-ut:ut GLOBAL_TASK_NAME=Adder` 或 `ucagent workspace Adder --source examples/Adder --agent-mode multi --application toffee-ut:ut --task-name Adder --tui`。任务名允许 1–80 个英文字母、数字、下划线或连字符，不能是纯数字或带 `task-` 前缀。`--output` 只选择工作流产物目录。
+仓库中有多个 Adder，上例通过 `SRC` 选择 `examples/Adder`。当源码唯一时，也可使用 `make global GLOBAL_DUT=Adder GLOBAL_TASK_WORKFLOW=toffee-ut:ut GLOBAL_TASK_NAME=Adder` 或 `ucagent run examples/Adder --multi --app toffee-ut:ut --name Adder --ui tui`。任务名允许 1–80 个英文字母、数字、下划线或连字符，不能是纯数字或带 `task-` 前缀。`--output` 只选择工作流产物目录。
 
 同根任务都进入 Master 队列。直接提交不创建 Global 会话，也不消耗 Global 的请求预算。
 
-续跑示例为 `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'`。按实际输出替换完整任务路径。省略模式、应用和配置文件时按任务记录解析。未记录配置文件时，从任务目录和 `~/.ucagent/` 查找默认 `config.yaml`。用 `--config` 显式指定的相对路径按启动目录解析。只有主动指定 `CFG` 或 `APPLICATION` 才会通过 Make 传入相应选择。Single 按需重传后端、输出选项、交互界面、循环、服务和临时覆盖。Super 继承上次有效运行设置，按需指定本次界面和可调参数。已完成的 Super 须在 `ARGS` 中指定起始阶段，例如 `--force-stage-index 0`。回退指令只对本次执行生效。
+续跑示例为 `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--ui tui --loop'`。按实际输出替换完整任务路径。省略模式、应用和配置文件时按任务记录解析。作为输入复制的 `config.yaml` 仍是数据。用 `--config` 显式指定的相对路径按启动目录解析。只有主动指定 `CFG` 或 `APPLICATION` 才会通过 Make 传入相应选择。Single 按需重传后端、输出选项、交互界面、循环、服务和临时覆盖。Super 继承上次有效运行设置，按需指定本次界面和可调参数。已完成的 Super 须在 `ARGS` 中指定起始阶段，例如 `--from-stage 0`。回退指令只对本次执行生效。
 
-新建前运行 `ucagent workspace Adder --source examples/Adder --application toffee-ut:ut --agent-mode multi --preview`，检查后端、输出目录、Skill 开关、来源摘要、准备参数和配额。续跑前运行 `ucagent workspace/task-1@Adder@toffee-ut@ut Adder --preview --tui --no-loop`，核对任务、模式和本次选项。预览不分配编号、不启动服务。`--explain-config current` 只显示配置和来源。提交时会检查启动条件，派发前会复核输入与配置。
+新建前运行 `ucagent plan examples/Adder --app toffee-ut:ut --multi`，检查后端、输出目录、Skill 开关、来源摘要、准备参数和配额。续跑前运行 `ucagent plan --standalone workspace/task-1@Adder@toffee-ut@ut --dut Adder --ui tui --no-loop`，核对任务、模式和本次选项。预览不分配编号、不启动服务。`ucagent config explain` 只显示配置和来源。提交时会检查启动条件，派发前会复核输入与配置。
 
-新建 Single 或 Multi 时，位置参数指定管理根，`--source` 指定 DUT 来源；若管理根下已有与 DUT 同名的目录，可省略 `--source` 并直接使用该目录。恢复时，位置参数指定已有任务目录，不再提供来源。
+新建任务时，位置参数 `SOURCE` 指定 DUT 来源。也可用 `--standalone PATH --dut NAME` 直接打开已有任务目录，启动时会校验任务身份。
 
 ```bash
-ucagent workspace Adder --source examples/Adder --application toffee-ut:ut --task-name smoke --tui --mcp-server
-ucagent workspace Adder --source examples/Adder --application toffee-ut:ut --agent-mode multi --tui
-ucagent workspace/task-1@Adder@toffee-ut@ut@smoke Adder --application toffee-ut:ut --tui --mcp-server
+ucagent run examples/Adder --app toffee-ut:ut --name smoke --ui tui --mcp full
+ucagent run examples/Adder --app toffee-ut:ut --multi --ui tui
+ucagent run --standalone workspace/task-1@Adder@toffee-ut@ut@smoke --dut Adder --app toffee-ut:ut --ui tui --mcp full
 ```
 
 Master 分配任务编号，调用工作流的准备钩子。准备成功后，任务以同一个执行编号自动排队运行。CLI、Web 和 Global 可查询同一记录。重试准备和续跑都保留任务编号，分配新的执行编号。Super 管理 Sub 的工作目录。
 
 ## 配置、输入与日志
 
-Single 和 Super 先读取管理根的 `.ucagent/setting.yaml`，再依次应用任务目录的 `.ucagent/setting.yaml`、显式 `--config` 和 CLI 覆盖。工作区设置中的相对 `plugin.search_paths` 以声明它的管理根或任务目录为基准。默认工作区在配置发现前确定，因此不再意外读取启动目录中另一个工作区的 `.ucagent/setting.yaml`。工作流中的 `{WORKSPACE}` 始终指向实际执行目录，`{OUT}` 指向该工作流的产物目录。
+在框架、工作流和个人设置之上，Single 和 Super 依次应用受管默认值、选定的任务文件、任务目录的 `.ucagent/setting.yaml`、配置档显式字段和本次请求。在工作区 `.ucagent/setting.yaml` 中，`plugin.search_paths` 的相对路径从该文件所在的 `.ucagent/` 目录解析。默认工作区在配置发现前确定，因此不再意外读取启动目录中另一个工作区的 `.ucagent/setting.yaml`。工作流中的 `{WORKSPACE}` 始终指向实际执行目录，`{OUT}` 指向该工作流的产物目录。
 
 通过 Global 提交时，执行 `make global GLOBAL_BACKEND=opencode`，再输入“对 examples/Adder 进行 ToffeeUT 验证”；管理根自动创建，StartWorkflowTask 自动从源码准备每个任务，无需手动复制 DUT。默认搜索管理根和首次启动目录，非空 `management.workspace_roots` 可替换额外来源根。相对源码路径在这些根下查找，有多个匹配时需指定绝对路径。Global 重新打开时会复用已保存的来源根。同根 Master 先启动时，未设置额外来源根的 Global 沿用它的配置。Global 可显式缩小范围。Web 文件浏览器新增的目录不会扩大已配置的 Global 来源范围。需要扩大范围时，在管理根的 `.ucagent/setting.yaml` 配置 `management.workspace_roots` 并重启 Master。先检查该配置是否覆盖 `make test_multi_Adder` 使用的 `SRC/Adder`。
 
-`make test_multi_Adder PREPARE_OPTIONS='{"key":"value"}'` 将 JSON 对象传入首个 Super 的准备流程。请使用所选工作流支持的键和值。直接使用 CLI 时可传 `--prepare-options`。
+`make test_multi_Adder PREPARE_OPTIONS='{"key":"value"}'` 将 JSON 对象传入首个 Super 的准备流程。请使用所选工作流支持的键和值。直接使用 CLI 时可传 `--prepare`。
 
 自动发现跳过其他任务工作区。准备输入时默认排除工作区日志和受管输出树，但显式选择已有业务工作区作为来源时，会保留该来源中的业务产物。例如已有 Toffee 工程中的 `results/` 和 `dut/` 会一起复制。要从头验证，请选择原始 DUT 目录或不含旧运行与编译包的输入副本。
 
@@ -72,16 +72,16 @@ CLI 恢复时默认继承原工作流。Single UT 任务可显式选择 `toffee-
 
 ## 从命令行管理任务
 
-`ucagent tasks workspace` 按任务显示编号、当前执行编号、状态、DUT、工作流和可用操作。将 `workspace` 换成实际管理根，先核对任务编号。查询和操作都连接该根的 Master，必要时会启动本地管理服务。
+`ucagent tasks --root workspace` 按任务显示编号、当前执行编号、状态、DUT、工作流和可用操作。将 `workspace` 换成实际管理根，先核对任务编号。查询和操作都连接该根的 Master，必要时会启动本地管理服务。
 
 | 操作 | 命令 | 结果 |
 | --- | --- | --- |
-| 暂停 | `ucagent pause workspace task-1` | 请求在安全边界暂停，进程继续存在。 |
-| 继续 | `ucagent continue workspace task-1` | 在当前执行中运行模型循环。 |
-| 重启 Super | `ucagent resume workspace task-1` | 在原工作区重启已退出、未完成的 Super。已完成时须[指定阶段](00_lifecycle.md#super-resume)。 |
-| 停止 | `ucagent stop workspace task-1` | 结束本次执行，保留工作区、历史和进度。 |
-| 撤销排队 | `ucagent cancel workspace task-1` | 仅撤销仍在等待的提交。撤销续跑会恢复前一次执行。 |
-| 永久删除 | `ucagent delete workspace task-1` | 核对执行编号和目录后输入 `y` 确认。脚本须显式加 `--yes`。 |
+| 暂停 | `ucagent pause task-1 --root workspace` | 请求在安全边界暂停，进程继续存在。 |
+| 继续 | `ucagent continue task-1 --root workspace` | 在当前执行中运行模型循环。 |
+| 重启 Super | `ucagent resume task-1 --root workspace` | 在原工作区重启已退出、未完成的 Super。已完成时须[指定阶段](00_lifecycle.md#super-resume)。 |
+| 停止 | `ucagent stop task-1 --root workspace` | 结束本次执行，保留工作区、历史和进度。 |
+| 撤销排队 | `ucagent cancel task-1 --root workspace` | 仅撤销仍在等待的提交。撤销续跑会恢复前一次执行。 |
+| 永久删除 | `ucagent delete task-1 --root workspace` | 核对执行编号和目录后输入 `y` 确认。脚本须显式加 `--yes`。 |
 
 ## 清理工作区与开发缓存
 
@@ -100,7 +100,7 @@ CLI 恢复时默认继承原工作流。Single UT 任务可显式选择 `toffee-
 
 单任务清理只接受编号或完整任务目录名。比如 `make clean_task-2 WORKSPACE=workspace_B` 只查找 `workspace_B/` 直属的 `task-2@…`，不会匹配 `task-20@…`。要同时核对 DUT 和工作流，可用 `make clean_task-2@Adder@formal@formal WORKSPACE=workspace_B`。如果任务带有自定义名称，完整目录名还要包含最后的 `@任务名`。
 
-**单任务清理无需二次确认。** `make clean_task-1` 与 `ucagent delete workspace task-1 --yes` 对受管任务执行相同操作。Master 删除该任务的工作区、结果、所有执行记录、历史副本、日志及关联注册。任务编号不会复用。同级任务、独立的 Global 记录和外部 DUT 原件保留。没有管理数据库的独立目录只做目录清理。
+**单任务清理无需二次确认。** `make clean_task-1` 与 `ucagent delete task-1 --root workspace --yes` 对受管任务执行相同操作。Master 删除该任务的工作区、结果、所有执行记录、历史副本、日志及关联注册。任务编号不会复用。同级任务、独立的 Global 记录和外部 DUT 原件保留。没有管理数据库的独立目录只做目录清理。
 
 同号目录不唯一、目录身份不符、任务仍在运行或有其他任务依赖其文件时会拒绝删除。`FORCE=1` 不能绕过单任务的运行锁。清理中断时按提示修复后重试同一命令。
 

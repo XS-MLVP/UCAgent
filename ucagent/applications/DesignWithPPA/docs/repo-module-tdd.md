@@ -12,7 +12,7 @@ make run-repo CASE=my_module CASE_SOURCE_ROOT=/path/to/tasks \
   SOURCE_PATH=/path/to/source-git REPO_WORKSPACE=/path/to/independent-workspace
 ```
 
-直接运行 `ucagent` 时使用 `--application design-with-ppa:repo-module-tdd`，并把任务 case 放在工作区的同名 DUT 子目录。工作区与源 Git 仓库必须完全分离，互不包含。
+直接运行 `ucagent` 时使用 `--app design-with-ppa:repo-module-tdd`，并把任务 case 放在工作区的同名 DUT 子目录。工作区与源 Git 仓库必须完全分离，互不包含。
 
 维护的 `repo_byte_increment` 案例需要一个包含 `rtl/unit.v`（模块 `Unit`，无符号 8 位 `a`/`y`，`y = (a + 1) mod 256`）的源 Git 仓库。一条命令生成配套演示源仓库后即可完整跑通：
 

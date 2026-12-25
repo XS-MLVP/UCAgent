@@ -28,9 +28,9 @@ Web Master 不只是状态展示，而是完整的任务管理入口，核心能
 
 ### 2.1 启动 Master
 
-本地管理控制台连接工作区 Master，不创建 Agent、工作流或模型会话。用 `help` 查命令，`status` 查看监听和任务。`--backend` 只设置子任务的默认后端。`loop` 和 `chat` 在任务终端中执行。
+本地管理控制台连接工作区 Master，不创建 Agent、工作流或模型会话。用 `help` 查命令，`status` 查看监听和任务。`--default-backend` 只设置子任务的默认后端。`loop` 和 `chat` 在任务终端中执行。
 
-在管理 TUI 中，`q`、`Ctrl+Q` 或 `Esc` 返回管理 Console，`Ctrl+C` 清空输入。管理 Console 中的 `q` 关闭当前控制台并释放它开启的监听。两种退出都保留后台任务。
+在管理 TUI 中，输入 `q`、按 Ctrl+Q 或点击 **Close TUI** 返回管理 Console。Esc 留在根页，Ctrl+C 清空输入。Console 输入 `tui` 重开面板，输入 `q` 关闭本次管理进程并释放它发布的监听。退出时按管理根列出仍在执行的顶层任务。后台任务继续运行。关闭浏览器标签只断开该连接。`--ui none` 不读取本地输入。
 
 ```bash
 
@@ -42,7 +42,7 @@ make as_master
 make as_master WORKSPACE=workspace_B
 
 # 安装后的命令
-ucagent ./workspace --as-master --export-cmd-api
+ucagent master
 ```
 
 启动后，终端会显示 UCAgent 标志和版本、工作区路径、已开启的服务地址和启动时间。用 `master ready at` 对应的地址打开 Web 页面。输入 `tui` 查看实时任务列表，按 `Esc` 返回控制台。
@@ -50,16 +50,18 @@ ucagent ./workspace --as-master --export-cmd-api
 默认访问地址：
 
 ```text
-http://localhost:8800
+http://127.0.0.1:8800
 ```
+
+默认监听 `127.0.0.1:8800`。`--listen 127.0.0.1:0` 由系统分配端口，固定端口被占用时启动失败。远程访问需明确指定监听地址，分别通过 `--password-file` 和 `--key-file` 设置面板密码与注册密钥，并限制文件读取权限。可选命令服务使用独立的 `--cmd-password-file`。
 
 如需密码保护：
 
 ```bash
-ucagent ./workspace --as-master --export-cmd-api --as-master-password "your_password"
+ucagent master --password-file ./master.password --key-file ./registration.key
 ```
 
-该密码同时保护 HTTP 页面以及四个 task/agent 的终端和 Web Console WebSocket 代理（代理会先验证 Master 凭据，再使用子 Agent 凭据连接上游）。未设置密码时，页面和代理均不校验登录，切勿把无密码的 Master 暴露到不可信网络。如需为心跳注册设置密钥，在 Master 端加 `--as-master-key <key>`，各 Agent 启动时传入 `--master <host:port> <key>`。
+该密码同时保护 HTTP 页面以及四个 task/agent 的终端和 Web Console WebSocket 代理（代理会先验证 Master 凭据，再使用子 Agent 凭据连接上游）。未设置密码时，页面和代理均不校验登录，切勿把无密码的 Master 暴露到不可信网络。如需为心跳注册设置密钥，在 Master 端加 `--key-file FILE`，各 Agent 启动时传入 `--connect-master HOST:PORT --connect-key-file FILE`。
 
 Master 本身启动不需要模型地址、API Key 或模型名称；如果想通过 Launch 页面启动子 Agent，可在 Master 进程环境中预先配置好模型变量，供启动子 Agent 时继承。
 
@@ -69,11 +71,11 @@ Master 本身启动不需要模型地址、API Key 或模型名称；如果想�
 
 在 **Launch → New Task** 选择 DUT 来源和应用工作流，填写模块名，选择 **Single** 或 **Multi**。Single 创建独立验证任务，Multi 创建 Super 并按工作流委派 Sub。每个新任务都会在 Master 管理根下分配独立目录。
 
-CLI、Make、Web 和 Global 共享同根的 Master、准备队列和执行容量。首次本地提交会按需启动只监听回环地址的管理服务。`--as-master` 在同一服务上开放独立认证的 Web 入口。关闭该入口或离开页面都不会停止已有任务。请在管理根使用 `--as-master` 开放入口。已受管的工作流会拒绝在任务目录里用 `master_api_start` 再建管理服务。Global 编排会话从终端启动和接入。Web 可查看和管理它提交的工作流。文件来源只决定 Launch 的浏览范围。详见[任务工作区](15_workspaces.md)。
+CLI、Make、Web 和 Global 共享同根的 Master、准备队列和执行容量。首次本地提交会按需启动只监听回环地址的管理服务。`master` 在同一服务上开放独立认证的 Web 入口。关闭该入口或离开页面都不会停止已有任务。请在管理根使用 `master` 开放入口。已受管的工作流会拒绝在任务目录里用 `master_api_start` 再建管理服务。Global 编排会话从终端启动和接入。Web 可查看和管理它提交的工作流。文件来源只决定 Launch 的浏览范围。详见[任务工作区](15_workspaces.md)。
 
 后台 Master 在队列、准备、执行、上传和待验收记录全部清空，且没有活动 Global 控制器或已开放的 Web 监听器后，默认空闲 60 秒退出。再次提交会重新发现或启动服务。根级容量和部署策略宜放在管理根的 `.ucagent/setting.yaml`。显式启动时若指定的管理配置与运行中的 Master 冲突，先等已有工作收尾，再按新的策略启动。
 
-远端 Agent 可通过 `--master` 发送心跳。仅注册心跳不会把远端目录变成本地任务。
+远端 Agent 可通过 `--connect-master` 发送心跳。仅注册心跳不会把远端目录变成本地任务。
 
 ### Single、Multi 与 Global 共用管理空间
 
@@ -82,11 +84,11 @@ CLI、Make、Web 和 Global 共享同根的 Master、准备队列和执行容量
 - 新任务默认分配 `task-1` 等持久递增编号，已结束记录会保留。
 - 原工作区 relaunch 会沿用原 `task_id/workspace_id` 并生成新的 `client_id`，准备日志与已验收产物保存在 `.ucagent/master_db/task_history/`（Global/Super/Sub 文本日志位置见[日志说明](13_global_agent.md#消息与日志的本地保存)）。
 
-将项目设置写入管理根下的 `.ucagent/setting.yaml`，或在启动 Master 时用 `--override management.max_task_count=1` 设置并发上限。该值必须是正整数。监听和工作区同步参数放在 `master_api` 下。
+将项目设置写入管理根下的 `.ucagent/setting.yaml`，或在启动 Master 时用 `--override management.max_task_count=1` 设置并发上限。该值必须是正整数。监听和工作区同步参数放在 `services.master` 下。
 
-`launch.default_args.launch_mode` 可以是单个执行方式或按优先级排列的非空列表，例如 `[docker, process]`。Launch 默认选中列表中首个可用项。全部不可用时请先修复执行环境或调整配置。单次提交只选一个执行方式。未知配置字段、无效执行方式和错误类型会在 Master 启动时报告。
+`deployment.launch_mode` 可以是单个执行方式或按优先级排列的非空列表，例如 `[docker, process]`。Launch 默认选中列表中首个可用项。全部不可用时请先修复执行环境或调整配置。单次提交只选一个执行方式。未知配置字段、无效执行方式和错误类型会在 Master 启动时报告。
 
-`launch.default_env` 按列表顺序生效。单个名称（如 `TEAM_JOB`）表示必填，单键映射可指定标量默认值或引用环境变量（如 `$TEAM_JOB`）。引用可以使用列表中前面已赋的值。变量名限英文字母、数字和下划线，不能以数字开头。预览会遮蔽直接或间接引用的凭据。
+`deployment.default_env` 按列表顺序生效。单个名称（如 `TEAM_JOB`）表示必填，单键映射可指定标量默认值或引用环境变量（如 `$TEAM_JOB`）。引用可以使用列表中前面已赋的值。变量名限英文字母、数字和下划线，不能以数字开头。预览会遮蔽直接或间接引用的凭据。
 
 `management.max_task_count` 限制根内同时运行的任务数。具名资源按同一根的容量分配，`max_parallel_supers` 只统计 Super。暂停后需等待仍在写入的执行收拢才能释放相应资源。编排规则见 [Global Agent](13_global_agent.md)。
 
@@ -98,26 +100,26 @@ CLI、Make、Web 和 Global 共享同根的 Master、准备队列和执行容量
 
 ### 2.2 连接 Agent 到 Master
 
-同一管理根下的任务已由本地 Master 管理。要额外向指定的 Master 上报心跳，在启动命令中加 `--master`。以下示例从[单任务指南](../01_start/02_normal_mode.md)中的 `Adder/` 新建任务，任选一条。启用注册密钥时用实际密钥替换 `your_key`。
+同一管理根下的任务已由本地 Master 管理。要额外向指定的 Master 上报心跳，在启动命令中加 `--connect-master`。以下示例从[单任务指南](../01_start/02_normal_mode.md)中的 `Adder/` 新建任务，任选一条。
 
 ```bash
-ucagent toffee-ut workspace Adder --source Adder --tui --master 127.0.0.1:8800 your_key
+ucagent run Adder --app toffee-ut --ui tui --connect-master 127.0.0.1:8800 --connect-key-file ./registration.key
 ```
 
 未配置注册密钥时：
 
 ```bash
-ucagent toffee-ut workspace Adder --source Adder --tui --master 127.0.0.1:8800
+ucagent run Adder --app toffee-ut --ui tui --connect-master 127.0.0.1:8800
 ```
 
 ### 2.3 单机容器启动
 
-以下命令仅向本机发布管理端口。请分别持久化任务、执行记录和波形签名密钥。`--export-cmd-api` 开启 **Saved Workspaces**。
+以下命令仅向本机发布管理端口。请分别持久化任务、执行记录和波形签名密钥。`--cmd-api` 开启 **Saved Workspaces**。
 
 ```bash
 mkdir -p web_management
 mkdir -p -m 700 web_executions
-docker run --init -it --rm -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" -v "$PWD/web_executions:/root/.ucagent/executions" -v ucagent_web_waveform_keys:/root/.ucagent/waveform_keys ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --export-cmd-api  # 在容器内启动 Master
+docker run --init -it --rm -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" -v "$PWD/web_executions:/root/.ucagent/executions" -v ucagent_web_waveform_keys:/root/.ucagent/waveform_keys ghcr.io/xs-mlvp/ucagent:latest ucagent master /workspaces --listen 0.0.0.0:8800 --cmd-api  # 在容器内启动 Master
 ```
 
 示例按容器用户为 root 编写。使用 `--rm` 重建容器时，请沿用同一用户、挂载和容器内的绝对路径。
@@ -126,12 +128,12 @@ docker run --init -it --rm -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/works
 - `web_executions/` 挂载到 `~/.ucagent/executions/`，保存本机连接信息以及 Web Single 的阶段快照、事件和留存文件。缺少这个挂载时，任务列表仍可能可见，但历史事件和文件可能无法读取。
 - 命名卷 `ucagent_web_waveform_keys` 保留 `~/.ucagent/waveform_keys/` 下的密钥，确保 **Wave** 可以重新打开已签名的波形链接。不同部署请使用各自的卷名。密钥和执行记录都应放在工作区外并限制访问。
 
-浏览器访问 `http://localhost:8800`。容器内路径以 `/workspaces` 为准，可将已有 DUT 放入主机的挂载目录或通过 Launch 上传；容器内的模型客户端需要单独配置，不会自动复用主机上未挂载的登录状态。
+浏览器访问 `http://127.0.0.1:8800`。容器内路径以 `/workspaces` 为准，可将已有 DUT 放入主机的挂载目录或通过 Launch 上传；容器内的模型客户端需要单独配置，不会自动复用主机上未挂载的登录状态。
 
 如果子 Agent 使用 LangChain，先按[模型 API 配置](01_direct.md#1-配置模型)在当前主机导出模型变量，再用下面的命令替换上面的 `docker run`（`-e` 只写变量名，由 Docker 读取当前环境）：
 
 ```bash
-docker run --init -it --rm -e OPENAI_API_BASE -e OPENAI_API_KEY -e OPENAI_MODEL -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" -v "$PWD/web_executions:/root/.ucagent/executions" -v ucagent_web_waveform_keys:/root/.ucagent/waveform_keys ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --export-cmd-api --backend langchain  # 为子 Agent 传入 API 配置
+docker run --init -it --rm -e OPENAI_API_BASE -e OPENAI_API_KEY -e OPENAI_MODEL -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" -v "$PWD/web_executions:/root/.ucagent/executions" -v ucagent_web_waveform_keys:/root/.ucagent/waveform_keys ghcr.io/xs-mlvp/ucagent:latest ucagent master /workspaces --listen 0.0.0.0:8800 --cmd-api --default-backend langchain  # 为子 Agent 传入 API 配置
 ```
 
 也可自行创建 `~/.ucagent_docker_env`，填写以下占位值；与 shell 配置不同，此文件不写 `export`，注释必须独占一行：
@@ -144,7 +146,7 @@ OPENAI_API_BASE=https://<provider>/v1
 ```
 
 ```bash
-docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" -v "$PWD/web_executions:/root/.ucagent/executions" -v ucagent_web_waveform_keys:/root/.ucagent/waveform_keys ghcr.io/xs-mlvp/ucagent:latest ucagent /workspaces --as-master 0.0.0.0:8800 --export-cmd-api --backend langchain  # 从文件加载子 Agent 的 API 配置
+docker run --init -it --rm --env-file "$HOME/.ucagent_docker_env" -p 127.0.0.1:8800:8800 -v "$PWD/web_management:/workspaces" -v "$PWD/web_executions:/root/.ucagent/executions" -v ucagent_web_waveform_keys:/root/.ucagent/waveform_keys ghcr.io/xs-mlvp/ucagent:latest ucagent master /workspaces --listen 0.0.0.0:8800 --cmd-api --default-backend langchain  # 从文件加载子 Agent 的 API 配置
 ```
 
 `-e` 和 `--env-file` 二选一。妥善保管凭据文件，不提交到仓库。无法访问 `ghcr.io` 时，可尝试项目 Make 配置中使用的 `ghcr.nju.edu.cn/xs-mlvp/ucagent:latest`，以镜像站实际可用版本为准。多机部署见 [Docker Swarm 部署](11_docker_swarm.md)。
@@ -168,7 +170,7 @@ Master 先搜索和筛选状态，再对结果分页。找不到任务时，先�
 重启 Master 时沿用原来的 `WORKSPACE`，打开本次启动打印的地址。**Task status** 显示任务的主要状态，把鼠标停在状态上可查看进程状态。例如任务已暂停时，进程仍可处于 `running`。
 
 - **Running** 时，等 CMD 服务就绪后，点击 **Open** 连接当前执行。
-- **Stopped** 或 **Failed** 时，点击 **Open** 查看已保存的阶段和文件，任务仍保持停止。**Saved Workspaces** 汇总管理根下已准备好且有进度文件的直属任务目录。两个入口都需要 Master 自身的 CMD 服务，`make as_master` 已启用，直接运行时加 `--export-cmd-api`。
+- **Stopped** 或 **Failed** 时，点击 **Open** 查看已保存的阶段和文件，任务仍保持停止。**Saved Workspaces** 汇总管理根下已准备好且有进度文件的直属任务目录。两个入口都需要 Master 自身的 CMD 服务，`make as_master` 已启用，直接运行时加 `--cmd-api`。
 - 点击 **Task ID** 后，可用 **Resume task in Launch** 或 **Retry preparation in Launch** 打开[已有任务](#existing-task)。从 **Saved progress** 或 **Saved Workspaces → Open** 进入时，可勾选一个阶段，再点 **Open in Launch**。这些入口只预填目标。只查结果时点击 **View execution**。
 
 在同一浏览器中打开另一个 Dashboard 标签页时，旧标签页会显示 **Dashboard opened in another tab**，停止访问 Master，并取消仍在等待的请求。点击 **Reactivate this tab** 会重新加载当前页并恢复刷新。
@@ -204,7 +206,7 @@ Web 页面统一在 Launch 确认新建、续跑和重试准备。打开页面�
 4. 在底部 **Environment Variables** 表格编辑环境变量。默认显示三行，可增加显示数量、展开全部、添加或删除行。继承的密钥保持遮蔽显示，只有显式编辑的值才会提交为覆盖。仅配置为必填的环境变量会阻止启动；固定值和变量引用继续使用继承值。
 5. 黄色提示会列出当前缺少的 DUT 目录、工作流必需的文件标签、工作流或环境变量。补齐后核对 **Resolved Command Preview** 并点击 **Launch Task**。回执提供任务编号、执行编号和任务页链接，失败时显示原因。**Latest Response** 默认折叠，可展开查看回执。提交成功后可从回执打开任务。修改输入后才会重新预览下一项任务。
 
-文件浏览默认使用安装源码旁的 `examples/`，`launch.file_browser_roots` 中的目录作为附加来源。如果这些目录都不存在，浏览器会显示 Master 工作区。通过 **Add Path** 添加的目录在当前 Master 进程内有效，需重启后保留的路径可写入该配置。启动时仅复制勾选的文件，保留它们在 DUT 来源目录下的相对路径，准备结果写入新任务目录。
+文件浏览默认使用安装源码旁的 `examples/`，`management.file_browser_roots` 中的目录作为附加来源。如果这些目录都不存在，浏览器会显示 Master 工作区。通过 **Add Path** 添加的目录在当前 Master 进程内有效，需重启后保留的路径可写入该配置。启动时仅复制勾选的文件，保留它们在 DUT 来源目录下的相对路径，准备结果写入新任务目录。
 
 按所选工作流的要求标记文件。
 
@@ -236,11 +238,11 @@ files:
   config: [defaults.yaml]
 ```
 
-只验证 Single 启动和历史时，在 **Advanced task options → Current Agent model** 选择 **Disabled**，取消 **CLI Flags** 中的 `loop`、`tui`、`mcp_server` 和 `exit_on_completion`。点击 **Launch Task**。在任务目录的 `.ucagent/runtime_config.json` 中核对 `runtime_options.ut_run_seed` 为 `42`，`runtime_options.agent_model_enabled` 为 `false`。
+只验证 Single 启动和历史时，在 **Advanced task options → Current Agent model** 选择 **Disabled**，将 **CLI Flags** 中的 `loop`、`tui`、`mcp_server` 和 `exit_on_completion` 设为 **Off**。点击 **Launch Task**。在任务目录的 `.ucagent/runtime_config.json` 中核对 `runtime_options.ut_run_seed` 为 `42`，`runtime_options.agent_model_enabled` 为 `false`。
 
 **Execution progress** 按任务号和执行号跟踪单条、批量及 Resume Task 提交。已受理的任务可能还在排队、准备或等待输入。执行成功且证据通过验收后才显示 **Verified**。回执丢失时保持表单不变，重试以核对原提交。刷新页面只查询同一管理根下已确认的执行。**Dismiss** 只清空本标签页的跟踪列表。
 
-**Config Path** 留空时，依次使用 Multi 配置档中的配置、`launch.default_args.config`、默认的 `config.yaml` 查找规则。相对默认路径从 Master 管理根开始解析，子进程沿用解析结果。标记为 **Other Source** 的同名 `config.yaml` 仅作为数据。填写 **Config Path** 可覆盖默认配置。
+**Config Path** 只选一份任务文件。留空时，按工作流的 `management.target_configs`、所选配置档、`management.task_config`、Master 启动时绑定的项目文件依次选取首个声明。选中的文件不存在会报错。相对路径以声明文件所在目录为准。外部配置及其本地引用须位于所选浏览根内。DUT 内的配置及其本地依赖都要标记为 **Config**。标记为 **Other Source** 的 `config.yaml` 仅作为输入数据。
 
 **Backend** 列表随模式、工作流、Multi 配置档和 **Config Path** 更新。仍可用的选项会保留。后端留空时，预览和提交也会检查配置中的默认后端。后端不可用时，请选择有效后端或更正配置。
 
@@ -250,19 +252,20 @@ files:
 
 ### 4.2 参数与执行
 
-表单按 `launch.default_args` 生成 CLI 选项。Backend 和 Use Skill 默认沿用工作流及任务配置。管理员可以显式设置默认值，提交者也可以在表单中指定。命令预览复用执行器的命令构建逻辑，任务路径、客户端标识和服务端口在启动前显示占位值。预览不分配任务编号或创建任务目录，凭据会被遮蔽。
+表单只提交编辑过的选项。预览就绪后，Skill、上下文管理工具、循环、完成退出和 Single 专用的 TODO 开关会在 **Inherit** 旁显示生效值和来源。选回 **Inherit** 可撤销本次覆盖。`management.web` 设置界面与服务，`management.task_defaults` 设置受管任务默认值。Backend 和 Use Skill 默认沿用工作流及任务配置。管理员可以显式设置默认值，提交者也可以在表单中指定。命令预览复用执行器的命令构建逻辑，任务路径、客户端标识和服务端口在启动前显示占位值。预览不分配任务编号或创建任务目录，凭据会被遮蔽。
 
 | 控件 | 用法 |
 | --- | --- |
 | **Launch Mode Availability** | 显示所选执行方式是否可用及原因。`launch_mode` 的可选值为 `process`、`docker`、`docker_swarm`、`k8s`。Multi 只使用 `process`。 |
 | **Workspace Base** | 指定压缩包解压位置。Web Launch 直接准备编号任务，修改此值不会改变管理根。 |
 | **Master Override** | 为 Single 添加额外的心跳接收方 `host:port [access_key]`。当前 Master 仍负责调度和验收。Multi 在表单中没有此选项。 |
-| **Force Stage Index** | 从 0 开始计数。通常留空，回退对已保存进度的影响见第 3.1 节。 |
+| **Web Terminal** 和 **Web Console** | 选 **Inherit** 沿用服务配置，选 **On** 可填写监听地址，选 **Off** 关闭对应服务。 |
+| **Stage index**（恢复任务） | 从 0 开始计数。通常留空，回退对已保存进度的影响见第 3.1 节。 |
 | **Extra Args** | 每行一个参数，选项和值分行填写。可补充日志、随机种子和参考文件等任务参数，例如 `--log`。应用、配置、执行模式、历史、服务与身份由专用字段和任务策略决定。管理命令需在终端单独执行。 |
 
 简单的准备参数和前序产物在 **Workflow** 中填写。每项前序产物引用需要 `task_id`、`client_id` 和 `path`，必须来自已验收的执行。**Advanced task options** 可设置工作流配置和复杂的准备参数（JSON 对象）。
 
-Single 使用已配置的进程或容器执行器，容器节点必须以相同绝对路径挂载任务目录。容器需要能访问上报地址，请保持对应的 Master 网络监听器可用直至执行结束。Multi 在本机运行 Super，使用 `launch.profiles`、`management.max_parallel_supers` 和 `management.resources` 中的命名资源容量。预览和提交都会检查准备参数。Web Multi 恢复执行时会核对首次调度时的业务配置。若已修改，请恢复原配置或新建任务。
+Single 使用已配置的进程或容器执行器，容器节点必须以相同绝对路径挂载任务目录。Master 会将外部任务配置及其本地 YAML 依赖逐个只读挂载，执行节点需要能访问这些文件。通过 `deployment.default_env` 声明要传给容器的环境变量，发行配置已包含 `UC_ENV_CMD_BACKEND_EX_ARGS` 及其 `_N`、`_C` 变体。容器需要能访问上报地址，请保持对应的 Master 网络监听器可用直至执行结束。Multi 在本机运行 Super，使用 `management.profiles`、`management.max_parallel_supers` 和 `management.resources` 中的命名资源容量。预览和提交都会检查准备参数。Web Multi 恢复执行时会核对首次调度时的业务配置。若已修改，请恢复原配置或新建任务。
 
 ### 4.3 并行任务上限与等待队列
 
@@ -380,7 +383,7 @@ with httpx.Client(base_url="http://127.0.0.1:8800", timeout=30, trust_env=False)
 
 1. 任务卡在 starting：先看 command 与环境变量展开结果
 2. 任务显示 failed 时，先核对执行编号，查看 `failure.phase`、`failure.message` 和 `failure.next_action`。`evidence_error` 单独记录回执或验收问题。若缺少回执，先处理启动或执行失败的原因。
-3. Agent 未注册：检查 --master 地址、key、网络连通性
+3. Agent 未注册：检查 --connect-master 地址、key、网络连通性
 4. 任务一直 waiting：并行任务已达到 `management.max_task_count` 上限，详情页可见队列位置，等待自动启动或撤销任务
 
 若启动报 `HTTP listeners failed to start`，错误信息会标明服务名称及冲突的 TCP 地址或 Unix socket 路径。默认自动生成的 socket 路径遇到占用时会改用唯一名称，并通过服务状态和心跳公布实际路径；显式指定的 `--sock` 路径冲突仍会报错，已有路径不会被自动删除。
@@ -399,7 +402,7 @@ with httpx.Client(base_url="http://127.0.0.1:8800", timeout=30, trust_env=False)
 
 左侧依次显示阶段信息、工具调用次数和 Agent Status。三块区域独立滚动，拖动它们之间的横向分隔栏可以调整高度；高度比例会自动保存，Reset UI 可恢复默认布局。Agent Status 按可用宽度在同一行排列多项信息。
 
-当 Agent 提示 **Stages complete · awaiting shutdown** 时，可以先查看结果，再点击 **Finish & verify** 并确认关闭本次执行。返回 Tasks 查看 Master 的验收结果。退出策略见[运行控制](10_runtime_control.md)。
+当 Agent 提示 **Stages complete · awaiting finalization** 时，可以先查看结果，再点击 **Finish & verify** 并确认关闭本次执行。返回 Tasks 查看 Master 的验收结果。退出策略见[运行控制](10_runtime_control.md)。
 
 ### 6.1 阶段快捷控制
 

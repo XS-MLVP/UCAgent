@@ -12,10 +12,10 @@ Look under `ut_project/docs/bugs/open/` for a report such as `BUG-001-CASE-001-m
 This workflow runs in the numbered directory of a prepared Single UT task. Stop the previous instance and reuse the original DUT and project directory (for a CASE from Global, [locate the task workspace](project.md#from-global) first). Automated review requires UCAgent-managed OpenCode or LangChain so tool access stays restricted. This example uses [OpenCode](../../01_start/00_installation.md#3-configure-the-model-backend):
 
 ```bash
-ucagent /abs/workspace MyDUT --output ut_project \
-  --application toffee-ut:review \
+ucagent run --standalone /abs/workspace --dut MyDUT --output ut_project \
+  --app toffee-ut:review \
   --override "runtime_options.ut_review_cases=['BUG-001-CASE-001']" \
-  --agent-mode single --backend opencode --no-embed-tools --tui --loop
+  --single --backend opencode --embed-tools off --ui tui --loop
 ```
 
 Have the agent check `availability` with `ReviewUTCase(action="list")` first:

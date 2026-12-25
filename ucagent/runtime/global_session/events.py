@@ -50,7 +50,12 @@ class GlobalInbox:
         self.events.on_activity = self.record_reply
         self.current_ids = {item["id"] for item in self.items if item["state"] == "queued"}
         self._failed = False
+        self.stop_after = None
         self._save()
+        interrupted = sum(item["state"] == "interrupted" for item in self.items)
+        if interrupted:
+            self.events.append(f"{interrupted} interrupted Global turn(s). Check task status before issuing new instructions.",
+                               view="system", source="global", kind="state", level="WARNING")
 
     def _save(self):
         """Archive old terminal turns before removing them from the bounded hot conversation."""
@@ -86,7 +91,7 @@ class GlobalInbox:
         self._reply["text"] = joined[:2000]
         self._reply["truncated"] |= len(joined) > 2000 or row.get("truncated", False)
 
-    def submit(self, text, *, request_id=None, event_id=None, session_id=None):
+    def submit(self, text, *, request_id=None, event_id=None, session_id=None, once=False):
         """Append one durable request or return its existing notification delivery."""
         if not text.strip(): raise ValueError("Message cannot be empty")
         if len(text) > 64000: raise ValueError("Message exceeds 64000 characters")
@@ -108,11 +113,22 @@ class GlobalInbox:
                         event_id=event_id, state="queued", operation_id=None, deliveries=0)
             if session_id:
                 item["session_id"] = session_id
+            if once:
+                self.stop_after = item["id"]
             self.items.append(item)
             self.current_ids.add(item["id"])
-            self._save()
+            try:
+                self._save()
+            except OSError:
+                self.items.remove(item)
+                self.current_ids.discard(item["id"])
+                raise
             if event_id is None:
                 self.events.append(text, source="user", kind="user_input", session_id=item["request_id"])
+            elif event_id.startswith("notice:"):
+                _, task, client, event, _ = event_id.split(":", 4)
+                self.events.append(f"{task} · {client} · {event} (historical update)",
+                                   view="system", source="global", kind="state")
             self.host._wake.set()
             return copy.deepcopy(item)
 
@@ -133,8 +149,12 @@ class GlobalInbox:
                 # Bound automatic result redelivery; user-turn cancellation is final.
                 self.events.append(json.dumps({"state": self.active["state"], "error": row.get("error")}),
                                    source="global", kind="turn_finished", session_id=self.active["request_id"])
+                finished = self.active
                 self.active = None
                 self._save()
+                if finished["id"] == self.stop_after:
+                    self.host.request_shutdown("global_turn_finished", exit_code=int(finished["state"] != "delivered"))
+                    return
             if self.host.snapshot()["instance"] != "ready": return
             if not self.host.startup._ready.is_set(): return
             item = next((x for x in self.items if x["state"] == "queued"), None)
@@ -174,6 +194,9 @@ class GlobalInbox:
         with self.lock:
             latest = self.items[-1] if self.items else None
             return {"queued": sum(item["state"] == "queued" for item in self.items),
+                    "interrupted": sum(item["state"] == "interrupted" for item in self.items),
+                    "historical": sum(item["state"] in {"queued", "running"} and
+                                      (item["event_id"] or "").startswith("notice:") for item in self.items),
                     "active_operation": self.active["operation_id"] if self.active else None,
                     "latest": {"state": latest["state"], "error": copy.deepcopy(latest.get("error"))}
                               if latest else None}

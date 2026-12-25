@@ -115,13 +115,18 @@ def prepare_task(agent, options):
         template_context_factory=options.template_context_factory,
         plugin_runtime_config_keys=options.plugin_runtime_config_keys, seed=options.seed,
     )
+    from ucagent.core.agent.stages import validate_stage_selection
+    validate_stage_selection(prepared.cfg, options.stage_skip_list, options.stage_unskip_list, options.force_stage_index)
     agent.cfg = resolve_agent_config(prepared.cfg)
     from ucagent.core.agent.settings import agent_scope, scope_path
     scope = scope_path(agent_scope(agent.cfg))
     agent.cfg.un_freeze()
-    for name in ("no_embed_tools", "exit_on_completion"):
-        if getattr(options, name) is not None:
-            agent.cfg.set_value(f"{scope}.launch.{name}", getattr(options, name))
+    if options.enable_context_manage_tools is not None:
+        if type(options.enable_context_manage_tools) is not bool:
+            raise ValueError("enable_context_manage_tools must be a boolean")
+        agent.cfg.set_value("tools.context_management", options.enable_context_manage_tools)
+    if options.exit_on_completion is not None:
+        agent.cfg.set_value(f"{scope}.execution.exit_on_completion", options.exit_on_completion)
     if scope == "single":
         for name in ("interaction_mode", "force_todo", "use_todo_tools"):
             if getattr(options, name) is not None:
@@ -134,9 +139,11 @@ def prepare_task(agent, options):
         if getattr(options, name) is None:
             setattr(options, name, getattr(direct, name))
     launch = launch_settings(agent.cfg)
-    for name in ("no_embed_tools", "exit_on_completion"):
-        if getattr(options, name) is None:
-            setattr(options, name, getattr(launch, name))
+    if options.no_embed_tools is None:
+        from ucagent.core.configuration.resolver import embedding_enabled
+        options.no_embed_tools = not embedding_enabled(agent.cfg)
+    if options.exit_on_completion is None:
+        options.exit_on_completion = launch.exit_on_completion
     progress_file = agent.cfg.get_value('vmanager.progress_file', None)
     saved_info = {} if options.no_history else fc.load_ucagent_info(agent.workspace, file_name=progress_file)
     if not isinstance(saved_info, dict) or type(saved_info.get("stage_index", 0)) is not int:
@@ -218,7 +225,7 @@ def assemble_stage_tools(agent, options, history):
     """Bind stage history and inspection tools after workflow resources are available."""
     saved_info, force_stage_index_explicit, plugin_python_import_roots = history
     agent.tool_skill = []
-    if agent.cfg.skill.use_skill:
+    if agent.cfg.skill.enabled:
         agent.tool_skill = [ListSkill(agent.workspace).bind(agent), RunSkillScript(agent.workspace).bind(agent)]
     agent.thread_id = options.thread_id if options.thread_id is not None else random.randint(100000, 999999)
     agent.dut_name = options.dut_name
@@ -264,7 +271,7 @@ def assemble_stage_tools(agent, options, history):
         from ucagent.core.backends import get_backend_class
         if agent.multi_agent_settings is not None and not get_backend_class(agent.cfg).capabilities.model_rounds:
             raise ValueError("Managed external backends do not implement internal embedding tools; "
-                             "pass --no-embed-tools to select an all-external execution path")
+                             "pass --embed-tools off to select an all-external execution path")
         agent.tool_reference = SemanticSearchInGuideDoc(agent.cfg.agent.embed, workspace=agent.workspace, doc_path='guide_doc')
         agent.tool_memory_put = MemoryPut().set_store(agent.cfg.agent.embed)
         agent.tool_memory_get = MemoryGet().set_store(store=agent.tool_memory_put.get_store())
@@ -408,7 +415,7 @@ def assemble_backend(agent, options):
         agent.message_statistic = MessageStatistic()
         agent.message_manage_node = agent.backend_class.create_context(agent, agent.message_statistic)
     agent.context_tools = []
-    if options.enable_context_manage_tools:
+    if agent.cfg.get_value("tools.context_management", False):
         if agent.message_manage_node is not None:
             agent.context_tools = [ArbitContextSummary().bind(agent.message_manage_node)]
         else:

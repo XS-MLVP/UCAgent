@@ -10,7 +10,7 @@
 ```bash
 cd "[你的UCAgent仓库绝对路径]"
 python -m pip install ./ucagent/applications/RTL2Spec
-ucagent --validate-plugin rtl2spec
+ucagent plugin validate rtl2spec
 ```
 
 上述命令安装 `rtl2spec` 命令和文档工作流依赖，无需 FM-Agent。下文生成示例使用 Codex 后端，请先按 [UCAgent 使用说明](https://github.com/XS-MLVP/UCAgent/blob/main/README.zh.md)配置后端。

@@ -1,7 +1,7 @@
 
 # Verify with VCS and Inspect Results
 
-This guide uses `Adder` to show how to configure VCS, launch from Web Master, and inspect VDB coverage and FSDB recordings. Complete the [prerequisites](../01_start/00_installation.md) and prepare the RTL, specification, and model backend. For command-line tasks, choose `--application toffee-ut:ut` and set `simulator: vcs` in the [build recipe](15_simulators.md#select-and-build-the-dut).
+This guide uses `Adder` to show how to configure VCS, launch from Web Master, and inspect VDB coverage and FSDB recordings. Complete the [prerequisites](../01_start/00_installation.md) and prepare the RTL, specification, and model backend. For command-line tasks, choose `--app toffee-ut:ut` and set `simulator: vcs` in the [build recipe](15_simulators.md#select-and-build-the-dut).
 
 ## Configure the VCS Environment
 
@@ -50,18 +50,17 @@ Before viewing Verdi in your browser, complete the server-side setup in [Graphic
 
 ### Use a Shared Workspace for Local Runs
 
-When Master and child Agents run as the same user on the same machine and you want to view results online, merge the following into `~/.ucagent/setting.yaml`, preserving existing `launch` settings:
+When Master and child Agents run as the same user on the same machine and you want to view results online, merge the following into `~/.ucagent/setting.yaml`, preserving existing `deployment` settings:
 
 ```yaml
-launch:
-  default_args:
-    use_zip_workspace: false
+deployment:
+  use_zip_workspace: false
 ```
 
 Child Agents use the prepared task directory directly, preserving the actual run paths of recordings, coverage databases, and signed viewer metadata. Then start Master from the configured terminal:
 
 ```bash
-ucagent ./workspace --as-master
+ucagent master ./workspace
 ```
 
 Open `http://localhost:8800`. For remote deployment and authentication, see the [Web Master Guide](07_web_master.md). Running `export` in another terminal does not change an existing process's environment; coordinate running tasks before restarting the affected services.
@@ -97,7 +96,7 @@ During a task, use `CoverageInfo` to query metrics and coverage gaps. After addi
 Wait until the test finishes writing the file before opening it, and keep `*.daidir/simv.kdb` and the matching source files from the same build together:
 
 - Picker v3.1.1 passes `-kdb` to VCS automatically; if you invoke VCS directly or use another Picker version, inspect the build command and add `-kdb` when needed.
-- Even without a design database, the viewer can load the associated Verilog/SystemVerilog sources. If multiple databases match, add `"--dbdir", "Adder/libDPIAdder.so.daidir"` before `"--"` in `cmd_api.waveform_viewers.fsdb.args` to pick the right database directory in the workspace.
+- Even without a design database, the viewer can load the associated Verilog/SystemVerilog sources. If multiple databases match, add `"--dbdir", "Adder/libDPIAdder.so.daidir"` before `"--"` in `services.cmd.waveform_viewers.fsdb.args` to pick the right database directory in the workspace.
 
 When the viewer metadata records a window and cursor, the launcher restores them using the FSDB's native time unit. If time-unit detection or Tcl startup fails, inspect the application output and exit status in Xpra diagnostics.
 

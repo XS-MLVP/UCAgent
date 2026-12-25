@@ -30,7 +30,7 @@ def configure_agent_sessions(agent, prepared, *, settings=None):
     # Agent metadata uses an empty string for an omitted config; the loader expects None.
     runtime = GlobalSession(root, settings=service.settings, catalog=service.catalog, cfg=agent.cfg,
                             client=client, host=host,
-                            config_file=getattr(agent, "config_file", None) or None)
+                            config_file=prepared.cfg.__dict__.get("_user_config_file") or getattr(agent, "config_file", None) or None)
     service.execute = runtime.dispatch
     service.context_tasks = runtime.context_tasks
     host.agent_sessions = runtime

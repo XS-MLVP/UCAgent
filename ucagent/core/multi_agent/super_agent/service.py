@@ -167,7 +167,7 @@ class MultiAgentService(RecoveryControl):
         self._workflow_stop = threading.Event()
         self._feedback = None
         self._stage_issues = {}
-        self._instruction = agent.cfg.get_value("agent_run.resume.goal", agent.cfg.get_value("multi.super.launch.loop_msg"))
+        self._instruction = agent.cfg.get_value("agent_run.resume.goal", agent.cfg.get_value("multi.super.execution.loop_msg"))
         self.resume_guidance = agent.cfg.get_value("agent_run.resume.guidance")
         self.operator_instructions = []
         self._supervisor_question = None
@@ -193,6 +193,7 @@ class MultiAgentService(RecoveryControl):
             raise ValueError("Invalid multi-agent history identity")
         history_path = self.workspace / ".ucagent" / "sessions" / "history" / (self.history_id + ".sqlite3")
         self.history_db = RecordDatabase(history_path)
+        self.notice_outbox = None
         self.past_subs = self.history_db.collection("subs", index=lambda row: {"owner": row["plan_id"], "client": row.get("client_id", ""), "business": row["sub_id"]})
         self.history_meta = self.history_db.collection("metadata")
         self.past_plans = self.history_db.collection("plans")
@@ -566,6 +567,28 @@ class MultiAgentService(RecoveryControl):
             self._supervisor_failure_streaks[category] = 0
             self.emit("execution_failure_streak_reset", category=category)
 
+    def bind_notice_outbox(self, outbox):
+        """Include any restored, still-open decision when an execution starts reporting."""
+        with self._cv:
+            self.notice_outbox = outbox
+            if self.issue:
+                self._record_notice("workflow_attention", {"issue": self.issue})
+
+    def _record_notice(self, kind, data):
+        """Write important transitions to the acknowledged history stream before publishing them."""
+        event = {"workflow_attention": "requested", "stage_issue": "stage_issue",
+                 "workflow_resumed": "resolved", "workflow_failed": "workflow_failed"}.get(kind)
+        if not event or not self.notice_outbox:
+            return
+        issue = data.get("issue") or {}
+        source = issue.get("id") or data.get("issue_id") or "failure"
+        sub = self.records.get(issue.get("sub_id"))
+        self.notice_outbox.publish(event=event, source_id=source,
+            kind=issue.get("kind", event), stage_index=issue.get("stage_index"),
+            sub_id=issue.get("sub_id"), sub_attempt=sub.sub_attempt if sub else None,
+            next_action=(issue.get("next_action") or "")[:600] or None,
+            summary=issue.get("summary") or data.get("action") or event)
+
     def emit(self, kind, **data):
         """Retain bounded structured events and wake attached runtime views."""
         with self._cv:
@@ -574,6 +597,7 @@ class MultiAgentService(RecoveryControl):
                          "sub_attempt": record.sub_attempt} if record is not None else
                         {"backend": self.agent.cfg.agent.backend.key_name, "session_id": self.agent.session_id.hex})
             event = {"event": kind, "time": time.time(), **identity, **data}
+            self._record_notice(kind, data)
             self._events.append(event)
             from .view import sub_output
             with sub_output(self.agent, record) if record is not None else nullcontext():

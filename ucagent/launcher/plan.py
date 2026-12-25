@@ -17,6 +17,7 @@ class LaunchRequest:
     task_name: str | None = None
     preparation: dict[str, Any] | None = None
     source: str | None = None
+    initial_options: dict = field(default_factory=dict, repr=False)
     initial_instruction: str | None = field(default=None, repr=False)
     workspace_base: str = "/tmp/ucagent_workspace_base"
     temporary_prefix: str | None = None
@@ -25,6 +26,7 @@ class LaunchRequest:
     emulate_config: bool = False
     interface: str = "none"
     automatic_interface: bool = False
+    once: bool = False
     services: tuple[str, ...] = ()
     service_commands: tuple[str, ...] = field(default=(), repr=False)
     commands: tuple[str, ...] = field(default=(), repr=False)
@@ -63,6 +65,11 @@ class LaunchPlan:
 def build_launch_plan(request: LaunchRequest, cfg) -> LaunchPlan:
     """Validate actual backend needs and derive startup policy without creating runtime owners."""
     from ucagent.core.agent.settings import execution_config, launch_settings
+    from ucagent.core.configuration.resolver import embedding_enabled
+    from ucagent.core.agent.stages import validate_stage_selection
+    options = request.task_options
+    validate_stage_selection(cfg, options.get("stage_skip_list"), options.get("stage_unskip_list"),
+                             options.get("force_stage_index"))
     cfg = execution_config(cfg)
     role = agent_role(cfg)
     start_mcp = "mcp" in request.services
@@ -77,6 +84,8 @@ def build_launch_plan(request: LaunchRequest, cfg) -> LaunchPlan:
                      and role != "global")
     startup_commands = list(request.commands)
     if role == "global" and not request.applications and not request.task_options.get("initial_workflow"):
+        if request.once and not launch.loop:
+            raise ValueError("--once --message requires a model turn. Enable it with --loop.")
         if launch.loop:
             message = launch.loop_msg or f"Verify {request.task_options.get('dut_name')} using an appropriate configured workflow."
             startup_commands.append("chat " + shlex.quote(message))
@@ -88,6 +97,6 @@ def build_launch_plan(request: LaunchRequest, cfg) -> LaunchPlan:
     validate_backend_services(cfg, model_requested, start_mcp)
     return LaunchPlan(mode, cfg.agent.backend.key_name, interface, request.services,
         request.service_commands, tuple(startup_commands), default_model, model_requested,
-        not request.task_options.get("no_embed_tools", False),
+        embedding_enabled(cfg) if request.task_options.get("no_embed_tools") is None else not request.task_options["no_embed_tools"],
         cfg.get_value("vmanager.llm_suggestion.check_fail_refinement.enable", False),
         cfg.get_value("vmanager.llm_suggestion.check_pass_refinement.enable", False))

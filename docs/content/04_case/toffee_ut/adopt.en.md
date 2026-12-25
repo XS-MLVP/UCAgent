@@ -10,9 +10,9 @@ This workflow runs in the numbered directory of a prepared Single UT task. Stop 
 ## 2. Inventory the existing workspace
 
 ```bash
-ucagent /abs/workspace MyDUT --output ut_project \
-  --application toffee-ut:adopt --override vmanager.progress_file=adopt.json \
-  --agent-mode single --backend opencode --tui --loop
+ucagent run --standalone /abs/workspace --dut MyDUT --output ut_project \
+  --app toffee-ut:adopt --override vmanager.progress_file=adopt.json \
+  --single --backend opencode --ui tui --loop
 ```
 
 To resume this handoff, rerun the CLI command with the same `--override`. Web does not restore arbitrary CLI overrides. You can put `vmanager.progress_file` in a dedicated adoption configuration and pass it with `--config`.

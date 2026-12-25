@@ -44,8 +44,7 @@ and fabricated evidence from being accepted.
   workflows is a plugin. Both can declare optional help and task-launch hooks
   through `Plugin.launch_hooks`.
   Runtime command registration belongs to `runtime/control/commands.py`.
-- `ucagent/core/locales/zh.yaml`: generic Chinese framework prompts, hooks and
-  default workflow selector. There are no framework guide_doc/template/Skill
+- `ucagent/core/locales/zh.yaml`: generic Chinese framework prompts and hooks. There are no framework guide_doc/template/Skill
   directories beneath locales; each selected workflow supplies its resources.
 - `ucagent/launcher/`: launch entry, workspace/logging preparation, execution
   plan and runtime assembly. `workspace.py` owns archive/temporary workspace
@@ -65,8 +64,7 @@ and fabricated evidence from being accepted.
   shared foundations and does not import `core`, `launcher`, `runtime` or `interfaces`.
 - `ucagent/util/waveform_viewer.py`: signed waveform metadata/link protocol and
   workspace-safe paths. ToffeeUT `WaveInfo` resolves captures by run ID and exact test node.
-- `ucagent/applications/`: independent workflow applications. Use the application ID
-  as the CLI prefix, `--application app-ID:workflow-name` to select a workflow, and `--list-apps` to discover
+- `ucagent/applications/`: independent workflow applications. Use `run SOURCE --app app-ID:workflow-name` to select a workflow, and `apps` to discover
   application IDs. Each application registers through the plugin protocol and keeps
   its code, workflows, guide_doc, templates, skills, dependencies and tests together.
   ToffeeUT owns its DUT fixture, run, coverage and CASE contracts. Other workflows
@@ -146,19 +144,9 @@ every document that happens to mention the affected feature.
 
 ## Configuration Contract
 
-Configuration is loaded in this order:
+Both installed and source commands bind the project to the original caller's `config.yaml` or the explicitly selected `--config FILE`. Never rediscover it after changing directories. Relative includes and task files use their declaring file. Management settings merge package defaults, personal settings, project, root and explicit management requests in that order.
 
-1. `ucagent/setting.yaml`
-2. `~/.ucagent/setting.yaml`
-3. `ucagent/core/locales/<lang>.yaml`
-4. the task workflow baseline resolved from `applications` (default: `toffee-ut:ut`),
-   or an explicitly supplied `workflow_config_file`; `mission.prompt.system` and
-   `mission.prompt.tips.*` append to the framework layer's values. An explicitly
-   selected workflow replaces the default workflow entirely instead of stacking
-   underneath it.
-5. workspace `.ucagent/setting.yaml`
-6. the explicitly selected config file, usually `config.yaml`
-7. CLI/config overrides
+For each task scope merge package defaults and locale, selected workflow, personal settings, managed task defaults and permitted parent settings, selected task file, task workspace, explicit profile fields and request. Project roles from common to specific after merging each scope. Use `single.execution`, `global.execution`, `multi.super.execution`, `management`, `deployment`, `services`, `ui`, `history`, `logging` and `skill.enabled`. Preserve omitted preferences separately from explicit false.
 
 Important rules:
 
@@ -176,11 +164,10 @@ Important rules:
   references are expanded.
 - `applications` is the startup selection list. A single bare application uses its
   default workflow; multiple applications require exactly one explicit `app:workflow`.
-  Other applications contribute only application-level capabilities. Application
-  prefixes normalize to `--application`; CLI application lists replace configured lists.
+  Other applications contribute only application-level capabilities. CLI `--app` lists replace configured lists.
   `applications: []` means framework-only. `--plugin` / `plugin.selectors` select
   ordinary extensions without workflows. Local application IDs resolve through
-  `plugin.search_paths`. Shared workflow catalog sources use `launch.catalog.application_selectors`.
+  `plugin.search_paths`. Shared workflow catalog sources use `management.catalog.application_selectors`.
   Task configuration loads the selected workflow as an independent baseline and
   appends mission prompts; later user layers replace keys normally.
   `workflow_ref` identifies the resolved workflow; `workflow_config_file` is the
@@ -191,7 +178,7 @@ Important rules:
 - `--output` is unset by default: the output directory comes from the workflow
   yaml's `output` declaration, with the generic framework fallback `output`.
   `setting.yaml` carries no workflow-level defaults (`template: Null`, no
-  `launch.default_args.output`), so each workflow renders only the template it
+  task output override), so each workflow renders only the template it
   declares.
 - Runtime code must consume resolved `agent.cfg`, not re-read an environment
   variable that originally supplied a config default.

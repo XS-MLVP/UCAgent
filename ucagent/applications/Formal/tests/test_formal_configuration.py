@@ -22,7 +22,7 @@ def test_task_template_and_checker_output(tmp_path, monkeypatch, output, skills)
     plugin = load_plugin(str(Path(__file__).resolve().parents[1]))
     agent = VerifyAgent(workspace=str(tmp_path), dut_name="Block", output=output,
         plugins=[plugin], applications=["formal:formal"],
-        cfg_override=[{"common.agent.backend.key_name": "langchain"}, {"skill.use_skill": skills},
+        cfg_override=[{"common.agent.backend.key_name": "langchain"}, {"skill.enabled": skills},
                       {"common.agent.langfuse.enable": False}],
         no_embed_tools=True, no_history=True)
     try:

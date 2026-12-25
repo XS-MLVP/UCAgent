@@ -129,10 +129,10 @@ cd examples/MiniWorkflow
 mkdir quickstart_workspace
 cp -r Calculator quickstart_workspace/
 cd quickstart_workspace
-PYTHONPATH=.. python3 ../../../ucagent.py . Calculator \
+PYTHONPATH=.. python3 ../../../ucagent.py run --standalone . --dut Calculator \
   --config ../quickstart.yaml \
   --guide-doc-path ../guide_doc/ \
-  --backend opencode --tui
+  --backend opencode --ui tui
 ```
 
 `PYTHONPATH=..` lets Python import `my_tools` and `my_checkers` from the parent directory. `--guide-doc-path` brings the guides into the workspace. The command omits `--loop` so you can check the new configuration first. Enter these commands at the bottom of the TUI:

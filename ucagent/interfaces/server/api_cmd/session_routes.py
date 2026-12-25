@@ -1,4 +1,5 @@
 """Scope-checked workspace access for attached terminal clients."""
+from ucagent.core.locales import RESUME_FAILURE
 import re
 
 from fastapi import APIRouter, HTTPException, Query
@@ -87,7 +88,12 @@ def register_session_routes(app, server):
             validate_actor(sub_id)
             return tasks.sub_snapshot(parent, sub_id, client_id or parent["client_id"], live=live, attempt=attempt)
         if client_id and client_id != parent["client_id"]:
-            raise HTTPException(409, "Execution changed. Reopen the task.")
+            if live:
+                raise HTTPException(409, "Execution changed. Reopen the task.")
+            try:
+                return tasks.archived_super(task_id, client_id)
+            except ValueError as error:
+                raise HTTPException(403, str(error)) from error
         if not live:
             return parent
         row, history = tasks.super_snapshot(task_id, after=after, before=before)
@@ -123,7 +129,7 @@ def register_session_routes(app, server):
                 if name == "resume":
                     unknown = body.keys() - {"action", "task_id", "client_id", "session_id", "options"}
                     if unknown or not isinstance(body.get("options", {}), dict):
-                        raise ValueError("重启失败：Supply execution settings in the options mapping")
+                        raise ValueError(f"{RESUME_FAILURE}Supply execution settings in the options mapping")
                     options["options"] = body.get("options", {})
                 result = controls[name](task_id, expected_client_id=body["client_id"], **options)
                 return {field: result[field] for field in (

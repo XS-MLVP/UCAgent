@@ -67,20 +67,21 @@ Metadata structure and constraints:
 
 ## Configure Viewers
 
-Viewers are configured by extension under `cmd_api.waveform_viewers`. For example:
+Viewers are configured by extension under `services.cmd.waveform_viewers`. For example:
 
 ```yaml
-cmd_api:
-  waveform_viewers:
-    fst:
-      kind: web
-      url: /surfer/
-    fsdb:
-      kind: xpra
-      script: verdi/launch_verdi.py
-      args: ["--meta", "{wave_meta}", "--verdi", "verdi"]
-      env: {}
-      idle_timeout: -1
+services:
+  cmd:
+    waveform_viewers:
+      fst:
+        kind: web
+        url: /surfer/
+      fsdb:
+        kind: xpra
+        script: verdi/launch_verdi.py
+        args: ["--meta", "{wave_meta}", "--verdi", "verdi"]
+        env: {}
+        idle_timeout: -1
 ```
 
 `kind: web` selects a same-origin viewer path bounded by `/`, without a query string. Surfer reads the verified settings from `GET /api/waveform/metadata?meta=...`, opens the recording, and restores signals, window, and cursor.

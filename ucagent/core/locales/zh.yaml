@@ -2,9 +2,7 @@
 template_overwrite:
   DOC_GEN_LANG: "中文"
 
-# 本文件是框架层语言配置：只保留与具体任务工作流无关的通用提示词与设置。
-# 默认应用；显式 applications: [] 表示不加载业务工作流。
-applications: [toffee-ut]
+# 框架通用提示词。
 
 hooks:
   # Define any hook prompts here if needed
@@ -111,9 +109,10 @@ mission:
       - 仅当`CurrentTips`列出当前stage专用Skill（即该stage配置了非空`skill_list`）时才检查Skill使用；没有列出时不要调用`SetSkillUsage`。列出的专用Skill默认必须使用，除非该stage显式设置`force_use_skill: false`。严格按`ListSkill` -> `ReadTextFile(SKILL.md)` -> 执行Skill方法或无适用对象分支 -> `Check` -> `SetSkillUsage` -> `Complete`推进；`SetSkillUsage`只在真实list/read和当前Check证据存在时记录`use=true`，或在无适用对象时记录`use=false`及非空reason，不能自行声明list/read为true。`SetSkillUsage`要早于`SetCurrentStageJournal`。
 
 
-mcp_server:
-  init_prompt: >
-    请通过工具`RoleInfo`获取你的角色信息和基本指导，然后完成任务。请使用工具`ReadTextFile`读取文件。
+services:
+  mcp:
+    init_prompt: >
+      请通过工具`RoleInfo`获取你的角色信息和基本指导，然后完成任务。请使用工具`ReadTextFile`读取文件。
 
 
 multi:

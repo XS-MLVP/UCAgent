@@ -42,13 +42,13 @@ def offline_project(process_fixture, monkeypatch):
 
 
 def command(root, plugin, config, mode, *, orchestrated=False, resume=None):
-    return [sys.executable, str(ROOT / "ucagent.py"), *(["global"] if orchestrated else []),
-        str(resume or root), "DUT", "--config", str(config), "--application", "multi-evidence:verify",
+    entry = (["global", "--root", str(root), "--start", str(root)] if orchestrated
+             else ["run", "--standalone", str(resume)] if resume else ["run", str(root), "--root", str(root)])
+    return [sys.executable, str(ROOT / "ucagent.py"), *entry, "--dut", "DUT", "--config", str(config), "--app", "multi-evidence:verify",
         "--override", "plugin.search_paths=" + json.dumps([str(plugin.parent)]),
-        "--agent-mode", mode, "--exit-on-completion", "--loop", "--no-embed-tools",
-        *(["--force-stage-index", "0"] if resume and mode == "multi" else []),
-        *([] if resume else ["--source", str(root)]),
-        *(["--override", "launch.catalog.application_selectors=" + json.dumps([str(plugin)])] if orchestrated else [])]
+        "--" + mode, "--exit-on-completion", "--loop", "--embed-tools", "off",
+        *(["--from-stage", "0"] if resume and mode == "multi" else []),
+        *(["--override", "management.catalog.application_selectors=" + json.dumps([str(plugin)])] if orchestrated else [])]
 
 
 def invoke(args):
@@ -118,6 +118,32 @@ def test_resume_completed_single_reports_new_receipt_without_another_turn(offlin
     assert {p: p.read_bytes() for p in path.glob(".ucagent/sessions/**/invocations.jsonl")} == calls
 
 
+def test_single_resume_by_task_id(offline_project):
+    """The shell must reuse the saved task identity and backend without a directory argument."""
+    root, plugin, config = offline_project
+    cfg = yaml.safe_load(config.read_text())
+    cfg["management"] = {"task_defaults": {"logging": {"enabled": True}}}
+    config.write_text(yaml.safe_dump(cfg))
+    invoke(command(root, plugin, config, "single"))
+    client = MasterTaskClient.discover(root)
+    [original] = list(client.tasks())
+    assert (Path(original["workspace_dir"]) / "log/ucagent-log.log").is_file()
+    resume = [sys.executable, str(ROOT / "ucagent.py"), "resume", original["task_id"], "--root", str(root)]
+    preview = json.loads(invoke([*resume, "--preview"]).stdout)
+    assert preview["agent_mode"] == "single" and preview["backend"] == "fixture_multi"
+    assert client.task(original["task_id"])["client_id"] == original["client_id"]
+    result = json.loads(invoke([*resume, "--exit-on-completion", "--loop"]).stdout)
+    assert result["task_id"] == original["task_id"] and result["client_id"] != original["client_id"]
+    deadline = time.monotonic() + 40
+    while time.monotonic() < deadline:
+        current = client.task(original["task_id"])
+        if current["process_status"] in {"stopped", "failed"}:
+            break
+        time.sleep(.2)
+    assert current["evidence_status"] == "accepted", current["process_status"]
+    assert (Path(original["workspace_dir"]) / "log/ucagent-log.log").is_file()
+
+
 @pytest.mark.parametrize("mode", ["single", "multi"])
 def test_launch_resume_uses_original_number(offline_project, mode):
     root, plugin, config = offline_project
@@ -165,8 +191,9 @@ def test_cold_cli_preview_is_json_without_allocating_or_starting_a_master(offlin
     source, plugin, config = offline_project
     root = source.parent / "new-project"
     args = command(source, plugin, config, mode)
-    args[2] = str(root)
-    result = invoke([*args, "--preview", "--output", "preview-output"])
+    args[2] = "plan"
+    args[args.index("--root") + 1] = str(root)
+    result = invoke([*args, "--output", "preview-output"])
     preview = json.loads(result.stdout)
     assert preview["agent_mode"] == mode and preview["output"] == "preview-output"
     assert preview["source_count"] and preview["source_workspace"] == str(source)
@@ -229,7 +256,9 @@ def test_direct_cli_explicit_command_port_is_ready_and_authenticated(offline_pro
     args = command(root, plugin, config, "single")
     args.remove("--loop")
     args.remove("--exit-on-completion")
-    args += ["--backend", "langchain", "--export-cmd-api", f"127.0.0.1:{port} fixture-password"]
+    (tmp_path / "cmd.key").write_text("fixture-password")
+    args += ["--backend", "langchain", "--cmd-api", "--cmd-listen", f"127.0.0.1:{port}",
+             "--cmd-password-file", str(tmp_path / "cmd.key")]
     output = tmp_path / "script.log"
     with output.open("w") as stream, subprocess.Popen(args, cwd=ROOT, stdin=subprocess.DEVNULL,
             stdout=stream, stderr=stream) as process:
@@ -258,7 +287,7 @@ def test_console_detach_then_cli_continue_keeps_one_execution(offline_project):
     args = command(root, plugin, config, "single")
     args.remove("--loop")
     args.remove("--exit-on-completion")
-    args.extend(["--human", "--no-exit-on-completion"])
+    args.extend(["--ui", "console", "--no-exit-on-completion"])
     detached = subprocess.run(args, cwd=ROOT, input="q\n", capture_output=True, text=True, timeout=45)
     assert detached.returncode == 0, detached.stdout[-800:] + detached.stderr[-800:]
     client = MasterTaskClient.discover(root)
@@ -267,10 +296,10 @@ def test_console_detach_then_cli_continue_keeps_one_execution(offline_project):
     task_id, key = task["task_id"], task["client_id"]
     params = {"expected_client_id": key, "details": "false"}
     cli = [sys.executable, str(ROOT / "ucagent.py")]
-    invoke([*cli, "pause", str(root), task_id])
+    invoke([*cli, "pause", task_id, "--root", str(root)])
     paused = client.cmd(task_id, "runtime/status", params=params)["data"]
     assert paused["execution"] == "paused"
-    invoke([*cli, "continue", str(root), task_id])
+    invoke([*cli, "continue", task_id, "--root", str(root)])
     deadline = time.monotonic() + 35
     while True:
         state = client.cmd(task_id, "runtime/status", params=params)["data"]
@@ -279,7 +308,7 @@ def test_console_detach_then_cli_continue_keeps_one_execution(offline_project):
         assert time.monotonic() < deadline, state
         time.sleep(.2)
     assert state["client_id"] == key and state["task_outcome"] == "completed"
-    invoke([*cli, "stop", str(root), task_id])
+    invoke([*cli, "stop", task_id, "--root", str(root)])
     deadline = time.monotonic() + 25
     while True:
         [final] = list(client.tasks())
@@ -290,14 +319,18 @@ def test_console_detach_then_cli_continue_keeps_one_execution(offline_project):
     assert (final["task_id"], final["client_id"], final["process_status"]) == (task_id, key, "stopped")
 
 
-def test_interactive_workflow_finishes_through_the_web_command(offline_project, tmp_path):
+@pytest.mark.parametrize("control", ["web", "console"])
+def test_interactive_workflow_finishes_through_stop(offline_project, tmp_path, control):
     """Exit leaves a retained execution reviewable until the operator requests verification."""
     root, plugin, config = offline_project
     args = command(root, plugin, config, "single")
     args.remove("--exit-on-completion")
-    args += ["--no-exit-on-completion", "--export-cmd-api", "127.0.0.1:0"]
+    args += ["--no-exit-on-completion", "--cmd-api", "--cmd-listen", "127.0.0.1:0"]
     output = tmp_path / "retained.log"
-    with output.open("w") as stream, subprocess.Popen(args, cwd=ROOT, stdin=subprocess.DEVNULL,
+    if control == "console":
+        args += ["--ui", "console"]
+    stdin = subprocess.PIPE if control == "console" else subprocess.DEVNULL
+    with output.open("w") as stream, subprocess.Popen(args, cwd=ROOT, stdin=stdin,
             stdout=stream, stderr=stream) as process:
         try:
             deadline = time.monotonic() + 45
@@ -316,9 +349,16 @@ def test_interactive_workflow_finishes_through_the_web_command(offline_project, 
                 time.sleep(.2)
             assert state["client_id"] == key and state["task_outcome"] == "completed"
             assert client.task(task["task_id"]).get("evidence_status") != "accepted"
-            client.cmd(task["task_id"], "cmd", method="POST", params=params,
-                       body={"cmd": "shutdown", "session_id": "finish-test", "confirmed": True})
+            if control == "console":
+                process.stdin.write(b"stop\n")
+                process.stdin.flush()
+            else:
+                client.cmd(task["task_id"], "cmd", method="POST", params=params,
+                           body={"cmd": "stop", "session_id": "finish-test", "confirmed": True})
             assert process.wait(timeout=20) == 0, output.read_text()[-800:]
+            if control == "console":
+                log = output.read_text()
+                assert log.count("task-1 is stopped.") == 1 and log.endswith("Verification passed.\n"), log[-800:]
             final = client.task(task["task_id"])
             assert (final["client_id"], final["evidence_status"]) == (key, "accepted")
             assert not final.get("awaiting_finalization")
@@ -327,18 +367,19 @@ def test_interactive_workflow_finishes_through_the_web_command(offline_project, 
                 process.terminate()
 
 
-def web_inputs(root, plugin):
+def web_inputs(root, plugin, config):
     """Set up the same external DUT and workflow for public API and browser launches."""
+    configs = root.parent / "configs"
+    configs.mkdir()
+    selected = configs / "task.yaml"
+    selected.write_bytes(config.read_bytes())
     source = root.parent / "inputs"
     source.mkdir()
     (source / "DUT.v").write_text("module DUT; endmodule")
     (source / "README.md").write_text("Verify DUT")
     (root / ".ucagent").mkdir(exist_ok=True)
-    (root / ".ucagent/setting.yaml").write_text(yaml.safe_dump({
-        "launch": {"file_browser_roots": [str(source)], "default_env": [], "default_args": {
-            "web_console": False, "human": False, "tui": False, "no_embed_tools": True},
-                   "catalog": {"application_selectors": [str(plugin)],
-                                         "allowed_workflows": ["multi-evidence:verify"]}}}))
+    (root / ".ucagent/setting.yaml").write_text(yaml.safe_dump({'management': {'file_browser_roots': [str(source), str(configs)], 'web': {'services': {'web_console': {'enabled': False}}}, 'task_defaults': {'single': {'execution': {'embed_tools': 'off'}}}, 'catalog': {'application_selectors': [str(plugin)], 'allowed_workflows': ['multi-evidence:verify']}}, 'deployment': {'default_env': []}}))
+    return selected
 
 
 @pytest.mark.skipif(os.environ.get("UCAGENT_RUN_MASTER_DASHBOARD_BROWSER_TESTS") != "1",
@@ -351,7 +392,7 @@ def test_browser_launch_named_and_resume_once(offline_project, mode):
     playwright_api = pytest.importorskip("playwright.sync_api")
     expect = playwright_api.expect
     root, plugin, config = offline_project
-    web_inputs(root, plugin)
+    config = web_inputs(root, plugin, config)
     client = ensure_master(root)
     web = WebPublication(client, host="127.0.0.1", port=0, sock="", password="fixture-web")
     assert web.start()[0]
@@ -395,12 +436,26 @@ def test_browser_launch_named_and_resume_once(offline_project, mode):
                     expect(page.locator("#launch")).to_be_enabled(timeout=10000)
                 except AssertionError as error:
                     raise AssertionError(page.locator("#launch-readiness").inner_text()) from error
+                terminal = page.locator('[data-launch-key="web_terminal"]')
+                terminal.select_option("true")
+                expect(page.locator("#launch-address-web_terminal")).to_be_visible()
+                terminal.select_option("false")
+                expect(page.locator("#launch-address-web_terminal")).to_be_hidden()
+                expect(page.locator("#launch")).to_be_enabled()
+                if mode == "single":
+                    # The offline Single must run unattended, including after a restart.
+                    for key in ("loop", "exit_on_completion"):
+                        choice = page.locator(f'[data-launch-key="{key}"]')
+                        expect(choice.locator("option").first).to_contain_text("Inherit (off,")
+                        choice.select_option("true")
+                    expect(page.locator("#launch")).to_be_enabled()
                 assert not writes and not list(client.tasks())
                 page.locator("#launch").click()
                 expect(page.locator("#result")).to_contain_text("task-1")
                 progress = page.locator("#launch-progress")
                 expect(progress).to_contain_text("task-1")
                 initial = wait_until_finished()
+                assert not initial["terminal_api"]["enabled"]
                 expect(progress).to_contain_text(initial["client_id"])
                 expect(progress).to_contain_text("Verified", timeout=15000)
                 assert len(writes) == 1
@@ -494,7 +549,7 @@ def test_web_launch_completes_after_closing_its_listener(offline_project, mode):
     from ucagent.launcher.master import ensure_master
 
     root, plugin, config = offline_project
-    web_inputs(root, plugin)
+    config = web_inputs(root, plugin, config)
     run_web_workflow(ensure_master(root), root, config, mode)
 
 
@@ -514,7 +569,7 @@ def run_web_workflow(client, root, config, mode):
                 "workflow": "multi-evidence:verify", "config": str(config),
                 "source_files": '["DUT.v","README.md"]',
                 "source_categories": '{"DUT.v":"main_verilog","README.md":"requirement"}',
-                "launch_options": '{"loop":true,"no_embed_tools":true,"exit_on_completion":true}'}
+                "launch_options": '{"loop":true,"embed_tools":"off","exit_on_completion":true}'}
         response = requests.post(web.url() + "/api/launch/start", data=form, auth=("", web.password), timeout=15)
         assert response.ok, response.text
         admitted = response.json()["task"]
@@ -541,7 +596,7 @@ def test_six_workflows_share_one_master_and_preserve_their_identities(offline_pr
     from ucagent.util.workspace_identity import read_workspace_identity
 
     root, plugin, config = offline_project
-    web_inputs(root, plugin)
+    config = web_inputs(root, plugin, config)
     entry = next(plugin.glob("src/*/__init__.py"))
     entry.write_text(entry.read_text().replace('        path = Path(self.workspace) / "out/result.txt"', """
         import sys, threading
@@ -549,7 +604,7 @@ def test_six_workflows_share_one_master_and_preserve_their_identities(offline_pr
                                        "ucagent.runtime.global_session")) for key in sys.modules)
         assert not any("global" in thread.name.lower() for thread in threading.enumerate())
         assert self.cfg.get_value("agent.backend.key_name") == "fixture_multi"
-        assert self.cfg.get_value("output") == "out" and self.cfg.get_value("skill.use_skill") is False
+        assert self.cfg.get_value("output") == "out" and self.cfg.get_value("skill.enabled") is False
         path = Path(self.workspace) / "out/result.txt" """))
     generation = None
     clients = set()
@@ -560,7 +615,7 @@ def test_six_workflows_share_one_master_and_preserve_their_identities(offline_pr
             run_web_workflow(MasterTaskClient.discover(root), root, config, mode)
         else:
             args = command(root, plugin, config, mode, orchestrated=source == "global")
-            args[args.index("--source") + 1] = str(root.parent / "inputs")
+            args[args.index("--start" if source == "global" else "run") + 1] = str(root.parent / "inputs")
             invoke(args)
         client = MasterTaskClient.discover(root)
         generation = generation or client.generation
@@ -669,7 +724,11 @@ def test_browser_terminal_input_controls_the_admitted_execution(offline_project,
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    args += ["--human", "--backend", "langchain", "--" + terminal, f"127.0.0.1:{port} fixture-terminal"]
+    (tmp_path / "terminal.key").write_text("fixture-terminal")
+    args += ["--backend", "langchain", "--ui"]
+    args += (["console", "--web-terminal", "--terminal-listen", f"127.0.0.1:{port}", "--terminal-password-file"]
+             if terminal == "web-terminal" else ["web", "--web-listen", f"127.0.0.1:{port}", "--web-password-file"])
+    args.append(str(tmp_path / "terminal.key"))
     output = tmp_path / "terminal.log"
     with output.open("w") as stream, subprocess.Popen(args, cwd=ROOT, stdin=subprocess.PIPE,
             stdout=stream, stderr=stream, text=True, start_new_session=True) as process:
@@ -725,17 +784,17 @@ def test_minimal_resume_and_conflicting_intent(offline_project, mode):
     client = MasterTaskClient.discover(root)
     [first] = list(client.tasks())
     path = Path(first["workspace_dir"])
-    minimal = [sys.executable, str(ROOT / "ucagent.py"), str(path), "DUT"]
+    minimal = [sys.executable, str(ROOT / "ucagent.py"), "run", "--standalone", str(path), "--dut", "DUT"]
     if mode == "multi":
-        minimal += ["--force-stage-index", "0"]
-    preview = json.loads(invoke([*minimal, "--preview", "--no-loop", "--mcp-server",
+        minimal += ["--from-stage", "0"]
+    preview = json.loads(invoke([*minimal[:2], "plan", *minimal[3:], "--no-loop", "--mcp", "full",
                                  "--override", "runtime_options.agent_model_enabled=False"]).stdout)
     assert preview["task_id"] == first["task_id"] and preview["agent_mode"] == mode
     assert preview["agent_model_enabled"] is False
     assert "client_launch" not in preview and "task_environment" not in preview
     opposite = "single" if mode == "multi" else "multi"
-    for extra in (["--agent-mode", opposite], ["--override", "runtime_options.agent_mode=" + opposite],
-                  ["--no-history"], ["--template-overwrite"],
+    for extra in (["--" + opposite], ["--override", "runtime_options.agent_mode=" + opposite],
+                  ["--no-history"], ["--overwrite-template"],
                   ["--loop", "--override", "runtime_options.agent_model_enabled=False"]):
         result = subprocess.run([*minimal, *extra], cwd=ROOT, capture_output=True, text=True, timeout=30)
         assert result.returncode != 0
@@ -743,14 +802,15 @@ def test_minimal_resume_and_conflicting_intent(offline_project, mode):
             assert "agent_model_enabled" in result.stdout + result.stderr
         [unchanged] = list(client.tasks())
         assert unchanged["client_id"] == first["client_id"] and unchanged["evidence_status"] == "accepted"
-    options = ["--no-loop", "--loop-msg", "hello", "--backend", "fixture_multi", "--no-embed-tools",
-               "--exit-on-completion", "--explain-config", "current"]
+    options = ["--no-loop", "--loop-msg", "hello", "--backend", "fixture_multi", "--embed-tools", "off",
+               "--exit-on-completion"]
     if mode == "multi":
         options.extend(["--max-subs", "2"])
-    implicit = json.loads(invoke([*minimal, *options]).stdout)
-    explicit = json.loads(invoke([*minimal, "--agent-mode", mode, *options]).stdout)
-    assert implicit == explicit
-    assert implicit["scope"] == ("super" if mode == "multi" else "single")
+    inspection = [*minimal[:2], "plan", *minimal[3:]]
+    implicit = json.loads(invoke([*inspection, *options]).stdout)
+    explicit = json.loads(invoke([*inspection, "--" + mode, *options]).stdout)
+    assert implicit["agent_mode"] == explicit["agent_mode"] == mode
+    assert implicit["backend"] == explicit["backend"] == "fixture_multi"
     invoke([*minimal, "--exit-on-completion", "--loop"])
     [last] = list(client.tasks())
     assert last["task_id"] == first["task_id"] and last["client_id"] != first["client_id"]
@@ -773,7 +833,7 @@ def test_minimal_resume_and_conflicting_intent(offline_project, mode):
                 assert time.monotonic() < deadline
                 time.sleep(.05)
     before = {p: p.stat().st_mtime_ns for p in root.rglob("*") if p.is_file()}
-    cold = json.loads(invoke([*minimal, "--preview", "--no-loop", "--mcp-server",
+    cold = json.loads(invoke([*minimal[:2], "plan", *minimal[3:], "--no-loop", "--mcp", "full",
                               "--override", "runtime_options.agent_model_enabled=False"]).stdout)
     assert cold == preview and not MasterTaskClient.discover(root)
     assert before == {p: p.stat().st_mtime_ns for p in root.rglob("*") if p.is_file()}
@@ -788,15 +848,24 @@ def test_preflight_rejects_unsafe_or_unexecutable_new_tasks(offline_project, mod
     source, plugin, config = offline_project
     root = source.parent / "preflight"
     args = command(source, plugin, config, mode)[2:]
-    args[0] = str(root)
+    args[0] = "plan"
+    args[args.index("--root") + 1] = str(root)
     disabled = ["--override", "runtime_options.agent_model_enabled=False"]
     for extra, reason in [
-        (["--no-history"], "preserve progress"), (["--template-overwrite"], "preserve progress"),
-        (["--force-stage-index", "1"], "force_stage_index"), (disabled, "loop startup"),
+        (["--no-history"], "preserve progress"), (["--overwrite-template"], "preserve progress"),
+        (["--from-stage", "1"], "force_stage_index"), (disabled, "loop startup"),
         (["--no-loop", *disabled], "one-shot"),
-        (["--no-loop", "--human", "--icmd", "chat test", *disabled], "startup command"),
+        (["--no-loop", "--ui", "console", "--icmd", "chat test", *disabled], "startup command"),
     ]:
-        cli = get_args([*args, *extra, "--preview"])
+        words = [*args, *extra]
+        if "--no-loop" in extra:
+            words.remove("--loop")
+        if extra[0] in ("--no-history", "--overwrite-template"):
+            with pytest.raises(SystemExit):
+                get_args(words)
+            assert not root.exists()
+            continue
+        cli = get_args(words)
         with pytest.raises(ValueError, match=reason):
             preview_cli(LaunchRequest(**parse_launch_options(cli)), cli)
         assert not root.exists()
@@ -833,7 +902,7 @@ def test_resume_environment_follows_yaml_references(offline_project, monkeypatch
         monkeypatch.setenv(key, value)
     monkeypatch.delenv("TEST_ABSENT", raising=False)
     monkeypatch.setenv("UNRELATED_CALLER_VALUE", "fixture-private")
-    cli = get_args([str(path), "DUT", "--human", *(["--config", str(config)] if explicit else [])])
+    cli = get_args(["run", "--standalone", str(path), "--dut", "DUT", "--ui", "console", *(["--config", str(config)] if explicit else [])])
     _, payload, identity, _ = _local_request(LaunchRequest(**parse_launch_options(cli)), cli)
     assert "UNRELATED_CALLER_VALUE" not in payload["task_environment"]
     assert "TEST_ABSENT" in payload["task_environment"] and payload["task_environment"]["TEST_ABSENT"] is None
@@ -847,3 +916,65 @@ def test_resume_environment_follows_yaml_references(offline_project, monkeypatch
     assert settings.output == "caller"
     assert settings.template_overwrite.VALUE == "nested" and settings.template_overwrite.EMPTY == ""
     assert settings.init_cmds == ["pwd", "status"]
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+def test_task_tui_round_trip_and_attach_keep_execution(offline_project, mode):
+    """A real PTY can return twice to the same live session and reopen the same worker."""
+    import pty
+    import select
+
+    root, plugin, config = offline_project
+    args = command(root, plugin, config, mode)
+    args.remove("--loop")
+    args.remove("--exit-on-completion")
+    args += ["--ui", "tui", "--no-exit-on-completion"]
+
+    def interact(argv, *, repeat=False):
+        """Wait for alternate-screen teardown before entering Console commands."""
+        master, slave = pty.openpty()
+        proc = subprocess.Popen(argv, cwd=ROOT, stdin=slave, stdout=slave, stderr=slave,
+                                env={**os.environ, "TERM": "xterm-256color"})
+        os.close(slave)
+        received = bytearray()
+        position = 0
+
+        def until(marker):
+            """Capture only new terminal data and include a bounded diagnostic on failure."""
+            nonlocal position
+            deadline = time.monotonic() + 45
+            while received.find(marker, position) < 0:
+                assert proc.poll() is None and time.monotonic() < deadline, received[-3500:]
+                if select.select([master], [], [], .1)[0]:
+                    received.extend(os.read(master, 65536))
+            position = received.index(marker, position) + len(marker)
+
+        try:
+            for _ in range(2 if repeat else 1):
+                if _:
+                    os.write(master, b"tui\n")
+                until(b"\x1b[?1049h")
+                until(b"Close TUI")
+                if mode == "multi":
+                    until(b"Super")
+                time.sleep(.3)
+                os.write(master, b"q\r")
+                until(b"\x1b[?1049l")
+                until(b"(UnityChip) ")
+            os.write(master, b"q\n")
+            until(b"Reattach with ucagent attach task-1 --root")
+            assert proc.wait(8) == 0
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(10)
+            os.close(master)
+
+    interact(args, repeat=True)
+    client = MasterTaskClient.discover(root)
+    [task] = list(client.tasks())
+    assert task["process_status"] == "running"
+    interact([sys.executable, "-m", "ucagent", "attach", "--path", task["workspace_dir"]])
+    [same] = list(client.tasks())
+    assert same["process_status"] == "running"
+    assert (same["client_id"], same["pid"]) == (task["client_id"], task["pid"])

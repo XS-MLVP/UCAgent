@@ -10,15 +10,27 @@ from ucagent.core.orchestration.session_contracts import GlobalSettings
 
 ROOT = Path(__file__).resolve().parents[1]
 
-@pytest.mark.parametrize("flag", ["--web-console", "--web-terminal"])
-def test_global_rejects_browser_wrappers(tmp_path, flag, capsys):
+@pytest.mark.parametrize("flag", ["--standalone=bad", "--from-unknown=bad"])
+def test_global_rejects_invalid_entry_options(tmp_path, flag, capsys):
     with pytest.raises(SystemExit) as error:
-        get_args(["global", str(tmp_path), flag])
+        get_args(["global", "--root", str(tmp_path), flag])
     assert error.value.code == 2 and flag in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("entry", ["global", "master"])
+def test_management_ui_choices_match_help(entry, capsys, tmp_path, monkeypatch):
+    """Both controller commands expose only local frontends."""
+    from ucagent.launcher.entry import run
+
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit) as error:
+        run([entry, "--ui", "web"])
+    assert error.value.code == 2 and "invalid choice" in capsys.readouterr().err
+    assert not (tmp_path / "workspace").exists()
+
+
 def test_global_defaults_to_idle_tui(tmp_path):
-    options = parse_launch_options(get_args(["global", str(tmp_path), "--agent-mode", "multi"]))
+    options = parse_launch_options(get_args(["global", "--root", str(tmp_path), "--ui", "tui"]))
     from ucagent.launcher.plan import LaunchRequest
     from ucagent.launcher.preparation import prepare_launch
     _, plan, _ = prepare_launch(LaunchRequest(**options))
@@ -26,24 +38,24 @@ def test_global_defaults_to_idle_tui(tmp_path):
     assert not any(c.startswith(("chat ", "loop", "continue")) for c in options["commands"])
 
 @pytest.mark.parametrize("flags", [
-    ["--agent-mode", "multi"],
-    ["DUT", "--agent-mode", "multi"],
+    ["--multi"],
+    ["DUT", "--multi"],
 ])
 def test_task_name_requires_an_initial_super(tmp_path, flags):
-    with pytest.raises(ValueError, match="--task-name"):
-        parse_launch_options(get_args(["global", str(tmp_path), *flags, "--task-name", "Adder"]))
+    with pytest.raises(SystemExit):
+        parse_launch_options(get_args(["global", "--root", str(tmp_path), *flags, "--name", "Adder"]))
 
 
 def test_single_accepts_task_name_with_source(tmp_path):
     """Single passes its explicit task name to the shared workspace allocator."""
-    options = parse_launch_options(get_args([str(tmp_path), "DUT", "--source", str(tmp_path / "source"),
-                                            "--task-name", "Adder"]))
+    options = parse_launch_options(get_args(["run", str(tmp_path / "source"), "--root", str(tmp_path), "--dut", "DUT",
+                                            "--name", "Adder"]))
     assert options["task_name"] == "Adder"
     assert options["source"] == str(tmp_path / "source")
 
 
 def test_global_initial_prompt_is_one_turn(tmp_path):
-    options = parse_launch_options(get_args(["global", str(tmp_path), "--agent-mode", "multi", "--loop", "--loop-msg", "do this", "--exit-on-completion"]))
+    options = parse_launch_options(get_args(["global", "--root", str(tmp_path), "--loop", "--message", "do this", "--exit-on-completion"]))
     assert options["interface"] == "none"
     from ucagent.launcher.plan import LaunchRequest
     from ucagent.launcher.preparation import prepare_launch
@@ -52,15 +64,15 @@ def test_global_initial_prompt_is_one_turn(tmp_path):
     assert not any(c.startswith("loop") for c in plan.commands)
 
 
-def test_application_prefix_selects_global_startup_task(tmp_path):
+def test_global_app_selects_initial_workflow(tmp_path):
     from ucagent.launcher.plan import LaunchRequest
     from ucagent.launcher.preparation import prepare_launch
 
     (tmp_path / "plugins").mkdir()
     config = tmp_path / "config.yaml"
     config.write_text('plugin:\n  search_paths: ["{WORKSPACE}/plugins"]\n')
-    args = get_args(["global", "toffee-ut", str(tmp_path), "DUT", "--config", str(config),
-                     "--agent-mode", "multi", "--loop-msg", "Verify the DUT"])
+    args = get_args(["global", "--app", "toffee-ut", "--root", str(tmp_path), "--start", "DUT", "--config", str(config),
+                     "--multi", "--message", "Verify the DUT"])
     request = LaunchRequest(**parse_launch_options(args))
     prepared, _, _ = prepare_launch(request)
 
@@ -77,7 +89,7 @@ def test_global_uses_dedicated_controller_directory(tmp_path):
     config = tmp_path / "config.yaml"
     config.write_text('common:\n  agent:\n    backend:\n      key_name: langchain\n')
     args = get_args([
-        "global", str(tmp_path), "--agent-mode", "multi", "--config", str(config),
+        "global", "--root", str(tmp_path), "--ui", "tui", "--config", str(config),
     ])
     request = LaunchRequest(**parse_launch_options(args))
 
@@ -95,22 +107,22 @@ def test_documented_policy_limits_catalog_to_toffeeut(backend, external):
     from ucagent.util.config import Config
     document = (ROOT / "docs/content/02_usage/13_global_agent.md").read_text()
     policy = yaml.safe_load(document.split("```yaml\n", 1)[1].split("```", 1)[0])
-    profile = policy["launch"]["profiles"]["standard"].setdefault("super", {})
+    profile = policy["management"]["profiles"]["standard"].setdefault("super", {})
     profile.setdefault("agent", {}).setdefault("backend", {})["key_name"] = backend
-    profile.setdefault("launch", {})["no_embed_tools"] = external
-    settings = GlobalSettings(launch={"profiles": policy["launch"]["profiles"]}, management=policy["management"])
+    profile.setdefault("execution", {})["embed_tools"] = "off" if external else "on"
+    settings = GlobalSettings(launch={"profiles": policy["management"]["profiles"]}, management=policy["management"])
     catalog = WorkflowCatalog(Config(policy))
     assert set(catalog.entries) == {"toffee-ut:ut"}
     workflow = catalog.resolve("toffee-ut:ut").workflow
     assert workflow.config_file.is_file() and workflow.purpose
     assert settings.launch.profiles["standard"].super.agent.backend["key_name"] == backend
-    assert settings.launch.profiles["standard"].super.launch.no_embed_tools is external
+    assert settings.launch.profiles["standard"].super.execution.embed_tools == ("off" if external else "on")
 
 
 @pytest.mark.parametrize("target,workflow,interface", [
-    ("global", None, "--tui"), ("global_tui", None, "--tui"),
-    ("global_interactive", None, "--human"),
-    ("global", "toffee-ut:ut", "--tui"), ("global", "formal:formal", "--tui"),
+    ("global", None, "tui"), ("global_tui", None, "tui"),
+    ("global_interactive", None, "console"),
+    ("global", "toffee-ut:ut", "tui"), ("global", "formal:formal", "tui"),
 ])
 def test_make_entry_contract(target, workflow, interface, tmp_path, monkeypatch):
     """One entry selects any initial workflow without restricting later requests."""
@@ -122,15 +134,15 @@ def test_make_entry_contract(target, workflow, interface, tmp_path, monkeypatch)
                             cwd=ROOT, capture_output=True, text=True, check=True)
     launch = shlex.split(result.stdout.strip().splitlines()[-1])
     args = get_args(launch[2:])
-    assert args.global_session and args.agent_mode == "multi"
+    assert args.global_session and args.agent_mode == ("multi" if workflow else None)
     assert args.applications == ([workflow] if workflow else None)
     assert args.dut == ("Adder" if workflow else None)
     assert args.task_name == ("Adder-UT" if workflow else None)
     assert interface in launch
-    assert "--loop-msg" not in launch
+    assert "--message" not in launch
     assert "--exit-on-completion" not in launch
     assert "--loop" not in launch
-    assert not any("launch.catalog.allowed_workflows" in value for value in launch)
+    assert not any("management.catalog.allowed_workflows" in value for value in launch)
 
 
 def test_make_accepts_codex_and_headless_request(tmp_path, monkeypatch):
@@ -142,17 +154,17 @@ def test_make_accepts_codex_and_headless_request(tmp_path, monkeypatch):
         "GLOBAL_ARGS=--backend codex --exit-on-completion",
     ], cwd=ROOT, capture_output=True, text=True, check=True)
     launch = result.stdout.strip().splitlines()[-1]
-    assert '--loop-msg "Verify the DUT"' in launch
+    assert '--message "Verify the DUT"' in launch
     assert "--backend codex" in launch
     assert "--exit-on-completion" in launch
-    assert "--tui" not in launch and "--human" not in launch
+    assert "--ui" not in launch
 
 
 def test_global_mcp_prompt_uses_available_tools(tmp_path):
     """External and embedded Global backends use the same task control policy."""
     from ucagent.util.config import get_config
     cfg = get_config(workspace=str(tmp_path), workflow_config_file=str(ROOT / "ucagent/core/orchestration/global.yaml"))
-    prompt = cfg.get_value("mcp_server.init_prompt")
+    prompt = cfg.get_value("services.mcp.init_prompt")
     assert "StartWorkflowTask" in prompt and "ListWorkflows" in prompt
     for instructions in (prompt, cfg.get_value("global.prompts.system")):
         assert "ContinueWorkflowTask for live Supers" in instructions
@@ -166,7 +178,7 @@ def test_resolved_global_prompts_distinguish_stop_from_end(tmp_path, backend):
     from ucagent.util.config import get_config
     cfg = get_config(workspace=str(tmp_path), cfg_override={"global.agent.backend.key_name": backend},
                      workflow_config_file=str(ROOT / "ucagent/core/orchestration/global.yaml"))
-    for key in ("global.prompts.system", "mission.prompt.system", "mcp_server.init_prompt"):
+    for key in ("global.prompts.system", "mission.prompt.system", "services.mcp.init_prompt"):
         prompt = cfg.get_value(key)
         assert '"停止/暂停/先停一下" (stop/pause) means PauseWorkflowTask' in prompt, key
         assert '"结束/取消任务/终止进程" (end/cancel/terminate) means CancelWorkflowTask' in prompt, key
@@ -197,7 +209,7 @@ def test_global_submits_toffeeut_with_optional_user_config(tmp_path, monkeypatch
     source = tmp_path / "Adder"
     source.mkdir()
     (source / "Adder.v").write_text("module Adder; endmodule\n")
-    flags = ["global", str(tmp_path), "--agent-mode", "multi", "--backend", "codex", "--tui",
+    flags = ["global", "--root", str(tmp_path), "--backend", "codex", "--ui", "tui",
              "--override", "runtime_options.agent_model_enabled=False"]
     config = None
     if config_source != "absent":
@@ -245,15 +257,15 @@ def test_global_submits_toffeeut_with_optional_user_config(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("directory", ["clean-workspace", "attach"])
 def test_global_directory_does_not_dispatch_commands(directory):
-    args = get_args(["global", directory])
+    args = get_args(["global", "--root", directory])
     assert args.global_session and args.workspace == directory
-    assert getattr(args, "subcommand", None) is None
+    assert args.subcommand == "global"
 
 
-@pytest.mark.parametrize("flag", ["--internal-super", "--internal-switch-config", "--preview", "--as-master"])
+@pytest.mark.parametrize("flag", ["--internal-super", "--internal-switch-config", "--standalone", "--unrelated"])
 def test_global_parser_rejects_task_and_master_options(flag):
     with pytest.raises(SystemExit) as error:
-        get_args(["global", "workspace", flag])
+        get_args(["global", "--root", "workspace", flag])
     assert error.value.code == 2
 
 
@@ -263,7 +275,7 @@ def test_global_help_only_lists_controller_options(capsys):
     assert exit.value.code == 0
     help_text = capsys.readouterr().out
     assert "usage: ucagent global " in help_text
-    assert all(flag not in help_text for flag in ("--web-console", "--web-terminal", "--as-master", "--preview"))
+    assert all(flag not in help_text for flag in ("--standalone", "--internal-super", "--preview"))
 
 
 @pytest.mark.parametrize("mode", ["single", "multi"])
@@ -275,6 +287,6 @@ def test_master_is_independent_of_workflow_mode(tmp_path, mode):
     settings.parent.mkdir()
     settings.write_text(f"runtime_options:\n  agent_mode: {mode}\n")
     from ucagent.launcher.management import management_request
-    request = management_request(get_args([str(tmp_path), "--as-master"]))
+    request = management_request(get_args(["master", str(tmp_path)]))
     assert request.cfg.get_value("runtime_options.agent_mode") == mode
     assert not (tmp_path / "global").exists()

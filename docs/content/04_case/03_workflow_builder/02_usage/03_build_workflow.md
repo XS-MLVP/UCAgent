@@ -86,4 +86,4 @@ make LOCAL_CONFIG=/dev/null UCAGENT_HOME="$HOME/work/UCAgent" \
 
 验收时重点看实现计划是不是比用户需求更具体、workflow build spec 是否闭合、开发者文档有没有引用真实业务源码，以及 config 是否做完了 placeholder 和引用自审。跑得快不代表质量过关。
 
-停止实例时在 Console/TUI 输入 `shutdown`，等待清理和进程退出；SIGINT 只请求暂停或取消，退出 TUI 也不会停掉后台任务。模型流异常如果会自动 retry，可以继续观察；进程退出后保留 `.ucagent` 供重启使用。恢复时先核对 saved stage index，不要盲目加上 `--no-history`。
+停止实例时在 Console/TUI 输入 `stop`，等待清理和进程退出；SIGINT 只请求暂停或取消，退出 TUI 也不会停掉后台任务。模型流异常如果会自动 retry，可以继续观察；进程退出后保留 `.ucagent` 供重启使用。恢复时先核对 saved stage index，不要盲目加上 `--no-history`。

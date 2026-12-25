@@ -1,202 +1,182 @@
 
-# Command-line options
+# Command line
 
-## Parameters and Options
+Use `ucagent --help` to list commands and `ucagent COMMAND --help` for the relevant options. For application help use `ucagent run --app ID --help`. Source and installed commands both read `config.yaml` from the invocation directory.
 
-Run `ucagent --help` for options supported by your version. In the syntax below, square brackets indicate optional arguments. Replace angle-bracketed placeholders with actual values.
+## Choose a command
 
-```text
-ucagent [application] <workspace> <dut> [options]
-ucagent global [workspace] [dut] [options]
-ucagent [workspace] --as-master [options]
-ucagent attach <workspace> [--agent <task_id> [--sub <sub_id>]] [--execution <execution_id>] [--attempt <number>]
-ucagent tasks <root>
-ucagent {pause,continue,stop,cancel} <root> <task-id>
-ucagent resume <root> <task-id> [options]
-ucagent delete <root> <task-id> [--yes]
-ucagent clean-workspace [--workspace <workspace-dir>]
-```
+| Command | Purpose |
+| --- | --- |
+| `run SOURCE` / `plan SOURCE` | Run a workflow or preview it as JSON without allocating a task. A directory supplies the DUT name by default. The packaged default workflow is `toffee-ut:ut`. |
+| `run ARCHIVE --dut NAME` | Extract a local or HTTP(S) `.tar.gz` archive. Omit `--root`. |
+| `run --standalone PATH --dut NAME` | Use a workspace directly. Specify the application explicitly if needed. |
+| `global` / `master [ROOT]` | Open a [Global session](13_global_agent.md) or [Web Master](07_web_master.md). |
+| `tasks` / `attach TASK` / `attach --path PATH` | List task IDs, connect to an execution or browse saved state. |
+| `pause TASK` / `continue TASK` | Pause or continue a live execution. |
+| `cancel TASK` / `stop TASK` / `resume TASK` | Cancel pending work, stop an execution or restart an exited task. See [task lifecycle](00_lifecycle.md) for role restrictions. |
+| `delete TASK` / `clean-workspace PATH` | Permanently delete a managed task or clean a workspace. |
+| `config init [FILE]` | Create an example configuration without overwriting a file. |
+| `config show [PATH]` / `config explain [PATH]` | Print public values or include their sources. PATH is a dotted field name. |
+| `config validate [FILE]` / `config test FILE` | Validate without launching or exercise configuration in a temporary workspace. |
+| `apps` / `plugins` / `plugin show ID` / `plugin validate ID` | Discover applications and plugins, inspect help or validate dependencies. |
+| `doctor` / `upgrade` / `hook message KEY` | Check the installation, upgrade from main or print a workspace hook message. |
 
-New direct tasks default to `toffee-ut:ut`, or you can select it explicitly with `ucagent toffee-ut <workspace> <dut>`. Run `ucagent --list-apps` to list available applications. If a workspace directory shares its name with an application or subcommand, prefix it with `./` to avoid ambiguity.
+## Examples
 
-Use `--source <dir>` to create and start a [numbered task](15_workspaces.md). `clean-workspace` removes a stopped workspace completely (defaulting to `workspace/`); see [Workspace cleanup](15_workspaces.md#cleaning-workspaces-and-development-caches).
-
-### Input
-
-`workspace` selects the working directory. `dut` names the target for a direct launch. The [workflow](../04_case/applications.md) determines which files the target directory needs. For instance, the [documentation example](../03_develop/08_mini_example.md) reads a project's `README.md`, while [ToffeeUT](../01_start/02_normal_mode.md) uses circuit source files, dependencies and specifications.
-
-### Output
-
-`--output` sets the workflow's output directory. If omitted, the workflow's `output` setting applies, falling back to `output/` when unspecified. The documentation example writes to `documents/`, while the [default ToffeeUT project](../04_case/toffee_ut/project.md#paths) uses `ut_project/`.
-
-### Task and workspace
-
-| Parameter | Required | Description | Example |
-| :-------- | :--: | :----------------------------------------------------------- | :------- |
-| workspace | Positional; optional for Global/Master | Task workspace or local `.tar.gz` / HTTP(S) archive URL; defaults to `workspace/` under the launch directory | ./workspace |
-| dut | Required for direct tasks; optional for Global | Target name, typically the design under test in hardware workflows | Adder |
-
-| Option | Short | Value/Type | Default | Description |
-| --- | --- | --- | --- | --- |
-| --workspace-base | | path | /tmp/ucagent_workspace_base | Base directory for extracting archive workspaces; the effective workspace is `<base>/<archive-name>/workspace` |
-| --output | | dir | Workflow `output` declaration | Output directory name |
-
-### Configuration and workflows
-
-| Option | Short | Value/Type | Default | Description |
-| --- | --- | --- | --- | --- |
-| --config | | path | None | Path to the configuration file, e.g., `--config config.yaml` |
-| --plugin | | id/path (repeatable) | Configuration | Load ordinary plugins without workflows |
-| --application | | app[:workflow] (repeatable) | Configuration | Load applications; multiple apps require exactly one explicit workflow |
-| --override | | A.B.C=VALUE[,X.Y=VAL2,...] | None | Override configuration using dot-path notation, can be used repeatedly; values are parsed as Python literals, booleans should be written as `True/False`, unparsed values are treated as strings |
-| --explain-config | | [current/single/global/super/sub] | Off; omitted scope uses `current` | Show redacted settings and sources without validating launch, e.g. `ucagent ./workspace Adder --explain-config` |
-
-### Execution and models
-
-| Option | Short | Value/Type | Default | Description |
-| --- | --- | --- | --- | --- |
-| --interaction-mode | -im | standard/enhanced/advanced | standard | Interaction mode; enhanced includes planning and memory management, advanced includes adaptive strategies |
-| --seed | | int | Random | CLI seed takes precedence over `seed` in the task config. Without either, a seed is generated. |
-| --sys-tips | | str | Empty | Override system prompt |
-| --loop / --no-loop | -l | flag | Single off, Super on | Enable or disable the startup loop. Accepts `--loop-msg` |
-| --loop-msg | | str | Empty | The first message injected when entering the loop |
-| --agent-mode | | single / multi | Unset | Select the executor for one workflow. Defaults to Single for direct launches and Multi for the initial `ucagent global` task. See [Multi-agent](11_multi_agent.md). |
-| --source | | Path | Unset | DUT source directory for a new task |
-| --preview | | flag | No | Preview a new or resumed direct workflow as JSON without allocating a task or execution ID |
-| --prepare-options | | JSON object | Unset | Pass preparation options to a new workflow task |
-| --task-name | | str | Unset | Name a new Single or initial Super task |
-| --max-subs | | int | Unset | Per-Super limit for concurrently running Sub agents (1–128) |
-| --backend | | str | None | Specify backend (overrides configuration file settings) |
-| --icmd | | str (repeatable) | [] | Initial commands to execute at startup, can be used multiple times |
-| --exit-on-completion / --no-exit-on-completion | -eoc | flag | Single off, Super on | Exit when finalization conditions are met. See [Multi](11_multi_agent.md) |
-
-### Interface and display
-
-| Option | Short | Value/Type | Default | Description |
-| --- | --- | --- | --- | --- |
-| --stream-output | -s | flag | Off | Stream output to the console |
-| --human | -hm | flag | Off | Start the ordinary interactive Console |
-| --tui | | flag | Off | Enable terminal TUI interface |
-| --web-console | | [host[:port]] [password] | Off | Enable browser Web UI (standalone mode). Default `localhost:8000`. **Note: Provides only the Web interface, not local command-line interaction** |
-| --web-terminal | | [host[:port]] [password] | Off | Start Web Terminal alongside the local console. Defaults to `localhost:8000`. Master allocates the port for managed tasks. |
-
-`--web-console` provides a standalone Web session; `--web-terminal` can be used simultaneously with the local terminal. For example:
+Run each command independently. Substitute an existing task ID for `task-1`.
 
 ```bash
-ucagent toffee-ut workspace Adder --source Adder --tui --web-console '127.0.0.1:8000 mysecret'
-ucagent toffee-ut workspace Adder --source Adder --human --web-terminal '127.0.0.1:8818 mysecret'
+ucagent plan Adder --app toffee-ut
+ucagent run Adder --app toffee-ut:ut --ui tui --mcp full
+ucagent run Adder --app toffee-ut --multi --no-skills --loop
+ucagent run --standalone ./work --dut Example --config job.yaml
+ucagent global --start Adder --single
+ucagent global --message "List tasks" --once
+ucagent master
+ucagent tasks
+ucagent attach task-1
+ucagent resume task-1 --preview
+ucagent config explain skill.enabled --role single
 ```
 
-See [Web Master User Guide](07_web_master.md) for the Master's Dashboard, Launch, Task, and Agent pages.
+## How settings take effect
 
-### Stages and history
+In help and the tables below, `--[no-]skills` means choose `--skills` to enable skills or `--no-skills` to disable them. Omit both to inherit the setting. Workflow skills default to enabled. The same syntax applies to other paired flags. In Global, Single-specific options apply only to the initial task with `--start SOURCE --single`. One-time actions such as `--once` and `--overwrite-template` run only when requested.
 
-| Option | Short | Value/Type | Default | Description |
-| --- | --- | --- | --- | --- |
-| --force-stage-index |      | int             | Unset  | Reset progress from a zero-based stage. Required for a completed Super. Unfinished Supers allow the current or an earlier accepted stage |
-| --ref               |      | str (repeatable)   | []     | Specifies reference files that a stage needs to read; format: `[stage_index:]file_path1[,file_path2]` |
-| --skip              |      | int (repeatable)   | []     | Skips the specified stage index; can be provided repeatedly                  |
-| --unskip            |      | int (repeatable)   | []     | Unskips the specified stage index; can be provided repeatedly              |
-| --no-history | | flag | Off | Skip loading history in standalone runs. Managed workflows preserve history |
+| Setting | Web Launch | Global | Task TUI |
+| --- | --- | --- | --- |
+| Skills and execution preferences | Untouched fields inherit. Preview shows sources for supported switches. | Use `--start SOURCE` for initial task Skills. `--backend` controls Global. | `config_explain skill.enabled` reads the current session. |
+| Inspection | Preview the launch before submitting. | `--once` exits after one turn or submission. | `attach` opens live or saved state. |
+| Restart | Use Resume Task. | `/resume TASK` accepts explicit changes. | Run `ucagent resume TASK --preview` from a shell. |
 
-### Documents, templates and file protection
-
-| Option | Short | Value/Type | Default | Description |
-| --- | --- | --- | --- | --- |
-| --template-dir | | path | None | Custom template directory |
-| --template-overwrite | | flag | No | Allow template replacement in standalone runs. Managed workflows preserve existing files |
-| --template-cfg-override | | path (repeatable) | [] | Override template configuration from YAML files, can be used multiple times |
-| --no-write          | -nw  | path1 path2 ... | None     | Prohibits writing to specified files or directories; paths must be within the workspace, and non-wildcard paths must already exist |
-| --gen-instruct-file | -gif | file | AGENTS.md | Generate a guidance file for external Agents under the workspace (overwrites if exists) |
-| --guide-doc-path | | path (repeatable) | None | Select custom guide_doc directory or append files |
-
-### Tools and skills
-
-| Option | Short | Value/Type | Default | Description |
-| --- | --- | --- | --- | --- |
-| --force-todo / --no-force-todo     | -fp  | flag      | No     | Enables the ToDo tool in standard mode and includes ToDo information in each round's prompt |
-| --use-todo-tools / --no-use-todo-tools | -utt | flag      | No     | Enables ToDo-related tools (not limited to standard mode)                       |
-| --use-skill / --no-use-skill | | flag | On | Explicitly enable/disable SKILL; uses configuration value if not specified, built-in configuration defaults to on |
-| --extra-skill-path | | path | None | In addition to the default SKILL, use SKILLs from the specified path; cannot be used with `--no-use-skill` |
-| --ex-tools       | -et  | name1[,name2...] | None     | Comma-separated list of external tool class names (e.g., SqThink); can be used multiple times |
-| --no-embed-tools |      | `true_or_false` (value optional) | `true` | Disables built-in retrieval/memory embedded tools; a bare argument or `true` disables them, while passing `false` enables them |
-| --append-py-path    | -app | path (repeatable)  | []     | Adds Python paths or files for module loading            |
-| --enable-context-manage-tools |      | flag      | Off   | Enable `ArbitContextSummary` with the LangChain backend's message management node |
-
-The ToDo tool is used to record plans and does not replace stage verification. Step indices start from 1; a new plan requires 2–20 steps. See the [Tool List](../03_develop/06_tool_list.md) for tool purposes.
-
-### MCP and HTTP services
-
-| Option | Short | Value/Type | Default | Description |
-| --- | --- | --- | --- | --- |
-| --mcp-server               |      | flag      | No        | Starts the MCP Server (including file tools)     |
-| --mcp-server-no-file-tools |      | flag      | No        | Start MCP without the file operation group; [workflow-required tools](../01_start/03_mcp_mode.md) must still be available |
-| --mcp-server-host          |      | host      | 127.0.0.1 | Server listening address                   |
-| --mcp-server-port          |      | int       | 5000      | Server port; use -1 to automatically select an available port |
-| --export-cmd-api    |      | [ip[:port]][ passwd] | Off | Starts a CMD API server, default `127.0.0.1:8765`; a password can be specified to enable HTTP Basic Auth |
-
-### Master management and connections
-
-| Option | Short | Value/Type | Default | Description |
-| --- | --- | --- | --- | --- |
-| --as-master         |      | [ip[:port]]   | Off   | Starts as a Master API server; uses default values if no address is specified                |
-| --master            |      | host[:port] [key] | [] | Connects to a Master API server; access_key can be specified; can be used multiple times           |
-| --client-id         |      | str           | None     | Client identifier used when connecting to the Master (used with --master)              |
-| --as-master-key     |      | str           | None     | Access key required for client registration (used with --as-master)             |
-| --as-master-password|      | str           | None     | HTTP Basic Auth password to protect the Master API (used with --as-master)      |
-
-### Logs and recording
-
-| Option | Short | Value/Type | Default | Description |
-| --- | --- | --- | --- | --- |
-| --log      |      | flag      | No     | Enables logging                         |
-| --log-file |      | path      | Auto   | Log file; relative paths resolve against the launch workspace |
-| --msg-file |      | path      | Auto   | Message log file; relative paths resolve against the launch workspace |
-
-### Checks and management
-
-| Option | Short | Value/Type | Default | Description |
-| --- | --- | --- | --- | --- |
-| --list-apps | | flag | No | List discoverable application IDs, kinds, and brief descriptions, then exit |
-| --list-plugins | | flag | No | List discoverable extension IDs, kinds (`application` or `plugin`), and brief descriptions, then exit |
-| --plugin-help | | id/path | | Show the application or plugin description and custom help, then exit |
-| --validate-plugin | | name/path (repeatable) | [] | Validate plugin manifest, compatibility, dependencies, commands, and resources then exit |
-| --emulate-config | | flag | No | Traverse configured stages and run their checks |
-| --version     |      | flag        |        | Prints the version and exits                                          |
-| --upgrade     |      | [pip_args]  | No     | Upgrades UCAgent from the GitHub main branch; optional additional pip arguments can be passed  |
-| --check       |      | flag        | No     | Checks for the existence of default configuration, language directories, templates, and guide_doc, then exits |
-| --hook-message|      | str         | None     | Hook continue/complete key for custom prompt handling (used by Code Agent) |
-
-### Examples
-
-Open Global and wait for a task request:
+Use [configuration precedence](../03_develop/03_workflow.md) to trace overrides. For example, the following checks an external client's shared arguments without printing their contents.
 
 ```bash
-ucagent global --backend opencode --tui
+export UC_ENV_CMD_BACKEND_EX_ARGS="-m deepseek-flash"
+ucagent config explain common.agent.cli_backend.extra_args --role single
 ```
 
-Each example starts a new task from the `Adder/` inputs in the [single-task guide](../01_start/02_normal_mode.md). Choose one. This command starts a LangChain task.
+`environment` records whether each variable was set at load time. `overridden` indicates a later or backend-specific declaration. `cleared` indicates an empty effective argument string.
 
-```bash
-ucagent toffee-ut workspace Adder --source Adder --backend langchain --tui --loop
-```
+## Options by command
 
-Start an [MCP server](../01_start/03_mcp_mode.md) on an automatically assigned port for a manually connected client:
+Read the command column before combining options. The management root defaults to `./workspace`. Credential files contain one nonempty line.
 
-```bash
-ucagent toffee-ut workspace Adder --source Adder --no-loop --no-embed-tools \
-  --mcp-server --mcp-server-port -1 --tui
-```
+### Workflow and inputs
 
-Temporarily override configuration:
+| Option | Commands | Purpose |
+| --- | --- | --- |
+| `--standalone PATH` | run, plan | Use a workspace directly with `--dut`, without SOURCE or `--root` |
+| `--root DIR` | run, plan, global, resume, attach, tasks, pause, continue, stop, cancel, delete, config | Management root, default ./workspace |
+| `--dut NAME` | run, plan, global | DUT name, defaults to the input directory name |
+| `--app ID[:FLOW]` | run, plan, global, config | Select ID or ID:FLOW, repeatable |
+| `--plugin ID` | run, plan, global | Load an extension, repeatable |
+| `--name NAME` | run, plan, global | Name the task |
+| `--prepare JSON` | run, plan, global | Workflow preparation JSON object |
+| `--output DIR` | run, plan, global | Select output directory, inherits workflow default |
+| `--extract-dir DIR` | run | Archive extraction directory |
+| `--single` | run, plan, global | Run a Single agent |
+| `--multi` | run, plan, global | Run a Super with Subs |
 
-```bash
-ucagent toffee-ut workspace Adder --source Adder --tui \
-  --override 'runtime_options.ut_reference_model=True' \
-  --override 'common.agent.conversation_summary.max_tokens=16384'
-```
+### Configuration and diagnostics
 
-`--override` is processed after YAML loading and accepts Python literals such as `True` or `['toffee-ut:ut']`. Quote the entire `key=value` argument in the shell; pass separate options for multiple overrides. YAML booleans use `true/false`. See [Workflow Configuration](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables) for configuration priority and list replacement rules.
+| Option | Commands | Purpose |
+| --- | --- | --- |
+| `--config FILE` | run, plan, global, master, resume, config, apps, plugins, plugin | Replace the caller’s `config.yaml` or select an overlay for a restart |
+| `--override PATH=VALUE` | run, plan, global, master, resume, config, config test, apps, plugins, plugin | Set a dotted field (repeatable). Conflicting scalar values fail |
+| `--role {single,global,super,sub}` | config | Inspect settings for this role |
+| `--version` | ucagent | Print the version and exit |
+| `--pip-args ARGS` | upgrade | Pass additional arguments to pip install |
+
+### Sessions and execution
+
+| Option | Commands | Purpose |
+| --- | --- | --- |
+| `--start SOURCE` | global | Submit an initial workflow (default Multi) |
+| `--once` | global | Exit after one turn or submission with `--message` or `--start` |
+| `--message TEXT` | global, resume | Global message, initial task instruction or one-time restart guidance |
+| `--loop-msg TEXT` | run, plan | Initial loop instruction |
+| `--backend NAME` | run, plan, global, resume | Select the current role’s backend |
+| `--model NAME` | run, plan, global, resume | Set the current role’s connection model without changing external client arguments |
+| `--[no-]skills` | run, plan, global | Enable or disable workflow skills |
+| `--skill-path DIR` | run, plan, global | Add a Skill directory when enabled |
+| `--[no-]loop` | run, plan, global, resume | Enable or disable automatic execution |
+| `--[no-]exit-on-completion` | run, plan, global, resume | Enable or disable automatic exit on completion |
+| `--max-subs N` | run, plan, global, resume | Limit concurrent Subs to 1–128 (Multi only) |
+| `--embed-tools {auto,on,off}` | run, plan, global, resume | Select embedding tools automatically, enable or disable them |
+| `--interaction-mode {standard,enhanced,advanced}` | run, plan, global | Set Single interaction mode |
+| `--[no-]force-todo` | run, plan, global | Require or stop requiring a TODO list for Single |
+| `--[no-]todo-tools` | run, plan, global | Enable or disable Single TODO tools |
+| `--[no-]context-tools` | run, plan, global | Enable or disable context tools (`tools.context_management`) |
+| `--seed N` | run, plan, global | Random seed |
+| `--sys-tips TEXT` | run, plan | Set the Single or Super task prompt |
+
+### Stages, templates and tools
+
+| Option | Commands | Purpose |
+| --- | --- | --- |
+| `--from-stage N` | run, plan, resume | Start at a zero-based stage |
+| `--skip N` | run, plan | Skip a zero-based stage index. Do not use `--unskip` for the same index |
+| `--unskip N` | run, plan | Unskip a stage |
+| `--ref [N:]FILES` | run, plan | Add comma-separated references (repeatable). Default stage 0, `--ref=-1:FILE` for all stages |
+| `--protect PATH` | run, plan, global | Protect a workspace path from writes, once per path |
+| `--[no-]history` | run, plan | Enable or disable history in standalone workspaces |
+| `--overwrite-template` | run, plan | Replace standalone templates once |
+| `--template-dir DIR` | run, plan | Standalone template directory |
+| `--template-values FILE` | run, plan, global | Supply template values from a file |
+| `--gen-instruct-file FILE` | run, plan, global | Generate instructions at a workspace-relative path |
+| `--ex-tools TOOLS` | run, plan, global | Load extra tools |
+| `--append-py-path DIR` | run, plan, global | Add a Python import directory |
+| `--guide-doc-path PATH` | run, plan, global | Append guidance documents |
+| `--icmd COMMAND` | run, plan, global | Run a startup command in order |
+
+### Interfaces, logs and services
+
+| Option | Commands | Purpose |
+| --- | --- | --- |
+| `--ui {none,console,tui,web}` | run, plan, global, master | none skips local input, console opens the prompt, and tui opens a screen that returns to Console. Only run and plan accept web for a browser terminal |
+| `--[no-]stream` | run, plan, global | Enable or disable streaming output |
+| `--[no-]log` | run, plan, global, master, resume | Enable or disable default logging. Explicit paths still apply |
+| `--log-file FILE` | run, plan, global, master | System log file |
+| `--msg-file FILE` | run, plan, global, master | Message log file |
+| `--[no-]cmd-api` | run, plan, global, master | Enable or disable the command API |
+| `--cmd-listen HOST:PORT` | run, plan, global, master | Command service HOST:PORT |
+| `--cmd-password-file FILE` | run, plan, global, master | Read the command service password from a file |
+| `--[no-]web-terminal` | run, plan, master | Enable or disable the Web Terminal |
+| `--no-web-terminal` | global | Disable an inherited Web Terminal |
+| `--terminal-listen HOST:PORT` | run, plan, master | Web Terminal HOST:PORT |
+| `--terminal-password-file FILE` | run, plan, master | Read the terminal password from a file |
+| `--web-listen HOST:PORT` | run, plan | Web UI HOST:PORT |
+| `--web-password-file FILE` | run, plan | Read the Web UI password from a file |
+| `--mcp {full,restricted,off}` | run, plan, global | Use full, restricted without file tools, or off |
+| `--mcp-host HOST` | run, plan, global | MCP bind host |
+| `--mcp-port PORT` | run, plan, global | MCP port, -1 for automatic assignment |
+
+### Management and registration
+
+| Option | Commands | Purpose |
+| --- | --- | --- |
+| `--listen HOST:PORT` | master | Bind Master (default `127.0.0.1:8800`, port 0 for automatic allocation) |
+| `--key-file FILE` | master | Read the registration key from a file |
+| `--password-file FILE` | master | Read the dashboard password from a file |
+| `--default-backend NAME` | master | Default backend for managed tasks |
+| `--connect-master HOST[:PORT]` | run, plan, global | Register with a Master (repeatable) |
+| `--connect-key-file FILE` | run, plan, global | If supplied, pair one file with each `--connect-master` in order |
+| `--client-id ID` | run, plan, global | Client registration ID |
+
+### Inspection, restart and deletion
+
+| Option | Commands | Purpose |
+| --- | --- | --- |
+| `--path PATH` | attach | Open a task directory or Global root directly, without TASK or `--root` |
+| `--sub ID` | attach | Select a Sub under the Super |
+| `--execution ID` | attach | Select a saved execution by client ID |
+| `--attempt N` | attach | Select a Sub attempt from 1 with both `--sub` and `--execution` |
+| `--preview` | resume | Validate and preview restart settings without starting |
+| `--reload-config` | resume | Reload the last selected file, mutually exclusive with `--config` |
+| `--sub-backend NAME` | resume | Select the Sub backend |
+| `--sub-model NAME` | resume | Select the Sub model |
+| `--yes` | delete | Skip the confirmation for permanent deletion |
 
 ## Environment Variable Description
 
@@ -216,8 +196,10 @@ UCAgent reads the environment placeholders in configuration files. If you use a 
 | `OPENAI_REASONING_EFFORT` | Reasoning effort passed verbatim to the OpenAI-compatible endpoint by the LangChain backend; use a value supported by your model | `xhigh` |
 | `OPENAI_TEMPERATURE` | Sampling temperature for the OpenAI model | Not set |
 | `OPENAI_TOP_P` | Nucleus sampling (`top_p`) parameter for the OpenAI model | Not set |
+| `UC_MODEL_TYPE` | LangChain model provider | `openai` |
+| `ANTHROPIC_BASE_URL` | Anthropic endpoint | Configure for your service |
 | `ANTHROPIC_MODEL` | Anthropic Claude model name | `claude-3-7-sonnet-20250219` |
-| `ANTHROPIC_API_KEY` | Anthropic API key | None (must be configured) |
+| `ANTHROPIC_AUTH_TOKEN` | Anthropic API key | None (must be configured) |
 | `GOOGLE_GENAI_MODEL` | Google Gemini model name | `gemini-2.5-pro` |
 | `GOOGLE_GENAI_API_KEY` | Google Generative AI API key | None (must be configured) |
 

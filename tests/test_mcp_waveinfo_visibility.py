@@ -85,11 +85,11 @@ def test_required_workflow_tools_checked_after_mcp_and_config_filters(use_skill)
 
     agent = _agent()
     agent.cfg = Config({"runtime_options": {"required_mcp_tools": ["EditTextFile", "ReadTextFile"]},
-                        "skill": {"use_skill": use_skill}})
+                        "skill": {"enabled": use_skill}})
     assert "EditTextFile" in {tool.name for tool in _collect_mcp_tools(agent, False)}
     with pytest.raises(ValueError, match="Required workflow MCP tools.*EditTextFile") as error:
         _collect_mcp_tools(agent, True)
-    assert "--mcp-server" in str(error.value)
+    assert "--mcp full" in str(error.value)
     for filters in ({"ignore_tools": ["Edit*"]}, {"selected_tools": ["ReadTextFile"]}):
         agent.cfg.set_value("tools", filters)
         with pytest.raises(ValueError, match="Required workflow MCP tools.*EditTextFile"):

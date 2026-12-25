@@ -12,7 +12,7 @@ The Model Context Protocol (MCP) lets an external AI agent call UCAgent workflow
 
 [Install UCAgent](00_installation.md) and configure your client’s model. Choose one of the two approaches below.
 
-These commands start a new task from the `Adder/` inputs in the [single-task guide](02_normal_mode.md). Preview leaves the task uncreated. Use `--source examples/Adder` for the bundled example. For another workflow, use its own launch command, as in the [documentation example](../03_develop/08_mini_example.md).
+These commands start a new task from the `Adder/` inputs in the [single-task guide](02_normal_mode.md). Preview leaves the task uncreated. Use `examples/Adder` for the bundled example. For another workflow, use its own launch command, as in the [documentation example](../03_develop/08_mini_example.md).
 
 ## Using the Command-line Backend {#32-using-the-command-line-backend}
 
@@ -25,11 +25,11 @@ export UC_ENV_CMD_BACKEND_EX_ARGS="--model <provider/model>"
 Start unit testing with OpenCode:
 
 ```bash
-ucagent toffee-ut workspace Adder --source Adder --agent-mode single \
-  --backend opencode --tui --loop
+ucagent run Adder --app toffee-ut --single \
+  --backend opencode --ui tui --loop
 ```
 
-On the first model call, the managed CLI backend starts a private authenticated MCP endpoint and configures its client. Just opening the TUI without running `loop` or `chat` won't expose a port you can connect to manually; if you want to attach a separate client, add `--mcp-server` as shown below. Client templates live under `ucagent/core/backends/assets`.
+On the first model call, the managed CLI backend starts a private authenticated MCP endpoint and configures its client. Just opening the TUI without running `loop` or `chat` won't expose a port you can connect to manually; if you want to attach a separate client, add `--mcp full` as shown below. Client templates live under `ucagent/core/backends/assets`.
 
 With the Codex backend, UCAgent budgets 32 KiB of UTF-8 text for `AGENTS.md`. If necessary, it links to the DUT README first, then moves oversized instructions to `.ucagent/verification-instructions.md` and directs the agent to read them. The startup warning reports both sizes.
 
@@ -40,15 +40,15 @@ For a running task, attach to its console and check the standalone listener with
 For a new task, run the following in Terminal A and wait for Terminal B to connect.
 
 ```bash
-ucagent toffee-ut workspace Adder --source Adder --agent-mode single \
-  --backend codex --no-embed-tools --mcp-server --tui
+ucagent run Adder --app toffee-ut --single \
+  --backend codex --embed-tools off --mcp full --ui tui
 ```
 
 Leave Terminal A waiting after the command above, without entering `loop`. Codex uses the login and model configuration in Terminal B; see the [Codex documentation](https://developers.openai.com/codex/extend/mcp).
 
-For a plain text console, replace `--tui` with `--human`; omitting both starts a headless listener. Without `--loop` or another run command, the server waits for a client instead of calling or probing the main model—though if you explicitly enabled embeddings or stage review, those features still expect their own settings (see [Runtime Control](../02_usage/10_runtime_control.md)).
+For a plain text console, replace `--ui tui` with `--ui console`; omitting both starts a headless listener. Without `--loop` or another run command, the server waits for a client instead of calling or probing the main model—though if you explicitly enabled embeddings or stage review, those features still expect their own settings (see [Runtime Control](../02_usage/10_runtime_control.md)).
 
-Run `mcp_server_status` in Terminal A's TUI or text console. Once `state` is `ready`, copy `endpoint.url`. The actual port may differ if the default port `5000` is busy or you specified `--mcp-server-port -1`.
+Run `mcp_server_status` in Terminal A's TUI or text console. Once `state` is `ready`, copy `endpoint.url`. The actual port may differ if the default port `5000` is busy or you specified `--mcp-port -1`.
 
 In Terminal B, edit `~/.codex/config.toml`. Set `url` to the actual `endpoint.url` with `/mcp` appended, for example:
 
@@ -77,9 +77,9 @@ Check that `CurrentTips` returns the same stage guidance as `current_tips` in Te
 
 ## Ports, Permissions, and Security {#34-ports-permissions-and-security}
 
-- In single mode, `--mcp-server-no-file-tools` omits the file operation group but retains basic `ReadTextFile`, stage, and registered extension tools. It is usable only when the final tool set meets workflow requirements; native client tools do not count as MCP tools.
-- `--mcp-server` additionally exposes the file operation tool group. `--no-write` restricts writes by UCAgent tools; permissions for the client's own file tools must be configured separately.
-- The standalone listener does not require authentication and binds to `127.0.0.1` by default. For remote access, explicitly set `--mcp-server-host` and restrict access at the network layer. When binding to `0.0.0.0`, remote clients must replace `127.0.0.1` in `endpoint.url` with a reachable server address, keeping the actual port and `/mcp` path.
+- In single mode, `--mcp restricted` omits the file operation group but retains basic `ReadTextFile`, stage, and registered extension tools. It is usable only when the final tool set meets workflow requirements; native client tools do not count as MCP tools.
+- `--mcp full` additionally exposes the file operation tool group. `--protect` restricts writes by UCAgent tools; permissions for the client's own file tools must be configured separately.
+- The standalone listener does not require authentication and binds to `127.0.0.1` by default. For remote access, explicitly set `--mcp-host` and restrict access at the network layer. When binding to `0.0.0.0`, remote clients must replace `127.0.0.1` in `endpoint.url` with a reachable server address, keeping the actual port and `/mcp` path.
 - The client URL must match the listener's host, port, and `/mcp` path. If the connection fails, first check UCAgent logs and port usage, then check the client configuration.
 
 MCP calls share the instance's tools and stage rules, though they are separate from Console/HTTP command submissions and do not create runtime API operation IDs. See [Runtime Control](../02_usage/10_runtime_control.md) for how interfaces and cancellation interact.
@@ -92,4 +92,4 @@ Run `stop_mcp_server` in the Console or TUI to stop the standalone MCP listener,
 
 `stop_mcp_server` waits up to five seconds for its background thread to exit. If a tool call is still active, it returns `still shutting down` and holds off releasing the service so you don't accidentally start a duplicate listener. Once active calls wrap up, check status again or rerun `stop_mcp_server`.
 
-Starting the CMD API with `cmd_api_start` leaves MCP running. Press `Ctrl+Q` to detach the task view. Enter `shutdown` to close the execution and its services.
+Starting the CMD API with `cmd_api_start` leaves MCP running. Press `Ctrl+Q` to return to Console. Enter `stop` to close the execution and its services.

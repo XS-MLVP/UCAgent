@@ -18,6 +18,7 @@ from ucagent.runtime.control.commands import CommandResult, completion_base
 from ucagent.runtime.control.controller import ControlError
 from ucagent.runtime.output import StreamBridge
 from ucagent.runtime.session import RuntimeSession
+from ucagent.runtime.task_contracts import TaskUnavailable
 
 
 class Console:
@@ -46,15 +47,29 @@ class Console:
                 return None
             if line.removeprefix("/").partition(" ")[0] == "loop":
                 raise ControlError("unsupported_mode", "Open a Single or Super task to run loop. Enter a message for Global.")
+            if line.removeprefix("/").partition(" ")[0] == "stop":
+                words = line.split()
+                if len(words) != 2 or not line.startswith("/"):
+                    raise ControlError("invalid_argument", "Use /stop TASK_ID to stop one task.")
+                try:
+                    task = sessions.agent_status(words[1], live=False)
+                    return CommandResult("cancel_workflow", sessions.cancel_workflow(
+                        words[1], expected_client_id=task["client_id"]))
+                except (TaskUnavailable, ValueError) as error:
+                    raise ControlError("invalid_target", str(error)) from error
             if line.startswith("/"):
                 line = line[1:]
-            elif line.split(maxsplit=1)[0] not in {"q", "quit", "exit", "shutdown", "stop_tasks", "tui", "clear", "help"}:
+            elif line.split(maxsplit=1)[0] not in {"q", "quit", "exit", "stop_tasks", "tui", "clear", "help"}:
                 return CommandResult("message", sessions.submit_input(line, session_id=self.frontend.session.id))
         name, *tail = line.strip().split(maxsplit=1) or [""]
-        if self.has_operations and name.lower() in {"q", "quit", "exit"}:
+        if name.lower().removeprefix("/") in {"q", "quit", "exit"}:
             if tail:
-                raise ControlError("invalid_argument", "Use q to leave the view or shutdown [force] to close the instance.")
+                raise ControlError("invalid_argument", "Use q without arguments to leave this console.")
             self.detached = True
+            if sessions is not None:
+                self.host.request_shutdown("operator_exit")
+            elif not self.has_operations and hasattr(self.host, "shutdown"):
+                self.host.shutdown()
             return None
         if name in {"tui", "clear"}:
             if tail:
@@ -98,7 +113,8 @@ class Console:
 
     def flush_output(self, *, clear_input=None):
         """Display streamed output and operation results between input keystrokes."""
-        text = self.frontend.drain_output() + (self.frontend.completed_output() if self.has_operations else "")
+        drain = getattr(self.frontend, "drain_console", self.frontend.drain_output)
+        text = drain() + (self.frontend.completed_output() if self.has_operations else "")
         if not text:
             return False
         self.frontend.record_console_output(text)
@@ -211,7 +227,7 @@ class Console:
                     self.output.write("\n")
                     return text + "\n"
                 if value == b"\x03":
-                    if not self.has_operations or not self.frontend.cancel_foreground():
+                    if not hasattr(self.frontend, "cancel_foreground") or not self.frontend.cancel_foreground():
                         text, cursor = "", 0
                         decoder.reset()
                 elif value in (b"\x7f", b"\x08"):
@@ -299,10 +315,11 @@ class Console:
             self.frontend.release_startup()
         try:
             while self.host.snapshot()["instance"] in {"ready", "closing"}:
-                prompt = "(closing: shutdown=status, shutdown force=terminate) " if self.host.snapshot()["instance"] == "closing" else self.frontend.prompt
+                prompt = "(closing: stop for status, q to leave) " if self.host.snapshot()["instance"] == "closing" else self.frontend.prompt
                 self.prompt = prompt
                 line = self._readline(prompt)
                 if not line:
+                    self.detached = True
                     return
                 self.frontend.record_console_command(line.strip())
                 try:

@@ -234,10 +234,10 @@ class CommandRegistry:
             readable = {"help", "status", "task_status", "task_detail", "current_tips", "mission_info",
                         "stage_outcome", "stage_file_content", "stage_cfile_content", "changed_files",
                         "list_checkers", "tool_list", "tool_timeout_list", "messages_info", "messages_print",
-                        "get_sys_tips", "short_prompt_list", "list_rw_paths", "config_detail", "show_web_session",
+                        "get_sys_tips", "short_prompt_list", "list_rw_paths", "config_detail", "config_explain", "show_web_session",
                         "logo_and_version", "pause_status", "hmcheck_cstat", "hmcheck_list", "lmcheck_plist",
                         "lmcheck_flist", "mcp_server_status", "cmd_api_status", "master_api_status",
-                        "terminal_api_status", "connect_master_list", "pwd", "ls", "quit", "shutdown"}
+                        "terminal_api_status", "connect_master_list", "pwd", "ls", "quit", "stop"}
             if spec.name not in readable:
                 raise ControlError("closing", "Runtime is closing; new mutations are unavailable.")
         token = COMMAND_ORIGIN.set((session.id, line, session.foreground))
@@ -466,6 +466,8 @@ def create_registry(controller: Controller, *, executors=None) -> CommandRegistr
                     arguments=(Argument("force", "force", False, choices=("force",)),), handler=c.render_template),
         CommandSpec("config_detail", "Read resolved configuration.", arguments=(Argument("key", default=None),),
                     handler=c.config_detail, completion="config"),
+        CommandSpec("config_explain", "Explain public task settings and their sources.",
+                    arguments=(Argument("key", default=None),), handler=c.config_explain),
         CommandSpec("workflow_message", "Queue guidance at the next workflow planning boundary.",
                     arguments=(Argument("message", "text", rest=True),), handler=c.workflow_message),
         CommandSpec("workflow_recovery", "Read the pause reason, budgets and available recovery actions.", handler=c.workflow_recovery),
@@ -474,7 +476,10 @@ def create_registry(controller: Controller, *, executors=None) -> CommandRegistr
         CommandSpec("show_web_session", "Read web session launch metadata.", handler=c.show_web_session),
         CommandSpec("logo_and_version", "Read product identity and version.", handler=c.logo_and_version),
     )
+    global_session = getattr(controller.agent, "global_service", None) is not None
     for spec in specs + DEFERRED_COMMANDS:
+        if spec.name == ("stop" if global_session else "stop_tasks"):
+            continue
         registry.register(spec)
     return registry
 
@@ -498,9 +503,8 @@ DEFERRED_COMMANDS = (
                 (Argument("command", "raw", rest=True),), completion="shell"),
     CommandSpec("cmd_timeout", "Read or set shell idle timeout (seconds or off).", "operations", (Argument("timeout", default=None),)),
     CommandSpec("sleep", "Wait with cooperative cancellation.", "operations", (Argument("seconds", "float"),)),
-    CommandSpec("quit", "Leave this terminal view. Use shutdown to close the instance.", "view", aliases=("q", "exit")),
-    CommandSpec("shutdown", "Close the instance. Optional force skips remaining cleanup.", "host",
-                (Argument("force", "force", False, choices=("force",)),)),
+    CommandSpec("quit", "Leave this view. Closing a task terminal keeps its execution alive.", "view", aliases=("q", "exit")),
+    CommandSpec("stop", "Stop the current task gracefully and save progress.", "host"),
     CommandSpec("stop_tasks", "Stop all queued, preparing or running verification tasks, or one task by task-N ID.", "services",
                 (Argument("task_id", default=None),)),
     CommandSpec("skip_stage", "Skip a future stage under mutation coordination.", "stages", (Argument("index", "int"),)),
@@ -569,9 +573,9 @@ def validate_backend_services(cfg, model_requested, start_mcp):
     backend_class = get_backend_class(cfg)
     managed = backend_class.capabilities.managed_sessions
     if model_requested and backend_class.requires_mcp and not start_mcp and not managed:
-        raise ValueError(f"backend={cfg.agent.backend.key_name!r} requires '--mcp-server' or '--mcp-server-no-file-tools': "
+        raise ValueError(f"backend={cfg.agent.backend.key_name!r} requires '--mcp full' or '--mcp restricted': "
                          "command-line backends communicate with UCAgent through MCP; "
-                         "enable '--mcp-server' for the full configured tool set. Use '--mcp-server-no-file-tools' "
+                         "enable '--mcp full' for the full configured tool set. Use '--mcp restricted' "
                          "only when the workflow does not require file tools.")
 
 

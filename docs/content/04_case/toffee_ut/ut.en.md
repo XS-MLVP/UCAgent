@@ -30,11 +30,11 @@ Scoped tasks track progress separately from the full workflow while sharing proj
 The command below launches the default workflow—add `--config` as needed for your scope and original project settings. To enable automatic failure reproduction after delivery, [configure follow-up](options.md#case-followup) before launching.
 
 ```bash
-ucagent toffee-ut /abs/workspace MyDUT --output ut_project \
-  --agent-mode single --backend opencode --no-embed-tools --tui --loop
+ucagent run MyDUT --root /abs/workspace --app toffee-ut --output ut_project \
+  --single --backend opencode --embed-tools off --ui tui --loop
 ```
 
-For the repository example, resume with `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'` along with the [original Make overrides](../../02_usage/15_workspaces.md). Check the phases that executed:
+For the repository example, resume with `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--ui tui --loop'` along with the [original Make overrides](../../02_usage/15_workspaces.md). Check the phases that executed:
 
 | Phase | What to check |
 | --- | --- |

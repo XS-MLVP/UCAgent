@@ -13,11 +13,11 @@ Use `toffee-ut:fix` to check whether a candidate RTL change eliminates a confirm
 This workflow runs in the numbered directory of a prepared Single UT task. Stop the previous instance and fill in your single-task workspace, DUT name, project directory, and CASE ID (for a CASE from Global, [locate the task workspace](project.md#from-global) first). Automated patching requires UCAgent-managed [OpenCode](../../01_start/00_installation.md#3-configure-the-model-backend) or LangChain so edits remain scoped. The final `--override` grants permission to edit the isolated copy:
 
 ```bash
-ucagent /abs/workspace MyDUT --output ut_project \
-  --application toffee-ut:fix \
+ucagent run --standalone /abs/workspace --dut MyDUT --output ut_project \
+  --app toffee-ut:fix \
   --override "runtime_options.ut_review_cases=['BUG-001-CASE-001']" \
   --override "runtime_options.ut_authorize_fix=True" \
-  --agent-mode single --backend opencode --no-embed-tools --tui --loop
+  --single --backend opencode --embed-tools off --ui tui --loop
 ```
 
 The agent uses `ReviewUTCase` to inspect the selection. If an `accepted_fix` already exists, it reuses that record; otherwise it edits the isolated candidate, rebuilds from the original recipe, and reruns the selected node using the original assertion and seed. Make sure any missing permissions or build inputs are resolved before starting.

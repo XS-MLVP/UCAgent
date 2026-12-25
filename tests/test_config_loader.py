@@ -27,7 +27,7 @@ class TestConfigLoader(unittest.TestCase):
         config = load_yaml_with_env_vars(config_path)
         default_env = {
             key: value
-            for item in config["launch"]["default_env"]
+            for item in config["deployment"]["default_env"]
             if isinstance(item, dict)
             for key, value in item.items()
         }
@@ -47,7 +47,7 @@ class TestConfigLoader(unittest.TestCase):
         self.assertEqual(configured["common"]["agent"]["conversation_summary"]["model_context_size"], 64000)
         self.assertEqual(configured["common"]["agent"]["openai"]["max_tokens"], 8000)
         launch_keys = {item if isinstance(item, str) else next(iter(item))
-                       for item in configured["launch"]["default_env"]}
+                       for item in configured["deployment"]["default_env"]}
         self.assertTrue(overrides.keys().isdisjoint(launch_keys))
 
     def test_model_env_substitution_preserves_quoted_yaml_strings(self):
@@ -237,26 +237,20 @@ plain_text: not enabled
         self.assertEqual(data['plain_text'], 'not enabled')
 
     def test_nested_dotted_config_paths_are_resolved_from_current_node(self):
-        cfg = Config({
-            "launch": {
-                "default_args": {
-                    "launch_mode": ["process"],
-                },
-            },
-        })
+        cfg = Config({'deployment': {'launch_mode': ['process']}})
 
-        cfg.set_value("launch.default_args.launch_mode", "docker_swarm")
+        cfg.set_value("deployment.launch_mode", "docker_swarm")
 
-        self.assertEqual(cfg.get_value("launch.default_args.launch_mode"), "docker_swarm")
+        self.assertEqual(cfg.get_value("deployment.launch_mode"), "docker_swarm")
 
     def test_repeated_cli_overrides_keep_order(self):
         argv = [
             "ucagent.py",
-            "--as-master",
+            "master",
             "--override",
-            "launch.default_args.launch_mode='docker_swarm'",
+            "deployment.launch_mode='docker_swarm'",
             "--override",
-            "launch.cluster.image='123123123'",
+            "deployment.cluster.image='123123123'",
         ]
 
         with mock.patch("sys.argv", argv):
@@ -265,8 +259,8 @@ plain_text: not enabled
         self.assertEqual(
             args.override,
             [
-                {"launch.default_args.launch_mode": "docker_swarm"},
-                {"launch.cluster.image": "123123123"},
+                {"deployment.launch_mode": "docker_swarm"},
+                {"deployment.cluster.image": "123123123"},
             ],
         )
 
@@ -285,17 +279,17 @@ plain_text: not enabled
     def test_repeated_keys_across_cli_overrides_keep_order(self):
         argv = [
             "ucagent.py",
-            "--as-master",
+            "master",
             "--override",
-            "a.b=x",
+            "a.b=+x",
             "--override",
-            "a.b=",
+            "a.b=+y",
         ]
-
         with mock.patch("sys.argv", argv):
             args = get_args()
-
-        self.assertEqual(args.override, [{"a.b": "x"}, {"a.b": ""}])
+        self.assertEqual(args.override, [{"a.b": "+x"}, {"a.b": "+y"}])
+        with self.assertRaisesRegex(ValueError, "Conflicting explicit values"):
+            get_args(["master", "--override", "a.b=x,a.b="])
 
     def test_set_values_applies_override_list_in_order(self):
         cfg = Config({
@@ -524,7 +518,7 @@ plain_text: not enabled
             ["base.yaml", "extra.yaml", "new.yaml"],
         )
 
-    def test_yaml_include_supports_absolute_paths_and_cwd_fallback(self):
+    def test_yaml_include_supports_absolute_paths_and_declaring_directory(self):
         old_cwd = os.getcwd()
         with tempfile.TemporaryDirectory() as temp_dir:
             configs_dir = os.path.join(temp_dir, "configs")
@@ -548,7 +542,7 @@ plain_text: not enabled
             with open(target_file, "w", encoding="utf-8") as handle:
                 handle.write(
                     "include:\n"
-                    "  - shared.yaml\n"
+                    "  - ../shared.yaml\n"
                     f"  - {absolute_include_file}\n"
                     "from_main:\n"
                     "  value: main\n"

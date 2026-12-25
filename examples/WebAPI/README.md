@@ -6,7 +6,7 @@ UCAgent 内置了两套独立的 Web API 服务，均基于 FastAPI + uvicorn，
 | 服务 | 命令 | 默认地址 | 用途 |
 |------|------|---------|------|
 | **CMD API** | `cmd_api_start` | `http://127.0.0.1:8765` | 单 Agent 控制与查询 |
-| **Master API** | `master_api_start` | `0.0.0.0:8800` | 多 Agent 集中管理；本机浏览器访问 `http://127.0.0.1:8800` |
+| **Master API** | `master_api_start` | `127.0.0.1:8800` | 多 Agent 集中管理；本机浏览器访问 `http://127.0.0.1:8800` |
 
 ---
 
@@ -24,10 +24,10 @@ cmd_api_start --sock none              # 仅 TCP，不启用 Socket
 cmd_api_start --no-tcp                 # 仅 Unix Socket
 ```
 
-也可用 `--export-cmd-api` 随 Agent 启动。在本仓库根目录执行以下命令。
+也可用 `--cmd-api` 随 Agent 启动。在本仓库根目录执行以下命令。
 
 ```bash
-ucagent toffee-ut output/webapi_Adder Adder --source examples/Adder --human --no-loop --override runtime_options.agent_model_enabled=False --export-cmd-api
+ucagent run examples/Adder --root output/webapi_Adder --app toffee-ut --ui console --no-loop --override runtime_options.agent_model_enabled=False --cmd-api
 ```
 
 记录启动时打印的完整任务目录和 `cmd_api` 地址。以下示例以 `output/webapi_Adder/task-1@Adder@toffee-ut@ut` 为例，请替换为实际路径。后文的 `8765` 也换成实际端口，按配置提供认证。已有实例运行时直接使用该服务。重新启动前先停止该执行并确认已退出。
@@ -113,11 +113,11 @@ Agent C ──┘                                         │
 
 ### 启动 Master
 
-在独立实例的终端中运行以下命令。受管子任务不能再启动 Master，请在管理根使用 `--as-master`。
+在独立实例的终端中运行以下命令。受管子任务不能再启动 Master，请在管理根使用 `master`。
 
 ```
-master_api_start                       # 默认 0.0.0.0:8800 + Unix Socket
-master_api_start 0.0.0.0 9900          # 自定义端口
+master_api_start                       # 默认 127.0.0.1:8800 + Unix Socket
+master_api_start 127.0.0.1 9900          # 自定义端口
 master_api_start --sock none           # 仅 TCP
 master_api_start --no-tcp              # 仅 Unix Socket
 master_api_start --timeout 60          # 心跳超时阈值改为 60 秒（默认 30）
@@ -128,13 +128,13 @@ master_api_start --timeout 60          # 心跳超时阈值改为 60 秒（默�
 ```bash
 
 # 最简：管理目录默认持久保存到 ./workspace，不需要 DUT
-ucagent --as-master
+ucagent master
 
 # 指定监听地址
-ucagent --as-master 0.0.0.0:9900
+ucagent master --listen 127.0.0.1:9900
 
 # 选择独立的管理目录
-ucagent web_management --as-master
+ucagent master web_management
 ```
 
 > 在 **Launch** 创建 Single 或 Multi 任务。**Task** 自动展示同一管理根下已执行的编号 Single 和 Global 启动的 Super。CLI 和 Web 的目录与恢复规则见[任务工作区](../../docs/content/02_usage/15_workspaces.md)，操作步骤见[Web Master 指南](../../docs/content/02_usage/07_web_master.md)。
@@ -190,11 +190,11 @@ connect_master_to 127.0.0.1 --id my-agent # 指定 Agent ID
 命令行参数形式（启动 UCAgent 时自动连接）：
 
 ```bash
-ucagent toffee-ut output/webapi_Adder/task-1@Adder@toffee-ut@ut Adder --human --no-loop --override runtime_options.agent_model_enabled=False \
-  --master 192.168.1.10:8800
+ucagent run --standalone output/webapi_Adder/task-1@Adder@toffee-ut@ut --dut Adder --app toffee-ut --ui console --no-loop --override runtime_options.agent_model_enabled=False \
+  --connect-master 192.168.1.10:8800
 ```
 
-使用注册密钥时，写成 `--master host[:port] access_key`，控制台对应 `connect_master_to host [port] --key access_key`。
+使用注册密钥时，写成 `--connect-master HOST:PORT --connect-key-file ./registration.key`，控制台对应 `connect_master_to host [port] --key access_key`。
 
 断开连接：
 
@@ -202,7 +202,7 @@ ucagent toffee-ut output/webapi_Adder/task-1@Adder@toffee-ut@ut Adder --human --
 connect_master_close
 ```
 
-**删除后重连**：如果 Agent 被手动取消注册，再执行 `connect_master_to` 或重启并传入 `--master`，客户端会显式重新注册。
+**删除后重连**：如果 Agent 被手动取消注册，再执行 `connect_master_to` 或重启并传入 `--connect-master`，客户端会显式重新注册。
 
 ---
 
@@ -227,7 +227,7 @@ Master 服务端会在终端打印带时间戳的运行日志：
 
 ```bash
 # 启动 Agent 并自动开启 CMD API
-ucagent toffee-ut output/webapi_Adder/task-1@Adder@toffee-ut@ut Adder --human --no-loop --override runtime_options.agent_model_enabled=False --export-cmd-api
+ucagent run --standalone output/webapi_Adder/task-1@Adder@toffee-ut@ut --dut Adder --app toffee-ut --ui console --no-loop --override runtime_options.agent_model_enabled=False --cmd-api
 
 # 另一个终端：查询 Mission 进度
 curl http://127.0.0.1:8765/api/mission
@@ -240,13 +240,16 @@ curl -X POST http://127.0.0.1:8765/api/cmd \
 
 ### 场景 B：多机分布式，统一监控
 
+仅在受信网络中开放监听。先在管理机准备 `master.password`，在验证机准备 `cmd.password`，两端使用相同的 `registration.key`。各文件只写一行非空内容，并限制读取权限。
+
 ```bash
 # 机器 A：启动监听 8800 的 Master，保护管理页面和注册接口
-ucagent --as-master 0.0.0.0:8800 --as-master-password your-password --as-master-key your-key
+ucagent master --listen 0.0.0.0:8800 --password-file ./master.password --key-file ./registration.key
 
 # 每台验证机用各自准备好的工作区连接 Master；替换地址为机器 A 的实际地址
-ucagent toffee-ut output/webapi_Adder/task-1@Adder@toffee-ut@ut Adder --human --no-loop --override runtime_options.agent_model_enabled=False \
-  --export-cmd-api '0.0.0.0:8765 child-password' --master 192.168.1.10:8800 your-key
+ucagent run --standalone output/webapi_Adder/task-1@Adder@toffee-ut@ut --dut Adder --app toffee-ut --ui console --no-loop --override runtime_options.agent_model_enabled=False \
+  --cmd-api --cmd-listen 0.0.0.0:8765 --cmd-password-file ./cmd.password \
+  --connect-master 192.168.1.10:8800 --connect-key-file ./registration.key
 
 # 在浏览器打开面板
 # http://192.168.1.10:8800/
@@ -256,7 +259,7 @@ ucagent toffee-ut output/webapi_Adder/task-1@Adder@toffee-ut@ut Adder --human --
 
 ```bash
 # 在独立框架实例中自行管理服务
-ucagent output/webapi_standalone Adder --override applications=[] --human --no-loop --override runtime_options.agent_model_enabled=False \
+ucagent run --standalone output/webapi_standalone --dut Adder --override applications=[] --ui console --no-loop --override runtime_options.agent_model_enabled=False \
   --icmd "master_api_start" --icmd "connect_master_to 127.0.0.1"
 
 # 或分两步在 UCAgent 终端输入

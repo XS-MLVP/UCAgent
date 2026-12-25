@@ -5,7 +5,7 @@ Global is the workflow orchestration session for a management root. Use it to br
 
 Each task selects Single or Multi independently. `StartWorkflowTask` defaults to `agent_mode="multi"` and accepts `agent_mode="single"`. See [Task lifecycle](00_lifecycle.md) for pause, resume and acceptance.
 
-Start `ucagent global` in a terminal. `--agent-mode` and Make’s `GLOBAL_AGENT_MODE` select only the first workflow, defaulting to Multi. The session can start idle and subsequent requests choose their own modes. `--backend` and `GLOBAL_BACKEND` select the Global backend alone. Use `common.agent` for shared defaults and [role settings](11_multi_agent.md#configuration-scopes-and-precedence) for individual executors.
+Start `ucagent global` in a terminal. `--single` / `--multi` and Make’s `GLOBAL_AGENT_MODE` select only the first workflow, defaulting to Multi. The session can start idle and subsequent requests choose their own modes. `--backend` and `GLOBAL_BACKEND` select the Global backend alone. Use `common.agent` for shared defaults and [role settings](11_multi_agent.md#configuration-scopes-and-precedence) for individual executors.
 
 ## Startup and Input
 
@@ -13,8 +13,10 @@ Follow the [installation guide](../01_start/00_installation.md) for the PyPI rel
 
 From the project directory containing `Adder/`, start Global:
 
+Use `ucagent global --message "List tasks" --once` to exit after one turn. `ucagent global --start Adder --once` exits after Master confirms submission. The task continues under Master. Use `--exit-on-completion` to wait for task completion and result delivery.
+
 ```bash
-ucagent global --backend opencode --tui --log
+ucagent global --backend opencode --ui tui --log
 ```
 
 By default this creates or opens the [task workspace](15_workspaces.md) under `./workspace`. Start by asking:
@@ -25,15 +27,15 @@ When submitting a task, specify your goal, input directory and application. For 
 
 > Use ToffeeUT to verify Adder/ in the launch directory. Run tests against the requirements in README.md. Tell me where the report is and which requirements remain unverified.
 
-With an explicit DUT and workflow, Global can submit the first task immediately. Omit `--agent-mode single` to use Multi for that task.
+With an explicit DUT and workflow, Global can submit the first task immediately. Omit `--single` to use Multi for that task.
 
 ```bash
-ucagent global workspace Adder --application toffee-ut:ut --source Adder --agent-mode single --tui
+ucagent global --root workspace --dut Adder --app toffee-ut:ut --start Adder --single --ui tui
 ```
 
-`--loop-msg` supplies instructions for that task or starts a conversation when no workflow is selected. Global normally waits for further requests. `--exit-on-completion` exits after the results have been checked and the final response delivered. A failed task yields a nonzero exit code.
+`--message` supplies instructions for that task or starts a conversation when no workflow is selected. Global normally waits for further requests. `--exit-on-completion` exits after the results have been checked and the final response delivered. A failed task yields a nonzero exit code.
 
-In a source checkout use `make global GLOBAL_BACKEND=opencode`. `GLOBAL_DUT` and `GLOBAL_TASK_WORKFLOW` select the first task. `GLOBAL_WORKFLOW` limits the session catalog. Use `GLOBAL_UI=--human` for Console and `WORKSPACE=workspace_B` for another project. `make global_help` lists the other options.
+In a source checkout use `make global GLOBAL_BACKEND=opencode`. `GLOBAL_DUT` and `GLOBAL_TASK_WORKFLOW` select the first task. `GLOBAL_WORKFLOW` limits the session catalog. Use `GLOBAL_UI='--ui console'` for Console and `WORKSPACE=workspace_B` for another project. `make global_help` lists the other options.
 
 Global asks Master to prepare and execute the task; select the task in the sidebar to follow progress. ToffeeUT reports and run evidence live under `ut_project/` in that workspace (see [Result Analysis](../01_start/06_summary.md)), while other ToffeeUT workflows and existing-project steps are covered in the [ToffeeUT user guide (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md). For direct CLI submission or Make in a source checkout, see [Multi-Agent Startup](11_multi_agent.md).
 
@@ -57,7 +59,6 @@ management:
   resources: {simulator: 1}
   max_parallel_supers: 5
   max_runs_per_request: 30
-launch:
   catalog:
     application_selectors: []
     allowed_workflows: [toffee-ut:ut]
@@ -67,7 +68,7 @@ launch:
       super:
         agent: {}
         delegation: {max_parallel_subs: 2}
-        launch: {no_embed_tools: null}
+        execution: {embed_tools: auto}
       max_attempts: 2
       preparation_timeout: 900
       resources: [simulator]
@@ -77,26 +78,32 @@ global:
     max_runs_per_request: 12
 ```
 
-- `launch.catalog.allowed_workflows` applies to both Web and Global. `global.policy.allowed_workflows` can narrow the session further. An empty list adds no restriction. Disjoint nonempty lists yield an empty catalog.
+- `management.catalog.allowed_workflows` applies to both Web and Global. `global.policy.allowed_workflows` can narrow the session further. An empty list adds no restriction. Disjoint nonempty lists yield an empty catalog.
 - `management` sets root ceilings. `global.policy` can only reduce session Super concurrency and starts per request. This example allows two concurrent Supers and twelve starts per request. Single launches also count toward the request budget.
-- Both modes use the profile’s `task`, resources and retry settings. Only Multi applies `super`. Direct CLI Multi uses an empty profile with a default failure limit of 2. The bundled `standard` sets 10 and the example explicitly sets 2.
-- Startup discovers installed plugins, repository plugins, and plugins in `plugin.search_paths`. `launch.catalog.application_selectors` can explicitly select sources and resolve name conflicts. Catalog discovery imports plugin declarations without activating business tools or stages; configure only trusted plugin paths. One plugin's loading failure does not prevent using others.
+- Both modes use the profile’s `task`, resources and retry settings. Single applies `single` and Multi applies `super`. Direct CLI Multi uses an empty profile with a default failure limit of 2. The bundled `standard` sets 10 and the example explicitly sets 2.
+- Startup discovers installed plugins, repository plugins, and plugins in `plugin.search_paths`. `management.catalog.application_selectors` can explicitly select sources and resolve name conflicts. Catalog discovery imports plugin declarations without activating business tools or stages; configure only trusted plugin paths. One plugin's loading failure does not prevent using others.
 - The catalog uses `application-ID:workflow-name` references and lists purposes, inputs, outputs, preparation parameters, and reasons for unavailability. The UCAgent wheel bundles ToffeeUT; plugins such as Formal must be installed or available in configured search paths. Restart Global after adding plugins to discover them.
-- A profile uses `super.agent` for execution overrides, `super.delegation` for scheduling and `super.launch` for launch behavior. Omitted fields inherit. See [configuration scopes](11_multi_agent.md#configuration-scopes-and-precedence).
-- Operators define `launch.profiles`. Global selects a profile name rather than supplying arbitrary shell commands, argv, or configuration overrides. Catalog queries do not return secret profile values.
-- Child configuration precedence is `launch.target_configs[workflow]`, the profile's `config`, then Global's launch configuration. CLI task overrides, output directory, and explicit Skill switches pass to children. The framework fixes launch mode and process identity.
-- `super.launch.no_embed_tools: null` selects tool paths according to backend capabilities; `true` forces external tools. When MCP is needed, it listens on a dynamically allocated local port.
+- A profile uses `super.agent` for execution overrides, `super.delegation` for scheduling and `super.execution` for launch behavior. Omitted fields inherit. See [configuration scopes](11_multi_agent.md#configuration-scopes-and-precedence).
+- Operators define `management.profiles`. Global selects a profile name rather than supplying arbitrary shell commands, argv, or configuration overrides. Catalog queries do not return secret profile values.
+- Global selects the first declared task file from `management.target_configs[workflow]`, the profile's `config`, `management.task_config` and the bound project file. With `--start SOURCE`, `--output`, `--skills`, `--no-skills` and `--skill-path` apply to that initial task.
+- With `super.execution.embed_tools: auto`, the backend determines whether to enable embedding tools. Set `"off"` to disable them. MCP uses a dynamically allocated local port when required.
 - `max_parallel_supers` limits Supers preparing or executing concurrently. A profile's `super.delegation.max_parallel_subs` limits Subs for that Super.
 - Profile `resources` consume capacity of the same name. For example, a simulator capacity of 1 serializes Single and Multi tasks requesting it.
 - `max_runs_per_request` limits launches for one user request and subsequent launches triggered by its results; retries also consume this budget. `max_attempts` permits the initial execution plus retries up to that total in a failure sequence. Operator cancellation and reconnecting do not count as failures. Reconnecting does not consume launch budget; relaunch does not erase previous failure consumption.
-- The management root defaults to `workspace/` under the launch directory. Set it using a positional argument or `WORKSPACE`. It stores runtime state separately from DUT sources. Source discovery searches the management root and the initial launch directory. A nonempty `management.workspace_roots` replaces the additional roots. Relative paths resolve against the management root.
+- The management root defaults to `workspace/` under the launch directory. Use `--root DIR` on the CLI or `WORKSPACE` with Make. It stores runtime state separately from DUT sources. Source discovery searches the management root and the initial launch directory. A nonempty `management.workspace_roots` replaces the additional roots. Relative paths resolve against the management root.
 - Global reopens the session at `global/.ucagent/`. Master owns task identities and accepted evidence across conversations.
 
 ### Default Session, Continuation, and Automatic Exit
 
 Reopening Global restores task references, request states, and recent user/assistant messages. Any interrupted model call is marked `interrupted` without replaying its tool calls (full backend-private model memory is not guaranteed to survive). One Master owns each management database, and one Global controller owns each management root.
 
-Use `--task-name Adder`, `GLOBAL_TASK_NAME=Adder` or `StartWorkflowTask(task_name="Adder", …)` to set a custom name. A new name starts independent work, and a repeated name resumes compatible work. An occupied name with a conflicting task identity is rejected. Without a name, Global uses its standard reuse rules. Use the ID from `ListAgents` to control the task. See [Task Workspaces](15_workspaces.md) for directory naming.
+Enter `q` on Global home to return to Console. Enter `q` in the launching Console to close this controller and stop automatic follow-up. The terminal lists visible running Singles and Supers. Accepted tasks continue. Leaving an attached Console only disconnects that client.
+
+**Offline notifications** cover stage issues, requests for input and their outcomes. Managed tasks save these facts locally until Master acknowledges durable storage. Master deduplicates them by execution and event and records exit and verification results. While Global is offline, Super can schedule authorized work. Decisions that need approval still wait. Use Web or attach to the task to intervene.
+
+Reopen Global on the same root without repeating the first task’s `--start` and `--dut`. Global reconciles current state first, then collects important changes for linked tasks within current permissions and advances its cursor after saving the inbox. Expired requests and previous executions are informational only. Check interrupted turns before issuing fresh instructions. Ordinary output stays in task history. Deleting the task removes its Master notification records.
+
+Use `--name Adder`, `GLOBAL_TASK_NAME=Adder` or `StartWorkflowTask(task_name="Adder", …)` to set a custom name. A new name starts independent work, and a repeated name resumes compatible work. An occupied name with a conflicting task identity is rejected. Without a name, Global uses its standard reuse rules. Use the ID from `ListAgents` to control the task. See [Task Workspaces](15_workspaces.md) for directory naming.
 
 Tasks are visible within the authorized catalog and source roots. `AgentStatus(task_id, view="message")` or `view="console"` returns up to 8,192 recent characters. Only Single and Multi tasks linked to this session and request count toward its budget, result notifications and automatic exit. Viewing a manual task does not grant the model control.
 
@@ -131,7 +138,7 @@ Queued launch declarations are stored as private Master launch material. Configu
 
 ## Terminal Interface and Navigation
 
-Global sessions are terminal-only. They do not support `--web-console`, `--web-terminal` or `terminal_api_start`. `ucagent attach` connects to the local controller or browses the saved task tree after normal shutdown. A forced exit may leave only the initial snapshot and partial output. Web Master lists same-root Singles and Supers and provides access to Subs through their Super.
+Global sessions are terminal-only. They do not support `--ui web`, `--web-terminal` or `terminal_api_start`. `ucagent attach` connects to the local controller or browses the saved task tree after normal shutdown. A forced exit may leave only the initial snapshot and partial output. Web Master lists same-root Singles and Supers and provides access to Subs through their Super.
 
 Global's TUI centers on conversation, with a sidebar showing Single, Super and Sub, workflows, and execution status. The main conversation shows user input, model messages, and thinking/reasoning text published by the backend. Tool and framework logs, preparation output, operation results such as `global_message: succeeded`, and delivery notices stay out of Messages. Global request failures appear in the separate attention bar; live events remain available in Console/API. Explicit `/help` and other interface commands still render their requested replies. Selecting an Agent opens its detailed messages instead of mixing all child tool output into the main conversation.
 
@@ -164,7 +171,6 @@ Console retains scrolling and following. `clear` / Shift-Right clears only the d
 | `/resume TASK_ID [options]` | Restart an exited Super. See [restart rules](00_lifecycle.md#super-resume) |
 | `/help` | Show Global interface commands |
 | `q`, `quit`, `exit` or `Ctrl+Q` | Leave the view. Commands also accept a leading `/`. A detail page returns to its parent. |
-| `/shutdown` | Close the local Global controller. Managed tasks continue. |
 | Escape or `/back` | Return to the parent Agent page; first close help, completion, or Console paging mode |
 | Ctrl-Left/Right or Ctrl-H/L | Resize Global columns; resize columns on Super/Sub pages |
 | Ctrl-Up/Down or Ctrl-K/J | Resize rows on Super/Sub pages |
@@ -176,13 +182,13 @@ The Super page accepts registered Console commands such as `status` and `task_st
 
 ## Viewing from Another Terminal
 
-Pass a Single or Super task directory, or use its management root with `--agent`. The root alone opens the Global view. Copy task and Sub IDs from the Agent tree.
+Use `attach TASK --root DIR` or `attach --path TASK_DIR` for Single or Super. Use `attach --path ROOT` for the Global view. Copy task and Sub IDs from the Agent tree.
 
 ```bash
-ucagent attach workspace/task-1@Adder@toffee-ut@ut
-ucagent attach workspace
-ucagent attach workspace --agent task-1
-ucagent attach workspace --agent task-1 --sub stage-001-prepare-sub-001
+ucagent attach --path workspace/task-1@Adder@toffee-ut@ut
+ucagent attach --path workspace
+ucagent attach task-1 --root workspace
+ucagent attach task-1 --root workspace --sub stage-001-prepare-sub-001
 ```
 
 Closing the attached TUI leaves the controller running. Use `--execution CLIENT_ID` to select a saved managed execution. Add `--sub SUB_ID --attempt 2` to select a specific Sub attempt. Attempts start at 1. Global limits the visible tasks to its workflow catalog and source roots.
@@ -263,7 +269,7 @@ Managed process capture keeps bounded startup diagnostics. Multi CLI execution c
 - **Super and Sub pages**: Super keeps the Mission / Messages / Console layout and places an execution status card above Messages—expanding pause reasons, planning usage, and available actions while distinguishing Agent reports, runtime condition checks, and call evidence (the budget dialog applies explicit increments only on submission, and human review keeps its approval and revision checks). Sub shows only its assigned stages, own tool stats, tool-result bodies, and Console, offering a direct link back to the parent Super once an attempt finishes (text typed in Sub's input box goes to Super as guidance).
 - **Snapshots and sorting**: Sub lists and history pages sort by stage, start time, and Sub sequence (`previous run` marks earlier runs). Normal completion drains Subs and saves a final presentation snapshot, making ended details read-only and stopping their clocks; periodic snapshots are also saved mid-run so abnormal exits display the last valid snapshot with a notice that the final one is unavailable (completed Subs keep their results while unfinished ones show `cancelled` or `interrupted`; snapshots never replace acceptance evidence).
 
-Use `/continue TASK_ID` for a live Super. After exit, use `/resume TASK_ID`, for example `/resume task-1 --force-stage-index 0 --max-subs 3`. Supply guidance in the tool’s `message` argument. Budget grants and formal reviews remain on the [Super operator controls](11_multi_agent.md#issue-categories-pausing-and-recovery).
+Use `/continue TASK_ID` for a live Super. After exit, use `/resume TASK_ID`, for example `/resume task-1 --from-stage 0 --max-subs 3`. Supply guidance in the tool’s `message` argument. Budget grants and formal reviews remain on the [Super operator controls](11_multi_agent.md#issue-categories-pausing-and-recovery).
 
 
 ## Long Runs and History Queries

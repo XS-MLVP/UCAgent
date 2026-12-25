@@ -10,39 +10,39 @@ PYTHON ?= python3
 GLOBAL_PYTHON ?= $(if $(wildcard $(ROOT_DIR)/.venv/bin/python),$(ROOT_DIR)/.venv/bin/python,$(PYTHON))
 GLOBAL_UCAGENT ?= $(GLOBAL_PYTHON) "$(ROOT_DIR)/ucagent.py"
 WORKSPACE ?= $(CURDIR)/workspace
-GLOBAL_CONFIG ?= $(ROOT_DIR)/config.yaml
-GLOBAL_UI ?= --tui
+GLOBAL_CONFIG ?=
+GLOBAL_UI ?= --ui tui
 
 # Other GLOBAL_* variables are optional; see global_help for their purpose.
 WORKSPACE_ABS = $(abspath $(WORKSPACE))
 GLOBAL_AGENT_MODE ?= multi
-GLOBAL_LAUNCH = $(GLOBAL_UCAGENT) global "$(WORKSPACE_ABS)/" $(if $(GLOBAL_DUT),"$(GLOBAL_DUT)") \
-	--agent-mode $(GLOBAL_AGENT_MODE) --log --config "$(GLOBAL_CONFIG)" \
-	$(if $(GLOBAL_APPLICATION),--override 'launch.catalog.application_selectors=["$(GLOBAL_APPLICATION)"]') \
+GLOBAL_LAUNCH = $(GLOBAL_UCAGENT) global --root "$(WORKSPACE_ABS)/" $(if $(GLOBAL_DUT),--start "$(or $(GLOBAL_SOURCE),$(GLOBAL_DUT))" --dut "$(GLOBAL_DUT)" --$(GLOBAL_AGENT_MODE)) \
+	--log $(if $(GLOBAL_CONFIG),--config "$(GLOBAL_CONFIG)") \
+	$(if $(GLOBAL_APPLICATION),--override 'management.catalog.application_selectors=["$(GLOBAL_APPLICATION)"]') \
 	$(if $(GLOBAL_WORKFLOW),--override 'global.policy.allowed_workflows=["$(GLOBAL_WORKFLOW)"]') \
-	$(if $(GLOBAL_TASK_NAME),--task-name "$(GLOBAL_TASK_NAME)") \
-	$(if $(GLOBAL_TASK_WORKFLOW),--application $(GLOBAL_TASK_WORKFLOW)) \
+	$(if $(GLOBAL_TASK_NAME),--name "$(GLOBAL_TASK_NAME)") \
+	$(if $(GLOBAL_TASK_WORKFLOW),--app $(GLOBAL_TASK_WORKFLOW)) \
 	$(if $(GLOBAL_BACKEND),--backend $(GLOBAL_BACKEND)) \
-	$(if $(MAX_PARALLEL_SUBS),--max-subs $(MAX_PARALLEL_SUBS)) \
+	$(if $(and $(GLOBAL_DUT),$(MAX_PARALLEL_SUBS)),--max-subs $(MAX_PARALLEL_SUBS)) \
 	$(if $(GLOBAL_MAX_PARALLEL),--override 'global.policy.max_parallel_supers=$(GLOBAL_MAX_PARALLEL)') \
 	$(if $(GLOBAL_MAX_RUNS),--override 'global.policy.max_runs_per_request=$(GLOBAL_MAX_RUNS)') \
 	$(GLOBAL_OVERRIDES) $(GLOBAL_MCP_SERVER) \
-	$(if $(strip $(GLOBAL_PROMPT)),--loop-msg "$(GLOBAL_PROMPT)") \
+	$(if $(strip $(GLOBAL_PROMPT)),--message "$(GLOBAL_PROMPT)") \
 	$(GLOBAL_UI) $(GLOBAL_ARGS)
 
 .PHONY: global global_tui global_interactive global_check global_help
 global: ## Launch Global; optionally select an initial DUT/workflow
-	@test -f "$(GLOBAL_CONFIG)" || { echo "Error: config not found: $(GLOBAL_CONFIG)"; echo "Set GLOBAL_CONFIG=/path/to/config.yaml"; exit 1; }
+	@test -z "$(GLOBAL_CONFIG)" || test -f "$(GLOBAL_CONFIG)" || { echo "Error: config not found: $(GLOBAL_CONFIG)"; echo "Set GLOBAL_CONFIG=/path/to/config.yaml"; exit 1; }
 	@mkdir -p "$(WORKSPACE_ABS)"
 	$(GLOBAL_LAUNCH)
 
-global_tui: GLOBAL_UI := --tui
+global_tui: GLOBAL_UI := --ui tui
 global_tui: global ## Launch Global with the TUI (default)
-global_interactive: GLOBAL_UI := --human
+global_interactive: GLOBAL_UI := --ui console
 global_interactive: global ## Launch Global with the interactive console
 
 global_check: ## Check the config path and show launch inputs without starting a model
-	@test -f "$(GLOBAL_CONFIG)" || { echo "Error: config not found: $(GLOBAL_CONFIG)"; exit 1; }
+	@test -z "$(GLOBAL_CONFIG)" || test -f "$(GLOBAL_CONFIG)" || { echo "Error: config not found: $(GLOBAL_CONFIG)"; exit 1; }
 	@printf '%s\n' "workspace: $(WORKSPACE_ABS)" "config: $(GLOBAL_CONFIG)" \
 		"application source: $(GLOBAL_APPLICATION)" "catalog restriction: $(GLOBAL_WORKFLOW)" "initial workflow: $(GLOBAL_TASK_WORKFLOW)"
 
@@ -51,7 +51,7 @@ global_help: ## Show Global launch options
 		'Usage: make global [VARIABLE=value ...]' \
 		'' \
 		'  WORKSPACE            management root (default: ./workspace)' \
-		'  GLOBAL_CONFIG         config file (default: repository config.yaml)' \
+		'  GLOBAL_CONFIG         config file (default: caller config.yaml)' \
 		'  GLOBAL_BACKEND        Global backend only; configure task backends separately' \
 		'  GLOBAL_TASK_NAME      optional task directory suffix, e.g. Adder-UT' \
 		'  GLOBAL_AGENT_MODE      single or multi (default) for the initial task' \
@@ -61,7 +61,7 @@ global_help: ## Show Global launch options
 		'  GLOBAL_APPLICATION    optional application source path or ID' \
 		'  GLOBAL_WORKFLOW       restrict the catalog to one workflow' \
 		'  MAX_PARALLEL_SUBS / GLOBAL_MAX_PARALLEL / GLOBAL_MAX_RUNS  execution limits' \
-		'  GLOBAL_UI             --tui (default), --human, or empty for headless' \
+		'  GLOBAL_UI             --ui tui (default), --ui console, or empty for headless' \
 		'  GLOBAL_OVERRIDES      additional --override arguments' \
 		'  GLOBAL_ARGS           additional UCAgent flags' \
 		'  GLOBAL_MCP_SERVER     optional MCP flags; CLI backends enable MCP automatically' \

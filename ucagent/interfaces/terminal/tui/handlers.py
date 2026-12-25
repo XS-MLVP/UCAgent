@@ -23,7 +23,7 @@ class KeyHandler:
         name, *tail = cmd.split(maxsplit=1)
         if name.lower() in {"q", "quit", "exit"}:
             if tail:
-                self.app.console_output("Use q to leave TUI, or shutdown [force] to close the instance.\n")
+                self.app.console_output("Use q to return to Console or stop to end the task.\n")
                 self.app.flush_console_output()
             else:
                 self.app.action_detach()

@@ -59,6 +59,7 @@ class MasterClient:
         self._stop_event = threading.Event()
         self._force_next = False
         self._last_capabilities: Dict[str, Any] = {}
+        self.notice_outbox = None
         self.sub_updates = None
         self.sub_ack = None
         self._sub_cursor = 0
@@ -85,6 +86,19 @@ class MasterClient:
         if self.sub_updates is not None:
             body["sub_updates"] = self.sub_updates(self._sub_cursor)
         return body
+
+    def _deliver_notices(self):
+        """Wait for a durable acknowledgement before retiring a worker outbox page."""
+        import requests
+        if not self.notice_outbox:
+            return
+        while page := self.notice_outbox.pending():
+            response = requests.post(f"{self.master_url}/api/workflow-notices", timeout=10,
+                headers=self._headers(), json={"id": self.agent_id, "items": list(page.values())})
+            response.raise_for_status()
+            if response.json().get("received") != len(page):
+                raise ValueError("Master did not confirm workflow notices")
+            self.notice_outbox.acknowledge(page)
 
     def _heartbeat_loop(self) -> None:
         import requests
@@ -116,6 +130,10 @@ class MasterClient:
                         _master_log(f"[MasterClient] (Re)connected to master {self.master_url} as '{self.agent_id}'")
                     connected = True
                     self._connected = True
+                    try:
+                        self._deliver_notices()
+                    except (requests.RequestException, OSError, ValueError) as error:
+                        _master_log(f"[MasterClient] Pending workflow notices will be retried ({type(error).__name__}).")
                 else:
                     if resp.status_code == 403:
                         self._auth_failed = True
@@ -142,6 +160,10 @@ class MasterClient:
         stopped, message = self.stop(timeout=10)
         if not stopped:
             return False, message
+        try:
+            self._deliver_notices()
+        except (requests.RequestException, ValueError, OSError) as error:
+            return False, f"Workflow notices remain unacknowledged: {error}"
         while self.sub_updates is not None:
             pending = self._build_payload()
             if not pending["sub_updates"]["subs"]:

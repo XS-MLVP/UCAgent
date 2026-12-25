@@ -42,7 +42,7 @@
 
 直接调用 UCAgent 可单独运行文档工作流；`rtl2spec` / `toffee_ut` 启动字段中的 `workspace`、`output`、`mode`、导出及接续开关由 `rtl2spec --config` 入口处理。若需 FM-Agent，显式选择相应的 `-fmagent` 工作流并启用 `fmagent.enabled`。
 
-直接启动新任务可执行 `ucagent <root> <module> --source <root> --application rtl2spec:<workflow> --config <yaml> --output <output> --no-history --mcp-server`。要续跑未完成的普通文档任务，将第一个位置参数换成实际编号任务目录，移除 `--source <root>` 和 `--no-history`。使用专用入口时，只需在原 YAML 中将 `rtl2spec.workspace` 改为该目录。已有证据必须与当前任务的模块、配置和源码一致。FM-Agent 原生 `resume` 只控制规格生成工具，文档工作流仍须从新任务的准备阶段开始。
+直接启动新任务可执行 `ucagent run <root> --root <root> --dut <module> --app rtl2spec:<workflow> --config <yaml> --output <output> --mcp full`。要续跑未完成的普通文档任务，用实际任务编号执行 `ucagent resume task-1 --root <root>`。使用专用入口时，只需在原 YAML 中将 `rtl2spec.workspace` 改为该目录。已有证据必须与当前任务的模块、配置和源码一致。FM-Agent 原生 `resume` 只控制规格生成工具，文档工作流仍须从新任务的准备阶段开始。
 
 ## Web Master 启动
 
@@ -66,9 +66,9 @@ Web 直接运行文档工作流。若需启动器的文档导出、接续 Toffee
 
 ## 单元测试接续
 
-`rtl2spec.mode: run` 下，导出与接续均关闭时直接启动文档工作流；任一开启时，上游以 `--loop --exit-on-completion` 在子进程中运行。只有上游退出状态为 0 或 1，并且编号任务内本次更新的 `.ucagent/ucagent_info.json` 对应同一 DUT 和工作流、含阶段记录且 `all_completed: true`，才进入导出或接续。接续把验证目录作为 `--source`，在该目录下创建 `task-N@<DUT>@toffee-ut@ut/`，运行下游任务。`rtl2spec.mode: reuse` 则直接使用源文档，跳过上游工作流及完成记录检查。
+`rtl2spec.mode: run` 下，导出与接续均关闭时直接启动文档工作流；任一开启时，上游以 `--loop --exit-on-completion` 在子进程中运行。只有上游退出状态为 0 或 1，并且编号任务内本次更新的 `.ucagent/ucagent_info.json` 对应同一 DUT 和工作流、含阶段记录且 `all_completed: true`，才进入导出或接续。接续把验证目录作为 `ucagent run` 的输入目录，在该目录下创建 `task-N@<DUT>@toffee-ut@ut/`，运行下游任务。`rtl2spec.mode: reuse` 则直接使用源文档，跳过上游工作流及完成记录检查。
 
-下游使用独立的 `toffee-ut:ut`。共享配置为 `common.agent`、`single.agent`、显式配置的 `single.direct` 和 `single.launch`、`multi.super.agent`、`multi.sub.agent`、`lang` 和 `runtime_options`。共享配置存放于验证目录 `.ucagent/rtl2spec-toffee-ut.yaml`，权限为仅当前用户可读写，可能含服务凭据。RTL2Spec 启动器继承进程环境，不为接续读取 `.env`。
+下游使用独立的 `toffee-ut:ut`。共享配置为 `common.agent`、`single.agent`、显式配置的 `single.direct` 和 `single.execution`、`multi.super.agent`、`multi.sub.agent`、`lang` 和 `runtime_options`。共享配置存放于验证目录 `.ucagent/rtl2spec-toffee-ut.yaml`，权限为仅当前用户可读写，可能含服务凭据。RTL2Spec 启动器继承进程环境，不为接续读取 `.env`。
 
 `run` 使用本次编号任务中的硬件输入，`reuse` 使用配置工作区中的硬件输入。香山 fresh 直接读取 `.cache/generation-{DUT}.json` 的 RTL 路径及同目录 `filelist.f`，不再次调用生成脚本、不猜测缓存。整体 reuse 只在当前结果缺少可用 RTL/filelist 时调用一次既有入口。参数、模块或工作区不匹配时停止诊断。Generic 保留 `rtl2spec.json` 中的顺序、include、宏和参数；picker 的 slang 解析和仿真使用同一编译集合。
 
@@ -168,11 +168,11 @@ RTL2SpecCommand(action="generic_related_sources", module="GenericBlock", config=
 
 通用工作流的 `related_files` 必须是 `inputs/GenericBlock/` 下的相对 POSIX 路径；工具会拒绝绝对路径、路径穿越、重复路径和顶层 RTL。输入目录发生变化后，旧 evidence 会失效，必须选择空的输出目录并重新开始一轮生成。
 
-单次工具调用默认上限为 3660 秒。将 `--application rtl2spec` 与另一个显式 `应用ID:工作流名` 组合可复用公共工具和 Checker；选择 `--application rtl2spec:generic-design-document` 可运行文档工作流。修改插件资源后必须重新启动工作流，重新加载工作流 YAML 并更新工作区中的 guide_doc。
+单次工具调用默认上限为 3660 秒。将 `--app rtl2spec` 与另一个显式 `应用ID:工作流名` 组合可复用公共工具和 Checker；选择 `--app rtl2spec:generic-design-document` 可运行文档工作流。修改插件资源后必须重新启动工作流，重新加载工作流 YAML 并更新工作区中的 guide_doc。
 
 ## 常见问题
 
-- **找不到插件或同名冲突**：确认 pip 与 ucagent 使用同一 Python 环境；源码调试使用 `--application rtl2spec --override 'plugin.search_paths=["/绝对路径/UCAgent/ucagent/applications/RTL2Spec"]'。
+- **找不到插件或同名冲突**：确认 pip 与 ucagent 使用同一 Python 环境；源码调试使用 `--app rtl2spec --override 'plugin.search_paths=["/绝对路径/UCAgent/ucagent/applications/RTL2Spec"]'。
 - **环境检查失败**：XiangShan 工作流按诊断补齐工具或子模块，确认模块及配置 class 名正确；通用工作流检查 `inputs/{DUT}/rtl2spec.json` 指定的文件顺序、include、宏和参数；未提供配置时需要唯一顶层源文件。完整输入例见[通用输入指南](../src/rtl2spec/guide_doc/generic_generation_guide.md)。选择 XiangShan 工作流时要求 Bash、Git、Curl、Make 的 `--version` 能正常执行，通用工作流不依赖这组 XiangShan 工具链。
 - **工具不可见**：检查 `tools.selected_tools` 与 `tools.ignore_tools`，勿屏蔽工作流所需工具。
 - **验收失败**：按 `Check` 指出的文件和位置修复；按诊断选择草稿修订、metadata、review 或 finalize。修复损坏的 manifest 或越界软链接后，可以直接重新 Check，不需要靠重启清除失败状态。`stale review` 表示文档/源码已变化，须重新复核；`stale acceptance` 表示交付物已变化，须重新验收。输入配置变化后应选择空输出目录重新捕获证据。

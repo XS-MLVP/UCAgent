@@ -14,7 +14,7 @@ from .launch import LaunchSettings, ToffeeUTSettings, generation_command
 from .verification_prepare import handoff_documents, prepare_hardware
 
 SHARED_CONFIG_KEYS = (
-    "common.agent", "single.agent", "single.launch",
+    "common.agent", "single.agent", "single.execution",
     "multi.super.agent", "multi.sub.agent", "lang",
 )
 
@@ -136,7 +136,7 @@ def continue_to_toffee_ut(config_file: Path, settings: LaunchSettings,
         from ucagent.util.functions import load_ucagent_info
 
         execution, workflow, command = generation_command(config_file, prepare=True)
-        command.extend(["--loop", "--exit-on-completion", "--mcp-server-port", "-1"])
+        command.extend(["--loop", "--exit-on-completion", "--mcp-port", "-1"])
         source = output_root(execution, settings.output)
         info_path = execution / ".ucagent/ucagent_info.json"
         before = info_path.stat().st_mtime_ns if info_path.exists() else None
@@ -168,8 +168,8 @@ def continue_to_toffee_ut(config_file: Path, settings: LaunchSettings,
     shared["runtime_options"] = options.as_dict()
     with open(downstream_config, "x", encoding="utf-8", opener=lambda path, flags: os.open(path, flags, 0o600)) as stream:
         yaml.safe_dump(shared, stream)
-    command = [sys.executable, "-P", "-m", "ucagent", str(verification), settings.module,
-               "--application", "toffee-ut:ut", "--source", str(verification), "--config", str(downstream_config), "--mcp-server",
-               "--loop", "--exit-on-completion", "--mcp-server-port", "-1"]
+    command = [sys.executable, "-P", "-m", "ucagent", "run", str(verification), "--root", str(verification),
+               "--dut", settings.module, "--app", "toffee-ut:ut", "--config", str(downstream_config), "--mcp", "full",
+               "--loop", "--exit-on-completion", "--mcp-port", "-1"]
     os.execv(sys.executable, command)
     return 0

@@ -212,7 +212,7 @@ test('finish is offered only while awaiting verification and stays pinned to tha
   const finish = button.onclick;
   await finish();
   assert.deepEqual(calls, [['/api/cmd?expected_client_id=run-1',
-    {cmd:'shutdown', session_id:'operator', confirmed:true}]]);
+    {cmd:'stop', session_id:'operator', confirmed:true}]]);
   vm.runInContext('_runtimeClient="run-2"',ctx);
   await finish();
   assert.equal(calls.length, 1);

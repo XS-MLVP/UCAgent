@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Public CLI entrypoint, launch orchestration, error presentation and exit codes."""
 
+from ucagent.core.locales import RESUME_FAILURE
 from dataclasses import replace
 from ucagent.runtime.automatic import completion_channel
 from ucagent.launcher.plan import LaunchRequest
@@ -26,8 +27,8 @@ def info(*k, **w):
     print(*k, **w)
 
 
-def run(argv=None) -> bool | int | dict[str, Any] | None:
-    """Dispatch management requests and task launches."""
+def run(argv=None, *, cli=False, standalone_ready=None) -> bool | int | dict[str, Any] | None:
+    """Dispatch requests in process unless the shell owns a detachable terminal."""
     args = get_args(argv)
     subcommand = getattr(args, "subcommand", None)
     if subcommand == "resume":
@@ -35,7 +36,7 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
         try:
             return resume_task(**{k: v for k, v in vars(args).items() if k != "subcommand"})
         except (ValueError, RuntimeError, OSError, KeyError) as error:
-            print(str(error) if "重启失败" in str(error) else f"重启失败：{error}", file=sys.stderr)
+            print(str(error) if RESUME_FAILURE in str(error) else f"{RESUME_FAILURE}{error}", file=sys.stderr)
             return 1
     if subcommand in {"tasks", "pause", "continue", "stop", "cancel", "delete"}:
         from ucagent.launcher.management import manage_task
@@ -65,12 +66,17 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
     if subcommand == "master":
         from ucagent.launcher.management import management_request, run_management
         return run_management(management_request(args))
-    if run_management_commands(args):
-        return True
-
-    if args.preview and (args.explain_config or args.emulate_config
-                         or args.global_session or args.web_console is not None):
-        raise ValueError("--preview requires a direct workflow and cannot start a service or a controller")
+    if subcommand == "hook":
+        from ucagent.interfaces.cli.actions import hook_message
+        return hook_message(args.key)
+    if subcommand == "doctor":
+        from ucagent.interfaces.cli.actions import do_check
+        return do_check()
+    if subcommand == "config" and not getattr(args, "emulate_config", False):
+        from ucagent.core.configuration.explain import configuration_command
+        return configuration_command(args)
+    if subcommand in ("apps", "plugins", "plugin", "upgrade"):
+        return run_management_commands(args)
 
     if args.preview:
         from contextlib import redirect_stdout
@@ -81,40 +87,29 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
         info(json.dumps(preview, ensure_ascii=False, indent=2))
         return 0
 
-    if args.explain_config:
-        import json
-        from ucagent.core.agent.configuration import resolve_task_configuration
-        from ucagent.core.agent.settings import explain_agent_config
+    if args.web_console_session_host is None and args.web_console_session_port is None and not args.emulate_config:
+        from ucagent.util.config import get_config, discovery_overrides
         from contextlib import redirect_stdout
-        with redirect_stdout(sys.stderr):
-            request = parse_launch_options(args)
-        options = request["task_options"]
-        with redirect_stdout(sys.stderr):
-            prepared = resolve_task_configuration(
-                options["workspace"], options["dut_name"], options.get("output"),
-                options.get("config_file"), options.get("cfg_override"),
-                plugin_selectors=request["plugin_selectors"], applications=request["applications"], validate_executor=False,
-            )
-            if not request["global_session"] and prepared.workflow_ref:
-                from ucagent.core.plugins import check_task_workflow, resolve_application_selection
-                from ucagent.util.workspace_identity import read_workspace_identity
-                identity = read_workspace_identity(options["workspace"])
-                if identity:
-                    _, selected = resolve_application_selection(prepared.applications, prepared.plugins)
-                    check_task_workflow(identity, selected)
-            report = explain_agent_config(prepared.cfg,
-                None if args.explain_config == "current" else args.explain_config)
-        report["launch_validated"] = False
-        info(json.dumps(report, ensure_ascii=False, indent=2))
-        return True
+        # Granted workers receive an explicit UI from their owner. Do not discover
+        # another project in the worker directory before reading the private grant.
+        cfg = None
+        if args.ui is None or (args.ui == "web" and not (args.web_listen or os.environ.get("UCAGENT_WEB_CONSOLE"))):
+            with redirect_stdout(sys.stderr):
+                cfg = get_config(args.config, discovery_overrides(args.override), args.workspace, discovery=True)
+        if (args.ui or cfg.get_value("ui.mode")) == "web":
+            if args.global_session:
+                raise ValueError("Global uses a local terminal. Choose --ui tui, console or none.")
+            from ucagent.util.credentials import credential
+            from ucagent.interfaces.server.api_terminal import _serve_web_console
+            spec = os.environ.pop("UCAGENT_WEB_CONSOLE", None) or args.web_listen or "{}:{}".format(
+                cfg.get_value("services.web_console.host", "127.0.0.1"), cfg.get_value("services.web_console.port", 0))
+            if args.web_password_file:
+                spec += " " + credential(args.web_password_file)
+            return _serve_web_console(args._task_arguments, application=None, spec=spec,
+                                      capture_path=args.web_console_capture_path)
 
-    if args.web_console is not None and \
-       args.web_console_session_host is None and \
-       args.web_console_session_port is None:
-        from ucagent.interfaces.server.api_terminal import _serve_web_console
-        return _serve_web_console(args._task_arguments,
-                                  application=args._application_prefix, spec=args.web_console,
-                                  capture_path=args.web_console_capture_path)
+        if args.web_listen or args.web_password_file:
+            raise ValueError("Web listener options require --ui web")
 
     os.environ.pop("UCAGENT_FAILURE_FD", None)
     # The Web Console wrapper forwards this descriptor; only the actual Agent consumes it.
@@ -130,6 +125,7 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
         context_token = LAUNCH_CONFIG.set(context)
 
     from ucagent.launcher.launch import run_application
+    from ucagent.launcher.standalone import launch_terminal
     from ucagent.launcher.submission import claim_worker, submit_cli, worker_launch
     try:
         worker_fd = os.environ.pop("UCAGENT_WORKER_FD", None)
@@ -165,7 +161,10 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
             result = submit_cli(request, args)
             if result is not None:
                 return result
-        return run_application(request)
+            if (not request.global_session and not request.emulate_config and request.interface != "none"
+                    and cli and standalone_ready is None):
+                return launch_terminal(sys.argv[1:] if argv is None else argv, request.interface)
+        return run_application(request, standalone_ready=standalone_ready)
     except ApplicationWorkspaceArchiveError:
         raise
     except Exception as exc:
@@ -213,7 +212,7 @@ def main() -> None:
         os.set_inheritable(diagnostic.fileno(), False)
     try:
         with completion_channel():
-            result = run()
+            result = run(cli=True)
         if result is True:
             return
         if type(result) is int:

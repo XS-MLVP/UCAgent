@@ -59,7 +59,7 @@ def test_isolated_review_sub_can_run_only_review_actions(tmp_path, monkeypatch):
     workflow = Path(__file__).resolve().parents[2] / 'src/toffee_ut/workflows/bug_review.yaml'
     cfg = resolve_task_configuration(str(tmp_path), 'Queue', plugins=[loaded], applications=['toffee-ut:bug_review'],
                                      workflow_config_file=str(workflow),
-                                     cfg_override=[{'agent_run.agent_role': 'super', 'runtime_options.agent_mode': 'multi', 'skill.use_skill': False,
+                                     cfg_override=[{'agent_run.agent_role': 'super', 'runtime_options.agent_mode': 'multi', 'skill.enabled': False,
                                                     'runtime_options.ut_review_session': True}]).cfg
     profile = SubProfile.model_validate(cfg.get_value('multi.sub.profiles.toffee_bug_reviewer').as_dict())
     parent = SimpleNamespace(plugins=[loaded], test_tools=create_tools(SimpleNamespace(

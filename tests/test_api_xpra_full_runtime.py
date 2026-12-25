@@ -72,12 +72,17 @@ def test_cli_cmd_xpra_and_terminals_share_a_complete_agent(tmp_path, terminal_mo
     owner = ensure_master(workspace)
     web = WebPublication(owner, host="127.0.0.1", port=master_port, sock="", password=master_password)
     log_path = tmp_path / "cli.log"
+    password_file = tmp_path / "listener-password"
+    password_file.write_text(password)
+    terminal = (["--ui", "web", "--web-listen", f"127.0.0.1:{terminal_port}", "--web-password-file", str(password_file)]
+                if terminal_mode == "web-console" else
+                ["--ui", "console", "--web-terminal", "--terminal-listen", f"127.0.0.1:{terminal_port}",
+                 "--terminal-password-file", str(password_file)])
     command = [
-        sys.executable, str(repository / "ucagent.py"), str(workspace), "Adder",
-        "--backend", "langchain", "--human", "--no-embed-tools",
-        "--export-cmd-api", f"127.0.0.1:{cmd_port} {password}",
-        "--" + terminal_mode, f"127.0.0.1:{terminal_port} {password}",
-        "--source", str(dut), "--application", "toffee-ut:ut",
+        sys.executable, str(repository / "ucagent.py"), "run", str(dut), "--root", str(workspace),
+        "--backend", "langchain", "--embed-tools", "off", "--app", "toffee-ut:ut",
+        "--cmd-api", "--cmd-listen", f"127.0.0.1:{cmd_port}", "--cmd-password-file", str(password_file),
+        *terminal,
     ]
 
     def wait_for(predicate, timeout=60):
@@ -179,7 +184,7 @@ def test_cli_cmd_xpra_and_terminals_share_a_complete_agent(tmp_path, terminal_mo
             assert proxied.json()["active_count"] == 1
             assert client.post(base + "/api/runtime/pause", timeout=5).status_code == 200
             assert client.get(base + "/api/xpra/sessions", timeout=5).json()["active_count"] == 1
-            assert client.post(base + "/api/cmd", json={"cmd": "shutdown"}, timeout=5).status_code == 200
+            assert client.post(base + "/api/cmd", json={"cmd": "stop"}, timeout=5).status_code == 200
             process.wait(timeout=30)
             # Operator shutdown before the first stage passes cannot produce an accepted workflow.
             assert process.returncode == 1, log_path.read_text(errors="replace")[-16000:]

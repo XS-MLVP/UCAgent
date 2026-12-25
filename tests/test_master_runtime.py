@@ -13,31 +13,36 @@ from ucagent.runtime.management.console import ManagementConsole
 from ucagent.version import banner
 
 
-@pytest.mark.parametrize("flag", ["--loop", "--source=inputs", "--task-name=demo", "--master=localhost",
-                                  "--agent-mode=multi", "--application=toffee-ut:ut", "--prepare-options={}"])
+@pytest.mark.parametrize("flag", ["--loop", "--start=inputs", "--name=demo", "--connect-master=localhost",
+                                  "--multi", "--app=toffee-ut:ut", "--prepare={}"])
 def test_management_rejects_task_options_before_io(tmp_path, flag):
     root = tmp_path / "new"
     with pytest.raises(SystemExit):
-        get_args([str(root), "--as-master", flag])
+        get_args(["master", str(root), flag])
     assert not root.exists()
 
 
 def test_management_root_and_separator(tmp_path):
     """A single positional root is allowed, while task argument data stays opaque."""
     with pytest.raises(SystemExit):
-        get_args([str(tmp_path), str(tmp_path / "other"), "--as-master"])
-    assert get_args(["--", "--as-master", "DUT"]).workspace == "--as-master"
-    assert get_args(["--override", "note=--as-master", "root", "DUT"]).dut == "DUT"
+        get_args(["master", str(tmp_path), str(tmp_path / "other")])
+    assert get_args(["run", "--standalone=--example", "--dut", "DUT"]).workspace == "--example"
+    assert get_args(["run", "DUT", "--override", "note=--example"]).dut == "DUT"
 
 
 @pytest.mark.parametrize("host, socket_path", [("127.0.0.1", None), ("0.0.0.0", "/tmp/master.sock")])
 def test_master_has_no_task_or_model_lifecycle(tmp_path, capsys, host, socket_path):
     """Show the public listener and workspace once without starting an Agent or leaking credentials."""
-    request = management_request(get_args([str(tmp_path), "--as-master", f"{host}:0",
-        "--as-master-key", "demo-key", "--as-master-password", "demo-password", "--backend", "codex"]))
-    assert request.settings["launch"]["default_args"]["backend"] == "codex"
+    key, password = tmp_path / "key", tmp_path / "password"
+    key.write_text("demo-key")
+    password.write_text("demo-password")
+    request = management_request(get_args(["master", str(tmp_path), "--listen", f"{host}:0",
+        "--key-file", str(key), "--password-file", str(password), "--default-backend", "codex"]))
+    assert request.settings["management"]["task_defaults"]["common"]["agent"]["backend"]["key_name"] == "codex"
     assert "demo-password" not in repr(request)
     client = Mock()
+    client.task_page.return_value = {"tasks": [], "has_more": False, "watermark": 0}
+    client.changes.return_value = {"changes": [], "has_more": False}
     client.local.return_value = {"host": host, "port": 9900, "sock": socket_path, "lease": "test",
                                  "running": True, "ready": True}
 
@@ -53,7 +58,9 @@ def test_master_has_no_task_or_model_lifecycle(tmp_path, capsys, host, socket_pa
          patch("ucagent.interfaces.terminal.console.Console.run", autospec=True,
                side_effect=check_console):
         assert run_management(request) == 0
-    output = capsys.readouterr().out
+    captured = capsys.readouterr()
+    assert "No verification tasks are running." in captured.err
+    output = captured.out
     assert output.count(banner) == 1
     assert f"Workspace: {tmp_path}" in output
     assert output.count("master ready at http://127.0.0.1:9900") == 1
@@ -65,7 +72,7 @@ def test_master_has_no_task_or_model_lifecycle(tmp_path, capsys, host, socket_pa
     assert all(poll.args == ("web-status", {"lease": "test"}) for poll in polls)
     assert start.args[0] == "web-open" and start.args[1]["password"] == "demo-password"
     assert stop.args == ("web-close", {"lease": "test"})
-    assert list(tmp_path.iterdir()) == []
+    assert set(tmp_path.iterdir()) == {key, password}
 
 
 def test_management_terminal_confirms_delete_against_the_displayed_execution(tmp_path):
@@ -98,10 +105,10 @@ def test_cli_delete_needs_explicit_confirmation_and_exact_selector(tmp_path, mon
     client.control_task.return_value = {"status": "ok", "deleted": "task-2"}
     monkeypatch.setattr("ucagent.launcher.management.ensure_master", lambda root: client)
     monkeypatch.setattr("sys.stdin.isatty", lambda: False)
-    assert run(["delete", str(tmp_path), "task-2"]) == 1
-    assert run(["delete", str(tmp_path), "task-2@Bar@a@b", "--yes"]) == 1
+    assert run(["delete", "--root", str(tmp_path), "task-2"]) == 1
+    assert run(["delete", "--root", str(tmp_path), "task-2@Bar@a@b", "--yes"]) == 1
     client.control_task.assert_not_called()
-    assert run(["delete", str(tmp_path), "task-2@Foo@a@b", "--yes"]) == 0
+    assert run(["delete", "--root", str(tmp_path), "task-2@Foo@a@b", "--yes"]) == 0
     client.control_task.assert_called_once_with("delete", "task-2", expected_client_id="shown")
     assert "Traceback" not in capsys.readouterr().err
 
@@ -124,26 +131,26 @@ def test_console_without_web_can_query_and_stop_tasks(tmp_path):
 
 
 @pytest.mark.parametrize("section,field,invalid", [
-    ("master_api", "unknown_limit", 1),
-    ("master_api.sync_workspace", "unknown_flag", True),
-    ("launch.default_args", "unknown_action", True),
-    ("launch.default_args", "launch_mode", ["process", "mistyped"]),
-    ("launch.default_args", "launch_mode", []),
-    ("launch.default_args", "launch_mode", False),
-    ("launch.default_args", "loop", "false"),
-    ("launch.default_args", "skip", ["1"]),
-    ("launch.default_args", "interaction_mode", "mistyped"),
-    ("launch.default_args", "force_stage_index", -2),
-    ("master_api", "port", 65536),
-    ("master_api.sync_workspace", "on_exit", "false"),
-    ("launch", "default_env", [{"ONE": 1, "TWO": 2}]),
-    ("launch", "default_env", [{"": "value"}]),
-    ("launch", "default_env", [{"KEY": None}]),
-    ("launch", "default_env", ["NOT=VALID"]),
-    ("launch", "default_env", [{"KEY": "bad\0value"}]),
-    ("launch", "file_browser_roots", [{"name": "missing directory"}]),
-    ("launch.cluster", "master_ip", [{"mistyped": "runner"}]),
-    ("launch.cluster", "unknown_option", "value"),
+    ("services.master", "unknown_limit", 1),
+    ("services.master.sync_workspace", "unknown_flag", True),
+    ("deployment", "unknown_action", True),
+    ("deployment", "launch_mode", ["process", "mistyped"]),
+    ("deployment", "launch_mode", []),
+    ("deployment", "launch_mode", False),
+    ("single.execution", "loop", "false"),
+    ("deployment", "skip", ["1"]),
+    ("single.direct", "interaction_mode", "mistyped"),
+    ("deployment", "force_stage_index", -2),
+    ("services.master", "port", 65536),
+    ("services.master.sync_workspace", "on_exit", "false"),
+    ("deployment", "default_env", [{"ONE": 1, "TWO": 2}]),
+    ("deployment", "default_env", [{"": "value"}]),
+    ("deployment", "default_env", [{"KEY": None}]),
+    ("deployment", "default_env", ["NOT=VALID"]),
+    ("deployment", "default_env", [{"KEY": "bad\0value"}]),
+    ("management", "file_browser_roots", [{"name": "missing directory"}]),
+    ("deployment.cluster", "master_ip", [{"mistyped": "runner"}]),
+    ("deployment.cluster", "unknown_option", "value"),
     ("multi", "unexpected_scope", {}),
     ("runtime_options", "unexpected_flag", True),
     ("management", "max_task_count", 0),
@@ -163,7 +170,7 @@ def test_invalid_management_config_fails_before_storage(tmp_path, section, field
     root = tmp_path / "new"
     cfg = get_config(str(path), workspace=str(root), discovery=True)
     with pytest.raises(ValueError, match=field):
-        management_request(get_args([str(root), "--as-master", "--config", str(path)]))
+        management_request(get_args(["master", str(root), "--config", str(path)]))
     with pytest.raises(ValueError, match=field):
         validate_scopes(cfg)
     with pytest.raises(ValueError, match=field):
@@ -177,13 +184,13 @@ def test_management_overrides_and_executor_order(tmp_path):
     from ucagent.interfaces.server.api_master import MasterApiServer
 
     root = tmp_path / "managed"
-    for key in ("master_api.unexpected_flag", "launch.default_args.unknown_option", "multi.unknown"):
+    for key in ("services.master.unexpected_flag", "deployment.unknown_option", "multi.unknown"):
         with pytest.raises(ValueError, match=key.split(".")[-1]):
-            management_request(get_args([str(root), "--as-master", "--override", key + "=1"]))
+            management_request(get_args(["master", str(root), "--override", key + "=1"]))
     assert not root.exists()
     for value, expected in [('["docker","process"]', ["docker", "process"]), ("process", ["process"])]:
-        request = management_request(get_args([str(root), "--as-master", "--override",
-            "launch.default_args.launch_mode=" + value, "--override", "management.max_task_count=1"]))
+        request = management_request(get_args(["master", str(root), "--override",
+            "deployment.launch_mode=" + value, "--override", "management.max_task_count=1"]))
         server = MasterApiServer(workspace=str(root), cfg=request.cfg)
         try:
             with TestClient(server._app) as client, \
@@ -203,7 +210,7 @@ def test_launch_executor_preference_and_unavailable_modes(tmp_path):
     from ucagent.interfaces.server.api_master import MasterApiServer
     from ucagent.util.config import Config
 
-    cfg = Config({"launch": {"default_args": {"launch_mode": ["docker", "k8s"]}}})
+    cfg = Config({'deployment': {'launch_mode': ['docker', 'k8s']}})
     server = MasterApiServer(workspace=str(tmp_path), cfg=cfg)
     try:
         with TestClient(server._app) as client, \

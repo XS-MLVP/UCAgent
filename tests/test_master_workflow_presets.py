@@ -146,9 +146,9 @@ def test_master_local_provider_reaches_child(tmp_path, monkeypatch, installed_co
 
 def test_normalization_preserves_explicit_empty_and_disabled_options(tmp_path):
     """Empty lists clear configured selectors and arguments even on repeated normalization."""
-    defaults = dict(applications=["toffee-ut"], plugin=["example"], extra_args=["--log"],
-                    force_stage_index=3, loop=True, mcp_server_port=1234)
-    server = MasterApiServer(workspace=str(tmp_path), cfg=Config({"launch": {"default_args": defaults}}).freeze())
+    cfg = Config({"management": {"task_defaults": {"applications": ["toffee-ut"]},
+                                 "web": {"services": {"mcp": {"port": 1234}}}}})
+    server = MasterApiServer(workspace=str(tmp_path), cfg=cfg.freeze())
     try:
         values = dict(applications=[], plugin=[], extra_args=[], force_stage_index=None, loop=False, mcp_server_port=0)
         request = server._normalized_launch_request(values)
@@ -156,23 +156,22 @@ def test_normalization_preserves_explicit_empty_and_disabled_options(tmp_path):
         assert {key: again[key] for key in values} == values
         inherited = server._normalized_launch_request({})
         assert inherited["applications"] == ["toffee-ut:ut"]
-        assert inherited["extra_args"] == ["--log"]
+        assert inherited["mcp_server_port"] == 1234
     finally:
         server.stop()
 
 
-@pytest.mark.parametrize("flag", ["-l", "-sl", "--no-loop", "--config=other.yaml", "--no-history",
-                                 "--template-overwrite", "--force-stage-index=0", "--backend=other",
-                                 "--upgrade", "--version", "--list-apps", "--help", "--no-exit-on-completion",
-                                 "--mcp-server", "--web-console", "--no-embed-tools", "--max-subs=3",
-                                 "--arbitrary-option", "unexpected-position"])
+@pytest.mark.parametrize("flag", ["--loop", "--no-loop", "--config=other.yaml", "--no-history",
+                                 "--overwrite-template", "--from-stage=0", "--backend=other", "--version",
+                                 "--help", "--no-exit-on-completion", "--mcp=full", "--ui=web",
+                                 "--embed-tools=off", "--max-subs=3", "--arbitrary-option", "unexpected-position"])
 def test_managed_extra_args_respect_dedicated_options(tmp_path, flag):
     """Protect both explicitly provided arguments and arguments from operator defaults."""
-    cfg = Config({"launch": {"default_args": {"extra_args": [flag]}}}).freeze()
+    cfg = Config({}).freeze()
     server = MasterApiServer(workspace=str(tmp_path), cfg=cfg)
     try:
         with pytest.raises(ValueError, match="dedicated"):
-            server._normalized_launch_request({})
+            server._normalized_launch_request({"extra_args": [flag]})
         assert server._normalized_launch_request({"extra_args": []})["extra_args"] == []
     finally:
         server.stop()
@@ -190,20 +189,20 @@ def test_resume_default_config_is_scoped_to_task(tmp_path, monkeypatch, local):
     (tmp_path / "config.yaml").write_text("output: $(OTHER_PROJECT_OUTPUT: unrelated)\n")
     if local:
         (root / "config.yaml").write_text("output: $(TASK_OUTPUT: project)\n")
-    args = get_args([str(root), "DUT", "--human"])
+    args = get_args(["run", "--standalone", str(root), "--dut", "DUT", "--ui", "console"])
     request = LaunchRequest(**parse_launch_options(args))
     _, payload, _, _ = _local_request(request, args)
     assert "OTHER_PROJECT_OUTPUT" not in payload["task_environment"]
-    assert ("TASK_OUTPUT" in payload["task_environment"]) is local
+    assert "TASK_OUTPUT" not in payload["task_environment"]
 
 
 def test_extra_arguments_use_current_parser_without_mutating_launch_defaults():
     """Only supplemental task flags are forwarded. Management actions never run during discovery."""
     from ucagent.interfaces.server.api_master.common import validate_task_arguments
 
-    args = ["-s", "--seed", "0", "--log", "--guide-doc-path", "guide folder"]
+    args = ["--stream", "--seed", "0", "--log", "--guide-doc-path", "guide folder"]
     validate_task_arguments(args)
-    parsed = get_args(["workspace", "DUT", *args])
+    parsed = get_args(["run", "--standalone", "workspace", "--dut", "DUT", *args])
     assert parsed.stream_output and parsed.log and parsed.seed == 0
     assert parsed.guide_doc_path == ["guide folder"]
     with pytest.raises(ValueError, match="Invalid command-line"):

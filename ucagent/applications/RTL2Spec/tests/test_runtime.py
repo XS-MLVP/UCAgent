@@ -478,7 +478,7 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
         cfg_override=[
             {"common.agent.backend.key_name": "langchain"},
             {"common.agent.langfuse.enable": False},
-            {"skill.use_skill": enabled},
+            {"skill.enabled": enabled},
         ],
         no_embed_tools=True,
         no_history=True,
@@ -500,7 +500,7 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
         assert not (workspace / "rendered/chip_design_document_template_zh.md").exists()
         assert "ListSkill" not in tool_names
         assert all(not stage.skill_list for stage in agent.stage_manager.stages)
-        assert agent.cfg.skill.use_skill is enabled
+        assert agent.cfg.skill.enabled is enabled
         assert not (workspace / ".ucagent/skills").exists()
         for index, stage in enumerate(agent.stage_manager.stages):
             assert agent.stage_manager.stage_index == index

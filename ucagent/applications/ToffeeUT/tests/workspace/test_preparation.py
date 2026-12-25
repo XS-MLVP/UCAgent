@@ -230,13 +230,7 @@ def test_web_dut_name_checked_before_task_allocation(tmp_path, monkeypatch, mode
     (source / "needs.md").write_text("Check the output of each block.")
     (source / "task.yaml").write_text("output: custom\n")
     _register_shared_testbench(source, "custom")
-    cfg = Config({
-        "applications": ["toffee-ut:ut"],
-        "launch": {"file_browser_roots": [str(source)], "default_args": {"launch_mode": ["process"]},
-                   "catalog": {"application_selectors": [str(Path(__file__).resolve().parents[2])],
-                               "allowed_workflows": ["toffee-ut:ut"]},
-                   "profiles": {"standard": {}}},
-    })
+    cfg = Config({'applications': ['toffee-ut:ut'], 'management': {'file_browser_roots': [str(source)], 'catalog': {'application_selectors': [str(Path(__file__).resolve().parents[2])], 'allowed_workflows': ['toffee-ut:ut']}, 'profiles': {'standard': {}}}, 'deployment': {'launch_mode': ['process']}})
     server = MasterApiServer(workspace=str(tmp_path / "management"), cfg=cfg, password="operator")
     try:
         with TestClient(server._app) as client:

@@ -12,7 +12,7 @@
 ```bash
 toffee-ut --help
 python -I -c 'import toffee, xspcomm; print(toffee.__file__, xspcomm.__file__)'
-python -m ucagent --validate-plugin toffee-ut
+python -m ucagent plugin validate toffee-ut
 ```
 
 ## 2. 创建隔离工作区
@@ -34,9 +34,9 @@ toffee-ut prepare-review /abs/workspace MyDUT --project ut_project \
 使用 Web Master 时，在 **Launch** 选择 `toffee-ut:bug_review`，进入交接目录并点击 **Select DUT Directory**。勾选 `review-plan.json` 以及 `baseline/`、`candidate/`、`handoff/` 下的全部文件，均可标记为 **Other Source**。填写计划中记录的 DUT 名，将 **Output Directory** 设为 `review`。
 
 ```bash
-python -m ucagent /abs/review-tasks MyDUT --source /abs/reviews/bug-001 \
-  --application toffee-ut:bug_review \
-  --output review --agent-mode single --backend opencode --tui --loop
+python -m ucagent run /abs/reviews/bug-001 --root /abs/review-tasks --dut MyDUT \
+  --app toffee-ut:bug_review \
+  --output review --single --backend opencode --ui tui --loop
 ```
 
 Agent 会通过 `ReviewCase` 复跑原测试节点。进入新编号任务目录下的 `handoff/<原 run-id>/BUG-001-CASE-001-mismatch/`，对比 `report.md` 与 `reproduce.md` 中的首错和归因，留意每项观察分别出自哪一轮（末级目录沿用原报告的完整目录名，包括描述后缀）。

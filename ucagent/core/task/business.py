@@ -6,8 +6,8 @@ from ucagent.util.config_references import ConfigFileRender
 
 
 _RUNTIME_SETTINGS = {
-    "common", "global", "management", "single", "multi", "agent", "agent_run", "tui", "launch",
-    "master_api", "cmd_api", "mcp_server", "web_terminal", "web_console",
+    "common", "global", "management", "single", "multi", "agent", "agent_run", "tui", "deployment",
+    "services", "ui", "logging", "history",
 }
 
 
@@ -19,7 +19,7 @@ def business_configuration_digest(config, override, workspace, workflow_config_f
     selection = {"applications": list(applications), "plugin.selectors": list(plugin_selectors)}
     overrides = [override, selection]
     renderer = ConfigFileRender(discover=True, environment=environment)
-    cfg = get_config(config, overrides, workspace=workspace, config_cwd=config_cwd,
+    cfg = get_config(config, overrides, workspace=workspace, config_cwd=config_cwd, auto_config=False,
                      workflow_config_file=workflow_config_file, renderer=renderer).as_dict()
     if renderer.has_references:
         from ucagent.core.agent.configuration import resolve_task_configuration

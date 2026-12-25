@@ -8,18 +8,18 @@ Use Master to start tasks, interact with existing tasks in the same workspace an
 Start Master in the environment where UCAgent is installed. The default workspace is `./workspace`:
 
 ```bash
-ucagent --as-master --export-cmd-api
+ucagent master --cmd-api
 ```
 
 To specify a management directory, use this command instead:
 
 ```bash
-ucagent ./web_management --as-master --export-cmd-api
+ucagent master ./web_management --cmd-api
 ```
 
 At the repository root, the equivalent Make commands are `make as_master` and `make as_master WORKSPACE=./web_management`, respectively. Choose one way to start Master.
 
-In a local browser, open the URL printed after `master ready at` (usually `http://127.0.0.1:8800`). You can also find it under `endpoint.url` in `master_api_status`. Master defaults to `0.0.0.0:8800` and selects a free port if the default is busy. To change the listener address, specify it after `--as-master`. Add `--as-master-password <password>` to protect the panel and `--as-master-key <key>` to restrict client registration.
+Open the URL printed after `master ready at` in a local browser. The default is `http://127.0.0.1:8800`. You can also find it under `endpoint.url` in `master_api_status`. Startup fails if a fixed port is busy. Use `--listen 127.0.0.1:0` to let the system choose a free port. Set the dashboard password with `--password-file FILE` and the registration key with `--key-file FILE`.
 
 ## 2. Open or create a task
 

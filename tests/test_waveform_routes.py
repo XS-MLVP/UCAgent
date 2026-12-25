@@ -56,9 +56,9 @@ class Sessions:
 @pytest.fixture
 def service(tmp_path):
     """Serve canonical wave metadata with an authenticated, fake Xpra owner."""
-    cfg = Config(dict(cmd_api=dict(xpra={}, waveform_viewers=dict(
+    cfg = Config(dict(services=dict(cmd=dict(xpra={}, waveform_viewers=dict(
         fst=dict(kind='web', url='/surfer/'), vcd=dict(kind='web', url='/surfer/'),
-        fsdb=dict(kind='xpra', script='verdi/launch_verdi.py', args=['--meta','{wave_meta}','--verdi','verdi'], env={'EXAMPLE':'a b'}, idle_timeout=30)))))
+        fsdb=dict(kind='xpra', script='verdi/launch_verdi.py', args=['--meta','{wave_meta}','--verdi','verdi'], env={'EXAMPLE':'a b'}, idle_timeout=30))))))
     server = ControlApiServer(Controller(SimpleNamespace(workspace=str(tmp_path), cfg=cfg)),
         sock='', password='wave-password')
     server._xpra = Sessions()
@@ -101,12 +101,12 @@ def test_configured_python_launch_reuse_concurrency_and_exit(tmp_path, service):
     payload['signals'] = ['TOP.dut.result']
     write_waveform_metadata(tmp_path, meta, payload)
     assert open_wave(0) == '2'
-    server.agent.cfg.cmd_api.waveform_viewers.fsdb.args.append('--extra')
+    server.agent.cfg.services.cmd.waveform_viewers.fsdb.args.append('--extra')
     assert open_wave(0) == '3'
     server._xpra.live.remove('3')
     assert open_wave(0) == '4'
     server._xpra.max_sessions = len(server._xpra.live)
-    server.agent.cfg.cmd_api.waveform_viewers.fsdb.args.append('change')
+    server.agent.cfg.services.cmd.waveform_viewers.fsdb.args.append('change')
     assert client.post('/api/xpra/sessions', json={'wave_meta':meta}).status_code == 429
 
 
@@ -117,7 +117,7 @@ def test_relative_scripts_never_search_cwd_or_path(tmp_path, service, script, co
     server, client = service
     (tmp_path / 'missing.py').write_text('pass')
     meta = _meta(tmp_path)
-    server.agent.cfg.cmd_api.waveform_viewers.fsdb.script = script
+    server.agent.cfg.services.cmd.waveform_viewers.fsdb.script = script
     result = client.post('/api/xpra/sessions', json={'wave_meta':meta})
     assert result.status_code == 503
     assert result.json()['detail']['error_code'] == code
@@ -130,7 +130,7 @@ def test_absolute_and_nested_package_scripts(tmp_path, service, monkeypatch):
     meta = _meta(tmp_path)
     script = tmp_path / 'launcher absolute.py'
     script.write_text('pass')
-    viewer = server.agent.cfg.cmd_api.waveform_viewers.fsdb
+    viewer = server.agent.cfg.services.cmd.waveform_viewers.fsdb
     viewer.script = str(script)
     assert client.post('/api/xpra/sessions', json={'wave_meta':meta}).status_code == 201
     assert shlex.split(server._xpra.created[-1]['command'])[1] == str(script.resolve())
@@ -163,7 +163,7 @@ def test_absolute_and_nested_package_scripts(tmp_path, service, monkeypatch):
 def test_malformed_configuration_has_bounded_diagnostics(tmp_path, service, value):
     """A broken viewer cannot launch an arbitrary fallback or leak configured secrets."""
     server, client = service
-    server.agent.cfg.cmd_api.waveform_viewers.fsdb = Config(value)
+    server.agent.cfg.services.cmd.waveform_viewers.fsdb = Config(value)
     response = client.get('/wave/', params={'meta':_meta(tmp_path)})
     assert response.status_code == 503
     assert response.json()['detail']['next_action']
@@ -176,7 +176,7 @@ def test_custom_format_and_missing_mapping(tmp_path, service, extension):
     server, client = service
     meta = _meta(tmp_path, 'trace.' + extension)
     assert client.get('/wave/',params={'meta':meta}).status_code == 415
-    setattr(server.agent.cfg.cmd_api.waveform_viewers, extension, Config(dict(kind='web',url='/custom/')))
+    setattr(server.agent.cfg.services.cmd.waveform_viewers, extension, Config(dict(kind='web',url='/custom/')))
     assert extension in client.get('/api/waveform/viewers').json()['formats']
     response = client.get('/wave/',params={'meta':meta},follow_redirects=False)
     assert response.headers['location'] == '../custom/?meta=trace.' + extension + '.json'
@@ -246,10 +246,10 @@ def test_viewer_config_preserves_launch_placeholders():
     root = Path(__file__).resolve().parents[1]
     cfg = Config(load_yaml_with_env_vars(str(root/'ucagent/setting.yaml')))
     cfg.update_template({'DUT':'Demo','OUT':'out','GUIDE_DOC':'guide_doc'})
-    viewer = cfg.cmd_api.waveform_viewers.fsdb
+    viewer = cfg.services.cmd.waveform_viewers.fsdb
     assert viewer.args == ['--meta','{wave_meta}','--verdi','verdi']
     assert viewer.script == 'verdi/launch_verdi.py' and viewer.idle_timeout == -1
-    viewer = cfg.cmd_api.waveform_viewers.usdb
+    viewer = cfg.services.cmd.waveform_viewers.usdb
     assert viewer.args == ['--meta','{wave_meta}','--uvd','uvd']
     assert viewer.script == 'uvd/launch_uvd.py' and viewer.idle_timeout == -1
     assert (root/'ucagent/scripts'/viewer.script).is_file()

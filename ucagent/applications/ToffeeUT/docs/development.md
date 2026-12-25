@@ -3,7 +3,7 @@
 
 ## 准备开发环境
 
-UCAgent 主发行包自带 ToffeeUT 应用，使用 `ucagent toffee-ut <workspace> <DUT>` 启动默认工作流 `toffee-ut:ut`。独立开发包名为 `ucagent-toffee-ut`，导入名为 `toffee_ut`，它另行提供 `toffee-ut` 辅助命令。独立安装该包需要 `UCAgent>=2.6.0,<4.0.0`。工作流入口和适用任务见[用户指南](user-guide.md#已注册工作流)。
+UCAgent 主发行包自带 ToffeeUT 应用，使用 `ucagent run <SOURCE> --app toffee-ut` 启动默认工作流 `toffee-ut:ut`。独立开发包名为 `ucagent-toffee-ut`，导入名为 `toffee_ut`，它另行提供 `toffee-ut` 辅助命令。独立安装该包需要 `UCAgent>=2.6.0,<4.0.0`。工作流入口和适用任务见[用户指南](user-guide.md#已注册工作流)。
 
 运行 `python ucagent/applications/ToffeeUT/scripts/setup_env.py --venv /abs/venv` 可创建单独的插件虚拟环境。脚本使用仓库和插件的 requirements 文件安装依赖、以 editable 模式安装独立插件包，并通过 `.pth` 引用所选 UCAgent 源码。激活该环境后运行以下命令；工具和 pytest 使用同一解释器。
 
@@ -14,7 +14,7 @@ UCAgent 主发行包自带 ToffeeUT 应用，使用 `ucagent toffee-ut <workspac
 ```bash
 python -I -c 'import toffee, xspcomm; from importlib.metadata import version; from toffee.project import check_project, init_project; print(version("uc-toffee"), version("uc-xcomm"), toffee.__file__, xspcomm.__file__)'
 python -m toffee check /abs/workspace/ut_project
-python -m ucagent --validate-plugin ./ucagent/applications/ToffeeUT
+python -m ucagent plugin validate ./ucagent/applications/ToffeeUT
 ```
 
 同一解释器要能导入选定 UCAgent、ToffeeUT 和 Toffee；重编还需核对 Picker 路径。用户级安装的工具回归
@@ -26,7 +26,7 @@ python -m ucagent --validate-plugin ./ucagent/applications/ToffeeUT
 
 ## 从工作流名称找到实现
 
-`--application toffee-ut:<名称>` 对应 `src/toffee_ut/workflows/` 里的两个同名文件。Python 文件的 `get_workflow()` 声明资源和启动钩子，`prepare_context()` 根据本次任务配置阶段、权限和模板变量。YAML 列出实际执行的阶段、提示和 Checker。插件按顺序注册这五个入口，第一个 `ut` 是默认工作流。[插件注册](../src/toffee_ut/plugin.py)
+`--app toffee-ut:<名称>` 对应 `src/toffee_ut/workflows/` 里的两个同名文件。Python 文件的 `get_workflow()` 声明资源和启动钩子，`prepare_context()` 根据本次任务配置阶段、权限和模板变量。YAML 列出实际执行的阶段、提示和 Checker。插件按顺序注册这五个入口，第一个 `ut` 是默认工作流。[插件注册](../src/toffee_ut/plugin.py)
 
 | 工作流 | Python 入口 | 阶段定义 | 从这里能查到什么 |
 |---|---|---|---|

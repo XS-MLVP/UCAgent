@@ -18,10 +18,11 @@ from ucagent.util.config import Config, load_yaml_with_env_vars
 def test_master_defaults_and_explicit_choices_reach_child_cli(tmp_path, backend, disabled):
     """The real defaults, merge and command builder must enable MCP without losing False."""
     settings = load_yaml_with_env_vars(str(Path(__file__).parents[1] / "ucagent/setting.yaml"))
-    defaults = settings["launch"]["default_args"]
+    from ucagent.core.configuration.resolver import web_options
+    defaults = web_options(Config(settings))
     assert defaults["mcp_server"] is True
     assert defaults["mcp_server_no_file_tools"] is False
-    server = MasterApiServer(workspace=str(tmp_path), cfg=Config({"launch": {"default_args": defaults}}).freeze())
+    server = MasterApiServer(workspace=str(tmp_path), cfg=Config(settings).freeze())
     response = TestClient(server._app).get("/api/launch/config")
     assert response.status_code == 200
     assert response.json()["default_args"]["mcp_server"] is True
@@ -34,8 +35,8 @@ def test_master_defaults_and_explicit_choices_reach_child_cli(tmp_path, backend,
         merged, {"workspace_dir": str(tmp_path), "dut_name": "Adder"},
         {"host": "127.0.0.1", "port": 8818, "password": ""},
     )
-    assert command.count("--mcp-server") == 1
-    assert ("--mcp-server-no-file-tools" in command) is bool(disabled)
+    assert command.count("--mcp") == 1
+    assert command[command.index("--mcp") + 1] == ("restricted" if disabled else "full")
     with patch("sys.argv", ["ucagent", *command[2:]]):
         options = parse_launch_options(get_args())
     assert "mcp" in options["services"]

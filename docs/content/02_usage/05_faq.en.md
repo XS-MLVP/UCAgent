@@ -11,15 +11,15 @@ Check `--backend` in your launch command. Select the model where the connection 
 - **Direct API access with LangChain:** [Configure the model API](01_direct.md#1-configure-the-model) with `OPENAI_MODEL`, `OPENAI_API_BASE` and `OPENAI_API_KEY`, or select a project configuration with `--config <path>`.
 - **Manually connected MCP client:** Select the model in the environment that runs that client.
 
-### How to use `--no-embed-tools`?
+### How to use `--embed-tools`?
 
-Basic file operations need no embedding model. Single mode disables embedding and retrieval tools by default, as do `--no-embed-tools` and `--no-embed-tools true`. To use semantic search, [configure an embedding model](01_direct.md#1-configure-the-model) and append `--no-embed-tools false` to the launch command.
+Basic file operations need no embedding model. `--embed-tools auto` disables embedding tools in Single mode. Use `--embed-tools off` to disable them explicitly. For semantic search, [configure an embedding model](01_direct.md#1-configure-the-model) and use `--backend langchain --embed-tools on`.
 
 ## Execution and Recovery
 
 ### How do I run independent projects?
 
-Give each project its own [workspace](15_workspaces.md). For example, if the first Global uses `./workspace`, run `ucagent global workspace_B --backend opencode --tui` in another terminal. You can pause and resume the projects independently. See [concurrent execution](../04_case/01_multirun.md) for other options.
+Give each project its own [workspace](15_workspaces.md). For example, if the first Global uses `./workspace`, run `ucagent global --root workspace_B --backend opencode --ui tui` in another terminal. You can pause and resume the projects independently. See [concurrent execution](../04_case/01_multirun.md) for other options.
 
 ### Why do I see an active controller or workspace identity conflict?
 
@@ -30,11 +30,11 @@ One Global can run per management root, alongside multiple tasks. Each task dire
 First check whether only the interface closed or the task process also exited. If it is still running, return to the existing session.
 
 - **Global:** Open the original workspace and use `/agents` to check the task ID and process state. Use `/continue task-1` for a Single or live Super and `/resume task-1` for an exited Super. To repeat completed Super work, [select a starting stage](00_lifecycle.md#super-resume). If the task needs review or more budget, [resolve the pause first](11_multi_agent.md#issue-categories-pausing-and-recovery).
-- **Single:** Confirm that the previous process and any external client have stopped, then reuse the original workspace, target name, workflow, configuration, `--backend`, and `--output`. To inspect progress before resuming, launch with `--tui` or `--human` and omit `--loop`. Verify the restored stage with `task_status`, then enter `loop` or let the external client continue. See [Recovery principles](02_assit.md#8-recovery-principles).
+- **Single:** Confirm that the previous process and any external client have stopped, then reuse the original workspace, target name, workflow, configuration, `--backend`, and `--output`. To inspect progress before resuming, launch with `--ui tui` or `--ui console` and omit `--loop`. Verify the restored stage with `task_status`, then enter `loop` or let the external client continue. See [Recovery principles](02_assit.md#8-recovery-principles).
 
 ### Will a long task continue if I close the interface?
 
-Closing a [Web Master](07_web_master.md) tab, leaving a task TUI or entering `/quit` on Global home leaves submitted tasks running. Reconnect with `ucagent attach <task-directory>`. To end an execution, select the task in Tasks and click **Stop**. See [Viewing from another terminal](13_global_agent.md#viewing-from-another-terminal).
+Closing a [Web Master](07_web_master.md) tab, leaving a task TUI or entering `/quit` on Global home leaves submitted tasks running. Reconnect with `ucagent attach --path <task-directory>`. To end an execution, select the task in Tasks and click **Stop**. See [Viewing from another terminal](13_global_agent.md#viewing-from-another-terminal).
 
 ### What to do if a Check fails?
 
@@ -50,15 +50,11 @@ If you get `busy`, wait for the operation to finish. To cancel it, use `Ctrl+C` 
 
 ### Why is `config.yaml` not found at startup?
 
-A pip installation does not necessarily ship a project `config.yaml`. When `--config` is omitted, UCAgent searches the launch directory and default search paths for `config.yaml`, falling back to other configuration layers if none is found (an explicitly specified `--config` path must exist). You can:
+Run `ucagent config init` in the project directory. Source and installed commands automatically load that directory’s `config.yaml`. Use `ucagent config explain` to verify the file or `--config FILE` to choose another.
 
-- Create `<workspace>/config.yaml` and pass `--config <workspace>/config.yaml`;
-- Use the configuration and Makefile from the source repository;
-- Put automatically loaded workspace settings in `<workspace>/.ucagent/setting.yaml`.
+### Why is `--protect` not taking effect?
 
-### Why is `--no-write` not taking effect?
-
-UCAgent resolves `--no-write` paths from the launch directory and requires targets to be inside the workspace. A non-glob path must already exist. To protect future paths that match a pattern, quote the glob so UCAgent receives it. At startup this option restricts tool writes and applies filesystem read-only protection to matching existing files; normal shutdown restores their original modes.
+UCAgent resolves `--protect` paths from the launch directory and requires targets to be inside the workspace. A non-glob path must already exist. To protect future paths that match a pattern, quote the glob so UCAgent receives it. At startup this option restricts tool writes and applies filesystem read-only protection to matching existing files; normal shutdown restores their original modes.
 
 ## Tools and Terminology
 
@@ -82,9 +78,9 @@ If no model call started or the task has already stopped, first check [Runtime T
 
 Check the following settings when connecting a client manually.
 
-1. Use `mcp_server_status` to verify that the listener is ready. For workflows that need file tools, such as `toffee-ut:ut`, use `--mcp-server`. See [MCP Integration](../01_start/03_mcp_mode.md) for tool requirements.
-2. Use `http://<host>:<port>/mcp` with the actual listening port. It may differ from the launch example when using `--mcp-server-port -1` or when the default port is occupied.
-3. For remote clients, check the bind address (`--mcp-server-host`), firewall, and access permissions.
+1. Use `mcp_server_status` to verify that the listener is ready. For workflows that need file tools, such as `toffee-ut:ut`, use `--mcp full`. See [MCP Integration](../01_start/03_mcp_mode.md) for tool requirements.
+2. Use `http://<host>:<port>/mcp` with the actual listening port. It may differ from the launch example when using `--mcp-port -1` or when the default port is occupied.
+3. For remote clients, check the bind address (`--mcp-host`), firewall, and access permissions.
 
 Built-in CLI backends start a private MCP endpoint for the session. If endpoint setup or client configuration validation fails, check the backend error for that session.
 

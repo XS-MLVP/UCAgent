@@ -112,11 +112,11 @@ class TextLength(UCTool, BaseReadWrite):
 
 `to_mcp_tool` 要求 `args_schema` 是 Pydantic `BaseModel` 的子类，且不支持 LangChain 的注入参数。single 模式的 MCP 服务会暴露工作流中已注册且符合工具筛选配置的外部工具：
 
-- `--mcp-server`：包含文件操作工具组。
-- `--mcp-server-no-file-tools`：省略该组。基础 `ReadTextFile`、外部工具和启用的 `RunSkillScript` 仍可能可用。自定义工具和脚本必须自行检查读写范围。
-- 默认端点：`http://127.0.0.1:5000/mcp`，可用 `--mcp-server-host`、`--mcp-server-port` 更改。
+- `--mcp full`：包含文件操作工具组。
+- `--mcp restricted`：省略该组。基础 `ReadTextFile`、外部工具和启用的 `RunSkillScript` 仍可能可用。自定义工具和脚本必须自行检查读写范围。
+- 默认端点：`http://127.0.0.1:5000/mcp`，可用 `--mcp-host`、`--mcp-port` 更改。
 
-控制台也可以执行 `start_mcp_server [host] [port]`。只有工作流不要求被省略的工具时，才能使用 `--mcp-server-no-file-tools` 或 `start_mcp_server --no-file-ops [host] [port]`；校验规则见 [MCP 接入](../01_start/03_mcp_mode.md)。
+控制台也可以执行 `start_mcp_server [host] [port]`。只有工作流不要求被省略的工具时，才能使用 `--mcp restricted` 或 `start_mcp_server --no-file-ops [host] [port]`；校验规则见 [MCP 接入](../01_start/03_mcp_mode.md)。
 
 为已注册 `Hello` 的任务启动 MCP 服务后，用随 UCAgent 安装的 MCP SDK 连接：
 

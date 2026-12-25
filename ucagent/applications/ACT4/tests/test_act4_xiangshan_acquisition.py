@@ -105,14 +105,14 @@ def test_gap_generation_runs_existing_workflow_and_requires_completed_stages(har
         """Emulate command boundaries while preserving actual filesystem receipt checks."""
         calls.append(argv)
         log.write_text("fixture child process")
-        assert argv[1:5] == ["-m", "ucagent", str(cwd), "H"]
+        assert argv[1:8] == ["-m", "ucagent", "run", "--standalone", str(cwd), "--dut", "H"]
         assert cwd.name == f"task-1@H@act4@{workflow_name}"
         assert json.loads((cwd / "handoff-request.json").read_text())["job"]["id"] == "G1"
         assert json.loads((cwd / ".ucagent/workspace.json").read_text())["prepared"] is True
         assert log == cwd / "workflow.log"
-        assert argv[argv.index("--application") + 1] == workflow_id
+        assert argv[argv.index("--app") + 1] == workflow_id
         assert "--exit-on-completion" in argv and "--loop" in argv
-        assert "--mcp-server-no-file-tools" in argv and "--mcp-server-port" in argv
+        assert argv[argv.index("--mcp") + 1] == "restricted" and "--mcp-port" in argv
         from ucagent import Config
         from ucagent_act4.workspace import validate_input_paths
 

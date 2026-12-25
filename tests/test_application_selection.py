@@ -95,17 +95,17 @@ def test_configuration_and_framework_only_selection(applications, tmp_path):
     assert empty.plugins == ()
 
 
-def test_prefix_and_explicit_option_normalize_equally():
-    """The prefix carries no extra selection priority over the ordinary option."""
-    prefix = get_args(["toffee-ut:ut", "workspace", "DUT", "--application", "formal"])
-    explicit = get_args(["workspace", "DUT", "--application", "toffee-ut:ut", "--application", "formal"])
-    assert prefix.applications == explicit.applications == ["toffee-ut:ut", "formal"]
+def test_application_selection_on_task_and_standalone():
+    """Repeated selectors preserve the same order for both workspace modes."""
+    managed = get_args(["run", "DUT", "--app", "toffee-ut:ut", "--app", "formal"])
+    standalone = get_args(["run", "--standalone", "workspace", "--dut", "DUT", "--app", "toffee-ut:ut", "--app", "formal"])
+    assert managed.applications == standalone.applications == ["toffee-ut:ut", "formal"]
 
 
 def test_unknown_selection_flag_is_rejected():
     """Misspelled application flags must fail during argument parsing."""
     with pytest.raises(SystemExit):
-        get_args(["workspace", "DUT", "--applicatio", "ut"])
+        get_args(["run", "--standalone", "workspace", "--dut", "DUT", "--applicatio", "ut"])
 
 
 @pytest.mark.parametrize("selected, expected", [(None, ["extension"]), ([], [])])
@@ -131,15 +131,16 @@ def test_application_cannot_be_loaded_with_plugin_flag(tmp_path):
 
 
 @pytest.mark.parametrize("arguments", [
-    ["--application", "formal", "--application", "toffee-ut:ut"],
-    ["formal", "--application", "toffee-ut:ut"],
-    ["toffee-ut:ut", "--application", "formal"],
+    ["--app", "formal", "--app", "toffee-ut:ut"],
+    ["--app", "formal", "--app", "toffee-ut:ut", "DUT"],
+    ["--app", "toffee-ut:ut", "--app", "formal"],
+    ["--app=toffee-ut:ut", "--app=formal"],
 ])
 def test_explicit_application_help_uses_selected_provider(monkeypatch, capsys, arguments):
     """Help follows the selected workflow owner even when it is not first."""
     monkeypatch.setattr("ucagent.interfaces.cli.arguments.plugin_help_text", lambda app: f"HELP FOR {app.name}")
     with pytest.raises(SystemExit) as exit_info:
-        get_args([*arguments, "--help"])
+        get_args(["run", *arguments, "--help"])
     assert exit_info.value.code == 0
     assert "HELP FOR toffee-ut" in capsys.readouterr().out
 
@@ -164,10 +165,10 @@ def test_global_configured_startup_requires_dut(tmp_path, applications):
     from ucagent.interfaces.cli.options import parse_launch_options
     config = tmp_path / "launch.yaml"
     config.write_text(yaml.safe_dump({"applications": applications}))
-    with pytest.raises(ValueError, match="requires a DUT"):
-        parse_launch_options(get_args(["global", str(tmp_path), "--config", str(config), "--agent-mode", "multi"]))
-    request = parse_launch_options(get_args(["global", str(tmp_path), "DUT", "--config", str(config), "--agent-mode", "multi",
-                                            "--loop-msg", "Verify reset"]))
+    with pytest.raises(SystemExit):
+        parse_launch_options(get_args(["global", "--root", str(tmp_path), "--config", str(config), "--multi"]))
+    request = parse_launch_options(get_args(["global", "--root", str(tmp_path), "--start", "DUT", "--config", str(config), "--multi",
+                                            "--message", "Verify reset"]))
     assert request["initial_instruction"] == "Verify reset"
 
 

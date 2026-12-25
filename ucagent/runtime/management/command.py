@@ -9,6 +9,12 @@ from typing import Any, Dict, List, Optional, Tuple
 from ucagent.core.task.launch import LaunchConfiguration, TaskEnvironment, normalize_launch_mode as _normalize_launch_mode
 
 
+PRIVATE_WORKER_ENV = frozenset({
+    "UCAGENT_CMD_PASSWORD", "UCAGENT_WEB_CONSOLE", "UCAGENT_WEB_TERMINAL_PASSWORD",
+    "UCAGENT_PARENT_ENDPOINT", "UCAGENT_WORKSPACE_ARCHIVE_KEY", "UCAGENT_WORKSPACE_ARCHIVE_PASSWORD",
+})
+
+
 def _split_master_spec(spec: str) -> Tuple[str, str]:
     parts = spec.strip().split()
     if not parts:
@@ -78,7 +84,7 @@ def launch_environment(req, defaults):
 
 def environment_entries(cfg):
     """Resolve declarations in order for preview, process defaults and cluster export."""
-    entries = cfg.get_value("launch.default_env", [])
+    entries = cfg.get_value("deployment.default_env", [])
     if isinstance(entries, list):
         entries = [item.as_dict() if hasattr(item, "as_dict") else item for item in entries]
     current = os.environ.copy()
@@ -117,7 +123,7 @@ def build_command(
         workspace_arg = archive_url(archive_ref, launch_mode, master_host)
     else:
         workspace_arg = workspace_dir
-    argv = [sys.executable, cli_path, workspace_arg, prepared["dut_name"]]
+    argv = [sys.executable, cli_path, "run", "--standalone", workspace_arg, "--dut", prepared["dut_name"]]
 
     def add_flag(flag: str, enabled: Any) -> None:
         if enabled:
@@ -137,14 +143,15 @@ def build_command(
     add_flag("--internal-super", req.get("agent_role") == "super")
     add_flag("--internal-switch-config", req.get("switch_config"))
     if req.get("agent_role") != "super":
-        add_value("--agent-mode", req.get("agent_mode"))
+        add_flag("--single", req.get("agent_mode") == "single")
     add_value("--config", req.get("config"))
     add_list("--plugin", req.get("plugin", []))
-    add_list("--application", req.get("applications", []))
-    add_value("--workspace-base", req.get("workspace_base"))
+    add_list("--app", req.get("applications", []))
+    if req.get("use_zip_workspace", True):
+        add_value("--extract-dir", req.get("workspace_base"))
     add_value("--template-dir", req.get("template_dir"))
-    add_flag("--template-overwrite", req.get("template_overwrite"))
-    add_list("--template-cfg-override", req.get("template_cfg_override", []))
+    add_flag("--overwrite-template", req.get("template_overwrite"))
+    add_list("--template-values", req.get("template_cfg_override", []))
     add_value("--output", req.get("output"))
 
     override = req.get("override") or {}
@@ -156,60 +163,54 @@ def build_command(
     if req.get("plugin") == []:
         add_value("--override", "plugin.selectors=[]")
 
-    add_flag("--stream-output", req.get("stream_output"))
-    add_flag("--human", req.get("human"))
+    if req.get("stream_output") is not None:
+        argv.append("--stream" if req["stream_output"] else "--no-stream")
+    private = {}
     add_value("--interaction-mode", req.get("interaction_mode"))
     if req.get("force_todo") is not None:
         argv.append("--force-todo" if req["force_todo"] else "--no-force-todo")
     if req.get("use_todo_tools") is not None:
-        argv.append("--use-todo-tools" if req["use_todo_tools"] else "--no-use-todo-tools")
-    add_flag("--emulate-config", req.get("emulate_config"))
+        argv.append("--todo-tools" if req["use_todo_tools"] else "--no-todo-tools")
     if req.get("use_skill") is True:
-        argv.append("--use-skill")
+        argv.append("--skills")
     elif req.get("use_skill") is False:
-        argv.append("--no-use-skill")
+        argv.append("--no-skills")
     if req.get("extra_skill_path"):
-        add_value("--extra-skill-path", req.get("extra_skill_path"))
+        add_value("--skill-path", req.get("extra_skill_path"))
     add_value("--seed", req.get("seed"))
-    add_flag("--tui", req.get("tui"))
     web_console = req.get("web_console")
-    if web_console is True:
-        # Use cmd_api password when web console is enabled without explicit config
-        argv.append("--web-console")
-    elif isinstance(web_console, str) and web_console.strip():
-        # Check if password is already provided in the web_console spec (format: [ip[:port]] [password])
-        web_console_spec = web_console.strip()
-        if " " not in web_console_spec:  # no password provided, add cmd_api password
-            web_console_spec = f"{web_console_spec} {cmd_api['password']}"
-        add_value("--web-console", web_console_spec)
+    if web_console:
+        spec = web_console.strip() if isinstance(web_console, str) else "127.0.0.1:0"
+        private["UCAGENT_WEB_CONSOLE"] = spec if " " in spec else f"{spec} {cmd_api['password']}"
+    add_value("--ui", "web" if web_console else "tui" if req.get("tui") else "console" if req.get("human") else "none")
     web_terminal = req.get("web_terminal")
-    if web_terminal is True:
+    if web_terminal is False:
+        argv.append("--no-web-terminal")
+    elif web_terminal is not None:
         argv.append("--web-terminal")
-    elif isinstance(web_terminal, str):
-        add_value("--web-terminal", web_terminal)
+        if isinstance(web_terminal, str):
+            address, _, secret = web_terminal.partition(" ")
+            add_value("--terminal-listen", address)
+            if secret:
+                private["UCAGENT_WEB_TERMINAL_PASSWORD"] = secret
     add_value("--sys-tips", req.get("sys_tips"))
     add_list("--ex-tools", req.get("ex_tools", []))
-    if req.get("no_embed_tools") is not None:
-        if req.get("no_embed_tools") is True:
-            argv.append("--no-embed-tools")
-        else:
-            add_value("--no-embed-tools", "false")
+    add_value("--embed-tools", req.get("embed_tools"))
     if req.get("loop") is not None:
         argv.append("--loop" if req["loop"] else "--no-loop")
     add_value("--loop-msg", req.get("loop_msg"))
-    add_flag("--log", req.get("log"))
+    if req.get("log") is not None:
+        argv.append("--log" if req["log"] else "--no-log")
     add_value("--log-file", req.get("log_file"))
     add_value("--msg-file", req.get("msg_file"))
-    add_flag("--mcp-server", req.get("mcp_server"))
-    add_flag("--mcp-server-no-file-tools", req.get("mcp_server_no_file_tools"))
-    add_value("--mcp-server-host", req.get("mcp_server_host"))
+    if "mcp_server" in req or "mcp_server_no_file_tools" in req:
+        add_value("--mcp", "restricted" if req.get("mcp_server_no_file_tools") else "full" if req.get("mcp_server") else "off")
+    add_value("--mcp-host", req.get("mcp_server_host"))
     if req.get("mcp_server_port") is not None:
-        add_value("--mcp-server-port", req.get("mcp_server_port"))
+        add_value("--mcp-port", req.get("mcp_server_port"))
     if req.get("force_stage_index") is not None:
-        add_value("--force-stage-index", req.get("force_stage_index"))
-    if req.get("no_write"):
-        argv.append("--no-write")
-        argv.extend([str(v) for v in req.get("no_write", [])])
+        add_value("--from-stage", req.get("force_stage_index"))
+    add_list("--protect", req.get("no_write", []))
     add_value("--gen-instruct-file", req.get("gen_instruct_file"))
     add_value("--backend", req.get("backend"))
     add_list("--append-py-path", req.get("append_py_path", []))
@@ -218,7 +219,8 @@ def build_command(
     add_list("--unskip", req.get("unskip", []))
     add_list("--icmd", req.get("icmd", []))
     add_flag("--no-history", req.get("no_history"))
-    add_flag("--enable-context-manage-tools", req.get("enable_context_manage_tools"))
+    if req.get("enable_context_manage_tools") is not None:
+        argv.append("--context-tools" if req["enable_context_manage_tools"] else "--no-context-tools")
     if req.get("exit_on_completion") is not None:
         argv.append("--exit-on-completion" if req["exit_on_completion"] else "--no-exit-on-completion")
     add_value("--client-id", req.get("client_id"))
@@ -254,19 +256,21 @@ def build_command(
             master_spec = host_port
     host_port, key = _split_master_spec(master_spec)
     if host_port:
-        argv.extend(["--master", host_port])
-        if key:
-            argv.append(key)
-
-    export_cmd_spec = req.get("export_cmd_api")
-    if not export_cmd_spec:
-        export_cmd_spec = f"{cmd_api['host']}:{cmd_api['port']} {cmd_api['password']}"
-    add_value("--export-cmd-api", export_cmd_spec)
+        private["UCAGENT_PARENT_ENDPOINT"] = master_spec
+    export_cmd_spec = req.get("export_cmd_api") or f"{cmd_api['host']}:{cmd_api['port']} {cmd_api['password']}"
+    address, _, secret = export_cmd_spec.partition(" ")
+    argv.append("--cmd-api")
+    add_value("--cmd-listen", address)
+    if secret:
+        private["UCAGENT_CMD_PASSWORD"] = secret
     add_value("--web-console-capture-path", req.get("web_console_capture_path"))
 
     argv.extend([str(v) for v in req.get("extra_args", []) if str(v).strip()])
 
     env = environment(req)
+    for name in PRIVATE_WORKER_ENV:
+        env.pop(name, None)
+    env.update(private)
     if req.get("application_sources"):
         from ucagent.core.plugins import load_plugins, pinned_application_sources
         from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV

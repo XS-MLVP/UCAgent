@@ -42,7 +42,7 @@ class SuperResumeOptions(StrictContract):
     loop: _ResumeOption[StrictBool]
     log: _ResumeOption[StrictBool]
     exit_on_completion: _ResumeOption[StrictBool]
-    no_embed_tools: _ResumeOption[StrictBool]
+    embed_tools: _ResumeOption[Literal["auto", "on", "off"]]
     override: _ResumeOption[dict[str, Any]] = Field(
         description="Only adjustable runtime settings, using dotted keys or nested mappings.")
     reload_config: _ResumeOption[StrictBool]

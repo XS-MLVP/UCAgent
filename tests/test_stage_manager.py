@@ -195,7 +195,7 @@ def _cfg():
     return Config({
         "mission": {"name": "mission"},
         "vmanager": {"llm_suggestion": {"check_fail_refinement": None, "check_pass_refinement": None}},
-        "skill": {"use_skill": False},
+        "skill": {"enabled": False},
     })
 
 
@@ -785,7 +785,7 @@ def test_verify_stage_expands_stage_args_at_checker_boundary(tmp_path):
             return True, "ok"
 
     stage = VerifyStage.__new__(VerifyStage)
-    stage.cfg = SimpleNamespace(skill=SimpleNamespace(use_skill=False))
+    stage.cfg = SimpleNamespace(skill=SimpleNamespace(enabled=False))
     stage.skill_list = {}
     stage.reference_file_patterns = []
     stage.reference_files = {}
@@ -1469,7 +1469,7 @@ def test_verify_stage_marks_only_current_checker_as_run():
             return self.passed, self.message
 
     stage = VerifyStage.__new__(VerifyStage)
-    stage.cfg = SimpleNamespace(skill=SimpleNamespace(use_skill=False))
+    stage.cfg = SimpleNamespace(skill=SimpleNamespace(enabled=False))
     stage.skill_list = {}
     stage._is_reached = False
     stage.reference_file_patterns = []
@@ -1520,7 +1520,7 @@ def test_verify_stage_marks_only_current_checker_as_run():
 def _make_output_gate_stage(tmp_path, checker, output_files):
     stage = VerifyStage.__new__(VerifyStage)
     stage.name = "generic-output-stage"
-    stage.cfg = SimpleNamespace(skill=SimpleNamespace(use_skill=False))
+    stage.cfg = SimpleNamespace(skill=SimpleNamespace(enabled=False))
     stage.skill_list = {}
     stage.force_use_skill = False
     stage._is_reached = False
@@ -1658,7 +1658,7 @@ def test_output_gate_complete_failure_names_complete_as_next_action(tmp_path):
 def _make_precheck_gate_stage(tmp_path, checkers):
     stage = VerifyStage.__new__(VerifyStage)
     stage.name = "generic-precheck-stage"
-    stage.cfg = SimpleNamespace(skill=SimpleNamespace(use_skill=True))
+    stage.cfg = SimpleNamespace(skill=SimpleNamespace(enabled=True))
     stage.skill_list = {}
     stage.force_use_skill = False
     stage._is_reached = False
@@ -1695,7 +1695,7 @@ class _RecordingChecker:
 def test_filtered_skills_are_optional_only_for_non_forced_stages(tmp_path):
     """Missing optional skills may be filtered; required skills and path checks still apply."""
     stage = _make_verify_stage(tmp_path, 'sample', {})
-    stage.cfg = SimpleNamespace(skill=SimpleNamespace(use_skill=True))
+    stage.cfg = SimpleNamespace(skill=SimpleNamespace(enabled=True))
     stage.force_use_skill = False
     assert stage._init_skill_list(['ext/demo/missing']) == {}
     with pytest.raises(ValueError, match='outside'):
@@ -1814,7 +1814,7 @@ def test_status_keeps_skill_list_for_configured_stage_skill(tmp_path):
 def test_set_skill_usage_skips_injected_stage_skills_when_support_disabled(tmp_path):
     stage = _make_precheck_gate_stage(tmp_path, [])
     stage.skill_list = {"example/required-skill": [False, False, False]}
-    stage.cfg.skill.use_skill = False
+    stage.cfg.skill.enabled = False
     manager = _bare_manager()
     manager.stage_index = 0
     manager.stages = [stage]
@@ -1848,7 +1848,7 @@ def test_skill_readiness_diagnostic_keeps_successful_check_intact(tmp_path):
     assert stage.check_pass
     assert stage.skill_usage_diagnostic()["error_code"] == "SKILL_USAGE_INCOMPLETE"
     assert stage.check_pass and calls == [("checker", {})]
-    stage.cfg.skill.use_skill = False
+    stage.cfg.skill.enabled = False
     assert stage.skill_usage_diagnostic() is None and stage.check_pass
 
 

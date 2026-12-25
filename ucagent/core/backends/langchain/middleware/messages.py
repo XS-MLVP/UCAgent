@@ -823,7 +823,7 @@ class TrimAndSummaryMiddleware(AgentMiddleware):
                 tail_msgs_start_index = SummarizationMiddleware._find_safe_cutoff_point(llm_input_msgs, max(0, len(llm_input_msgs) - self.tail_keep_msgs))
                 if tail_msgs_start_index > 0:
                     tail_msgs = llm_input_msgs[tail_msgs_start_index:]
-                    use_skill = bool(getattr(getattr(self.vagent, "cfg", None), "skill", None) and self.vagent.cfg.skill.use_skill)
+                    use_skill = bool(getattr(getattr(self.vagent, "cfg", None), "skill", None) and self.vagent.cfg.skill.enabled)
                     skill_list = None
                     if self.vagent and getattr(self.vagent, "stage_manager", None):
                         current_stage = self.vagent.stage_manager.get_current_stage()

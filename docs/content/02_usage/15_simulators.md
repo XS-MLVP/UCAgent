@@ -14,7 +14,7 @@
 
 ## 选择和构建 DUT
 
-使用 `--application toffee-ut:ut`。未指定后端且没有已编译包时，默认使用 Verilator。构建环境需有 `picker`、`verilator` 和编译工具；原生覆盖率处理还需 `verilator_coverage`。Verilator 支持版本以及数组、结构体要求取决于安装的 Picker 发布版；请查阅相应的 [Picker 兼容性说明](https://github.com/XS-MLVP/picker/blob/master/doc/zh/reference/compatibility.md)。可以在 `--config` 指定的文件中登记构建配方，例如：
+使用 `--app toffee-ut:ut`。未指定后端且没有已编译包时，默认使用 Verilator。构建环境需有 `picker`、`verilator` 和编译工具；原生覆盖率处理还需 `verilator_coverage`。Verilator 支持版本以及数组、结构体要求取决于安装的 Picker 发布版；请查阅相应的 [Picker 兼容性说明](https://github.com/XS-MLVP/picker/blob/master/doc/zh/reference/compatibility.md)。可以在 `--config` 指定的文件中登记构建配方，例如：
 
 ```yaml
 runtime_options:
@@ -52,7 +52,7 @@ runtime_options:
 
 - **编译与基本环境**：Picker v3.1.1 的 [UVS 编译配置](https://github.com/XS-MLVP/picker/blob/v3.1.1/template/lib/cmake/uvs.cmake)使用 `UVS_HOME` 和 `UVD_HOME`（其他版本请参考对应安装目录中的配置），同时需要将 `uvs` 加入 `PATH` 并按站点要求配置好许可证。
 - **覆盖率与波形查询**：收集原生覆盖率需在运行环境中提供 `uvcov`（通常位于 `$UVS_HOME/bin`）。查询 USDB 需要 `UVD_HOME`，并从 `UVD_HOME` 与 `UVS_HOME` 的 `bin` 目录查找 `dap` 和 `usdbaccess`（实数变量不参与数字信号分析）。
-- **浏览器查看**：在浏览器中使用 UVD 时，CMD 服务所在环境需安装 `uvd`、`usdbaccess` 并配置 [Xpra](09_web_xpra.md)。如果存在多个匹配的设计库，可在 `cmd_api.waveform_viewers.usdb.args` 中用 `--dbdir` 指定工作区内包含 `ddb.db` 的目录。
+- **浏览器查看**：在浏览器中使用 UVD 时，CMD 服务所在环境需安装 `uvd`、`usdbaccess` 并配置 [Xpra](09_web_xpra.md)。如果存在多个匹配的设计库，可在 `services.cmd.waveform_viewers.usdb.args` 中用 `--dbdir` 指定工作区内包含 `ddb.db` 的目录。
 
 注意，UVS 运行时依赖编译期写入的原绝对路径下的设计 CDB，因此应在执行用例的工作区直接编译，搬移目录后需在新路径重建。受管任务直接使用准备好的任务目录，子 Agent 需要按相同绝对路径访问共享工作区。
 

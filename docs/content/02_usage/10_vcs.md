@@ -1,7 +1,7 @@
 
 # 使用 VCS 验证与查看结果
 
-本文用 `Adder` 演示 VCS 环境配置、Web Master 启动、VDB 覆盖率和 FSDB 查看。先完成[前置依赖安装](../01_start/00_installation.md)，准备 RTL、规格和模型后端。命令行任务选择 `--application toffee-ut:ut`，按[仿真器指南](15_simulators.md#选择和构建-dut)在构建配方中指定 `simulator: vcs`。
+本文用 `Adder` 演示 VCS 环境配置、Web Master 启动、VDB 覆盖率和 FSDB 查看。先完成[前置依赖安装](../01_start/00_installation.md)，准备 RTL、规格和模型后端。命令行任务选择 `--app toffee-ut:ut`，按[仿真器指南](15_simulators.md#选择和构建-dut)在构建配方中指定 `simulator: vcs`。
 
 ## 仿真器环境配置（VCS）
 
@@ -50,18 +50,17 @@ GLIBC_TUNABLES=glibc.rtld.optional_static_tls=262144
 
 ### 同机运行时使用共享工作区
 
-Master 与子 Agent 同机、同用户运行且需要在线查看时，将以下配置合并到 `~/.ucagent/setting.yaml`，保留已有的 `launch` 配置：
+Master 与子 Agent 同机、同用户运行且需要在线查看时，将以下配置合并到 `~/.ucagent/setting.yaml`，保留已有的 `deployment` 配置：
 
 ```yaml
-launch:
-  default_args:
-    use_zip_workspace: false
+deployment:
+  use_zip_workspace: false
 ```
 
 子 Agent 会直接使用准备好的任务目录，录制、覆盖率数据库和签名查看元数据保留在实际运行路径。然后从已配置的终端启动：
 
 ```bash
-ucagent ./workspace --as-master
+ucagent master ./workspace
 ```
 
 打开 `http://localhost:8800`。远程部署与认证配置见 [Web Master 使用指南](07_web_master.md)。注意，在另一个终端执行 `export` 不会影响已经启动的进程；需要更新环境变量时，请先妥善处理运行中的任务再重启服务。
@@ -97,7 +96,7 @@ ucagent ./workspace --as-master
 请等测试写完波形再打开，并保留同一次构建生成的 `*.daidir/simv.kdb` 及相关源码：
 
 - Picker v3.1.1 会自动给 VCS 传入 `-kdb`；如果直接使用 VCS 构建或使用其他 Picker 版本，请检查实际编译命令并按需添加 `-kdb`。
-- 即使没有设计数据库，查看器也可以加载已关联的 Verilog/SystemVerilog 源码。如果工作区内存在多份匹配的数据库，可在 `cmd_api.waveform_viewers.fsdb.args` 的 `"--"` 参数前加入 `"--dbdir", "Adder/libDPIAdder.so.daidir"` 来指定正确的库目录。
+- 即使没有设计数据库，查看器也可以加载已关联的 Verilog/SystemVerilog 源码。如果工作区内存在多份匹配的数据库，可在 `services.cmd.waveform_viewers.fsdb.args` 的 `"--"` 参数前加入 `"--dbdir", "Adder/libDPIAdder.so.daidir"` 来指定正确的库目录。
 
 如果查看元数据中记录了窗口和游标位置，启动器会按 FSDB 的原生时间单位恢复视图。遇到时间单位或 Tcl 启动报错时，可在 Xpra 诊断中查看应用输出与退出码。
 

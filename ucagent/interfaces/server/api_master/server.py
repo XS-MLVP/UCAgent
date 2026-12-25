@@ -15,6 +15,7 @@ import socket
 import tempfile
 import threading
 import time
+from ucagent.core.configuration.resolver import web_options
 from ucagent.runtime.services import lifecycle_timeout, start_http_listeners, stop_http_listeners
 import uuid
 from ucagent.util.persistence import atomic_json
@@ -176,7 +177,7 @@ class MasterApiServer(
 
     def _resolve_launch_roots(self) -> List[Dict[str, str]]:
         """Browse configured roots or the repository examples directory by default."""
-        configured = _plain_config_value(self.cfg.get_value("launch.file_browser_roots", None))
+        configured = _plain_config_value(self.cfg.get_value("management.file_browser_roots", None))
         raw_roots = [{"name": "examples", "path": str(pathlib.Path(__file__).resolve().parents[4] / "examples")}]
         if isinstance(configured, list):
             raw_roots.extend(configured)
@@ -282,10 +283,10 @@ class MasterApiServer(
         return f"http://{host}:{self.port}/api/workspace/{archive_ref}.tar.gz"
 
     def _sync_workspace_back_enabled(self) -> bool:
-        default_args = _plain_config_value(self.cfg.get_value("launch.default_args", {}) or {})
+        default_args = web_options(self.cfg)
         if isinstance(default_args, dict) and "use_zip_workspace" in default_args:
             return _as_bool(default_args.get("use_zip_workspace"), True)
-        return _as_bool(self.cfg.get_value("launch.default_args.use_zip_workspace", True), True)
+        return _as_bool(self.cfg.get_value("deployment.use_zip_workspace", True), True)
 
     def _task_uses_zip_workspace(self, task: Dict[str, Any]) -> bool:
         structured = task.get("cli_args_structured") or {}
@@ -347,7 +348,7 @@ class MasterApiServer(
             "reason": "",
         }
         if not data["use_zip_workspace"]:
-            data["reason"] = "Disabled because launch.default_args.use_zip_workspace is false"
+            data["reason"] = "Disabled because deployment.use_zip_workspace is false"
             return data
         if not agent_id:
             data["enabled"] = True
@@ -420,7 +421,7 @@ class MasterApiServer(
 
     def _sync_workspace_archive_back(self, agent_id: str, archive_path: str, archive_size: int = 0) -> Dict[str, Any]:
         if not self._sync_workspace_back_enabled():
-            raise ValueError("Workspace sync-back is disabled because launch.default_args.use_zip_workspace is false")
+            raise ValueError("Workspace sync-back is disabled because deployment.use_zip_workspace is false")
         target = self._resolve_workspace_sync_target(agent_id)
         task = target["task"]
         ws = target["workspace"]
@@ -863,7 +864,7 @@ class MasterApiServer(
     def _normalized_launch_request(self, req: Dict[str, Any]) -> Dict[str, Any]:
         """Merge launch defaults and validate explicit settings without probing compilation tools."""
         req = dict(req)
-        default_args = self.cfg.get_value("launch.default_args", {}) or {}
+        default_args = web_options(self.cfg)
         if hasattr(default_args, "as_dict"):
             default_args = default_args.as_dict()
         workspace = self._workspaces.get(req.get("workspace_id"), {})
@@ -887,7 +888,7 @@ class MasterApiServer(
                     "web_console", "web_terminal", "mcp_server", "mcp_server_no_file_tools", "mcp_server_port",
                     "stream_output", "human", "tui", "workspace_base", "force_stage_index"}}
                 if self.local_host and default_args.get("web_console"):
-                    default_args["web_console"] = "127.0.0.1:-1"
+                    default_args["web_console"] = "127.0.0.1:0"
             if req.get("agent_role") == "single" or workspace.get("agent_role") == "single":
                 # The form resolves explicit Skill choices before admission. Never override a workflow here.
                 default_args.pop("use_skill", None)
@@ -902,13 +903,12 @@ class MasterApiServer(
             application_cfg = self.cfg
             if workspace.get("agent_role") == "single":
                 root = pathlib.Path(workspace["workspace_dir"])
-                config_path = resolve_user_config_file(req.get("config"), str(pathlib.Path.home()),
-                                                       self.cfg.get_value("lang", "zh"), cwd=root)
+                config_path = resolve_user_config_file(req["config"], cwd=root) if req.get("config") else None
                 if config_path:
                     req["config"] = str(pathlib.Path(config_path).resolve())
                 elif req.get("config"):
                     raise ValueError("Configuration file not found. Select an existing task or operator configuration.")
-                application_cfg = get_config(req.get("config"), req.get("override"), str(root), discovery=True, config_cwd=root)
+                application_cfg = get_config(req.get("config"), req.get("override"), str(root), discovery=True, config_cwd=root, auto_config=False)
                 application_cfg.update_template({"WORKSPACE": str(root), "DUT": req.get("dut_name") or "",
                                                  "OUT": req.get("output") or ""})
                 # The child resolves relative plugin roots from its workspace.
@@ -1031,10 +1031,10 @@ class MasterApiServer(
         cmd_explicit = explicit_cli or ":" in cmd_spec.partition(" ")[0]
         # Bind automatic Super services in the child to avoid a race across independent Masters.
         cmd_default_port = (0 if automatic_bind else
-                            find_available_port(start_port=int(self.cfg.get_value("cmd_api.port", 8765))))
+                            find_available_port(start_port=int(self.cfg.get_value("services.cmd.port", 8765))))
         if explicit_cli:
-            cmd_default_port = int(self.cfg.get_value("cmd_api.port", 8765))
-        cmd_host = self.cfg.get_value("cmd_api.host", "127.0.0.1") if explicit_cli else "127.0.0.1"
+            cmd_default_port = int(self.cfg.get_value("services.cmd.port", 8765))
+        cmd_host = self.cfg.get_value("services.cmd.host", "127.0.0.1") if explicit_cli else "127.0.0.1"
         cmd_api_host, cmd_api_port, cmd_api_password = _parse_service_spec(cmd_spec, cmd_host, cmd_default_port)
         if cmd_api_port:
             cmd_api_port = reserve_port(cmd_api_port, explicit=cmd_explicit, service="CMD API")
@@ -1050,9 +1050,11 @@ class MasterApiServer(
 
         terminal_api = {"enabled": False, "status": "stopped"}
         web_terminal_spec = req.get("web_terminal")
-        if web_terminal_spec is not None:
-            term_host, term_port, term_password = _parse_web_terminal_spec(str(web_terminal_spec))
-            term_explicit = ":" in str(web_terminal_spec).partition(" ")[0]
+        if web_terminal_spec is not None and web_terminal_spec is not False:
+            # A bare enable requests the default binding, just like an empty address.
+            address = "" if web_terminal_spec is True else web_terminal_spec
+            term_host, term_port, term_password = _parse_web_terminal_spec(address)
+            term_explicit = ":" in address.partition(" ")[0]
             if not term_explicit:
                 term_port = 0 if automatic_bind else find_available_port(start_port=term_port)
             if term_port:
@@ -1074,14 +1076,14 @@ class MasterApiServer(
         if web_console_spec not in (None, False, ""):
             wc_host, wc_port, wc_password = _resolve_web_console_spec(web_console_spec, bind_automatically=automatic_bind)
             wc_address = str(web_console_spec).partition(" ")[0]
-            wc_explicit = ":" in wc_address and not wc_address.endswith(":-1")
+            wc_explicit = ":" in wc_address and not wc_address.endswith(":0")
             if wc_port:
                 wc_port = reserve_port(wc_port, explicit=wc_explicit, service="Web console")
             # Use cmd_api password if web console password is not provided
             if not wc_password:
                 wc_password = cmd_api["password"]
             # Build command line argument with space-separated format
-            req["web_console"] = f"{self._launch_bind_host(launch_mode, wc_host)}:{wc_port or -1} {wc_password}"
+            req["web_console"] = f"{self._launch_bind_host(launch_mode, wc_host)}:{wc_port} {wc_password}"
             web_console = {
                 "enabled": True,
                 "host": self._launch_bind_host(launch_mode, wc_host),
@@ -1278,8 +1280,8 @@ class MasterApiServer(
         if request.get("resume_parent"):
             state = request.get("resume_state")
             values = state.get("values") if isinstance(state, dict) else None
-            if isinstance(values, dict) and type(values.get("multi.super.launch.loop")) is bool:
-                data["resume_loop"] = values["multi.super.launch.loop"]
+            if isinstance(values, dict) and type(values.get("multi.super.execution.loop")) is bool:
+                data["resume_loop"] = values["multi.super.execution.loop"]
         from ucagent.runtime.agent_view import task_summary
         summary = task_summary(task)
         if "deleting" in task:

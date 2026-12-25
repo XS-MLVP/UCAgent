@@ -62,12 +62,12 @@ runtime_options:
 In your launch directory's `global.yaml`, [point the workflow to that config file](../../02_usage/13_global_agent.md#configuring-the-workflow-catalog) using its absolute path:
 
 ```yaml
-launch:
+management:
   target_configs:
     "toffee-ut:ut": /abs/ut-followup.yaml
 ```
 
-Run `ucagent global --backend opencode --config global.yaml --tui` and submit a new `toffee-ut:ut` task, then inspect `follow_up_failed_cases` and the `reproduce.md` beside each reviewed CASE. For an existing report, [locate the original task workspace](project.md#from-global) first.
+Run `ucagent global --backend opencode --config global.yaml --ui tui` and submit a new `toffee-ut:ut` task, then inspect `follow_up_failed_cases` and the `reproduce.md` beside each reviewed CASE. For an existing report, [locate the original task workspace](project.md#from-global) first.
 
 ## Main workflow stage names {#ut-stages}
 

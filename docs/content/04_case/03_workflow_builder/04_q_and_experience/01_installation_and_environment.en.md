@@ -35,7 +35,7 @@ Keep authenticated URLs out of local configs and screenshots. When using an auth
 
 ## Invalid Ports or Missing System Tools
 
-The parent `setup.py` accepts `MCP_SERVER_PORT` and `EVAL_UI_PORT` values from 1 to 65535. UCAgent's `--mcp-server-port -1` picks a free port automatically, with an MCP switch controlling whether the server starts. Verify session and supervisor dependencies with `tmux -V`. Install LibreOffice, Verilator, or similar tools only when required by the generated workflow's `requirements.txt` and environment docs.
+The parent `setup.py` accepts `MCP_SERVER_PORT` and `EVAL_UI_PORT` values from 1 to 65535. UCAgent's `--mcp-port -1` picks a free port automatically, with an MCP switch controlling whether the server starts. Verify session and supervisor dependencies with `tmux -V`. Install LibreOffice, Verilator, or similar tools only when required by the generated workflow's `requirements.txt` and environment docs.
 
 ## Mixing Virtual Environment and System Python
 

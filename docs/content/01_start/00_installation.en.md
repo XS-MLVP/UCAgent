@@ -32,12 +32,12 @@ python3 -m venv ~/.venvs/ucagent
 source ~/.venvs/ucagent/bin/activate
 python -m pip install UCAgent
 ucagent --version
-ucagent --list-apps
+ucagent apps
 ```
 
 Upgrade with `python -m pip install --upgrade UCAgent`. Run `source ~/.venvs/ucagent/bin/activate` again in each new terminal.
 
-After installation, [connect a model](#3-configure-the-model-backend). For the quick start, confirm `ucagent --list-apps` includes `toffee-ut`. If it is missing, install from source in a separate environment.
+After installation, [connect a model](#3-configure-the-model-backend). For the quick start, confirm `ucagent apps` includes `toffee-ut`. If it is missing, install from source in a separate environment.
 
 ### Path B: source installation
 
@@ -49,10 +49,10 @@ cd UCAgent
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install .
+python -m pip install -e .
 ```
 
-This installs UCAgent, its dependencies, and the `ucagent` command from the current source into `.venv`, while Make targets run directly against your checkout. In a new terminal, return to the repository and run `source .venv/bin/activate`. Whenever you edit the source and want the installed `ucagent` command updated, rerun `python -m pip install .`.
+In each new terminal, run `source .venv/bin/activate` from the repository root. With an editable install, both `ucagent` and Make targets use the checkout directly. Python edits take effect the next time you run a command.
 
 ### Packages and workflows
 
@@ -60,7 +60,7 @@ The framework wheel built from the current source bundles ToffeeUT. Pip also ins
 
 Formal, RTL2Spec, DesignWithPPA, and ACT4 are not distributed in the framework wheel; repository extensions also have their own dependencies.
 
-`python -m ucagent --list-apps` lists discovered applications; `python -m ucagent toffee-ut --help` shows launch options. The screenshot shows a source checkout. With a pip install, finding `toffee-ut` is sufficient for the tutorial. For other inputs, see [Choose an application](../04_case/applications.md).
+`python -m ucagent apps` lists discovered applications; `python -m ucagent run --app toffee-ut --help` shows launch options. The screenshot shows a source checkout. With a pip install, finding `toffee-ut` is sufficient for the tutorial. For other inputs, see [Choose an application](../04_case/applications.md).
 
 ![Application discovery in the checkout, with toffee-ut on the last line](available-apps.png)
 
@@ -73,7 +73,7 @@ python -m pip install build 'setuptools>=80' 'setuptools-scm>=8' wheel 'tomlkit>
 python make/build_local.py dist/local
 python -m pip install dist/local/*.whl
 python -m pip check
-ucagent --list-apps
+ucagent apps
 ```
 
 The command includes uncommitted source changes and new files visible to Git. It produces six wheels in a temporary build tree. Install just the framework and the applications you need, such as `dist/local/ucagent-*.whl dist/local/ucagent_formal-*.whl`. All wheels share a `+src.<id>` suffix. Each application requires the exact framework build at installation and startup. Rebuild and reinstall the set after edits. Avoid adding the same installed applications to `plugin.search_paths`. These wheels are for local use only.
@@ -126,7 +126,7 @@ python -m pip install uc-picker
 ```bash
 python -m pip check
 python -m ucagent --version
-python -m ucagent --list-apps
+python -m ucagent apps
 ```
 
 Confirm that `pip check` reports `No broken requirements found` and that the version prints correctly. If using an application, check that it is listed. If using OpenCode, confirm the model replied in step 3. If your uv environment omits pip, run `uv pip check` to verify dependencies.

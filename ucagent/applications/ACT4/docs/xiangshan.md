@@ -17,13 +17,13 @@
 ACT4_WORKSPACE="$PWD/output/xiangshan-Vector"
 ACT4_SOURCE="$PWD/inputs/xiangshan-Vector"
 mkdir -p "$ACT4_SOURCE"
-ucagent "$ACT4_WORKSPACE" Vector --source "$ACT4_SOURCE" \
-  --application act4:xiangshan-v3-handoff \
-  --output act4_xiangshan --backend codex --mcp-server-no-file-tools --loop --exit-on-completion
+ucagent run "$ACT4_SOURCE" --root "$ACT4_WORKSPACE" --dut Vector \
+  --app act4:xiangshan-v3-handoff \
+  --output act4_xiangshan --backend codex --mcp restricted --loop --exit-on-completion
 ```
 
-首次启动将 `--source` 目录内的文件复制到新建的编号任务目录。没有本地输入时可使用空目录。外部 Git 仓库请用下表中的绝对路径指定，无需放进输入目录。
-输出位于编号任务目录内。恢复时将命令中的 `"$ACT4_WORKSPACE"` 换成上次输出的完整任务目录，例如 `"$ACT4_WORKSPACE/task-1@Vector@act4@xiangshan-v3-handoff"`，并去掉 `--source "$ACT4_SOURCE"`。
+首次启动将 `"$ACT4_SOURCE"` 目录内的文件复制到新建的编号任务目录。没有本地输入时可使用空目录。外部 Git 仓库请用下表中的绝对路径指定，无需放进输入目录。
+输出位于编号任务目录内。恢复时执行 `ucagent resume task-1 --root "$ACT4_WORKSPACE"`，将 `task-1` 换成实际任务编号。
 
 可用 `--loop-msg` 传入希望覆盖的功能和已知目标约束。向量模块不直接等同于 `Vx`：工作流应检查
 整数、浮点、访存及适用的状态/异常相关资产，并逐项说明选择、排除和未交付内容。

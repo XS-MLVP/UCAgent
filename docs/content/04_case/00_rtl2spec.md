@@ -23,7 +23,7 @@ RTL2Spec 是位于 `ucagent/applications/RTL2Spec/` 的按需安装应用，支�
 
 ```bash
 python -m pip install ./ucagent/applications/RTL2Spec
-ucagent --validate-plugin rtl2spec
+ucagent plugin validate rtl2spec
 ```
 
 1. 在新的任务目录中运行表里的一条配置命令，生成 `rtl2spec.yaml`（如果目录里已有同名文件，命令不会覆盖它）。

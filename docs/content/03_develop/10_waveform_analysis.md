@@ -67,20 +67,21 @@ runtime_options:
 
 ## 配置查看器
 
-查看器按扩展名配置在 `cmd_api.waveform_viewers`。例如：
+查看器按扩展名配置在 `services.cmd.waveform_viewers`。例如：
 
 ```yaml
-cmd_api:
-  waveform_viewers:
-    fst:
-      kind: web
-      url: /surfer/
-    fsdb:
-      kind: xpra
-      script: verdi/launch_verdi.py
-      args: ["--meta", "{wave_meta}", "--verdi", "verdi"]
-      env: {}
-      idle_timeout: -1
+services:
+  cmd:
+    waveform_viewers:
+      fst:
+        kind: web
+        url: /surfer/
+      fsdb:
+        kind: xpra
+        script: verdi/launch_verdi.py
+        args: ["--meta", "{wave_meta}", "--verdi", "verdi"]
+        env: {}
+        idle_timeout: -1
 ```
 
 `kind: web` 指向同源、以 `/` 开头和结尾且不含查询参数的查看器路径。Surfer 通过 `GET /api/waveform/metadata?meta=...` 读取校验后的配置，加载文件并恢复信号、窗口和游标。

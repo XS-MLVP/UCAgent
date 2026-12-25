@@ -156,14 +156,14 @@ run: prepare_input prepare_workspace_state
 			--interval "$(HISTORY_GUARD_INTERVAL)" & \
 		history_guard_pid=$$!; \
 		trap 'kill "$$history_guard_pid" 2>/dev/null || true; wait "$$history_guard_pid" 2>/dev/null || true; chmod -R u+w "$(WFB_WORKSPACE)/.ucagent/history" 2>/dev/null || true' EXIT INT TERM; \
-		PYTHONPATH="$(WORKFLOW_PYTHONPATH)" $(UCAGENT) "$(WFB_WORKSPACE)" $(TARGET) \
+		PYTHONPATH="$(WORKFLOW_PYTHONPATH)" $(UCAGENT) run --standalone "$(WFB_WORKSPACE)" --dut $(TARGET) \
 			--config "$(CONFIG_FILE)" \
 			--output "$(NORMALIZED_OUT)" \
 			--guide-doc-path "$(GUIDE_DOC_PATH)" \
-			--mcp-server \
-			--mcp-server-host $(MCP_SERVER_HOST) \
-			--mcp-server-port $(MCP_SERVER_PORT) \
-			-s -hm --no-embed-tools --tui $(RUN_LOOP_ARGS) $(RUN_EXTRA); \
+			--mcp full \
+			--mcp-host $(MCP_SERVER_HOST) \
+			--mcp-port $(MCP_SERVER_PORT) \
+			--stream --embed-tools off --ui tui $(RUN_LOOP_ARGS) $(RUN_EXTRA); \
 		run_status=$$?; \
 		kill "$$history_guard_pid" 2>/dev/null || true; \
 		wait "$$history_guard_pid" 2>/dev/null || true; \
@@ -175,12 +175,12 @@ run: prepare_input prepare_workspace_state
 run_cli: prepare_input prepare_workspace_state
 	@mkdir -p "$(WFB_WORKSPACE)/$(NORMALIZED_OUT)" "$(WFB_WORKSPACE)/.ucagent"
 	cd "$(WFB_WORKSPACE)" && \
-	PYTHONPATH="$(WORKFLOW_PYTHONPATH)" $(AUTOMATIC) --log .ucagent/run_cli.log $(UCAGENT) -- "$(WFB_WORKSPACE)" $(TARGET) \
+	PYTHONPATH="$(WORKFLOW_PYTHONPATH)" $(AUTOMATIC) --log .ucagent/run_cli.log $(UCAGENT) -- run --standalone "$(WFB_WORKSPACE)" --dut $(TARGET) \
 		--config "$(CONFIG_FILE)" \
 		--output "$(NORMALIZED_OUT)" \
 		--guide-doc-path "$(GUIDE_DOC_PATH)" \
-		--mcp-server-port -1 \
-		-s -hm --loop --loop-msg "$(RUN_LOOP_MSG)" --no-embed-tools --no-history --exit-on-completion $(RUN_EXTRA)
+		--mcp-port -1 \
+		--stream --loop --loop-msg "$(RUN_LOOP_MSG)" --embed-tools off --no-history --exit-on-completion $(RUN_EXTRA)
 
 run_inc: prepare_input prepare_inc_workspace
 	@mkdir -p "$(WFB_WORKSPACE)/$(NORMALIZED_OUT)" "$(WFB_WORKSPACE)/.ucagent"
@@ -188,11 +188,11 @@ run_inc: prepare_input prepare_inc_workspace
 	cd "$(WFB_WORKSPACE)" && \
 	INC_RUN_ID="$$(PYTHONPATH="$(WORKFLOW_PYTHONPATH)" $(PYTHON) -m examples.workflow_builder.tools.workflow_evaluation_control.cli --workspace "$(WFB_WORKSPACE)" current-inc-run --plain)" && test -n "$$INC_RUN_ID" || exit 1; \
 	trap 'chmod -R u+w "$(WFB_WORKSPACE)/workflow" 2>/dev/null || true' EXIT; \
-	PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_INC_RUN_ID="$$INC_RUN_ID" $(UCAGENT) "$(WFB_WORKSPACE)" $(TARGET)_inc \
+	PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_INC_RUN_ID="$$INC_RUN_ID" $(UCAGENT) run --standalone "$(WFB_WORKSPACE)" --dut $(TARGET)_inc \
 		--config "$(INC_CONFIG_FILE)" --output "$(NORMALIZED_OUT)" --guide-doc-path "$(GUIDE_DOC_PATH)" \
-		--mcp-server --mcp-server-port -1 \
+		--mcp full --mcp-port -1 \
 		--loop --loop-msg "$(INC_LOOP_MSG)" \
-		-s -hm --no-embed-tools --tui $(RUN_EXTRA)
+		--stream --embed-tools off --ui tui $(RUN_EXTRA)
 
 run_inc_cli: prepare_input prepare_inc_workspace
 	@mkdir -p "$(WFB_WORKSPACE)/$(NORMALIZED_OUT)" "$(WFB_WORKSPACE)/.ucagent"
@@ -200,10 +200,10 @@ run_inc_cli: prepare_input prepare_inc_workspace
 	cd "$(WFB_WORKSPACE)" && \
 	INC_RUN_ID="$$(PYTHONPATH="$(WORKFLOW_PYTHONPATH)" $(PYTHON) -m examples.workflow_builder.tools.workflow_evaluation_control.cli --workspace "$(WFB_WORKSPACE)" current-inc-run --plain)" && test -n "$$INC_RUN_ID" || exit 1; \
 	trap 'chmod -R u+w "$(WFB_WORKSPACE)/workflow" 2>/dev/null || true' EXIT; \
-	PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_INC_RUN_ID="$$INC_RUN_ID" $(AUTOMATIC) --log .ucagent/run_inc_cli.log $(UCAGENT) -- "$(WFB_WORKSPACE)" $(TARGET)_inc \
+	PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_INC_RUN_ID="$$INC_RUN_ID" $(AUTOMATIC) --log .ucagent/run_inc_cli.log $(UCAGENT) -- run --standalone "$(WFB_WORKSPACE)" --dut $(TARGET)_inc \
 		--config "$(INC_CONFIG_FILE)" --output "$(NORMALIZED_OUT)" --guide-doc-path "$(GUIDE_DOC_PATH)" \
-		--mcp-server-port -1 -s -hm --loop --loop-msg "$(INC_LOOP_MSG)" \
-		--no-embed-tools --no-history --exit-on-completion $(RUN_EXTRA)
+		--mcp-port -1 --stream --loop --loop-msg "$(INC_LOOP_MSG)" \
+		--embed-tools off --no-history --exit-on-completion $(RUN_EXTRA)
 
 define EVAL_TARGETS
 run_eval_$(1) run_eval_$(1)_cli:

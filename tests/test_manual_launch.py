@@ -19,14 +19,15 @@ from test_multi_launch import process_fixture
 @pytest.fixture
 def manual(process_fixture):
     root, plugin, config = process_fixture
+    configs = root.parent / "configs"
+    configs.mkdir()
+    (configs / "task.yaml").write_bytes(config.read_bytes())
+    config = configs / "task.yaml"
     external = root.parent / 'external'
     external.mkdir()
     (external / 'DUT.v').write_text('module DUT; endmodule')
     (external / 'README.md').write_text('DUT requirements')
-    cfg = Config({'applications': ['multi-evidence:verify'], 'launch': {'file_browser_roots': [str(external)], 'default_args': {
-        'launch_mode': ['process'], 'mcp_server': True, 'loop': True},
-        'catalog': {'application_selectors': [str(plugin)],
-            'allowed_workflows': ['multi-evidence:verify']}, 'profiles': {'standard': {}}}})
+    cfg = Config({'applications': ['multi-evidence:verify'], 'management': {'file_browser_roots': [str(external), str(configs)], 'web': {'services': {'mcp': {'mode': 'full'}}}, 'task_defaults': {'single': {'execution': {'loop': True}}}, 'catalog': {'application_selectors': [str(plugin)], 'allowed_workflows': ['multi-evidence:verify']}, 'profiles': {'standard': {}}}, 'deployment': {'launch_mode': ['process']}})
     server = MasterApiServer(workspace=str(root), cfg=cfg, password='operator')
     with TestClient(server._app) as client:
         client.auth = ('', 'operator')
@@ -81,24 +82,23 @@ def test_manual_multi_preserves_super_launch_defaults(manual):
     task = submit(client, "multi")
     req = server._get_task(task["task_id"])["waiting_request"]
     overrides = WorkflowLaunchProfile.model_validate(req["profile"]).config_overrides("multi")
-    assert not any(key.startswith("multi.super.launch") for key in overrides)
+    assert not any(key.startswith("multi.super.execution") for key in overrides)
 
-    server.cfg.set_value("launch.profiles.standard.super.launch.exit_on_completion", True)
+    server.cfg.set_value("management.profiles.standard.super.execution.exit_on_completion", True)
     task = submit(client, "multi", launch_options='{"loop":false}')
     req = server._get_task(task["task_id"])["waiting_request"]
     overrides = WorkflowLaunchProfile.model_validate(req["profile"]).config_overrides("multi")
-    assert overrides["multi.super.launch.loop"] is False
-    assert overrides["multi.super.launch.exit_on_completion"] is True
+    assert overrides["multi.super.execution.loop"] is False
+    assert overrides["multi.super.execution.exit_on_completion"] is True
 
 
 def test_cli_and_web_share_sequence(manual):
     server, client, external, plugin, config = manual
     first = submit(client, 'multi')
     finish_preparation(server, first)
-    args = get_args([server.workspace, 'DUT',
-        '--source', str(external), '--application', 'multi-evidence:verify', '--config', str(config),
+    args = get_args(['run', str(external), '--root', server.workspace, '--dut', 'DUT', '--app', 'multi-evidence:verify', '--config', str(config),
         '--override', 'plugin.search_paths=' + json.dumps([str(plugin)]), '--backend', 'langchain',
-        '--no-embed-tools', '--task-name', 'cli'])
+        '--embed-tools', 'off', '--name', 'cli'])
     request = LaunchRequest(**parse_launch_options(args))
     root, payload, existing, _ = _local_request(request, args)
     assert root == Path(server.workspace) and existing is None
@@ -148,7 +148,7 @@ def test_command_preview_reuses_builder_without_creating_tasks(manual, monkeypat
     roots = client.get('/api/launch/file-roots').json()['roots']
     root = next(item for item in roots if item['path'] == str(external))
     before = list(Path(server.workspace).iterdir())
-    server.cfg.set_value('launch.default_args.workspace_base', {'process':'/tmp/launch-base','*':'/tmp/other-base'})
+    server.cfg.set_value('deployment.workspace_base', {'process':'/tmp/launch-base','*':'/tmp/other-base'})
     calls = []
     original = server._build_ucagent_command
     def build(*args, **kwargs):
@@ -164,17 +164,22 @@ def test_command_preview_reuses_builder_without_creating_tasks(manual, monkeypat
     assert response.status_code == 200, response.text
     command = response.json()['command']
     assert len(calls) == 1
-    assert '--workspace-base /tmp/launch-base' in command
+    assert calls[0]['workspace_base'] == '/tmp/launch-base'
+    assert '--extract-dir' not in command
+    archive, _ = original({**calls[0], 'use_zip_workspace': True}, {
+        'workspace_dir': str(external), 'dut_name': 'DUT'}, {'host': '127.0.0.1', 'port': 8801, 'password': ''})
+    assert archive[archive.index('--extract-dir') + 1] == '/tmp/launch-base'
     assert calls[0]['client_id'] == '<client-id>'
-    assert '<task-directory>' in command and '--application multi-evidence:verify' in command
+    assert '<task-directory>' in command and '--app multi-evidence:verify' in command
     if mode == 'single':
         assert '--no-loop' in command and '--backend fixture_multi' in command
     else:
         context = calls[0]['launch_config']['overrides'][0]
         assert context['multi.super.agent.backend.key_name'] == 'fixture_multi'
-        assert context['multi.super.launch.loop'] is False
+        assert context['multi.super.execution.loop'] is False
     assert ('--internal-super' in command) == (mode == 'multi')
-    assert ('host:1234' in command) == (mode == 'single')
+    assert 'host:1234' not in command
+    assert calls[0].get('master', '').startswith('host:1234') == (mode == 'single')
     assert 'test-preview-key' not in command and 'test-preview-env' not in command
     assert not list(server._tasks)
     assert list(Path(server.workspace).iterdir()) == before
@@ -204,7 +209,16 @@ def test_form_keeps_advanced_options_and_secret_inheritance(manual, monkeypatch)
     assert set(req['env']) == {CONFIG_APPLICATION_SOURCES_ENV}
     assert client.get('/api/launch/workflows').json()['workflows'][0]['workflow'] == 'multi-evidence:verify'
     assert client.get('/api/launch/workflows').json()['default_workflow'] == 'multi-evidence:verify'
-    assert client.get('/api/launch/config').status_code == 200
+    response = client.get('/api/launch/config')
+    assert response.status_code == 200
+    assert set(response.json()["task_options"]) == {
+        "interaction_mode", "force_todo", "use_todo_tools", "loop", "loop_msg", "embed_tools",
+        "exit_on_completion", "stream_output", "human", "tui", "web_console", "web_terminal",
+        "mcp_server", "mcp_server_no_file_tools", "mcp_server_host", "mcp_server_port",
+        "log", "log_file", "msg_file", "template_cfg_override", "use_skill", "extra_skill_path",
+        "seed", "sys_tips", "ex_tools", "no_write", "gen_instruct_file", "append_py_path",
+        "ref", "skip", "unskip", "enable_context_manage_tools", "extra_args",
+    }
     assert client.get('/api/workspace').status_code == 404
 
 
@@ -308,8 +322,8 @@ def test_upload_files_flow_through_managed_preparation_and_are_removed(manual):
 def test_bundled_manifests_resolve_current_workflow_inputs(manual, name):
     """Every shipped launch manifest must resolve its source files and preview successfully."""
     server, client, *_ = manual
-    server.cfg.set_value("launch.catalog.application_selectors", ["toffee-ut"])
-    server.cfg.set_value("launch.catalog.allowed_workflows", ["toffee-ut:ut"])
+    server.cfg.set_value("management.catalog.application_selectors", ["toffee-ut"])
+    server.cfg.set_value("management.catalog.allowed_workflows", ["toffee-ut:ut"])
     source = Path(__file__).resolve().parents[1] / "examples" / name
     root = server._add_launch_root(str(source))
     data = server._manual_apply_yaml(root["id"], "launch.yaml")
@@ -329,7 +343,7 @@ def test_operator_required_environment_applies_before_preview_and_submission(man
     server, client, source, *_ = manual
     monkeypatch.delenv("TEAM_JOB", raising=False)
     monkeypatch.delenv("TEAM_OPTIONAL", raising=False)
-    server.cfg.set_value("launch.default_env", ["TEAM_JOB", {"TEAM_OPTIONAL": "$TEAM_OPTIONAL"}])
+    server.cfg.set_value("deployment.default_env", ["TEAM_JOB", {"TEAM_OPTIONAL": "$TEAM_OPTIONAL"}])
     fields = {"source_root": server._add_launch_root(str(source))["id"], "agent_mode": "single",
               "dut_name": "DUT", "workflow": "multi-evidence:verify",
               "source_files": ["DUT.v", "README.md"],
@@ -353,7 +367,7 @@ def test_preview_and_backend_lookup_accept_json_values(manual):
     structured = {"source_files": ["DUT.v", "README.md"],
                   "source_categories": {"DUT.v": "main_verilog", "README.md": "requirement"},
                   "launch_options": {"loop": False}, "env": {"EXAMPLE": "value"}, "inputs": {},
-                  "workflow_settings": {"skill.use_skill": False}, "preparation": {"marker": "custom"}}
+                  "workflow_settings": {"skill.enabled": False}, "preparation": {"marker": "custom"}}
     for endpoint in ("backends", "preview"):
         url = "/api/launch/" + endpoint
         native = client.post(url, json={**fields, **structured})
@@ -516,7 +530,7 @@ def test_manual_policy_and_single_counts(manual):
     server, client, *_ = manual
     server.cfg.set_value("management.max_parallel_supers", 3)
     server.cfg.set_value("management.resources", {"simulator": 1})
-    server.cfg.set_value("launch.profiles.standard.resources", ["simulator"])
+    server.cfg.set_value("management.profiles.standard.resources", ["simulator"])
     task = submit(client, "multi")
     req = server._get_task(task["task_id"])["waiting_request"]
     assert req["execution_policy"]["max_parallel_supers"] == 3
@@ -533,8 +547,8 @@ def test_nested_yaml_stages_only_selected_inputs(manual, app, workflow):
     """Resolve a sibling config once, ignoring unrelated layouts through plugin staging."""
     server, client, source, *_ = manual
     plugin = Path(__file__).resolve().parents[1] / "ucagent/applications" / app
-    server.cfg.set_value("launch.catalog.application_selectors", [str(plugin)])
-    server.cfg.set_value("launch.catalog.allowed_workflows", [workflow])
+    server.cfg.set_value("management.catalog.application_selectors", [str(plugin)])
+    server.cfg.set_value("management.catalog.allowed_workflows", [workflow])
     root = server._add_launch_root(str(source))
     demo = source / "demo"
     (demo / "DUT_RTL").mkdir(parents=True)
@@ -563,9 +577,10 @@ def test_launch_checks_the_effective_backend_before_allocation(manual, mode):
     """Validate inherited names but let a valid explicit backend replace a broken default."""
     server, client, source, *_ = manual
     if mode == "single":
+        server.cfg.set_value("management.task_config", str(Path(server.workspace) / "config.yaml"))
         (Path(server.workspace) / "config.yaml").write_text("single: {agent: {backend: {key_name: missing}}}")
     else:
-        server.cfg.set_value("launch.profiles.standard.super.agent.backend.key_name", "missing")
+        server.cfg.set_value("management.profiles.standard.super.agent.backend.key_name", "missing")
     fields = {"agent_mode": mode, "workflow": "multi-evidence:verify", "dut_name": "DUT",
               "source_root": server._add_launch_root(str(source))["id"], "source_path": "",
               "source_files": '["DUT.v","README.md"]',
@@ -582,8 +597,8 @@ def test_launch_checks_the_effective_backend_before_allocation(manual, mode):
 def test_toffee_launch_checks_staged_config_before_allocation(manual, mode):
     """Check paths against copied inputs, including misc files and excluding unselected siblings."""
     server, client, source, *_ = manual
-    server.cfg.set_value("launch.catalog.application_selectors", ["toffee-ut"])
-    server.cfg.set_value("launch.catalog.allowed_workflows", ["toffee-ut:ut"])
+    server.cfg.set_value("management.catalog.application_selectors", ["toffee-ut"])
+    server.cfg.set_value("management.catalog.allowed_workflows", ["toffee-ut:ut"])
     (source / "src").mkdir()
     (source / "src/DUT.v").write_text("module DUT; endmodule")
     (source / "src/ignored.v").write_text("unselected")
@@ -596,6 +611,7 @@ def test_toffee_launch_checks_staged_config_before_allocation(manual, mode):
               "agent_mode": mode, "workflow": "toffee-ut:ut", "dut_name": "DUT",
               "source_files": json.dumps(list(categories)), "source_categories": json.dumps(categories)}
     config = Path(server.workspace) / "config.yaml"
+    server.cfg.set_value("management.task_config", str(config))
     for key, value, error in (("ut_workers", 0, "ut_workers"),
                               ("ut_timeout", 3601, "ut_timeout"),
                               ("ut_document_mode", "unknown-mode", "ut_document_mode"),
@@ -636,8 +652,8 @@ def test_missing_launch_selection_never_discovers_misc_sources(manual, app, work
 
     server, client, source, *_ = manual
     plugin = str(Path(__file__).resolve().parents[1] / "ucagent/applications" / app)
-    server.cfg.set_value("launch.catalog.application_selectors", [plugin])
-    server.cfg.set_value("launch.catalog.allowed_workflows", [workflow])
+    server.cfg.set_value("management.catalog.application_selectors", [plugin])
+    server.cfg.set_value("management.catalog.allowed_workflows", [workflow])
     (source / "src").mkdir()
     (source / "src/DUT.v").write_text("module DUT(input i, output o); assign o = i; endmodule")
     (source / "needs.md").write_text("selected")
@@ -810,8 +826,11 @@ def test_web_multi_resume_checks_staged_configuration(manual, monkeypatch):
 
 
 def test_web_multi_digest_uses_child_default_config(manual, tmp_path, monkeypatch):
-    """Master should ignore its own config.yaml and detect the default in the child's cwd."""
+    """Only the bound project may affect admission, including after the task is staged."""
     server, client, *_ = manual
+    bound = tmp_path / "bound.yaml"
+    bound.write_text("output: reviewed\n")
+    object.__setattr__(server.cfg, "_user_config_file", str(bound))
     monkeypatch.chdir(tmp_path)
     task = submit(client, "multi")
     root = finish_preparation(server, task)
@@ -820,6 +839,8 @@ def test_web_multi_digest_uses_child_default_config(manual, tmp_path, monkeypatc
     (tmp_path / "config.yaml").write_text("runtime_options: {ut_workers: 2}\n")
     server._validated_launch_context(req)
     (root / "config.yaml").write_text("runtime_options: {ut_workers: 3}\n")
+    server._validated_launch_context(req)
+    bound.write_text("output: altered\n")
     with pytest.raises(ValueError, match="Business configuration changed"):
         server._validated_launch_context(req)
 
@@ -828,7 +849,7 @@ def test_web_multi_digest_uses_child_default_config(manual, tmp_path, monkeypatc
                                     {"backend": "missing_backend"}, {"launch_options": '{"no_history":true}'},
                                     {"launch_options": '{"extra_args":"--loop"}'},
                                     {"launch_options": '{"extra_args":["--override","global.agent.cmd_timeout=1"]}'},
-                                    {"launch_options": '{"extra_args":["--agent-mode=multi"]}'},
+                                    {"launch_options": '{"extra_args":["--multi"]}'},
                                     {"launch_mdoe": "docker"}, {"unknown_field": "process"}, {"launch_options": '{"loop":"false"}'}])
 def test_preview_and_submit_reject_invalid_form_without_reserving_a_task(manual, invalid):
     """Both endpoints must reject invalid settings before any workspace allocation."""
@@ -849,8 +870,8 @@ def test_formal_manual_source_preserves_relative_includes(manual):
     """Keep the whole selection relative to one root, even for colliding basenames."""
     server, client, source, *_ = manual
     plugin = Path(__file__).resolve().parents[1] / "ucagent/applications/Formal"
-    server.cfg.set_value("launch.catalog.application_selectors", [str(plugin)])
-    server.cfg.set_value("launch.catalog.allowed_workflows", ["formal:formal"])
+    server.cfg.set_value("management.catalog.application_selectors", [str(plugin)])
+    server.cfg.set_value("management.catalog.allowed_workflows", ["formal:formal"])
     root = server._add_launch_root(str(source))
     for folder in ("rtl", "include"):
         (source / folder).mkdir()
@@ -911,8 +932,8 @@ def test_review_rejects_ordinary_rtl_before_allocation(manual):
     """A review requires the review plan even when the ordinary RTL tags are present."""
     server, client, source, *_ = manual
     plugin = Path(__file__).resolve().parents[1] / "ucagent/applications/ToffeeUT"
-    server.cfg.set_value("launch.catalog.application_selectors", [str(plugin)])
-    server.cfg.set_value("launch.catalog.allowed_workflows", ["toffee-ut:bug_review"])
+    server.cfg.set_value("management.catalog.application_selectors", [str(plugin)])
+    server.cfg.set_value("management.catalog.allowed_workflows", ["toffee-ut:bug_review"])
     root = server._add_launch_root(str(source))
     fields = {"source_root": root["id"], "source_path": "", "agent_mode": "single",
               "workflow": "toffee-ut:bug_review", "dut_name": "DUT",
@@ -976,10 +997,10 @@ def test_master_only_backend_is_not_a_child_backend(manual):
 def test_missing_launch_default_preserves_catalog_but_rejects_explicit_request(manual, stale, enable_ut):
     """An obsolete default must neither break the form nor redirect explicit launches."""
     server, client, source, *_ = manual
-    server.cfg.set_value("launch.default_args.applications", [stale])
+    server.cfg.set_value("management.task_defaults.applications", [stale])
     if enable_ut:
-        server.cfg.set_value("launch.catalog.application_selectors", ["toffee-ut"])
-        server.cfg.set_value("launch.catalog.allowed_workflows", ["toffee-ut:ut"])
+        server.cfg.set_value("management.catalog.application_selectors", ["toffee-ut"])
+        server.cfg.set_value("management.catalog.allowed_workflows", ["toffee-ut:ut"])
     response = client.get("/api/launch/workflows")
     assert response.status_code == 200
     catalog = response.json()
@@ -999,8 +1020,8 @@ def test_manual_launch_excludes_in_place_only_workflows(manual):
     server, client, source, *_ = manual
     workflows = ["toffee-ut:" + name for name in ("ut", "bug_review", "adopt", "review", "fix")]
     server.cfg.set_value("applications", ["toffee-ut:review"])
-    server.cfg.set_value("launch.catalog.application_selectors", ["toffee-ut"])
-    server.cfg.set_value("launch.catalog.allowed_workflows", workflows)
+    server.cfg.set_value("management.catalog.application_selectors", ["toffee-ut"])
+    server.cfg.set_value("management.catalog.allowed_workflows", workflows)
     catalog = client.get("/api/launch/workflows").json()
     assert catalog["default_workflow"] == "toffee-ut:ut"
     assert {row["workflow"]: row["required_source_categories"] for row in catalog["workflows"]} == {
@@ -1022,8 +1043,10 @@ def test_manual_default_config_matches_child(manual, mode, config_name):
     file = Path(server.workspace) / config_name
     file.write_bytes(config.read_bytes())
     if config_name != "config.yaml":
-        server.cfg.set_value("launch.profiles.standard.config" if mode == "multi" else
-                             "launch.default_args.config", config_name)
+        server.cfg.set_value("management.profiles.standard.config" if mode == "multi" else
+                             "management.task_config", str(file))
+    else:
+        object.__setattr__(server.cfg, "_user_config_file", str(file))
     fields = {"source_root": server._add_launch_root(str(source))["id"], "source_path": "", "agent_mode": mode,
               "workflow": "multi-evidence:verify", "dut_name": "DUT", "backend": "fixture_multi",
               "source_files": '["DUT.v","README.md"]',
@@ -1068,6 +1091,7 @@ def test_launch_backends_match_child_scope_and_workflow(manual, mode, visible, h
     workflow = next(plugin.glob("src/*/workflow.yaml"))
     with workflow.open("a") as stream:
         stream.write(f"\ncommon:\n  agent:\n    backend:\n      from_workflow: {{{backend}}}\n")
+    server.cfg.set_value("management.task_config", str(Path(server.workspace) / "config.yaml"))
     (Path(server.workspace) / "config.yaml").write_text(
         f"single:\n  agent:\n    backend:\n      single_local: {{{backend}}}\n"
         f"multi:\n  super:\n    agent:\n      backend:\n        super_local: {{{backend}}}\n")
@@ -1087,7 +1111,7 @@ def test_launch_backends_match_child_scope_and_workflow(manual, mode, visible, h
         invalid = {**fields, "backend": name}
         assert client.post("/api/launch/preview", json=invalid).status_code == 400
         assert client.post("/api/launch/start", data=invalid).status_code == 400
-    server.cfg.set_value("launch.default_args.backend", hidden)
+    server.cfg.set_value("management.task_defaults.single.agent.backend.key_name", hidden)
     inherited = client.post("/api/launch/preview", json=fields)
     assert inherited.status_code == (400 if mode == "single" else 200)
     assert not server._tasks and not server._workspaces
@@ -1106,7 +1130,7 @@ def test_launch_validates_configuration_in_selected_application_scope(manual, mo
     workflow = next(plugin.glob("src/*/workflow.yaml"))
     with workflow.open("a") as stream:
         stream.write("\nevidence: {format: text}\n")
-    server.cfg.set_value("launch.default_args.config", str(config))
+    server.cfg.set_value("management.task_config", str(config))
     fields = {"agent_mode": mode, "workflow": "multi-evidence:verify", "backend": "fixture_multi",
               "source_root": server._add_launch_root(str(source))["id"], "source_path": "", "dut_name": "DUT",
               "source_files": '["DUT.v","README.md"]',
@@ -1132,8 +1156,8 @@ def test_launch_backends_follow_profile_and_explicit_config_without_exposing_val
     """Use profile declarations and config precedence without requiring a prepared DUT."""
     server, client, source, _, config = manual
     (Path(server.workspace) / "profile.yaml").write_bytes(config.read_bytes())
-    server.cfg.set_value("launch.profiles.custom", {
-        "config": "profile.yaml", "super": {"agent": {"backend": {
+    server.cfg.set_value("management.profiles.custom", {
+        "config": str(Path(server.workspace) / "profile.yaml"), "super": {"agent": {"backend": {
             "from_profile": {"clss": "ucagent.core.backends.UCAgentCmdLineBackend",
                              "args": {"name": "private-profile-value"}}}}}})
     fields = {"agent_mode": "multi", "workflow": "multi-evidence:verify"}
@@ -1198,7 +1222,7 @@ files:
   main_verilog: DUT.v
   requirement: README.md
 preparation: {marker: custom}
-workflow_settings: {skill.use_skill: false}
+workflow_settings: {skill.enabled: false}
 """)
     data = client.post("/api/launch/apply-yaml", json={"root_id": root["id"], "path": "task.yaml"}).json()
     fields = dict(data["fields"], source_root=root["id"], source_path=data["source_path"],
@@ -1226,8 +1250,8 @@ def test_workflow_validation_reads_only_its_own_environment(manual, monkeypatch,
     server, client, source, *_ = manual
     monkeypatch.delenv("SOURCE_PATH", raising=False)
     plugin = Path(__file__).resolve().parents[1] / "ucagent/applications/DesignWithPPA"
-    server.cfg.set_value("launch.catalog.application_selectors", [str(plugin)])
-    server.cfg.set_value("launch.catalog.allowed_workflows", ["design-with-ppa:repo-module-tdd"])
+    server.cfg.set_value("management.catalog.application_selectors", [str(plugin)])
+    server.cfg.set_value("management.catalog.allowed_workflows", ["design-with-ppa:repo-module-tdd"])
     root = server._add_launch_root(str(source))
     fields = dict(source_root=root["id"], source_path="", workflow="design-with-ppa:repo-module-tdd",
                   agent_mode="single", dut_name="DUT", source_files='["README.md"]',
@@ -1248,8 +1272,8 @@ def test_selected_yaml_dependencies_must_be_staged(manual, monkeypatch, mode, ki
     from ucagent.core.agent.configuration import resolve_task_configuration
 
     server, client, source, *_ = manual
-    server.cfg.set_value("launch.catalog.application_selectors", ["toffee-ut"])
-    server.cfg.set_value("launch.catalog.allowed_workflows", ["toffee-ut:ut"])
+    server.cfg.set_value("management.catalog.application_selectors", ["toffee-ut"])
+    server.cfg.set_value("management.catalog.allowed_workflows", ["toffee-ut:ut"])
     home = source.parent / "operator"
     monkeypatch.setenv("HOME", str(home))
     (home / ".ucagent").mkdir(parents=True)
@@ -1309,8 +1333,8 @@ def test_design_upload_flat_spec(manual, design_picker):
     """Staging restores the specification directory for Markdown uploaded by basename."""
     server, client, *_ = manual
     plugin = Path(__file__).resolve().parents[1] / "ucagent/applications/DesignWithPPA"
-    server.cfg.set_value("launch.catalog.application_selectors", [str(plugin)])
-    server.cfg.set_value("launch.catalog.allowed_workflows", ["design-with-ppa:unit-design-tdd"])
+    server.cfg.set_value("management.catalog.application_selectors", [str(plugin)])
+    server.cfg.set_value("management.catalog.allowed_workflows", ["design-with-ppa:unit-design-tdd"])
     dut = "LowPrecisionMatMul2x2"
     source = plugin / "cases" / dut
     spec = "01_numeric_formats.md"
@@ -1501,8 +1525,8 @@ def test_equal_inputs_have_equal_cli_web_and_global_previews(manual, mode):
         "workflow": "multi-evidence:verify", "config": str(config),
         "source_files": ["DUT.v", "README.md"], "source_categories": {
             "DUT.v": "main_verilog", "README.md": "requirement"}})["effective"]
-    args = get_args([server.workspace, "DUT", "--source", str(source), "--agent-mode", mode,
-        "--application", "multi-evidence:verify", "--config", str(config),
+    args = get_args(["run", str(source), "--root", server.workspace, "--dut", "DUT", "--" + mode,
+        "--app", "multi-evidence:verify", "--config", str(config),
         "--override", "plugin.search_paths=" + json.dumps([str(plugin)])])
     _, cli, _, _ = _local_request(LaunchRequest(**parse_launch_options(args)), args)
     direct = server.management.preview(server._normalized_launch_request(cli), local_source=True)
@@ -1525,8 +1549,8 @@ def test_invalid_backend_is_rejected_consistently_before_allocation(manual, mode
            "workflow": "multi-evidence:verify", "config": str(config), "backend": "undeclared_backend",
            "source_files": ["DUT.v", "README.md"], "source_categories": {
                "DUT.v": "main_verilog", "README.md": "requirement"}}
-    args = get_args([server.workspace, "DUT", "--source", str(source), "--agent-mode", mode,
-        "--application", "multi-evidence:verify", "--config", str(config), "--backend", web["backend"],
+    args = get_args(["run", str(source), "--root", server.workspace, "--dut", "DUT", "--" + mode,
+        "--app", "multi-evidence:verify", "--config", str(config), "--backend", web["backend"],
         "--override", "plugin.search_paths=" + json.dumps([str(plugin)])])
     _, cli, _, _ = _local_request(LaunchRequest(**parse_launch_options(args)), args)
     role = "super" if mode == "multi" else "single"
@@ -1606,3 +1630,97 @@ def test_launch_model_policy_agrees_before_allocating_a_task(manual, mode):
     preview = client.post("/api/launch/preview", json=fields)
     assert preview.status_code == 200, preview.text
     assert preview.json()["effective"]["agent_model_enabled"] is False
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+@pytest.mark.parametrize("nested", [False, True])
+def test_web_skill_directory_in_worker_settings(manual, mode, nested):
+    """Both form shapes must reach the selected role and preserve literal paths."""
+    server, client, source, _, config = manual
+    folder = config.parent / "skills@team"
+    folder.mkdir()
+    fields = dict(source_root=server._add_launch_root(str(source))["id"], source_path="",
+                  agent_mode=mode, workflow="multi-evidence:verify", dut_name="DUT",
+                  source_files=["DUT.v", "README.md"],
+                  source_categories={"DUT.v": "main_verilog", "README.md": "requirement"})
+    def settings(path, enabled):
+        if nested:
+            return {"workflow_settings": {"skill": {"extra_path": str(path), "enabled": enabled}}}
+        return {"launch_options": {"extra_skill_path": str(path), "use_skill": enabled}}
+
+    for invalid in (settings(folder.parent.parent, True), settings(folder, False),
+                    {"launch_options": {"extra_args": ["--skill-path", str(folder)]}},
+                    {"workflow_settings": {"history": {"enabled": False}}}):
+        response = client.post("/api/launch/preview", json={**fields, **invalid})
+        assert response.status_code == 400, response.text
+    req = server._manual_launch_request({**fields, **settings(folder, True)})
+    catalog, entry, _ = server._manual_launch_target(fields, require_source=True)
+    _, resolved = server._manual_child_settings(catalog, entry, req)
+    assert resolved.skill.enabled is True
+    assert resolved.skill.extra_path == str(folder)
+    assert not server._tasks
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+def test_web_config_reference_boundaries(manual, mode):
+    server, client, source, _, config = manual
+    fields = dict(source_root=server._add_launch_root(str(source))["id"], source_path="",
+                  agent_mode=mode, workflow="multi-evidence:verify", dut_name="DUT",
+                  source_files=["DUT.v", "README.md"],
+                  source_categories={"DUT.v": "main_verilog", "README.md": "requirement"})
+    outside = config.parent.parent / "outside.yaml"
+    outside.write_text("seed: 14")
+    inner = config.parent / "inner.yaml"
+    config.write_text("include: inner.yaml")
+    for lookup in (f"include: {outside}", "include: ../outside.yaml",
+                   f"seed: '$(ref: {outside}::seed)'"):
+        inner.write_text(lookup)
+        for candidate in (config, outside):
+            response = client.post("/api/launch/preview", json={**fields, "config": str(candidate)})
+            assert response.status_code == 400, response.text
+    inner.write_text("seed: 24")
+    assert client.post("/api/launch/preview", json={**fields, "config": str(config)}).status_code == 200
+    assert not server._tasks
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+def test_preview_exposes_only_applicable_task_switches_and_short_sources(manual, mode):
+    server, client, source, _, config = manual
+    with config.open("a") as stream:
+        stream.write("\nskill: {enabled: true}\ntools: {context_management: true}\n")
+    fields = dict(source_root=server._add_launch_root(str(source))["id"], source_path="",
+                  agent_mode=mode, workflow="multi-evidence:verify", dut_name="DUT", config=str(config),
+                  source_files=["DUT.v", "README.md"],
+                  source_categories={"DUT.v": "main_verilog", "README.md": "requirement"})
+    response = client.post("/api/launch/preview", json=fields)
+    assert response.status_code == 200, response.text
+    switches = response.json()["preferences"]
+    expected = {"use_skill", "loop", "exit_on_completion", "enable_context_manage_tools"}
+    if mode == "single":
+        expected.update({"force_todo", "use_todo_tools"})
+    assert switches.keys() == expected
+    assert switches["use_skill"] == {"value": True, "source": config.name}
+    assert switches["enable_context_manage_tools"] == {"value": True, "source": config.name}
+    assert all(type(item["value"]) is bool and "/" not in item["source"] for item in switches.values())
+    fields["launch_options"] = {"use_skill": False, "enable_context_manage_tools": False, "web_terminal": False}
+    preview = server._preview_manual_launch(fields)
+    assert "--no-web-terminal" in preview["command"].split()
+    assert preview["preferences"]["use_skill"]["value"] is False
+    assert preview["preferences"]["enable_context_manage_tools"]["value"] is False
+    with pytest.raises(ValueError, match="Conflicting context tool"):
+        server._manual_launch_request({**fields, "workflow_settings": {"tools.context_management": True}})
+    assert not server._tasks and "preferences" not in server._manual_launch_request(fields)
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+def test_web_stage_edits_checked_before_allocation(manual, mode):
+    server, client, source, _, config = manual
+    fields = dict(source_root=server._add_launch_root(str(source))["id"], source_path="",
+                  agent_mode=mode, workflow="multi-evidence:verify", dut_name="DUT", config=str(config),
+                  source_files=["DUT.v", "README.md"],
+                  source_categories={"DUT.v": "main_verilog", "README.md": "requirement"})
+    for options in ({"skip": [0], "unskip": [0]}, {"unskip": [1]}, {"extra_args": ["--skip", "1"]}):
+        response = client.post("/api/launch/preview", json={**fields, "launch_options": options})
+        assert response.status_code == 400, response.text
+    response = client.post("/api/launch/preview", json={**fields, "launch_options": {"unskip": [0]}})
+    assert response.status_code == 200 and "--unskip 0" in response.json()["command"]
+    assert not server._tasks

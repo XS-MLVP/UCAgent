@@ -99,6 +99,10 @@ class MasterTaskClient(ApiClient):
         return self.cmd(task_id, "stages/review", method="POST", body={
             "index": index, "expected_revision": expected_revision, "message": message, "approved": True})
 
+    def notices(self, after, owner):
+        """Read one authorized page of durable workflow facts."""
+        return self.local("notices", {"after": after, "owner": owner})
+
     def changes(self, after):
         """Read one batch of task changes after a persistent management cursor."""
         return self.request("GET", "/api/task-changes", params={"after": after})

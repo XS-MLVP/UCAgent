@@ -28,7 +28,7 @@ ROUTES += [f"/task/missing/execution/active/{service}/ws" for service in ("termi
 def test_proxy_rejects_invalid_credentials_before_target_lookup(tmp_path, monkeypatch, route, authorization):
     """Missing, malformed and child credentials never reach lookup or upstream I/O."""
     server = MasterApiServer(workspace=str(tmp_path), password="master-secret",
-                             cfg=Config({"launch": {"file_browser_roots": []}}).freeze())
+                             cfg=Config({'management': {'file_browser_roots': []}}).freeze())
     forbidden = Mock(side_effect=AssertionError("Unauthenticated target access"))
     monkeypatch.setattr(server, "_get_task", forbidden)
     monkeypatch.setattr(server, "_agents", Mock(get=forbidden))
@@ -50,7 +50,7 @@ def test_proxy_rejects_invalid_credentials_before_target_lookup(tmp_path, monkey
 def test_proxy_authorized_requests_reach_target_resolution(tmp_path, route, password, authorization):
     """Valid Master credentials and intentionally open listeners retain ordinary routing."""
     server = MasterApiServer(workspace=str(tmp_path), password=password,
-                             cfg=Config({"launch": {"file_browser_roots": []}}).freeze())
+                             cfg=Config({'management': {'file_browser_roots': []}}).freeze())
     with TestClient(server._app) as client:
         with pytest.raises(WebSocketDisconnect) as caught:
             with client.websocket_connect(route, headers={"Authorization": authorization}):
@@ -62,7 +62,7 @@ def test_proxy_authorized_requests_reach_target_resolution(tmp_path, route, pass
 def test_authenticated_proxy_uses_child_credentials_for_real_upstream(tmp_path, monkeypatch, route):
     """An authorized browser round-trips bytes through a real child connection, never Master auth."""
     server = MasterApiServer(workspace=str(tmp_path), host="127.0.0.1", port=0, sock="",
-                             password="master-secret", cfg=Config({"launch": {"file_browser_roots": []}}).freeze())
+                             password="master-secret", cfg=Config({'management': {'file_browser_roots': []}}).freeze())
     observed = []
 
     @server._app.websocket("/ws")
@@ -101,7 +101,7 @@ def test_terminal_links_pin_execution_for_http_and_websocket(tmp_path, monkeypat
     """An old tab must never open the replacement execution's console or socket."""
     from fastapi.responses import HTMLResponse
     server = MasterApiServer(workspace=str(tmp_path), host="127.0.0.1", port=0, sock="",
-                             cfg=Config({"launch": {"file_browser_roots": []}}).freeze())
+                             cfg=Config({'management': {'file_browser_roots': []}}).freeze())
 
     @server._app.get("/terminal-fixture/")
     def fixture():

@@ -158,7 +158,7 @@ Analyze only, do not modify; unless the user says `Check and fix failure cause`.
 
 ### 3.9 `Stop Execution`
 
-Enter `shutdown` and press Enter in the agreed tmux pane's UCAgent Console/TUI, then wait for cleanup and actual process exit. `Ctrl-C` only requests foreground cancellation; TUI `q` only detaches the view, so neither establishes process exit. If no input interface is available, verify the target UCAgent PID and send `SIGTERM` for normal shutdown. Retain the tmux shell and formal artifacts; do not kill the session, delete history, or clean tmp. Observe cleanup without repeatedly sending shutdown commands or signals.
+Enter `stop` and press Enter in the agreed tmux pane's UCAgent Console/TUI, then wait for cleanup and actual process exit. `Ctrl-C` only requests foreground cancellation; TUI `q` only detaches the view, so neither establishes process exit. If no input interface is available, verify the target UCAgent PID and send `SIGTERM` for normal shutdown. Retain the tmux shell and formal artifacts; do not kill the session, delete history, or clean tmp. Observe cleanup without repeatedly sending shutdown commands or signals.
 
 ### 3.10 `Deep Repair`
 
@@ -269,7 +269,7 @@ Read specifically when encountering concrete issues:
 - Path expansion or `reference_files` tracking anomalies: Continue reading template, path search, and directory synchronization functions in `ucagent/util/functions.py`.
 - History recovery, permissions, or `.ucagent/history` issues: See history synchronization and progress persistence in `ucagent/core/stage/vmanager.py`, and file permissions in `ucagent/core/workspace/`.
 - MCP integration issues: See service startup in `ucagent/interfaces/server/api_mcp.py` and `ucagent/runtime/services.py`.
-- TUI not appearing or color anomalies: Read `tui/` and the CLI handling of `--tui`, and check for a real TTY; do not modify business configuration first.
+- TUI not appearing or color anomalies: Read `tui/` and the CLI handling of `--ui tui`, and check for a real TTY; do not modify business configuration first.
 
 ### 5.2 UCAgent Understanding Prompt
 
@@ -277,8 +277,8 @@ Read specifically when encountering concrete issues:
 In this phase, read UCAgent only, do not modify source code, and do not start the child workflow.
 
 Read in order:
-1. Definitions and passing locations of --loop, --loop-msg, --tui, --no-history, --mcp-server,
-   --mcp-server-port, --config, --output, --guide-doc-path in ucagent/interfaces/cli/arguments.py.
+1. Definitions and passing locations of --loop, --loop-msg, --ui tui, --no-history, --mcp full,
+   --mcp-port, --config, --output, --guide-doc-path in ucagent/interfaces/cli/arguments.py.
 2. Config loading and template_overwrite in ucagent/core/agent/configuration.py; tool registration,
    stage manager assembly, and progress loading in ucagent/core/agent/construction.py.
 3. reference_files initialization, ReadTextFile callback, output_files lookup, checker execution, fail_count, Complete, and history status in ucagent/core/stage/vstage.py.

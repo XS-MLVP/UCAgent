@@ -164,10 +164,14 @@ def test_cold_cli_web_global_share_one_owner_and_capacity(process_fixture, monke
     monkeypatch.chdir(parent)
     root = parent / "managed"
     (root / ".ucagent").mkdir(parents=True)
+    configs = parent / "configs"
+    configs.mkdir()
+    selected = configs / "task.yaml"
+    selected.write_bytes(config.read_bytes())
     (root / ".ucagent/setting.yaml").write_text(yaml.safe_dump({
-        "management": {"max_task_count": 1}, "launch": {"file_browser_roots": [str(source)],
-                   "catalog": {"application_selectors": [str(plugin)],
-                                      "allowed_workflows": ["multi-evidence:verify"]}}}))
+        "management": {"max_task_count": 1, "file_browser_roots": [str(source), str(configs)],
+                       "catalog": {"application_selectors": [str(plugin)],
+                                   "allowed_workflows": ["multi-evidence:verify"]}}}))
     barrier = threading.Barrier(3)
 
     def submit(origin):
@@ -182,7 +186,7 @@ def test_cold_cli_web_global_share_one_owner_and_capacity(process_fixture, monke
                 roots = web.request("GET", "/api/launch/file-roots")["roots"]
                 fields = {"source_root": next(item["id"] for item in roots if item["name"] == source.name),
                           "source_path": "", "agent_mode": "single", "dut_name": "DUT",
-                          "workflow": "multi-evidence:verify", "config": str(config),
+                          "workflow": "multi-evidence:verify", "config": str(selected),
                           "source_files": '["DUT.v","README.md"]',
                           "source_categories": '{"DUT.v":"main_verilog","README.md":"requirement"}',
                           "submission_key": "a" * 32}
@@ -259,11 +263,11 @@ def test_named_master_config_and_backend_reach_the_shared_management_service(tmp
     config.parent.mkdir()
     config.write_text("applications: []\nstage: []\nmanagement:\n  max_task_count: 3\n")
     from ucagent.launcher.management import management_request
-    args = get_args([str(root), "--as-master", "--config", config.name, "--backend", "codex"])
+    args = get_args(["master", str(root), "--config", str(config), "--default-backend", "codex"])
     request = management_request(args)
     with ExitStack() as cleanup:
         settings = request.settings
-        assert settings["launch"]["default_args"]["backend"] == "codex"
+        assert settings["management"]["task_defaults"]["common"]["agent"]["backend"]["key_name"] == "codex"
         assert settings["management"]["max_task_count"] == 3
         client = ensure_master(root, settings=settings)
         try:
@@ -287,8 +291,8 @@ def test_global_controller_directory_resolves_to_the_declared_management_root(tm
     write_workspace_identity(root, "global")
     assert management_root(controller) == root
     from ucagent.launcher.management import management_request
-    assert management_request(get_args([str(controller), "--as-master"])).root == root
-    assert parse_launch_options(get_args(["global", str(controller)]))["task_options"]["workspace"] == str(root)
+    assert management_request(get_args(["master", str(controller)])).root == root
+    assert parse_launch_options(get_args(["global", "--root", str(controller), "--ui", "tui"]))["task_options"]["workspace"] == str(root)
     assert not (controller / ".ucagent/master_db").exists()
     marker = controller / ".ucagent/global.json"
     marker.write_text(json.dumps({**json.loads(marker.read_text()), "workspace": str(tmp_path)}))

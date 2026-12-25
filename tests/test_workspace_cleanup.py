@@ -681,13 +681,13 @@ def test_cli_cleanup_uses_same_validation_and_defaults(tmp_path, monkeypatch, ca
     root = project(tmp_path / 'workspace')
     lease = DirectoryLease(root / '.ucagent/controller.lock')
     try:
-        assert run(['clean-workspace']) == 1
+        assert run(['clean-workspace', 'workspace']) == 1
         assert 'in use' in capsys.readouterr().out
     finally:
         lease.close()
-    assert run(['clean-workspace']) is True
+    assert run(['clean-workspace', 'workspace']) is True
     assert not root.exists()
-    assert run(['clean-workspace']) is True
+    assert run(['clean-workspace', 'workspace']) is True
     assert 'already absent' in capsys.readouterr().out
 
 
@@ -863,7 +863,7 @@ def test_gencov_preparation_owns_only_local_output(repository):
     assert (output / 'IFU/gencov/check_tp_consistency.py').is_file()
     for target in ('gencov_IFU', 'gencov_mcp_IFU'):
         result = run_cleanup(example, target, '-n')
-        assert result.returncode == 0 and 'output/ IFU --config' in result.stdout
+        assert result.returncode == 0 and 'output/ --dut IFU --config' in result.stdout
 
 
 @pytest.mark.parametrize('target,root', [('api_mul', 'api'), ('mcp_mul', 'mcp')])

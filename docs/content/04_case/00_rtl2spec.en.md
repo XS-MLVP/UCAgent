@@ -23,7 +23,7 @@ For development, install [matched development wheels](../01_start/00_installatio
 
 ```bash
 python -m pip install ./ucagent/applications/RTL2Spec
-ucagent --validate-plugin rtl2spec
+ucagent plugin validate rtl2spec
 ```
 
 1. In a new task directory, run one of the initialization commands above to create `rtl2spec.yaml` (existing files are not overwritten).

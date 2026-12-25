@@ -186,8 +186,8 @@ def test_completion_cursor_tracks_finish_order(runtime):
         release.set()
 
 
-def test_remote_events_reuse_snapshot_but_refresh_execution_identity():
-    """Each page refresh fetches status once and events use that execution's routing."""
+def test_remote_events_reuse_snapshot_and_pin_selected_execution():
+    """Each refresh fetches status once. A replacement requires opening a fresh page."""
     statuses = []
     requests = []
     client_id = "one"
@@ -218,9 +218,16 @@ def test_remote_events_reuse_snapshot_but_refresh_execution_identity():
     view.events_since(view="system")
     assert len(statuses) == len(history_requests) == 1 and requests == ["events", "events"]
     client_id = "two"
-    assert view.snapshot()["stream_id"].endswith("/two")
-    view.events_since()
+    with pytest.raises(ValueError, match="Execution changed"):
+        view.snapshot()
+    assert view.last_snapshot["stream_id"].endswith("/one")
     assert len(statuses) == len(history_requests) == 2
+    assert requests == ["events", "events"]
+    replacement = SuperAgentView(TaskViews(client), "task")
+    assert replacement.snapshot()["stream_id"].endswith("/two")
+    replacement.events_since()
+    assert len(statuses) == len(history_requests) == 3
+    assert requests == ["events"] * 3
 
 
 @pytest.mark.asyncio

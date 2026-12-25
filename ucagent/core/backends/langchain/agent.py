@@ -56,17 +56,15 @@ class UCAgentLangChainBackend(AgentBackendBase):
     @staticmethod
     def create_context(vagent, statistics):
         """Build local conversation state independently of provider/session resources."""
-        if vagent.context_management_strategy == "TrimAndSummaryMiddleware":
-            message_manage_node = TrimAndSummaryMiddleware(
-                msg_stat=statistics,
-                max_summary_tokens=vagent.max_summary_tokens,
-                max_keep_msgs=vagent.max_keep_msgs,
-                max_tokens=vagent.max_tokens,
-                tail_keep_msgs=vagent.tail_keep_msgs,
-                model=None,
-            )
-        else:
-            raise ValueError(f"Unsupported context_management_strategy: {vagent.context_management_strategy}")
+        message_manage_node = TrimAndSummaryMiddleware(
+            msg_stat=statistics,
+            max_summary_tokens=vagent.max_summary_tokens,
+            max_keep_msgs=vagent.max_keep_msgs,
+            max_tokens=vagent.max_tokens,
+            tail_keep_msgs=vagent.tail_keep_msgs,
+            model=None,
+        )
+
         message_manage_node.vagent = vagent
         return message_manage_node
 

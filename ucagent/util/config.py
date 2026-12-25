@@ -107,7 +107,7 @@ def flatten_config_values(data, prefix=""):
 # Loading provenance follows the configuration through role resolution but never
 # participates in public YAML values, template expansion or runtime snapshots.
 CONFIG_METADATA = frozenset({
-    "_config_sources", "_loaded_config_files", "_user_config_file", "_explicit_overrides",
+    "_config_sources", "_config_environment", "_loaded_config_files", "_user_config_file", "_explicit_overrides",
     "_config_layers", "_plugin_config_sections", "_runtime_option_names", "_tool_option_names",
 })
 _PRIVATE_FIELDS = CONFIG_METADATA | {"_freeze", "_execution_scope", "_execution_origins", "_execution_resolved"}
@@ -395,7 +395,7 @@ class Config:
         for token in tokens[:-1]:
             if isinstance(token, str):
                 if (isinstance(current, Config) and not current.has_attr(token) and value is not _DELETE_OVERRIDE
-                        and tokens[0] in {"common", "single", "multi", "global", "management", "launch", "agent_run"}):
+                        and tokens[0] in {"common", "single", "multi", "global", "management", "deployment", "services", "ui", "logging", "history", "agent_run"}):
                     setattr(current, token, Config())
                 current = self._get_config_attr(current, token)
             else:
@@ -884,15 +884,41 @@ def find_file_in_paths(filename, search_paths):
     return None
 
 
-def load_yaml_with_env_vars(file_path, *, environment=None, used_keys=None):
+def _environment_sources(node, substitutions, sources, prefix="", ancestors=()):
+    """Associate substitution offsets with their YAML scalar paths, including folded strings."""
+    if id(node) in ancestors:
+        return
+    if isinstance(node, yaml.MappingNode):
+        for key, child in node.value:
+            if isinstance(key, yaml.ScalarNode):
+                path = f"{prefix}.{key.value}" if prefix else key.value
+                _environment_sources(child, substitutions, sources, path, (*ancestors, id(node)))
+    elif isinstance(node, yaml.ScalarNode):
+        for index, name, present in substitutions:
+            if node.start_mark.index <= index < node.end_mark.index:
+                sources.setdefault(prefix, {})[name] = present
+
+
+def load_yaml_with_env_vars(file_path, *, environment=None, used_keys=None, sources=None):
     """Load YAML after environment-variable substitution.
 
     Supports negated boolean scalars like ``not true`` and ``-false``.
     """
     with open(file_path, 'r', encoding='utf-8') as file:
         content = file.read()
-        rendered_content = replace_bash_var(content, os.environ if environment is None else environment, yaml_quoted=True, used_keys=used_keys)
-        return yaml.load(rendered_content, Loader=UCAgentConfigLoader)
+    substitutions = [] if sources is not None else None
+    rendered = replace_bash_var(content, os.environ if environment is None else environment,
+                                yaml_quoted=True, used_keys=used_keys, substitutions=substitutions)
+    loader = UCAgentConfigLoader(rendered)
+    try:
+        node = loader.get_single_node()
+        if node is None:
+            return None
+        if substitutions:
+            _environment_sources(node, substitutions, sources)
+        return loader.construct_document(node)
+    finally:
+        loader.dispose()
 
 
 def _normalize_include_value(include_value, config_file):
@@ -916,12 +942,12 @@ def _resolve_include_file(include_file, parent_config_file):
         raise FileNotFoundError(f"Included config file '{include_file}' not found.")
 
     parent_dir = os.path.dirname(os.path.abspath(parent_config_file))
-    found_file = find_file_in_paths(include_file, [parent_dir, os.getcwd()])
+    found_file = find_file_in_paths(include_file, [parent_dir])
     if found_file is not None:
         return os.path.abspath(found_file)
     raise FileNotFoundError(
         f"Included config file '{include_file}' not found relative to "
-        f"'{parent_dir}' or current working directory '{os.getcwd()}'."
+        f"'{parent_dir}'."
     )
 
 
@@ -980,6 +1006,8 @@ def _merge_config_file(cfg, config_file, loaded_configs, renderer=None, loading_
     loading_stack.append(config_file)
     try:
         data = renderer.prepare(config_file, renderer.read(config_file), application_root=application_root)
+        if references := renderer.environment_sources.get(Path(config_file)):
+            cfg.__dict__.setdefault("_config_environment", {})[config_file] = references
 
         append_bases = _get_config_path_values(cfg, append_keys or ())
 
@@ -998,6 +1026,7 @@ def _merge_config_file(cfg, config_file, loaded_configs, renderer=None, loading_
                                application_root=include_root)
 
         resolved = renderer.resolve_layer(data)
+        _declared_paths(resolved, config_file)
         if any(key.split(".", 1)[0] in _PRIVATE_FIELDS | {"_temp_cfg"} for key in resolved):
             raise ValueError(f"Internal configuration fields cannot be supplied in {config_file}")
         if any(value is not None and (key == "agent_run" or key.startswith("agent_run."))
@@ -1046,52 +1075,90 @@ def _merge_config_file(cfg, config_file, loaded_configs, renderer=None, loading_
         loading_stack.pop()
 
 
-def resolve_workflow_pointer_path(workflow_selector, lang):
-    """Resolve a workflow file selector to an absolute config path.
-
-    Relative selectors resolve against core/locales first, then the
-    repository root, so the pointer can name workflow configs owned by
-    in-repo workflow projects (ucagent/applications/<name>/...). A
-    "<importable-module>:<relative-path>" selector resolves inside an
-    installed plugin package, which keeps the pointer working when the
-    repository tree is absent (pip-installed UCAgent plus a plugin wheel).
-    """
-    if os.path.isabs(workflow_selector):
-        return os.path.abspath(workflow_selector)
-    module_match = re.match(r"^([A-Za-z_][A-Za-z0-9_.]*):(.+)$", workflow_selector)
-    if module_match:
-        spec = importlib.util.find_spec(module_match.group(1))
-        if spec is not None:
-            base = (
-                next(iter(spec.submodule_search_locations))
-                if spec.submodule_search_locations
-                else os.path.dirname(spec.origin)
-            )
-            return os.path.abspath(os.path.join(base, module_match.group(2)))
-    config_dir = os.path.dirname(os.path.abspath(__file__))
-    lang_dir_candidate = os.path.abspath(
-        os.path.join(config_dir, "../core/locales", workflow_selector)
-    )
-    if os.path.isfile(lang_dir_candidate):
-        return lang_dir_candidate
-    return os.path.abspath(
-        os.path.join(config_dir, "../..", workflow_selector)
-    )
+def resolve_workflow_pointer_path(workflow_selector):
+    """File declarations are anchored during loading. Direct API paths belong to the caller."""
+    selector = os.fspath(workflow_selector)
+    module = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_.]*):(.+)", selector)
+    if not module:
+        return str(Path(selector).expanduser().resolve())
+    spec = importlib.util.find_spec(module[1])
+    if spec is None:
+        raise FileNotFoundError(f"Workflow module {module[1]!r} not found")
+    base = (Path(next(iter(spec.submodule_search_locations))) if spec.submodule_search_locations
+            else Path(spec.origin).parent).resolve()
+    path = (base / module[2]).resolve()
+    if Path(module[2]).is_absolute() or not path.is_relative_to(base):
+        raise ValueError(f"Workflow path must remain inside {module[1]!r}")
+    return str(path)
 
 
-def resolve_user_config_file(config_file, user_home, lang, *, cwd=None):
-    """Resolve user YAML from the execution directory, user directory, or packaged presets."""
-    target_file = 'config.yaml' if config_file is None else os.fspath(config_file)
-    directory = Path(cwd or os.getcwd())
-    search = [str(directory)]
+def resolve_user_config_file(config_file, *, cwd=None):
+    """Select exactly one project file. Never look in the package or home as a fallback."""
+    directory = Path(cwd or os.getcwd()).resolve()
+    target_file = Path(config_file or "config.yaml").expanduser()
     if config_file is None and (directory / ".ucagent/workspace.json").is_file():
         from .workspace_identity import read_workspace_identity
         if read_workspace_identity(directory).get("config_is_input"):
-            search.clear()
-    return find_file_in_paths(target_file, [
-        *search,
-        os.path.join(user_home, '.ucagent'),
-    ])
+            return None
+    path = directory / target_file
+    return str(path.resolve()) if path.is_file() else None
+
+
+def _declared_paths(values, file):
+    """Resolve file references at their declaration site, before a worker changes cwd."""
+    def local(value):
+        if not isinstance(value, str) or not value or "{" in value or ":" in value:
+            return value
+        return str((Path(file).parent / Path(value).expanduser()).resolve())
+
+    for key, child in (("skill", "extra_path"), ("management", "task_config")):
+        node = values.get(key)
+        if isinstance(node, dict) and child in node:
+            node[child] = local(node[child])
+    if "workflow_config_file" in values:
+        values["workflow_config_file"] = local(values["workflow_config_file"])
+    plugin = values.get("plugin")
+    if isinstance(plugin, dict) and isinstance(plugin.get("search_paths"), list):
+        plugin["search_paths"] = [local(value) for value in plugin["search_paths"]]
+    management = values.get("management")
+    if isinstance(management, dict):
+        targets = management.get("target_configs")
+        if isinstance(targets, dict):
+            management["target_configs"] = {key: local(value) for key, value in targets.items()}
+        profiles = management.get("profiles")
+        if isinstance(profiles, dict):
+            for profile in profiles.values():
+                if isinstance(profile, dict) and "config" in profile:
+                    profile["config"] = local(profile["config"])
+
+
+def _language(renderer, files, overrides, default):
+    """Read selection data before loading locale text, sharing cached documents."""
+    seen = set()
+    def declarations(file):
+        path = Path(file).resolve()
+        if path in seen:
+            return
+        seen.add(path)
+        data = renderer.read(path)
+        for ref in _normalize_include_value(data.get("include"), str(path)):
+            if "{" in ref or ":" in ref:
+                continue
+            child, _ = renderer.locate(ref, path, include=True)
+            yield from declarations(child)
+        if "lang" in data:
+            yield data["lang"]
+
+    lang = default
+    for file in files:
+        if file and Path(file).is_file():
+            for name in declarations(file):
+                lang = name
+    for item in overrides if isinstance(overrides, list) else [overrides or {}]:
+        lang = item.get("lang", lang)
+    if not isinstance(lang, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", lang):
+        raise ValueError("Invalid language identifier")
+    return lang
 
 
 def get_config(
@@ -1099,68 +1166,59 @@ def get_config(
     cfg_override=None,
     workspace=None,
     workflow_config_file=None,
-    *, renderer=None, discovery=False, config_cwd=None,
+    *, renderer=None, discovery=False, config_cwd=None, auto_config=True,
 ):
-    """
-    Get the configuration for the agent.
-    :param config_file: Path to the explicit user configuration file.
-    :param cfg_override: Final key/value overrides.
-    :param workspace: Workspace whose local settings are loaded.
-    :param config_cwd: Child working directory when resolving a launch in another process.
-    :param workflow_config_file: Optional plugin workflow baseline config.
-    :return: Configuration dictionary.
+    """Merge declarations within each scope before projecting role settings.
 
-    Load order: setting.yaml layers -> core/locales/<lang>.yaml (framework prompts) ->
-    the task workflow baseline (an explicitly selected plugin workflow, or the
-    default workflow the launcher resolved from application selectors),
-    whose mission system/tips prompts append to the framework layer ->
-    workspace config -> explicit config file -> overrides.
-
-    Application selection belongs to the core task resolver. Pass the selected
-    workflow_config_file to load its baseline; None loads framework layers only.
+    Bind the project to config_file or the caller's config.yaml (config_cwd).
+    A worker uses its owner's selection, including the absence of a file.
+    Discover the language first, then merge package and locale, selected
+    workflow, personal settings, managed defaults, project, workspace,
+    profile and explicit request. Discovery defers task-dependent references.
     """
-    # ignore repeated loaded configs
+    # A file can be reached through multiple includes or entry points.
     loaded_configs = []
     renderer = renderer or ConfigFileRender(discover=discovery)
 
-    # 1. load default config
     default_config_file = os.path.abspath(os.path.join(os.path.dirname(__file__), "../setting.yaml"))
     assert os.path.isfile(default_config_file), f"Default configuration file '{default_config_file}' not found."
     cfg = Config()
     _merge_config_file(cfg, default_config_file, loaded_configs, renderer)
 
-    # 2. load user config
-    user_home = os.path.expanduser('~')
-    user_config_file = os.path.abspath(os.path.join(user_home, '.ucagent/setting.yaml'))
-    if os.path.isfile(user_config_file):
-        _merge_config_file(cfg, user_config_file, loaded_configs, renderer)
-
-    # 3. load lang config
-    lang = cfg.get_value('lang', 'zh')
+    home = Path.home()
+    personal = home / ".ucagent/setting.yaml"
+    identity = None
+    inherited = local = None
+    if workspace is not None:
+        root = Path(workspace).resolve()
+        local = root / ".ucagent/setting.yaml"
+        if (root / ".ucagent/workspace.json").is_file():
+            from .workspace_identity import read_workspace_identity
+            identity = read_workspace_identity(root)
+            if identity["kind"] == "workflow":
+                inherited = root.parent / ".ucagent/setting.yaml"
+                if config_file is None:
+                    auto_config = False
+    user_config_file_path = (resolve_user_config_file(config_file, cwd=config_cwd)
+                             if (auto_config and LAUNCH_CONFIG.get() is None) or config_file is not None else None)
+    if config_file is not None and not user_config_file_path:
+        raise FileNotFoundError(f"Config file '{config_file}' not found")
+    if identity and identity.get("has_source_selection") and user_config_file_path and Path(user_config_file_path).is_relative_to(root):
+        renderer.staged_root = root
+    lang = _language(renderer, (personal, user_config_file_path, local),
+                     cfg_override, cfg.get_value("lang", "zh"))
     renderer.lang = lang
-    lang_config_file = os.path.abspath(os.path.join(os.path.dirname(__file__), f"../core/locales/{lang}.yaml"))
-    info(f"Load config from '{lang_config_file}'")
-    assert os.path.isfile(lang_config_file), f"Language configuration file '{lang_config_file}' not found."
-    _merge_config_file(cfg, lang_config_file, loaded_configs, renderer)
-
-    # Private managed launch declarations are below the child's workflow and explicit files.
-    launch_context = LAUNCH_CONFIG.get() or {}
-    for layer in launch_context.get("layers", []):
-        cfg.merge_from_dict(layer["values"])
-        if renderer.validate_layer and not renderer.pending:
-            renderer.validate_layer(cfg, layer["values"], layer["source"])
-        cfg.__dict__.setdefault("_config_layers", []).append(deepcopy(layer))
-        cfg.__dict__.setdefault("_config_sources", {}).update({
-            key: layer["source"] for key in flatten_config_values(layer["values"])})
+    locale = Path(default_config_file).parent / "core/locales" / f"{lang}.yaml"
+    if not locale.is_file():
+        raise FileNotFoundError(f"Language configuration file '{locale}' not found")
+    _merge_config_file(cfg, str(locale), loaded_configs, renderer)
 
     # framework mission prompts before the task workflow layer extends them;
     # the workflow baseline appends to these values instead of replacing them
     framework_mission_prompts = _get_config_path_values(cfg, WORKFLOW_APPEND_KEYS)
 
-    # 4. load the task workflow baseline: an explicitly selected plugin
-    # workflow, or the default workflow the launcher resolved from the
-    # application selection and passed here as a plain file path. Its mission
-    # prompts extend framework values. None means framework-only configuration.
+    # The launcher supplies one selected workflow baseline. A framework-only
+    # configuration omits it.
     workflow_start = len(cfg.__dict__["_config_layers"])
     if workflow_config_file is not None:
         workflow_config_path = os.path.abspath(os.fspath(workflow_config_file))
@@ -1191,40 +1249,32 @@ def get_config(
                   for path in flatten_config_values(layer["values"]) if path.startswith("tools.")}
     object.__setattr__(cfg, "_tool_option_names", tool_names)
 
-    # 5. A declared task inherits its management settings before its own overrides.
-    identity = None
-    if workspace is not None:
-        root = Path(workspace).resolve()
-        if (root / ".ucagent/workspace.json").is_file():
-            from .workspace_identity import read_workspace_identity
-            identity = read_workspace_identity(root)
-            if identity["kind"] == "workflow":
-                inherited = root.parent / ".ucagent/setting.yaml"
-                if inherited.is_file():
-                    _merge_config_file(cfg, str(inherited), loaded_configs, renderer)
-        cwd_setting_file = os.path.abspath(os.path.join(workspace, ".ucagent", "setting.yaml"))
-        if os.path.isfile(cwd_setting_file):
-            _merge_config_file(cfg, cwd_setting_file, loaded_configs, renderer)
-        else:
-            info(f"Workspace config file '{cwd_setting_file}' not found, ignore.")
+    for path in (personal,):
+        if path and path.is_file():
+            _merge_config_file(cfg, str(path), loaded_configs, renderer)
+    launch_context = LAUNCH_CONFIG.get()
+    if launch_context is None and inherited and inherited.is_file():
+        # Direct Python callers may open a numbered workspace without a worker grant.
+        # Inherit only task defaults and declared plugin lookup paths from its owner.
+        owner = Config()
+        _merge_config_file(owner, str(inherited), [], ConfigFileRender(discover=True))
+        defaults = owner.get_value("management.task_defaults")
+        values = defaults.as_dict() if isinstance(defaults, Config) else {}
+        if paths := owner.get_value("plugin.search_paths"):
+            values["plugin"] = {"search_paths": list(paths)}
+        launch_context = {"layers": [{"kind": "file", "source": str(inherited), "values": values}]}
+    launch_context = launch_context or {}
+    for layer in launch_context.get("layers", []):
+        cfg.merge_from_dict(layer["values"])
+        if renderer.validate_layer and not renderer.pending:
+            renderer.validate_layer(cfg, layer["values"], layer["source"])
+        cfg.__dict__.setdefault("_config_layers", []).append(deepcopy(layer))
+        cfg.__dict__.setdefault("_config_sources", {}).update({
+            key: layer["source"] for key in flatten_config_values(layer["values"])})
 
-    # 6. find user specified config file
-    # A numbered task always discovers its own default file. An explicit relative
-    # path still belongs to the caller (or the supplied child working directory).
-    if config_file is None and identity and identity["kind"] == "workflow":
-        config_cwd = root
-    user_config_file_path = resolve_user_config_file(config_file, user_home, lang, cwd=config_cwd)
-    if config_file is not None:
-        assert user_config_file_path is not None, f"Config file '{config_file}' not found in current directory or default config path."
-    if user_config_file_path is None:
-        info(f"Default user config file '{config_file}' not found, ignore.")
-    else:
-        user_config_file_path = os.path.abspath(user_config_file_path)
-        if identity and identity.get("has_source_selection") and Path(user_config_file_path).is_relative_to(root):
-            # A staged configuration must remain self-contained even if a fragment
-            # disappears between Master admission and the child's final render.
-            renderer.staged_root = root
-        _merge_config_file(cfg, user_config_file_path, loaded_configs, renderer)
+    for path in (user_config_file_path, local):
+        if path and Path(path).is_file():
+            _merge_config_file(cfg, str(path), loaded_configs, renderer)
 
     # A stopped execution may have inherited the absence of a setting. A later
     # file edit must not silently insert it into the managed worker's projection.
@@ -1234,7 +1284,7 @@ def get_config(
         if isinstance(section, Config) and section.has_attr(field):
             delattr(section, field)
 
-    # 7. set override values
+    # Apply indexed edits only after the referenced lists have been expanded.
     if renderer.pending and cfg_override:
         overrides = cfg_override if isinstance(cfg_override, list) else [cfg_override]
         cfg_override = [{key: val for key, val in item.items() if "[" not in key} for item in overrides]
@@ -1265,6 +1315,8 @@ def get_config(
                 if cfg.get_value(key) != expected:
                     raise ValueError(f"{key} must match the scheduled execution")
     object.__setattr__(cfg, "_config_sources", sources)
+    if cfg.get_value("lang") != lang:
+        raise ValueError("The language must be selected before workflow rendering")
     object.__setattr__(cfg, "_explicit_overrides", deepcopy(overrides))
     object.__setattr__(cfg, "_user_config_file", user_config_file_path)
     object.__setattr__(cfg, "_loaded_config_files", list(loaded_configs))
@@ -1284,6 +1336,6 @@ def discovery_overrides(
 
 def _is_discovery_key(key):
     """Identify settings consumed while selecting a task or a launch mode."""
-    return key in {"lang", "workflow_config_file", "applications", "plugin", "plugin.selectors", "plugin.search_paths", "runtime_options", "agent_run", "multi", "global", "launch", "management", "master_api"} or key.startswith(
-        ("applications[", "plugin.selectors[", "plugin.search_paths[", "runtime_options.", "agent_run.", "global.", "multi.", "management.", "launch.", "master_api.")
+    return key in {"lang", "workflow_config_file", "applications", "plugin", "plugin.selectors", "plugin.search_paths", "runtime_options", "agent_run", "multi", "global", "deployment", "management", "services", "ui", "logging", "history", "skill", "single"} or key.startswith(
+        ("applications[", "plugin.selectors[", "plugin.search_paths[", "runtime_options.", "agent_run.", "global.", "multi.", "management.", "deployment.", "services.", "ui.", "logging.", "history.", "skill.", "single.")
     )

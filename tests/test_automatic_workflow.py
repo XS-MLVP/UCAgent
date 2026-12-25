@@ -21,11 +21,11 @@ def _workflow(workspace):
     config = workspace / "job.yaml"
     config.write_text(yaml.safe_dump({
         "applications": [], "common": {"agent": {"backend": {"key_name": "langchain"}, "langfuse": {"enable": False}}},
-        "runtime_options": {"agent_model_enabled": False}, "skill": {"use_skill": False},
+        "runtime_options": {"agent_model_enabled": False}, "skill": {"enabled": False},
         "vmanager": {"progress_file": "current.json"}, "mission": {"name": "Local"},
         "stage": [{"name": "inspect", "desc": "Inspect", "task": ["Read the inputs"]}],
     }))
-    return [str(workspace), "Sample", "--config", str(config)]
+    return ["run", "--standalone", str(workspace), "--dut", "Sample", "--config", str(config)]
 
 
 def test_real_completion_and_stale_progress(tmp_path, monkeypatch):
@@ -39,8 +39,8 @@ def test_real_completion_and_stale_progress(tmp_path, monkeypatch):
     misleading = runtime / "ucagent_info.json"
     misleading.write_text('{"all_completed":false}')
     command = [sys.executable, "-m", "ucagent"]
-    launch = [*args, "--no-embed-tools", "--no-history", "--exit-on-completion",
-              "--export-cmd-api", "127.0.0.1:0",
+    launch = [*args, "--embed-tools", "off", "--no-history", "--exit-on-completion",
+              "--cmd-api", "--cmd-listen", "127.0.0.1:0",
               "--icmd", 'tool_invoke SetCurrentStageJournal {"journal":"Inspected the provided case"}',
               "--icmd", "tool_invoke Complete {}"]
     assert run(command, launch, tmp_path / "startup.log") == 0
@@ -48,7 +48,7 @@ def test_real_completion_and_stale_progress(tmp_path, monkeypatch):
     assert info["generation"] and info["all_completed"] is True
     assert info["stages_info"]["0"]["is_completed"] is True
     checkpoint = runtime / "current.json"
-    resume = [*args, "--exit-on-completion", "--no-embed-tools", "--export-cmd-api", "127.0.0.1:0"]
+    resume = [*args, "--exit-on-completion", "--embed-tools", "off", "--cmd-api", "--cmd-listen", "127.0.0.1:0"]
     assert run(command, resume, tmp_path / "resume.log") == 0
     restored = json.loads(checkpoint.read_text())
     assert restored["stages_info"]["0"]["check_pass"] is True
@@ -137,7 +137,7 @@ def test_builder_make_requires_current_success(tmp_path, target, status):
     previous.write_text('{"all_completed":true}')
     helper = tmp_path / "worker.py"
     helper.write_text("from pathlib import Path\nimport sys\n"
-                      "Path('invoked').write_text(sys.argv[2])\n"
+                      "Path('invoked').write_text(sys.argv[sys.argv.index('--dut') + 1])\n"
                       f"print('All stages completed')\nraise SystemExit({status})\n")
     result = subprocess.run(["make", "-C", str(BUILDER), target, "LOCAL_CONFIG=/dev/null",
                              f"WS={workspace}", f"PYTHON={sys.executable}", f"UCAGENT={sys.executable} {helper}"],

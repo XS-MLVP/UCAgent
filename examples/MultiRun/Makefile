@@ -14,8 +14,8 @@ MCP_TIMEOUT ?= 120
 
 api_mul:
 	@session="ucagent-api-$$$$"; \
-	tmux new-session -d -s "$$session" '. IFLOW_env.bash && make -C ../../ test_Adder BACKEND=langchain ARGS="--no-embed-tools --mcp-server-port -1" WORKSPACE="$(MULTIRUN_ROOT)"' && \
-	tmux split-window -h -t "$$session" '. IFLOW_env.bash && make -C ../../ test_Mux BACKEND=langchain ARGS="--no-embed-tools --mcp-server-port -1" WORKSPACE="$(MULTIRUN_ROOT)"' && \
+	tmux new-session -d -s "$$session" '. IFLOW_env.bash && make -C ../../ test_Adder BACKEND=langchain ARGS="--embed-tools off --mcp-port -1" WORKSPACE="$(MULTIRUN_ROOT)"' && \
+	tmux split-window -h -t "$$session" '. IFLOW_env.bash && make -C ../../ test_Mux BACKEND=langchain ARGS="--embed-tools off --mcp-port -1" WORKSPACE="$(MULTIRUN_ROOT)"' && \
 	tmux attach-session -t "$$session"
 
 

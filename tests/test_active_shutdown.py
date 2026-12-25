@@ -257,23 +257,23 @@ def test_blocking_cleanup_does_not_hide_grace_expiry_or_disable_force(tmp_path, 
         assert host.snapshot()["instance"] == "closing"
         assert host.shutdown_status()["pending"] == ["Langfuse shutdown"]
         assert "grace period expired; waiting for: Langfuse shutdown." in "\n".join(host.output.get_lines())
-        host.registry.execute("shutdown force", runtime.session)
+        host.force_terminate()
         forced.assert_called_once_with(130)
     finally:
         release.set()
     assert host.wait(3)["instance"] == "closed"
 
 
-def test_console_accepts_second_quit_and_force_during_pending_shutdown(tmp_path):
+def test_console_accepts_stop_status_and_detach_during_pending_shutdown(tmp_path):
     """The normal terminal loop remains active after shutdown instead of falling into host.wait()."""
     release, entered = threading.Event(), threading.Event()
     forced = Mock(side_effect=lambda code: release.set())
     host, runtime = make_host(tmp_path, shutdown_timeout=0.02, force_exit=forced)
     output = io.StringIO()
-    console = Console(host, input_stream=io.StringIO("shutdown\nshutdown\nshutdown force\n"), output_stream=output)
+    console = Console(host, input_stream=io.StringIO("stop\nstop\nq\n"), output_stream=output)
 
     def pending(ctx):
-        """Keep graceful shutdown pending while the console reads force-exit input."""
+        """Keep graceful shutdown pending while the console reads status and detaches."""
         entered.set()
         assert release.wait(3)
 
@@ -282,8 +282,8 @@ def test_console_accepts_second_quit_and_force_during_pending_shutdown(tmp_path)
     assert entered.wait(1)
     try:
         console.run()
-        forced.assert_called_once_with(130)
-        assert "closing: shutdown=status" in output.getvalue()
+        forced.assert_not_called()
+        assert "closing: stop for status" in output.getvalue()
         assert "pending-network" in output.getvalue()
     finally:
         release.set()
@@ -291,8 +291,8 @@ def test_console_accepts_second_quit_and_force_during_pending_shutdown(tmp_path)
     assert host.wait(3)["instance"] == "closed"
 
 
-def test_real_console_keeps_force_exit_available_after_grace(tmp_path):
-    """An actual PTY accepts shutdown force after the deadline while an uninterruptible task runs."""
+def test_real_console_allows_detach_after_grace(tmp_path):
+    """The owner retains control after a terminal leaves during an uninterruptible operation."""
     import os
     from pathlib import Path
     import pty
@@ -317,7 +317,8 @@ host.start()
 host.operations.submit("uninterruptible-tool", blocked, model=True)
 assert entered.wait(2)
 Console(host).run()
-host.wait()
+assert host.snapshot()["instance"] == "closing"
+host.force_terminate()
 '''
     master, slave = pty.openpty()
     process = subprocess.Popen([sys.executable, "-c", source, str(tmp_path)],
@@ -338,11 +339,11 @@ host.wait()
 
     try:
         read_until(b"(UnityChip)", timeout=30)
-        os.write(master, b"shutdown\n")
+        os.write(master, b"stop\n")
         read_until(b"grace period expired")
         read_until(b"uninterruptible-tool")
         assert process.poll() is None
-        os.write(master, b"shutdown force\n")
+        os.write(master, b"q\n")
         assert process.wait(timeout=3) == 130
         assert not (tmp_path / "saved").exists()
     finally:

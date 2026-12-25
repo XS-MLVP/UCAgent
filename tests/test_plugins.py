@@ -313,7 +313,7 @@ def test_plugin_import_root_is_available_to_stage_checker_pytest(
 
     cfg = Config(
         {
-            "skill": {"use_skill": False},
+            "skill": {"enabled": False},
             "hist_ignore_pattern": [],
             "stage": [
                 {
@@ -698,7 +698,7 @@ def test_plugin_checker_short_name_is_resolved_without_global_injection(
     registry = create_plugin_checker_registry([loaded])
     cfg = Config(
         {
-            "skill": {"use_skill": False},
+            "skill": {"enabled": False},
             "hist_ignore_pattern": [],
             "stage": [
                 {
@@ -1184,7 +1184,7 @@ def test_cli_discovers_plugin_id_from_configured_collection(
     _write_local_plugin(broken, plugin_name="broken-extension", package_name="broken_extension")
     (broken / "src/broken_extension/provider.py").unlink()
 
-    run(["--config", str(config), "--list-plugins"])
+    run(["plugins", "--config", str(config)])
     listed = capsys.readouterr()
     extensions = {name: (kind, description) for name, kind, description in (
         line.split("\t") for line in listed.out.splitlines()
@@ -1194,28 +1194,24 @@ def test_cli_discovers_plugin_id_from_configured_collection(
     assert "Provider imported" in listed.err
     assert "Cannot inspect 'broken-extension'" in listed.err
 
-    run(["--config", str(config), "--list-apps"])
+    run(["apps", "--config", str(config)])
     applications = capsys.readouterr().out.splitlines()
     assert "sample-app\tapplication\tTemporary plugin." in applications
     assert all(line.split("\t")[1] == "application" for line in applications)
 
     from ucagent.interfaces.cli.arguments import get_args
 
-    args = get_args(["sample-app:analyze", str(tmp_path), "DUT", "--config", str(config)])
+    args = get_args(["run", "--app", "sample-app:analyze", "--root", str(tmp_path), "DUT", "--config", str(config)])
     assert args.applications == ["sample-app:analyze"]
-    args = get_args(["sample-app", str(tmp_path), "DUT", "--config", str(config)])
+    args = get_args(["run", "--app", "sample-app", "--root", str(tmp_path), "DUT", "--config", str(config)])
     assert args.applications == ["sample-app"]
-    args = get_args(["sample-plugin", "DUT", "--config", str(config)])
+    args = get_args(["run", "--root", "sample-plugin", "DUT", "--config", str(config)])
     assert args.applications is None and args.workspace == "sample-plugin"
 
     with mock.patch(
         "sys.argv",
         [
-            "ucagent",
-            "--config",
-            str(config),
-            "--validate-plugin",
-            "sample-plugin",
+            "ucagent", "plugin", "validate", "sample-plugin", "--config", str(config),
         ],
     ):
         run()
@@ -1260,21 +1256,21 @@ def test_extension_help_runs_only_on_request(launch_extensions, capsys):
     set_hooks("sample_app", cli_help=app_help, before_launch=startup)
     set_hooks("sample_plugin", cli_help=plugin_help, before_launch=startup)
 
-    run(["--config", str(config), "--list-plugins"])
+    run(["plugins", "--config", str(config)])
     app_help.assert_not_called()
     plugin_help.assert_not_called()
     capsys.readouterr()
 
     with pytest.raises(SystemExit) as exc:
-        run(["sample-app", "--config", str(config), "--help"])
+        run(["run", "--app", "sample-app", "--config", str(config), "--help"])
     assert exc.value.code == 0
     output = capsys.readouterr().out
-    assert "usage: ucagent sample-app" in output
+    assert "usage: ucagent run" in output
     assert "Application help with a literal 100% value." in output
     app_help.assert_called_once_with()
     plugin_help.assert_not_called()
 
-    assert run(["--config", str(config), "--plugin-help", "sample-plugin"]) is True
+    assert run(["plugin", "show", "sample-plugin", "--config", str(config)]) is True
     assert "sample-plugin (plugin)\nTemporary plugin.\n\nPlugin-specific help." in capsys.readouterr().out
     plugin_help.assert_called_once_with()
     startup.assert_not_called()
@@ -1323,7 +1319,7 @@ def test_launch_hook_receives_resolved_config_and_controls_startup(
     set_hooks("sample_plugin", before_launch=inspect)
     set_hooks("sample_app", before_launch=start, cli_help=help_hook)
     argv = [
-        "sample-app", str(workspace), "Adder", "--config", str(config), "--plugin", "sample-plugin",
+        "run", "--app", "sample-app", "--standalone", str(workspace), "--dut", "Adder", "--config", str(config), "--plugin", "sample-plugin",
         "--backend", "langchain", "--output", "reports", "--override", "probe.mode=override",
     ]
     with mock.patch("ucagent.core.agent.execution.VerifyAgent", side_effect=RuntimeError("Agent reached")) as factory:
@@ -1397,7 +1393,7 @@ def test_config_emulation_skips_launch_hook(launch_extensions):
     set_hooks("sample_app", before_launch=startup)
     with mock.patch("ucagent.core.agent.execution.VerifyAgent", side_effect=RuntimeError("Agent reached")) as factory:
         with pytest.raises(RuntimeError, match="Agent reached"):
-            run(["--config", str(config), "--application", "sample-app:analyze", "--emulate-config", "--backend", "langchain"])
+            run(["config", "test", str(config), "--override", 'applications=["sample-app:analyze"]', "--override", "single.agent.backend.key_name=langchain"])
     assert [item.plugin.name for item in factory.call_args.kwargs["plugins"]] == ["sample-app"]
     startup.assert_not_called()
 
@@ -1417,7 +1413,7 @@ def test_plugin_rejects_invalid_default_workflow(tmp_path, default):
 
 @pytest.mark.parametrize("declared, selector, expected", [
     ("review", [], "review"),
-    ("review", ["--application", "sample-app:analyze"], "analyze"),
+    ("review", ["--app", "sample-app:analyze"], "analyze"),
     (None, [], "sample-app"),
 ])
 def test_application_default_workflow_in_launch_and_preparation(tmp_path, monkeypatch, declared, selector, expected, local_worker):
@@ -1463,7 +1459,7 @@ def test_application_default_workflow_in_launch_and_preparation(tmp_path, monkey
     (workspace / "Adder").mkdir()
     with mock.patch("ucagent.core.agent.execution.VerifyAgent", side_effect=RuntimeError("Agent reached")) as factory:
         with pytest.raises(RuntimeError, match="Agent reached"):
-            run([chosen, str(workspace), "Adder", "--backend", "langchain"])
+            run(["run", "--app", chosen, "--standalone", str(workspace), "--dut", "Adder", "--backend", "langchain"])
     assert factory.call_args.kwargs["applications"] == [f"sample-app:{expected}"]
 
 
@@ -1487,7 +1483,7 @@ def test_plugin_discovery_uses_only_search_path_overrides() -> None:
 def test_workflow_ref_keeps_declared_skills_optional_when_disabled(
     tmp_path: Path,
 ) -> None:
-    """A plugin workflow must start with ``--no-use-skill`` and retain its non-Skill path."""
+    """A plugin workflow must start with ``--no-skills`` and retain its non-Skill path."""
 
     project = tmp_path / "WorkflowPlugin"
     _write_local_plugin(project)
@@ -1529,14 +1525,12 @@ def test_workflow_ref_keeps_declared_skills_optional_when_disabled(
     with mock.patch(
         "sys.argv",
         [
-            "ucagent",
-            str(workspace),
-            "dut",
+            "ucagent", "run", "--standalone", str(workspace), "--dut", "dut",
             "--override",
             "plugin.search_paths=" + json.dumps([str(project)]),
-            "--application",
+            "--app",
             "sample-plugin:analyze",
-            "--no-use-skill",
+            "--no-skills",
             "--override",
             "workflow_only.value=selected",
         ],
@@ -1550,7 +1544,7 @@ def test_workflow_ref_keeps_declared_skills_optional_when_disabled(
     assert kwargs["cfg_override"] == [
         {"plugin.search_paths": [str(project)]},
         {"workflow_only.value": "selected"},
-        {"skill.use_skill": False},
+        {"skill.enabled": False},
     ]
     assert kwargs["plugin_skill_paths"] == [
         ("sample-plugin", str(plugin_root / "skills"))
@@ -1596,14 +1590,12 @@ def test_cli_activates_plugin_level_docs_and_skills_without_a_workflow(
     with mock.patch(
         "sys.argv",
         [
-            "ucagent",
-            str(workspace),
-            "dut",
+            "ucagent", "run", "--standalone", str(workspace), "--dut", "dut",
             "--plugin",
             str(project),
             "--override",
             "applications=[]",
-            "--no-use-skill",
+            "--no-skills",
         ],
     ), mock.patch("ucagent.core.agent.execution.VerifyAgent") as verify_agent:
         run()
@@ -1613,7 +1605,7 @@ def test_cli_activates_plugin_level_docs_and_skills_without_a_workflow(
     # explicit plugin's contributions are asserted by membership.
     assert str(docs) in kwargs["plugin_guide_doc_paths"]
     assert ("sample-plugin", str(skills)) in kwargs["plugin_skill_paths"]
-    assert kwargs["cfg_override"] == [{"applications": []}, {"skill.use_skill": False}]
+    assert kwargs["cfg_override"] == [{"applications": []}, {"skill.enabled": False}]
 
 
 def test_verify_agent_direct_plugin_activation_copies_docs_and_optional_skills(
@@ -1661,7 +1653,7 @@ def test_verify_agent_direct_plugin_activation_copies_docs_and_optional_skills(
             cfg_override=[
                 {"common.agent.backend.key_name": "langchain"},
                 {"guide_doc.enable": True},
-                {"skill.use_skill": use_skill},
+                {"skill.enabled": use_skill},
                 {"common.agent.langfuse.enable": False},
                 {"vmanager.llm_suggestion.check_fail_refinement.enable": False},
                 {"vmanager.llm_suggestion.check_pass_refinement.enable": False},
@@ -1747,7 +1739,7 @@ def test_verify_agent_refreshes_plugin_docs_after_interrupted_run(
             cfg_override=[
                 {"common.agent.backend.key_name": "langchain"},
                 {"guide_doc.enable": True},
-                {"skill.use_skill": False},
+                {"skill.enabled": False},
                 {"common.agent.langfuse.enable": False},
                 {"vmanager.llm_suggestion.check_fail_refinement.enable": False},
                 {"vmanager.llm_suggestion.check_pass_refinement.enable": False},

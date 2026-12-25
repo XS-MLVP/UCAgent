@@ -35,11 +35,11 @@ workspace/task-1@Adder@toffee-ut@ut/             # 任务工作区
 
 假设已有的 Adder 任务已停止，用以下命令继续该任务。请替换为实际任务目录。
 
-`ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --output ut_project`
+`ucagent run --standalone workspace/task-1@Adder@toffee-ut@ut --dut Adder --output ut_project`
 
 | 在哪里看到路径 | 相对哪个目录 | 示例 |
 | --- | --- | --- |
-| 终端里的工作区参数、`--config` | 启动命令所在目录 | `workspace/task-1@Adder@toffee-ut@ut` 是工作区，第二个 `Adder` 是 DUT 名 |
+| 终端里的工作区参数、`--config` | 启动命令所在目录 | `workspace/task-1@Adder@toffee-ut@ut` 是工作区，`--dut Adder` 指定 DUT 名 |
 | `--output`、`ut_documents`、`ut_rtl_dirs`、构建配方的输入 | 任务工作区 | `Adder/README.md` 指向准备好的需求文件 |
 | `workspace.json` 中的文件、报告中的 `run`、波形路径 | Toffee 工程 | `results/<run-id>` 位于 `ut_project/` 下 |
 
@@ -73,6 +73,6 @@ workspace/task-1@Adder@toffee-ut@ut/             # 任务工作区
 
 - **独立复核**。按[独立调试](bug_review.md)从原任务生成交接目录，以交接目录为来源创建新任务。原始运行记录留在原任务。
 - **原地处理**。停掉已准备的 Single UT 实例后，在该编号任务目录中执行[盘点](adopt.md)、[复现](review.md)或[试修](fix.md)。辅助流程不会替换主任务的验收结果。
-- **整项导入**。从已结束的 Super 任务导入时，用 `--source` 在新管理根创建 Single UT。仅在新任务目录中，将复制来的 `ut_project/dut/<DUT>` 单独归档，保留 `ut_project/results/build-*/` 供查证。重新盘点输入，按原配方用实际源码构建并验证本地 DUT 包，再重跑测试。缺少配方或源码时先补齐，原任务保持不变。
+- **整项导入**。从已结束的 Super 任务导入时，用 `SOURCE` 在新管理根创建 Single UT。仅在新任务目录中，将复制来的 `ut_project/dut/<DUT>` 单独归档，保留 `ut_project/results/build-*/` 供查证。重新盘点输入，按原配方用实际源码构建并验证本地 DUT 包，再重跑测试。缺少配方或源码时先补齐，原任务保持不变。
 
 管理根与清理规则见[任务工作区](../../02_usage/15_workspaces.md)。

@@ -9,6 +9,7 @@ import shutil
 import shlex
 import subprocess
 import threading
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -357,7 +358,7 @@ class LaunchRuntimeMixin:
         self.management.append_task_log(path, message)
 
     def _launch_cluster_config(self) -> Dict[str, Any]:
-        cfg = _plain_config_value(self.cfg.get_value("launch.cluster", {}) or {})
+        cfg = _plain_config_value(self.cfg.get_value("deployment.cluster", {}) or {})
         if not isinstance(cfg, dict):
             cfg = {}
         return {
@@ -448,7 +449,7 @@ class LaunchRuntimeMixin:
             item["configured"] = value in enabled_set
             if not item["configured"]:
                 item["enabled"] = False
-                item["reason"] = "Not enabled by launch.default_args.launch_mode"
+                item["reason"] = "Not enabled by deployment.launch_mode"
             options.append(item)
         return options
 
@@ -462,7 +463,7 @@ class LaunchRuntimeMixin:
         return next((item["value"] for item in options if item["enabled"]), options[0]["value"])
 
     def _enabled_launch_modes(self) -> List[str]:
-        return launch_modes(self.cfg.get_value("launch.default_args.launch_mode", "process"))
+        return launch_modes(self.cfg.get_value("deployment.launch_mode", "process"))
 
     def _ensure_launch_mode_supported(self, launch_mode: str) -> None:
         if launch_mode == "process":
@@ -607,8 +608,22 @@ class LaunchRuntimeMixin:
                 if (Path(settings).is_relative_to(Path(os.path.abspath(target)))
                         or Path(settings).is_relative_to(Path(source).resolve())):
                     raise ValueError(f"Mount conflicts with read-only management settings: {target}")
+        read_only_files = {settings} if settings else set()
+        for name in task.get("cli_args_structured", {}).get("config_mounts", ()):
+            path = Path(name)
+            if not path.is_absolute() or not path.is_file() or path.resolve() != path:
+                raise ValueError("The selected task configuration changed before dispatch")
+            if path.is_relative_to(Path(prepared["workspace_dir"]).resolve()) and not use_zip_workspace:
+                continue
+            host_path = (Path(source_host) / path.relative_to(running_source)
+                         if source_host and path.is_relative_to(running_source) else path)
+            if any(target == name and Path(source) != host_path for source, target in mounts):
+                raise ValueError(f"Mount conflicts with selected task configuration: {name}")
+            if (str(host_path), name) not in mounts:
+                mounts.append((str(host_path), name))
+            read_only_files.add(name)
         context = {
-            "settings_mount": settings,
+            "read_only_files": read_only_files,
             "cfg": cfg,
             "name": f"ucagent-{task['task_id']}",
             "env": cluster_env,
@@ -706,23 +721,16 @@ class LaunchRuntimeMixin:
                 args.insert(0, "--add-host=host.docker.internal:host-gateway")
         return args
 
-    def _write_docker_env_file(self, task: Dict[str, Any], env: Dict[str, str]) -> str:
-        path = os.path.join(self._logs_dir, f"{task['task_id']}.docker.env")
-        lines = []
-        for key, value in sorted((env or {}).items()):
-            key = str(key)
-            if not _valid_env_name(key):
-                continue
-            escaped = str(value).replace("\\", "\\\\").replace("\n", "\\n")
-            lines.append(f"{key}={escaped}")
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write("\n".join(lines))
-            fh.write("\n")
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
-        return path
+    def _run_docker_with_env(self, command, index, env):
+        """Keep per-task credentials out of argv and remove the private file on every exit."""
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", prefix="ucagent-env-") as stream:
+            for key, value in sorted(env.items()):
+                if not _valid_env_name(key) or "\n" in value or "\r" in value:
+                    raise ValueError("Docker requires single-line environment entries")
+                stream.write(f"{key}={value}\n")
+            stream.flush()
+            return self._run_control_command(
+                [*command[:index], "--env-file", stream.name, *command[index:]], timeout=30.0)
 
     def _cluster_env(self, env: Dict[str, str], requested_env: Dict[str, Any]) -> Dict[str, str]:
         selected: Dict[str, str] = {}
@@ -733,8 +741,10 @@ class LaunchRuntimeMixin:
             selected[str(key)] = str(value)
         selected = _resolve_launch_env_references(selected, env)
         from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
-        if CONFIG_APPLICATION_SOURCES_ENV in env:
-            selected[CONFIG_APPLICATION_SOURCES_ENV] = env[CONFIG_APPLICATION_SOURCES_ENV]
+        from ucagent.runtime.management.command import PRIVATE_WORKER_ENV
+        for name in (*PRIVATE_WORKER_ENV, CONFIG_APPLICATION_SOURCES_ENV):
+            if name in env:
+                selected[name] = env[name]
         selected.setdefault("PYTHONUNBUFFERED", "1")
         return selected
 
@@ -1183,7 +1193,7 @@ class LaunchRuntimeMixin:
             client = self._docker_sdk_client()
             network = str(cfg.get("docker_network") or "").strip() or None
             volumes = {
-                source: {"bind": target, "mode": "ro" if target == context["settings_mount"] else "rw"}
+                source: {"bind": target, "mode": "ro" if target in context["read_only_files"] else "rw"}
                 for source, target in context["mounts"]
             }
             ports = {
@@ -1207,13 +1217,12 @@ class LaunchRuntimeMixin:
             self._docker_sdk_log_capture(task, "container", name)
             return task["cluster"]
 
-        env_file = self._write_docker_env_file(task, context["env"])
-        cmd = ["docker", "run", "-d", "--name", name, "--env-file", env_file]
+        cmd = ["docker", "run", "-d", "--name", name]
         network = str(cfg.get("docker_network") or "").strip()
         if network:
             cmd.extend(["--network", network])
         for source, target in context["mounts"]:
-            if target == context["settings_mount"]:
+            if target in context["read_only_files"]:
                 cmd.extend(["--mount", f"type=bind,source={source},target={target},readonly"])
             else:
                 cmd.extend(["-v", f"{source}:{target}"])
@@ -1223,7 +1232,7 @@ class LaunchRuntimeMixin:
         cmd.extend(self._docker_extra_args(cfg))
         cmd.append(str(cfg["image"]))
         cmd.extend(context["command"])
-        code, stdout, stderr = self._run_control_command(cmd, timeout=30.0)
+        code, stdout, stderr = self._run_docker_with_env(cmd, 2, context["env"])
         if code != 0:
             raise ValueError(f"docker run failed: {(stderr or stdout).strip()}")
         container_id = stdout.strip()
@@ -1248,7 +1257,7 @@ class LaunchRuntimeMixin:
         if not self._docker_cli_available():
             client = self._docker_sdk_client()
             mounts = [
-                {"Type": "bind", "Source": source, "Target": target, "ReadOnly": target == context["settings_mount"]}
+                {"Type": "bind", "Source": source, "Target": target, "ReadOnly": target in context["read_only_files"]}
                 for source, target in context["mounts"]
             ]
             task_template = {
@@ -1299,17 +1308,13 @@ class LaunchRuntimeMixin:
         if network:
             cmd.extend(["--network", network])
         for source, target in context["mounts"]:
-            readonly = ",readonly" if target == context["settings_mount"] else ""
+            readonly = ",readonly" if target in context["read_only_files"] else ""
             cmd.extend(["--mount", f"type=bind,source={source},target={target}{readonly}"])
         cmd.extend(["--workdir", context["workspace_dir"]])
-        for key, value in sorted(context["env"].items()):
-            key = str(key)
-            if _valid_env_name(key):
-                cmd.extend(["--env", f"{key}={value}"])
         cmd.extend([str(item) for item in cfg.get("swarm_extra_args") or [] if str(item).strip()])
         cmd.append(str(cfg["image"]))
         cmd.extend(context["command"])
-        code, stdout, stderr = self._run_control_command(cmd, timeout=30.0)
+        code, stdout, stderr = self._run_docker_with_env(cmd, 3, context["env"])
         if code != 0:
             raise ValueError(f"docker service create failed: {(stderr or stdout).strip()}")
         service_id = stdout.strip()
@@ -1339,7 +1344,7 @@ class LaunchRuntimeMixin:
         volumes = []
         for index, (source, target) in enumerate(context["mounts"], start=1):
             vol_name = f"workspace-{index}"
-            readonly = target == context["settings_mount"]
+            readonly = target in context["read_only_files"]
             volumes.append({"name": vol_name, "hostPath": {"path": source, "type": "File" if readonly else "Directory"}})
             volume_mounts.append({"name": vol_name, "mountPath": target, "readOnly": readonly})
         container = {

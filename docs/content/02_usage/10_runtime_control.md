@@ -10,7 +10,7 @@ Single 和 Super 的同一次执行可以同时从 Console、TUI 和 Web 操作�
 已有 Single 实例时，直接在它的 Console 中操作。要新建实例，从项目目录使用 [ToffeeUT 示例](../01_start/02_normal_mode.md)中的 `Adder/` 启动。
 
 ```bash
-ucagent toffee-ut workspace Adder --source Adder --human --loop --export-cmd-api 127.0.0.1:8765
+ucagent run Adder --app toffee-ut --ui console --loop --cmd-api --cmd-listen 127.0.0.1:8765
 ```
 
 在该 Console 中依次输入以下命令，每条服务启动后可以用对应的状态命令确认：
@@ -25,12 +25,12 @@ tui
 随后 MCP 客户端可连接 `http://127.0.0.1:5000/mcp`，浏览器可访问 `http://127.0.0.1:8765/`。在 TUI 中按 `q` 会回到同一个 Console，再次输入 `tui` 会复用本地交互会话。也可以在启动命令中一次性开启这些入口：
 
 ```bash
-ucagent toffee-ut workspace Adder --source Adder --human --tui --loop \
-  --mcp-server --mcp-server-host 127.0.0.1 --mcp-server-port 5000 \
-  --export-cmd-api 127.0.0.1:8765
+ucagent run Adder --app toffee-ut --ui tui --loop \
+  --mcp full --mcp-host 127.0.0.1 --mcp-port 5000 \
+  --cmd-api --cmd-listen 127.0.0.1:8765
 ```
 
-以上启动方式选其一。受管任务已在运行时，用 `ucagent attach workspace/task-1@Adder@toffee-ut@ut` 重新接入，或从 [Master](07_web_master.md) 打开该执行。独立任务使用新的[工作区](15_workspaces.md)。
+以上启动方式选其一。受管任务已在运行时，用 `ucagent attach --path workspace/task-1@Adder@toffee-ut@ut` 重新接入，或从 [Master](07_web_master.md) 打开该执行。独立任务使用新的[工作区](15_workspaces.md)。
 
 `mcp_server_status` 和 `cmd_api_status` 返回 `state: ready` 后，可在 `endpoint` 查看实际地址。`stop_mcp_server` 单独停止 MCP。受管工作流依靠命令服务和所属 Master 连接来接入终端并交付结果，因此运行期间拒绝 `cmd_api_stop` 和断开所属 Master 的 `connect_master_close`。要移除额外的观察端，请只指定该观察端的地址。
 
@@ -75,27 +75,27 @@ shell ls -l
 | `pause` | 请求暂停本次执行。正在执行的工具会先在安全边界收尾。 |
 | `pause_status`、`clear_pause` | 查看或清除暂停标记。清除标记不会启动执行。 |
 | `loop [说明]` | 启动或继续当前任务的模型循环。`continue`、`c`、`cont` 调用同一命令，也可附加说明。只执行一轮用 `next_round`。 |
-| `q`、`quit`、`exit` | 离开当前任务的 Console 或 TUI。直接进入的受管任务回到终端，从 Console 打开的 TUI 回到该 Console。TUI 的 `Ctrl+Q` 作用相同。 |
-| `shutdown` | 从 Console、TUI 或 HTTP 命令接口请求关闭整个实例 |
-| `shutdown force` | 立即终止进程，未完成的保存与资源清理无法保证，仅在必须强制退出时使用 |
+| `q`、`quit`、`exit` | 子页返回一级，根页回到 Console。在任务 Console 中断开当前连接，执行继续。 |
+| `stop` | 从可写的 Single 或 Super Console、任务页或 HTTP 命令接口请求结束所选执行。Sub 页不接受此命令。 |
+| `tui` | 从交互 Console 重开当前根页，保留原执行和前台操作归属。 |
 
 发出取消请求后，操作可能短暂处于 `cancelling` 状态。请等到它进入 `cancelled`、`failed` 或 `succeeded` 后再提交新的冲突操作，因为取消信号发出后工具和子进程可能还需要一点收尾时间。其他 HTTP 会话发起的操作需按操作 ID 取消；手动启动的外部 MCP 客户端则在客户端侧自行停止。
 
-正常执行 `shutdown` 时，系统停止接收新操作，取消模型请求，等待活动工具安全返回，随后保存阶段状态、同步工作区、通知客户端并关闭服务。整个关闭流程共享默认 5 秒的超时等待，重复输入 `shutdown` 不会重置倒计时。
+正常执行 `stop` 时，系统停止接收新操作，取消模型请求，等待活动工具安全返回，随后保存阶段状态、同步工作区、通知客户端并关闭服务。整个关闭流程共享默认 5 秒的超时等待，重复输入 `stop` 不会重置倒计时。
 
-超过等待时间后，实例会停留在 `closing` 并列出尚未结束的任务、工具或清理步骤。输入 `shutdown` 刷新状态。仅在能接受未保存的进度和日志丢失时使用 `shutdown force`。
+超时后实例保持 `closing`，列出仍在运行的任务、工具或清理步骤。停止请求被接受后先显示 `stopping`，确认进程退出后才显示 `stopped`。从 Shell 运行 `ucagent stop TASK` 时，如果命令服务不可用或拒绝请求，Master 可能终止执行器，未保存的进度可能丢失。
 
 对于基于 LangChain 后端的主模型、摘要和协议探测请求，系统通过异步取消机制中断；同步工具和 Checker 则会在安全边界收尾。如果自定义模型仅实现了同步调用，退出状态会提示该请求无法立即中断。进程信号方面，`SIGTERM` 会触发实例关闭；`SIGINT` 在有本地界面时取消当前前台操作，在无本地界面时请求暂停。
 
-受管任务的 Console 收到 EOF 或输入 `q` 后只断开该终端。用 `ucagent attach <任务目录>` 重新接入。独立启动的本地 Console 离开时，如果没有可用的命令服务，启动进程会关闭实例。通过 HTTP 管理实例时请使用 `shutdown`。
+直接启动、Make、attach 和浏览器中的任务 Console 收到 EOF 或输入 `q` 时只断开连接。退出提示区分运行、空闲、暂停、等待输入和待收尾，状态无法核实时会提示查询。按提示重连，也可以用 `ucagent attach --path <任务目录>`。进程退出与验收结果分开报告。
 
-Single 的最后一个有效阶段通过 `Complete` 后，任务自动完成并停止计时。重复调用 `Exit` 不会改变结束时间。Multi 还需由 Super 收齐任务结果并完成最终确认。单次执行或启用 `--exit-on-completion` 的实例会自动收尾。在交互或服务模式下用 `--no-exit-on-completion` 保留实例时，受管工作流会提示阶段已完成、等待收尾。检查结果后输入 `shutdown`，或在 Web 的 Agent 页点击 **Finish & verify** 并确认。Master 收到最终回执、确认执行退出并核对证据后，才会标记 `evidence_status=accepted`。重新打开阶段会撤销待收尾状态，需重新通过检查。
+Single 的最后一个有效阶段通过 `Complete` 后，任务自动完成并停止计时。重复调用 `Exit` 不会改变结束时间。Multi 还需由 Super 收齐任务结果并完成最终确认。单次执行或启用 `--exit-on-completion` 的实例会自动收尾。在交互或服务模式下用 `--no-exit-on-completion` 保留实例时，受管工作流会提示阶段已完成、等待收尾。检查结果后输入 `stop`，或在 Web 的 Agent 页点击 **Finish & verify** 并确认。Master 收到最终回执、确认执行退出并核对证据后，才会标记 `evidence_status=accepted`。重新打开阶段会撤销待收尾状态，需重新通过检查。
 
 ## 4. HTTP 查询和控制 {#4-http-查询和控制}
 
-`--export-cmd-api` 和 `cmd_api_start` 会开启同一个 Agent 的网页控制台和命令 API。API 不依赖 TUI 是否打开，关闭浏览器也不会停止实例。如果配置了服务密码，下面的 `curl` 请求需要加上 `-u ':<password>'`。
+`--cmd-api` 和 `cmd_api_start` 会开启同一个 Agent 的网页控制台和命令 API。API 不依赖 TUI 是否打开，关闭浏览器也不会停止实例。如果配置了服务密码，下面的 `curl` 请求需要加上 `-u ':<password>'`。
 
-执行 `cmd_api_start` 后，UCAgent 会在 TCP 监听就绪时尝试用运行主机的默认浏览器打开仪表盘。打开失败时，英文日志会给出手动访问地址。使用 `cmd_api_start --no-browser` 或启动参数 `--export-cmd-api` 可只启动服务。
+执行 `cmd_api_start` 后，UCAgent 会在 TCP 监听就绪时尝试用运行主机的默认浏览器打开仪表盘。打开失败时，英文日志会给出手动访问地址。使用 `cmd_api_start --no-browser` 或启动参数 `--cmd-api` 可只启动服务。
 
 | 接口 | 用途 |
 | --- | --- |

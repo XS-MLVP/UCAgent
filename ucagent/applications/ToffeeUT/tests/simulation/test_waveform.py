@@ -315,8 +315,7 @@ def test_web_open_preserves_case_and_focus(project, waveform_input, reader_repor
     assert result['waveforms'] == [wave]
     assert f']({quote(wave)})' in (folder / 'report.md').read_text()
     before = {p.name: digest(p) for p in folder.iterdir()}
-    cfg = Config({'write_dirs': ['ut_project'], 'cmd_api': {'xpra': {}, 'waveform_viewers': {
-        'vcd': {'kind': 'web', 'url': '/surfer/'}}}})
+    cfg = Config({'write_dirs': ['ut_project'], 'services': {'cmd': {'xpra': {}, 'waveform_viewers': {'vcd': {'kind': 'web', 'url': '/surfer/'}}}}})
     server = ControlApiServer(Controller(SimpleNamespace(workspace=str(project), cfg=cfg)), sock='', password='test')
     try:
         with TestClient(server._app) as client:

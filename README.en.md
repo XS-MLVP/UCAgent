@@ -72,7 +72,7 @@ Describe interfaces, expected behavior, and verification requirements in `README
 Run this from the project directory containing `Adder/`:
 
 ```bash
-ucagent global --backend opencode --tui --log  # Open the Global TUI with OpenCode and logging enabled
+ucagent global --backend opencode --ui tui --log  # Open the Global TUI with OpenCode and logging enabled
 ```
 
 In the Global conversation, enter:
@@ -97,10 +97,10 @@ cd UCAgent  # Enter the repository root for the source commands below
 python3 -m venv .venv  # Create a separate Python virtual environment in the repository
 source .venv/bin/activate  # Activate the repository virtual environment
 python -m pip install --upgrade pip  # Update pip in the active virtual environment
-python -m pip install .  # Install UCAgent and dependencies from this source and register the ucagent command
+python -m pip install -e .  # Install UCAgent and dependencies from this source and register the ucagent command
 ```
 
-Run all Make commands below from the repository root, and remember to activate `.venv` in each new terminal. Make targets run directly against your local checkout; if you edit the source and want the `ucagent` CLI command updated too, rerun `python -m pip install .`.
+In each new terminal, run `source .venv/bin/activate` from the repository root. With an editable install, both `ucagent` and Make targets use the checkout directly. Python edits take effect the next time you run a command.
 
 ### 2. Start verification
 
@@ -122,7 +122,7 @@ You can also run the bundled Adder directly in single-task mode:
 make test_Adder  # Prepare and run a numbered Adder Single task
 ```
 
-Both entry points use OpenCode by default. `make test_Adder` creates a new task and copies the inputs on every run. To resume, pass the full task path with `CWD`, for example `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'`. Adder has an intentional bit-width defect: check the individual results and CASE reports to distinguish a DUT failure from an installation, build, or simulator setup problem. See `make help` for more Make options.
+Both entry points use OpenCode by default. `make test_Adder` creates a new task and copies the inputs on every run. To resume, pass the full task path with `CWD`, for example `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--ui tui --loop'`. Adder has an intentional bit-width defect: check the individual results and CASE reports to distinguish a DUT failure from an installation, build, or simulator setup problem. See `make help` for more Make options.
 
 ## Workflow selection
 
@@ -136,7 +136,7 @@ The package bundles these common workflows:
 
 New single-task runs in the source tree default to `toffee-ut:ut` unless overridden in your config (for pip releases, check `--help`). Global picks a workflow from your prompt—the example prompt above asks for ToffeeUT explicitly.
 
-With pip, run `ucagent --list-apps` to see what is installed and select one via `--application application-ID:workflow-name`. With source Make targets, pass `APPLICATION`:
+With pip, run `ucagent apps` to see what is installed and select one via `--app application-ID:workflow-name`. With source Make targets, pass `APPLICATION`:
 
 ```bash
 make test_Adder APPLICATION=toffee-ut:ut  # Run Adder with the ToffeeUT workflow selected explicitly
@@ -157,7 +157,7 @@ Within that directory, `docs/` holds specifications and delivery reports, `tests
 
 In Global, enter “Continue task task-1” with the actual task ID to resume a paused task. In a single-task console, use `task_status` for progress and `loop` to continue.
 
-Reusing a workspace resumes its project. To create another project, pip users can run `ucagent global workspace_B --backend opencode --tui --log`; source users can run `make global WORKSPACE=workspace_B`.
+Reusing a workspace resumes its project. To create another project, pip users can run `ucagent global --root workspace_B --backend opencode --ui tui --log`; source users can run `make global WORKSPACE=workspace_B`.
 
 ## TUI layout and basic controls
 
@@ -178,16 +178,16 @@ Stage colors: the default text color means pending, 🔴 red marks the current s
 - `Ctrl+Left/Right`: Resize the left and right panels; you can also drag the divider.
 - `Ctrl+Up/Down`: Resize the Console in execution views.
 - `Tab`: Complete Console commands; `Up/Down`: Browse command history.
-- `PageUp / PageDown`: Browse Console output. Page down to the end to resume following it. In single-task mode, `Esc` closes help first; with the input focused and help closed, it clears the draft.
+- `PageUp / PageDown`: Browse Console output. Page down to the end to resume following it. Press `Esc` to dismiss help, completion or paging. On a child page, press it again to go back.
 - `F1` / `Ctrl+T`: Show shortcuts / choose a theme in execution views.
 - `Ctrl+C`: Cancel this session's latest foreground operation. To pause the task, enter `pause` in the Single or Super view.
-- `Ctrl+Q`: Leave Global home or a regular task TUI while tasks keep running. In Global task details, go back.
+- Press `Ctrl+Q` to go up one page or return from the root TUI to Console.
 
 ### Common interactive commands
 
-In the **Global conversation**, describe tasks directly, or enter `/agents` for Agent status and `/help` for commands. `/quit` leaves Global while submitted tasks keep running.
+In the **Global conversation**, describe tasks directly, or enter `/agents` for Agent status and `/help` for commands. Enter `/quit` to return to Console, then `q` to close this Global controller. Submitted tasks continue running.
 
-In a **single-task or Super Console**, use `task_status` for stage progress, `status` for run statistics, `tool_list` to list tools, `loop` to continue, and `help` for commands. In a task TUI, `q` detaches the view. Reconnect with `ucagent attach <task-directory>`. Use `shutdown` to end the execution.
+In a **single-task or Super Console**, use `task_status` for stage progress, `status` for run statistics, `tool_list` to list tools, `loop` to continue, and `help` for commands. At the task root, enter `q` to return to Console, then `q` again to disconnect. Reconnect with `ucagent attach --path <task-directory>`. Use `stop` to end the execution.
 
 See the [TUI guide](https://ucagent.open-verify.cc/en/content/02_usage/04_tui/) and [Global Agent guide](https://ucagent.open-verify.cc/en/content/02_usage/13_global_agent/) for more controls.
 
@@ -196,7 +196,7 @@ See the [TUI guide](https://ucagent.open-verify.cc/en/content/02_usage/04_tui/) 
 After pip installation, run:
 
 ```bash
-ucagent ./workspace --as-master  # Start Web management with persistent storage in ./workspace
+ucagent master  # Start Web management with persistent storage in ./workspace
 ```
 
 From the source repository, run:

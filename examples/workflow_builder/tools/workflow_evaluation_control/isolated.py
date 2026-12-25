@@ -82,13 +82,13 @@ def evaluate(args, command, extra):
             launch = [sys.executable, "-m", "ucagent.interfaces.cli.automatic"]
             if args.cli:
                 launch += ["--log", str(log)]
-            launch += [*command, "--", str(root), f"{args.target}_eval_{args.mode}",
+            launch += [*command, "--", "run", "--standalone", str(root), "--dut", f"{args.target}_eval_{args.mode}",
                        "--config", str(config), "--output", str(output.relative_to(root)),
-                       "--guide-doc-path", str(root / "guide_doc"), "--mcp-server-port", "-1",
-                       "--loop", "--loop-msg", args.message, "-s", "-hm", "--no-embed-tools",
+                       "--guide-doc-path", str(root / "guide_doc"), "--mcp-port", "-1",
+                       "--loop", "--loop-msg", args.message, "--stream", "--embed-tools", "off",
                        "--no-history", "--exit-on-completion"]
             if not args.cli:
-                launch.extend(["--mcp-server", "--tui"])
+                launch.extend(["--mcp", "full", "--ui", "tui"])
             subprocess.run(launch + extra, cwd=root, check=True)
             current = load_document(root, relative)
             if (len(current["runs"]) != len(previous["runs"]) + 1

@@ -106,7 +106,7 @@ UCAGENT_TEST_OPENCODE=1 python -m pytest -q tests/test_opencode_backend_permissi
 ```bash
 python -m build
 python -m pip install --force-reinstall --no-deps dist/*.whl
-ucagent --validate-plugin rtl2spec
+ucagent plugin validate rtl2spec
 python -I -m pytest -q --import-mode=append -o pythonpath=''
 ```
 

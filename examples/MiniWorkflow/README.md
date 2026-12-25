@@ -19,7 +19,7 @@ Makefile 优先使用仓库内的 `ucagent.py`，独立复制本目录后则使�
 需要手动连接外部 Code Agent 时使用：
 
 ```bash
-make run ARGS="--mcp-server --backend=codex"
+make run ARGS="--mcp full --backend=codex"
 ```
 
 在 UCAgent 控制台输入 `mcp_server_status`，等 `state` 为 `ready`，在 `endpoint.url` 末尾加 `/mcp`。在另一个终端进入本示例的 `output/`，配置 Codex 连接该地址。需要用完整文件工具组中的 `EditTextFile` 写入产物；连接方法见 [MCP 接入](https://ucagent.open-verify.cc/content/01_start/03_mcp_mode/#33-手动双终端接入以-codex-为例)。

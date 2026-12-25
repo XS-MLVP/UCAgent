@@ -1,6 +1,7 @@
 """Workflow preparation, execution history and evidence within the Master task queue."""
 from __future__ import annotations
 
+from ucagent.core.locales import RESUME_FAILURE
 from pathlib import Path
 
 from ucagent.core.task.profiles import WorkflowLaunchProfile
@@ -35,9 +36,6 @@ class ManagedWorkflowMixin:
                 self._save_db()
         if req["agent_role"] == "single":
             req.update(agent_mode="single", use_zip_workspace=False)
-            req.setdefault("loop", True)
-            req.setdefault("web_console", not req.get("client_launch"))
-            req.setdefault("exit_on_completion", False)
         return ws, {"workspace_dir": str(path),
                     "dut_name": req["dut_name"], "use_zip_workspace": False}
 
@@ -53,23 +51,23 @@ class ManagedWorkflowMixin:
         req["launch_config"] = child_launch_context(req, result_path=history / "run_result.json")
         if req["agent_role"] == "single":
             if req.get("owner_session_id"):
-                for key in ("backend", "loop", "no_embed_tools", "exit_on_completion", "use_skill", "override"):
+                for key in ("backend", "loop", "embed_tools", "exit_on_completion", "use_skill", "override"):
                     req.pop(key, None)
                 req.update(loop_msg=req["instruction"], web_console=False, tui=False, human=False)
             return req
         if req.get("resume_parent") and req.get("submission_request", {}).get("owner_session_id"):
             # Global sends guidance only after the restored gate is visible. Keep the saved loop intent.
-            req["launch_config"]["overrides"].append({"multi.super.launch.loop": False})
+            req["launch_config"]["overrides"].append({"multi.super.execution.loop": False})
         profile = WorkflowLaunchProfile.model_validate(req["profile"])
         # The child resolves its selected workflow before choosing its backend and launch policy.
         req.update(loop_msg=None if req.get("resume_parent") else req["instruction"], use_zip_workspace=False, no_history=False)
-        for key in ("agent_mode", "backend", "no_embed_tools", "exit_on_completion", "loop"):
+        for key in ("agent_mode", "backend", "embed_tools", "exit_on_completion", "loop"):
             req.pop(key, None)
         # The workflow and explicit task overrides decide Skill; host form defaults do not.
-        if "skill.use_skill" not in profile.task:
+        if "skill.enabled" not in profile.task:
             req.pop("use_skill", None)
         else:
-            req["use_skill"] = profile.task["skill.use_skill"]
+            req["use_skill"] = profile.task["skill.enabled"]
         req.pop("extra_skill_path", None)
         req.pop("override", None)
         from ucagent.util.log_files import super_log_files
@@ -107,6 +105,6 @@ class ManagedWorkflowMixin:
                 probe=self._probe_single, refresh=self._refresh_task_states,
                 remember_agent=self._remember_task_launch_agent, agent_status=self._agent_status)
         except StaleExecution as error:
-            raise StaleExecution(f"重启失败：{error}") from error
+            raise StaleExecution(f"{RESUME_FAILURE}{error}") from error
         except (ValueError, OSError, RuntimeError) as error:
-            raise ValueError(f"重启失败：{error}") from error
+            raise ValueError(f"{RESUME_FAILURE}{error}") from error

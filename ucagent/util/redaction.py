@@ -51,15 +51,17 @@ def redact_command(arguments):
     """Mask credentials and configuration overrides in an operator-facing CLI preview."""
     command = list(arguments)
     for index, value in enumerate(command):
-        if value == "--master" and index + 2 < len(command) and not command[index + 2].startswith("--"):
-            command[index + 2] = "<redacted>"
-        if value in {"--export-cmd-api", "--web-console", "--web-terminal"} and index + 1 < len(command):
-            address, separator, _secret = command[index + 1].partition(" ")
-            if separator:
-                command[index + 1] = address + " <redacted>"
-        if value in {"--override", "--template-cfg-override"} and index + 1 < len(command):
+        if value in {"--override", "--template-values"} and index + 1 < len(command):
             command[index + 1] = "<configured overrides>"
     for index, value in enumerate(command):
         if value.startswith("--") and "=" not in value and secret_field(value.lstrip("-")) and index + 1 < len(command):
             command[index + 1] = "<redacted>"
     return redact_config(command)
+
+
+_CREDENTIAL = re.compile(r"""(?ix)(?:\b(?:password|passwd|secret|authorization|(?:api|access|private)[_-]?key|token)\b["']?\s*[:=]|--(?:password|passwd|token|api-key|access-key|key)(?:\s+|=)|://[^/\s]+@)""")
+
+
+def public_text(text):
+    """Withhold credential-bearing records, including quoted values and command flags."""
+    return REDACTED + "\n" if _CREDENTIAL.search(text) else text

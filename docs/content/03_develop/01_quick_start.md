@@ -129,10 +129,10 @@ cd examples/MiniWorkflow
 mkdir quickstart_workspace
 cp -r Calculator quickstart_workspace/
 cd quickstart_workspace
-PYTHONPATH=.. python3 ../../../ucagent.py . Calculator \
+PYTHONPATH=.. python3 ../../../ucagent.py run --standalone . --dut Calculator \
   --config ../quickstart.yaml \
   --guide-doc-path ../guide_doc/ \
-  --backend opencode --tui
+  --backend opencode --ui tui
 ```
 
 `PYTHONPATH=..` 让 Python 能导入上一级目录的 `my_tools` 和 `my_checkers`。`--guide-doc-path` 把指导文件带入工作区。这里先不加 `--loop`，在 TUI 底部逐条输入：

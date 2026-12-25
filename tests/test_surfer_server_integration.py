@@ -33,7 +33,7 @@ def _server(tmp_path: Path) -> ControlApiServer:
     pdb = SimpleNamespace(
         agent=SimpleNamespace(
             workspace=str(tmp_path),
-            cfg=Config({"cmd_api": {"xpra": {}, "waveform_viewers": {"fst": {"kind": "web", "url": "/surfer/"}, "vcd": {"kind": "web", "url": "/surfer/"}, "fsdb": {"kind": "xpra", "script": "verdi/launch_verdi.py", "args": ["--meta", "{wave_meta}"], "idle_timeout": -1}}}}),
+            cfg=Config({'services': {'cmd': {'xpra': {}, 'waveform_viewers': {'fst': {'kind': 'web', 'url': '/surfer/'}, 'vcd': {'kind': 'web', 'url': '/surfer/'}, 'fsdb': {'kind': 'xpra', 'script': 'verdi/launch_verdi.py', 'args': ['--meta', '{wave_meta}'], 'idle_timeout': -1}}}}}),
         ),
         stdout=None,
     )

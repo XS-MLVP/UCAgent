@@ -31,20 +31,20 @@ UCAgent runs these workflows. One agent can handle a task or several agents can 
 An application is the unit of installation and discovery, and can provide multiple workflows. A selector has the form `application-ID:workflow-name`, such as `toffee-ut:ut`. Inspect the applications and help available in your environment:
 
 ```bash
-ucagent --list-apps
-ucagent toffee-ut --help
+ucagent apps
+ucagent run --app toffee-ut --help
 ```
 
-An application prefix selects its default workflow. After preparing the `Adder/` inputs in the [single-task guide](02_normal_mode.md), choose either command to create a `toffee-ut:ut` task.
+`--app ID` selects the application’s default workflow. After preparing the `Adder/` inputs in the [single-task guide](02_normal_mode.md), choose either command to create a `toffee-ut:ut` task.
 
 ```bash
-ucagent toffee-ut workspace Adder --source Adder --agent-mode single \
-  --backend opencode --mcp-server --mcp-server-port -1 --tui --loop
+ucagent run Adder --app toffee-ut --single \
+  --backend opencode --mcp full --mcp-port -1 --ui tui --loop
 ```
 
 ```bash
-ucagent workspace Adder --source Adder --application toffee-ut:ut --agent-mode single \
-  --backend opencode --mcp-server --mcp-server-port -1 --tui --loop
+ucagent run Adder --app toffee-ut:ut --single \
+  --backend opencode --mcp full --mcp-port -1 --ui tui --loop
 ```
 
 Selecting a workflow explicitly runs that workflow instead of the default UT flow. To tweak workflow parameters, pass a project override via `--config <file>` rather than copying and editing the whole framework configuration.
@@ -70,15 +70,15 @@ Resume with the original numbered task directory, DUT and output location. A tas
 
 ### Extension applications and Global selection
 
-Formal (formal verification), RTL2Spec (RTL design documentation), DesignWithPPA (design and PPA iteration), and ACT4 (RISC-V test suites) live in the source repository rather than the framework wheel. Beyond installing them or adding them to your plugin search path, make sure their required EDA tools and models are set up—appearing in `--list-apps` only means discovery succeeded. See [Applications and plugins](../03_develop/09_plugins.md) for extension setup.
+Formal (formal verification), RTL2Spec (RTL design documentation), DesignWithPPA (design and PPA iteration), and ACT4 (RISC-V test suites) live in the source repository rather than the framework wheel. Beyond installing them or adding them to your plugin search path, make sure their required EDA tools and models are set up—appearing in `apps` only means discovery succeeded. See [Applications and plugins](../03_develop/09_plugins.md) for extension setup.
 
 Global is the natural-language entry point, and launching it will not kick off a default UT run on its own. You can name the workflow you want directly (for example, “Use ToffeeUT to verify…”). If left unspecified, new unit verification requests pick `toffee-ut:ut` when available, while resumed tasks stay on their original workflow. See [Global Agent](../02_usage/13_global_agent.md) for catalog and selection rules.
 
 ## Configuration and Launch Entry Points
 
-- `ucagent/setting.yaml` provides global default settings for the backend, tools, and launch.
-- The framework's language configuration provides shared prompts and the default application. The selected application supplies the workflow baseline.
-- User configuration, workspace configuration, project `--config`, and CLI overrides collectively determine the configuration for the current run; see [Workflow Configuration](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables) for the loading order.
+- `ucagent/setting.yaml` declares the default application, backend, tools and launch settings.
+- The framework's language configuration provides shared prompts. The selected application supplies the workflow baseline.
+- Personal, project and workspace settings and CLI overrides collectively determine the configuration for the current run; see [Workflow Configuration](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables) for the loading order.
 - The `Makefile` in the source repository encapsulates workspace preparation and CLI commands; after installation via pip, the `ucagent` command can be used directly.
 
 Put simply, the TUI and Web UI are your control surfaces, the backend talks to the model, and the workflow defines the task and its acceptance criteria—switching interfaces does not alter what counts as passing. When you are ready to extend the framework itself, read [Architecture and Working Principles](../03_develop/02_architecture.md).

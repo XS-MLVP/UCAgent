@@ -34,10 +34,10 @@
 | 从对话发起任务 | `make global`，在 Global 输入“对 examples/Adder 进行 ToffeeUT 验证” |
 | 准备并启动仓库示例 | `make test_Adder` |
 | 指定项目配置与后端 | `make test_Adder CFG=custom.yaml BACKEND=opencode` |
-| 只查看初始界面、手动调用工具 | `make test_Adder LOOP= ARGS="--no-loop --no-embed-tools"` |
+| 只查看初始界面、手动调用工具 | `make test_Adder LOOP= ARGS="--no-loop --embed-tools off"` |
 | 直接启动 Multi 工作流 | `make test_multi_Adder MAX_PARALLEL_SUBS=2` |
 | 连接本地 Master | `make test_with_master_Adder MASTER_IP=127.0.0.1` |
-| 继续原 single 示例 | `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'`，沿用原 `CWD`、`CFG`、`APPLICATION`、`OUTPUT` 和 `BACKEND` |
+| 继续原 single 示例 | `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--ui tui --loop'`，沿用原 `CWD`、`CFG`、`APPLICATION`、`OUTPUT` 和 `BACKEND` |
 
 `test_<DUT>`、`test_multi_<DUT>` 和 `test_with_master_<DUT>` 使用 `APPLICATION`，默认 `toffee-ut:ut`。普通单任务从 `SRC/<DUT>`（默认 `examples/<DUT>`）准备到新分配的任务目录，如 `workspace/task-1@Adder@toffee-ut@ut/`。`continue_<DUT>` 直接打开原工作区。ToffeeUT 的 `PREPARE_OPTIONS` 只接受空对象 `{}`，可省略。顶层、源文件、包含路径和仿真器在 `CFG` 中用[构建配方](../../../../docs/content/02_usage/15_simulators.md)指定。
 

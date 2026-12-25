@@ -349,7 +349,7 @@ class VerifyStage(object):
 
     def _sync_workspace_back_on_complete(self, _stage):
         """Save stage state before invoking the injected workspace synchronization callback."""
-        if not self._cfg_bool("master_api.sync_workspace.on_stage_complete", True) or self.vmanager is None:
+        if not self._cfg_bool("services.master.sync_workspace.on_stage_complete", True) or self.vmanager is None:
             return
         callback = self.vmanager.workspace_sync_callback
         if callback is None:
@@ -923,7 +923,7 @@ class VerifyStage(object):
     def skill_usage_diagnostic(self):
         """Inspect required Skill evidence without changing the latest Check result."""
         if not (
-            self.cfg.skill.use_skill
+            self.cfg.skill.enabled
             and getattr(self, "force_use_skill", True)
             and self.skill_list
         ):
@@ -1329,7 +1329,7 @@ class VerifyStage(object):
             "reference_files":  {k: ("Readed" if v else "Not Read") for k, v in self.reference_files.items()},
             "output_files":     self.output_files,
         })
-        if self.cfg.skill.use_skill and self.skill_list:
+        if self.cfg.skill.enabled and self.skill_list:
             reasons = self.get_skill_usage_reasons()
             data["skill_list"] = {
                 skill_name: [
@@ -1357,7 +1357,7 @@ class VerifyStage(object):
         return data
     
     def _init_skill_list(self, skill_list):
-        if not self.cfg.skill.use_skill:
+        if not self.cfg.skill.enabled:
             return {}
 
         if skill_list is None:
@@ -1388,7 +1388,7 @@ class VerifyStage(object):
         """Return deduplicated stage-specific and optional general Skill hooks."""
 
         skill_cfg = getattr(getattr(self, "cfg", None), "skill", None)
-        if not bool(getattr(skill_cfg, "use_skill", False)):
+        if not bool(getattr(skill_cfg, "enabled", False)):
             return []
 
         names = list(getattr(self, "skill_list", {}))
