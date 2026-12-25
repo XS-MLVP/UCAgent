@@ -1,36 +1,30 @@
+---
+hide: [navigation]
+---
 
-# 理解任务、工作区和工作流
+# 认识 UCAgent
 
-完成一次上手后，可以用四个概念理解 UCAgent：输入资料、工作区、工作流和验收。它们决定 Agent 做什么、文件放在哪里，以及什么时候可以进入下一阶段。
+**UCAgent 是一个让 AI 按团队的工作流程完成任务的平台。** 你提供目标和项目资料，AI 助手（Agent）在项目里读文件、写文档、改代码或运行程序。你可以看到它做到了哪一步，打开它生成的文件，也可以在关键步骤参与决策。
 
-## 输入资料
+## 已经有了大模型，为什么还需要 UCAgent？
 
-单元测试使用 RTL 源码与独立需求资料，通过 Picker 导出的 DUT Python 包进行真实仿真。流程中可用 `BuildToffeeDUT` 构建，也可在配置中登记已有包。仅启动 `ucagent` 不表示已完成编译或验证。
+让 AI 完成任务需要接入**大语言模型**。模型理解你的要求，根据项目里的具体情况决定怎么做。比如，同样是写一份设计文档，不同项目的接口、功能和限制都要重新分析。
 
-`<workspace>/<DUT>/README.md` 应描述接口、时序、功能和验证目标。需求不完整时，应先补充资料，避免让 Agent 猜测设计行为。自定义文档工作流可以使用其他类型的输入，不一定需要 DUT 包。
+但团队对这份工作的要求往往是固定的：必须读哪些资料、用哪个模板、检查哪些内容、哪一步要请人确认。**UCAgent 让团队把这些要求定义一次，在不同项目里反复执行。**
 
-## 工作区与输出目录
+例如，在[项目文档工作流](../03_develop/08_mini_example.md)中，AI 先阅读项目说明，写出分析，再根据分析编写使用文档。即使模型说“已完成”，如果实际文件里缺少规定的“使用方法”一节，UCAgent 也会指出缺项，让 AI 补齐后再提交。内容是否准确，仍需对照项目本身判断。
 
-启动参数 workspace 选择项目根，默认 `./workspace`。single 直接在根目录执行；multi 在其 `output/task-*/workspace/` 中执行各工作流。工作流内路径以实际执行目录为准。ToffeeUT 默认产物目录是 `ut_project`，可用 `--output` 覆盖。下图为 single；multi 和 Web 布局见[项目工作区](../02_usage/15_workspaces.md)。
+## 应用、工作流和任务是什么关系？
 
-```text
-workspace/                  # single 项目根
-├── Adder/                  # DUT 源码和需求
-├── guide_doc/              # 运行时指导文档
-├── ut_project/             # 当前工作流的工程
-│   ├── docs/               # 规格、审阅和交付报告
-│   ├── dut/Adder/          # 生成的原生 DUT 包
-│   ├── tests/              # 验证用例
-│   └── results/            # 实际运行产生的报告与回执
-├── log/                    # 启用后的文本日志
-└── .ucagent/               # 项目身份、配置与任务状态
-```
+- **应用**解决一类问题。它可以提供专业工具、参考资料、模板和多套工作流。
+- **工作流**是一套可复用的做法。它规定工作分几个阶段、每个阶段要交付什么，以及怎样才算完成。
+- **任务**是一次具体的执行。同一套工作流用在两个项目上，就是两个任务，各有自己的进度、文件和运行记录。
 
-具体产物取决于工作流、启用的阶段和测试结果。波形格式及保存位置由 DUT 和测试配置决定；启动任务本身不保证生成波形或完整报告。结果阅读方法见[结果分析与流程总结](06_summary.md)。
+UCAgent 负责运行这些工作流。任务可以由一个 AI 助手执行，也可以由多个助手分工协作。你可以在终端或浏览器里查看进度、补充要求、审批结果，或从中断处继续。
 
-## 工作流与验收
+## 我可以用它做什么？
 
-工作流是一组有顺序的阶段。每个阶段规定任务、参考文件、预期输出和 Checker。Agent 使用工具完成任务，再调用 `Check` 查看验收结果；调用 `Complete` 通过最终检查和适用门禁后，才能推进到下一阶段。
+**使用现成应用。** 目前的应用主要面向芯片研发。例如，[RTL2Spec](../04_case/00_rtl2spec.md) 能从源码整理设计文档，[DesignWithPPA](../04_case/design_with_ppa.md) 能实现设计并比较不同方案，[ToffeeUT](../04_case/toffee_ut/overview.md) 能编写和运行单元测试。进入[用户手册](../user.md)，按想得到的结果选择应用。
 
 ## 选择工作流
 
@@ -41,19 +35,19 @@ ucagent --list-apps
 ucagent toffee-ut --help
 ```
 
-当前源码的默认新单任务工作流是 `toffee-ut:ut`，用户配置可以覆盖。为明确本次任务，首次运行建议显式使用 `ucagent toffee-ut ...`；pip 发布版以其实际帮助和可用工作流为准。应用前缀选择该应用的默认工作流；下面两种写法等价，假设已按[普通模式](02_normal_mode.md)准备 `workspace/Adder`：
+当前源码默认将新单任务指向 `toffee-ut:ut`（可通过用户配置覆盖）；pip 安装版以帮助输出和可用工作流为准。首次运行时建议直接写明应用前缀 `ucagent toffee-ut ...`，这样会选用该应用的默认工作流。例如下面两条命令等价（假设已按[普通模式](02_normal_mode.md)准备好 `workspace/task-1@Adder@toffee-ut@ut`）：
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --agent-mode single \
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single \
   --backend opencode --mcp-server --mcp-server-port -1 --tui --loop
 ```
 
 ```bash
-ucagent workspace/Adder Adder --application toffee-ut:ut --agent-mode single \
+ucagent workspace/task-1@Adder@toffee-ut@ut Adder --application toffee-ut:ut --agent-mode single \
   --backend opencode --mcp-server --mcp-server-port -1 --tui --loop
 ```
 
-显式选择工作流会替换默认工作流；不会先跑默认 UT 再跑所选工作流。`--config <file>` 是项目配置覆盖，可用于调整工作流参数；通常无需复制并修改整份框架配置。
+命令行显式指定工作流后会直接运行所选流程，不会先跑一遍默认 UT。需要调整工作流参数时，通过 `--config <file>` 传入项目配置覆盖即可，不用把整份框架配置复制出来改。
 
 ### 首次验证与已有工程
 
@@ -63,7 +57,7 @@ ucagent workspace/Adder Adder --application toffee-ut:ut --agent-mode single \
 | --- | --- |
 | `toffee-ut:ut` | 首次验证优先选它：提供 RTL、设计要求与验证目标；流程覆盖规划、规格与检查点、测试环境和用例、原生构建与仿真、覆盖率复盘和交付 |
 
-ToffeeUT 在主验证之外提供以下入口；第一次使用不必先执行它们：
+ToffeeUT 的主验证之外还附带了几个专项入口，平时上手不用先跑它们：
 
 | 标识 | 前提与边界 |
 | --- | --- |
@@ -72,13 +66,13 @@ ToffeeUT 在主验证之外提供以下入口；第一次使用不必先执行�
 | `toffee-ut:fix` | 已有验收通过的复现记录，且操作者明确授权试修；在隔离副本中试修与复验，不替代全量回归 |
 | `toffee-ut:bug_review` | 从报告准备独立调试工作区；依赖独立插件环境的 `toffee-ut prepare-review`，框架主包的新手路径不提供此辅助命令 |
 
-续跑受支持的任务时，保持工作区、DUT、工作流、配置和输出目录一致。切换工作流会开始新任务；如需复用受支持的 ToffeeUT 工程，按 [ToffeeUT 用户指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)备份进度并使用 `--no-history`。已退役的 UnitTest 必须按[迁移说明](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md)在新工作区开始，旧进度和报告只供查阅。
+要续跑已有任务，只需保持工作区、DUT、工作流、配置和输出目录和上次一致；如果换了工作流，就会开启一个新任务。想基于现有的 ToffeeUT 工程重跑时，可参考 [ToffeeUT 用户指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)先备份进度，再加 `--no-history` 启动。
 
 ### 扩展应用与 Global 选择
 
-Formal（形式化验证）、RTL2Spec（RTL 设计文档）、DesignWithPPA（设计与 PPA 迭代）和 ACT4（RISC-V 测试套件）在源码仓库中提供，不随框架 wheel 分发。安装或配置其发现路径后，还需满足各应用的工具要求。`--list-apps` 能发现应用，不代表已完成 EDA 工具和模型环境准备；扩展安装方式见[应用与插件](../03_develop/09_plugins.md)。
+Formal（形式化验证）、RTL2Spec（RTL 设计文档）、DesignWithPPA（设计与 PPA 迭代）和 ACT4（RISC-V 测试套件）随源码仓库提供，不在框架 wheel 中分发。使用前除了安装或配好插件搜索路径，还要准备好各自依赖的 EDA 工具和模型——能被 `--list-apps` 列出只表示插件已发现，具体安装和环境要求见[应用与插件](../03_develop/09_plugins.md)。
 
-Global 是自然语言任务入口，启动 Global 不会立即执行默认 UT。提交请求时可明确说“用 ToffeeUT 验证……”；新单元验证优先选择可用的 `toffee-ut:ut`，受支持任务续跑沿用原工作流。UnitTest 已退役，旧任务按迁移说明在新工作区开始。可用目录与任务选择规则见 [Global Agent](../02_usage/13_global_agent.md)。
+Global 是自然语言任务入口，打开后不会擅自启动默认 UT。你可以在对话里直接点名应用（例如“用 ToffeeUT 验证……”）；如果没指定工作流，新的单元验证任务会优先选用 `toffee-ut:ut`，续跑任务则沿用原来的工作流。目录和任务选择规则见 [Global Agent](../02_usage/13_global_agent.md)。
 
 ## 配置与启动入口
 
@@ -87,4 +81,6 @@ Global 是自然语言任务入口，启动 Global 不会立即执行默认 UT�
 - 用户配置、工作区配置、项目 `--config` 和 CLI 覆盖共同决定本次运行的配置，加载顺序见[工作流配置](../03_develop/03_workflow.md#3-配置加载和模板变量)。
 - 源码仓库的 `Makefile` 封装工作区准备和 CLI 命令；通过 pip 安装后，可以直接使用 `ucagent` 命令。
 
-TUI、Web 页面是操作入口，后端负责模型交互，工作流定义验证任务。选择界面不会自动改变验收标准。需要扩展框架时，再阅读[架构与工作原理](../03_develop/02_architecture.md)。
+简单来说，TUI 和 Web 是你操作 UCAgent 的界面，后端负责和模型通信，真正决定阶段顺序和验收规则的是工作流——换用哪种界面都不会改变验收标准。如果想扩展框架本身，可以继续看[架构与工作原理](../03_develop/02_architecture.md)。
+
+**把团队自己的方法固化下来。** 如果团队里已经有成熟的操作规范、脚本和审核要求，完全可以把它们组合成工作流，打包成应用交给同事复用。[开发者手册](../03_develop/00_index.md)会从一个只处理文档的例子带你起步。

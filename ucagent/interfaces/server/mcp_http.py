@@ -14,7 +14,7 @@ from starlette.responses import PlainTextResponse
 
 
 class _BearerMcpApp:
-    """Bind a worker endpoint to a random per-attempt transport credential."""
+    """Bind a Sub endpoint to a random per-sub-attempt transport credential."""
 
     def __init__(self, app, token):
         """Keep credentials in server memory, outside tool parameters and prompts."""

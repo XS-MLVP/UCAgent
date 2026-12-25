@@ -5,59 +5,54 @@
 
 ### How to switch models?
 
-When using LangChain with OpenAI or a compatible provider, you can switch models using environment variables:
+Check `--backend` in your launch command. Select the model where the connection is made:
 
-```bash
-export OPENAI_MODEL="<model_name>"
-export OPENAI_API_KEY="<api_key>"
-export OPENAI_API_BASE="https://<provider>/v1"
-```
-
-Edit `common.agent.openai.model_name` and related fields in the project's `config.yaml`, or select another file with `--config <path>`. See [Workflow Configuration](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables) for precedence and the [CLI options](./03_option.md) for model environment variables. If you launched an external MCP client manually, configure its model in that client.
+- **OpenCode (quick start):** Use `/models` in OpenCode and confirm that you receive a reply. To pin the model for your next launch, [set the full model ID](../01_start/03_mcp_mode.md#32-using-the-command-line-backend) in the launch terminal.
+- **Direct API access with LangChain:** [Configure the model API](01_direct.md#1-configure-the-model) with `OPENAI_MODEL`, `OPENAI_API_BASE` and `OPENAI_API_KEY`, or select a project configuration with `--config <path>`.
+- **Manually connected MCP client:** Select the model in the environment that runs that client.
 
 ### How to use `--no-embed-tools`?
 
-The built-in configuration disables embedding and retrieval tools in single mode. A bare `--no-embed-tools` or `--no-embed-tools true` disables them. After configuring an embedding model, enable them explicitly with:
-
-```bash
---no-embed-tools false
-```
-
-Embedding tools are not a prerequisite for ordinary file tools or test tools.
+Basic file operations need no embedding model. Single mode disables embedding and retrieval tools by default, as do `--no-embed-tools` and `--no-embed-tools true`. To use semantic search, [configure an embedding model](01_direct.md#1-configure-the-model) and append `--no-embed-tools false` to the launch command.
 
 ## Execution and Recovery
 
 ### How do I run independent projects?
 
-Use a different workspace path, for example `make multi MULTI_BACKEND=opencode MULTI_WORKSPACE=workspace_B`. An omitted workspace defaults to `./workspace`. For multi, name the existing source in the conversation; changing only `multi.global.policy.root` does not create another project. Web **Projects** supports both single and multi with the same layout. Single projects do not receive a `task-*` wrapper. See [Project Workspaces](15_workspaces.md).
+Give each project its own [workspace](15_workspaces.md). For example, if the first Global uses `./workspace`, run `ucagent workspace_B --agent-mode multi --backend opencode --tui` in another terminal. You can pause and resume the projects independently. See [concurrent execution](../04_case/01_multirun.md) for other options.
 
-### Why does startup report an active controller or a project identity conflict?
+### Why do I see an active controller or workspace identity conflict?
 
-The same project cannot run two single/Global controllers. Stop its existing CLI/Web execution before resuming, or select a different workspace. Keep the declared mode and single DUT when reopening. Do not delete locks or edit project identity files to bypass the error.
+One Global can run per management root, alongside multiple tasks. Each task directory permits one active executor. Connect to the running task or stop it before resuming. Keep the original mode and DUT. Leave lock and identity files intact.
 
 ### UCAgent exited midway, how to recover?
 
-Confirm that the old UCAgent and any external Code Agent have exited. Restart with the same workspace, DUT, workflow, and configuration. If you used `--output`, pass the same value again. Enter `task_status` to check the restored stage, then enter `loop` or let the external Agent resume. See [Recovery Principles](02_assit.md#8-recovery-principles) for details.
+First check whether only the interface closed or the task process also exited. If it is still running, return to the existing session.
 
-### How do I run long verification tasks?
+- **Global:** Reopen the original workspace, use `/agents` to find the task and enter `/continue task-1` with your own ID. If the task needs review or more budget, [resolve the pause first](11_multi_agent.md#issue-categories-pausing-and-recovery).
+- **Single:** Confirm that the previous process and any external client have stopped, then reuse the original workspace, target name, workflow, configuration, `--backend`, and `--output`. To inspect progress before resuming, launch with `--tui` or `--human` and omit `--loop`. Verify the restored stage with `task_status`, then enter `loop` or let the external client continue. See [Recovery principles](02_assit.md#8-recovery-principles).
 
-Use a configured CLI backend and follow [Global Agent](13_global_agent.md) to launch, log, and continue tasks. Use [Web Master](07_web_master.md) for remote management. Closing the browser does not stop managed tasks, but Global's `/quit` stops child processes. For your own client, follow the [custom CLI backend example](https://github.com/XS-MLVP/UCAgent/blob/main/examples/CustomBackend/README.md) and verify session resumption and MCP configuration.
+### Will a long task continue if I close the interface?
+
+Closing a [Web Master](07_web_master.md) tab leaves managed tasks running. The effect of `/quit` in Global depends on who started Master. If Global connected to an existing Master, it only detaches the view. If Global created Master, it stops the executions it manages and saves progress. See [Global shutdown behavior](13_global_agent.md#viewing-from-another-terminal).
 
 ### What to do if a Check fails?
 
-Read the Checker's `error_code`, `next_action`, and any artifact location in `failure_summary`. If there is no structured summary, inspect the raw Checker result. To request full output, run the check again:
+In Global, open the task, inspect the failed stage and follow [multi-agent recovery](11_multi_agent.md#issue-categories-pausing-and-recovery). The commands below apply to the **single-mode Console**.
+
+Read `error_code`, `next_action` and the file location in `failure_summary`. If there is no structured summary, inspect the raw Checker result. To request full output, run the check again:
 
 ```text
 tool_invoke Check {"stage_args":{"full_output":true}}
 ```
 
-If active work causes `busy`, cancel the relevant operation with `Ctrl+C` or the [HTTP operation API](10_runtime_control.md#4-http-queries-and-control) and wait for it to end. After fixing the issue, run the tests and `Check`, record the stage journal, then run `Complete`. For any required human review, follow [Human-in-the-Loop Verification](02_assit.md).
+If you get `busy`, wait for the operation to finish. To cancel it, use `Ctrl+C` or the [HTTP operation API](10_runtime_control.md#4-http-queries-and-control). After fixing the issue, rerun affected steps, call `Check`, record the stage journal and call `Complete`. See [Human intervention and stage review](02_assit.md) for approvals.
 
 ### Why is `config.yaml` not found at startup?
 
-Pip installation does not necessarily include a project `config.yaml`. Without `--config`, UCAgent looks for `config.yaml` in the launch directory and its other default search paths, then uses the other configuration layers if the file is absent. An explicitly named file must exist. You can:
+A pip installation does not necessarily ship a project `config.yaml`. When `--config` is omitted, UCAgent searches the launch directory and default search paths for `config.yaml`, falling back to other configuration layers if none is found (an explicitly specified `--config` path must exist). You can:
 
-- Create `<workspace>/config.yaml` and pass `--config <workspace>/config.yaml`, or put project settings in `<workspace>/.ucagent/setting.yaml`;
+- Create `<workspace>/config.yaml` and pass `--config <workspace>/config.yaml`;
 - Use the configuration and Makefile from the source repository;
 - Put automatically loaded workspace settings in `<workspace>/.ucagent/setting.yaml`.
 
@@ -77,13 +72,13 @@ The current text file tools are:
 
 First use `ReadTextFile` to get the current content. For concurrent protection, set `include_sha256=true` and pass the resulting hash to the editing tool as `expected_sha256`.
 
-### How to distinguish between CK, TC, and Bug?
+### What do CK, TC and Bug mean in a ToffeeUT report?
 
-CK stands for a functional checkpoint and TC for a test case. In `toffee-ut:ut`, checkpoints are in the design specification's `checkpoints`. Follow the workspace's `guide_doc/ut_results.md` to preserve the exact pytest node ID, its run, and CASE evidence for each failing node. Classify infrastructure failures as verification issues, fix them, and rerun. A DUT defect requires a confirmed independent requirement and waveform evidence from the same run.
+A checkpoint (CK) specifies behavior to check. A test case (TC) exercises it. When a test fails, first rule out errors in the test environment and expected result, then compare the evidence from that run with the requirements to determine whether there is a design bug. See [ToffeeUT results and deliverables](../01_start/06_summary.md).
 
 ### How to troubleshoot MCP connection failures?
 
-If no model call started or a task stopped, first use [Runtime Troubleshooting](14_troubleshooting.md) to distinguish configuration preflight, backend execution, and business acceptance failures rather than assuming a network disconnection.
+If no model call started or the task has already stopped, first check [Runtime Troubleshooting](14_troubleshooting.md) to distinguish configuration preflight, backend execution, and acceptance failures before assuming a network drop.
 
 Check the following settings when connecting a client manually.
 

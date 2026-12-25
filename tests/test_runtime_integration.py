@@ -117,6 +117,10 @@ def test_real_master_stays_alive_without_model_and_shuts_down_via_http(tmp_path)
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
+    from ucagent.util.workspace_identity import write_workspace_identity, task_directory
+    saved = task_directory(tmp_path, "task-1", "DUT", "toffee-ut:ut")
+    write_workspace_identity(saved, "single", "DUT", task_id="task-1", workflow="toffee-ut:ut", prepared=True)
+    (saved / ".ucagent/ucagent_info.json").write_text('{"stage_index": 1, "mission_name": "Saved DUT"}')
     command = cli_command(tmp_path, backend="blank") + ["--as-master", "127.0.0.1:0", "--export-cmd-api", f"127.0.0.1:{port}"]
     logfile = tmp_path / "master.log"
     with logfile.open("w") as output:
@@ -132,6 +136,11 @@ def test_real_master_stays_alive_without_model_and_shuts_down_via_http(tmp_path)
                     except httpx.ConnectError:
                         pass
                     time.sleep(0.05)
+                row = client.get("/api/sub_workspace", params={"task_id": "task-1", "path": saved.name})
+                assert row.status_code == 200 and row.json()["data"]["path"] == saved.name
+                mission = client.get("/api/mission", params={"sub_workspace": saved.name})
+                assert mission.json()["data"]["mission_name"] == "Saved DUT"
+                assert client.get("/api/files").json()["workspace"] == str(tmp_path / ".ucagent/master")
                 assert client.post("/api/cmd", json={"cmd": "nr"}).status_code == 400
                 assert client.get("/api/runtime/status").json()["data"]["instance"] == "ready"
                 assert client.post("/api/cmd", json={"cmd": "quit"}).status_code == 200
@@ -204,6 +213,28 @@ def test_external_stage_thread_receives_model_cancellation(tmp_path):
     assert host.operations.close(2)["closed"]
 
 
+def test_client_uses_only_selected_state_file(tmp_path, monkeypatch):
+    """Disconnect must leave every file outside the selected connection state untouched."""
+    import runpy
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("UCAGENT_CLIENT_STATE", raising=False)
+    obsolete = tmp_path / ".uclient/ucagent.json"
+    obsolete.parent.mkdir()
+    obsolete.write_text('{"target": "unused"}')
+    monkeypatch.setenv("UCAGENT_UCLIENT_STATE", str(obsolete))
+    client = runpy.run_path(str(ROOT / "ucagent/scripts/ucagent-client/scripts/ucagent_client.py"))
+    assert client["load_state"]() is None
+    default = client["save_state"]({"type": "tcp"}, "")
+    assert default == tmp_path / ".agents/ucagent-client.json"
+    selected = tmp_path / "selected.json"
+    monkeypatch.setenv("UCAGENT_CLIENT_STATE", str(selected))
+    assert client["save_state"]({"type": "unix"}, "") == selected
+    assert client["load_state"]()["target"] == {"type": "unix"}
+    assert client["cmd_disconnect"](None) == 0
+    assert not selected.exists()
+    assert default.exists() and obsolete.exists()
+
+
 def test_remote_client_can_query_and_cancel_a_real_http_operation(tmp_path):
     """The shipped client and real control listener use the same operation protocol."""
     import sys
@@ -259,12 +290,12 @@ def test_closing_rejects_synchronous_mutations_but_keeps_queries(tmp_path):
 
 
 def test_external_process_calls_real_mcp_check_complete_and_exit(tmp_path):
-    """A separate tool client traverses real gates and receives Exit before owned shutdown."""
+    """A client may still call Exit after automatic completion on an interactive host."""
     import sys
     from ucagent.interfaces.server.api_mcp import McpServer
     from ucagent.core.stage.vmanager import ToolDoCheck, ToolDoComplete, ToolDoExit, ToolSetCurrentStageJournal
 
-    host, runtime = make_host(tmp_path, exit_on_completion=True)
+    host, runtime = make_host(tmp_path, exit_on_completion=False)
     runtime.agent.cfg.set_value("mcp_server", {"init_prompt": "External lifecycle test"})
     runtime.agent.cfg.set_value("master_api.sync_workspace.on_stage_complete", False)
     runtime.control.review_stage(0, runtime.manager.control_revision, True, "Review accepted")
@@ -303,8 +334,8 @@ asyncio.run(run())
                                 capture_output=True, text=True, timeout=20)
         assert result.returncode == 0, result.stdout + result.stderr
         assert "EXIT_RESPONSE_RECEIVED" in result.stdout
-        assert host.wait(3)["instance"] == "closed"
+        assert host.snapshot()["instance"] == "ready"
         assert host.snapshot()["task_outcome"] == "completed"
     finally:
         host.request_shutdown()
-        host.wait(3)
+        assert host.wait(3)["instance"] == "closed"

@@ -8,18 +8,14 @@ from typing import Optional, Tuple
 
 from ucagent.core.stage.history import StageHistory
 from ucagent.core.workspace.files import WorkspaceAccessError, WorkspaceFiles
-from ucagent.runtime.workspace.access import info_path, load_info
+from ucagent.runtime.workspace.access import info_path, load_info, saved_task
 from ucagent.util.functions import fmt_time_deta, fmt_time_stamp
 
 
 def mission_name(workspace_root: str, info: dict) -> str:
     """Read the saved mission display name or use the workspace directory name."""
-    for key in ("mission_name", "mission", "misson_name"):
-        value = info.get(key)
-        if isinstance(value, dict):
-            value = value.get("name")
-        if value:
-            return str(value)
+    if info.get("mission_name"):
+        return info["mission_name"]
     return os.path.basename(os.path.normpath(workspace_root)) or "Sub Workspace"
 
 
@@ -96,36 +92,43 @@ class WorkspaceQueries:
     def __init__(self, access):
         """Bind explicit workspace selection without attaching runtime or Agent owners."""
         self.access = access
+        self.task_status = None
 
-    def status(self, workspace_root: str, info: dict) -> str:
+    def execution_times(self, workspace_root, info):
+        """Prefer a matching Master's exit record when the last checkpoint predates shutdown."""
+        exited = bool(info.get("is_agent_exit", False))
+        ended = info.get("time_end")
+        if self.task_status:
+            status, finished_at = self.task_status(workspace_root)
+            if status in {"stopped", "failed"}:
+                return True, ended or finished_at
+            if status == "running":
+                return False, None
+            if status is None and not exited:
+                # A retained checkpoint alone cannot prove that its process is still running.
+                return None, ended
+        return exited, ended
+
+    def statistics(self, workspace_root: str, info: dict) -> dict:
         """Read saved runtime statistics without querying a live Agent."""
         stage_items = saved_stage_items(info)
         stage_index = info.get("stage_index", 0)
         all_completed = bool(info.get("all_completed", False))
-        try:
-            stage_index_int = int(stage_index)
-        except (TypeError, ValueError):
-            stage_index_int = 0
-        run_end = info.get("time_end") or time.time()
-        run_time = None
-        if info.get("time_begin") is not None:
-            try:
-                run_time = fmt_time_deta(float(run_end) - float(info.get("time_begin")))
-            except Exception:
-                run_time = None
+        exited, ended = self.execution_times(workspace_root, info)
         rows = [
             ("UCAgent", info.get("version", "unknown")),
             ("Workspace", workspace_root),
             ("Seed", info.get("seed", "N/A")),
-            ("Stage", f"{stage_index_int}/{len(stage_items)}"),
+            ("Stage", f"{stage_index}/{len(stage_items)}"),
             ("All Completed", all_completed),
-            ("Agent Exit", bool(info.get("is_agent_exit", False))),
+            ("Agent Exit", "Unknown" if exited is None else exited),
         ]
-        if info.get("time_begin") is not None:
-            rows.append(("Start Time", fmt_time_stamp(info.get("time_begin"))))
-        if run_time:
-            rows.append(("Run Time", run_time))
-        return "\n".join(f"{key}: {value}" for key, value in rows)
+        started = info.get("time_begin")
+        if started is not None:
+            rows.append(("Start Time", fmt_time_stamp(started)))
+            if ended is not None or exited is False:
+                rows.append(("Run Time", fmt_time_deta((time.time() if ended is None else ended) - started)))
+        return dict(rows)
 
     def task_list(self, workspace_root: str, info: dict) -> dict:
         """Project saved stages into the task-list response contract."""
@@ -155,7 +158,7 @@ class WorkspaceQueries:
                 "time_start": "",
                 "time_end": "",
                 "time_cost": format_stage_time_cost(detail.get("time_cost")),
-                "is_completed": bool(detail.get("is_completed", index < stage_index)),
+                "is_completed": bool(detail.get("is_completed", False)),
                 "needs_human_check": bool(detail.get("needs_human_check", False)),
                 "need_fail_llm_suggestion": bool(detail.get("need_fail_llm_suggestion", False)),
                 "need_pass_llm_suggestion": bool(detail.get("need_pass_llm_suggestion", False)),
@@ -200,18 +203,17 @@ class WorkspaceQueries:
         total_stages = len(stage_items)
         raw_stage_index = safe_int(info.get("stage_index", 0), 0)
         all_completed = bool(info.get("all_completed", False))
-        if all_completed:
-            completed_stages = total_stages
-            current_stage_index = None
-        else:
-            completed_stages = 0
-            for index, detail in stage_items:
-                if bool(detail.get("is_completed", False)) or index < raw_stage_index:
-                    completed_stages += 1
-            current_stage_index = raw_stage_index if 0 <= raw_stage_index < total_stages else None
-        progress_percent = 100 if all_completed and total_stages == 0 else 0
-        if total_stages > 0:
-            progress_percent = round(min(max(completed_stages, 0), total_stages) * 100 / total_stages)
+        current_stage_index = raw_stage_index if not all_completed and 0 <= raw_stage_index < total_stages else None
+        skipped = sum(bool(row.get("is_skipped")) for _, row in stage_items)
+        completed_stages = sum(bool(row.get("is_completed")) and not row.get("is_skipped") for _, row in stage_items)
+        known = total_stages and all(isinstance(row.get("is_completed"), bool) or row.get("is_skipped") is True
+                                     for _, row in stage_items)
+        progress_percent = (completed_stages + skipped) * 100 // total_stages if known else (100 if all_completed else None)
+        progress_label = "Complete (stage counts unavailable)" if all_completed else "Completion unavailable"
+        if known:
+            progress_label = f"{completed_stages}/{total_stages} completed"
+            if skipped:
+                progress_label += f" · {skipped} skipped"
 
         current_stage_name = ""
         if current_stage_index is not None:
@@ -221,9 +223,9 @@ class WorkspaceQueries:
             current_stage_name = task.get("title") or detail.get("title") or f"Stage {current_stage_index}"
 
         time_begin = info.get("time_begin")
-        time_end = info.get("time_end")
+        exited, time_end = self.execution_times(workspace_root, info)
         run_time = ""
-        if time_begin is not None:
+        if time_begin is not None and (time_end is not None or exited is False):
             try:
                 run_until = float(time_end) if time_end is not None else time.time()
                 run_time = fmt_time_deta(run_until - float(time_begin))
@@ -237,11 +239,15 @@ class WorkspaceQueries:
             pass
 
         current_root = current_root or self.access.base
+        if self.access.task_root and current_root == self.access.base:
+            current_root = self.access.task_root
         rel_to_current = os.path.relpath(os.path.abspath(workspace_root), os.path.abspath(current_root))
         if rel_to_current == ".":
             rel_to_current = ""
 
-        lifecycle = workspace_lifecycle(info)
+        lifecycle = workspace_lifecycle({**info, "is_agent_exit": exited})
+        if exited is None and not all_completed:
+            lifecycle = "unknown"
         return {
             "path": self.access.relative(workspace_root),
             "path_in_current": rel_to_current,
@@ -260,9 +266,9 @@ class WorkspaceQueries:
             "completed_stages": completed_stages,
             "total_stages": total_stages,
             "progress_percent": progress_percent,
-            "progress_label": f"{completed_stages}/{total_stages}" if total_stages else ("done" if all_completed else "0/0"),
+            "progress_label": progress_label,
             "all_completed": all_completed,
-            "is_agent_exit": bool(info.get("is_agent_exit", False)),
+            "is_agent_exit": exited,
             "is_wait_human_check": bool(info.get("is_wait_human_check", False)),
             "is_running": lifecycle == "running",
             "lifecycle": lifecycle,
@@ -312,7 +318,7 @@ class WorkspaceQueries:
         detail["llm_suggestions"] = llm_suggestions
         return data
 
-    def mission_info(self, workspace_root: str, info: dict) -> dict:
+    def mission_info(self, workspace_root: str, info: dict, *, include_outcomes=True) -> dict:
         """Project saved mission rows and shared stage outcomes."""
         task_data = self.task_list(workspace_root, info)
         current_index = task_data["task_index"]
@@ -335,7 +341,7 @@ class WorkspaceQueries:
             is_completed = bool(stage.get("is_completed", False))
             detail = stage_detail_map.get(index, {})
             outcome = None
-            if stage.get("reached", False) or is_completed or is_current:
+            if include_outcomes and (stage.get("reached", False) or is_completed or is_current):
                 outcome = self.stage_outcome(workspace_root, detail)
             ret["stages"].append({
                 "index": index,
@@ -343,7 +349,7 @@ class WorkspaceQueries:
                 "time_cost": time_cost,
                 "skill_list": stage.get("skill_list", []),
                 "reached": stage.get("reached", False),
-                "outcome": outcome,
+                **({"outcome": outcome} if include_outcomes else {}),
                 "title": title,
                 "is_current": is_current,
                 "is_completed": is_completed,
@@ -382,9 +388,9 @@ class WorkspaceQueries:
             return query.current_file(file_path)
         return query.historical_file(file_path, require_commit=True)
 
-    def list_subworkspaces(self, raw="", *, page=1, page_size=20, q="", state="all", sort_by="info_mtime", sort_desc=True):
+    def list_subworkspaces(self, target, *, page=1, page_size=20, q="", state="all", sort_by="info_mtime", sort_desc=True):
         """Discover, filter and page saved children under the selected workspace."""
-        current_root, current_rel, _ = self.access.select(raw)
+        current_root, current_rel, _ = target
         items = [
             self.summary(root, current_root=current_root)
             for root in self.access.roots(current_root, max_depth=2)
@@ -408,7 +414,7 @@ class WorkspaceQueries:
             items = [item for item in items if _match(item)]
 
         state_norm = (state or "all").strip().lower()
-        valid_states = {"all", "running", "waiting", "completed", "exited"}
+        valid_states = {"all", "running", "waiting", "completed", "exited", "unknown"}
         if state_norm not in valid_states:
             state_norm = "all"
         if state_norm != "all":
@@ -456,9 +462,10 @@ class WorkspaceQueries:
                 "page": page,
                 "page_size": page_size,
                 "total_pages": total_pages,
-                "max_depth": 2,
-                "base_workspace": self.access.base,
-                "current_workspace": current_root,
+                "max_depth": 1 if self.access.task_root else 2,
+                "can_delete": not self.access.task_root,
+                "base_workspace": str(self.access.task_root or self.access.base),
+                "current_workspace": str(self.access.task_root) if self.access.task_root and not current_rel else current_root,
                 "current_workspace_path": current_rel,
                 "state_counts": dict(state_counts),
             },
@@ -467,6 +474,14 @@ class WorkspaceQueries:
     def find_subworkspace(self, *, path="", task_id="", workspace_id=""):
         """Resolve a saved child by path or a managed task/workspace reference."""
         raw_path = (path or "").strip()
+        if self.access.task_root:
+            root = self.access.task_root
+            candidates = [root / raw_path] if raw_path else root.glob("task-*@*")
+            matches = [str(path) for path in candidates
+                       if saved_task(root, path, task_id=task_id, workspace_id=workspace_id)]
+            if not (raw_path or task_id or workspace_id) or len(matches) != 1:
+                raise WorkspaceAccessError("not_found", "Select one saved task by its matching path or identity")
+            return self.summary(matches[0])
         if raw_path:
             workspace_root, _, is_sub_workspace = self.access.select(raw_path)
             if not is_sub_workspace:

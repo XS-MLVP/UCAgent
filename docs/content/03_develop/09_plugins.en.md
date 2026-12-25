@@ -37,24 +37,23 @@ plugin:
   search_paths: []
 ```
 
-`plugin.search_paths` supplies local application/plugin projects or collection directories; discovery does not activate them. Application selectors use manifest IDs, with local sources located through search paths. CLI application and plugin lists replace their corresponding configuration lists entirely. The language layer defaults `applications` to `[toffee-ut]`. Set `applications: []` in the workspace config, an explicit `--config` file, or a CLI override to disable it; an earlier `~/.ucagent/setting.yaml` value is overridden by the language default.
+`plugin.search_paths` supplies local application/plugin projects or collection directories; discovery does not activate them. Application selectors use manifest IDs, with local sources located through search paths. CLI application and plugin lists replace `applications` and `plugin.selectors`, respectively, in full. The language layer defaults `applications` to `[toffee-ut]`. Set `applications: []` in the workspace config, an explicit `--config` file, or a CLI override to disable it; an earlier `~/.ucagent/setting.yaml` value is overridden by the language default.
 
 Application tasks enable the bundled `dvspec` plugin by default. Run `ucagent --plugin-help dvspec` to locate the design and verification specification, or use `ReadDVSpec` during a task. The example's `plugin.selectors: []` disables the default plugin. To use it alongside other plugins, include `dvspec` in the list. Tasks without an application do not enable it automatically.
 
 Additional applications contribute application-level capabilities such as Tools, Checkers, shared guide_docs, Skills, commands, and hooks. Their workflow YAML, stages, templates, workflow-specific resources, and dependencies are not activated. Shared capabilities must satisfy their own configuration and dependency requirements. Task tool filters still apply. Choose names distinct from built-ins and other active extensions.
 
-The internal `workflow_ref` is the resolved identity such as `toffee-ut:ut`, used for recovery and handoff. It is not an additional user option. `workflow_config_file` is a separate file-baseline interface and cannot select a different workflow alongside application selection. Global's `multi.global.policy.application_selectors` supplies catalog sources, not execution selections; the unique-workflow rule applies to individual tasks.
+The internal `workflow_ref` is the resolved identity such as `toffee-ut:ut`, used for recovery checks and Global task-result validation. It is not an additional user option. `workflow_config_file` is a separate file-baseline interface and cannot select a different workflow alongside application selection. Global's `multi.global.policy.application_selectors` supplies catalog sources, not execution selections; the unique-workflow rule applies to individual tasks.
 
 ## Python imports and public interfaces
 
-Framework implementations import their owning modules directly. Plugins use the
-explicit interfaces below; path depth does not determine whether an interface is
-public. Relative imports are appropriate within a plugin. Internal unit tests may
-import implementations directly; public contract tests exercise these entrypoints.
+Framework internals import their own modules directly, while plugins should rely only on the explicit public interfaces below. Relative imports are fine within a plugin's own modules; internal unit tests may import implementations directly, whereas public interface tests exercise these entrypoints.
 
 The package root exports:
 
-`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`.
+`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `prepare_new_task`, `read_workspace_identity`, `task_directory`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`.
+
+A dedicated application launcher can call `prepare_new_task(workspace_root=..., source=..., dut=..., workflow_ref=..., workflow=...)` once to prepare a numbered Single. Keep the returned path. For a restart, resolve the saved identity with `task_directory(root, task_id, dut_name, workflow, task_name=None)` and check the mode, DUT, workflow and prepared state with `read_workspace_identity(path)`. Use `atomic_json(path, value)` for an application-owned binding and close each `DirectoryLease(lock_path)` after use.
 
 Version and package information retains `__version__`, `__author__`, `__email__`,
 `__description__`, `banner`, and `SOURCE_TREE_RUNTIME`. Package-location discovery
@@ -85,13 +84,25 @@ class paths remain valid.
 | `ucagent.core.plugins` | `load_plugin` (load a dependency application's Python capabilities without activating its workflow) |
 | `ucagent.core.workspace.preparation` | `rtl_source`, `picker_export_command`, `PICKER_SIMULATORS`, `simulator_rw_mode` |
 | `ucagent.util.config` | `get_config` |
+| `ucagent.util.persistence` | `atomic_json`, `DirectoryLease` |
 | `ucagent.util.diff_ops` | `append_ignore_file`, `get_current_branch`, `get_dirty_files`, `get_untracked_files`, `git_add_and_commit`, `has_untracked_files`, `init_git_repo`, `is_dirty`, `new_branch` |
 | `ucagent.util.file_policy` | `deepest_matching_write_entry`, `is_file_writeable`, `wildcard_entry_overlaps`, `write_entry_has_wildcards` |
 | `ucagent.util.functions` | `dump_as_json`, `find_files_by_glob`, `find_files_by_pattern`, `fmt_time_stamp`, `import_class_from_str`, `load_json_file`, `load_ucagent_info`, `make_llm_tool_ret`, `match_pattern_list`, `rm_workspace_prefix`, `save_json_file` |
 | `ucagent.util.log` | `debug`, `echo`, `echo_g`, `echo_r`, `echo_y`, `error`, `info`, `log_msg`, `str_error`, `str_info`, `warning` |
 | `ucagent.util.markdown` | `ensure_markdown_file_heading_spacing`, `ensure_markdown_heading_spacing` |
 | `ucagent.util.test_tools` | `ucagent_lib_path` |
-| `ucagent.util.waveform_viewer` | `WAVEFORM_METADATA_LOCK`, `WAVEFORM_VIEWER_MARKER`, `WaveformViewerProtocolError`, `build_waveform_metadata`, `build_waveform_viewer_markdown_link`, `build_waveform_viewer_url`, `normalize_waveform_viewer_payload`, `parse_waveform_viewer_markdown_link`, `resolve_workspace_path`, `validate_waveform_metadata`, `waveform_viewer_semantics`, `write_waveform_metadata` |
+| `ucagent.util.waveform_viewer` | `WAVEFORM_METADATA_LOCK`, `WAVEFORM_VIEWER_MARKER`, `WaveformViewerProtocolError`, `build_waveform_metadata`, `build_waveform_viewer_markdown_link`, `build_waveform_viewer_url`, `load_waveform_metadata`, `normalize_waveform_viewer_payload`, `parse_waveform_viewer_markdown_link`, `resolve_workspace_path`, `serialize_waveform_metadata`, `validate_waveform_metadata`, `waveform_viewer_semantics`, `write_waveform_metadata` |
+
+For example, inspect the descriptor of the bundled application:
+
+```python
+from ucagent.core.plugins import load_plugin
+
+loaded = load_plugin("toffee-ut")
+print(loaded.plugin.name, [flow.name for flow in loaded.plugin.workflows])
+```
+
+Access the descriptor through `.plugin` on the result of `load_plugin`. To resolve a local project by ID, pass a search path such as `search_paths=["./my-apps"]`. Plugin dependencies are checked by default. `check_dependencies=False` lets you inspect declarations without establishing that the workflow can run.
 
 `WAVEFORM_METADATA_LOCK` is the same shared lock in the framework and plugins;
 plugins must not copy it or create a substitute during import. Module aliases for
@@ -120,7 +131,7 @@ Co-located plugins are maintained under `ucagent/applications/` (the loader is `
 | Core and repository public CI | Root directory `.github/workflows/` |
 | Plugin installation, verification, packaging, and installed-state test commands | Scripts or Makefiles in plugin directories |
 
-Subdirectory `.gitignore`, `.editorconfig`, and `.gitattributes` files do not represent independent repositories and are not required for plugin execution; retain them only based on actual maintenance needs to avoid spreading plugin-specific rules across the entire repository. Plugin maintainers use the same UCAgent commit to execute plugin verification locally; adding new plugins does not require adding root directory CI workflows. Only when public plugin interfaces or repository-level infrastructure change should corresponding core files be synchronized.
+Subdirectory `.gitignore`, `.editorconfig`, and `.gitattributes` files are optional maintenance aids rather than required runtime files; keep them focused so plugin-specific rules do not leak across the repository. Maintainers verify plugins locally against the same UCAgent commit without adding root CI workflows for new plugins—only update core files when public plugin interfaces or repository-wide infrastructure change.
 
 The table lists the current co-located applications. See each README for runtime dependencies, examples, and maintenance commands:
 
@@ -218,7 +229,7 @@ Create only actual resource directories for release. Tool, Checker, Skill and gu
 
 Reuse the framework's stage management, batch processing and tool interfaces. When another application reads the same file format, check what it treats as success. Share an applicable evidence reader without importing that application's entire workflow or permissions.
 
-Name entry points after the command or domain object a reader knows. In a multi-workflow application, startup code can live beside the corresponding YAML and be registered explicitly in `plugin.py`; a tool-only plugin needs no workflow directory. Ask a new maintainer to find the implementation from its workflow or tool name, then give an example that looks successful but must fail. These are separate tests of discoverability and readability. See [From a stage goal to an acceptance rule](07_checkers.en.md#from-a-stage-goal-to-an-acceptance-rule).
+Name entry points after the command or domain object a reader expects. In a multi-workflow application, startup code can live beside its YAML and be registered explicitly in `plugin.py`; a tool-only plugin needs no workflow directory. Two quick checks validate maintainability: ask someone new to locate the implementation from the workflow or tool name alone, and test the rule against a counterexample that looks plausible on the surface but must fail. See [From a stage goal to an acceptance rule](07_checkers.md#from-a-stage-goal-to-an-acceptance-rule).
 
 ## Local Source Manifest
 
@@ -250,7 +261,7 @@ name = "ucagent-design-with-ppa"
 version = "0.4.7"
 requires-python = ">=3.11"
 dependencies = [
-  "UCAgent>=2.4.0,<3.0.0",
+  "UCAgent>=2.6.0,<4.0.0",
   "uc-toffee[runner]>=2.4,<3",
   "vcdvcd>=2.3.5,<3.0.0",
   "pylibfst>=0.2.1,<0.3.0",
@@ -262,7 +273,7 @@ design-with-ppa = "design_with_ppa.plugin:get_plugin"
 
 Both the core and plugin must be installed in the same Python environment. Install the core first according to UCAgent instructions, then install the plugin's local directory, wheel, or published distribution package; do not assume the example package is published on PyPI. `requires_ucagent` and the distribution package's UCAgent dependency ranges should be consistent, using the lower bound of a version verified in practice.
 
-Python's distribution metadata makes the installed application discoverable. Run the following from the repository root with `UCAgent>=2.4.0,<3.0.0` installed. If the core in your checkout has an earlier version number, follow the paired source installation steps in `ucagent/applications/DesignWithPPA/README.md` instead.
+Python's distribution metadata makes the installed application discoverable. Run the following from the repository root with a UCAgent version in the range above. If the core in your checkout has an earlier version number, follow the paired source installation steps in `ucagent/applications/DesignWithPPA/README.md` instead.
 
 ```bash
 python3 -m pip install ./ucagent/applications/DesignWithPPA
@@ -364,7 +375,7 @@ The required descriptor identity fields are `name`, `version`, `description`, an
 | `command_factories` | Contribute Console/TUI/HTTP commands to the instance's shared registry |
 | `launch_hooks` | Contribute custom help and a startup callback through `PluginLaunchHooks` |
 
-All capability fields are allowed to be empty, facilitating the initial release and validation of plugin metadata, dependencies, and asset contracts before gradually adding capabilities. Actual release versions should provide at least one capability or asset useful to the user.
+Capability fields may all start empty so you can publish and validate plugin metadata, dependencies, and asset paths incrementally, though a production release should provide at least one capability or asset useful to users.
 
 The workflow must list a stage manager tool by name in YAML `manager_tools` to enable it. For example, `toffee-ut:ut` sets `manager_tools: [RunToffee]`. `--validate-plugin` checks the manager tool's type, name, and no-argument construction. Multiple plugins may register the same `ManagerTool` class; it is registered once. Different classes cannot share a name. Task startup rejects repeated names in the workflow YAML and name conflicts with other tools assembled for the task. Use `tool_list` to confirm availability and verify an actual invocation.
 
@@ -382,12 +393,11 @@ The workflow must list a stage manager tool by name in YAML `manager_tools` to e
 
 Tools must inherit `UCTool`, use a Pydantic `BaseModel` as `args_schema`, and follow workspace path and write policies. A factory may return a single tool, a list, or a tuple. UCAgent rejects non-`UCTool` instances and names that collide with other plugin, core, or external tools. The same `tools.ignore_tools` and `tools.selected_tools` filters apply to Agent and MCP tools.
 
-Tools may declare files or directories owned by dedicated publication/repair operations through `UCTool.managed_artifacts`, for example
-`{"out/published": "Use PublishResult to publish or repair this artifact."}`. Keys must be canonical workspace-relative paths without wildcards; values identify an actionable owning operation. Assembly collects declarations even when a Sub lacks the owning tool.
-Generic file tools reject writes, moves, clearing and deletion within these roots, plus ancestor directory deletion. Reading, copying out, unrelated drafts and creating ancestor directories remain available. Split file tasks cannot publish these paths as ordinary outputs.
-The owning tool must still enforce user write policy and validate content. Declarations neither grant authority nor constrain arbitrary shell, Skill, or external backend-native writes.
-When a stage task lists a managed file as an input, an authorized owning-tool update within the workflow write policy remains valid; generic write protection does not make that input immutable.
-Do not declare drafts the model must edit directly or automatically delete existing damaged material.
+Tools may declare files or directories owned by dedicated publication or repair operations through `UCTool.managed_artifacts`—for example, `{"out/published": "Use PublishResult to publish or repair this artifact."}`. Keys must be canonical workspace-relative paths without wildcards, and values specify an actionable owning operation. Assembly collects these declarations even when a Sub lacks the owning tool:
+
+- **Protected scope**: Generic file tools block writes, moves, clearing, and deletions within these roots as well as deletion of ancestor directories, while reads, copying out, unrelated drafts, and creating ancestor directories remain allowed. Split file tasks cannot publish these paths as ordinary outputs.
+- **Permission boundaries**: `managed_artifacts` only restricts generic file tools; it grants no extra authority and does not constrain arbitrary shell, Skill, or external backend-native writes. The owning tool must still enforce workflow write policy and validate content. When a stage lists a managed file as an input, valid updates by the owning tool within the write policy remain acceptable.
+- **Intended use**: Only declare artifacts maintained through dedicated tools—do not list drafts the model must edit directly or use this mechanism to auto-delete damaged material.
 
 ## Runtime hooks {#runtime-hooks}
 
@@ -398,7 +408,7 @@ List zero-argument factories in `Plugin.runtime_hooks`. Factories run in plugin 
 | `snapshot_sections(cfg)` | Return a `dict` derived from the resolved configuration, with unique nonempty string keys. Values must be JSON-safe and contain no secrets. Reserved or duplicate keys stop startup. |
 | `validate_runtime_snapshot(data)` | Check the full snapshot after all contributions and framework validation, before writing `.ucagent/runtime_config.json`. Raise `ValueError` on invalid data. Calling `load_runtime_config` separately does not rerun plugin validation. |
 | `on_stage_start(workspace)` | Runs before the stage's entry commands when first reached. Restoring an already reached stage does not repeat this call. |
-| `stage_work_handoff_blocker(manager)` | Read-only check before autonomous StageWork pauses for external input or exits after completion. Return `None` to continue checking or a nonempty instruction to defer handoff. The first blocker wins; exceptions and invalid returns also defer handoff. This cannot grant acceptance or human approval. |
+| `stage_work_handoff_blocker(manager)` | Read-only check only before StageWork pauses an unfinished stage for external input. Return `None` to continue checking or a nonempty instruction to defer handoff. The first blocker wins; exceptions and invalid returns also defer handoff. This cannot grant acceptance or human approval. |
 
 Reserved keys: `schema_version`, `DUT`, `OUT`, `ucagent_python_path`, `plugin_python_paths`, `runtime_options`, `plugin_options`, `launch_context`. This example declares the task YAML section `audit` in `config_sections` and uses `runtime_hooks` to export `audit.enabled` as `example_audit.enabled` in the snapshot:
 
@@ -508,7 +518,9 @@ def create_commands(controller):
     )
 ```
 
-Add `command_factories=(create_commands,)` to the plugin's existing `Plugin(...)` declaration. Once activated, users can run `help project_stage` and `project_stage 2`; HTTP `/api/cmd` uses the same declaration. With `handler`, `owner` identifies responsibility. Without `handler`, a matching executor must already be injected by the runtime; the declaration does not create one.
+Add `command_factories=(create_commands,)` to the plugin's existing `Plugin(...)` declaration. Once activated, users can run `help project_stage` and `project_stage 2`; HTTP `/api/cmd` uses the same declaration.
+
+A supplied `handler` is called directly. Otherwise, the runtime looks up an executor by `owner` and calls `execute(spec.name, arguments, session)`. In this case `owner` cannot be empty, `control` or `registry`. A call without the corresponding executor returns `unavailable`.
 
 For ordinary slow handlers that do not reserve the model slot, declare `blocking=True` so the registry submits work to the shared executor. Commands needing model exclusion, progress, or cancellation context should explicitly submit an operation to that executor, use cancellation boundaries such as `context.checkpoint()`, and return serializable results. Do not own threads or manipulate TUI objects. `CommandSpec.model=True` is scheduling metadata and does not itself reserve the model slot; the operation submission must also specify `model=True`.
 
@@ -550,7 +562,9 @@ Testing for such Checkers must simultaneously prove: the source plugin can impor
 
 ## Independent guide_doc and Skill
 
-`guide_doc_paths` and `skill_paths` are plugin-level contributions that take effect upon selecting the plugin, without requiring the selection of `--application`. A `guide_doc` may declare a single file or directory; `Skill` paths must be collection directories containing at least one valid `SKILL.md`. Each Skill's YAML frontmatter must include a standardized `name` matching the directory name and a non-empty `description` of at most 1024 characters. `guide_doc` contributions require the final configuration's `guide_doc.enable` to be `true`; disabling the special runtime `guide_doc` mode will explicitly reject Doc plugins without copying files to unused locations. Plugin Skills are copied to:
+`guide_doc_paths` and `skill_paths` take effect when the plugin is selected, without requiring `--application`. A `guide_doc` path can name a file or directory. Skill paths must be collection directories containing at least one valid `SKILL.md`. Its YAML frontmatter must have a `name` matching the directory name, at most 64 characters long and matching `[a-z0-9]+(?:-[a-z0-9]+)*`. For example, `spec-review` is valid; `spec_review` fails plugin validation. Supply a nonempty `description` of at most 1024 characters.
+
+`guide_doc` contributions require `guide_doc.enable: true` in the final configuration. Disabling runtime guides rejects plugins that supply them. Plugin Skills are copied to:
 
 ```text
 <workspace>/.ucagent/skills/ext/<plugin-id>/
@@ -642,9 +656,20 @@ Declare top-level business configuration sections with `Plugin(config_sections=(
 
 `PluginWorkflow` requires `name` and `config_file`; other resource and dependency fields are optional:
 
-| Field | Contract After Workflow Selection |
+| Field | Behavior After Workflow Selection |
 | :--- | :--- |
 | `config_file` | Independent workflow configuration layer; must be a YAML file within the plugin root |
+| `purpose` | Describe when to use the workflow in the Global catalog. Defaults to an empty string. |
+| `inputs` | Map handoff file paths to descriptions, e.g. `{"inputs/spec.md": "Accepted specification"}`. Paths must be under `inputs/`. The keys supplied to Global must match this declaration exactly. |
+| `outputs` | Map workspace-relative handoff files to descriptions, e.g. `{"output/review.md": "Review report"}`. |
+| `in_place_for` | Tuple of workflow names in this application whose prepared Single tasks can run this workflow explicitly without replacing their declared workflow. |
+| `prepare_workspace` / `preparation_schema` | Callback for preparing a new workspace and the type of its options. A schema requires the callback and must subclass `PreparationOptions`. |
+| `manual_launch` | Defaults to `True`. Set it to `False` for workflows that must open an existing project. Web Launch omits them and rejects direct preview and start requests. This flag applies only to creating tasks through Web Launch. |
+| `source_categories` / `source_suffixes` | Map role IDs to labels and roles to tuples of suffixes. The browser matches suffixes case-sensitively in declaration order. Web supplies `config` and `misc`. |
+| `required_source_categories` | Tuple of distinct declared roles, each requiring exactly one file. Defaults to `()`. |
+| `validate_launch_settings` | Preview and submission call the read-only `validate_launch_settings(cfg)` with the resolved child configuration. Raise `ValueError` for invalid settings. |
+| `resume_blocker` | For workflows that require a new task, explain why and give the next action. Empty by default. |
+| `validate_launch_source` / `launch_source_help` | After checking the required roles, Web preview and submission call the optional read-only validator with keyword arguments `source`, `dut_name`, `categories` (relative path to file category), `output` and `cfg` (the resolved child configuration). Raise `ValueError` for invalid selections. Help text only provides instructions. |
 | `guide_doc_paths` | Appends this workflow's exclusive runtime guide_doc |
 | `template_dir` | The specific template directory, e.g., `root / "templates" / "unit_design"`. Rendering looks under its parent for the workflow YAML's `template: unit_design` |
 | `template_target` | Workspace-relative target template, e.g., `{OUT}`; must stay inside the workspace and must not be its root or overlap a read-only directory |
@@ -655,11 +680,17 @@ Declare top-level business configuration sections with `Plugin(config_sections=(
 | `command_requirements` | Workflow-specific external command requirements |
 | `runtime_config_keys` | Explicitly allowed non-secret scalar paths to write into runtime snapshot `plugin_options` |
 
+For Global, use canonical relative file paths such as `inputs/spec.md` in both `inputs` and `outputs`. Separate components with `/`. Avoid absolute paths, backslashes, `./`, `..`, repeated slashes, hidden components and top-level `guide_doc/`. After `--validate-plugin`, check `ListWorkflows` in Global. An invalid path can still make the catalog entry unavailable.
+
 For single-task startup, plugin-level dependencies are checked when the plugin is activated, and workflow dependencies are checked after selecting a workflow. Using only `AnalyzePPA` does not require Picker, while selecting `unit-design-tdd` checks for the `picker` console command. Global catalog discovery prechecks dependencies for every discovered workflow, marking unavailable entries even before a request selects one. Do not declare speculative PyPI versions for unverified tools; instead, verify actual console commands, version output, and subcommands required by the workflow.
 
-The `guide_doc_paths` and `skill_paths` of a workflow are appended to plugin-level resources only when that workflow is selected; duplicate declared paths are deduplicated. `template_dir` remains a workflow-exclusive resource because template rendering must remain consistent with the complete configuration entry for that run. Different Skill roots cannot contain Skills that would be copied to the same relative path within the same plugin; such target conflicts will cause startup failure rather than silently overwriting.
+A workflow's `guide_doc_paths` and `skill_paths` are appended to plugin-level resources only when that workflow is selected (duplicate paths are deduplicated); `template_dir` stays workflow-exclusive so template rendering matches the active workflow entry point. Different Skill roots cannot place Skills at the same relative path within a plugin—target collisions fail at startup instead of silently overwriting.
 
-All declared workflow configurations, guide_doc, templates, Skills, and assets must exist within `Plugin.root`, including symlink targets. Contributed guide_doc files with different contents at the same path cause startup to fail. A contributed document that matches a base document's path follows `guide_doc.core_copy_policy`; identical retained files can be reused. With `--no-use-skill`, the runtime skips Skill copying. Workflow prompts, tools, and Checkers must still support the same acceptance criteria without Skills. With `template_target`, the renderer processes only files supplied by the template, checking for overlaps with directories and wildcard patterns in `un_write_dirs` before writing. It can initialize an individually protected file with an extension inside the target. Extensionless paths are checked as directories for overlap. See [Template Files](04_template.md) for rendering and overwrite options.
+Keep these resource boundaries in mind:
+
+- **Root containment and doc conflicts**: All declared workflow configurations, `guide_doc`, templates, Skills, and assets must exist inside `Plugin.root` (including symlink targets). Contributed `guide_doc` files with differing content at the same path fail startup; files sharing a base document path follow `guide_doc.core_copy_policy` (no silent `override` unless explicitly configured, while identical retained files reuse idempotently).
+- **Optional Skills**: Plugin Skills are an optional accelerator—under `--no-use-skill`, Skill copying is skipped, so workflow prompts, tools, and Checkers must still support the full non-Skill path under the same acceptance criteria.
+- **Template target protection**: When `template_target` is set, the renderer writes only template-supplied files and checks for overlaps with `un_write_dirs` directories or wildcards before writing. Individually protected files with an extension inside the target can be initialized and then protected by the write policy; extensionless paths are checked as directories. See [Template Files](04_template.md) for rendering and overwrite options.
 
 `template_context_factory(cfg, base_context)` is called after merging at the final configuration layer, before stage and template rendering. It is suitable for selecting prompt variables, template filenames, and template content simultaneously based on already-parsed language, target platform, and other configurations. The return value must be a finite JSON mapping with non-empty string keys; the factory cannot override the core context. Dynamic values have higher priority than the static `template_overwrite` in the workflow YAML, but explicit `--template-cfg-override` can still override the final file render value.
 
@@ -700,7 +731,7 @@ python3 -m build ./ucagent/applications/DesignWithPPA
 
 The `vcdvcd` and `--no-deps` steps are specific to this example with the framework and its dependencies installed from the same checkout. For other plugins, install their own `pyproject.toml` dependencies and substitute the correct project paths. By default, `python3 -m build` builds an sdist and then a wheel from that sdist to avoid stale files from the checkout's `build/` cache. The default `uv build` process is equivalent. Avoid running only `python3 -m build --wheel` on a tree with old caches.
 
-Also verify the wheel outside the checkout. DesignWithPPA requires `UCAgent>=2.4.0,<3.0.0`. Set `UCAGENT_WHEEL` to the absolute path of the framework wheel under test that meets this constraint. If none is available, report source validation only.
+Also verify the wheel outside the checkout. Set `UCAGENT_WHEEL` to the absolute path of a framework wheel that meets the version constraint in DesignWithPPA’s `pyproject.toml`. If none is available, report source validation only.
 
 ```bash
 python3 -m venv /tmp/design-with-ppa-verify
@@ -765,14 +796,16 @@ When implementing DesignWithPPA's Python tests in batches, edit existing templat
 
 Fenced YAML in specification documents must be pre-validated with a real YAML parser. Natural language values containing colons, hashes, braces, templates, or other YAML syntax characters should be explicitly quoted; for example, `packing: "element k occupies bits [8*k+7:8*k+0]"`, to prevent colons from being parsed as new mappings. Do not treat Markdown text that "looks like YAML" as valid evidence; when a Check fails, fix the specific field and re-parse the entire fenced block.
 
-External tool dependencies should declare the real console command, version parameters, and required subcommands, returning a clear next step when missing, version mismatched, or subcommands unavailable. When using only Tools, do not load workflow-specific dependencies; only check capabilities when selecting the corresponding workflow. Temporary files generated by testing, transformation, and analysis should be managed by trusted Check/Complete child processes, with the stage LLM contacting only public source code languages, Python tests, and result summaries.
+External tool dependencies should declare the actual console command, version arguments, and required subcommands, returning a clear next step when missing, mismatched, or unavailable. Keep workflow-specific dependencies out of standalone Tool loading and check them only when the corresponding workflow is selected. Temporary files produced during testing, conversion, and analysis should be managed by trusted Check/Complete child processes so the stage LLM works only with public source languages, Python tests, and result summaries.
 
-Cleanup entry points provided by plugins are development convenience features and should not be relied upon to determine deletion scope based on Git status. Cleanup targets must be listed output, build, and cache directories within the plugin root, and should refuse to expand scope via coverable workspace or output parameters; tracked source files and user modifications to source files must remain unchanged. Before release, verify in a temporary directory that "target caches are deleted, unrelated files are retained, and paths outside the plugin root are not touched."
+Plugin cleanup entry points are development conveniences and must not rely on Git status to decide what to delete. Restrict cleanup targets to explicit output, build, and cache directories inside the plugin root, reject attempts to widen the scope via overridable workspace or output parameters, and leave tracked source files and local source edits untouched. Before release, verify in a temporary directory that target caches are removed, unrelated files remain intact, and paths outside the plugin root are never touched.
 
 ## Workflow workspace preparation
+
+For selected inputs, use `ctx.includes(path)` during layout discovery. `ctx.source_categories` maps relative source paths to file categories. Use `ctx.copy(source, destination)` so preparation can locate staged configuration files and verify the contents of selected non-`misc` inputs.
 
 `PluginWorkflow.prepare_workspace` optionally declares a callback that takes one `WorkspacePreparation` context. If supplied, `preparation_schema` must subclass `PreparationOptions` (strict Pydantic validation) and requires a callback. Global exposes the schema through `ListWorkflows`. When Global prepares a task with no hook, the runtime copies the supplied source workspace safely.
 
 The context supplies `source`, a fresh `workspace`, `dut_name`, validated `options`, `progress(text)`, `check_cancelled()`, and `run_command(argv, cwd=...)`. Use the context's `copy(source, destination)` for cancellable copying. Write only inside the destination, check cancellation in loops, and run child commands through the supplied runner. Raise an exception on failure. Preparation only creates the workspace; normal Check/Complete gates still apply.
 
-Global executes preparation asynchronously under the Super profile's timeout and resource budget. Make calls the same hook through `ucagent prepare-workspace`. See ToffeeUT's `prepare_toffee_workspace` and Formal's `prepare_formal` for examples. Test success, malformed options, source boundaries, failure, cancellation, and retry. See the [Global guide](../02_usage/13_global_agent.md) for operational behavior.
+Global executes preparation asynchronously under the Super profile's timeout and resource budget. `make init_Adder` uses `--source` and `--prepare-only` to create a numbered Single task and run the preparation hook. See ToffeeUT's `prepare_toffee_workspace` and Formal's `prepare_formal` for examples. Test success, malformed options, source boundaries, failure, cancellation, and retry. See the [Global guide](../02_usage/13_global_agent.md) for operational behavior.

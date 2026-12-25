@@ -13,7 +13,7 @@
 {% set _ = servers.update({server_name: {
   'type': 'remote', 'url': mcp_url, 'oauth': false, 'codemode': true,
   'timeout': {'execution': tool_timeout * 1000},
-  'headers': ({'Authorization': 'Bearer {env:UCAGENT_WORKER_MCP_TOKEN}'} if mcp_token else {})
+  'headers': ({'Authorization': 'Bearer {env:UCAGENT_SUB_MCP_TOKEN}'} if mcp_token else {})
 }}) %}
 {
   {% if vars.base_url %}

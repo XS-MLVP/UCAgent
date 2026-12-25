@@ -40,7 +40,7 @@ make formal_Adder ARGS="--backend blank --no-loop --mcp-server --mcp-server-port
 保持 UCAgent 运行。在另一个终端启动已配好模型的 Code Agent，并连接 `http://127.0.0.1:5000/mcp`；形式化检查可能耗时较长，按任务调整客户端超时。在 Docker 中使用 `docker exec -it ucagent-server bash` 进入同一个容器再启动 Code Agent：
 
 ```bash
-cd workspace/formal_Adder
+cd workspace/task-N@Adder@formal@formal
 ```
 
 支持 MCP 的客户端例如：
@@ -91,7 +91,9 @@ MCP Server 地址：`http://localhost:5000/mcp`，超时建议设置 300 秒以�
 
 ## 生成产物说明
 
-使用 Make 示例时，`{OUT}` 默认为仓库根目录下的 `workspace/formal_<DUT>/formal_test/`。以下文件随各阶段生成；`{OUT}/.formal_records.yaml` 保存规划、规格、运行记录和分析数据，派生文档及 SVA/Tcl 由工作流渲染。
+使用 Make 示例时，`{OUT}` 位于仓库根目录下的编号任务目录 `workspace/task-N@<DUT>@formal@formal/formal_test/`。以下文件随各阶段生成；`{OUT}/.formal_records.yaml` 保存规划、规格、运行记录和分析数据，派生文档及 SVA/Tcl 由工作流渲染。
+
+停止任务并备份结果后，在仓库根目录按[任务工作区清理规则](../../docs/content/02_usage/15_workspaces.md)删除整个任务。例如，`make clean_task-2@Adder@formal@formal WORKSPACE=workspace_B` 只删除 `workspace_B/task-2@Adder@formal@formal/`，其中包括 `formal_test/` 和本次任务的输入副本。
 
 ### 分析文档
 
@@ -141,7 +143,7 @@ make formal_Adder
 执行到脚本校验阶段后可查看 FormalMC 结果：
 
 ```bash
-cat workspace/formal_Adder/formal_test/tests/avis.log
+cat workspace/task-N@Adder@formal@formal/formal_test/tests/avis.log
 ```
 
 此 DUT 的规格要求 `sum` 保留完整的 `WIDTH` 位，而给定 RTL 的端口少一位。检查完整加法关系与进位边界，保留能够暴露该偏差的属性。示例不规定属性数量。
@@ -158,7 +160,7 @@ cp /path/to/MyDesignREADME.md examples/Formal/MyDesign/README.md
 make formal_MyDesign
 
 # 3. 查看生成的验证环境
-ls -la workspace/formal_MyDesign/formal_test/tests/
+ls -la workspace/task-N@MyDesign@formal@formal/formal_test/tests/
 ```
 
 目录名、`--dut` 和 RTL 顶层模块名须一致；`traffic/` 的规格只描述 `farm_control`，而 RTL 文件内没有 `module traffic`。若要验证农场控制器，另建输入目录，复制 `traffic.v` 并命名为 `farm_control.v`，以 `farm_control` 准备并启动独立任务。原样例保留其固定接口及验证意图；当前自动环境渲染使用 ANSI 端口声明，该样例的旧式端口声明需在另备输入中整理后再使用。

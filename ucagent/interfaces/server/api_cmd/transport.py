@@ -1,4 +1,4 @@
-"""Authenticated WebSocket relaying shared by CMD and Master Xpra routes."""
+"""HTTP workspace selection and authenticated WebSocket relaying for CMD and Master."""
 
 import asyncio
 import base64
@@ -10,7 +10,21 @@ import time
 from urllib.parse import urlsplit
 
 import aiohttp
+from fastapi import HTTPException
+from starlette.requests import HTTPConnection
 from starlette.websockets import WebSocketDisconnect
+
+
+def validate_workspace_selector(params):
+    """Reject a misspelled target before an operation can default to the host."""
+    if "sub_worspace" in params:
+        raise HTTPException(400, "Invalid workspace selector 'sub_worspace'. Use 'sub_workspace' instead.")
+
+
+async def validate_workspace_query(connection: HTTPConnection):
+    """Check page links as well as API requests before a browser can drop the selector."""
+    if connection.scope["type"] == "http":
+        validate_workspace_selector(connection.query_params)
 
 
 class XpraBrowserAccess:

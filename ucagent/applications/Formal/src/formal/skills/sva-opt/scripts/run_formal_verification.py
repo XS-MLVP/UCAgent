@@ -17,8 +17,8 @@ if _skill_root not in sys.path:
 
 import argparse
 from lib.formal_paths import FormalPaths
-from ucagent.util.log import str_error, str_info
-from lib.formal_tools import run_formal_verification, summarize_execution
+from ucagent.util.log import str_info
+from lib.formal_tools import load_records, render_formal_environment, run_formal_verification
 
 
 def main() -> None:
@@ -26,51 +26,20 @@ def main() -> None:
     parser.add_argument("-timeout", type=int, default=3600, help="Timeout in seconds")
     args = parser.parse_args()
 
-    paths = FormalPaths()
-    if paths.dut == "N/A":
-        print(str_error("Cannot determine DUT. Set DUT env var or ensure .formal_records.yaml exists."))
-        return
-
-    tcl_path = paths.tcl
-    if not os.path.exists(tcl_path):
-        result = str_error(
-            f"TCL script does not exist: {tcl_path}\n"
-            f"Please run env-gen first to generate {paths.dut}_formal.tcl"
-        )
-        print(result)
-        return
-
-
-
-    res = run_formal_verification(tcl_path, args.timeout)
+    try:
+        paths = FormalPaths()
+        render_formal_environment(paths, load_records(paths.records_yaml))
+        res = run_formal_verification(paths.tcl, args.timeout, paths=paths)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
     if not res["success"]:
-        if res["error"] and "not found" in res["error"]:
-            result = str_error(f"❌ '{res['error']}', please ensure the tool is installed and in your PATH")
-            print(result)
-            return
-        if res["error"] and "Timeout" in res["error"]:
-            result = str_error(
-                f"❌ Verification timed out (>{args.timeout}s). "
-                "Long runs are normal for Formal; increase timeout and wait longer before retrying."
-            )
-            print(result)
-            return
-        stderr = res.get("stderr", "")
-        stdout = res.get("stdout", "")
-        msg = f"❌ Formal verification execution failed: {res['error']}"
-        if stderr:
-            msg += f"\n--- STDERR ---\n{stderr[:1500]}"
-        if stdout:
-            msg += f"\n--- STDOUT ---\n{stdout[:1500]}"
-        result = str_error(msg)
-        print(result)
-        return
+        if "not found" in res["error"]:
+            parser.error("Verification could not start. Ask the operator to check the verification environment and retry.")
+        if "Timeout" in res["error"]:
+            parser.error(f"Verification timed out after {args.timeout}s. Increase -timeout and retry.")
+        parser.error(f"Verification failed: {res['error']}. Review {paths.log} and rerun Check.")
 
     parsed = res["parsed_log"]
-    if not parsed:
-        print(str_error("❌ Verification completed but no property results found in log"))
-        return
-
     lines = [
         f"✅ Execution completed, log: {res['log_path']}",
         "",

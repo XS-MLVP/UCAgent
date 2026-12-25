@@ -46,7 +46,7 @@ def test_bundled_config_resolves_with_the_real_cli(tmp_path, monkeypatch, profil
     assert args.applications == [f"rtl2spec:{profile}-design-document-fmagent"] and not args.plugin
     assert args.config == str(config_file)
     assert args.output == "outputs"
-    assert args.no_history and args.mcp_server_no_file_tools
+    assert args.no_history and args.mcp_server and not args.mcp_server_no_file_tools
     assert not Path(args.workspace).exists()
     project = "inputs/GenericBlock" if profile == "generic" else "third_party/XiangShan"
     (Path(args.workspace) / project).mkdir(parents=True)
@@ -212,6 +212,7 @@ def test_yaml_launch_initializes_a_real_agent(workspace, tmp_path, monkeypatch, 
     """Startup config reaches actual stages and tools without relying on environment defaults."""
     from conftest import RTL
     from ucagent.interfaces.cli.arguments import get_args
+    from ucagent.interfaces.server.api_mcp import _collect_mcp_tools
     from ucagent.runtime.host import RuntimeHost
     from ucagent import VerifyAgent
 
@@ -244,7 +245,8 @@ def test_yaml_launch_initializes_a_real_agent(workspace, tmp_path, monkeypatch, 
         assert len(agent.stage_manager.stages) == 5
         assert "WrongConfig" not in agent.get_default_system_prompt()
         assert "TestConfig" in agent.get_default_system_prompt()
-        tool = next(item for item in agent.test_tools if item.name == "RTL2SpecCommand")
+        tools = {t.name: t for t in _collect_mcp_tools(agent, no_file_ops=args.mcp_server_no_file_tools)}
+        tool = tools["RTL2SpecCommand"]
         assert tool.output_dir == "runs/from-config"
         action = "generic_evidence" if profile == "generic" else "evidence"
         result = tool._run(action, "Sbuffer", config="TestConfig")
@@ -258,6 +260,20 @@ def test_yaml_launch_initializes_a_real_agent(workspace, tmp_path, monkeypatch, 
             agent.tool_read_text.invoke({"path": name})
         passed, result = stage.do_check(is_complete=True)
         assert passed, result
+
+        # Managed Codex sessions rely on the workflow's MCP editor for drafting.
+        editor = tools["EditTextFile"]
+        draft = f"{args.output}/Sbuffer_design_document_zh.md"
+        content = "\n# Sbuffer\n\nDraft.\n"
+        editor.invoke({"path": draft, "content": content})
+        assert (workspace / draft).read_text() == content
+
+        source = ("inputs/Sbuffer/Sbuffer.sv" if profile == "generic"
+                  else "third_party/XiangShan/src/main/scala/Sbuffer.scala")
+        original = (workspace / source).read_bytes()
+        denied = editor.invoke({"path": source, "content": content})
+        assert "not allowed to write" in denied
+        assert (workspace / source).read_bytes() == original
     finally:
         host = RuntimeHost(agent)
         host.start()
@@ -315,3 +331,135 @@ def test_omitted_export_switch_defaults_on_and_reuse_needs_source(tmp_path):
     config.write_text(yaml.safe_dump(data))
     with pytest.raises(ValueError, match="source"):
         read_settings(config)
+
+
+def test_numbered_generic_resume_preserves_verified_evidence(tmp_path, monkeypatch):
+    """Resume only the declared task and refuse mismatched output or changed captured inputs."""
+    from contextlib import ExitStack
+    import json
+
+    from ucagent.interfaces.cli.arguments import get_args
+    from ucagent.interfaces.cli.options import parse_launch_options
+    from ucagent.launcher.plan import LaunchRequest
+    from ucagent.launcher.preparation import prepare_launch
+    from rtl2spec.generic_evidence import generate_generic
+    from rtl2spec.launch import generation_command
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    cfg = tmp_path / "run.yaml"
+    main(["--init", "generic", "--config", str(cfg)])
+    data = yaml.safe_load(cfg.read_text())
+    data["common"]["agent"]["backend"]["key_name"] = "blank"
+    cfg.write_text(yaml.safe_dump(data))
+    root = tmp_path / "generic-spec-workspace"
+    shutil.copytree(Path(__file__).resolve().parents[1] / "examples/GenericBlock", root / "inputs/GenericBlock")
+    (root / "unrelated.txt").write_text("preserve")
+    (root / "task-4@Other@rtl2spec@generic-design-document").mkdir()
+
+    def resolve(command):
+        """Use the same CLI parsing and preparation as UCAgent without creating a model."""
+        request = LaunchRequest(**parse_launch_options(get_args(command[4:])))
+        with ExitStack() as cleanup:
+            prepared, _, _ = prepare_launch(request, cleanup=cleanup)
+            return Path(prepared.workspace)
+
+    command = build_command(cfg)
+    assert command[command.index("--source") + 1] == str(root)
+    task = resolve(command)
+    assert task.name == "task-5@GenericBlock@rtl2spec@generic-design-document"
+    assert not (task / "unrelated.txt").exists()
+    assert not (task / "task-4@Other@rtl2spec@generic-design-document").exists()
+    generate_generic(task, "GenericBlock", "Generic")
+    info = {"workflow_ref": "rtl2spec:generic-design-document", "dut_name": "GenericBlock",
+            "stages_info": {"0": {"is_completed": False}}, "all_completed": False}
+    (task / ".ucagent/ucagent_info.json").write_text(json.dumps(info))
+    data["rtl2spec"]["workspace"] = str(task)
+    cfg.write_text(yaml.safe_dump(data))
+    execution, ref, resume = generation_command(cfg, prepare=True)
+    assert execution == task and ref == info["workflow_ref"]
+    assert "--source" not in resume and "--no-history" not in resume
+    assert resolve(resume) == task
+    assert not list(task.glob("task-*"))
+    data["rtl2spec"]["output"] = "another"
+    cfg.write_text(yaml.safe_dump(data))
+    with pytest.raises(ValueError, match="original task"):
+        build_command(cfg)
+    data["rtl2spec"]["output"] = "outputs"
+    cfg.write_text(yaml.safe_dump(data))
+    (task / "inputs/GenericBlock/GenericBlock.sv").write_text("module GenericBlock; endmodule\n")
+    with pytest.raises(ValueError, match="source changed"):
+        resolve(resume)
+    assert (task / "outputs/evidence/manifest.json").is_file()
+
+
+def test_xiangshan_preparation_preserves_local_git_submodules(workspace, tmp_path):
+    """Recreate a clean local checkout with nested submodules and no shared output cache."""
+    from rtl2spec.evidence import source_state
+    from rtl2spec.launch import generation_command
+
+    def git(root, *args):
+        """Create local Git fixtures without configured user details or remote connections."""
+        subprocess.run(["git", "-C", root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                        "-c", "protocol.file.allow=always", *args], capture_output=True, check=True)
+
+    source = workspace / "third_party/XiangShan"
+    child = tmp_path / "sub"
+    nested = tmp_path / "child"
+    for repo in (child, nested):
+        repo.mkdir()
+        git(repo, "init", "-q")
+        (repo / "source.scala").write_text("class Helper\n")
+        git(repo, "add", ".")
+        git(repo, "commit", "-qm", "Initial")
+    for repo, dependency, name in ((child, nested, "nested"), (source, child, "sub one")):
+        git(repo, "submodule", "add", "-q", str(dependency), name)
+        git(repo, "commit", "-qm", "Add dependency")
+    git(source, "submodule", "update", "--init", "--recursive")
+    before = source_state(workspace)
+    config = tmp_path / "run.yaml"
+    main(["--init", "xiangshan", "--config", str(config)])
+    data = yaml.safe_load(config.read_text())
+    data["rtl2spec"]["workspace"] = str(workspace)
+    config.write_text(yaml.safe_dump(data))
+    task, _, _ = generation_command(config, prepare=True)
+    assert source_state(task)["commit"] == before["commit"]
+    assert len(source_state(task)["submodules"].splitlines()) == 2
+    assert (task / "third_party/XiangShan/sub one/nested/source.scala").read_text() == "class Helper\n"
+    assert not (task / ".cache").exists()
+    assert source_state(workspace) == before
+    (source / "src/main/scala/Sbuffer.scala").write_text("class Changed\n")
+    with pytest.raises(RuntimeError, match="dirty"):
+        generation_command(config, prepare=True)
+
+
+def test_generic_resume_with_implicit_output(tmp_path, monkeypatch):
+    """The default resolved on first launch authorizes only matching unfinished evidence."""
+    from contextlib import ExitStack
+    import json
+    from ucagent.interfaces.cli.arguments import get_args
+    from ucagent.interfaces.cli.options import parse_launch_options
+    from ucagent.launcher.plan import LaunchRequest
+    from ucagent.launcher.preparation import prepare_launch
+    from rtl2spec.generic_evidence import generate_generic
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    ref = "rtl2spec:generic-design-document"
+    source = tmp_path / "source"
+    shutil.copytree(Path(__file__).resolve().parents[1] / "examples/GenericBlock", source / "inputs/GenericBlock")
+    root = tmp_path / "tasks"
+    for launch in (True, False):
+        args = [str(root), "GenericBlock", "--application", ref, "--backend", "blank"]
+        if launch:
+            args.extend(["--source", str(source)])
+        request = LaunchRequest(**parse_launch_options(get_args(args)))
+        with ExitStack() as cleanup:
+            prepared, _, _ = prepare_launch(request, cleanup=cleanup)
+        assert prepared.output == "output"
+        if launch:
+            root = Path(prepared.workspace)
+            generate_generic(root, "GenericBlock", "Generic", prepared.output)
+            (root / ".ucagent/ucagent_info.json").write_text(json.dumps({
+                "workflow_ref": ref, "dut_name": "GenericBlock",
+                "stages_info": {"0": {"is_completed": False}}, "all_completed": False}))
+        else:
+            assert Path(prepared.workspace) == root

@@ -43,7 +43,7 @@ def test_upsert_preserves_other_blocks_prose_crlf_and_is_idempotent(project, wri
     """A repeated batch is a no-op; updating one list preserves unrelated text byte-for-byte."""
     path = project / 'ut_project/docs/spec/design/Block.md'
     data = read_spec(path, 'design', 'Block')
-    original = path.read_text().replace('requirements:', 'notes: "Keep  exact quoting" # comment\nrequirements:')
+    original = path.read_text().replace('\nrequirements:', '\nnotes: "Keep  exact quoting" # comment\nrequirements:')
     original += '\n## Commentary\n\nKeep this discussion.\n\n```yaml\nkind: design\ndut: Other\nrequirements: []\n```\n'
     path.write_bytes(original.replace('\n', '\r\n').encode())
     row = {**data['requirements'][0], 'statement': 'An explicitly amended requirement'}
@@ -62,7 +62,7 @@ def test_upsert_preserves_other_blocks_prose_crlf_and_is_idempotent(project, wri
 
 
 @pytest.mark.parametrize('kind,updates,section,expected', [
-    ('verification', [{'section': 'behavior_matrix', 'items': [{'scenario': 'S1', 'outcome': 'reply', 'status': 'planned'}]}], 'behavior_matrix', 1),
+    ('verification', [{'section': 'behavior_matrix', 'items': [{'id': 'M1', 'checkpoint': 'C1', 'scenario': 'S1', 'outcome': 'reply', 'status': 'planned'}]}], 'behavior_matrix', 1),
     ('line_map', [{'section': 'sources', 'items': [{'path': 'inputs/interface.md', 'lines': [{'start': 1, 'end': 3, 'checkpoint': 'C1'}]}]}], 'sources', 1),
     ('static_review', [{'section': 'sources', 'items': [{'path': 'inputs/Block.sv', 'review': 'Inspected fixture'}]}, {'section': 'candidates', 'items': []}], 'sources', 1),
     ('stage_evidence', [{'section': 'reviews.random', 'fields': {'source': 'inputs/interface.md', 'observation': 'Reviewed deterministic scenario', 'next_action': 'Keep directed cases'}}, {'section': 'reviews.random.strategies', 'items': [{'scenario': 'S1', 'status': 'not-applicable', 'reason': 'Exhaustive one-bit domain'}]}], 'reviews', 1),

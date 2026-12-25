@@ -8,8 +8,9 @@ import json
 from pathlib import Path
 
 from ...workspace.paths import local_path
+from ...workspace.pdf_documents import validate_pdfs
 from ...workspace.project_setup import line_map_documents, original_documents
-from ...workspace.specifications import read_spec
+from ...workspace.specifications import matrix_cells
 from ...workspace.source_review import source_review
 
 
@@ -49,6 +50,9 @@ def _group_failure(ctx, requirements):
                 f"行为族 {row['id']} 的 requirements 引用了设计契约中不存在的要求编号，或没有列出任何要求；"
                 "这样该组无法说明它负责哪些要求。",
                 "只引用 design 契约 requirements 中已声明的编号，并至少列出一条要求。")
+        if assigned.intersection(members) or len(set(members)) != len(members):
+            return ctx.failure('UT_BEHAVIOR_GROUPS_INVALID', f"{row['id']} 重复归类了功能点。",
+                               '每个 FC 只在一个 FG 的 requirements 中登记一次。')
         assigned.update(members)
     missing = sorted(set(requirements) - assigned)
     if missing:
@@ -122,6 +126,7 @@ def _inventory(ctx):
             f"输入清单 {rel} 没有以对象形式记录 documents 和 rtl 路径，无法确定来源审阅的范围。",
             "重新调用 UTProject(action='inspect')，生成同时包含 documents 和 rtl 的清单。",
             artifact=rel)
+    validate_pdfs(ctx.workspace, value)
     return value, None
 
 
@@ -157,6 +162,8 @@ def _associations(ctx, documents, inventory, review):
                                     "end": segment.get("end"), "reason": segment.get("reason")})
                 else:
                     links.add(segment.get("checkpoint"))
+    for pdf, entry in inventory.get("pdf_text", {}).items():
+        mapped[local_path(ctx.workspace, pdf).resolve()] = mapped[local_path(ctx.workspace, entry["text"]).resolve()]
     pending_requirements, unmapped_confirmed = [], []
     for identifier, requirement in ctx.requirements.items():
         basis = requirement.get("basis")
@@ -167,7 +174,6 @@ def _associations(ctx, documents, inventory, review):
             continue
         links = mapped.get(local_path(ctx.workspace, source).resolve())
         if links is None:
-            # Non-text sources (e.g. a PDF) have no physical line-map obligation.
             unmapped_confirmed.append({"requirement": identifier, "source": requirement.get("source")})
             continue
         if not any(row['requirement'] == identifier and row['id'] in links for row in ctx.design['checkpoints']):
@@ -228,7 +234,8 @@ def requirements(ctx):
             f"设计规格 {design_rel} 是空文件，没有任何规划内容可供后续阶段引用。",
             "先写入规划内容，再检查本阶段。",
             artifact=design_rel)
-    return ctx.success(design_spec=design_rel)
+    scope = {key: inputs[key] for key in ("outside_review_count", "outside_review_files") if key in inputs}
+    return ctx.success(design_spec=design_rel, **scope)
 
 
 def dut(ctx):
@@ -288,7 +295,7 @@ def line_map(ctx):
     if failure:
         return failure
     documents = original_documents(ctx.workspace, ctx.layout, inventory["documents"])
-    if not line_map_documents(documents):
+    if not line_map_documents(documents, inventory):
         return ctx.failure(
             "UT_LINE_MAP_NO_DOCUMENTS",
             "输入清单已盘点，但没有可逐行映射的文本资料；没有原文就无法做行映射，也不能声称映射已经完成。",
@@ -311,7 +318,7 @@ def specification_review(ctx):
     if failure:
         return failure
     documents = original_documents(ctx.workspace, ctx.layout, inventory["documents"])
-    needs_mapping = bool(line_map_documents(documents))
+    needs_mapping = bool(line_map_documents(documents, inventory))
     if failure := _group_failure(ctx, ctx.requirements):
         return failure
     if failure := _checkpoint_failure(ctx):
@@ -340,54 +347,13 @@ def refine(ctx):
     """Check that the outcome matrix covers every scenario with a supported disposition."""
     verification_rel = ctx.layout["verification_spec"]
     scenarios = ctx.scenarios
-    matrix = read_spec(ctx.root / verification_rel, "verification", ctx.dut).get("behavior_matrix")
-    if not isinstance(matrix, list) or not matrix:
-        return ctx.failure(
-            "UT_REFINE_MATRIX_INVALID",
-            "验证规格没有 behavior_matrix，或它不是数组；缺少按场景和响应结果列出的矩阵，就无法逐项安排"
-            "必测情况。",
-            f"在 {verification_rel} 中按场景和响应结果写一行，状态用 planned/gap/na/out-of-domain；"
-            "planned 只是计划，不是 PASS；格式见 guide_doc/ut_contracts.md。",
-            artifact=verification_rel)
-    covered, cells = set(), set()
-    for row in matrix:
-        if (not isinstance(row, dict) or row.get("status") not in {"planned", "gap", "na", "out-of-domain"}
-                or row.get("scenario") not in scenarios):
-            return ctx.failure(
-                "UT_REFINE_MATRIX_INVALID",
-                "behavior_matrix 有单元格引用了未声明的场景，或状态不在 planned/gap/na/out-of-domain 中；"
-                "这样的单元格无法对应到场景义务。",
-                f"在 {verification_rel} 中使用已声明的场景 id，并从 planned/gap/na/out-of-domain 中选择状态。",
-                artifact=verification_rel)
-        if not isinstance(row.get("outcome"), str) or not row["outcome"].strip():
-            return ctx.failure(
-                "UT_REFINE_MATRIX_INVALID",
-                "behavior_matrix 有单元格没有写响应结果；没有结果名称时，这一格无法说明对应哪一类响应。",
-                f"在 {verification_rel} 中写明每个单元格覆盖的响应结果，不要留空或用未命名的兜底。",
-                artifact=verification_rel)
-        if row["status"] != "planned" and not (isinstance(row.get("reason"), str) and row["reason"].strip()):
-            return ctx.failure(
-                "UT_REFINE_MATRIX_INVALID",
-                "状态为 gap/na/out-of-domain 的矩阵单元格缺少 reason；没有理由就无法区分暂缺、不适用和"
-                "超出范围，缺口可能被当成已处置。",
-                f"在 {verification_rel} 中写明缺少什么、打算如何补齐，或说明排除它的范围依据。",
-                artifact=verification_rel, observed={"scenario": row["scenario"], "status": row["status"]})
-        cell = (row["scenario"], row["outcome"])
-        if cell in cells or (row["status"] == "planned" and scenarios[row["scenario"]]["status"] != "active"):
-            return ctx.failure(
-                "UT_REFINE_MATRIX_INVALID",
-                f"矩阵单元格 {list(cell)} 重复，或场景 {row['scenario']} 不是 active 却被标为 planned；"
-                "重复会重复计数，未激活场景的 planned 会冒充已有计划。",
-                "删除重复单元格，并且只在场景状态为 active 时把该格标为 planned。",
-                artifact=verification_rel, observed={"cell": list(cell)})
-        cells.add(cell)
-        covered.add(row["scenario"])
-    uncovered = sorted(set(scenarios) - covered)
-    if uncovered:
-        return ctx.failure(
-            "UT_REFINE_MATRIX_INVALID",
-            f"以下场景没有出现在 behavior_matrix 中：{uncovered}；未列入矩阵的场景不会被安排，可能整轮漏跑。",
-            f"在 {verification_rel} 中为每个场景补一个结果单元格，或写明有依据的范围处置。",
-            artifact=verification_rel, observed={"missing_scenarios": uncovered[:12]})
+    if failure := _group_failure(ctx, ctx.requirements) or _checkpoint_failure(ctx):
+        return failure
+    try:
+        cells = matrix_cells(ctx.root, ctx.dut, scenarios, ctx.design)
+    except ValueError as error:
+        return ctx.failure('UT_REFINE_MATRIX_INVALID', str(error),
+                           f'按 guide_doc/ut_contracts.md 修正 {verification_rel} 的矩阵及检查点引用。',
+                           artifact=verification_rel)
     return ctx.success(verification_spec=verification_rel,
                        scenarios=len(scenarios), cells=len(cells))

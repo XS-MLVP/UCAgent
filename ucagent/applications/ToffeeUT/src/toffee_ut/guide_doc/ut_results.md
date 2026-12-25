@@ -17,6 +17,8 @@ teardown，manifest.json 列真实覆盖产物。总日志、JUnit 和覆盖网�
 `RunToffee` 在 `coverage_reports` 中返回实际生成的覆盖报告路径，例如 `functional`、`html`、`vendor_html` 或 `native_viewers`。完成写入并归属本节点的波形才记入 `cases.json`，按 `guide_doc/ut_waveform.md` 查询。
 `uncertain` 最多列出 12 个证据不足的节点及原因。`uncertain_total` 给出总数，完整明细见同轮 `cases.json`。
 
+分批运行时，`Check` 列出当前场景，`missing_cells` 指出其中尚未比较的必验项。按 `guide_doc/ut_contracts.md` 核对 `ut_check` 的矩阵 id，在 `cases.json` 对应节点的 `phases.call.comparisons` 查看结果。同一场景可由多个节点共同完成；已比较的 FAIL 保留，首错挡住的其他必验项可另用节点补测。
+
 在 `cases.json` 的出错阶段查 `captured_diagnostics`，可看到该阶段捕获的 stdout、stderr 和日志。`original_chars`、`retained_chars`、`truncated` 表明该段是否截断，`omitted_sections`、`omitted_chars` 表明另有多少段和字符被省略。引用首错时写明看到的内容及缺口；日志中的预期值、完成提示或种子声明不能替代独立比较和观察。成功用例也可能有日志，没有输出不能推出没有行为。
 
 | 判定 | 处置 |
@@ -62,7 +64,7 @@ Markdown 正文就应能了解复现条件、指出首错、决定谁做什么�
 分类取 `rtl`、`verification`、`unconfirmed`、`out-of-domain` 或 `ruled-out`；没有足够
 证据时保留原失败和 `unconfirmed`，不能用分类代替根因确认。`rtl` 还须指向 confirmed
 `requirement`，按 `guide_doc/ut_waveform.md` 为**每个**失败节点引用同 run、同 DUT 的
-原始波形、关键事件的时间与信号取值及分析。setup/teardown 设施错误不能分类为 RTL；已知验证
+原始波形、关键事件的窗口、时间与信号取值及分析。发布工具自动在报告里添加定位链接，保留核对过的信号、窗口和游标，不手写查看链接。setup/teardown 设施错误不能分类为 RTL；已知验证
 错误必须修复并复验。复验记录不改原始判定、也不自动关闭。操作者确认关闭时保留整例原件，
 将整个 CASE 目录移到 `docs/bugs/closed/`；历史 closed 不抵当前失败。
 
@@ -175,118 +177,156 @@ next_action: 验证侧对齐本节点两个出队握手与 monitor 样本，以�
 
 首次调用 `UTProject(action="export_case", report="docs/bugs/open/BUG-001-CASE-001-短背压后第二条重复/report.md", markdown=...)`，把上例这种完整 Markdown（含 `kind: issue`）传入 `markdown`，不要先建目标目录或写 `report.md`。正式 `docs/bugs/open/`、`docs/bugs/closed/` 中的材料通过专用工具发布和复核；通用文件工具拒绝修改或清空原件。只传 `report` 可复核已发布的材料，不重写。给设计直接发送返回的 CASE 目录：`report.md` 链接本例 `original.log` 和原波形（如有）。波形未登记、已缺失、已采集但未分析、来自其他运行或不适用，须分别说明；不拿日志代替采样沿。机器回执只留在工程 `results/`。
 
-`UTProject(action="summary")` 在 `docs/README.md` 逐例链接在册报告，例如 `[BUG-001-CASE-001：短背压后第二条重复](bugs/open/BUG-001-CASE-001-短背压后第二条重复/report.md)`。人工说明补充范围和下一步，不需再维护一份失败清单。若任务启用了后续处理，按 `guide_doc/ut_bug_review.md` 使用 `ReviewUTCase` 把验收后的记录追加到本例目录。已存在的历史报告和交付不得覆盖；若工具提示归属冲突，请操作者裁定。
+`UTProject(action="summary")` 在 `docs/Report.md` 逐例链接在册报告，例如 `[BUG-001-CASE-001：短背压后第二条重复](bugs/open/BUG-001-CASE-001-短背压后第二条重复/report.md)`。无需手工再维护失败清单。若任务启用了后续处理，按 `guide_doc/ut_bug_review.md` 使用 `ReviewUTCase` 把验收后的记录追加到本例目录。已存在的历史报告和交付不得覆盖；若工具提示归属冲突，请操作者裁定。
+
+## 可选的跨 CASE 联合分析（RCA）
+
+每份 CASE 都要能独立阅读、复现与复验，保留第 9–11 节的本例分析和不确定性。有值得联合排查的线索时，可在 `docs/bugs/<DUT>-root-causes.md` 补充假设。只引用当前全量已发布的开放功能 FAIL（`rtl` 或 `unconfirmed`），每条假设至少关联两个不同 CASE。`id` 使用唯一的 `RCA-` 编号。`evidence` 写支持与冲突证据或证据边界，`next_action` 给出区分其他解释的实验。
+
+以下是假设 Queue 另有一个长背压失败时的完整附录：
+
+~~~markdown
+
+# Queue 跨例排查假设
+
+```yaml
+kind: rca
+dut: Queue
+run: results/toy-queue
+hypotheses:
+  - id: RCA-REPEAT
+    related_cases: [BUG-001-CASE-001, BUG-001-CASE-002]
+    hypothesis: 背压解除后 monitor 可能重复消费了同一次出队。
+    evidence: 短、长背压两例第二次都读到第一笔值；尚缺独立引脚观察，不能排除 DUT 重发。
+    next_action: 分别对齐两次出队握手的引脚和 monitor 样本；若引脚已重复，转查读指针。
+```
+~~~
+
+假设可以拆分或撤销，不改变逐例判定、验证进度和复验状态，也不据此统计独立缺陷。无联合线索无需建文件。`summary` 会提示并略过过期或无效的关联；更新附录后重新汇总即可。
 
 ## 生成交付报告
 
-`docs/README.md` 是交付入口，`docs/delivery-summary.json` 保存机器摘要。调用 `UTProject(action="summary")` 从当前有效全量更新两者。
-人工说明写在生成区外，先写可交付什么、哪些条件仍未达到，再链接到对应问题与
-原件。从报告出发，`bugs/open/` 指向详细分析，`../results/` 指向同轮证据。保留工具的
-机器产物和链接；不要在正文粘贴全量 JSON、原始日志、收据或手写生成区。
+`docs/Report.md` 是交付入口，`docs/delivery-summary.json` 保存机器摘要。首次由 `UTProject(action="scaffold")` 从模板创建报告骨架，调用 `UTProject(action="summary")` 根据当前有效全量生成完整章节和链接。不要手写或改写报告里的统计、状态和结构化结论；补充必要事实时维护对应规格、审阅或逐例问题记录，再重新汇总。从报告出发，`bugs/open/` 指向逐例分析，`../results/` 指向同轮证据。
+
+FG / FC / CK 主表每个 CK 一行，展开看场景、必验项及实际比较节点。`progress` 按本轮有原生比较的唯一矩阵 id 数除以 `planned` 总数；同一项重复执行只计一次，有 FAIL 就保留 FAIL。缺比较记为 `MISSING`；没有计划项时进度显示 `—`。Toffee 列链接同轮覆盖报告，`unhit` 表示该关联没有有效命中。
+
+只有 `na` 或 `out-of-domain` 的 CK 显示 `EXCLUDED`。其余 CK 中，实际比较失败优先；依据或比较未确认记 `UNCERTAIN`，缺比较、缺必需覆盖或仍有 `gap` 记 `INCOMPLETE`。若同一场景的原生功能用例在正文失败，却没有失败的矩阵单元，相关 CK 不能仅凭其他比较通过就判 PASS。按 `checkpoints_for_review` 查看表中链接和 `unmapped_failures`，核对逐笔判据及复现条件。场景关联只提示复核，不把该失败归给任一单元。
 
 核对失败清单：每个失败都能按 run/nodeid 找到问题正文，反向也能回到该节点的真实阶段
 和诊断。未归因、未执行和出域的项如实列出；未归因失败不因汇总或合并而消失。失败节点
-数、问题文档数和独立根因数不是同一个数。总数区分全体、非 selftest 功能候选和 selftest；
+数、问题文档数和独立根因数不是同一个数。引用 `summary` 的 `case_counts`，分别核对全体 `all`、功能候选 `functional` 和设施自检 `selftest`；
 一个 case 可对应多个场景，不按场景行数累计通过。合同里的 stimulus/expected/oracle/
 completion、标签和 call 通过不能证明已实际比较或逐条结清；请求与声明的种子不证明原生
 种子生效。功能覆盖命中不能代替此类证明，first/last metadata 也不是完整的逐例归因。
 
-生成区的 Scope and evidence gaps 还会单列当前 active 场景下 behavior_matrix 中仍为 gap 的
-必验结果域；Bug / issue records 会单列与正式 full 同源、同构建、同种子的定向 FAIL 冲突。
-这两类内容使 Delivery status 不能为 PASS：先补足必验缺口或按提示取得覆盖同一选择的新
+生成区的“验证范围与证据缺口”单列 active 场景下的 `gap` 和缺少本轮 `ut_check` 比较的 `planned` 单元；“Bug 与逐例问题记录”单列与正式 full 同源、同构建、同种子的定向 FAIL 冲突。
+这两类内容使交付状态不能为 PASS：先补足必验缺口或按提示取得覆盖同一选择的新
 full，再重新 summary。定向结果不并入 full 计数，也不能替代全量选择；无关的定向 PASS 不
 要求重跑全量。
 
-例如，上述 Queue 在交付入口的人工说明可以只写：「背压恢复后的第二次出队尚不能验收。
-短背压、长背压的比较器都记到重复值。BUG-001 下 CASE-001、CASE-002 两篇报告分别记录自己的复现和首错。验证侧先核对引脚和 monitor；根因数待定。」
+如果需要补充 Queue 的失败范围，分别更新验证规格中的场景、`docs/bugs/open/` 中的逐例报告和当前审阅，再调用 `UTProject(action="summary")`。不要在 `docs/Report.md` 另写手工统计或平行的失败清单。
 
 下面是另一份**合成输入**的完整交付入口：Block 的一个用例通过，但 R1 仅有推断依据，且缺少功能覆盖报告，
 所以整体验收仍是 INCOMPLETE。生成区由 `summary` 写入，不是待填写的模板。这里的路径和数据是合成示例，实际任务应跟随本次工具生成的链接。
 
 ````markdown
 
-# Block 验证报告
-
-## 当前结论
-
-返回值用例在当前判据下通过；但输入与输出应保持一致这一规则尚未经接口负责人确认。
-验证侧需取得 R1 的独立依据后再核对该判据，并在新全量中补齐功能覆盖报告。当前没有失败节点，不建空的问题报告。
+# Block 单元验证报告
 
 <!-- toffee-ut-summary:start -->
 
-## ToffeeUT result
+## ToffeeUT 验证结果
 
-**Delivery status: INCOMPLETE**
+**交付状态：INCOMPLETE**
 
-- Run: [results/synthetic](../results/synthetic)
-- Full selection: true; requested seed: 17
-- Full machine evidence: [delivery-summary.json](delivery-summary.json)
+- 本轮运行：[results/synthetic](../results/synthetic)
+- 全量选择：true；请求种子：17
+- 工作区说明：[README.md](../../README.md)
+- 机器摘要：[delivery-summary.json](delivery-summary.json)
 
-Counts are exact pytest nodeids. Non-selftest means functional-candidate selection, not proof of implementation or checking. Exit code 0 and coverage hits are not hardware PASS.
+用例按 pytest 精确节点 ID 统计。功能候选的筛选标签不证明已实现或已检查。退出码为 0、覆盖点命中或流程完成都不代表 DUT 硬件验收通过。
 
-| Case population | Total | Raw outcomes |
+| 用例范围 | 总数 | 原始结果 |
 |---|---:|---|
-| all | 1 | PASS: 1 |
-| functional | 1 | PASS: 1 |
-| selftest | 0 | — |
+| 全部用例 | 1 | PASS: 1 |
+| 功能候选 | 1 | PASS: 1 |
+| 设施自检 | 0 | — |
 
-### Scope and evidence gaps
+### FG / FC / CK 验证进度
 
-- Unconfirmed requirements: R1
+FG：1；FC：1；CK：1 （UNCERTAIN: 1）。
 
-Functional coverage target met: false. Native coverage required: false; review state: not&#95;required.
+**已比较：1 / 1 个计划项（100.00%）** · PASS: 1。每个矩阵项只计一次，失败项仍计入。
 
-| Native metric | Collection | Hit / found | Zero points | Raw | Effective | Justified | Optional gaps | Target |
+| FG | FC | CK | 检查内容 | 已比较 / 计划 | 结果 | Toffee 覆盖 | 失败 CASE |
+|---|---|---|---|---:|---|---|---|
+| G1 | R1 | C1 | Compare with input | 1 / 1 | UNCERTAIN | — | — |
+
+<details><summary>C1 · PASS: 1</summary>
+
+| 场景 | 矩阵项 | 检查内容 | 计划状态 | 比较结果 |
+|---|---|---|---|---|
+| S1 | M1 | identity | planned | [C1](#case-1): PASS |
+
+</details>
+
+### 验证范围与证据缺口
+
+- 依据未确认的需求: R1
+
+Toffee 功能覆盖率：—。覆盖检查达标：false。原生覆盖是否必需：false；审阅状态：not&#95;required。
+
+| 原生指标 | 采集状态 | 命中 / 总数 | 零命中点 | 原始覆盖率 | 有效覆盖率 | 有依据排除 | 可选缺口 | 目标 |
 |---|---|---:|---:|---:|---:|---:|---:|---|
-| line | not&#95;collected | 0 / 0 | 0 | — | — | 0 | 0 | — |
-| branch | not&#95;collected | 0 / 0 | 0 | — | — | 0 | 0 | — |
-| toggle | not&#95;collected | 0 / 0 | 0 | — | — | 0 | 0 | — |
+| 行覆盖 | not&#95;collected | 0 / 0 | 0 | — | — | 0 | 0 | — |
+| 分支覆盖 | not&#95;collected | 0 / 0 | 0 | — | — | 0 | 0 | — |
+| 翻转覆盖 | not&#95;collected | 0 / 0 | 0 | — | — | 0 | 0 | — |
 
-### Scenario-to-case traceability
+### 场景与用例追溯
 
-Each row is a planned contract. Matches are non-selftest cases with a tagged, passed/failed call phase, not proof of native execution or field checking. Raw outcomes are not requirement verdicts; rows can share nodeids.
+每行对应一个计划合同。关联项是带场景标签且 call 阶段通过或失败的非自检用例，并不证明 DUT 已原生执行或检查了每个字段。原始用例结果不等于需求结论，同一用例可关联多个场景。
 
-Maintained contracts: [design](spec/design/Block.md); [verification](spec/verification/Block.md); [manual reviews](reviews).
+维护中的合同：[设计规格](spec/design/Block.md)；[验证计划](spec/verification/Block.md)；[人工审阅](reviews)。
 
-| Scenario | Requirement / basis | Source | Scope / reason | Call-phase cases | Raw outcomes |
+| 场景 | 需求 / 依据 | 来源 | 范围 / 原因 | call 阶段用例 | 原始结果 |
 |---|---|---|---|---|---|
 | S1 | R1 / inferred | [inputs/interface.md&#35;identity](../../inputs/interface.md#identity) | active | [C1](#case-1) | PASS: 1 |
 
-### Bug / issue records
+### Bug 与逐例问题记录
 
-Failed case count: 0. Current-run issue record count: 0. Independent root-cause count: not established. Each current failure needs its own CASE report.
+失败用例数：0；本轮问题记录数：0。
 
-### Detailed cases
+### 逐例运行详情
 
-Look up the exact nodeid in [cases.json](../results/synthetic/cases.json) for full phase fields, capture text and truncation counts. Scenario tags refer to the planned contracts above. Implementation status, accepted stimulus, actual comparisons and per-UID completion are not established by this run receipt. Captured messages are not parsed into comparisons, completion or effective seed evidence. Waveform links do not prove analysis or continued file availability.
+按精确 nodeid 在 [cases.json](../results/synthetic/cases.json) 中查看完整阶段字段、采集文本和截断计数。场景标签引用上方计划合同。本轮回执不证明实现状态、判据独立性、激励已接受或逐 UID 义务已完成。采集消息不会被解析为比较、完成状态或有效种子证据。波形链接也不证明波形已分析或文件仍可用。
 
 <a id="case-1"></a>
 
 <details><summary>C1 · PASS · testbenches/block/tests/test&#95;contract.py::test&#95;value&#91;param&#93;</summary>
 
-- selftest: false; roles: api; scenario tags: S1
-- declared_native_seed: 17; effective native seed: not proved by receipt.
-- Native DUT: class: DUTBlock; source: /work/ut&#95;project/dut/Block/&#95;&#95;init&#95;&#95;.py; matching build IDs: synthetic-build
+- 设施自检：false；角色：api；场景标签：S1
+- 声明的原生种子：17；回执未证明实际生效的原生种子。
+- 原生 DUT：class: DUTBlock; source: /work/ut&#95;project/dut/Block/&#95;&#95;init&#95;&#95;.py；匹配的构建 ID：synthetic-build
 
-| Phase | Outcome | Duration (s) | wasxfail |
+| 阶段 | 结果 | 耗时（秒） | wasxfail |
 |---|---|---:|---|
 | setup | passed | 0.01 | not recorded |
 | call | passed | 0.01 | not recorded |
 | teardown | passed | 0.01 | not recorded |
 
-**call — runtime captured diagnostics, not independent proof:** 1 retained sections; omitted_sections: 0; omitted_chars: 0.
-First section preview (Captured stdout call; retained/original chars: 13/13; truncated at capture: false): runtime note<br>
+**call 阶段运行时采集诊断，不构成独立证明：**保留 1 个片段；省略片段数：0；省略字符数：0。
+首个片段（Captured stdout call；保留/原始字符数：13/13；采集时截断：false）：runtime note<br>
 
 </details>
 
-### Run provenance and original artifacts
+### 运行来源与原始产物
 
-- Recorded runtime: python: /runtime/bin/python; toffee&#95;version: synthetic
-- Recorded selection: keyword: ; markers: ; targets: testbenches/block/tests
-- Recorded exit code: 0 (not a hardware verdict)
-- Source-map identity: files: 3; sha256: synthetic-source-map-digest
+- 记录的运行环境：python: /runtime/bin/python; toffee&#95;version: synthetic
+- 记录的用例选择：keyword: ; markers: ; targets: testbenches/block/tests
+- 记录的退出码：0（不是硬件验收结论）
+- 源码映射身份：files: 3; sha256: synthetic-source-map-digest
 
-The receipt and manifest retain source hashes and build identities. Equal requested or declared seeds do not establish identical native stimulus across versions.
+回执和清单保留源码哈希与构建身份。请求种子或声明种子相同，不能证明不同版本的原生激励完全相同。
 
 - [results/synthetic/cases.json](../results/synthetic/cases.json)
 - [results/synthetic/manifest.json](../results/synthetic/manifest.json)

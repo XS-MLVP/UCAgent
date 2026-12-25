@@ -13,13 +13,19 @@ class View:
 
     def __init__(self, kind="budget"):
         self.calls = []
-        self.data = {"role": "super", "status": "waiting_human", "readonly": False, "connected": True,
+        self.data = {"agent_role": "super", "status": "waiting_human", "readonly": False, "connected": True,
                      "stage_index": 1, "control_revision": 4, "children": [], "stages": [], "commands": [],
                      "recovery": {"issue": {"id": "pause-1", "kind": kind, "source": "runtime",
                         "summary": "Execution needs operator attention", "next_action": "Resolve and continue",
-                        "task_id": "plan/task", "budget": {"dimension": "worker_tool_calls", "used": 200, "limit": 200}},
+                        "sub_id": "plan/task", "budget": {"dimension": "sub_tool_calls", "used": 200, "limit": 200}},
                         "planning": {"used": 2, "limit": 3}, "actions": ["grant"] if kind == "budget" else ["reply"],
-                        "suggested_grant": {"worker_tool_calls": 100}}}
+                        "suggested_grant": {"sub_tool_calls": 100}}}
+
+    last_snapshot = None
+
+    def initial_snapshot(self):
+        """Supply the first detached page before live polling."""
+        return self.snapshot()
 
     def snapshot(self):
         """Return detached data, as the real session transport does."""
@@ -29,8 +35,10 @@ class View:
         """No messages are needed to render persisted interruption state."""
         return {"data": [], "cursor": cursor}
 
-    def recover(self, request):
+    def recover(self, snapshot, request):
         """Record an explicit action without creating a model or process."""
+        assert snapshot["control_revision"] == 4
+        assert request["issue_id"] == snapshot["recovery"]["issue"]["id"]
         self.calls.append(request)
         self.data["recovery"]["issue"] = None
         self.data["recovery"]["actions"] = []
@@ -55,10 +63,10 @@ async def test_budget_form_is_visible_and_sends_explicit_additions(size, tmp_pat
         await pilot.pause(.1)
         assert isinstance(app.screen, RecoveryDialog)
         assert app.screen.query_one("#recovery-dialog").region.right <= size[0]
-        app.screen.query_one("#grant-worker_tool_calls", Input).value = "120"
+        app.screen.query_one("#grant-sub_tool_calls", Input).value = "120"
         await pilot.click("#recovery-confirm")
         await pilot.pause(.2)
-        assert view.calls == [{"issue_id": "pause-1", "action": "grant", "message": "", "grant": {"worker_tool_calls": 120}}]
+        assert view.calls == [{"issue_id": "pause-1", "action": "grant", "message": "", "grant": {"sub_tool_calls": 120}}]
         assert isinstance(app.screen, AgentScreen)
         app.save_screenshot(str(tmp_path / "recovery-layout.svg"))
 
@@ -89,7 +97,7 @@ async def test_reply_requires_content_and_close_never_resumes():
 async def test_success_card_keeps_warning_separate_from_recovery(role, status, label):
     """An accepted task with optional cleanup warnings stays successful and offers no resume action."""
     view = View()
-    view.data.update(role=role, status=status, readonly=True, connected=False, recovery={},
+    view.data.update(agent_role=role, status=status, readonly=True, connected=False, recovery={},
                      warnings=[{'step': 'trace', 'message': 'Trace export unavailable'}])
     app = AttachApp(view)
     async with app.run_test(size=(120, 40)) as pilot:

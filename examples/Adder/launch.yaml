@@ -3,7 +3,6 @@
 
 task_name: Adder
 dut: Adder
-module: Adder
 output: ut_project
 
 files:

@@ -189,16 +189,16 @@ def test_summary_captured_text_is_covered_by_the_existing_full_block_gate(projec
     source.write_text('"""Never executed: capture-to-report projection fixture."""\n')
     row = adapted_phase([("Captured stdout call", "synthetic runtime message")])
     case = next(iter(checked_evidence["cases"]["cases"].values()))
-    case["phases"]["call"] = row
+    case["phases"]["call"].update(row)
     summarize(project, "Block", "ut_project")
     assert audit_project(project, "Block", phase="final")["ok"]
-    path = project / "ut_project/docs/README.md"
+    path = project / "ut_project/docs/Report.md"
     original = path.read_text()
     path.write_text(original.replace("synthetic runtime message", "invented message", 1))
     result = audit_project(project, "Block", phase="final")
     assert not result["ok"] and result["error_code"] == "UT_FINAL_SUMMARY_STALE"
     assert "summary" in result["next_action"].lower()
-    path.write_text(original.replace('omitted_chars: 0', 'omitted_chars: 9', 1))
+    path.write_text(original.replace('省略字符数：0', '省略字符数：9', 1))
     result = audit_project(project, "Block", phase="final")
     assert not result["ok"] and result["error_code"] == "UT_FINAL_SUMMARY_STALE"
     assert "summary" in result["next_action"].lower()

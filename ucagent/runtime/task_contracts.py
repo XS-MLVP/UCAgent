@@ -21,6 +21,30 @@ class TaskClient(Protocol):
         """Return a bounded task page with a continuation cursor and watermark."""
         ...
 
+    def counts(self, roots, workflows):
+        """Count active tasks within the supplied source roots and workflows."""
+        ...
+
+    def children_page(self, task_id, *, after="", before="", limit=50):
+        """Read a bounded tree page without polling child runtimes."""
+        ...
+
+    def events_page(self, task_id, *, client_id, live, view, after, sub_id, sub_attempt, generation):
+        """Read an actor's live events or its archived availability."""
+        ...
+
+    def sub_status(self, task_id, sub_id, client_id):
+        """Project a parent containing only the requested Sub."""
+        ...
+
+    def command(self, task_id, command):
+        """Submit an operator command once."""
+        ...
+
+    def review(self, task_id, *, index, expected_revision, message):
+        """Approve the selected stage at its observed control revision."""
+        ...
+
     def changes(self, after):
         """Read task changes after the supplied management cursor."""
         ...
@@ -33,9 +57,9 @@ class TaskClient(Protocol):
         """Project one task with its live runtime state when available."""
         ...
 
-    def history(self, task_id: str, *, kind: str = "executions", after: str = "", limit: int = 20,
-                client_id: str = "", worker_id: str = "") -> dict:
-        """Read one bounded execution/worker history page or exact detail."""
+    def history(self, task_id: str, *, kind: str = "executions", after: str = "", before: str = "", limit: int = 20,
+                client_id: str = "", sub_id: str = "") -> dict:
+        """Read one bounded execution/sub history page or exact detail."""
         ...
 
     def workspaces(self, source_workspace=None, *, workspace_id=""):
@@ -56,6 +80,10 @@ class TaskClient(Protocol):
 
     def stop_task(self, task_id, *, expected_client_id=None):
         """Request task shutdown and return its current state."""
+        ...
+
+    def single_command(self, task_id, client_id, command, message):
+        """Address a Single command to the observed execution."""
         ...
 
     def guide(self, task_id, message):

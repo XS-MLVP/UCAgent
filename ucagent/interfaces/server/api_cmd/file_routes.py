@@ -8,7 +8,7 @@ import tarfile
 import tempfile
 
 from fastapi import File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
@@ -61,11 +61,6 @@ def register_file_routes(app, access, queries, request_workspace, *, dut_name):
         for entry in result["data"]:
             entry["mtime_str"] = datetime.fromtimestamp(entry["mtime"]).strftime("%Y-%m-%d %H:%M:%S")
         return {"status": "ok", **result}
-
-    @app.get("/api/file", summary="Read text file content")
-    def read_file_api(request: Request, path: str = Query(...)):
-        """Read text without creating LLM reference-file evidence."""
-        return {"status": "ok", **WorkspaceFiles(request_workspace(request).root).read_text(path)}
 
     @app.post("/api/file/new", summary="Create a new text file (fails if already exists)")
     def new_file(body: FileNewBody, request: Request):
@@ -126,7 +121,7 @@ def register_file_routes(app, access, queries, request_workspace, *, dut_name):
                             page_size: int = Query(default=20, ge=1, le=100), q: str = "",
                             state: str = "all", sort_by: str = "info_mtime", sort_desc: bool = True):
         """Expose the runtime's paginated saved-workspace query."""
-        result = queries.list_subworkspaces(request_workspace(request).root, page=page,
+        result = queries.list_subworkspaces(request_workspace(request), page=page,
                     page_size=page_size, q=q, state=state, sort_by=sort_by, sort_desc=sort_desc)
         return {"status": "ok", **result}
 
@@ -144,18 +139,3 @@ def register_file_routes(app, access, queries, request_workspace, *, dut_name):
         result = access.delete_subworkspace(path, cleanup_parents=cleanup_parents)
         result["summary"] = summary
         return {"status": "ok", "message": f"Deleted '{result['deleted_path']}'", "data": result}
-
-    @app.get("/workspace", include_in_schema=False)
-    @app.get("/workspace/", include_in_schema=False)
-    def serve_workspace_root():
-        """Keep the workspace root linked to the dashboard."""
-        return RedirectResponse(url="/")
-
-    @app.api_route("/workspace/{path:path}", methods=["GET", "HEAD"], summary="Serve workspace file as static asset")
-    def serve_workspace_file(path: str, request: Request):
-        """Serve an existing in-workspace file through the shared path policy."""
-        target = WorkspaceFiles(request_workspace(request).root).path(path)
-        if not os.path.isfile(target):
-            raise HTTPException(404, f"'{path}' not found or is a directory")
-        media_type, _ = mimetypes.guess_type(target)
-        return FileResponse(target, media_type=media_type or "application/octet-stream")

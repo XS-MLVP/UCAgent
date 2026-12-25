@@ -1,7 +1,6 @@
-
 # Q&A and Experience Summary
 
-This directory compiles common issues encountered in Workflow Builder during real-world business construction, evaluation, and incremental execution. Entries prioritize verifiable methods and do not package one-off anomalies as universal rules. When troubleshooting, first locate the documentation closest to the phenomenon, then collect evidence following the "Verification Method."
+This section collects common issues seen when running Workflow Builder for real business builds, evaluations, and incremental updates, with concrete ways to verify each cause. Pick the category closest to your symptom, then follow its verification steps to gather evidence.
 
 ## Categories
 
@@ -16,17 +15,17 @@ This directory compiles common issues encountered in Workflow Builder during rea
 
 ## Troubleshooting Evidence Priority
 
-1. Inputs, outputs, and return codes of deterministic commands.
-2. Complete Checker descriptions, parameters, and source code branches.
+1. Inputs, outputs, and exit codes of deterministic commands.
+2. Complete Checker descriptions, arguments, and source branches.
 3. Target file contents, hashes, timestamps, and structured reports.
-4. TUI tool invocations and model responses.
-5. Speculations regarding network, model, or business complexity.
+4. TUI tool calls and model responses.
+5. Hypotheses about network, model, or task complexity.
 
-When relying solely on fifth-category evidence, do not immediately modify large sets of rules. First, design small experiments capable of distinguishing different causes.
+If you only have guesses from level 5, run a small isolating check to separate causes before rewriting workflow rules.
 
 ## Recording New Experiences
 
-New entries must include: phenomenon, impact, possible causes, verification method, handling steps, and preventive measures. Confirmed causes should be noted with evidence; items that have not been reproduced or are only relevant should be marked as "To Verify." Business-specific details belong in examples and should not be elevated to mandatory rules for all workflows.
+Include phenomenon, impact, possible causes, verification method, handling steps, and preventive measures in every new entry. Cite evidence for confirmed causes, and mark unverified correlations as "To Verify." Keep business-specific details in examples rather than turning them into universal rules.
 
 ## Standard Issue Recording Template
 
@@ -43,8 +42,8 @@ New entries must include: phenomenon, impact, possible causes, verification meth
 **Preventive Measures**: Rules to modify, tests, or documentation.
 ```
 
-When recording return codes, preserve the command and `cwd`; when recording files, preserve relative paths, `mtime`, or hashes; when recording TUI, preserve the stage and failure count. Without this context, the same error message may represent different causes across different workspaces.
+Record the command and `cwd` with exit codes; record relative paths, `mtime`, or hashes with files; and record the active stage and retry count with TUI observations. Without that context, identical error messages across workspaces can mean completely different things.
 
 ## Severity and Public Experience
 
-Prioritize startup failures, endless loops, damage to deployed files, and false completion, then unmet core requirements and unavailable tools. Record an issue from a single run in that run's implementation plan. Add it to the shared FAQ once it reproduces in another use case or the code confirms a general defect, and add a deterministic regression when applicable.
+Triage startup failures, infinite loops, corrupted deployed files, and false completions first; unmet core requirements and broken tools next; and edge cases or ergonomics after that. Log single-run findings in that run's implementation plan first, and promote them to the shared FAQ—backed by a deterministic regression—once confirmed across another use case or traced to a general code defect.

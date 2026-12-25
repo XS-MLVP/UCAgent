@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import ucagent
 from ucagent import Plugin
 
 from . import __version__
@@ -21,11 +22,16 @@ from .workflows import adopt, bug_review, fix, review, ut
 def get_plugin():
     """Build the descriptor shared by manifest discovery and the installed entry point."""
     root = Path(__file__).resolve().parent
+    # The bundled copy ships with its exact host, including untagged development wheels.
+    bundled = Path(ucagent.__file__).resolve().parent / "applications/ToffeeUT/src/toffee_ut"
+    host_requirement = ">=2.6.0,<4.0.0"
+    if not ucagent.SOURCE_TREE_RUNTIME and root == bundled:
+        host_requirement = f"=={ucagent.__version__}"
     return Plugin(
         name="toffee-ut", version=__version__, root=root,
-        requires_ucagent=">=2.0.0,<3.0.0",
+        requires_ucagent=host_requirement,
         # Reader alternatives are checked per capture, not as cumulative startup requirements.
-        python_requirements=("uc-toffee[runner]>=2.4.2,<3", "PyYAML>=6,<7", "Jinja2>=3.1.6,<4", "markdown-it-py>=3,<5"),
+        python_requirements=("uc-toffee[runner]>=2.5.0,<3", "PyYAML>=6,<7", "Jinja2>=3.1.6,<4", "markdown-it-py>=3,<5"),
         description="Toffee 2 UT projects with document-aware preparation and deterministic automation",
         workflows=(ut.get_workflow(root), review.get_workflow(root), fix.get_workflow(root),
                    adopt.get_workflow(root), bug_review.get_workflow(root)),

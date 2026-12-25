@@ -269,7 +269,13 @@ class CommandRegistry:
         spec = self.resolve(name)
         spec.parse(tail[0] if tail else "")
         if spec.owner not in {"services", "stages"} and not spec.blocking:
-            return self.execute(command, session)
+            result = self.execute(command, session)
+            host = getattr(self.controller, "host", None)
+            if host and session.workspace == Path(host.agent.workspace).resolve() and spec.owner != "view":
+                data = result.data
+                if not (isinstance(data, dict) and "id" in data and "state" in data):
+                    host.events.command(spec.name, command, data, session_id=session.id)
+            return result
         owner = self.controller._operation_owner()
         request = replace(session)
         request.cwd = session.cwd
@@ -493,6 +499,8 @@ DEFERRED_COMMANDS = (
     CommandSpec("sleep", "Wait with cooperative cancellation.", "operations", (Argument("seconds", "float"),)),
     CommandSpec("quit", "Close the instance (shutdown); TUI bare q/quit/exit only detach. Optional force terminates the process.", "host",
                 (Argument("force", "force", False, choices=("force",)),), aliases=("exit", "q", "shutdown")),
+    CommandSpec("stop_tasks", "Stop all queued, preparing or running verification tasks, or one task by task-N ID.", "services",
+                (Argument("task_id", default=None),)),
     CommandSpec("skip_stage", "Skip a future stage under mutation coordination.", "stages", (Argument("index", "int"),)),
     CommandSpec("unskip_stage", "Restore a skipped future stage.", "stages", (Argument("index", "int"),)),
     CommandSpec("hmcheck_cstat", "Read current human approval status.", "stages"),
@@ -512,7 +520,7 @@ DEFERRED_COMMANDS = (
     CommandSpec("start_mcp_server_no_file_ops", "Start MCP without file tools: [host [port]].", "services", (Argument("argv", "words", (), rest=True),)),
     CommandSpec("stop_mcp_server", "Stop MCP through its lifecycle owner.", "services"),
     CommandSpec("mcp_server_status", "Read MCP endpoints and lifecycle state.", "services"),
-    CommandSpec("cmd_api_start", "Start command HTTP: [--sock path|none] [--no-tcp] [--passwd pwd] [host [port]].", "services", (Argument("argv", "words", (), rest=True),)),
+    CommandSpec("cmd_api_start", "Start command HTTP: [--sock path|none] [--no-tcp] [--no-browser] [--passwd pwd] [host [port]].", "services", (Argument("argv", "words", (), rest=True),)),
     CommandSpec("cmd_api_stop", "Stop the command HTTP service.", "services"),
     CommandSpec("cmd_api_status", "Read command HTTP service state.", "services"),
     CommandSpec("terminal_api_start", "Start web terminal: [--passwd pwd] [host [port]].", "services", (Argument("argv", "words", (), rest=True),)),

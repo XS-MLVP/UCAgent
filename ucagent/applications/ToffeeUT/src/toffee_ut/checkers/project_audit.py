@@ -27,6 +27,9 @@ class StageCheckContext:
     build_options: dict | None = None
     enabled_stages: frozenset[str] | None = None
     wave_readers: dict | None = None
+    rtl_dirs: list[str] | None = None
+    documents: list[str] | None = None
+    document_mode: str | None = None
 
     @classmethod
     def from_config(cls, workspace, project, dut, phase, cfg):
@@ -54,13 +57,15 @@ class StageCheckContext:
         thresholds = configured_thresholds(cfg)
         seed = configured_seed(cfg)
         build_options = None
-        if phase in {"wrapper", "final"}:
+        if phase in {"inputs", "requirements", "wrapper", "final"}:
             from ..tools.build_toffee_dut import registered_build_options
 
             build_options = registered_build_options(cfg)
         return cls(workspace, project, dut, phase, line_coverage_required=line_coverage, thresholds=thresholds,
                    seed=seed, random_required=needs_random, enabled_stages=enabled_stages, build_options=build_options,
-                   wave_readers=configured_readers(cfg))
+                   wave_readers=configured_readers(cfg), rtl_dirs=cfg.get_value("runtime_options.ut_rtl_dirs", None),
+                   documents=cfg.get_value("runtime_options.ut_documents", None),
+                   document_mode=cfg.get_value("runtime_options.ut_document_mode", None))
 
     @cached_property
     def layout(self):
@@ -105,6 +110,20 @@ class StageCheckContext:
         """Return one structured, actionable failure without inferring evidence."""
         return failure(self.phase, error_code, error, next_action, **details)
 
+    def selection_failure(self, inventory=None):
+        """Keep a changed operator selection from inheriting earlier audit credit."""
+        from ..workspace.spec_sources import InputChanged, check_input_selection
+
+        try:
+            check_input_selection(self.workspace, self.dut, self.project, self.documents, self.rtl_dirs,
+                                  self.document_mode, layout=self.layout, inventory=inventory)
+        except InputChanged as error:
+            return exception_failure(self.phase, "UT_INPUT_CHANGED", error)
+        except CONTRACT_ERRORS as error:
+            return exception_failure(self.phase, "UT_INPUT_SELECTION_CHANGED", error,
+                                     "核对当前资料和 RTL 路径，调用 UTProject(action='inspect') 重新盘点并复审受影响的内容。",
+                                     artifact=f"{self.project}/results/input_inventory.json")
+
     def check(self) -> dict:
         """Dispatch one rule, translating missing or malformed inputs into a bounded diagnostic."""
         from .rules import PHASE_MODULE, stage_rule
@@ -112,6 +131,11 @@ class StageCheckContext:
         if self.phase not in PHASE_MODULE:
             return self.failure("UT_ARTIFACT_INVALID", f"没有名为 {self.phase!r} 的项目检查。",
                                 "从 UTProject(action='audit') 列出的阶段中选择 phase。")
+        # inputs and requirements check the recipe first so omitted build files retain their diagnostics.
+        if self.phase in {"design", "plan", "final"} or (
+                self.phase != "requirements" and PHASE_MODULE[self.phase] in {"specification", "static_rtl"}):
+            if failure := self.selection_failure():
+                return failure
         rule = stage_rule(self.phase)
         try:
             with reader_scope(self.wave_readers or configured_readers(None)):

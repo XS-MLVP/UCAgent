@@ -14,6 +14,7 @@ from .ppa import AnalyzePPA, resolve_ppa_config
 from .consistency import RunDesignConsistency
 from .rtl import build_rtl_template_context
 from .repo.checkers import RepoModuleChecker
+from .repo.common import repository_source
 from .repo.tools import RunRepoValidation
 from .checkers import (
     DesignAllPassBatchTestsChecker,
@@ -53,6 +54,57 @@ from .checkers import (
     RTLAllPassRegressionChecker,
     RTLSourceEvidenceChecker,
 )
+
+
+def _case_prefix(source, dut_name, selected):
+    """Find the only case README among the files the operator actually selected."""
+    candidates = [
+        prefix for prefix in ("", f"{dut_name}/")
+        if (selected is None or prefix + "README.md" in selected) and (source / prefix / "README.md").is_file()
+    ]
+    if len(candidates) != 1:
+        raise ValueError(f"Select exactly one case README.md at the source root or under {dut_name}/")
+    return candidates[0]
+
+
+def _design_layout(source, dut_name, categories):
+    """Map flat, explicitly labeled specifications into the case without overwriting existing files."""
+    prefix = _case_prefix(source, dut_name, categories)
+    layout = {}
+    for name, role in categories.items():
+        path = Path(name)
+        if (role == "spec" and path.parent == Path(prefix) and path.name != "README.md"
+                and path.suffix == ".md"):
+            path = path.parent / "spec" / path.name
+        if path in layout:
+            raise ValueError(f"Conflicting case inputs for {path}: select only one of {layout[path]} and {name}")
+        layout[path] = name
+    return prefix, layout
+
+
+def validate_unit_source(*, source, dut_name, categories, output, cfg=None):
+    """The unit workflow starts from a specification, before RTL is written."""
+    prefix, layout = _design_layout(source, dut_name, categories)
+    if not any(path.is_relative_to(prefix + "spec") and path.suffix == ".md" for path in layout):
+        raise ValueError(f"Select at least one Markdown specification under {prefix}spec/ "
+                         "or tag a Markdown file beside README.md as Specification")
+
+
+def validate_repo_source(*, source, dut_name, categories, output, cfg=None):
+    """The repository workflow accepts a README with optional supplemental specifications."""
+    _design_layout(source, dut_name, categories)
+
+
+def prepare_design_workspace(ctx):
+    """Keep case inputs under the DUT for both raw cases and already structured sources."""
+    if ctx.source_categories:
+        prefix, layout = _design_layout(ctx.source, ctx.dut_name, ctx.source_categories)
+        root = ctx.workspace if prefix else ctx.workspace / ctx.dut_name
+        for path, name in layout.items():
+            ctx.copy(ctx.source / name, root / path)
+    else:
+        prefix = _case_prefix(ctx.source, ctx.dut_name, ctx.selected_paths)
+        ctx.copy(ctx.source, ctx.workspace if prefix else ctx.workspace / ctx.dut_name)
 
 
 def create_tools(context: PluginContext) -> list[object]:
@@ -142,6 +194,11 @@ def get_plugin() -> Plugin:
         workflows=(
             PluginWorkflow(
                 name="unit-design-tdd",
+                source_categories={"requirement": "Case README", "spec": "Specification"},
+                source_suffixes={"requirement": ("README.md",), "spec": (".md",)},
+                validate_launch_source=validate_unit_source,
+                launch_source_help="Select README.md and spec/*.md at the root or under the DUT name. Tag flat Markdown uploads as Specification.",
+                prepare_workspace=prepare_design_workspace,
                 config_file=root / "workflows" / "unit_design_tdd.yaml",
                 purpose="Design a unit RTL module through TDD, coverage closure and PPA optimization.",
                 guide_doc_paths=(root / "guide_doc",),
@@ -183,6 +240,12 @@ def get_plugin() -> Plugin:
             ),
             PluginWorkflow(
                 name="repo-module-tdd",
+                source_categories={"requirement": "Case README", "spec": "Specification"},
+                source_suffixes={"requirement": ("README.md",), "spec": (".md",)},
+                validate_launch_source=validate_repo_source,
+                validate_launch_settings=repository_source,
+                launch_source_help="Select README.md and optional spec/ files. Tag flat Markdown uploads as Specification. Configure the source repository separately.",
+                prepare_workspace=prepare_design_workspace,
                 config_file=root / "workflows" / "repo_module_tdd.yaml",
                 purpose="Run repository or module TDD with snapshots, interface evolution and PPA optimization.",
                 guide_doc_paths=(root / "guide_doc",),
@@ -216,7 +279,7 @@ def get_plugin() -> Plugin:
                 ),
             ),
         ),
-        requires_ucagent=">=2.4.0,<3.0.0",
+        requires_ucagent=">=2.6.0,<4.0.0",
         python_requirements=(
             "uc-toffee[runner]>=2.4,<3",
             "vcdvcd>=2.3.5,<3.0.0",

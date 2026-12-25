@@ -6,6 +6,8 @@
 >
 > - **数据写入**：先调用 `Check`，工作流按最近一次运行结果在 `{OUT}/.formal_records.yaml` 的 `analysis` 中补齐骨架。用文本工具或 `ext/formal/sva-audit` 的 `update_analysis.py` 填写。
 > - **证据**：结合实际 `avis.log`、反例、生成的属性、输入约束和 RTL；用 `run_results` 对照当前记录。不能用分类标记代替证据。
+> - **完整性**：本次日志须包含每条断言和覆盖属性各一个明确结果。遇到未决、缺项、重复或黑盒时，检查当前输入和约束后再运行 `Check`。属性、RTL 或生成脚本变化后，使用重跑结果重新核对归因。
+> - **复核**：保留自动分配的 `TT-NNN`、`FA-NNN`、属性名、`sva_code` 和 `proof_id`。同一属性在每类记录中只出现一次。若 `analysis` 标有 `[LLM-TODO]`，重新核对本次属性与反例，写出当前依据。当前仍为 TRIVIALLY_TRUE 时只能在有充分理由时填 `ACCEPTED`，修正并重跑后已解除才填 `FIXED`。
 > - **输出**：检查通过后渲染 `07_{DUT}_env_analysis.md`。
 
 ---

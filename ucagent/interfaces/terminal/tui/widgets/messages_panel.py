@@ -154,6 +154,21 @@ class MessagesPanel(AutoScrollMixin, ScrollView, can_focus=True):
             return
         self._batch_queue.append(msg)
 
+    def remove_message(self, msg: str) -> None:
+        """Remove one rendered message while retaining the rest of the transcript."""
+        self._flush_batch()
+        target = msg.rstrip("\n")
+        state = self.export_state()
+        for index, text in enumerate(state.render_history):
+            if text.plain != target:
+                continue
+            self.restore_state(MessagesPanelState(
+                render_history=state.render_history[:index] + state.render_history[index + 1:],
+                current_line_buffer=state.current_line_buffer,
+                pending_text=state.pending_text,
+            ))
+            return
+
     def export_state(self) -> MessagesPanelState:
         """Flush one bounded slice and preserve unread text for reattachment."""
         self._flush_batch()
@@ -278,7 +293,7 @@ class MessagesPanel(AutoScrollMixin, ScrollView, can_focus=True):
 
     @staticmethod
     def _message_text(line: str) -> Text:
-        """Compact model banners and distinguish the three Agent roles visually."""
+        """Compact model banners and distinguish the Global, Super and Sub visually."""
         text = Text.from_ansi(line)
         header = re.fullmatch(r"=+\s*(AI|Human|Tool|System) Message(?: · (.+?))?\s*=+", text.plain)
         if header:
@@ -289,8 +304,9 @@ class MessagesPanel(AutoScrollMixin, ScrollView, can_focus=True):
             color = "cyan" if name == "Global" else "magenta" if name.startswith("Super:") else "green"
             text.stylize(f"bold {color}", match.start(), match.end())
         if text.plain.startswith(("[Check]", "[Complete]")):
-            for match in re.finditer(r"\b(PASS|FAIL)\b", text.plain):
-                text.stylize("bold green" if match.group() == "PASS" else "bold red", match.start(), match.end())
+            colors = {"PASS": "bold green", "FAIL": "bold red", "PROGRESS": "bold cyan"}
+            for match in re.finditer(r"\b(PASS|FAIL|PROGRESS)\b", text.plain):
+                text.stylize(colors[match.group()], match.start(), match.end())
         return text
 
     def _update_title(self) -> None:

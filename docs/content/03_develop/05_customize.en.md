@@ -45,7 +45,7 @@ ex_tools:
 
 To register a tool for one launch, pass `--ex-tools my_tools.HelloTool`. Tools from the CLI are added to the ones in the resolved configuration; between configuration files, a later `ex_tools` list replaces the entire earlier list. Tool classes and factories must be callable without arguments.
 
-The lazy export mapping in `ucagent/core/tools/__init__.py` defines short names for built-in tools. Use full import paths for project tools. Use [plugins](09_plugins.md) when a tool needs runtime context, package resources, or independent distribution.
+`ucagent.core.tools` exports the short names of built-in tools through the lazy mapping in `ucagent/core/tools/__init__.py`. Use full import paths for project tools. Use [plugins](09_plugins.md) when a tool needs runtime context, package resources, or independent distribution.
 
 Run this unit test where `my_tools` is importable to verify local calls and MCP conversion:
 
@@ -113,7 +113,7 @@ class TextLength(UCTool, BaseReadWrite):
 `to_mcp_tool` requires `args_schema` to be a subclass of Pydantic `BaseModel` and does not support LangChain-injected arguments. In single mode, MCP exposes registered external tools that pass the workflow's tool filters:
 
 - `--mcp-server`: Includes the file operations tool group.
-- `--mcp-server-no-file-tools`: Omits this group; the basic `ReadTextFile` and external tools are still exposed, so custom tools must adhere to permissions themselves.
+- `--mcp-server-no-file-tools`: Omits this group. The basic `ReadTextFile`, external tools and an enabled `RunSkillScript` may still be available. Custom tools and scripts must enforce their own read and write boundaries.
 - The default endpoint is `http://127.0.0.1:5000/mcp`. Use `--mcp-server-host` or `--mcp-server-port` to change it.
 
 The console can also execute `start_mcp_server [host] [port]`. Use `--mcp-server-no-file-tools` or `start_mcp_server --no-file-ops [host] [port]` only when the workflow does not require the omitted tools; see [MCP Integration](../01_start/03_mcp_mode.md) for validation rules.
@@ -143,7 +143,9 @@ if __name__ == "__main__":
 
 ## Long Tasks and Debugging
 
-Long-running tools can call `self.put_alive_data(message)` from `_run` to report progress. To send logs to the MCP client, pass `sync_block_log_to_client=True` when creating the tool. The default tool timeout comes from `common.agent.call_time_out` in `ucagent/setting.yaml`. Configure the MCP client with a long enough call timeout as well.
+On an MCP call with a `Context`, report progress from `_run` via `self.put_alive_data(message)`, and pass `sync_block_log_to_client=True` at construction to forward logs to the client. Direct local and LangChain calls may not have this context, so always deliver important results in the return value or an artifact.
+
+`common.agent.call_time_out` sets the default call budget. An MCP timeout requests cancellation but cannot forcibly interrupt synchronous `_run` code. Check `self.is_force_exit()` periodically in long loops and configure explicit timeouts and cleanup for subprocesses and network requests.
 
 If a tool is missing, check its import path, zero-argument construction, `ex_tools`, tool filters, and `args_schema`. If a call fails, check paths, permissions, dependencies, and timeouts. Test a successful call, missing files, paths outside the workspace, and invalid inputs. Verify local calls and MCP conversion.
 

@@ -836,8 +836,8 @@ def test_guide_doc_copy_policy_validates_actions_and_relative_paths() -> None:
             "guide_doc": {
                 "core_copy_policy": {
                     "default_action": "ignore",
-                    "retain": ["dut_fixture.md"],
-                    "override": ["dut_api_instruction.md"],
+                    "retain": ["setup.md"],
+                    "override": ["api.md"],
                     "ignore": ["nested/unused.md"],
                 }
             }
@@ -847,13 +847,13 @@ def test_guide_doc_copy_policy_validates_actions_and_relative_paths() -> None:
 
     assert policy == GuideDocCopyPolicy(
         default_action="ignore",
-        retain=("dut_fixture.md",),
-        override=("dut_api_instruction.md",),
+        retain=("setup.md",),
+        override=("api.md",),
         ignore=("nested/unused.md",),
     )
-    assert policy.action_for("dut_fixture.md") == "retain"
-    assert policy.action_for("dut_api_instruction.md") == "override"
-    assert policy.action_for("dut_bug_analysis.md") == "ignore"
+    assert policy.action_for("setup.md") == "retain"
+    assert policy.action_for("api.md") == "override"
+    assert policy.action_for("analysis.md") == "ignore"
 
     for invalid in (
         {
@@ -876,13 +876,13 @@ def test_guide_doc_copy_policy_validates_actions_and_relative_paths() -> None:
         },
         {
             "default_action": "retain",
-            "retain": ["./dut_fixture.md"],
+            "retain": ["./setup.md"],
             "override": [],
             "ignore": [],
         },
         {
             "default_action": "retain",
-            "retain": ["dut_fixture.md", "dut_fixture.md"],
+            "retain": ["setup.md", "setup.md"],
             "override": [],
             "ignore": [],
         },
@@ -1303,13 +1303,14 @@ def test_launch_hook_receives_resolved_config_and_controls_startup(
     def inspect(context):
         """Check the resolved launch context supplied to the plugin."""
         observed.append("plugin")
-        assert context.workspace == workspace.resolve()
+        expected_workspace = workspace / "task-1@Adder@sample-app@analyze"
+        assert context.workspace == expected_workspace.resolve()
         assert context.dut_name == "Adder"
         assert context.plugin_root.name == "sample_plugin"
         assert context.workflow == "sample-app:analyze"
         assert context.cfg.get_value("probe.mode") == "override"
         assert context.cfg.get_value("probe.label") == "from-env"
-        assert context.cfg.get_value("probe.location") == str(workspace.resolve() / "reports")
+        assert context.cfg.get_value("probe.location") == str(expected_workspace.resolve() / "reports")
 
     def start(context):
         """Determine whether the application takes over this launch."""
@@ -1351,7 +1352,7 @@ def test_launch_hook_releases_temporary_workspace(launch_extensions, tmp_path, o
 
     def hook(context):
         """Confirm the temporary workspace exists before stopping startup."""
-        assert (context.workspace / "Adder").is_dir()
+        assert (context.workspace / ".ucagent/workspace.json").is_file()
         workspaces.append(context.workspace)
         if isinstance(outcome, Exception):
             raise outcome
@@ -1362,7 +1363,7 @@ def test_launch_hook_releases_temporary_workspace(launch_extensions, tmp_path, o
     set_hooks("sample_app", before_launch=application_hook)
     overrides = {"common.agent.backend.key_name": "blank"}
     if managed:
-        overrides.update({"runtime_options.agent_mode": "multi", "agent_run.role": "super",
+        overrides.update({"runtime_options.agent_mode": "multi", "agent_run.agent_role": "super",
                           "multi.sub.agent.backend.key_name": "langchain", "agent_run.task_id": "verify", "agent_run.result_path": str(tmp_path / "result.json")})
     request = LaunchRequest(
         task_options={"workspace": None, "dut_name": "Adder", "config_file": str(config),
@@ -1371,7 +1372,7 @@ def test_launch_hook_releases_temporary_workspace(launch_extensions, tmp_path, o
         temporary_prefix="ucagent-hook-test-", create_dut=True,
     )
     if managed:
-        with pytest.raises(PluginError, match="must return None for a managed Super run"):
+        with pytest.raises(ValueError, match="Internal Super requires its allocated task directory"):
             run_application(request)
         assert not (tmp_path / "result.json").exists()
     elif outcome is True:
@@ -1383,8 +1384,9 @@ def test_launch_hook_releases_temporary_workspace(launch_extensions, tmp_path, o
         assert exc.value.__cause__ is outcome
     else:
         assert run_application(request) == outcome
-    assert len(workspaces) == 1
-    assert not workspaces[0].exists()
+    assert len(workspaces) == (0 if managed else 1)
+    if workspaces:
+        assert not workspaces[0].exists()
     application_hook.assert_not_called()
 
 
@@ -1519,6 +1521,7 @@ def test_workflow_ref_keeps_declared_skills_optional_when_disabled(
     provider.write_text(content, encoding="utf-8")
     workspace = tmp_path / "workspace"
     workspace.mkdir()
+    (workspace / "dut").mkdir()
 
     with mock.patch(
         "sys.argv",
@@ -1595,6 +1598,8 @@ def test_cli_activates_plugin_level_docs_and_skills_without_a_workflow(
             "dut",
             "--plugin",
             str(project),
+            "--override",
+            "applications=[]",
             "--no-use-skill",
         ],
     ), mock.patch("ucagent.core.agent.execution.VerifyAgent") as verify_agent:
@@ -1605,7 +1610,7 @@ def test_cli_activates_plugin_level_docs_and_skills_without_a_workflow(
     # explicit plugin's contributions are asserted by membership.
     assert str(docs) in kwargs["plugin_guide_doc_paths"]
     assert ("sample-plugin", str(skills)) in kwargs["plugin_skill_paths"]
-    assert kwargs["cfg_override"] == [{"skill.use_skill": False}]
+    assert kwargs["cfg_override"] == [{"applications": []}, {"skill.use_skill": False}]
 
 
 def test_verify_agent_direct_plugin_activation_copies_docs_and_optional_skills(
@@ -1648,7 +1653,7 @@ def test_verify_agent_direct_plugin_activation_copies_docs_and_optional_skills(
         return VerifyAgent(
             workspace=str(workspace),
             dut_name="empty",
-            output="unit_test",
+            output="output",
             config_file="master.yaml",
             cfg_override=[
                 {"common.agent.backend.key_name": "blank"},
@@ -1734,7 +1739,7 @@ def test_verify_agent_refreshes_plugin_docs_after_interrupted_run(
         return VerifyAgent(
             workspace=str(workspace),
             dut_name="empty",
-            output="unit_test",
+            output="output",
             config_file="master.yaml",
             cfg_override=[
                 {"common.agent.backend.key_name": "blank"},
@@ -1774,7 +1779,7 @@ def test_verify_agent_rejects_plugin_doc_conflicting_with_base_runtime_doc(
     plugin_root = tmp_path / "plugin"
     docs = plugin_root / "guide_doc"
     docs.mkdir(parents=True)
-    (docs / "dut_api_instruction.md").write_text(
+    (docs / "api.md").write_text(
         "# Conflicting API Contract\n", encoding="utf-8"
     )
     plugin = validate_plugin(
@@ -1791,7 +1796,7 @@ def test_verify_agent_rejects_plugin_doc_conflicting_with_base_runtime_doc(
     # runtime document through the caller-provided guide_doc_path.
     core_docs = tmp_path / "core_docs"
     core_docs.mkdir()
-    (core_docs / "dut_api_instruction.md").write_text(
+    (core_docs / "api.md").write_text(
         "# Core API Contract\n", encoding="utf-8"
     )
     workspace = tmp_path / "workspace"
@@ -1801,7 +1806,7 @@ def test_verify_agent_rejects_plugin_doc_conflicting_with_base_runtime_doc(
         VerifyAgent(
             workspace=str(workspace),
             dut_name="empty",
-            output="unit_test",
+            output="output",
             config_file="master.yaml",
             guide_doc_path=[str(core_docs)],
             cfg_override=[
@@ -1823,7 +1828,7 @@ def test_verify_agent_composes_core_and_plugin_guide_docs_by_policy(
     docs = plugin_root / "guide_doc"
     docs.mkdir(parents=True)
     replacement = "\n# Plugin API Contract\n"
-    (docs / "dut_api_instruction.md").write_text(replacement, encoding="utf-8")
+    (docs / "api.md").write_text(replacement, encoding="utf-8")
     (docs / "plugin_only.md").write_text(
         "\n# Plugin Only\n", encoding="utf-8"
     )
@@ -1841,13 +1846,13 @@ def test_verify_agent_composes_core_and_plugin_guide_docs_by_policy(
     # runtime documents through the caller-provided guide_doc_path.
     core_docs = tmp_path / "core_docs"
     core_docs.mkdir()
-    (core_docs / "dut_api_instruction.md").write_text(
+    (core_docs / "api.md").write_text(
         "# Core API Contract\n", encoding="utf-8"
     )
-    (core_docs / "dut_bug_analysis.md").write_text(
+    (core_docs / "analysis.md").write_text(
         "# Core Bug Analysis\n", encoding="utf-8"
     )
-    (core_docs / "dut_fixture.md").write_text(
+    (core_docs / "setup.md").write_text(
         "# Core Fixture\n", encoding="utf-8"
     )
     workspace = tmp_path / "workspace"
@@ -1855,7 +1860,7 @@ def test_verify_agent_composes_core_and_plugin_guide_docs_by_policy(
     agent = VerifyAgent(
         workspace=str(workspace),
         dut_name="empty",
-        output="unit_test",
+        output="output",
         config_file="master.yaml",
         guide_doc_path=[str(core_docs)],
         cfg_override=[
@@ -1863,10 +1868,10 @@ def test_verify_agent_composes_core_and_plugin_guide_docs_by_policy(
             {"guide_doc.enable": True},
             {
                 "guide_doc.core_copy_policy.override": [
-                    "dut_api_instruction.md"
+                    "api.md"
                 ]
             },
-            {"guide_doc.core_copy_policy.ignore": ["dut_bug_analysis.md"]},
+            {"guide_doc.core_copy_policy.ignore": ["analysis.md"]},
             {"common.agent.langfuse.enable": False},
         ],
         no_embed_tools=True,
@@ -1875,11 +1880,11 @@ def test_verify_agent_composes_core_and_plugin_guide_docs_by_policy(
     )
     try:
         runtime_docs = workspace / "guide_doc"
-        assert (runtime_docs / "dut_api_instruction.md").read_text(
+        assert (runtime_docs / "api.md").read_text(
             encoding="utf-8"
         ) == replacement
-        assert not (runtime_docs / "dut_bug_analysis.md").exists()
-        assert (runtime_docs / "dut_fixture.md").is_file()
+        assert not (runtime_docs / "analysis.md").exists()
+        assert (runtime_docs / "setup.md").is_file()
         assert (runtime_docs / "plugin_only.md").is_file()
     finally:
         _close_agent(agent)
@@ -1919,13 +1924,13 @@ def test_verify_agent_filters_plugin_guide_docs_after_template_resolution(
     # runtime document through the caller-provided guide_doc_path.
     core_docs = tmp_path / "core_docs"
     core_docs.mkdir()
-    (core_docs / "dut_fixture.md").write_text(
+    (core_docs / "setup.md").write_text(
         "# Core Fixture\n", encoding="utf-8"
     )
     agent = VerifyAgent(
         workspace=str(workspace),
         dut_name="empty",
-        output="unit_test",
+        output="output",
         config_file="master.yaml",
         guide_doc_path=[str(core_docs)],
         cfg_override=[
@@ -1947,7 +1952,7 @@ def test_verify_agent_filters_plugin_guide_docs_after_template_resolution(
     try:
         assert (runtime_docs / "coding_standard_chisel.md").is_file()
         assert not (runtime_docs / "coding_standard_verilog.md").exists()
-        assert (runtime_docs / "dut_fixture.md").is_file()
+        assert (runtime_docs / "setup.md").is_file()
     finally:
         _close_agent(agent)
 
@@ -1982,7 +1987,7 @@ def test_verify_agent_rejects_plugin_doc_symlink_parent(
         VerifyAgent(
             workspace=str(workspace),
             dut_name="empty",
-            output="unit_test",
+            output="output",
             config_file="master.yaml",
             cfg_override=[
                 {"common.agent.backend.key_name": "blank"},
@@ -2022,7 +2027,7 @@ def test_verify_agent_rejects_doc_contribution_when_runtime_docs_are_disabled(
         VerifyAgent(
             workspace=str(workspace),
             dut_name="empty",
-            output="unit_test",
+            output="output",
             config_file="master.yaml",
             cfg_override=[{"common.agent.backend.key_name": "blank"}],
             no_embed_tools=True,

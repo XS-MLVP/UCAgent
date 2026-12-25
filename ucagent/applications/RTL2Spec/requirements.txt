@@ -1,5 +1,4 @@
-UCAgent>=2.0.0,<2.4.5
+UCAgent>=2.6.0,<4.0.0
 markdown-it-py>=3,<5
 pyslang>=9.1,<10
-PyYAML>=6.0,<7.0
 tomlkit>=0.13,<1

@@ -8,7 +8,8 @@ from ._project_failure_review import prepare_case_context
 def get_workflow(root):
     """Register in-project reproduction and its stage definition."""
     return PluginWorkflow(
-        name="review", config_file=root / "workflows/review.yaml",
+        manual_launch=False,
+        name="review", in_place_for=("ut",), config_file=root / "workflows/review.yaml",
         guide_doc_paths=(root / "guide_doc",), template_context_factory=prepare_context,
     )
 

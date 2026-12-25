@@ -6,7 +6,7 @@ UCAgent 的 Checker 先用确定性规则检查阶段产物。可选的 LLM Chec
 - **Fail Refinement**：在 `Check` 或 `Complete` 返回结构化失败诊断时，按失败次数提供修复建议。
 - **Pass Check**：`Complete` 中的确定性校验通过后，用单独配置的模型评审阶段结果。评审正常返回时，阶段需要 `ApproveStagePass` 的肯定结果才能继续。
 
-两项功能默认关闭。它们不会替代 Checker，也不会把测试基础设施失败自动变成 DUT Bug。
+两项功能默认关闭。启用后，阶段仍要满足原有检查条件和人工审核要求。
 
 ## 1. 最小配置
 
@@ -64,9 +64,9 @@ vmanager:
 
 ### Fail Refinement
 
-当启用了 Fail Refinement，且 `Check` 或 `Complete` 返回可用的 `failure_summary` 时，连续失败达到 `min_fail_count`（默认 `3`）才调用建议模型。检查通过或批次取得进展会重置连续失败计数；仅推进到下一批不会触发建议。需要看原始结果时可传 `stage_args.full_output: true`，该失败结果不会经过 Fail Refinement。
+启用 Fail Refinement 后，只有当 `Check` 或 `Complete` 返回了有效的 `failure_summary`，且连续失败次数达到 `min_fail_count`（默认 `3`）时，才会调用建议模型。校验通过会清零计数；分批执行推进到下一批时会先清零，但如果阶段随后返回“还有下一批”，未完成状态会让计数重新记为 `1`，因此下一批只需再失败两次就会触发建议。
 
-建议模型收到当前阶段任务和失败报告，可以使用只读工具检查相关文件。建议显示在 `action` 中；按原有 `failure_summary` 核实并修复问题，再运行 `Check`。
+需要跳过本次 Fail Refinement 并查看原始输出时，可以传入 `stage_args.full_output: true`。建议模型会结合当前阶段任务与失败报告，利用只读工具检查相关文件，并将建议输出在 `action` 中；请对照原有的 `failure_summary` 核实并修复问题，再重新运行 `Check`。
 
 ### Pass Check
 
@@ -75,7 +75,7 @@ vmanager:
 - 发现问题时给出具体修复建议，并用 `ApproveStagePass` 提交 `{"pass_or_not": false}`。
 - 没有问题时用 `ApproveStagePass` 提交 `{"pass_or_not": true}`。
 
-评审正常返回但未批准时，`Complete` 不推进阶段。若生成评审时抛出异常，运行时会记录 `Generate pass suggestion failed`，并允许通过确定性校验的阶段继续进入后续流程（仍需满足人工审核等条件）。需要保证有人审核时，配置[强制人工审核](02_assit.md#4-强制人工审核)。
+如果评审模型明确拒绝，`Complete` 不会推进阶段。**如果评审调用自身发生异常（例如日志中出现 `Generate pass suggestion failed`），当前版本会放行模型评审这一项，仅继续检查确定性规则与已配置的人工审核。** 遇到这种情况请排查模型连接和日志，不要把异常跳过误认为模型已审查通过；需要确保必须由人把关时，请配置[强制人工审核](02_assit.md#4-强制人工审核)。
 
 ## 3. 阶段过滤
 
@@ -89,7 +89,7 @@ vmanager:
 
 在功能整体启用后，阶段的 `need_fail_llm_suggestion` 或 `need_pass_llm_suggestion` 会覆盖上述筛选。可在 Agent 页面切换 LFail/LPass，或在 Console 中用 `lmcheck_fset <index> [true/false/None]` 和 `lmcheck_pset <index> [true/false/None]` 查看或设置。`None` 恢复按全局配置筛选；阶段开关不能启用未配置的评审模型。
 
-每次 `Complete` 都按当时的开关判定。若评审拒绝后关闭该阶段的 Pass Check，重试时仍重新执行 Checker 和必要的人工审核，先前的模型决定不再阻止推进。
+如果评审拒绝后 `loop` 仍在运行，先按 `Ctrl+C` 请求暂停，等当前操作结束后再修改开关（返回 `busy` 时稍后重试）。通常应先根据评审意见修正产物；若确认当前阶段不适合使用 Pass Check 并将其关闭，下一次 `Complete` 仍会照常执行 Checker 和人工审核，之前的模型拒绝决定不再阻断阶段推进。
 
 例如，仅在 `toffee-ut:ut` 的规格来源复核和测试实现阶段启用 Pass Check（模型连接仍按第 1 节配置）：
 
@@ -123,6 +123,6 @@ vmanager:
 - Fail 建议没有立即出现：默认要连续失败 3 次；可调整 `min_fail_count`，但不要用它掩盖未修复的 Checker 失败。
 - Pass Check 不推进：若评审未批准，读取评审理由，修复问题后重新 `Complete`；若评审模型报错，检查运行日志中的连接或配置错误。
 - 建议与评审会增加模型调用、延迟和费用。可只对关键阶段启用，并按模型上下文设置摘要阈值。
-- 普通 Checker 结果始终是事实来源。LLM 建议只能帮助定位，不能替代测试、源码、报告和波形证据。
+- 对照 Checker 的诊断、原始输入和实际产物核对模型建议，修复后重新检查。
 
 配置字段和默认值以 `ucagent/setting.yaml` 当前版本为准；需要修改实现或增加新的评审策略时，参见 `ucagent/core/stage/llm_suggestion/` 及[工作流配置](../03_develop/03_workflow.md)。

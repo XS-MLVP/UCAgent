@@ -73,8 +73,8 @@ def test_managed_protection_allows_reads_and_sibling_work(tmp_path):
     assert "Verified publication" in reader.invoke({"path": "out/published/result.md"})
 
 
-def test_declarations_bind_single_and_worker_tools_and_split_admission(tmp_path, monkeypatch):
-    """Assembly inherits protection even when the worker lacks the publishing tool."""
+def test_declarations_bind_single_and_sub_tools_and_split_admission(tmp_path, monkeypatch):
+    """Assembly inherits protection even when the sub lacks the publishing tool."""
     import ucagent.core.agent.construction as construction
     monkeypatch.setattr(construction, "create_plugin_tools", lambda plugins, context: [PublishResult(workspace=str(context.workspace))])
     agent = make_agent(tmp_path)
@@ -86,16 +86,16 @@ def test_declarations_bind_single_and_worker_tools_and_split_admission(tmp_path,
             agent.multi_agent.submit({"plan_id": "bad", "scope": "task", "scope_reason": "Independent artifact",
                 "tasks": [{"instruction": "Forge", "outputs": ["out/published/result.md"]}]})
 
-        def run(worker):
-            denied = tool(worker, "EditTextFile", path="out/published/result.md", content="forged")
+        def run(sub):
+            denied = tool(sub, "EditTextFile", path="out/published/result.md", content="forged")
             assert denied["error_code"] == "TOOL_MANAGED_ARTIFACT"
             assert "PublishResult" in denied["next_action"]
-            denied_pause = worker.service.assess_report({"kind": "capability", "summary": "Cannot write",
-                "next_action": "Make writable", "conditions": [{"kind": "file_writable", "value": "out/published/result.md"}]}, worker.record)
+            denied_pause = sub.service.assess_report({"kind": "capability", "summary": "Cannot write",
+                "next_action": "Make writable", "conditions": [{"kind": "file_writable", "value": "out/published/result.md"}]}, sub.record)
             assert denied_pause["disposition"] == "continue"
             assert "PublishResult" in denied_pause["next_action"]
-            tool(worker, "EditTextFile", path="out/result.md", content="actual work")
-            submit_ready(worker, summary="Done")
+            tool(sub, "EditTextFile", path="out/result.md", content="actual work")
+            submit_ready(sub, summary="Done")
 
         agent.multi_agent.runner_factory = run
         agent.multi_agent.submit({"plan_id": "good", "tasks": [{"instruction": "Work"}]})
@@ -113,7 +113,7 @@ def test_stage_owner_can_update_managed_input(tmp_path, monkeypatch, declare_out
     from test_multi_agent import stage
 
     def publisher(loaded, context):
-        """Build fresh parent and worker publisher instances with the actual workspace."""
+        """Build fresh parent and sub publisher instances with the actual workspace."""
         return [PublishResult(workspace=str(context.workspace))]
 
     monkeypatch.setattr(construction, "create_plugin_tools", publisher)
@@ -123,14 +123,14 @@ def test_stage_owner_can_update_managed_input(tmp_path, monkeypatch, declare_out
     target.parent.mkdir(parents=True)
     target.write_text("Previous publication")
     agent = make_agent(tmp_path, stages=[stage("one", output_files=[path])], limits={"task_max_attempts": 1},
-                       roles={"worker": {"system": "Publish the verified result",
+                       profiles={"default": {"system": "Publish the verified result",
                                          "allowed_tools": ["EditTextFile", "PublishResult"]}})
 
-    def run(worker):
+    def run(sub):
         """Update through the owning tool and pass the real stage gates."""
-        assert tool(worker, "EditTextFile", path=path, content="forged")["error_code"] == "TOOL_MANAGED_ARTIFACT"
-        assert tool(worker, "PublishResult")["ok"]
-        assert submit_ready(worker, summary="Published the updated result")["submitted"]
+        assert tool(sub, "EditTextFile", path=path, content="forged")["error_code"] == "TOOL_MANAGED_ARTIFACT"
+        assert tool(sub, "PublishResult")["ok"]
+        assert submit_ready(sub, summary="Published the updated result")["submitted"]
 
     agent.multi_agent.runner_factory = run
     try:
@@ -139,7 +139,7 @@ def test_stage_owner_can_update_managed_input(tmp_path, monkeypatch, declare_out
         result = finish(agent.multi_agent, "owner")
         assert result["plans"]["owner"]["state"] == "completed", result
         assert target.read_text() == "Verified publication"
-        assert next(iter(agent.multi_agent.records.values())).attempt == 1
+        assert next(iter(agent.multi_agent.records.values())).sub_attempt == 1
     finally:
         agent._startup_cleanup.close()
 

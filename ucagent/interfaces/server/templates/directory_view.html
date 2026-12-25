@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en" class="workspace-view-page">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ path }}</title>
+<link rel="icon" type="image/svg+xml" href="/static/share/ucagent-favicon.svg">
+<script src="{{ theme_script }}"></script>
+<script>window.UCAgentShell.initTheme();</script>
+{% for url in stylesheets %}<link rel="stylesheet" href="{{ url }}">
+{% endfor %}
+</head>
+<body class="file-preview-page">
+<header>
+  <h1>{{ path }}</h1>
+  <div id="workspace-view-actions">
+    {% if parent_url %}<a href="{{ parent_url }}">Parent directory</a>{% endif %}
+  </div>
+</header>
+<script>window.UCAgentShell.mountThemeToggle('#workspace-view-actions');</script>
+<main class="workspace-directory">
+  {% if entries %}
+  <ul>
+    {% for entry in entries %}
+    <li><a href="{{ entry.url }}">{{ entry.name }}{% if entry.is_dir %}/{% endif %}</a></li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p>This directory is empty.</p>
+  {% endif %}
+</main>
+</body>
+</html>

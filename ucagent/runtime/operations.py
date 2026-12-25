@@ -454,10 +454,9 @@ class OperationExecutor:
                 if record.model:
                     self._model_id = None
                 if host is not None:
-                    host.events.append(f"{record.command}: {record.state}" +
-                                       (f" — {error['message']}" if error else "") + "\n",
-                                       source="command", kind="result", operation_id=record.id,
-                                       session_id=record.session_id, level="ERROR" if error else "INFO")
+                    receipt = {"state": record.state, "error": error} if record.model else (error or result)
+                    host.events.command(record.command, record.input_line, receipt, operation_id=record.id,
+                                        session_id=record.session_id, level="ERROR" if error else "INFO")
                 self._finish_record(record)
             self.on_change()
 
@@ -820,8 +819,6 @@ class OperationExecutor:
                     service = getattr(self.agent, "multi_agent", None)
                     if service is not None and service.workflow_state == "failed":
                         raise OperationFailure("delegation_failed", "Delegated workflow stopped; inspect TaskStatus.", service.status())
-                    if service is not None and service.handoff is not None and service.workflow_state in {"handoff", "paused"}:
-                        return {"reason": service.workflow_state, "invoke_round": self.agent.invoke_round}
                     stalled = self.agent._update_stalled_rounds(revision, index)
                     context.checkpoint()
                     if self.agent.is_exit():

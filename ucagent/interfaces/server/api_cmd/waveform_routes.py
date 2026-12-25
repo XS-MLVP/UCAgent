@@ -28,6 +28,7 @@ from ucagent.util.waveform_viewer import (
     resolve_workspace_path,
     write_waveform_metadata,
 )
+from ucagent.interfaces.server.api_cmd.actor_workspace import actor_key
 from ucagent.interfaces.server.api_cmd.xpra import XpraError
 from ucagent.interfaces.server.api_cmd.xpra_routes import _XpraRoute
 
@@ -159,7 +160,8 @@ class WaveformLaunch:
                             "Install the configured script under ucagent/scripts or set its absolute path.")
         args = [argument.replace("{wave_meta}", str(target)) for argument in viewer.args]
         argv = ([sys.executable, str(script)] if script.suffix.lower() == ".py" else [str(script)]) + args
-        identity = hashlib.sha256(json.dumps([str(workspace), str(target), payload, viewer.model_dump(), str(script)],
+        actor = actor_key(request.query_params)
+        identity = hashlib.sha256(json.dumps([actor, str(workspace), str(target), payload, viewer.model_dump(), str(script)],
                                             sort_keys=True).encode()).hexdigest()
         # Reserve creation under the same lock: simultaneous tabs share one owned session.
         with self.lock:
@@ -172,7 +174,7 @@ class WaveformLaunch:
                     self.sessions.pop(identity, None)
             session = self.server._xpra.create(command=shlex.join(argv), mode="gui",
                 name=payload["waveform_file"], cwd=str(workspace.relative_to(Path(self.server.agent.workspace).resolve())) or ".",
-                env=viewer.env, idle_timeout=viewer.idle_timeout)
+                env=viewer.env, idle_timeout=viewer.idle_timeout, actor=actor)
             self.sessions[identity] = session["id"]
             return session
 
@@ -208,7 +210,7 @@ def register_waveform_routes(app, server, request_workspace):
                     launch.viewer(payload)
                 else:
                     dut_name = getattr(server.agent, "dut_name", "")
-                    if Path(workspace).resolve() != Path(server.agent.workspace).resolve():
+                    if "actor" not in request.query_params and Path(workspace).resolve() != Path(server.agent.workspace).resolve():
                         dut_name = config_module.load_runtime_config(workspace)["DUT"]
                     _, payload, _ = build_waveform_metadata(workspace, body.waveform_file, dut_name=dut_name)
                     launch.viewer(payload)
@@ -236,9 +238,9 @@ def register_waveform_routes(app, server, request_workspace):
         _, _, payload = launch.metadata(meta, request)
         viewer = launch.viewer(payload)
         query = {"meta": meta}
-        sub = request.query_params.get("sub_worspace") or request.query_params.get("sub_workspace")
+        sub = request.query_params.get("sub_workspace")
         if sub:
-            query["sub_worspace"] = sub
+            query["sub_workspace"] = sub
         if isinstance(viewer, _WebViewer):
             return RedirectResponse(".." + viewer.url + "?" + urlencode(query), status_code=303,
                                     headers={"Cache-Control": "no-store"})

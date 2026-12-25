@@ -2,16 +2,18 @@
 
 from collections import deque
 import copy
+import logging
 import threading
 import time
 from uuid import uuid4
+from ucagent.runtime.transcript import command_receipt, event_channel, public_text
 from ucagent.util.output import AGENT_ACTOR, FILE_LOG_DEFERRED
 
 
-def _worker_matches(row, worker_id, worker_attempt):
-    """None selects all actors; an empty worker ID selects only the parent Agent."""
-    return (worker_id is None or (row.get("worker_id") or "") == worker_id) and (
-        worker_attempt is None or row.get("worker_attempt", 1) == worker_attempt)
+def _sub_matches(row, sub_id, sub_attempt):
+    """None selects all actors; an empty sub ID selects only the parent Agent."""
+    return (sub_id is None or (row.get("sub_id") or "") == sub_id) and (
+        sub_attempt is None or row.get("sub_attempt", 1) == sub_attempt)
 
 
 class EventBuffer:
@@ -25,7 +27,7 @@ class EventBuffer:
         self.max_records = max_records
         self.max_bytes = max_bytes
         self._lock = threading.RLock()
-        self._rows = {view: deque() for view in ("activity", "system", "raw")}
+        self._rows = {view: deque() for view in ("activity", "system", "raw", "message", "console")}
         self._sizes = dict.fromkeys(self._rows, 0)
         self._evicted = dict.fromkeys(self._rows, 0)
         self._last = dict.fromkeys(self._rows, 0)
@@ -34,10 +36,21 @@ class EventBuffer:
         self.log_output = log_output
         self.identity = {}
         self.on_activity = None
+        self.transcript = None
+        self._command_listeners = set()
 
-    def _retain(self, row):
+    def subscribe_commands(self, listener):
+        """Register a terminal without replacing any other command consumer."""
+        with self._lock:
+            self._command_listeners.add(listener)
+
+    def unsubscribe_commands(self, listener):
+        """Detach one terminal without disturbing another."""
+        with self._lock:
+            self._command_listeners.discard(listener)
+
+    def _retain(self, row, view):
         """Charge the larger display/body representation once within each view budget."""
-        view = row["view"]
         self._rows[view].append(row)
         self._sizes[view] += max(len(row["text"].encode("utf-8")), len(row.get("content", "").encode("utf-8")))
         self._last[view] = max(self._last[view], row["id"])
@@ -49,13 +62,18 @@ class EventBuffer:
             self._sizes[view] -= max(len(removed["text"].encode("utf-8")), len(removed.get("content", "").encode("utf-8")))
             self._evicted[view] = max(self._evicted[view], removed["id"])
 
-    def append(self, text, *, view="activity", source="model", kind="message", level=None,
+    def command(self, command, line, result, **metadata):
+        """Publish the same redacted result to both displays, preserving typed terminal formatting."""
+        text, receipt = command_receipt(command, line, result)
+        self.append(text, source="command", kind="result", receipt=receipt, **metadata)
+
+    def append(self, text, *, receipt=None, view="activity", source="model", kind="message", level=None,
                operation_id=None, session_id=None, stream=None, scope="instance",
                message_id=None, message_role=None, tool_call_id=None, content=None, http=None):
         """Record partial lines immediately, bounding oversized text without hiding truncation."""
         if not text:
             return
-        if view not in self._rows:
+        if view not in {"activity", "system", "raw"}:
             raise ValueError("Unknown event view")
         original_text = str(text)
         encoded = str(text).encode("utf-8", errors="replace")
@@ -70,24 +88,46 @@ class EventBuffer:
                                ("tool_call_id", tool_call_id), ("http", http)):
                 if value is not None:
                     row[key] = dict(value) if key == "http" else value
+            if receipt is not None and not truncated:
+                row["receipt"] = receipt
             if content is not None:
                 body = str(content).encode("utf-8", errors="replace")
                 row["content"] = body[:self.max_bytes].decode("utf-8", errors="ignore")
                 row["truncated"] = truncated or len(body) > self.max_bytes
             actor = dict(AGENT_ACTOR.get() or {})
             row.update(self.identity)
-            row.update({key: value for key, value in actor.items() if key in {"worker_id", "worker_attempt", "role"}})
-            if actor.get("role") == "sub":
-                row["worker_id"] = actor.get("worker_id", actor.get("agent_id"))
-            self._retain(row)
+            row.update({key: value for key, value in actor.items() if key in {"sub_id", "sub_attempt", "agent_role"}})
+            channel = event_channel(row)
+            if channel:
+                display = {**row, "text": public_text(row["text"])}
+                if "content" in row:
+                    display["content"] = public_text(row["content"])
+                self._retain(display, channel)
+                if self.transcript:
+                    try:
+                        self.transcript.write(channel, display)
+                    except OSError:
+                        self.transcript = None
+                        logging.getLogger(__name__).exception("Transcript storage failed. Live output remains available.")
+                if source == "command" and kind == "result":
+                    for listener in tuple(self._command_listeners):
+                        listener(display)
+                self._retain(display, view)
+            else:
+                self._retain(row, view)
             if view == "activity" and self.on_activity is not None:
                 self.on_activity(row)
             if self.log_output and view != "raw" and not FILE_LOG_DEFERRED.get():
                 from ucagent.util.log import write_event_log
                 write_event_log(original_text, view=view, level=level)
 
+    def restore(self, channel, event, dropped):
+        """Rebuild a saved channel without re-emitting events or writing logs."""
+        self._evicted[channel] = max(self._evicted[channel], dropped)
+        self._retain(event, channel)
+
     def read(self, view, *, after=None, generation=None, limit=200, tail=False,
-             worker_id=None, worker_attempt=None):
+             sub_id=None, sub_attempt=None):
         """Return a detached page; reset stale generations and explicitly report lost history."""
         if view not in {*self._rows, "combined"} or not 1 <= limit <= 1000 or (after is not None and after < 0):
             raise ValueError("Invalid event view, cursor or page limit")
@@ -95,9 +135,9 @@ class EventBuffer:
             reset = generation is not None and generation != self.generation
             if reset:
                 after = None
-            views = ("activity", "system") if view == "combined" else (view,)
+            views = ("message", "console") if view == "combined" else (view,)
             rows = sorted((row for name in views for row in self._rows[name]
-                           if _worker_matches(row, worker_id, worker_attempt)), key=lambda row: row["id"])
+                           if _sub_matches(row, sub_id, sub_attempt)), key=lambda row: row["id"])
             last = max(self._last[name] for name in views)
             evicted = max(self._evicted[name] for name in views)
             if tail:

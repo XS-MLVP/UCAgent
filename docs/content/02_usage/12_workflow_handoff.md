@@ -1,7 +1,11 @@
 
 # 工作流接力
 
-三层 `multi` 中，跨工作流编排由 Global 负责。Super 完成当前工作流并返回经过验收的结果；Global 根据原始目标、最新指令和可用产物决定是否启动后续 Super。
+当第二个工作流需要第一个工作流生成的文件时，可以在 Global 里交代两个目标和它们的先后关系。先请 Global 查一下接收方声明了哪些输入，再指定要交给它的文件。例如：
+
+> 请核对任务 task-1 已验收的文件，看看哪些能作为目标工作流的输入。列出来源文件和接收路径，等我确认后再启动下一项任务。
+
+把示例中的任务编号换成自己的，并写明目标工作流。只想继续原任务时，见[暂停与恢复](00_lifecycle.md)。
 
 ## 执行流程
 
@@ -15,28 +19,26 @@ flowchart LR
     B --> V
 ```
 
-无需用户提交 DAG。独立工作流可在并发与资源配额允许时并行执行；依赖上游产物的工作流只能在上游验收成功后启动。所有启动都受工作流目录、启动 profile 和请求预算约束，配置见 [Global Agent](13_global_agent.md)。
+无需手动编写 DAG：彼此独立的工作流会并行启动，依赖上游产物的工作流会在上游验收通过后再启动。所有工作流都受 Global 的工作流目录、启动 profile、并发数和请求预算限制，配置方式见 [Global Agent](13_global_agent.md)。
 
 ## 产物交接
 
-Global 调用 `StartSuper` 时，用 `workflow` 选择目标工作流，用 `inputs` 将目标声明的输入路径映射到上游验收快照中的文件。下例使用测试插件 `relay-sink:consume` 说明参数；它不是内置工作流。实际调用时从 `ListWorkflows` 读取输入声明，从 `AgentStatus` 或 `AgentHistory` 取得已验收执行的 `task_id`、`client_id` 和产物相对路径。
+Global 调用 `StartSuper` 时，通过 `inputs` 指定目标工作流声明的输入路径及其来源。以下示例假设 `ListWorkflows` 中存在声明了 `inputs/payload.json` 的 `example:consume`，且上游任务已产出并验收 `result_a/payload.json`（实际使用时请将工作流、DUT 来源和执行标识替换为真实查询结果）：
 
 ```json
 {
-  "workflow": "relay-sink:consume",
-  "dut_name": "Relay",
-  "source_workspace": "rtl/Relay",
+  "workflow": "example:consume",
+  "dut_name": "DUT",
+  "source_workspace": "sources/DUT",
   "instruction": "Increment the validated value and check the result.",
   "inputs": {
     "inputs/payload.json": {
-      "task_id": "task-000001",
-      "client_id": "example-accepted-client",
+      "task_id": "task-1",
+      "client_id": "client-source",
       "path": "result_a/payload.json"
     }
   }
 }
 ```
 
-映射的键必须与目标工作流声明的 `inputs/` 下的文件路径完全一致。`source_workspace` 仍用于选择 DUT 的来源目录；上游文件从已验收快照复制到新任务工作区，复制时重新校验 SHA-256，目标使用只读副本。上游业务目录里的后续修改不影响已验收版本；快照缺失或摘要不匹配时拒绝交接。新任务被 `StartSuper` 接受只表示已入队，成功以 [Master 验收结果](13_global_agent.md#验收与历史) 为准。
-
-公开 `multi` 入口拒绝启用 `runtime_options.workflow_handoff_enabled`。同一进程内替换 Super 的内部接力引擎是另一条执行路径，见 [2026-11-13 内部接力引擎验证记录](../03_develop/11_workflow_handoff_validation.md)。
+输入映射需要与目标工作流声明的输入一一对应。每个来源通过 `task_id` 和 `client_id` 锁定某次成功执行后已验收的文件；复制到目标独立工作区时会再次校验摘要，供下游以只读方式使用（未通过验收或校验不匹配的产物无法作为输入）。`StartSuper` 返回只说明任务已受理，任务最终是否成功仍取决于工作流 Checker 和运行回执。

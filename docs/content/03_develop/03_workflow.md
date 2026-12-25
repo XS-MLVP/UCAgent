@@ -1,45 +1,21 @@
 
 # 工作流配置
 
-本页的阶段配置适用于共用的验收引擎；模型直接调用 `Check` / `Complete` 的示例以 single 为前提。multi 的工具调用者与提交边界见 [角色工具矩阵](../02_usage/11_multi_agent.md#role-tool-matrix)。
+要定义一个工作流，先列出输入和最终要交付的文件，再确定哪些中间结果需要单独检查。把这些检查点划成阶段，按执行顺序写入 YAML 的 `stage` 列表。每个阶段说明 Agent 要做什么、读哪些文件、生成什么，以及如何验收。
 
-工作流由一组按顺序执行的阶段组成。每个阶段描述任务、参考文件、预期产物和 Checker；Agent 可调用 `Check` 查看反馈，再用 `Complete` 执行最终验收并推进。阶段失败时应先按 Checker 的诊断修复，再重试。
+## 1. 选择配置方式
 
-完成阶段前须用 `SetCurrentStageJournal` 记录工作摘要、产物、检查结果及未解决事项。`Check` 通过但尚无 journal 时会提示先填写；`Complete` 缺少 journal 时直接返回，不运行 Checker。补齐后再调用 `Complete`，继续执行最终验收和适用门禁。
+- **从零编写**：在项目配置里用 `applications: []` 关闭默认应用，再声明 `stage` 和需要的工具。一个阶段即可运行，见[定制开发入门](01_quick_start.md)。
+- **调整已有工作流**：先选应用和工作流，再用 `--config` 覆盖参数。若在配置中重写 `stage`，必须提供完整列表，见[配置加载规则](#3-配置加载和模板变量)。
+- **分发给其他项目**：将工作流、工具、检查器和指导资料打包为[应用](09_plugins.md)。
 
-## 1. 单元测试工作流示例
+阶段数量和名称由工作流定义。比如，[文档生成](08_mini_example.md)有两个阶段；[ToffeeUT 主验证](../04_case/toffee_ut/options.md#ut-stages)有 21 个顶层阶段。运行时先执行子阶段，再验收有自身检查条件的父阶段。仅用于分组的父阶段不占索引。
 
-例如，在准备好的 `./workspace` 中用 `ucagent toffee-ut ./workspace Adder` 新建单元测试任务，选择默认工作流 `toffee-ut:ut`。下表按该工作流 YAML 的顺序列出 21 个顶层阶段。运行时会先排列子阶段，再排列有自身门禁的父阶段；仅用于分组的父阶段不占运行时索引。`--skip`、`hmcheck_set` 和 `GoToStage` 使用本次运行的 `task_status` 或 `Status` 中的索引。
-
-| 顶层索引 | 阶段 | 默认状态 |
-| ---: | --- | --- |
-| 0 | `requirement_analysis_and_planning` | 执行 |
-| 1 | `dut_function_understanding` | 执行 |
-| 2 | `functional_specification_analysis`：行为组、要求、检查点、逐行映射子阶段 | 无输入文档时跳过逐行映射 |
-| 3 | `functional_specification_refine` | 执行 |
-| 4 | `static_bug_analysis` | 执行 |
-| 5 | `dut_wrapper_implementation`：DUT 创建、pytest fixture | 执行 |
-| 6 | `coverage_model_implementation`：覆盖组、覆盖点和批量实现 | 执行 |
-| 7 | `test_environment_implementation`：env、Bundle、Mock 和 fixture | 默认跳过人工审核与 Mock 子阶段 |
-| 8 | `basic_api_implementation` | 执行 |
-| 9 | `reference_model_implementation` | `runtime_options.ut_reference_model=true` 时执行 |
-| 10 | `reference_model_fixture_imp` | `runtime_options.ut_reference_model=true` 时执行 |
-| 11 | `basic_api_functional_test` | 执行 |
-| 12 | `create_test_case_templates` | 执行 |
-| 13 | `comprehensive_verification_and_bug_analysis`：批量实现测试用例 | 执行 |
-| 14 | `refine_test_cases_based_on_functional_points` | 执行 |
-| 15 | `static_bug_validation` | 执行 |
-| 16 | `generate_random_test_cases` | 执行 |
-| 17 | `line_coverage_analysis_and_improvement` | `runtime_options.ut_line_coverage` 默认为 `null`，此时仅 Verilator、VCS 启用 |
-| 18 | `verification_review_and_summary` | 执行 |
-| 19 | `record_and_report_bugs` | 执行 |
-| 20 | `follow_up_failed_cases` | `runtime_options.ut_case_followup` 为 `reproduce` 或 `fix` 时执行 |
-
-人工环境规格审核、人工环境实现审核和 Mock 阶段分别由 `runtime_options.ut_human_env_spec_review`、`runtime_options.ut_human_env_review`、`runtime_options.ut_mock_components` 控制，默认关闭。没有文档时生成的候选要求保持 inferred/open；阶段存在或被跳过不代表已验证。Formal 等独立应用工作流按自己的阶段验收。
+在 single 中，Agent 用 `Check` 预检，按诊断修复问题，再用 `SetCurrentStageJournal` 记录工作、产物、检查结果和未决事项。`Complete` 先核对阶段日志，再执行最终检查和必要的审核，通过后才推进。multi 中由不同角色分担这些操作，见[角色工具矩阵](../02_usage/11_multi_agent.md#role-tool-matrix)。
 
 ## 2. 阶段字段
 
-下面复用 [Mini 示例](08_mini_example.md)的参考文档和 Checker；运行时需按该示例设置 `PYTHONPATH` 和 `--guide-doc-path`。
+下面是阶段配置片段，复用 [Mini 示例](08_mini_example.md)的参考文档和检查器。`{DUT}` 在这里代表要分析的项目名，`{OUT}` 是输出目录。运行时按该示例设置 `PYTHONPATH` 和 `--guide-doc-path`。
 
 ```yaml
 stage:
@@ -71,13 +47,17 @@ stage:
 - `output_files`：工作区相对路径或文件匹配模式。每个模式都要匹配到路径；通过 Checker 后，`Check` 和 `Complete` 都会检查该字段。
 - `checker`：按顺序执行的验证门，遇到未通过的 Checker 时停止。所有适用门禁通过后，`Complete` 才能推进。
 - `stage`：子阶段列表。父阶段有 Checker、参考文件或输出文件时，排在其子阶段之后验收；否则只作分组。
-- `skip`：默认跳过阶段及其子阶段，仍保留对应的运行时条目；`ignore: true` 会直接省略整棵子树。
+- `skip`：默认为 `false`。设为 `true` 时跳过阶段及其子阶段，仍保留运行时条目；`ignore: true` 会直接省略整棵子树。
 - `need_human_check`：通过 Checker 后等待人工审核。
-- `skill_list`：当前阶段的专用技能。技能启用且列表非空时，`Complete` 默认要求经验证的使用证据：列出并读取技能后，登记实际使用，或在当前 `Check` 通过后填写不适用理由。`force_use_skill: false` 使这些技能可选。
+- `skill_list`：当前阶段的专用技能。启用技能且列表非空时，先用 `ListSkill` 列出技能，再用 `ReadTextFile` 读取 `SKILL.md` 并执行适用的步骤。当前阶段 `Check` 通过后，才能用 `SetSkillUsage` 登记实际使用或不适用理由，再调用 `Complete`。`force_use_skill: false` 使这些技能可选。
 
 ### 阶段历史中的文件与链接
 
-阶段历史保存产物树中的普通文件和软链接本身。目录软链接不会被递归展开；文件链接、悬空链接、绝对链接及外部链接均保存原始目标字符串，历史差异与文件展示也显示该字符串。链接目标位于产物树内时，其真实路径正常归档；外部目标不会自动加入快照，因此保存链接不证明目标可用或命令执行通过。同步根目录及其父路径必须为真实目录，源和目标不能重叠。归档期间应避免其他进程同时修改产物树。
+阶段历史会保存产物树中的普通文件和软链接本身，处理规则如下：
+
+- 目录软链接不会递归展开；文件链接、悬空链接、绝对链接和外部链接都会保留原始目标字符串，历史 diff 与文件查看也直接展示该字符串。
+- 链接目标位于产物树内部时，其指向的真实文件会正常归档；外部目标不会自动打包进快照，因此快照里存在软链接并不代表目标有效或执行成功。
+- 同步根目录及其父路径必须是真实目录，且源目录与目标目录不能重叠；归档期间应避免其他进程同时修改产物树。
 
 ## 3. 配置加载和模板变量 {#3-配置加载和模板变量}
 
@@ -91,22 +71,22 @@ stage:
 6. `--config` 指定的文件（未指定时会查找 `config.yaml`）
 7. CLI 参数和 `--override`
 
-用户配置按启动目录、`~/.ucagent/`、包内 `ucagent/launcher/presets/<lang>/` 的顺序查找；相对 `--config` 路径不以工作区为基准。未指定 `--config` 且找不到 `config.yaml` 时，直接使用其他配置层。显式指定的文件必须存在。源码与安装包使用相同的搜索规则，不额外搜索包的父目录；需要读取其他位置的配置时传入明确路径。
+查找用户配置时，会按启动目录、`~/.ucagent/`、包内 `ucagent/launcher/presets/<lang>/` 的顺序搜索；相对路径的 `--config` 以启动目录为基准，而不是工作区。如果未指定 `--config` 且找不到 `config.yaml`，则直接沿用其他配置层；显式指定的文件必须存在。无论是源码运行还是安装包运行，都遵循同一套搜索规则，不会额外向上搜索包的父目录，读取其他位置的配置时请传入明确路径。
 
-`applications` 是启动期应用选择列表，详见[应用选择与组合](09_plugins.md#application-selection)。语言层默认 `[toffee-ut]`。纯框架运行时，省略应用前缀和 `--application`，在工作区配置或 `--config` 文件中写 `applications: []`，或传 `--override 'applications=[]'`。显式 CLI 应用列表会替换配置列表。
+`applications` 是启动期应用选择列表，详见[应用选择与组合](09_plugins.md#application-selection)。语言层默认值为 `[toffee-ut]`。纯框架运行时，可省略应用前缀和 `--application`，在工作区配置或 `--config` 文件中设置 `applications: []`，或传 `--override 'applications=[]'`；通过 CLI 显式指定的应用列表会替换配置文件中的列表。
 
-`workflow_config_file` 是选择文件基线的配置键或 API 参数，建议传绝对路径，不能同时选择另一应用工作流。任务启动入口和 `resolve_task_configuration` 先在 `ucagent/core/locales/` 下查找相对路径，再从 `ucagent` 包的父目录解析，并支持下文的跨应用引用。直接调用 `get_config(workflow_config_file=...)` 时，相对路径按进程当前目录解析。
+`workflow_config_file` 用于直接指定工作流基线文件（可通过配置键或 API 参数传入），建议传绝对路径，且不能同时选择另一个应用工作流。任务启动入口和 `resolve_task_configuration` 会先在 `ucagent/core/locales/` 下查找相对路径，再从 `ucagent` 包的父目录解析，并支持下文的跨应用引用；直接调用 `get_config(workflow_config_file=...)` 时，相对路径则按进程当前工作目录解析。
 
 列表字段（尤其是 `stage`、`checker`、`reference_files`）由后层整体替换。需要复用已有阶段时，可以用下文的 `ref` 和 `expand` 组成所需的完整列表。
 
-项目根在发现工作区配置前确定，默认 `<启动目录>/workspace`；显式 `--config` 仍遵循上述搜索规则。运行中的工作流 `{WORKSPACE}` 指实际执行目录：single 为项目根，multi 为 Super 工作区。更换项目根不会改变 `{OUT}` 的名称。详见[项目工作区](../02_usage/15_workspaces.md)。
+管理根默认是 `<启动目录>/workspace`。显式 `--config` 仍遵循上述搜索规则。编号 Single 和 Super 的 `{WORKSPACE}` 都指向各自的任务目录。更换管理根不会改变 `{OUT}` 的名称。详见[任务工作区](../02_usage/15_workspaces.md)。
 
 常用模板变量：
 
 | 变量 | 含义 |
 | --- | --- |
-| `{DUT}` | DUT 子目录名 |
-| `{OUT}` | 工作区下的输出目录，ToffeeUT 默认 `ut_project` |
+| `{DUT}` | 启动时指定的目标名，例如项目名或电路模块名 |
+| `{OUT}` | 工作区下的输出目录，例如文档生成工作流的 `documents` |
 | `{WORKSPACE}` | 当前工作区绝对路径 |
 | `{GUIDE_DOC}` | 工作区运行时 `guide_doc` 路径 |
 | `{DOC_GEN_LANG}` | 文档语言，来自模板配置 |
@@ -128,43 +108,36 @@ stages:
       - "阅读 {DUT}/README.md"
   review:
     - name: "review_{DUT}"
-      desc: "复核 {DUT} 的时钟和复位"
+      desc: "复核 {DUT} 的使用说明"
       task:
-        - "记录时钟和复位信号，标签为 {LABEL}"
+        - "阅读 {DUT}/README.md，记录缺少的使用步骤，标签为 {LABEL}"
     - name: "summarize_{DUT}"
       desc: "汇总复核结果"
       task:
         - "将结果写入 {OUT}/{DUT}_review.md"
 ```
 
-在工作流中组合一个阶段和一组阶段。下列 `stage` 依次包含 `inspect_Adder`、`review_Mux` 和 `summarize_Mux`。
+下列配置从同一文件引入一个阶段和一组阶段，分别处理两个项目。展开后的 `stage` 依次包含 `inspect_Client`、`review_Server` 和 `summarize_Server`。
 
 ```yaml
 stage:
-  - '$(ref: ./shared_stages.yaml::stages.inspect, DUT=Adder)'
-  - '$(expand: ./shared_stages.yaml::stages.review, DUT=Mux, LABEL="fast,debug")'
+  - '$(ref: ./shared_stages.yaml::stages.inspect, DUT=Client)'
+  - '$(expand: ./shared_stages.yaml::stages.review, DUT=Server, LABEL="fast,debug")'
 ```
 
 - `$(ref: 文件.yaml::键路径)` 保留目标的 YAML 类型，适用于映射值和列表项。若目标是列表，`ref` 将它作为一个值放入当前位置。
 - `$(expand: 文件.yaml::键路径)` 在列表中使用，将目标列表的元素按原顺序插入当前位置，展开一层。空列表会移除该占位项。
 - 键路径用点分隔映射键，用从零开始的索引访问列表，例如 `stages.review[0].name`。每条指令占据一个完整的 YAML 标量。给指令加上 YAML 引号，指令内部的字符串可以用另一种引号。
 - `./` 和 `../` 从声明该指令的文件目录解析。普通相对路径先查该目录，再查启动目录、`~/.ucagent/` 和当前语言的启动预设目录。也支持绝对路径。
-- `$(expand: app1:workflows/shared.yaml::stages.review)` 从应用 `app1` 的 `Plugin.root` 读取。应用 ID 复用已选应用、安装入口点和 `plugin.search_paths` 的发现机制。路径和符号链接必须留在该应用根目录内。引用只读取配置，应用的工作流、工具和运行时 hook 由调用方另行选择。应用发布时应把引用文件作为包数据安装。
-- 在目标后追加 `NAME=value` 可覆盖本次渲染。值按 YAML 解析，例如 `CC=123` 为整数、`CC="123"` 为字符串、`PORTS=[clk, rst]` 为列表。参数右值都在调用方上下文中求值，例如 `SOURCE={DUT}, DUT=Mux` 使 `SOURCE` 保留调用方的 DUT。覆盖后的值用于文件名、键路径、目标内容和目标中的嵌套引用。示例中的 `DUT=Mux` 只影响该引用的渲染。
+- `$(expand: app1:workflows/shared.yaml::stages.review)` 从应用 `app1` 的 `Plugin.root` 读取。应用 ID 沿用已选应用、安装入口点和 `plugin.search_paths` 的发现规则，引用的文件和符号链接必须留在应用根目录内。注意这种引用只读取配置片段，应用的工作流、工具和运行时 hook 仍由调用方另行启用；发布应用时应把被引用文件作为包数据一起打包。
+- 在目标后追加 `NAME=value` 可覆盖本次渲染的变量值。值按 YAML 类型解析，例如 `CC=123` 为整数、`CC="123"` 为字符串、`FILES=[a.md, b.md]` 为列表。参数右值都在调用方上下文中求值，例如 `SOURCE={DUT}, DUT=Server` 使 `SOURCE` 保留调用方的目标名。覆盖后的值用于文件名、键路径、目标内容和嵌套引用；示例中的 `DUT=Server` 只影响该引用的渲染。
 - 加载时先替换环境变量，再渲染模板，随后取值和组合。工作区、`--config` 和 CLI 覆盖仍按原顺序生效。对 `stage[1]` 的按索引覆盖使用展开后的下标。
 
-启动期用于选择工作流、应用搜索目录或 Agent 角色的配置应直接提供。工作流的模板工厂可以为引用补充变量，其输入需要在这些变量生成前可用。`output` 可引用独立于 `{OUT}` 和工厂变量的路径。缺失的文件、键或索引、指向非列表的 `expand` 以及循环引用会在启动时报告声明文件和配置位置。
+工作流选择、应用搜索目录或 Agent 角色等启动期配置应直接写明。工作流的模板工厂可以为引用补充变量，但其依赖的输入必须提前就绪；`output` 也可引用独立于 `{OUT}` 和工厂变量的路径。遇到缺失的文件、键或索引、目标非列表的 `expand` 以及循环引用时，启动阶段会直接报错并指出声明文件与配置位置。
 
 ## 4. 跳过、切换阶段和人工审核
 
-启动时跳过或取消跳过指定阶段。以下以 `./workspace` 中的 `Adder` 为例；将 `2` 换成本次运行的目标阶段索引，按需选择一条命令：
-
-```bash
-ucagent toffee-ut ./workspace Adder --skip 2
-ucagent toffee-ut ./workspace Adder --unskip 2
-```
-
-运行中的控制台命令示例：
+先在 single 控制台用 `task_status` 查看阶段索引。子阶段展开后，运行时索引可能和 YAML 顶层顺序不同。要在启动时跳过或恢复某个阶段，在原命令后追加 `--skip 2` 或 `--unskip 2`，把 `2` 换成实际索引。运行中按需选择以下命令：
 
 ```text
 skip_stage 2
@@ -177,16 +150,26 @@ hmcheck_set 2 true
 
 ## 5. Checker 配置
 
-Checker 类通过 `clss` 指定。短名优先从已加载插件的 Checker 注册表解析，未命中时再从 `ucagent.core.checkers` 查找；完整路径可指向自定义模块。使用插件短名必须先加载提供方：
+Checker 类通过 `clss` 指定。短名优先从已加载插件的 Checker 注册表解析，未命中时再从 `ucagent.core.checkers` 查找；完整路径可指向自定义模块。使用插件短名必须先加载提供方。
+
+以下示例使用 Mini 示例的 `my_checkers`。把 `checker` 放在对应的阶段内，与 `task` 同级。作为独立配置试用时，用新的工作区，按第 2 节设置导入路径。
 
 ```yaml
-checker:
-  - name: required_sections
-    clss: "my_checkers.RequiredSectionsChecker"
-    args:
-      file_path: "{OUT}/{DUT}_documentation.md"
-      required_sections: ["项目概述", "功能说明"]
-      need_human_check: false
+applications: []
+stage:
+  - name: document_project
+    desc: "编写项目文档"
+    task:
+      - "读取 {DUT}/README.md，在 {OUT}/{DUT}_documentation.md 中依次写出二级标题「项目概述」「功能说明」及正文。"
+    reference_files: ["{DUT}/README.md"]
+    output_files: ["{OUT}/{DUT}_documentation.md"]
+    checker:
+      - name: required_sections
+        clss: "my_checkers.RequiredSectionsChecker"
+        args:
+          file_path: "{OUT}/{DUT}_documentation.md"
+          required_sections: ["项目概述", "功能说明"]
+          need_human_check: false
 ```
 
 `args` 传给构造函数，框架总会传入当前 `cfg`，构造函数须接受该参数或 `**kwargs`。`extra_args` 在实例化后通过 `set_extra` 设置新属性，不能覆盖已有属性，也不能替代构造参数或专用 setter。上例的 `RequiredSectionsChecker` 处理 `args.need_human_check`；也可以直接在阶段上设置 `need_human_check: true`。
@@ -195,37 +178,37 @@ checker:
 
 ## 6. 批量阶段
 
-功能覆盖、测试模板、测试用例和行映射等阶段使用 `BatchTask` 管理进度。配置批任务时：
+当一个阶段要逐批处理多份文件或多个条目时，可用 `BatchTask` 管理进度。配置批任务时：
 
 - 在构造 `BatchTask` 前设置 `batch_size`；
-- 以当前源文档和测试文件为事实来源，checkpoint 只用于恢复；
+- 以当前输入和实际产物为准，检查点只用于恢复；
 - 源文件变化后重新同步 source/generated task，删除或标记过期任务；
-- 用 `Check` 完成当前批次并暴露下一批；single 由 Agent 调用 `Complete`，multi 按授权范围完成子阶段并提交，由框架收尾，不为每批重新创建 Sub；
+- 用 `Check` 验收当前批次并推进到下一批；在 single 模式下由 Agent 调用 `Complete` 结束，multi 模式下则由 Sub 按授权范围完成子阶段并提交、框架负责收尾，无需为每一批重建 Sub；
 - 失败诊断只返回有界的缺失范围和下一步，不要把整个源码或日志塞入提示。
 
-ToffeeUT 按登记的实际输入文档检查逐行映射，格式见运行时 `guide_doc/ut_stages.md`。设计需求和验证场景的规格格式见 `guide_doc/ut_contracts.md`。
+## 7. 覆盖参数与新增阶段
 
-## 7. 自定义工作流
-
-在项目配置中复制需要改动的完整 `stage` 列表，或使用 `--override` 做小范围临时覆盖。以下用当前目录的 `config.yaml` 为 `./workspace` 中的 `Adder` 启用参考模型：
+要临时改一个参数，可用 `--override` 指定配置路径。例如，在 `examples/MiniWorkflow/` 中，给[两阶段示例](08_mini_example.md)的第一阶段加上人工审核，启动前先准备好 `output/Calculator/README.md`：
 
 ```bash
-ucagent toffee-ut ./workspace Adder \
-  --config ./config.yaml \
-  --override 'runtime_options.ut_reference_model=True'
+PYTHONPATH=. python3 ../../ucagent.py ./output Calculator \
+  --config ./mini.yaml --guide-doc-path ./guide_doc \
+  --override 'stage[0].need_human_check=True' --tui --loop
 ```
 
-新增阶段时同时提供任务、参考文档、输出和 Checker；如果阶段需要技能，确保禁用技能时仍能用普通工具和 Checker 完成同一目标。阶段专属技能、guide_doc、模板和脚本共同构成运行时契约，任何一层改动后都应同步测试。
+`stage[0]` 指展开引用后配置列表的第一项。检查通过后，在控制台[审核分析文档](../02_usage/02_assit.md#4-强制人工审核)，再进入下一阶段。若要长期增加一个阶段，例如让 Agent 最后再写一份摘要，按[追加阶段示例](08_mini_example.md#增加阶段)修改 YAML，把上一步的产物列为新阶段的输入，并定义检查条件。
 
 ## 8. 运行时快照
 
 配置解析后，UCAgent 在工作区写入 `.ucagent/runtime_config.json`。它只包含已解析的非敏感字段，例如 `DUT`、`OUT`、`runtime_options` 和 `ucagent_python_path`。Skill 脚本应通过 `load_runtime_config(workspace)` 读取快照。`ucagent_python_path` 是包含当前 `ucagent/__init__.py` 的绝对导入根；存在来源为本地源码的插件时，快照还可包含 `plugin_python_paths`。
 
-工作区 `.ucagent/` 及其全部内容对 Agent/LLM 只读。统一系统提示禁止模型通过文件工具、后端原生工具、shell 或脚本创建、修改、删除、移动这些文件或更改其权限，用户自定义系统提示也保留此规则。内置文件工具强制拒绝写入，opencode 生成配置同时禁止原生编辑该目录；读取仍然可用。UCAgent 及公开工作流工具仍可维护配置快照、进度与证据。遇到运行环境阻塞时，模型应报告诊断和所需人工操作；由操作者修正配置或环境并重启 UCAgent，不让模型修改运行状态或框架/插件源码来修复环境。已启动的进程不会自动重新加载配置、系统提示或后端权限。
+工作区 `.ucagent/` 由 UCAgent 和工作流工具维护，模型只能读取。默认系统提示包含这一约束。通过 `--sys-tips` 或角色配置替换系统提示时，请在新提示中明确保留它。内置文件工具会拒绝直接写入，生成的 OpenCode 配置也禁止原生编辑该目录。
+
+遇到环境阻塞时，让模型报告诊断和所需操作。由操作者修正配置或环境，再重启 UCAgent。运行中的进程不会自动重新加载配置、系统提示或后端权限。
 
 ## 9. 循环停滞保护 {#9-循环停滞保护}
 
-`single.direct.max_stalled_rounds` 是非负整数，默认 `0`，表示关闭基于 Checker 诊断的暂停阈值。single 的 `--loop` 在模型轮次结束后查看最新校验；同一阶段反复出现同一显式失败诊断时累计。没有新校验的轮次不计入；文件改动本身也不重置计数。
+`single.direct.max_stalled_rounds` 为非负整数，默认 `0`（表示关闭基于 Checker 诊断的暂停保护）。在 single 模式的 `--loop` 下，每轮模型调用结束后都会检查最新一次校验结果：如果在同一阶段内连续出现相同的显式失败诊断，计数器就会累加；没有产生新校验的轮次不计入，单纯修改文件也不会清零计数。
 
 记录了新校验的轮次中，阶段切换、检查通过或批次推进会清零；没有显式诊断也会清零。失败按阶段、门禁索引、`error_code` 和 `error` 识别；有 `failure_key` 时使用它代替 `error`。失败身份改变时从 `1` 重新计数。
 

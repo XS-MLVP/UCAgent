@@ -27,7 +27,7 @@ mkdocs build -f mkdocs.yml --strict
 
 - [ ] I read and followed `CONTRIBUTING.md`.
 - [ ] I ran all relevant tests and they pass locally.
-- [ ] I updated documentation/examples if behavior changed.
+- [ ] I reviewed the full PR for documentation impact, updated the authoritative guides for material user-visible feature or usage changes (including both languages where applicable), or explained why no documentation update was needed.
 - [ ] I agree that this contribution will be released under the project's open-source license (see `LICENSE`).
 - [ ] I agree to follow the repository's Code of Conduct.
 

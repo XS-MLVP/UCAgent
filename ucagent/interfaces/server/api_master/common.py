@@ -27,9 +27,11 @@ except ImportError:  # pragma: no cover - optional dependency checked at runtime
     _Header = HTMLResponse = JSONResponse = HTTPBasic = HTTPBasicCredentials = BaseModel = Field = None
 
 
+class StaleExecution(ValueError):
+    """The requested operation conflicts with the task's current execution or controller."""
+
+
 _ANSI_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
-_MODULE_RE = re.compile(r"^\s*module\s+([A-Za-z_][A-Za-z0-9_$]*)\b", re.MULTILINE)
-_FIRRTL_CIRCUIT_RE = re.compile(r"^\s*circuit\s+([A-Za-z_][A-Za-z0-9_]*)\s*:", re.MULTILINE)
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"}
 _TEXT_EXTS = {
     ".txt", ".md", ".rst", ".py", ".js", ".ts", ".css", ".html", ".htm",
@@ -39,51 +41,9 @@ _TEXT_EXTS = {
     ".xml", ".csv", ".log", ".env", ".gitignore", ".makefile", ".mk",
     ".scala", ".lua", ".r", ".m", ".tex", ".bib", ".diff", ".patch",
 }
-_CATEGORY_DIRS = {
-    "main_verilog": "_launch_uploads/main_verilog",
-    "rtl_extra": "_launch_uploads/rtl_extra",
-    "source_extra": "_launch_uploads/source_extra",
-    "spec": "_launch_uploads/spec",
-    "requirement": "_launch_uploads/requirement",
-    "config": "_launch_uploads/config",
-    "misc": "_launch_uploads/misc",
-}
-_LAUNCH_STATUS_FILE = ".launch_status"
-_LAUNCH_TMP_MARKER_FILE = ".ucagent_launch_tmp"
-_LAUNCH_TMP_MARKER_MAGIC = "ucagent.launch.tmp-workspace.v1"
-_LAUNCH_STATUS_EXPIRE_SECONDS = 600
 _LAUNCH_CLEANUP_INTERVAL_SECONDS = 30
-_CATEGORY_LABELS = {
-    "main_verilog": "Main RTL",
-    "rtl_extra": "Extra RTL",
-    "source_extra": "Other Source",
-    "spec": "Spec",
-    "requirement": "Verification Needs",
-    "config": "Config",
-    "misc": "Unassigned",
-}
-_LAUNCH_YAML_EXTS = {".yaml", ".yml"}
-_FILELIST_EXTS = {".v", ".sv", ".vh", ".svh"}
-_MAIN_RTL_EXTS = _FILELIST_EXTS | {".fir"}
-_RTL_SOURCE_EXTS = _MAIN_RTL_EXTS | {".scala"}
-_PICKER_F_EXTS = {".f"}
-_RTL_SPECIAL_FILES = {"filelist.txt"}
 _PROXY_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"]
 _LAUNCH_MODES = ("process", "docker", "docker_swarm", "k8s")
-_LAUNCH_MODE_ALIASES = {
-    "": "process",
-    "local": "process",
-    "subprocess": "process",
-    "process": "process",
-    "docker": "docker",
-    "container": "docker",
-    "swarm": "docker_swarm",
-    "docker-swarm": "docker_swarm",
-    "docker_swarm": "docker_swarm",
-    "docker swarm": "docker_swarm",
-    "k8s": "k8s",
-    "kubernetes": "k8s",
-}
 _LAUNCH_MODE_LABELS = {
     "process": "Process",
     "docker": "Docker",
@@ -134,14 +94,6 @@ def _now() -> float:
 def _safe_name(name: str, fallback: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (name or "").strip())
     return cleaned or fallback
-
-
-def _config_ref_name(config_ref: str) -> str:
-    raw = str(config_ref or "").strip().rstrip("/\\")
-    if not raw:
-        return ""
-    parts = [part for part in re.split(r"[\\/]+", raw) if part]
-    return parts[-1] if parts else raw
 
 
 def _as_bool(value: Any, default: bool = False) -> bool:
@@ -255,7 +207,7 @@ def _file_contains_any(path: str, markers: Tuple[str, ...]) -> bool:
 
 
 def _task_stderr_tail(task: Dict[str, Any], max_lines: int = 200) -> str:
-    if task.get("role") == "super":
+    if task.get("agent_role") == "super":
         return task.get("launch_error", "")
     stderr_log = task.get("stderr_log_path", "")
     web_console_log = task.get("web_console_log_path", "")
@@ -271,14 +223,14 @@ def _task_stderr_tail(task: Dict[str, Any], max_lines: int = 200) -> str:
 
 def _task_logs_for_display(task: Dict[str, Any]) -> Dict[str, str]:
     """Show managed text files or bounded startup failure facts, without raw transcript copies."""
-    if task.get("role") == "super":
-        from ucagent.util.log_files import read_text_log
-        preparation = (read_text_log(task["preparation_log_path"]).get("text", "")
-                       if task.get("preparation_log_path") else "")
+    from ucagent.util.log_files import read_text_log
+    preparation = (read_text_log(task["preparation_log_path"]).get("text", "")
+                   if task.get("preparation_log_path") else "")
+    if task.get("agent_role") == "super":
         files = task.get("output_logs", {})
         if not files:
             return {"stdout": "", "stderr": task.get("launch_error", ""), "preparation": preparation,
-                    "notice": "Logging was not enabled for this execution; no Agent system/message history is saved."}
+                    "notice": "Logging was not enabled for this execution. No optional text logs are available."}
         messages, system = read_text_log(files["messages"]), read_text_log(files["system"])
         return {"stdout": messages.get("text", ""), "preparation": preparation,
                 "stderr": system.get("text", "") + task.get("launch_error", ""),
@@ -287,6 +239,7 @@ def _task_logs_for_display(task: Dict[str, Any]) -> Dict[str, str]:
     return {
         "stdout": _tail_file(task.get("stdout_log_path", "")),
         "stderr": _task_stderr_tail(task),
+        "preparation": preparation,
     }
 
 
@@ -344,12 +297,9 @@ def _parse_service_spec(spec: str, default_host: str, default_port: int) -> Tupl
 
 def _merge_launch_default_args(req: Dict[str, Any], default_args: Dict[str, Any]) -> Dict[str, Any]:
     merged = dict(default_args or {})
-    merged.pop("configs", None)
     for key, value in (req or {}).items():
         merged[key] = value
     for key, value in (default_args or {}).items():
-        if key == "configs":
-            continue
         if key not in merged:
             merged[key] = value
             continue
@@ -473,38 +423,24 @@ def _normalize_cluster_master_ip_config(value: Any) -> Any:
         "docker_swarm": "ucagent_master",
         "k8s": "ucagent_master",
     }
-    if isinstance(value, dict):
+    if isinstance(value, (dict, list)):
         hosts = dict(default_hosts)
-        for key, host in value.items():
-            try:
-                mode = _normalize_launch_mode(key)
-            except ValueError:
-                continue
-            host = str(host or "").strip()
-            if host:
-                hosts[mode] = host
-        return hosts
-    if isinstance(value, list):
-        hosts = dict(default_hosts)
-        for item in value:
+        for item in value if isinstance(value, list) else [value]:
             if not isinstance(item, dict):
-                continue
+                raise ValueError("launch.cluster.master_ip entries must map launch modes to host names")
             for key, host in item.items():
-                try:
-                    mode = _normalize_launch_mode(key)
-                except ValueError:
-                    continue
-                host = str(host or "").strip()
-                if host:
-                    hosts[mode] = host
+                mode = _normalize_launch_mode(key)
+                if not isinstance(host, str) or not host.strip():
+                    raise ValueError(f"Set a host name for launch.cluster.master_ip mode {mode}")
+                hosts[mode] = host.strip()
         return hosts
     host = str(value or "").strip()
     return host or default_hosts
 
 
 def _normalize_launch_mode(value: Any) -> str:
-    raw = str(value or "").strip().lower().replace("-", "_")
-    mode = _LAUNCH_MODE_ALIASES.get(raw, raw)
+    """Validate the executor identifier shared by configuration and launch requests."""
+    mode = str(value).strip()
     if mode not in _LAUNCH_MODES:
         raise ValueError(
             f"Unsupported launch_mode '{value}'. Supported values: {', '.join(_LAUNCH_MODES)}"
@@ -596,25 +532,24 @@ def _resolve_web_console_spec(spec: Any, *, bind_automatically: bool = False) ->
         parts = addr_part.split(":", 1)
         if len(parts) < 2:
             raise ValueError(
-                f"Invalid --web-console value '{raw}'. Expected format: [host[:port]] [password]"
+                "Invalid --web-console value. Expected format: [host[:port]] [password]"
             )
         host = parts[0].strip()
         if not host:
             raise ValueError(
-                f"Invalid --web-console value '{raw}'. host cannot be empty."
+                "Invalid --web-console value. host cannot be empty."
             )
         try:
             port = int(parts[1].strip())
         except ValueError as exc:
             raise ValueError(
-                f"Invalid --web-console value '{raw}'. Port must be an integer."
+                "Invalid --web-console value. Port must be an integer."
             ) from exc
-        password = parts[2] if len(parts) == 3 else ""
         if port == -1:
             port = 0 if bind_automatically else find_available_port(start_port=8000, end_port=65535)
         elif port < 1 or port > 65535:
             raise ValueError(
-                f"Invalid --web-console value '{raw}'. Port must be in range 1..65535."
+                "Invalid --web-console value. Port must be in range 1..65535."
             )
         elif not is_port_free(host, port):
             raise ValueError(f"Port {port} on host '{host}' is unavailable for --web-console.")
@@ -623,6 +558,9 @@ def _resolve_web_console_spec(spec: Any, *, bind_automatically: bool = False) ->
             port = 0
         elif not is_port_free(host, port):
             port = find_available_port(start_port=port, end_port=65535)
+    if bind_automatically and not port and host.lower() == "localhost":
+        # Multiple localhost addresses can each receive a different ephemeral port.
+        host = "127.0.0.1"
     return host, port, password
 
 
@@ -680,122 +618,12 @@ def _is_text_file(path: str) -> bool:
     return ext in _TEXT_EXTS
 
 
-def _is_picker_f_file(path: str) -> bool:
-    return pathlib.Path(path or "").suffix.lower() in _PICKER_F_EXTS
-
-
 def _path_is_under(root: str, path: str) -> bool:
     if not root or not path:
         return False
     root_abs = os.path.abspath(root)
     path_abs = os.path.abspath(path)
     return path_abs == root_abs or path_abs.startswith(root_abs + os.sep)
-
-
-def _category_label(category: str) -> str:
-    return _CATEGORY_LABELS.get(category, _CATEGORY_LABELS["misc"])
-
-
-def _parse_module_names(text: str, suffix: str = "") -> List[str]:
-    """Find Verilog modules or the FIRRTL circuit (the GSim top)."""
-    if suffix.lower() == ".fir":
-        circuit = _FIRRTL_CIRCUIT_RE.search(text)
-        return [circuit[1]] if circuit else []
-    seen: List[str] = []
-    for name in _MODULE_RE.findall(text):
-        if name not in seen:
-            seen.append(name)
-    return seen
-
-
-def _yaml_key(value: Any) -> str:
-    return re.sub(r"[^a-z0-9]+", "_", str(value or "").strip().lower()).strip("_")
-
-
-def _yaml_mapping(value: Any) -> Dict[str, Any]:
-    if not isinstance(value, dict):
-        return {}
-    return {_yaml_key(key): item for key, item in value.items()}
-
-
-def _yaml_scalar(value: Any) -> str:
-    if value is None or isinstance(value, (dict, list, tuple, set)):
-        return ""
-    return str(value).strip()
-
-
-def _yaml_first_scalar(mapping: Dict[str, Any], aliases: List[str]) -> str:
-    normalized = _yaml_mapping(mapping)
-    for alias in aliases:
-        value = _yaml_scalar(normalized.get(_yaml_key(alias)))
-        if value:
-            return value
-    return ""
-
-
-def _yaml_path_values(value: Any) -> List[str]:
-    if value is None:
-        return []
-    if isinstance(value, dict):
-        mapping = _yaml_mapping(value)
-        for key in ("path", "paths", "file", "files", "filename", "name"):
-            if key in mapping:
-                return _yaml_path_values(mapping[key])
-        return []
-    if isinstance(value, (list, tuple, set)):
-        result: List[str] = []
-        for item in value:
-            result.extend(_yaml_path_values(item))
-        return result
-    text = str(value).strip()
-    return [text] if text else []
-
-
-def _yaml_arg_values(value: Any) -> List[str]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple, set)):
-        return [str(item).strip() for item in value if str(item).strip()]
-    text = str(value).strip()
-    if not text:
-        return []
-    try:
-        return shlex.split(text)
-    except ValueError:
-        return [text]
-
-
-def _launch_yaml_bucket(value: Any) -> str:
-    key = _yaml_key(value)
-    if key in {"main", "main_rtl", "main_verilog", "top", "top_rtl"}:
-        return "main"
-    if key in {"filelist", "filelists", "f", "f_filelist", "f_filelists", "picker_filelist", "picker_filelists"}:
-        return "filelist"
-    if key in {"rtl", "rtls", "rtl_extra", "verilog", "verilog_files", "source_rtl"}:
-        return "rtl"
-    if key in {"source_extra", "other_source", "sources_extra", "extra_source"}:
-        return "source_extra"
-    if key in {"requirement", "requirements", "verification", "verification_need", "verification_needs", "needs"}:
-        return "requirement"
-    if key in {"doc", "docs", "document", "documents", "documentation"}:
-        return "doc"
-    if key in {"spec", "specs", "specification", "specifications"}:
-        return "spec"
-    if key in {"config", "configs", "cfg", "config_file", "config_files"}:
-        return "config"
-    if key in {"misc", "other", "unassigned"}:
-        return "misc"
-    return ""
-
-
-def _is_rtl_workspace_file(name: str, category: str) -> bool:
-    lower_name = os.path.basename(name or "").lower()
-    suffix = pathlib.Path(lower_name).suffix.lower()
-    if category in {"main_verilog", "rtl_extra", "source_extra"}:
-        return True
-    if lower_name in _RTL_SPECIAL_FILES:
-        return True
-    return suffix in _RTL_SOURCE_EXTS or suffix in _PICKER_F_EXTS
 
 
 def _normalize_arg_list(value: Any) -> List[str]:

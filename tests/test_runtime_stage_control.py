@@ -64,7 +64,7 @@ class Agent:
         self.backend = SimpleNamespace(on_stage_complete=Mock())
         self._break = False
         self._need_human = False
-        self._exited = False
+        self._is_exit = False
         self._exit_on_completion = False
         self.invoke_round = 0
         self.round_hook = None
@@ -80,11 +80,11 @@ class Agent:
 
     def is_exit(self):
         """Read mission exit independently from human review."""
-        return self._exited
+        return self._is_exit
 
     def exit(self):
         """Record the domain's successful mission exit."""
-        self._exited = True
+        self._is_exit = True
 
     def try_exit_on_completion(self):
         """Keep this test process alive after mission completion."""

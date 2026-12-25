@@ -555,7 +555,7 @@ class RunSkillScript(UCTool):
                 return f"Command {index} invalid: failed to parse args: {e}"
 
             # A bundled writer must use this caller's resolved authority, not a
-            # workspace-wide snapshot that can be broader than a worker's role.
+            # workspace-wide snapshot that can be broader than a Sub profile.
             env.pop("UCAGENT_SKILL_CONTEXT", None)
             if self.agent is not None and getattr(self.agent, "cfg", None) is not None:
                 cfg = self.agent.cfg

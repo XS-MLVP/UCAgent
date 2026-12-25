@@ -29,7 +29,8 @@ act4-run ucagent/applications/ACT4/examples/generation.yaml
 ```
 
 先运行预检，并按[启动和复用](run-configuration.md#启动和复用)确认输出参数与核心 CLI 匹配，再执行第二条命令。
-最终输出在配置的 `<workspace>/<output>/` 下；恢复时使用相同配置，新策略使用新工作区。
+`workspace` 指定本次运行的专用根目录。预检不分配编号，首次预览用 `<task-directory>` 占位。预检和启动都会拒绝其他任务的目录。
+实际启动后以 `configuration.workspace` 为准，输出位于 `<workspace>/<task-directory>/<output>/`。例如示例配置首次分配到 `task-1` 时，输出为 `output/act4-Sstc/task-1@Sstc@act4@privileged-suite-generation/act4_assets/`。恢复时使用相同配置，新策略使用新工作区。
 
 ### 非特权指令生成
 
@@ -52,7 +53,7 @@ act4-run ucagent/applications/ACT4/examples/generation.yaml
 | `prepare_to_contribute` → `validate_native_contribution` | 整理贡献文件，在干净副本应用贡献集，验证原生生成、源码检查、参数/CTP 和所选配置的编译运行。 |
 | `generate_final_human_report` | 核对报告、补丁和收据，在同一阶段发布专家审核包。 |
 
-以下路径均相对工作区，`<OUT>` 对应 `--output`，`<Suite>` 对应 suite 名：
+以下路径均相对启动时显示的编号任务目录（`configuration.workspace`），`<OUT>` 对应 `--output`，`<Suite>` 对应 suite 名：
 
 | 路径 | 内容 |
 | --- | --- |
@@ -77,7 +78,7 @@ act4-run ucagent/applications/ACT4/examples/generation.yaml
 
 ### 专家如何审核
 
-整轮完成后，发送 `<OUT>/<Suite>-expert-review.zip` 即可。例如工作区为 `output/act4-Zicfiss` 且沿用默认输出目录时，发送 `output/act4-Zicfiss/act4_assets/Zicfiss-expert-review.zip`。
+整轮完成后，发送 `<OUT>/<Suite>-expert-review.zip` 即可。例如 `act4-status` 返回的 `workspace` 为 `output/act4-Zicfiss/task-1@Zicfiss@act4@privileged-suite-generation` 时，默认审核包位于该目录下的 `act4_assets/Zicfiss-expert-review.zip`。
 
 1. 解压后从 `README.md` 进入 `final.md`，确认输入基线、贡献范围、九类资产的处理结果和验证限制。在解压目录运行 `sha256sum -c SHA256SUMS` 可核对文件完整性。
 2. 看 `final.md` 开头的 Reading guide 和 PR index：逐项核对问题、补丁、可直接使用的提交说明及其关联证据。按编号从导入基线依次应用；有共享文件也可拆分。根 `changes.patch` 与整组最终结果等价，不要再叠加应用。原生验证是整组结果，不代表每片独立跑过 CI。`sources/` 提供改后源码，其他仓库的补丁仍在 `dependency-patches/`。插件不代为提交、签名或创建远程 PR。

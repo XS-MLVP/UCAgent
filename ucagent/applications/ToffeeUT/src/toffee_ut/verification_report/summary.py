@@ -7,14 +7,15 @@ import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from ..failure_review.report_index import scan_current_issues
+from ..failure_review.report_index import case_id, rca_hypotheses, scan_current_issues
 from ..simulation.build_receipts import matches_native_build, native_build_records, selected_wrapper
 from ..simulation.pytest_runner import archived_run, current_case_runs, current_run
 from ..workspace.layout import project_layout
 from ..workspace.paths import file_revision, local_path
-from ..workspace.specifications import contracts, read_spec, verification_plan
-from ..workspace.testbench_analysis import checkpoint_tokens, non_verifying_cases
-from .rendering import SUMMARY_JSON, machine_summary, render_summary, summary_block_slice
+from ..workspace.specifications import compared_cells, contracts, coverage_targets, matrix_cells, read_spec, verification_plan
+from ..workspace.testbench_analysis import checkpoint_links, non_verifying_cases
+from .rendering import (SUMMARY_JSON, machine_summary, render_report_template, render_summary,
+                        summary_block_slice, validate_report)
 
 
 def native_build_identity(builds, identities):
@@ -27,25 +28,6 @@ def native_build_identity(builds, identities):
             continue
         selected.add((build['name'], build['build_id'], tuple(sorted(build['files'].items()))))
     return selected
-
-
-def behavior_matrix_gaps(root, dut, scenarios):
-    """List mandatory matrix gaps that currently apply to active scenarios."""
-    layout = project_layout(root, dut, ".")
-    specification = read_spec(root / layout["verification_spec"], "verification", dut)
-    matrix = specification.get("behavior_matrix") or []
-    if not isinstance(matrix, list):
-        return []
-    gaps = []
-    for row in matrix:
-        if not isinstance(row, dict) or row.get("status") != "gap":
-            continue
-        scenario = row.get("scenario")
-        if scenarios.get(scenario, {}).get("status") != "active":
-            continue
-        gaps.append({"scenario": scenario, "outcome": str(row.get("outcome", ""))[:300],
-                     "reason": str(row.get("reason", ""))[:600]})
-    return gaps
 
 
 def targeted_conflicts(workspace, dut, project, checked):
@@ -135,7 +117,8 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
     cases = checked["cases"]["cases"]
     functional = {node: row for node, row in cases.items() if not row["selftest"]}
     problems, missing = [], []
-    if non_verifying_cases(workspace, project, functional):
+    vacuous = non_verifying_cases(workspace, project, functional)
+    if vacuous:
         problems.append("non_verifying_tests")
     if not checked["record"]["full_selection"]:
         problems.append("partial_selection")
@@ -152,7 +135,6 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
         raise ValueError(f"已执行用例引用了验证规格中未声明的场景：{unknown_tags[:12]}；请先补全场景或修正用例标签。")
     unproved = [key for key, row in requirements.items() if row["basis"] != "confirmed"]
     excluded = [key for key, row in scenarios.items() if row["status"] != "active"]
-    matrix_gaps = behavior_matrix_gaps(root, dut, scenarios)
     conflicts = targeted_conflicts(workspace, dut, project, checked)
     static_file = root / f"docs/reviews/{dut}-static-review.md"
     if static_file.is_file():
@@ -177,6 +159,33 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
                                   for identity in case["native_duts"] for build in native_builds)]
     if native_missing or not functional:
         problems.append("missing_per_case_native_registration")
+    design = read_spec(root / layout['design_spec'], 'design', dut)
+    matrix = matrix_cells(root, dut, scenarios, design)
+    checkpoints = {point['id']: {'requirement': point['requirement'], 'comparison': point['comparison'],
+                                 'cells': [], 'coverage': []} for point in design['checkpoints']}
+    for row in matrix.values():
+        row['comparisons'] = {}
+        point = checkpoints[row['checkpoint']]
+        point['group'] = row['group']
+        point['cells'].append(row['id'])
+    unmapped = {}
+    for node in functional.keys() - set(native_missing) - set(vacuous):
+        case = functional[node]
+        comparisons = compared_cells(matrix, case)
+        for key, result in comparisons.items():
+            matrix[key]['comparisons'][node] = 'UNCERTAIN' if case['status'] == 'UNCERTAIN' else result
+        # A failed assertion outside ut_check warrants review, not a fabricated cell failure.
+        if (case['status'] == 'FAIL' and case['phases'].get('call', {}).get('outcome') == 'failed'
+                and 'FAIL' not in comparisons.values()):
+            for scenario in case['scenarios']:
+                unmapped.setdefault(scenario, set()).add(node)
+    matrix_gaps = []
+    for row in matrix.values():
+        if (row['status'] == 'gap' and scenarios[row['scenario']]['status'] == 'active') or (
+                row['status'] == 'planned' and not row['comparisons']):
+            reason = row['reason'] if row['status'] == 'gap' else '缺少本轮原生 DUT 的 ut_check 比较'
+            matrix_gaps.append({'id': row['id'], 'checkpoint': row['checkpoint'], 'scenario': row['scenario'], 'status': row['status'],
+                                'outcome': row['outcome'][:300], 'reason': reason[:600]})
     if not native_builds:
         problems.append("missing_native_build_evidence")
     from ..simulation.native_coverage import coverage_artifact_revision, coverage_data
@@ -198,6 +207,8 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
         elif native_coverage["review"]["state"] != "complete":
             problems.append("native_line_coverage_review_" + native_coverage["review"]["state"])
     functional_coverage = {"groups": [], "covered": False, "state": "missing_report"}
+    missing_coverage = coverage_targets(matrix, requirements)
+    unknown = set()
     functional_artifacts = [row for row in checked["manifest"].get("artifacts", []) if row["kind"] == "functional"]
     if functional_artifacts:
         from toffee import CoverageDatabase
@@ -214,25 +225,27 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
         if file_revision(path) != revision:
             raise ValueError(f"读取功能覆盖率期间文件发生了变化，登记摘要与当前内容不一致：{path}；"
                              "请确认没有并发改写后重新汇总。")
-        # The database percentage covers recorded groups only. Missing design
-        # checkpoints must still block delivery, even at 100% reported coverage.
-        design = read_spec(root / layout["design_spec"], "design", dut)
-        checkpoints = design.get("checkpoints", [])
-        if not isinstance(checkpoints, list) or any(not isinstance(row, dict) or not isinstance(row.get("id"), str)
-                                                    or not row["id"].strip() for row in checkpoints):
-            raise ValueError(f"{layout['design_spec']}：checkpoints 应是包含非空 id 的条目列表；"
-                             "请按 guide_doc/ut_contracts.md 修复设计检查点。")
-        required = {row["id"] for row in checkpoints}
-        recorded = set()
+        # Toffee owns the coverage scores. A link describes a measurement, never a comparison.
         for group in report["groups"]:
-            schema = group["schema"]
-            if group["samples"]:
-                recorded.update(checkpoint_tokens(schema.get("description", "")))
-            sampled = {point["name"] for point in group["points"] if point["samples"]}
-            for definition in schema["points"]:
-                if definition["name"] in sampled:
-                    recorded.update(checkpoint_tokens(definition.get("description", "")))
-        missing_ids = sorted(required - recorded)
+            for kind in ('points', 'crosses'):
+                stats = {item['name']: item for item in group[kind]}
+                for definition in group['schema'][kind]:
+                    if not definition['weight']:
+                        continue
+                    item = stats[definition['name']]
+                    for key, bucket in checkpoint_links(definition.get('description', '')):
+                        if key not in checkpoints:
+                            unknown.add(key)
+                            continue
+                        hit = item['samples'] > 0 and item['coverage'] > 0
+                        if bucket is not None:
+                            hit = hit and bucket not in item.get('excluded_bins', {}) and any(
+                                b['name'] == bucket and b['kind'] == 'normal' and item['counts'][bucket] >= b['at_least']
+                                for b in definition.get('bins', ()))
+                        checkpoints[key]['coverage'].append({'instance': group['instance'], 'item': item['name'],
+                                                             'kind': kind, 'bin': bucket, 'hit': hit})
+                        if hit:
+                            missing_coverage.discard(key)
         declared_groups = checked["manifest"].get("functional_groups")
         if not report["groups"]:
             state = "empty_report"
@@ -240,18 +253,61 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
             state = "group_count_mismatch"
         elif any(not group['collection_complete'] or group['has_illegal'] for group in report['groups']):
             state = "invalid_collection"
-        elif missing_ids:
+        elif missing_coverage or unknown:
             state = "missing_checkpoints"
         else:
             state = "complete" if report["covered"] else "unmet_goals"
         functional_coverage = {"covered": state == "complete", "state": state, "coverage": report["coverage"],
-                               "missing_checkpoints": missing_ids, "manifest_groups": declared_groups,
+                               "missing_checkpoints": sorted(missing_coverage), "unknown_checkpoints": sorted(unknown),
+                               "report": next((row['path'] for row in checked['manifest']['artifacts']
+                                               if row['kind'] == 'html'), str(path)),
+                               "manifest_groups": declared_groups,
                                "groups": [{key: group[key] for key in ("instance", "samples", "coverage", "goal",
                                                                       "covered", "has_illegal", "collection_complete")}
                                           for group in report["groups"]]}
     outcomes = Counter(case["status"] for case in cases.values())
     failures = [node for node, case in cases.items() if case["status"] in {"FAIL", "ERROR", "XPASS", "INCOMPLETE"}]
     issues, issue_problems = scan_current_issues(workspace, dut, project, checked, requirements)
+    reports, rca_cases = {}, set()
+    for issue in issues:
+        node = issue['nodeids'][0]
+        if (issue['state'] == 'open' and 'report_sha256' in issue and node in functional
+                and functional[node]['status'] == 'FAIL'):
+            reports[node] = case_id(issue['path'])
+            if issue['classification'] in ('rtl', 'unconfirmed'):
+                rca_cases.add(reports[node])
+    # Count each planned obligation once across parametrizations. A later PASS cannot erase a FAIL.
+    totals = Counter()
+    for key, point in checkpoints.items():
+        rows = [matrix[cell] for cell in point['cells']]
+        planned = [row for row in rows if row['status'] == 'planned']
+        review_nodes = sorted({node for row in planned for node in unmapped.get(row['scenario'], ())})
+        results = Counter()
+        for row in planned:
+            values = row['comparisons'].values()
+            result = next((v for v in ('FAIL', 'UNCERTAIN', 'PASS') if v in values), 'MISSING')
+            results[result] += 1
+        totals.update(results)
+        if results['FAIL']:
+            verdict = 'FAIL'
+        elif all(row['status'] in {'na', 'out-of-domain'} for row in rows):
+            verdict = 'EXCLUDED'
+        elif requirements[point['requirement']]['basis'] != 'confirmed' or results['UNCERTAIN']:
+            verdict = 'UNCERTAIN'
+        elif review_nodes or results['MISSING'] or any(row['status'] == 'gap' for row in rows) or key in missing_coverage:
+            verdict = 'INCOMPLETE'
+        else:
+            verdict = 'PASS'
+        failed_cases = {reports[node] for row in planned for node, result in row['comparisons'].items()
+                        if result == 'FAIL' and node in reports}
+        point.update(status=verdict, planned=len(planned), compared=len(planned) - results['MISSING'],
+                     results=dict(results), cases=sorted(failed_cases), unmapped_failures=review_nodes)
+    count = sum(totals.values())
+    compared = count - totals['MISSING']
+    progress = {'groups': len(design['behavior_groups']), 'functions': len(requirements), 'checkpoints': len(checkpoints),
+                'checkpoint_results': dict(Counter(p['status'] for p in checkpoints.values())),
+                'planned': count, 'compared': compared, 'cell_results': dict(totals),
+                'percent': round(100 * compared / count, 2) if count else None}
     classified = {node for issue in issues if issue["state"] == "open" for node in issue["nodeids"]}
     unclassified = sorted(set(failures) - classified)
     if failures:
@@ -263,6 +319,11 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
     else:
         status = "PASS"
     record = checked["record"]
+    rca, rca_warnings = rca_hypotheses(root, dut, record['run'], rca_cases)
+    for hypothesis in rca.values():
+        related = set(hypothesis['related_cases'])
+        hypothesis['failed_checks'] = sorted(key for key, point in checkpoints.items()
+                                             if related.intersection(point['cases']))
     source_map = record.get("source_after")
     provenance_builds = []
     for build in native_builds:
@@ -288,7 +349,10 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
             "full_selection": checked["record"]["full_selection"], "problems": problems,
             "missing_scenarios": missing, "unconfirmed_requirements": unproved,
              "scope_exclusions": excluded, "static_candidates": static_candidates, "unregistered_cases": native_missing,
-            "unclassified_failures": unclassified, "failing_nodes": failures, "issues": issues,
+             "unclassified_failures": unclassified, "failing_nodes": failures, "issues": issues,
+             "matrix": matrix, "checkpoints": checkpoints, "progress": progress,
+             "checkpoints_for_review": sorted(key for key, point in checkpoints.items() if point['unmapped_failures']),
+             "rca": rca, "rca_warnings": rca_warnings,
             "issue_problems": issue_problems, "matrix_gaps": matrix_gaps, "targeted_conflicts": conflicts,
              "scenarios": scenario_results, "functional_coverage": functional_coverage,
              "native_coverage": native_coverage,
@@ -306,16 +370,19 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
 def summarize(workspace, dut, project, *, line_coverage_required=None, thresholds=None, seed=None):
     """Publish the full machine projection and update only the owned block in the human report."""
     data = delivery_data(workspace, dut, project, line_coverage_required=line_coverage_required, thresholds=thresholds, seed=seed)
-    path = local_path(workspace, (Path(project) / "docs/README.md").as_posix())
+    path = local_path(workspace, (Path(project) / "docs/Report.md").as_posix())
     machine = local_path(workspace, (Path(project) / SUMMARY_JSON).as_posix())
     block = render_summary(data).encode("utf-8")
     # Byte slicing preserves user content, including CRLF and final whitespace.
-    original = path.read_bytes() if path.exists() else b"\n# Verification report\n\n"
+    if path.is_symlink() or machine.is_symlink():
+        raise ValueError("docs/Report.md 或 docs/delivery-summary.json 是符号链接，拒绝通过链接发布交付文件。")
+    original = path.read_bytes() if path.exists() else render_report_template(dut).encode("utf-8")
     bounds = summary_block_slice(original)
     if bounds is None:
         text = original + b"\n\n" + block + b"\n"
     else:
         text = original[:bounds.start] + block + original[bounds.stop:]
+    validate_report(text, dut, expected_summary=block)
     path.parent.mkdir(parents=True, exist_ok=True)
     # Publish complete files, machine evidence first. An interrupted or stale pair
     # cannot pass final; replacing the names also avoids writing through hardlinks.

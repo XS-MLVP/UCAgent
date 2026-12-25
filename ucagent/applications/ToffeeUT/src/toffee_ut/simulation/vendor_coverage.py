@@ -98,8 +98,8 @@ coverage.addEventListener('click', async event => {
   }
   const api = new URL(current.pathname.slice(0, workspace) + '/api/xpra/', current);
   const endpoint = new URL('sessions', api);
-  for (const key of ['sub_workspace', 'sub_worspace']) {
-    if (current.searchParams.has(key)) endpoint.searchParams.set(key, current.searchParams.get(key));
+  if (current.searchParams.has('sub_workspace')) {
+    endpoint.searchParams.set('sub_workspace', current.searchParams.get('sub_workspace'));
   }
   button.disabled = true;
   status.textContent = 'Starting the coverage viewer…';

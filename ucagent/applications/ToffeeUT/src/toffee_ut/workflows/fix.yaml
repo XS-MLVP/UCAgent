@@ -37,9 +37,9 @@ common:
 multi:
   super:
     delegation:
-      default_role: toffee_case_reviewer
+      default_profile: toffee_case_reviewer
   sub:
-    roles:
+    profiles:
       toffee_case_reviewer:
         system: "用 ReviewUTCase 核验所选 CASE，提交核对过的结果。"
         allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, ReviewUTCase]

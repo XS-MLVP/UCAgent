@@ -6,9 +6,10 @@ from pathlib import Path
 
 from ucagent import PluginWorkflow
 
+from ..workspace.launch_inputs import check_main_source, configured_inputs, validate_launch_source
 from ..workspace.layout import project_layout
 from ..workspace.paths import local_path
-from ..workspace.project_setup import check_layout, has_layout, inspect_inputs, line_map_documents
+from ..workspace.project_setup import check_layout, has_layout, inspect_inputs
 from ..simulation.dut_build import LINE_COVERAGE_SIMULATORS, package_entry, resolve_simulator
 from ..simulation.native_coverage import configured_thresholds
 from ..simulation.pytest_runner import MAX_RUN_SEED
@@ -23,9 +24,17 @@ from ._project_failure_review import CASE_TOOLS, supports_case_tools
 def get_workflow(root):
     """Register the UT stages, optional skills and raw-input preparation hook."""
     return PluginWorkflow(
+        source_categories={"main_verilog": "Main RTL", "rtl_extra": "Extra RTL",
+                           "requirement": "Verification Needs", "spec": "Spec"},
+        source_suffixes={"main_verilog": (".v", ".sv", ".fir"),
+                         "rtl_extra": (".v", ".sv", ".fir", ".vh", ".svh", ".scala"),
+                         "requirement": (".md", ".txt", ".rst", ".pdf"), "spec": (".md", ".txt", ".rst", ".pdf")},
+        required_source_categories=("main_verilog", "requirement"),
         name="ut", config_file=root / "workflows/ut.yaml",
         purpose="Verify a digital DUT from RTL and specifications using Toffee and native simulation.",
         prepare_workspace=prepare_toffee_workspace, template_context_factory=prepare_context,
+        validate_launch_source=validate_launch_source,
+        launch_source_help="Select the top RTL and one verification requirements document. Add RTL dependencies and supporting specifications as needed.",
         guide_doc_paths=(root / "guide_doc",), skill_paths=(root / "skills",),
         skill_packages={"uc-toffee": "toffee"},
     )
@@ -35,11 +44,7 @@ def prepare_context(cfg, context):
     """Resolve input routing before stage construction without writing any project files."""
     configured_readers(cfg)
     mode = cfg.get_value("runtime_options.ut_document_mode", "auto")
-    documents = cfg.get_value("runtime_options.ut_documents", None)
-    rtl_dirs = cfg.get_value("runtime_options.ut_rtl_dirs", None)
-    for key, value in (("ut_documents", documents), ("ut_rtl_dirs", rtl_dirs)):
-        if value is not None and (not isinstance(value, list) or any(not isinstance(item, str) for item in value)):
-            raise ValueError(f"runtime_options.{key} must be null or a list of workspace-relative paths")
+    documents, rtl_dirs = configured_inputs(cfg)
     for key, default in (("ut_workers", 1), ("ut_timeout", 1200)):
         value = cfg.get_value(f"runtime_options.{key}", default)
         if type(value) is not int or value < 1:
@@ -60,6 +65,8 @@ def prepare_context(cfg, context):
     if run_seed is not None and (type(run_seed) is not int or not 1 <= run_seed <= MAX_RUN_SEED):
         raise ValueError(f"runtime_options.ut_run_seed must be null or an integer in [1, {MAX_RUN_SEED}]")
     recipe = registered_build(cfg)
+    if recipe:
+        check_main_source(context["WORKSPACE"], context["DUT"], recipe.source_file)
     layout = project_layout(context["WORKSPACE"], context["DUT"], context["OUT"])
     package = package_entry(context["WORKSPACE"], layout, native)
     # A default for a new build cannot identify an existing package.
@@ -80,6 +87,9 @@ def prepare_context(cfg, context):
     if has_layout(root):
         check_layout(root)
     cfg.un_freeze()
+    if "main_verilog" in inventory:
+        cfg.set_value("runtime_options.ut_rtl_dirs", inventory["rtl_paths"])
+        cfg.set_value("runtime_options.ut_documents", inventory["document_paths"])
     cfg.set_value("runtime_options.ut_simulator", simulator)
     cfg.set_value("runtime_options.ut_line_coverage", line_coverage)
     configured_thresholds(cfg)
@@ -127,7 +137,8 @@ def prepare_context(cfg, context):
     specification = next(stage for stage in cfg.stage if stage.name == "functional_specification_analysis")
     source_review = next(stage for stage in specification.stage if stage.name == "functional_source_review")
     mapping, review = source_review.stage
-    if line_map_documents(inventory["documents"]):
+    # Inspection will supply page-traceable text for selected PDFs before mapping.
+    if inventory["documents"]:
         line_map = Path(context["OUT"]) / "docs/spec/verification" / f"{context['DUT']}-line-map.md"
         review.reference_files = [*review.reference_files, line_map.as_posix()]
     else:
@@ -169,7 +180,7 @@ def prepare_context(cfg, context):
             return active
 
         scope_stages(cfg.stage)
-        if not review.skip and mapping.skip and line_map_documents(inventory['documents']):
+        if not review.skip and mapping.skip and inventory['documents']:
             raise ValueError(f'{review.name} requires current line mapping for text inputs. '
                              f'Include {mapping.name} in runtime_options.ut_task_stages or select {source_review.name}.')
         # Restoring the full task's index or skip flags would override the operator's scope.
@@ -185,7 +196,7 @@ def prepare_context(cfg, context):
         cfg.set_value('vmanager.progress_file', f'toffee-ut-task-{identity}.json')
     # Both document modes traverse the full verification lifecycle. Inferred
     # behavior stays unconfirmed; neither path silently skips a review stage.
-    if Path(context["OUT"]).as_posix() == "." and cfg.get_value("write_dirs") == ["."]:
+    if Path(context["OUT"]).as_posix() == "." and cfg.get_value("write_dirs") in (["."], [".", "README.md"]):
         cfg.set_value("write_dirs", ["testbenches", "env", "env.py", "tests", "agent", "agent.py",
                                      "driver", "driver.py", "monitor", "monitor.py", "transactions", "transactions.py",
                                      "model", "model.py", "checker", "checker.py", "scoreboard", "scoreboard.py",

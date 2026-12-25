@@ -7,14 +7,15 @@ from typing import get_args
 
 import yaml
 
-from .checkers.project_audit import audit_project
+from .checkers.project_audit import StageCheckContext
 from .verification_report.summary import summarize
 from .failure_review.report_documents import export_case
 from .workspace.paths import local_path, write_json
+from .workspace.pdf_documents import extract_pdfs
 from .workspace.project_setup import check_layout, has_layout, inspect_inputs, scaffold
 from .simulation.dut_build import Simulator
 from .simulation.pytest_runner import run_tests
-from .workspace.spec_sources import capture_source_documents, record_source_documents
+from .workspace.spec_sources import capture_source_documents, check_input_selection, record_source_documents
 from .checkers.rules import PHASE_MODULE
 
 
@@ -25,7 +26,7 @@ def main(argv=None):
     parser.add_argument("workspace", type=Path)
     parser.add_argument("dut")
     parser.add_argument("--project", default="ut_project")
-    parser.add_argument("--mode", choices=["auto", "provided", "derive"], default="auto")
+    parser.add_argument("--mode", choices=["auto", "provided", "derive"])
     parser.add_argument("--document", action="append")
     parser.add_argument("--rtl-dir", action="append")
     parser.add_argument("--native-package")
@@ -58,15 +59,18 @@ def main(argv=None):
             root = local_path(args.workspace, args.project, allow_root=True)
             if has_layout(root):
                 check_layout(root)
-            result = inspect_inputs(args.workspace, args.dut, args.project, args.document, args.rtl_dir, args.mode)
-            record_source_documents(args.workspace, args.dut, args.project,
-                                    capture_source_documents(args.workspace, args.dut, args.project, inventory=result))
+            result = inspect_inputs(args.workspace, args.dut, args.project, args.document, args.rtl_dir, args.mode or "auto")
+            sources = capture_source_documents(args.workspace, args.dut, args.project, inventory=result)
+            extract_pdfs(args.workspace, root, result, sources)
+            record_source_documents(args.workspace, args.dut, args.project, sources, pdf_text=result.get("pdf_text"))
             write_json(local_path(args.workspace, (Path(args.project) / "results/input_inventory.json").as_posix()), result)
         elif args.action == "scaffold":
             result = scaffold(args.workspace, args.dut, args.project, args.native_package)
         elif args.action == "audit":
-            result = audit_project(args.workspace, args.dut, args.project, args.phase)
+            result = StageCheckContext(args.workspace, args.project, args.dut, args.phase,
+                                       documents=args.document, rtl_dirs=args.rtl_dir, document_mode=args.mode).check()
         elif args.action == "run":
+            check_input_selection(args.workspace, args.dut, args.project, args.document, args.rtl_dir, args.mode)
             result = run_tests(args.workspace, args.dut, args.project, args.target, workers=args.workers,
                                timeout=args.timeout, simulator=args.simulator)
         elif args.action == "export-case":

@@ -11,8 +11,8 @@
 ###############################################################
 
 # 站点基础信息
-site_name: UCAgent 开发者手册 # 站点名称，导航左上角展示
-site_description: 面向开发者的 UCAgent 文档与扩展指南 # 站点描述（SEO）
+site_name: UCAgent 文档
+site_description: 认识 UCAgent，查阅用户手册或开发者手册
 site_url: https://xs-mlvp.github.io/UCAgent/ # 站点 URL，用于生成绝对链接
 repo_name: XS-MLVP/UCAgent # 顶部仓库名展示
 repo_url: https://github.com/XS-MLVP/UCAgent # 仓库地址
@@ -32,7 +32,8 @@ theme:
   # i18n 插件按当前文档语言设置主题；中文为默认语言。
   language: zh
   features:
-    - navigation.expand
+    - navigation.tabs
+    - navigation.tabs.sticky
     - navigation.tracking
     - search.highlight
     - search.suggest
@@ -52,56 +53,86 @@ theme:
         icon: material/brightness-4
         name: Switch to light mode
 
-# 顶部导航（默认语言：中文）。英文会通过 i18n 的 nav_translations 自动映射
+# 前两项供语言跳转和站点标识使用，后面三项是顶栏。各册网站和 PDF 共用章节顺序。
 nav:
   - 文档入口: index.md
   - 首页: content/00_index.md
-  - 开始使用:
-      - 安装与首次运行: content/01_start/00_installation.md
-      - 运行模式总览: content/01_start/01_modes_overview.md
-      - 普通模式: content/01_start/02_normal_mode.md
-      - MCP接入: content/01_start/03_mcp_mode.md
-      - Master 模式: content/01_start/04_master_mode.md
-      - 任务、工作区和工作流: content/01_start/05_architecture.md
-      - 结果分析与流程总结: content/01_start/06_summary.md
-  - 功能介绍:
-      - 项目工作区: content/02_usage/15_workspaces.md
-      - 直接使用: content/02_usage/01_direct.md
-      - 人机协同验证: content/02_usage/02_assit.md
-      - 参数说明: content/02_usage/03_option.md
-      - TUI: content/02_usage/04_tui.md
-      - 运行控制: content/02_usage/10_runtime_control.md
-      - 多 Agent: content/02_usage/11_multi_agent.md
-      - 工作流接力: content/02_usage/12_workflow_handoff.md
-      - Global Agent: content/02_usage/13_global_agent.md
-      - 运行排障: content/02_usage/14_troubleshooting.md
-      - FAQ: content/02_usage/05_faq.md
-      - LLM Check & Refinement: content/02_usage/06_llm_check.md
-      - Web Master 使用指南: content/02_usage/07_web_master.md
-      - Docker Swarm 部署: content/02_usage/11_docker_swarm.md
-      - 技能 SKILL: content/02_usage/08_skill.md
-      - Xpra 图形应用: content/02_usage/09_web_xpra.md
-      - 单元测试：仿真器与运行结果: content/02_usage/15_simulators.md
-      - 使用 VCS 验证与查看结果: content/02_usage/10_vcs.md
-  - 定制开发:
-      - 概览: content/03_develop/00_index.md
-      - 定制开发入门: content/03_develop/01_quick_start.md
-      - 架构与工作原理: content/03_develop/02_architecture.md
-      - 多 Agent 开发架构: content/03_develop/12_multi_agent_architecture.md
-      - 工作流: content/03_develop/03_workflow.md
-      - 模板文件: content/03_develop/04_template.md
-      - 定制工具: content/03_develop/05_customize.md
-      - 工具列表: content/03_develop/06_tool_list.md
-      - 波形分析与查看器: content/03_develop/10_waveform_analysis.md
-      - 检查器: content/03_develop/07_checkers.md
-      - Mini 示例: content/03_develop/08_mini_example.md
-      - 应用与插件开发: content/03_develop/09_plugins.md
-      - 文档构建与贡献: content/03_develop/13_documentation.md
-  - 实践案例:
-      - RTL2Spec 文档生成: content/04_case/00_rtl2spec.md
-      - 多实例并发执行: content/04_case/01_multirun.md
-      - 批处理执行: content/04_case/02_batchrun.md
-      - Workflow Builder:
+  - 认识 UCAgent: content/01_start/05_architecture.md
+  - 用户手册:
+      - 使用导航: content/user.md
+      - 01 快速开始:
+          - 安装与环境自检: content/01_start/00_installation.md
+          - 第一次验证 Adder: content/01_start/first_verification.md
+      - 02 运行与管理任务:
+          - 任务生命周期: content/02_usage/00_lifecycle.md
+          - 准备项目:
+              - 任务工作区: content/02_usage/15_workspaces.md
+              - 运行模式总览: content/01_start/01_modes_overview.md
+          - 启动任务:
+              - Global Agent: content/02_usage/13_global_agent.md
+              - LangChain 直连: content/02_usage/01_direct.md
+              - MCP 接入: content/01_start/03_mcp_mode.md
+              - 多 Agent: content/02_usage/11_multi_agent.md
+          - 观察与控制:
+              - TUI: content/02_usage/04_tui.md
+              - 运行控制: content/02_usage/10_runtime_control.md
+              - 人工介入与阶段审核: content/02_usage/02_assit.md
+              - LLM 阶段复核: content/02_usage/06_llm_check.md
+          - 接力与批量执行:
+              - 工作流接力: content/02_usage/12_workflow_handoff.md
+              - 多实例并发执行: content/04_case/01_multirun.md
+              - 批处理执行: content/04_case/02_batchrun.md
+      - 03 应用与工作流:
+          - 按任务选择应用: content/04_case/applications.md
+          - ToffeeUT 单元验证:
+              - 概览与任务选择: content/04_case/toffee_ut/overview.md
+              - 开始使用:
+                  - 验证自己的电路: content/01_start/02_normal_mode.md
+                  - 认识验证工程: content/04_case/toffee_ut/project.md
+              - 工作流指南:
+                  - 验证与回归 · ut: content/04_case/toffee_ut/ut.md
+                  - 接手工程 · adopt: content/04_case/toffee_ut/adopt.md
+                  - 复现失败 · review: content/04_case/toffee_ut/review.md
+                  - 试修 RTL · fix: content/04_case/toffee_ut/fix.md
+                  - 独立调试 · bug_review: content/04_case/toffee_ut/bug_review.md
+              - 结果与调试:
+                  - 核对交付报告: content/01_start/06_summary.md
+                  - 仿真报告：Adder 四例: content/01_start/adder_lab.md
+                  - 从 FAIL 到 CASE: content/04_case/toffee_ut/failures.md
+                  - 按用例查看波形: content/04_case/toffee_ut/waveforms.md
+              - 仿真与配置:
+                  - 仿真器与构建配方: content/02_usage/15_simulators.md
+                  - 使用 VCS: content/02_usage/10_vcs.md
+                  - 波形工具与查看器: content/03_develop/10_waveform_analysis.md
+                  - 参数与阶段速查: content/04_case/toffee_ut/options.md
+          - Formal 形式化验证: content/04_case/formal.md
+          - RTL2Spec 文档生成: content/04_case/00_rtl2spec.md
+          - DesignWithPPA 设计与优化: content/04_case/design_with_ppa.md
+          - ACT4 架构测试: content/04_case/act4.md
+      - 04 部署与运维:
+          - 启动 Master 与创建任务: content/01_start/04_master_mode.md
+          - Web Master 使用指南: content/02_usage/07_web_master.md
+          - Docker Swarm 部署: content/02_usage/11_docker_swarm.md
+          - Xpra 图形应用: content/02_usage/09_web_xpra.md
+      - 05 命令与工具:
+          - 命令行参数: content/02_usage/03_option.md
+          - 工具列表: content/03_develop/06_tool_list.md
+      - 06 故障排查:
+          - 运行排障: content/02_usage/14_troubleshooting.md
+          - 常见问题: content/02_usage/05_faq.md
+  - 开发者手册:
+      - 开发导航: content/03_develop/00_index.md
+      - 01 编写工作流:
+          - 定制开发入门: content/03_develop/01_quick_start.md
+          - 两阶段示例：生成项目文档: content/03_develop/08_mini_example.md
+          - 工作流配置: content/03_develop/03_workflow.md
+          - 模板文件: content/03_develop/04_template.md
+          - 技能 Skill: content/02_usage/08_skill.md
+      - 02 扩展工具与验收规则:
+          - 定制工具: content/03_develop/05_customize.md
+          - 检查器: content/03_develop/07_checkers.md
+          - 应用与插件开发: content/03_develop/09_plugins.md
+      - 03 Workflow Builder:
           - 概览: content/04_case/03_workflow_builder/00_index.md
           - 快速启动:
               - 总述: content/04_case/03_workflow_builder/01_quickstart/00_overview.md
@@ -135,6 +166,10 @@ nav:
               - 控制台与端口: content/04_case/03_workflow_builder/04_q_and_experience/04_console_and_ports.md
               - 性能与稳定性: content/04_case/03_workflow_builder/04_q_and_experience/05_performance_and_stability.md
               - 工作流设计质量: content/04_case/03_workflow_builder/04_q_and_experience/06_workflow_design_quality.md
+      - 04 原理与架构:
+          - 架构与工作原理: content/03_develop/02_architecture.md
+          - 多 Agent 开发架构: content/03_develop/12_multi_agent_architecture.md
+      - 05 文档构建与贡献: content/03_develop/13_documentation.md
 
 # 常用插件（已在 docs/requirements-docs.txt 中声明依赖）
 # - search: 内置搜索（Material 集成中文分词，若安装 jieba 会自动启用）
@@ -158,52 +193,93 @@ plugins:
           default: true
           name: 简体中文
           build: true
+          extra:
+            homepage: content/00_index/
         - locale: en
           name: English
           build: true
-          site_name: UCAgent Developer Manual
-          site_description: UCAgent documentation and extension guide for developers
+          extra:
+            homepage: en/content/00_index/
+          site_name: UCAgent Documentation
+          site_description: Discover UCAgent, run applications or build custom AI workflows
           nav_translations:
             文档入口: Documentation
             首页: Home
-            开始使用: Getting Started
-            安装与首次运行: Installation and First Run
+            认识 UCAgent: Discover UCAgent
+            用户手册: User Guide
+            使用导航: User Guide Overview
+            01 快速开始: 01 Quick Start
+            安装与环境自检: Installation and Preflight
+            第一次验证 Adder: Verify Adder with Global
+            02 运行与管理任务: 02 Run and Manage Tasks
+            任务生命周期: Task Lifecycle
+            准备项目: Prepare a Project
             运行模式总览: Run Modes
-            普通模式: Normal Mode
-            MCP接入: MCP Integration
-            Master 模式: Master Mode
-            任务、工作区和工作流: Tasks, Workspaces, and Workflows
-            结果分析与流程总结: Results and Workflow Summary
-            功能介绍: User Guide
-            项目工作区: Project Workspaces
-            直接使用: Direct Use
-            人机协同验证: Human–Agent Collaboration
-            参数说明: CLI Options
+            任务工作区: Task Workspaces
+            启动任务: Start a Task
+            MCP 接入: MCP Integration
+            LangChain 直连: Direct API with LangChain
+            观察与控制: Monitor and Control
+            人工介入与阶段审核: Human Intervention and Stage Review
+            命令行参数: CLI Options
             运行控制: Runtime Control
             多 Agent: Multi-Agent
+            LLM 阶段复核: LLM Stage Review
+            接力与批量执行: Handoff and Batch Runs
             工作流接力: Workflow Handoff
             运行排障: Runtime Troubleshooting
+            03 应用与工作流: 03 Applications and Workflows
+            按任务选择应用: Choose an Application
+            ToffeeUT 单元验证: ToffeeUT Unit Verification
+            概览与任务选择: Choose a Task
+            开始使用: Get Started
+            验证自己的电路: Verify Your Circuit
+            认识验证工程: Project Layout
+            工作流指南: Workflow Guides
+            验证与回归 · ut: Verify a DUT · ut
+            接手工程 · adopt: Take Over · adopt
+            复现失败 · review: Reproduce · review
+            试修 RTL · fix: Test a Patch · fix
+            独立调试 · bug_review: Debug · bug_review
+            结果与调试: Results and Debugging
+            核对交付报告: Delivery Report
+            仿真报告：Adder 四例: Adder Simulation Report
+            从 FAIL 到 CASE: From FAIL to CASE
+            按用例查看波形: Inspect a Test Waveform
+            仿真与配置: Simulation and Settings
+            仿真器与构建配方: Simulators and Build Recipes
+            使用 VCS: Using VCS
+            波形工具与查看器: Waveform Tools and Viewers
+            参数与阶段速查: Options and Stages
+            Formal 形式化验证: Formal Verification
+            DesignWithPPA 设计与优化: DesignWithPPA Design and Optimization
+            ACT4 架构测试: ACT4 Architecture Tests
+            04 部署与运维: 04 Deployment and Operations
+            启动 Master 与创建任务: Start Master and Create Tasks
             Web Master 使用指南: Web Master Guide
             Docker Swarm 部署: Docker Swarm Deployment
-            技能 SKILL: Skills
+            技能 Skill: Skills
             Xpra 图形应用: Graphical Applications with Xpra
-            单元测试：仿真器与运行结果: "Unit Testing: Simulators and Run Results"
-            使用 VCS 验证与查看结果: Verify with VCS and Inspect Results
-            定制开发: Development
+            05 命令与工具: 05 Commands and Tools
+            06 故障排查: 06 Troubleshooting
+            开发者手册: Developer Guide
+            开发导航: Developer Guide Overview
+            01 编写工作流: 01 Write a Workflow
+            02 扩展工具与验收规则: 02 Extend Tools and Checks
+            04 原理与架构: 04 Architecture
+            05 文档构建与贡献: 05 Documentation and Contributions
+            常见问题: FAQ
             概览: Overview
             定制开发入门: Development Quick Start
             架构与工作原理: Architecture
             多 Agent 开发架构: Multi-Agent Development Architecture
-            工作流: Workflows
+            工作流配置: Workflow Configuration
             模板文件: Templates
             定制工具: Custom Tools
             工具列表: Tool Reference
-            波形分析与查看器: Waveform Inspection and Viewers
             检查器: Checkers
-            Mini 示例: Mini Example
+            两阶段示例：生成项目文档: Two Stages for Project Documentation
             应用与插件开发: Application and Plugin Development
-            文档构建与贡献: Documentation Builds and Contributions
-            实践案例: Examples
             RTL2Spec 文档生成: RTL2Spec Documentation Generation
             多实例并发执行: Concurrent Instances
             批处理执行: Batch Execution

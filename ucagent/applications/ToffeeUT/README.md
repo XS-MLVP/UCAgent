@@ -7,7 +7,7 @@ ToffeeUT 是 UCAgent 的单元测试应用。一个 DUT 对应一个长期验证
 
 ## 开始验证
 
-使用 `uc-toffee[runner]>=2.4.2,<3`。实际编译需要 Picker 及所选仿真器（默认 Verilator）。其他后端和结果查看见[仿真器指南](../../../docs/content/02_usage/15_simulators.md)。
+使用 `uc-toffee[runner]>=2.5.0,<3`。实际编译需要 Picker 及所选仿真器（默认 Verilator）。其他后端和结果查看见[仿真器指南](../../../docs/content/02_usage/15_simulators.md)。
 
 ```bash
 python -m ucagent toffee-ut /abs/workspace MyDUT --output ut_project \
@@ -34,7 +34,8 @@ python -m ucagent toffee-ut /abs/workspace MyDUT --output ut_project \
 | 路径（相对工程） | 内容 |
 |---|---|
 | `docs/spec/design/`、`docs/spec/verification/` | 长期维护的设计依据和验证规格。 |
-| `docs/README.md`、`docs/delivery-summary.json` | 人读总览与独立机器摘要。 |
+| 工作区根 `README.md` | 关键工程路径、规格、报告和运行记录的导航入口。已有的用户 README 会保留原样。 |
+| `docs/Report.md`、`docs/delivery-summary.json` | 交付报告与独立机器摘要。 |
 | `docs/bugs/open/BUG-…-CASE-…-症状/report.md` | 一例一目录。`report.md` 保留初判；同目录有本例原日志和原波形（如有），复核、试修验收后追加各自的记录。 |
 | `results/<run-id>/` | 运行记录、逐例结果、日志和实际采集的覆盖与波形。 |
 

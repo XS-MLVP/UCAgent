@@ -5,7 +5,7 @@
 
 依据实际输入填写。`confirmed` 引用启动时已提供且未变化的独立输入文件；仅有 RTL 时保持 `inferred`，关键规则待定时用 `open`，并写明 `next_action`。
 完整规范与例子见运行指南 `guide_doc/ut_contracts.md`。
-正文保留行为族的来源、本层/出域/未证明责任及观察精度，不能用现有用例充当需求全集。
+按 FG（behavior_groups）→ FC（requirements）→ CK（checkpoints）列出来源、责任边界和观察精度，每个 FC 只归一组。
 
 ```yaml
 kind: design

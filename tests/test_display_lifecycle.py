@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+from ucagent.runtime.views.tasks import TaskViews
 from ucagent.runtime.agent_view import project_task_status, runtime_agent_display, task_summary
 from ucagent.runtime.task_store import TaskStore, repair_displays
 from ucagent.interfaces.terminal.presentation import format_mission
@@ -45,7 +46,9 @@ def test_completed_projection_matches_live_and_survives_reopen(tmp_path):
         for field in ('mission', 'statistics', 'tools', 'backend', 'changed_files'):
             assert ended[field] == live[field]
         assert format_mission(ended['mission']) == format_mission(live['mission'])
-        assert '02m 08s' in format_mission(ended['mission'])[0]
+        rendered = format_mission(ended['mission'])[0]
+        assert '02m 08s' in rendered
+        assert 'Stage total' not in rendered and 'Run Time' not in rendered
         assert 'mission' not in task_summary(task)
         assert 'display_snapshot' not in task_summary(task)
     finally:
@@ -71,18 +74,18 @@ def test_display_identity_revision_and_final_fences(tmp_path):
         store.db.close()
 
 
-def test_history_failure_does_not_discard_current_worker():
-    """Archive unavailability is reported locally while the live worker still renders."""
+def test_history_failure_does_not_discard_current_sub():
+    """Archive unavailability is reported locally while the live sub still renders."""
     task = {'task_id': 'one', 'client_id': 'run', 'cmd_api': {'status': 'running'},
-            'children': [{'worker_id': 'sub', 'status': 'running'}]}
+            'children': [{'sub_id': 'sub', 'status': 'running'}]}
     def unavailable(*args, **kwargs):
         """Represent a recoverable history transport failure."""
         raise TaskUnavailable('History temporarily unavailable')
-    provider = SimpleNamespace(client=SimpleNamespace(request=unavailable), agent_status=lambda _: copy.deepcopy(task))
+    provider = TaskViews(SimpleNamespace(history=unavailable, status=lambda _: copy.deepcopy(task)))
     view = SuperAgentView(provider, 'one', snapshot={**task, 'children': []})
     row = view.snapshot()
-    assert row['connected'] and row['children'][0]['worker_id'] == 'sub'
-    assert 'History temporarily unavailable' in row['workers_error']
+    assert row['connected'] and row['children'][0]['sub_id'] == 'sub'
+    assert 'History temporarily unavailable' in row['subs_error']
 
 
 def test_registration_persists_display_and_child_names(managed):
@@ -90,7 +93,7 @@ def test_registration_persists_display_and_child_names(managed):
     server, request = managed
     task = prepare(server, request)
     saved = display(task, final=True)
-    saved['children'] = [{'worker_id': 'sub', 'display_name': '1-prepare-1', 'status': 'verified', 'attempt': 1}]
+    saved['children'] = [{'sub_id': 'sub', 'display_name': '1-prepare-1', 'status': 'verified', 'sub_attempt': 1}]
     with TestClient(server._app) as client:
         result = client.post('/api/register', headers={'X-Access-Key': 'report-test'}, json={
             'id': task['client_id'], 'display_snapshot': saved})
@@ -142,25 +145,31 @@ def test_scoped_active_counts_exclude_other_pages_and_history(tmp_path):
         store.tasks['other'] = {'task_id': 'other', 'workflow': 'app:flow', 'source_workspace': '/project-other', 'process_status': 'running'}
         store.flush()
         assert store.active_counts(['/project'], ['app:flow']) == {'active': 120, 'waiting_human': 1}
+        for key, root in [('single', '/project/Adder'), ('nested', '/project/other/DUT'), ('external', '/src/DUT')]:
+            store.tasks[key] = dict(task_id=key, agent_role='single', workspace_dir=root,
+                process_status='running', execution='waiting_human')
+        store.flush()
+        assert store.active_counts(['/project', '/src'], ['app:flow']) == {'active': 121, 'waiting_human': 2}
+        assert store.active_counts(['/project'], []) == {'active': 1, 'waiting_human': 1}
     finally:
         store.db.close()
 
 
-def test_reverse_worker_pages_do_not_need_a_navigation_stack(tmp_path):
+def test_reverse_sub_pages_do_not_need_a_navigation_stack(tmp_path):
     """Forward and reverse keyset queries preserve exact membership, including pending records."""
     store = TaskStore(tmp_path)
     try:
         for i in range(151):
-            store.save_worker('task', 'run', {'worker_id': f'sub-{i:03d}', 'status': 'verified'})
-        first = store.worker_page('task')
-        assert len(first['workers']) == 50 and not first['has_previous'] and first['has_more']
-        second = store.worker_page('task', after=first['cursor'])
-        third = store.worker_page('task', after=second['cursor'])
-        back = store.worker_page('task', before=third['first'])
-        assert back['workers'] == second['workers']
-        assert store.worker_page('task', before=back['first'])['workers'] == first['workers']
+            store.save_sub('task', 'run', {'sub_id': f'sub-{i:03d}', 'status': 'verified'})
+        first = store.sub_page('task')
+        assert len(first['subs']) == 50 and not first['has_previous'] and first['has_more']
+        second = store.sub_page('task', after=first['cursor'])
+        third = store.sub_page('task', after=second['cursor'])
+        back = store.sub_page('task', before=third['first'])
+        assert back['subs'] == second['subs']
+        assert store.sub_page('task', before=back['first'])['subs'] == first['subs']
         store.flush()
-        assert store.worker_page('task', before=third['first'])['workers'] == second['workers']
+        assert store.sub_page('task', before=third['first'])['subs'] == second['subs']
     finally:
         store.db.close()
 
@@ -241,13 +250,14 @@ def test_repair_recovers_local_final_snapshot_after_transport_failure(tmp_path):
     """A stopped manager can recover the exact local copy without inventing missing metrics."""
     store = TaskStore(tmp_path / 'master')
     workspace = tmp_path / 'workspace'
-    task = {'task_id': 'task', 'client_id': 'run', 'workspace_id': 'workspace', 'process_status': 'stopped'}
+    task = {'task_id': 'task', 'client_id': 'run', 'workspace_id': 'task', 'process_status': 'stopped'}
     saved = display(task, final=True)
     path = workspace / '.ucagent/display/run.json'
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps(saved))
     store.tasks['task'] = task
-    store.workspaces['workspace'] = {'workspace_id': 'workspace', 'picker_workspace': str(workspace)}
+    store.workspaces['task'] = {'workspace_id': 'task', 'task_id': 'task', 'agent_role': 'single',
+                                'workspace_dir': str(workspace)}
     store.db.close()
     assert repair_displays(tmp_path / 'master') == 1
     assert repair_displays(tmp_path / 'master') == 0
@@ -258,14 +268,14 @@ def test_repair_recovers_local_final_snapshot_after_transport_failure(tmp_path):
         store.db.close()
 
 
-def test_worker_labels_use_stage_number_and_keep_stage_order(tmp_path):
+def test_sub_labels_use_stage_number_and_keep_stage_order(tmp_path):
     """Stage identity determines the label even for retries, subsets and archived summaries."""
     from ucagent.runtime.agent_view import label_sub_agents
     rows = [
-        {'worker_id': 'stage-003-check-sub-001', 'stage_index': 2, 'status': 'running', 'display_name': '3-check-1'},
-        {'worker_id': 'stage-002-build-sub-002', 'stage_index': 1, 'status': 'verified', 'display_name': '2-build-2'},
-        {'worker_id': 'stage-002-build-sub-001', 'stage_index': 1, 'status': 'verified', 'display_name': '2-build-1'},
-        {'worker_id': 'stage-001-prepare-sub-001', 'stage_index': 0, 'status': 'verified', 'display_name': '1-prepare-1'},
+        {'sub_id': 'stage-003-check-sub-001', 'stage_index': 2, 'status': 'running', 'display_name': '3-check-1'},
+        {'sub_id': 'stage-002-build-sub-002', 'stage_index': 1, 'status': 'verified', 'display_name': '2-build-2'},
+        {'sub_id': 'stage-002-build-sub-001', 'stage_index': 1, 'status': 'verified', 'display_name': '2-build-1'},
+        {'sub_id': 'stage-001-prepare-sub-001', 'stage_index': 0, 'status': 'verified', 'display_name': '1-prepare-1'},
     ]
     expected = ['1-prepare-1', '2-build-1', '2-build-2', '3-check-1']
     assert [row['display_name'] for row in label_sub_agents(copy.deepcopy(rows))] == expected
@@ -273,10 +283,10 @@ def test_worker_labels_use_stage_number_and_keep_stage_order(tmp_path):
     store = TaskStore(tmp_path)
     try:
         for row in rows:
-            store.save_worker('task', 'run', row)
+            store.save_sub('task', 'run', row)
         store.flush()
         for summary in (True, False):
-            result = store.worker_page('task', summary=summary)['workers']
+            result = store.sub_page('task', summary=summary)['subs']
             assert [row['display_name'] for row in result] == expected
             assert [row['status'] for row in result] == ['verified'] * 3 + ['running']
             assert [row['state'] for row in result] == ['verified'] * 3 + ['running']
@@ -284,15 +294,15 @@ def test_worker_labels_use_stage_number_and_keep_stage_order(tmp_path):
         store.db.close()
 
 
-def test_super_merges_current_and_archived_workers_in_stage_order():
+def test_super_merges_current_and_archived_subs_in_stage_order():
     """A later running stage does not jump ahead of previously verified stages."""
-    current = {'worker_id': 'stage-003-check-sub-001', 'stage_index': 2, 'display_name': '3-check-1',
+    current = {'sub_id': 'stage-003-check-sub-001', 'stage_index': 2, 'display_name': '3-check-1',
                'client_id': 'run', 'status': 'running'}
-    archived = {'worker_id': 'stage-002-build-sub-001', 'stage_index': 1, 'display_name': '2-build-1',
+    archived = {'sub_id': 'stage-002-build-sub-001', 'stage_index': 1, 'display_name': '2-build-1',
                 'client_id': 'run', 'status': 'verified', 'state': 'verified'}
     task = {'task_id': 'one', 'client_id': 'run', 'cmd_api': {'status': 'running'}, 'children': [current]}
-    provider = SimpleNamespace(agent_status=lambda _: copy.deepcopy(task), client=SimpleNamespace(
-        request=lambda *args, **kwargs: {'workers': [archived], 'cursor': '', 'has_more': False}))
+    provider = TaskViews(SimpleNamespace(status=lambda _: copy.deepcopy(task),
+        history=lambda *args, **kwargs: {'subs': [archived], 'cursor': '', 'has_more': False}))
     row = SuperAgentView(provider, 'one').snapshot()
     assert [child['display_name'] for child in row['children']] == ['2-build-1', '3-check-1']
     assert [child['status'] for child in row['children']] == ['verified', 'running']
@@ -303,12 +313,12 @@ def test_global_children_api_merges_stages_without_live_first_order(managed):
     server, request = managed
     task = prepare(server, request)
     saved = display(task)
-    saved['children'] = [{'worker_id': 'stage-003-check-sub-001', 'stage_index': 2,
-                          'display_name': '3-check-1', 'status': 'running', 'attempt': 1}]
+    saved['children'] = [{'sub_id': 'stage-003-check-sub-001', 'stage_index': 2,
+                          'display_name': '3-check-1', 'status': 'running', 'sub_attempt': 1}]
     server.store.save_display(task, saved)
-    worker = {'worker_id': 'stage-002-build-sub-001', 'stage_index': 1, 'display_name': '2-build-1',
-              'status': 'verified', 'attempt': 1}
-    server.store.save_worker(task['task_id'], task['client_id'], worker)
+    sub = {'sub_id': 'stage-002-build-sub-001', 'stage_index': 1, 'display_name': '2-build-1',
+              'status': 'verified', 'sub_attempt': 1}
+    server.store.save_sub(task['task_id'], task['client_id'], sub)
     with TestClient(server._app) as client:
         path = f"/api/task/{task['task_id']}"
         response = client.get(path + '/children', auth=('', 'operator-test'))
@@ -317,12 +327,12 @@ def test_global_children_api_merges_stages_without_live_first_order(managed):
         assert [row['display_name'] for row in children] == ['2-build-1', '3-check-1']
         assert [row['status'] for row in children] == ['verified', 'running']
         assert all('mission' not in row for row in children)
-        detail = client.get(path + f"/worker/{task['client_id']}/{worker['worker_id']}",
-                            auth=('', 'operator-test')).json()['worker']
+        detail = client.get(path + f"/sub/{task['client_id']}/{sub['sub_id']}",
+                            auth=('', 'operator-test')).json()['sub']
         assert detail['display_name'] == children[0]['display_name']
 
 
-def test_worker_stage_order_across_reversed_client_ids_and_pages(tmp_path):
+def test_sub_stage_order_across_reversed_client_ids_and_pages(tmp_path):
     """Restart UUIDs cannot move stage one behind later work, even across page boundaries."""
     store = TaskStore(tmp_path)
     try:
@@ -330,25 +340,25 @@ def test_worker_stage_order_across_reversed_client_ids_and_pages(tmp_path):
             store.tasks['task'] = {'task_id': 'task', 'client_id': client, 'started_at': started,
                                    'process_status': 'running'}
             for stage in (3, 1, 2):
-                store.save_worker('task', client, {'worker_id': f'stage-{stage:03d}-work-sub-001',
-                    'status': 'verified', 'attempt': 1})
+                store.save_sub('task', client, {'sub_id': f'stage-{stage:03d}-work-sub-001',
+                    'status': 'verified', 'sub_attempt': 1})
             store.archive(store.tasks['task'])
-        first = store.worker_page('task', limit=3, summary=True)
-        second = store.worker_page('task', after=first['cursor'], limit=3, summary=True)
-        assert [(r['stage_index'], r['client_id']) for r in first['workers'] + second['workers']] == [
+        first = store.sub_page('task', limit=3, summary=True)
+        second = store.sub_page('task', after=first['cursor'], limit=3, summary=True)
+        assert [(r['stage_index'], r['client_id']) for r in first['subs'] + second['subs']] == [
             (0, 'z-old'), (0, 'a-new'), (1, 'z-old'), (1, 'a-new'), (2, 'z-old'), (2, 'a-new')]
-        assert store.worker_page('task', before=second['first'], limit=3, summary=True)['workers'] == first['workers']
+        assert store.sub_page('task', before=second['first'], limit=3, summary=True)['subs'] == first['subs']
         assert not first['has_previous'] and first['has_more']
         assert second['has_previous'] and not second['has_more']
         store.db.close()
         store = TaskStore(tmp_path)
-        assert store.worker_page('task', after=first['cursor'], limit=3, summary=True) == second
+        assert store.sub_page('task', after=first['cursor'], limit=3, summary=True) == second
     finally:
         store.db.close()
 
 
 @pytest.mark.parametrize('outcome,expected', [('cancelled', 'cancelled'), ('failed', 'interrupted')])
-def test_running_worker_snapshot_survives_exit_and_fresh_page(managed, outcome, expected):
+def test_running_sub_snapshot_survives_exit_and_fresh_page(managed, outcome, expected):
     """A Sub never opened live retains all sections after an exit without a final heartbeat."""
     from ucagent.interfaces.terminal.tui.agent_view import SubAgentView
     from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
@@ -356,11 +366,11 @@ def test_running_worker_snapshot_survives_exit_and_fresh_page(managed, outcome, 
     task = prepare(server, request)
     task.update(process_status='running', cmd_api={'status': 'running'})
     saved = display(task)
-    worker = {key: copy.deepcopy(saved[key]) for key in ('mission', 'statistics', 'backend', 'tools', 'changed_files')}
-    worker.update(worker_id='stage-002-build-sub-001', stage_index=1, attempt=1, status='running', final=False, captured_at=100)
-    worker['mission']['stages'][0]['time_running'] = True
-    worker['tools'][0]['is_hot'] = True
-    saved['children'] = [worker]
+    sub = {key: copy.deepcopy(saved[key]) for key in ('mission', 'statistics', 'backend', 'tools', 'changed_files')}
+    sub.update(sub_id='stage-002-build-sub-001', stage_index=1, sub_attempt=1, status='running', final=False, captured_at=100)
+    sub['mission']['stages'][0]['time_running'] = True
+    sub['tools'][0]['is_hot'] = True
+    saved['children'] = [sub]
     with TestClient(server._app) as http:
         http.auth = ('', 'operator-test')
         response = http.post('/api/register', headers={'X-Access-Key': 'report-test'},
@@ -380,86 +390,101 @@ def test_running_worker_snapshot_survives_exit_and_fresh_page(managed, outcome, 
             return response.json()
 
         transport.request = request_api
-        provider = SimpleNamespace(client=transport, agent_status=lambda key, **kwargs: transport.status(key))
+        provider = TaskViews(transport)
         parent = SuperAgentView(provider, task['task_id'])
         snapshot = parent.snapshot()
         assert snapshot['status'] == outcome and snapshot['readonly'] and snapshot['partial']
-        child = SubAgentView(parent, worker['worker_id'], client_id=task['client_id']).initial_snapshot()
+        child = SubAgentView(parent, sub['sub_id'], client_id=task['client_id']).initial_snapshot()
         assert child['status'] == expected and child['readonly'] and child['partial']
         assert not child['connected']
         for key in ('statistics', 'backend', 'changed_files'):
-            assert child[key] == worker[key]
-        assert child['mission']['mission_name'] == worker['mission']['mission_name']
+            assert child[key] == sub[key]
+        assert child['mission']['mission_name'] == sub['mission']['mission_name']
         assert child['tools'][0]['call_count'] == 12
         assert not child['tools'][0]['is_hot'] and not child['mission']['stages'][0]['time_running']
         server.store.flush()
         reader = TaskStore(server._db_dir)
         try:
-            archived = reader.worker_page(task['task_id'])['workers'][0]
+            archived = reader.sub_page(task['task_id'])['subs'][0]
             assert archived['status'] == expected and archived['mission'] == child['mission']
         finally:
             reader.db.close()
 
 
-def test_final_worker_beats_delayed_active_snapshot_and_attempts_stay_separate(tmp_path):
+def test_final_sub_beats_delayed_active_snapshot_and_attempts_stay_separate(tmp_path):
     """Late checkpoints cannot erase cancellation, and retries cannot inherit old tool counters."""
     store = TaskStore(tmp_path)
     task = {'task_id': 'task', 'client_id': 'run', 'process_status': 'running'}
     store.tasks['task'] = task
-    worker = {'worker_id': 'stage-002-build-sub-001', 'attempt': 1, 'status': 'running',
+    sub = {'sub_id': 'stage-002-build-sub-001', 'sub_attempt': 1, 'status': 'running',
               'mission': {'stages': []}, 'tools': [{'name': 'Check', 'call_count': 9}], 'captured_at': 100}
     try:
         saved = display(task)
-        saved['children'] = [worker]
+        saved['children'] = [sub]
         store.save_display(task, saved)
-        store.save_worker('task', 'run', {**worker, 'status': 'cancelled', 'final': True, 'captured_at': 101})
+        store.save_sub('task', 'run', {**sub, 'status': 'cancelled', 'final': True, 'captured_at': 101})
         saved.update(revision=2)
         store.save_display(task, saved)
-        assert store.worker_page('task')['workers'][0]['status'] == 'cancelled'
-        store.save_worker('task', 'run', {'worker_id': worker['worker_id'], 'attempt': 2, 'status': 'running'})
-        store.save_worker('task', 'run', {**worker, 'status': 'cancelled', 'final': True, 'captured_at': 102})
-        latest = store.worker_page('task')['workers'][0]
-        assert latest['attempt'] == 2 and latest['status'] == 'running' and 'tools' not in latest
+        assert store.sub_page('task')['subs'][0]['status'] == 'cancelled'
+        store.save_sub('task', 'run', {'sub_id': sub['sub_id'], 'sub_attempt': 2, 'status': 'running'})
+        store.save_sub('task', 'run', {**sub, 'status': 'cancelled', 'final': True, 'captured_at': 102})
+        latest = store.sub_page('task')['subs'][0]
+        assert latest['sub_attempt'] == 2 and latest['status'] == 'running' and 'tools' not in latest
     finally:
         store.db.close()
 
 
-def test_live_capture_contains_scoped_worker_details_before_completion(tmp_path):
-    """Periodic parent captures include the worker's own telemetry, never the Super's counters."""
+def test_live_capture_contains_scoped_sub_details_before_completion(tmp_path):
+    """Periodic parent captures include the sub's own telemetry, never the Super's counters."""
     import threading
     task = {'mission_name': 'Super', 'task_index': 0, 'task_list': {'stage_list': []}}
-    worker = {'mission': {'mission_name': 'Sub', 'stages': [{'index': 1, 'title': 'Build'}]},
+    sub = {'mission': {'mission_name': 'Sub', 'stages': [{'index': 1, 'title': 'Build'}]},
               'statistics': {'Tool Calls': 3}, 'tools': [{'name': 'ReadTextFile', 'call_count': 3}],
-              'changed_files': [{'path': 'out/sub.txt'}], 'backend': 'sub-backend', 'attempt': 1,
+              'changed_files': [{'path': 'out/sub.txt'}], 'backend': 'sub-backend', 'sub_attempt': 1,
               'state': 'running', 'stage_index': 1, 'display_name': '2-build-1'}
-    multi = SimpleNamespace(_cv=threading.RLock(), worker_snapshots=lambda: {'stage-002-build-sub-001': worker},
+    multi = SimpleNamespace(_cv=threading.RLock(), sub_snapshots=lambda: {'stage-002-build-sub-001': sub},
         records={'sub': SimpleNamespace(key='stage-002-build-sub-001', display_name='2-build-1',
-                                        state='running', attempt=1, stage_index=1)})
+                                        state='running', sub_attempt=1, stage_index=1)})
     controller = SimpleNamespace(status=lambda: {'Tool Calls': 100}, tool_list=lambda **kwargs: [],
                                  changed_files=lambda **kwargs: [])
-    agent = SimpleNamespace(multi_agent=multi, cfg=Config({'agent_run': {'task_id': 'task', 'client_id': 'run'}}))
-    snapshot = runtime_agent_display(SimpleNamespace(agent=agent, controller=controller), task)
+    from ucagent.runtime.services import ServiceManager
+    agent = SimpleNamespace(multi_agent=multi, workspace=str(tmp_path),
+        cfg=Config({'agent_run': {'task_id': 'task', 'client_id': 'run'}}))
+    agent.runtime_host = SimpleNamespace(agent=agent, controller=controller)
+    services = ServiceManager(agent, controller=controller)
+    snapshot = services.capture_display(task=task)
     child = snapshot['children'][0]
-    assert all(child[key] == value for key, value in worker.items())
+    assert all(child[key] == value for key, value in sub.items())
     assert child['status'] == 'running' and snapshot['statistics']['Tool Calls'] == 100
+    assert services.capture_display(task=task) == snapshot
+
+    # A new attempt must bypass the heartbeat cache even when its state is still running.
+    multi.records['sub'].sub_attempt = sub['sub_attempt'] = 2
+    sub['statistics'] = {'Tool Calls': 0}
+    restarted = services.capture_display(task=task)
+    assert restarted['children'][0]['sub_attempt'] == 2
+    assert restarted['children'][0]['statistics'] == {'Tool Calls': 0}
+    assert restarted['revision'] > snapshot['revision']
+    saved = json.loads((tmp_path / '.ucagent/display/run.json').read_text())
+    assert saved == restarted
 
 
-def test_worker_terminal_update_wins_capture_during_cleanup(tmp_path):
+def test_sub_terminal_update_wins_capture_during_cleanup(tmp_path):
     """A capture taken between display finalization and record finalization cannot mask verification."""
     store = TaskStore(tmp_path)
     try:
-        worker = {'worker_id': 'stage-001-build-sub-001', 'attempt': 1, 'status': 'running',
+        sub = {'sub_id': 'stage-001-build-sub-001', 'sub_attempt': 1, 'status': 'running',
                   'captured_at': 102, 'final': True, 'mission': {'stages': []}}
-        store.save_worker('task', 'run', worker)
-        store.save_worker('task', 'run', {**worker, 'captured_at': 101, 'status': 'verified'})
-        assert store.worker_page('task')['workers'][0]['status'] == 'verified'
-        assert store.worker_page('task')['workers'][0]['state'] == 'verified'
+        store.save_sub('task', 'run', sub)
+        store.save_sub('task', 'run', {**sub, 'captured_at': 101, 'status': 'verified'})
+        assert store.sub_page('task')['subs'][0]['status'] == 'verified'
+        assert store.sub_page('task')['subs'][0]['state'] == 'verified'
     finally:
         store.db.close()
 
 
-@pytest.mark.parametrize('children', [[{'worker_id': '../other'}], [{'worker_id': 'sub', 'client_id': 'other'}],
-                                     [{'worker_id': 'sub'}, {'worker_id': 'sub'}]])
+@pytest.mark.parametrize('children', [[{'sub_id': '../other'}], [{'sub_id': 'sub', 'client_id': 'other'}],
+                                     [{'sub_id': 'sub'}, {'sub_id': 'sub'}]])
 def test_invalid_display_children_do_not_publish_partial_snapshot(tmp_path, children):
     """Reject cross-execution and malformed Sub identities before any display record is staged."""
     store = TaskStore(tmp_path)
@@ -467,30 +492,65 @@ def test_invalid_display_children_do_not_publish_partial_snapshot(tmp_path, chil
     try:
         saved = display(task)
         saved['children'] = children
-        with pytest.raises(ValueError, match='worker identities'):
+        with pytest.raises(ValueError, match='sub identities'):
             store.save_display(task, saved)
-        assert not store.displays and not store.workers and not store.display_children
+        assert not store.displays and not store.subs and not store.display_children
     finally:
         store.db.close()
 
 
-def test_live_summary_preserves_saved_worker_and_super_page_membership():
+def test_live_summary_preserves_saved_sub_and_super_page_membership():
     """Cheap heartbeats retain scoped detail without appending a later active stage to every page."""
     task = {'task_id': 'task', 'client_id': 'run', 'process_status': 'running', 'cmd_api': {'status': 'running'}}
     saved = display(task)
-    saved['children'] = [{'worker_id': 'stage-100-build-sub-001', 'client_id': 'run', 'status': 'running',
+    saved['children'] = [{'sub_id': 'stage-100-build-sub-001', 'client_id': 'run', 'status': 'running',
                           'mission': {'stages': [{'index': 99, 'name': 'build'}]}}]
     row = project_task_status({**task, 'display_snapshot': saved}, {'execution': 'running', 'child_count': 1})
     assert row['children'][0]['mission'] == saved['children'][0]['mission']
-    history = [{'worker_id': 'stage-001-prepare-sub-001', 'client_id': 'run', 'status': 'verified'}]
-    provider = SimpleNamespace(agent_status=lambda _: copy.deepcopy(row), client=SimpleNamespace(request=lambda *args, **kwargs: {
-        'workers': history, 'cursor': 'first', 'has_more': True, 'has_previous': False}))
+    history = [{'sub_id': 'stage-001-prepare-sub-001', 'client_id': 'run', 'status': 'verified'}]
+    provider = TaskViews(SimpleNamespace(status=lambda _: copy.deepcopy(row), history=lambda *args, **kwargs: {
+        'subs': history, 'cursor': 'first', 'has_more': True, 'has_previous': False}))
     view = SuperAgentView(provider, 'task')
-    assert [c['worker_id'] for c in view.snapshot()['children']] == ['stage-001-prepare-sub-001']
+    assert [c['sub_id'] for c in view.snapshot()['children']] == ['stage-001-prepare-sub-001']
 
 
-@pytest.mark.parametrize('endpoint', ['children', 'workers'])
-def test_unknown_worker_cursor_requests_first_page(managed, endpoint):
+@pytest.mark.parametrize(('process_status', 'live_attempt', 'live_status', 'saved_attempt', 'saved_status',
+                          'expected_attempt', 'expected_status', 'keep_mission'), [
+    ('stopped', 1, 'running', 1, 'verified', 1, 'verified', True),
+    ('stopped', 1, 'running', 2, 'verified', 2, 'verified', False),
+    ('running', 2, 'running', 1, 'verified', 2, 'running', True),
+])
+def test_sub_history_reconciles_stale_display_child(process_status, live_attempt, live_status, saved_attempt,
+                                                       saved_status, expected_attempt, expected_status, keep_mission):
+    """A stale display cannot hide a newer sub attempt or its terminal result."""
+    from ucagent.runtime.agent_view import project_task_status
+
+    sub_id = 'stage-001-build-sub-001'
+    task = {'task_id': 'task', 'client_id': 'run', 'process_status': process_status,
+            'task_outcome': 'failed' if process_status == 'stopped' else None,
+            'cmd_api': {'status': 'stopped' if process_status == 'stopped' else 'running'}}
+    stale = {'sub_id': sub_id, 'client_id': 'run', 'sub_attempt': live_attempt, 'status': live_status,
+             'stage_index': 0, 'mission': {'stages': [{'index': 0, 'name': 'build'}]}}
+    saved_display = display(task, final=process_status == 'stopped')
+    saved_display['children'] = [stale]
+    history = [{'sub_id': sub_id, 'client_id': 'run', 'sub_attempt': saved_attempt,
+                'state': saved_status, 'status': saved_status, 'stage_index': 0,
+                'final': saved_status in {'verified', 'failed', 'cancelled'}, 'partial': False,
+                'display_name': '1-build-1'}]
+    provider = TaskViews(SimpleNamespace(
+        status=lambda _: project_task_status({**task, 'display_snapshot': saved_display}),
+        history=lambda *args, **kwargs: {
+            'subs': copy.deepcopy(history), 'cursor': 'first', 'has_more': False, 'has_previous': False}))
+
+    child = SuperAgentView(provider, 'task').snapshot()['children'][0]
+    assert child['sub_attempt'] == expected_attempt
+    assert child['state'] == expected_status
+    assert child['status'] == expected_status
+    assert ('mission' in child) is keep_mission
+
+
+@pytest.mark.parametrize('endpoint', ['children', 'subs'])
+def test_unknown_sub_cursor_requests_first_page(managed, endpoint):
     """A stale or foreign page cursor returns an actionable client error."""
     server, request = managed
     task = prepare(server, request)
@@ -505,41 +565,127 @@ def test_unknown_worker_cursor_requests_first_page(managed, endpoint):
 def test_live_snapshot_and_archive_share_sub_identity(tmp_path, paged):
     """Real snapshot producers merge one live Sub once and keep earlier executions distinct."""
     from ucagent.runtime.agent_view import runtime_agent_snapshot
-    worker_id = "stage-001-prepare-sub-001"
+    sub_id = "stage-001-prepare-sub-001"
+    workspace = tmp_path / "task-1@DUT@toffee-ut@ut"
     task = {"task_id": "task", "client_id": "run", "process_status": "running",
-            "cmd_api": {"status": "running"}}
+            "agent_role": "super", "workspace_dir": str(workspace), "cmd_api": {"status": "running"}}
     multi = SimpleNamespace(
-        worker_snapshots=lambda: {worker_id: {"attempt": 2, "state": "running", "summary": "Live attempt"}},
-        status=lambda: {"tasks": [{"task_id": worker_id, "attempt": 2, "state": "running"}]},
+        sub_snapshots=lambda: {sub_id: {"sub_attempt": 2, "state": "running", "summary": "Live attempt"}},
+        status=lambda: {"tasks": [{"sub_id": sub_id, "sub_attempt": 2, "state": "running"}]},
         recovery_status=lambda: {}, stage_issues=lambda: [], operator_instructions=[])
     host = SimpleNamespace(
+        events=SimpleNamespace(identity={"agent_role": "super", "task_id": "task", "client_id": "run"}),
         agent=SimpleNamespace(cfg=Config({"agent_run": {"task_id": "task", "client_id": "run"}}),
-                              multi_agent=multi),
+                              multi_agent=multi, workspace=str(workspace)),
         snapshot=lambda: {"instance": "ready", "execution": "running"},
         operations=SimpleNamespace(stages=None), registry=SimpleNamespace(describe=lambda: []),
         controller=SimpleNamespace(mission_info=lambda **kw: {}, status=lambda: {},
                                    changed_files=lambda **kw: [], tool_list=lambda **kw: []))
+    host.controller.agent = host.agent
     store = TaskStore(tmp_path / "history")
     try:
         store.tasks["task"] = task
         store.history["task/old"] = {**task, "client_id": "old", "process_status": "stopped"}
-        store.save_worker("task", "old", {"worker_id": worker_id, "status": "verified", "attempt": 1})
-        store.save_worker("task", "run", {"worker_id": worker_id, "status": "running", "attempt": 1,
+        store.save_sub("task", "old", {"sub_id": sub_id, "status": "verified", "sub_attempt": 1})
+        store.save_sub("task", "run", {"sub_id": sub_id, "status": "running", "sub_attempt": 1,
                                            "summary": "Earlier heartbeat"})
-        history = store.worker_page("task")
+        history = store.sub_page("task")
         if paged:
             history.update(has_more=True)
-        provider = SimpleNamespace(
-            client=SimpleNamespace(request=lambda *a, **kw: copy.deepcopy(history)),
-            agent_status=lambda _: project_task_status(task, runtime_agent_snapshot(host)))
+        provider = TaskViews(SimpleNamespace(
+            history=lambda *a, **kw: copy.deepcopy(history),
+            status=lambda _: project_task_status(task, runtime_agent_snapshot(host))))
         row = SuperAgentView(provider, "task").snapshot()
+        assert row["display_name"] == runtime_agent_snapshot(host)["display_name"] == workspace.name
         children = row["children"]
         assert len(children) == 2
         live = next(child for child in children if child["client_id"] == "run")
-        assert live["worker_id"] == worker_id and live["attempt"] == 2
+        assert live["sub_id"] == sub_id and live["sub_attempt"] == 2
         assert live["summary"] == "Live attempt" and not live.get("historical")
         old = next(child for child in children if child["client_id"] == "old")
         assert old["status"] == "verified" and old["historical"]
         assert runtime_agent_snapshot(host)["children"][0]["client_id"] == "run"
     finally:
         store.db.close()
+
+
+def test_live_sub_restart_timestamp_is_filled_before_merging_history():
+    """A host-only projection cannot pin a restarted sub at timestamp zero."""
+    from ucagent.runtime.agent_view import project_sub_status, project_task_status, label_sub_agents
+    current = {"sub_id": "stage-001-build-sub-003", "client_id": "new", "status": "running"}
+    current = project_sub_status(current, {"execution": "running"})
+    assert "execution_started_at" not in current
+    # Also reconcile a cached snapshot from the initial metadata-free projection.
+    current["execution_started_at"] = 0
+    task = {"task_id": "task", "client_id": "new", "started_at": 200,
+            "process_status": "running", "children": [current]}
+    row = project_task_status(task)
+    assert row["children"][0]["execution_started_at"] == 200
+    old = {"sub_id": "stage-001-build-sub-002", "client_id": "old",
+           "status": "cancelled", "execution_started_at": 100}
+    for status in ("running", "verified"):
+        row["children"][0]["status"] = status
+        children = label_sub_agents([row["children"][0], old])
+        assert [child["display_name"] for child in children] == ["1-build-2", "1-build-3"]
+    assert project_sub_status(old, task)["execution_started_at"] == 100
+
+
+def test_sub_stage_times_track_each_sub_stage_and_freeze_at_finish(tmp_path):
+    """A Sub's stage rows use its own Run Time intervals, even after the parent refreshes them."""
+    from ucagent.core.multi_agent.super_agent.view import SubDisplay, scope_mission
+
+    class Stage:
+        def __init__(self, name, total):
+            self.name = name
+            self.total = total
+            self.fail_count = 0
+            self.skill_list = []
+            self.time_start = 1
+            self.time_end = 2
+            self.time_paused_at = None
+
+        def title(self):
+            return self.name
+
+        def is_completed(self):
+            return True
+
+        def is_skipped(self):
+            return False
+
+        def get_time_cost(self):
+            return self.total
+
+    stages = [Stage('first', 300), Stage('second', 600), Stage('parent', 900)]
+    manager = SimpleNamespace(stages=stages, stage_index=0,
+        cfg=SimpleNamespace(mission=SimpleNamespace(name='Mission')))
+    record = SimpleNamespace(lease=SimpleNamespace(root=stages[2], steps=(stages[0], stages[1])),
+        budget=SimpleNamespace(backend_turns=0), started=10.0, split=False, spec=None)
+    sub = SimpleNamespace(record=record, stage_manager=manager, workspace=str(tmp_path))
+    display = SubDisplay(sub)
+    try:
+        display.start()
+        assert display.active_stage_index == 0 and display.stage_started_at == 10.0
+        assert display._stage_time_costs(15.0) == {0: 5.0, 2: 5.0}
+        display.advance_stage(0, 1, at=15.0)
+        assert display._stage_time_costs(19.0) == {0: 5.0, 1: 4.0, 2: 9.0}
+        display.advance_stage(1, 2, at=20.0)
+        manager.stage_index = 2
+        display.ended_at = 22.0
+        sub_times = display._stage_time_costs(100.0)
+        assert sub_times == {0: 5.0, 1: 5.0, 2: 12.0}
+
+        super_mission = scope_mission(manager, stages)
+        sub_mission = scope_mission(manager, stages, time_costs=sub_times)
+        assert [row['time_cost_seconds'] for row in super_mission['stages']] == [300, 600, 900]
+        assert [row['time_cost_seconds'] for row in sub_mission['stages']] == [5.0, 5.0, 12.0]
+        assert not any(row['time_running'] for row in sub_mission['stages'])
+        assert 'time_label' not in sub_mission
+        assert [row['time_cost'] for row in sub_mission['stages']] == ['05s', '05s', '12s']
+        rendered = '\n'.join(format_mission(sub_mission))
+        assert all(value in rendered for value in ('05s', '12s'))
+        assert 'Stage total' not in rendered and 'Run Time' not in rendered
+    finally:
+        if display.baseline is not None:
+            display._cleanup()
+            display._cleanup.detach()

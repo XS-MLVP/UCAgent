@@ -17,6 +17,10 @@
 6. 按身份分别记录 offered、accepted、completed、cancelled 和 outstanding。同拍
    先抓取所有相关通道快照，再更新状态；不能因等待一路响应而漏掉其他 fire。
 
+按合同选能区分两种行为的观察时刻。例如异步复位置于两个有效沿之间，在下一有效沿前确认已生效，并在沿后复核；只在沿后读数无法区分同步与异步。测持续时间要同时观察有效标志和数据，从规定的开始时刻计数到首次退出，设置上界。空闲与有效输出同值时，不能仅凭数据电平判断结束。
+
+独立判据先用手算、规格表或另一种可信方法校准。对可能舍入的数值先覆盖可精确表示的结果，再按合同检查舍入和异常标志。对称性只能补充数值检查：两次都给出同一错误结果也可能满足对称性。
+
 ## 端口缺位时仍能复用环境
 
 把规格宽度、当前绑定读数、事务快照分开。独立端口用例按规格检查；环境初始化核对方向、所有权、包装层与本次元数据，采样宽度要与本次绑定一致。不要把首次构建的缺位宽度固化为后续初始化、比较或自检的前提。缺少必要输入、通道或真实接线不一致仍须明确报告。
@@ -34,7 +38,7 @@
 | 同步等待输入接受 | `await driver.send(request)`；接受不等于响应完成 |
 | 异步流水提交 | `AsyncDriver.submit(request)` 或 `scoreboard.submit(request)` 返回句柄；调用方定义响应义务 |
 | 快照观察 | `SamplingMonitor(trigger, capture=...)` 的 `capture` 同步读取不可变快照。把 DUT 写入和 Driver 提交留给驱动路径 |
-| 直接比较 | `Scoreboard("name").check(expected=..., actual=...)` |
+| 矩阵比较 | 在测试或 env fixture 中接收 `ut_check`，用 `ut_check("M-RESUME", expected=..., actual=...)` 执行 Toffee 比较并关联矩阵 id |
 | 关联与结束 | `Scoreboard.bind(execution, ...)` 显式指定 driver、monitor、时钟、匹配方式和响应预算。退出前 `await scoreboard.finish(timeout_cycles=..., observe_cycles=...)` 校验事务守恒 |
 | 功能覆盖 | 直接信号按相位绑定给 `Execution(coverage=[...])`；事务快照在唯一消费路径采样。见 `guide_doc/ut_coverage.md` |
 | 组件释放 | 独立组件可用 `Execution(backend, drivers=[...], monitors=[...])` 登记。每个组件只登记一次，已绑定的 Scoreboard 由 Execution 先关闭 |
@@ -87,31 +91,54 @@ fixture 阶段的 `Check` 核对根 `conftest.py` 的注册、公开名称（含
 ```python
 """Check two accepted entries against the independent input history."""
 
+from types import SimpleNamespace
+
 import pytest
+from toffee import ScoreboardMismatch
+
+
+def check_resume(ut_check, accepted, responses):
+    """Match every dequeued identity and value against the accepted FIFO history."""
+    observed = [(item.uid, item.payload) for item in responses]
+    ut_check("M-RESUME", expected=accepted, actual=observed)
+
+
+@pytest.mark.selftest
+@pytest.mark.envcheck
+def test_resume_comparison(ut_check):
+    """Reject reordered and duplicated responses even when the count is correct."""
+    accepted = [(0, 0x12), (1, 0xA7)]
+    first = SimpleNamespace(uid=0, payload=0x12)
+    second = SimpleNamespace(uid=1, payload=0xA7)
+    check_resume(ut_check, accepted, [first, second])
+    for wrong in ([second, first], [first, first]):
+        with pytest.raises(ScoreboardMismatch, match="M-RESUME"):
+            check_resume(ut_check, accepted, wrong)
 
 
 @pytest.mark.scenario("Q-BACKPRESSURE")
-async def test_order_after_backpressure(env):
+async def test_order_after_backpressure(env, ut_check):
     """Exercise a legal pause, compare each response and settle all obligations."""
     await env.reset()
-    values = [0x12, 0xA7]
-    for uid, value in enumerate(values):
+    accepted = []
+    for uid, value in enumerate([0x12, 0xA7]):
         await env.offer(uid=uid, payload=value)
+        accepted.append((uid, value))
     await env.backpressure(cycles=3)
-    for uid, expected in enumerate(values):
-        response = await env.receive(timeout_cycles=20)
-        assert response.uid == uid
-        assert response.payload == expected
+    responses = [await env.receive(timeout_cycles=20) for _ in accepted]
+    check_resume(ut_check, accepted, responses)
     await env.finish(timeout_cycles=40, observe_cycles=2)
 ```
+
+上例的 `offer` 在真实接受后返回，`receive` 返回不可变快照。仅 FIFO 合同要求按此顺序比较。允许乱序时按合同身份配对；固定时序按输入划分窗口，保留静默拍；允许等待或取消时只核对相应的时间界限和终态。
 
 不能用“等到结果等于 expected 才读”的轮询选择有利样本；应在合同规定时刻读取首个
 响应。`finish` 不得自动补响应、复位或发出尚未授权的计划来清债。
 
 ## 自检与验收
 
-给关键 checker 做合法对照和单一错误对照：错字段、错身份、丢响应、重复响应、零
-接受或接受后不完成。错误对照应在预定检查点被识别，不能被 setup error 偶然挡住。
+先按规格独立核对合规样本的输入、响应内容和有效时刻。保留这份正例，用同一输入和观察窗口，从正例快照派生反例。两者都从功能测试的解码、过滤或汇总之前送入，先验证正例通过，再核对反例的首错位置，不能把 setup error 当成检出。
+按合同选择单一偏差：错字段、错身份、丢失、重复或接受后不完成。逐笔对应时可保持总数不变而交换归属；固定时刻返回时可保持内容不变而移动响应。零接受、允许的等待或乱序也按约定核对。
 自检使用 `@pytest.mark.selftest`，其结果不计入 DUT 功能覆盖；模块实现自检归其 tests，
 真正共享自检归 shared/tests。
 分阶段验收另按测试目标加标记：环境自检 `@pytest.mark.envcheck`，独立模型自检

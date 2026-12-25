@@ -77,7 +77,7 @@ def create_ui_logger(ui: "VerifyApp", level: int | str = logging.INFO) -> UIMsgL
 
 
 def agent_display_name(agent: Any) -> str:
-    """Return a stable, user-facing identity for the current Agent or worker."""
+    """Return a stable, user-facing identity for the current Agent or Sub."""
     explicit = getattr(agent, "message_sender", None)
     if isinstance(explicit, str) and explicit.strip():
         return explicit.strip()

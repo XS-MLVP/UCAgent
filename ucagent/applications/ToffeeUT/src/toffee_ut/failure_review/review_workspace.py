@@ -17,6 +17,7 @@ from ..simulation.build_receipts import (
 )
 from .publication_records import check_origin_binding, read_origin
 from .report_documents import FOLLOWUP_FILES, case_result, reader_report, write_original_files
+from .waveform_views import WAVE_SUFFIXES, case_view, replay_files, view_urls
 from ..workspace.layout import project_layout
 from ..workspace.paths import cached_digest, direct_path as _direct, local_path, source_identity, write_json
 from ..workspace.project_setup import check_layout
@@ -394,12 +395,27 @@ def prepare_review(workspace, project, dut, reports, output, mode='reproduce', *
             if folder and folder != report.parent:
                 supplied = _pack_files(folder)
                 # Re-check only the original UT material; never import a previous review's conclusions.
-                for later in FOLLOWUP_FILES:
+                for later in FOLLOWUP_FILES | replay_files(folder.name):
                     supplied.pop(later, None)
                 if not origin and 'README.md' in supplied and 'report.md' not in supplied:
                     supplied['report.md'] = supplied.pop('README.md')
                 if files != supplied:
                     raise ValueError(f'导出的 CASE 文件夹与已核实的原件不一致：{folder}。')
+            if origin and not managed:
+                # An independent handoff has a different signing root and URL. Derive its views
+                # from verified observations, never re-sign user-supplied metadata or change the source.
+                files = dict(files)
+                for name in sorted(files):
+                    if not name.endswith(WAVE_SUFFIXES) or name + '.json' not in files:
+                        continue
+                    sample = issue['waveform_evidence'][0] if 'rtl_requirement' in registered[node] else None
+                    old_url, = view_urls(report.parent.relative_to(workspace), [name, name + '.json'])
+                    url, payload = case_view(output, dest, name, node, sample)
+                    meta, copy = dest / (name + '.json'), dest / 'report.md'
+                    meta.write_bytes(payload)
+                    text = copy.read_text(encoding='utf-8').replace(f']({old_url})', f']({url})')
+                    copy.write_text(text, encoding='utf-8')
+                    files.update({meta.name: cached_digest(meta), copy.name: cached_digest(copy)})
             handoff.update({(dest / name).relative_to(output).as_posix(): sha for name, sha in files.items()})
 
         plan = {'schema_version': 3, 'dut': dut, 'project': project, 'mode': mode, 'original_run': record['run'], 'seed': seed,
@@ -418,7 +434,7 @@ def prepare_review(workspace, project, dut, reports, output, mode='reproduce', *
             'original_run': run, 'seed': seed, 'nodes': list(registered)}
 
 
-def load_review(workspace):
+def load_review(workspace, *, selected=None):
     """Check plan inputs and handoff, and reject redirected review roots."""
     root = _direct(workspace)
     path = _direct(root / _PLAN)
@@ -470,9 +486,13 @@ def load_review(workspace):
             dest = _direct(_relative(target, name))
             if side == 'candidate' and dest.is_relative_to(project / 'dut') and dest != project / 'dut/__init__.py':
                 continue
+            if selected is not None and dest.relative_to(root).as_posix() not in selected:
+                raise ValueError(f"Select {side}/{name} from the complete prepare-review workspace.")
             if not dest.is_file() or dest.stat().st_nlink != 1:
                 raise ValueError(f'复核输入缺失或为链接文件：{side}/{name}；请从原件重新准备。')
     for name, expected in plan['handoff_files'].items():
+        if selected is not None and name not in selected:
+            raise ValueError(f"Select {name} from the complete prepare-review handoff.")
         path = _direct(_relative(root, name))
         if not path.is_relative_to(root / 'handoff') or not path.is_file() or cached_digest(path) != expected:
             raise ValueError(f'已核实的阅读材料发生变化或缺失：{name}。')

@@ -485,7 +485,7 @@ def test_root_flat_project_can_run_and_replay_without_bootstrap_again(tmp_path, 
 
 
 def test_super_delegates_followup_to_a_tool_enabled_sub(original, monkeypatch):
-    """Drive the real Super/Sub dispatcher with a scripted worker and a real pytest replay."""
+    """Drive the real Super/Sub dispatcher with a scripted Sub and a real pytest replay."""
     from ucagent import VerifyAgent
     from ucagent.core.plugins import LoadedPlugin
     from toffee_ut.plugin import get_plugin
@@ -494,12 +494,12 @@ def test_super_delegates_followup_to_a_tool_enabled_sub(original, monkeypatch):
     monkeypatch.setenv('HOME', str(original.parent / 'home'))
     agent = VerifyAgent(workspace=str(original), dut_name='Block', output='ut_project',
         plugins=[LoadedPlugin(get_plugin(), 'toffee-ut', 'test')], applications=['toffee-ut:ut'],
-        cfg_override={'runtime_options.agent_mode': 'multi', 'agent_run.role': 'super', 'multi.super.delegation.max_subagents': 1, 'runtime_options.ut_case_followup': 'reproduce', 'runtime_options.ut_task': 'Reproduce the recorded CASE', 'runtime_options.ut_task_stages': ['follow_up_failed_cases'], 'common.agent.backend.key_name': 'blank', 'multi.sub.roles.worker.agent.backend.key_name': 'langchain', 'multi.sub.roles.toffee_ut_runner.agent.backend.key_name': 'langchain', 'multi.sub.roles.toffee_case_reviewer.agent.backend.key_name': 'langchain', 'skill.use_skill': False, 'common.agent.langfuse.enable': False, 'vmanager.llm_suggestion.check_fail_refinement.enable': False, 'vmanager.llm_suggestion.check_pass_refinement.enable': False}, no_embed_tools=True, no_history=True)
+        cfg_override={'runtime_options.agent_mode': 'multi', 'agent_run.agent_role': 'super', 'multi.super.delegation.max_parallel_subs': 1, 'runtime_options.ut_case_followup': 'reproduce', 'runtime_options.ut_task': 'Reproduce the recorded CASE', 'runtime_options.ut_task_stages': ['follow_up_failed_cases'], 'common.agent.backend.key_name': 'blank', 'multi.sub.profiles.default.agent.backend.key_name': 'langchain', 'multi.sub.profiles.toffee_ut_runner.agent.backend.key_name': 'langchain', 'multi.sub.profiles.toffee_case_reviewer.agent.backend.key_name': 'langchain', 'skill.use_skill': False, 'common.agent.langfuse.enable': False, 'vmanager.llm_suggestion.check_fail_refinement.enable': False, 'vmanager.llm_suggestion.check_pass_refinement.enable': False}, no_embed_tools=True, no_history=True)
     service = agent.multi_agent
 
-    def run(worker):
+    def run(sub):
         """Use the same bound tools as the model, then submit the checked stage."""
-        tools = {tool.name: tool for tool in worker.test_tools}
+        tools = {tool.name: tool for tool in sub.test_tools}
         assert {'ReviewUTCase', 'Check', 'SubmitTaskResult'} <= tools.keys()
         assert not {'RunToffee', 'RunBashCommand', 'EditTextFile'} & tools.keys()
         tools['ReadTextFile'].invoke({'path': 'guide_doc/ut_bug_review.md'})
@@ -522,7 +522,7 @@ def test_super_delegates_followup_to_a_tool_enabled_sub(original, monkeypatch):
 
     try:
         service.runner_factory = run
-        service.submit({'plan_id': 'review', 'tasks': [{'id': 'case', 'instruction': 'Use the case follow-up tool'}]})
+        service.submit({'plan_id': 'review', 'tasks': [{'task_ref': 'case', 'instruction': 'Use the case follow-up tool'}]})
         result = service.wait('review', 20)
         assert result['plans']['review']['state'] == 'completed', result
         assert list((original / 'ut_project/docs/bugs/open').rglob('reproduce.md'))
@@ -569,10 +569,13 @@ def test_original_bundle_excludes_same_class_helper_waveforms(original):
         case['waveforms'].append({'path': relative, 'native_dut': identity})
     issue = {'classification': 'verification', 'run': run, 'nodeids': [FIRST]}
     prose = (root / 'docs/bugs/issue_template.md').read_text().split('\n## 机器关联', 1)[0]
-    folder = original / 'bundle'
+    folder = original / 'BUG-01-CASE-01-instance'
     files = write_original_files(original, 'ut_project', 'Block', folder / 'report.md', prose, issue, checked, folder)
-    assert set(files) == {'report.md', 'original.log', 'waveform.vcd'}
-    assert (folder / 'waveform.vcd').read_text() == '$comment selected $end\n'
+    name = 'waveform-BUG-01-CASE-01-instance.vcd'
+    assert set(files) == {'report.md', 'original.log', name, name + '.json'}
+    view = json.loads((folder / (name + '.json')).read_text())
+    assert view['signals'] == [] and not {'start', 'end', 'cursor'}.intersection(view)
+    assert (folder / name).read_text() == '$comment selected $end\n'
 
 
 def test_case_conflicts_and_receipts_fail_closed_without_rewriting(original, contract_writer):
@@ -796,3 +799,22 @@ def test_fix_recipe_uses_only_recorded_build_rtl_closure(original, monkeypatch):
     write_json(receipt, bad_receipt)
     with pytest.raises(ValueError, match='package-files'):
         prepare_review(original, 'ut_project', 'Block', reports, original.parent / 'weak', 'fix')
+
+
+def test_review_launch_selection_requires_complete_plan_inputs(original):
+    """Accept an untagged handoff and reject missing source files or mismatched launch options."""
+    from toffee_ut.workflows.bug_review import validate_review_source
+
+    report, _ = failing_reports(original)
+    target = original.parent / "selected-review"
+    assert prepare_review(original, "ut_project", "Block", [report], target)["ok"]
+    categories = {p.relative_to(target).as_posix(): "misc" for p in target.rglob("*") if p.is_file()}
+    args = dict(source=target, dut_name="Block", output="review", categories=categories)
+    validate_review_source(**args)
+    for change in ({"dut_name": "Other"}, {"output": "wrong"}):
+        with pytest.raises(ValueError, match="output review"):
+            validate_review_source(**{**args, **change})
+    for name in ("review-plan.json", "baseline/inputs/Block.sv", next(iter(load_review(target)["handoff_files"]))):
+        assert name in categories
+        with pytest.raises(ValueError, match="prepare-review"):
+            validate_review_source(**{**args, "categories": {k: v for k, v in categories.items() if k != name}})

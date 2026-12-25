@@ -10,7 +10,7 @@
 主流程默认仍为完整配置；显式 `ut_task` 与 `ut_task_stages` 只选择本次工作时，
 不要求认证所有未涉及阶段，也不把它们算作完成。所选检查依赖未满足时报告并确认，
 不要自动扩大任务或放松验收；只选子阶段不包含父阶段汇总工作。
-逐行映射只处理原始 `.md`、`.txt` 和 `.rst` 文本。PDF 可以作为需求来源，但不按二进制内容生成行号。没有可映射文本时只跳过逐行映射，规格复核仍核对功能点、检查点与现有依据。需要映射 PDF 中的要求时，请操作者提供可追溯的文本版本并重新启动任务。
+逐行映射覆盖原始 `.md`、`.txt`、`.rst` 和盘点生成的 PDF 文本。PDF 要求的 source 引用原件，行映射的 path 填 `results/input_inventory.json` 中该 PDF 对应的 `pdf_text` 条目的 `text` 路径。通过 `pages` 指向的页码索引核对原文，同一文本只映射一次。原件换版后重新盘点并复核映射。没有可映射资料时跳过逐行映射，规格复核仍核对功能点、检查点与现有依据。
 
 `runtime_options.ut_line_coverage` 默认随仿真器决定：Verilator 和 VCS 启用原生行覆盖，
 GSim 和 UVS 不支持此阶段。启用后必须有当前数据并复核可定位缺口，具体口径见 `guide_doc/ut_coverage.md`。
@@ -29,18 +29,18 @@ GSim 和 UVS 不支持此阶段。启用后必须有当前数据并复核可定�
 | 规格细化 | 验证规格中完整的类别 × 结果域矩阵与场景处置 |
 | 静态 Bug 分析 | `guide_doc/ut_static_review.md` 的逐文件 RTL 分析及候选 |
 | DUT 创建与 fixture | 创建阶段核对当前包和构建依据；fixture 阶段核对根注册、公开名称和声明的返回值。父阶段核对该入口与目标 DUT 包的关联。fixture 检查不证明实例已取得或释放；实际运行和专门自检另行核对 |
-| 覆盖组、覆盖点与批量检查 | 以设计 checkpoint ID 核对相应点或组的定义；父阶段核对采样接线。按 `guide_doc/ut_coverage.md` 在执行阶段查看本轮实际计数 |
+| 覆盖组、覆盖点与批量检查 | 按 `guide_doc/ut_coverage.md` 核对已确认且有 planned 单元的 CK 与覆盖点或交叉的关联；父阶段核对采样接线，执行阶段核对实际计数 |
 | 环境及子阶段 | Bundle、唯一驱动、监视器、env 和有区分性的独立自检；Mock/人工审核依任务启用 |
 | 事务 API | 定义实际接受/完成而非 raw pins 的入口 |
 | 参考模型、模型 fixture（两个阶段） | 启用时实现独立答案或性质与模型自检，不照抄 RTL |
 | API 功能测试 | 带真实原生 DUT 注册的定向结果 |
 | 模板 | 每个 active 场景有测试入口，未实现模板不能意外 PASS |
-| 全面测试与分批实现 | 分批核对本任务 seed 下各 active 场景的 DUT 节点；父阶段再核对完整选择、归因和晚于全量的同条件定向结果 |
+| 全面测试与分批实现 | 按 active 场景分批，在本任务 seed 下运行真实 DUT，逐场景核对所有 planned 单元的 `ut_check` 比较；父阶段再核对完整选择、归因和晚于全量的同条件定向结果 |
 | 用例复核 | 逐需求回查断言、合法域和实际执行；当前完整运行的功能覆盖按 `guide_doc/ut_coverage.md` 达标 |
 | 静态候选动态验证 | 每个候选给当前证据、缺证据或反证，不把静态怀疑称作动态缺陷 |
 | 约束随机 | 每个声明场景给出已测节点或不适用理由，核对真实 DUT 和所用种子 |
 | 原生覆盖提升 | 用 `CoverageInfo` 审阅本轮原生覆盖；缺少行计数时排查采集 |
-| 全局复核 | 对账规格矩阵的必验 `gap`、完整选择、后续定向冲突和问题分类，按本次任务复核覆盖与残余 |
+| 全局复核 | 对账矩阵缺口、完整选择、后续定向冲突和逐例分类；按 `guide_doc/ut_results.md` 复核 CK 进度和失败证据，跨例 RCA 可选 |
 | 缺陷归档 | `UTProject(action="summary")` 生成报告；`rtl` 问题逐节点校验 `WaveInfo` 观察和根因分析，阶段完成仍需功能覆盖达标 |
 | 失败用例后续处理 (`follow_up_failed_cases`) | `ut_case_followup` 为 `reproduce` 或 `fix` 时，用 `ReviewUTCase(action="list")` 核对选择，按 `guide_doc/ut_bug_review.md` 逐例交付。本轮未选中失败时无需建立 CASE |
 
@@ -71,13 +71,13 @@ manifest 构建身份；仅写 rtl 分类或登记其他 native DUT 不足以通
 
 ```yaml
 behavior_groups:
-  - id: G-ORDER
+  - id: FG-ORDER
     behavior: 已接受的条目按合同顺序返回
     source: inputs/queue-interface.md#fifo
     responsibility: 本层 DUT；上层仲裁不在本次范围
     requirements: [Q-ORDER]
 checkpoints:
-  - id: C-ORDER
+  - id: CK-ORDER
     requirement: Q-ORDER
     stimulus: 按合法握手提交不同身份的条目
     observation: 在有效出队握手沿保存输出快照
@@ -110,7 +110,7 @@ sources:
     lines:
       - start: 1
         end: 1
-        checkpoint: C-ORDER
+        checkpoint: CK-ORDER
       - start: 2
         end: 2
         checkpoint: IGNORE
@@ -168,11 +168,13 @@ reviews:
 在 `reviews` 下为适用阶段分别填写 `env_spec_review`、`env_review`、`refine_tests`、`line_coverage`、`random` 或 `review` 条目。每条写明 `observation`、`source` 和 `next_action`。
 人工复核阶段默认跳过，只有明确启用才需真实人工反馈；不得仅写评语即声称人工已批准。
 `refine_tests`、`line_coverage` 和综合 `review` 使用当前运行记录的 `run`。`refine_tests` 的
-`observation` 记录逐场景断言与完成义务的复核结果。随机阶段按当前运行中的实际节点核对。
+`observation` 记录逐场景断言与完成义务的复核结果。核对计数来自实际输入、独立预期、DUT 实测还是比较事件，引用能区分预期与实测的节点和字段。
 
 随机阶段的 `random` 条目对每个已声明场景增加 `strategies`；`not-applicable` 需
 `reason`，`tested` 需当前运行中带 `@pytest.mark.random` 的真实 DUT `nodeid`，且
 原生 fixture 的已声明 seed 与请求值一致。声明值仍不能独自证明 native argv 生效。
+用实际接受和比较记录核对 `random.observation`，写出相对定向用例新增的组合、未到达的范围及原因。固定种子不等于覆盖了边界；一次失败提前中止时，未执行的样本不能算已测。组合输入示例见 `guide_doc/ut_port_width_example.md`。
+随机反例与定向用例检查同一义务时，复用同一判据和对应的 `ut_check` 单元。独立的新行为另列，不能借用相近的 id。对定向判据放过的反例，提取最小输入历史补测，复核时引用两侧节点与首次偏差。
 随机和原生覆盖一起收尾时，先定向运行随机场景，`random` 条目省略 `run`，由当前 `nodeid`
 的适用运行对账；合批全量发布后复核实际节点和 seed。
 原生覆盖阶段的 `line_coverage` 条目增加 `uncovered` 数组。本轮 `CoverageInfo` 返回的

@@ -79,13 +79,13 @@ def test_cleanup_failures_do_not_skip_other_steps_and_repeated_close_is_idempote
     host.services.notify_exit.assert_called_once()
 
 
-def test_real_mcp_exit_returns_result_before_host_stops_server(tmp_path):
-    """Approved evidence passes Complete before a real MCP Exit request closes the instance."""
+def test_real_mcp_final_complete_returns_result_before_host_stops_server(tmp_path):
+    """The last MCP Complete must return its response before automatic shutdown."""
     import asyncio
     from mcp import ClientSession
     from mcp.client.streamable_http import streamable_http_client
     from ucagent.interfaces.server.api_mcp import McpServer
-    from ucagent.core.stage.vmanager import ToolDoExit
+    from ucagent.core.stage.vmanager import ToolDoComplete
 
     host, runtime = make_host(tmp_path, exit_on_completion=True)
     runtime.agent.cfg.set_value("mcp_server", {"init_prompt": "Host lifecycle test"})
@@ -94,26 +94,27 @@ def test_real_mcp_exit_returns_result_before_host_stops_server(tmp_path):
     host.start()
     assert runtime.manager.exit()["exit"] is False
     runtime.control.review_stage(0, runtime.manager.control_revision, True, "Evidence reviewed")
-    for index in range(3):
+    for index in range(2):
         runtime.manager.set_current_stage_journal("Verified stage evidence")
         result = runtime.manager.complete(1)
         assert result["complete"], result
-    tool = ToolDoExit().set_function(runtime.manager.tool_exit)
+    runtime.manager.set_current_stage_journal("Final evidence")
+    tool = ToolDoComplete().set_function(runtime.manager.tool_complete)
     server = McpServer([tool], cfg=runtime.agent.cfg, host="127.0.0.1", port=0)
     assert host.services.start("mcp", lambda: server)["ok"]
 
-    async def call_exit():
+    async def call_complete():
         """Use the real MCP initialization and tool protocol over loopback TCP."""
         async with streamable_http_client(server.url() + "/mcp", terminate_on_close=False) as (reader, writer):
             async with ClientSession(reader, writer) as session:
                 await session.initialize()
                 await session.list_tools()
-                response = await session.call_tool("Exit", {})
+                response = await session.call_tool("Complete", {"timeout": 2})
                 assert not response.is_error, response
-                assert "exit: true" in response.content[0].text.lower()
+                assert "complete: true" in response.content[0].text.lower()
 
     try:
-        asyncio.run(call_exit())
+        asyncio.run(call_complete())
         assert host.wait(3)["instance"] == "closed", host.snapshot()
         assert host.snapshot()["task_outcome"] == "completed"
         assert not server.is_running

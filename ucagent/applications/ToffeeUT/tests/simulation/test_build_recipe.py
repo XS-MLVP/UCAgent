@@ -337,3 +337,82 @@ def test_workspace_local_include_alias_is_fingerprinted(recipe_workspace, contro
     assert result["ok"]
     assert result["input_targets"]["provided/alias/config.svh"] == "provided/shared headers/config.svh"
     assert result["inputs"]["provided/alias/legacy.vh"] == digest(alias / "legacy.vh")
+
+
+def test_wrapper_only_replays_a_current_failed_build(recipe_workspace, controlled_picker, monkeypatch):
+    """The first simulator error is tied to the package, effective recipe and input bytes."""
+    from toffee_ut.checkers.project_audit import audit_project
+
+    source = "provided/Top.sv"
+
+    def fail(command, cwd, stdout, stderr, *args):
+        """Produce compiler output while preserving build and receipt behavior."""
+        stderr.write_text(f"%Error-NEEDTIMINGOPT: {recipe_workspace / source}:128:6: delay\n%Error: Exiting\n")
+        return 1, ""
+
+    monkeypatch.setattr("toffee_ut.simulation.dut_build.execute", fail)
+    report = build_dut(recipe_workspace, "Top", "ut_project", source)
+    assert report["error_code"] == "DUT_BUILD_FAILED"
+    diagnostic = report["diagnostic"]
+    assert diagnostic["artifact"] == source and diagnostic["line"] == 128
+    assert diagnostic["error_code"] == "UT_BUILD_TIMING_REQUIRED"
+    assert diagnostic["observed"] == {"timing": False}
+    options = dict(source_file=source, timing=False, top=None)
+    result = audit_project(recipe_workspace, "Top", phase="wrapper", build_options=options)
+    assert result["error_code"] == diagnostic["error_code"] and report["logs"] in result["receipt"]
+    other = audit_project(recipe_workspace, "Top", phase="wrapper", build_options={**options, "timing": True})
+    assert other["error_code"] == "UT_WRAPPER_PACKAGE_MISSING"
+    (recipe_workspace / source).write_text("// Edited input\n")
+    stale = audit_project(recipe_workspace, "Top", phase="wrapper", build_options=options)
+    assert stale["error_code"] == "UT_WRAPPER_PACKAGE_MISSING"
+
+
+@pytest.mark.parametrize("text", ["", " \n\t"])
+def test_blank_rtl_is_rejected_before_inventory_or_build(recipe_workspace, controlled_picker, text):
+    """Empty inputs cannot be credited as reviewed RTL or reach Picker."""
+    from toffee_ut.simulation.dut_build import BuildInputError
+    from toffee_ut.workspace.project_setup import inspect_inputs
+
+    (recipe_workspace / "provided/Top.sv").write_text(text)
+    with pytest.raises(ValueError, match="Top.sv"):
+        inspect_inputs(recipe_workspace, "Top", rtl_dirs=["provided"])
+    with pytest.raises(BuildInputError, match="Top.sv") as failure:
+        build_dut(recipe_workspace, "Top", "ut_project", "provided/Top.sv")
+    assert failure.value.diagnostic["error_code"] == "UT_BUILD_INPUT_EMPTY"
+    assert not controlled_picker[0]
+
+
+@pytest.mark.parametrize("change", ["recipe", "source", "package"])
+def test_stale_build_blocks_execution_and_reuse(project, controlled_picker, monkeypatch, change):
+    """All selections validate the same package contract before publishing or reusing evidence."""
+    from types import SimpleNamespace
+
+    from toffee_ut.simulation.run_state import read_run_state
+    from toffee_ut.tools import RunToffee
+    from ucagent.util.config import Config
+
+    source = "inputs/Block.sv"
+    other = "inputs/other.sv"
+    (project / other).write_bytes((project / source).read_bytes())
+    assert build_dut(project, "Block", "ut_project", source)["ok"]
+    cfg = Config({"write_dirs": ["ut_project"], "seed": 7,
+                  "runtime_options": {"ut_native_build_recipe": {"source_file": source},
+                                      "ut_line_coverage": False}})
+    monkeypatch.setattr("toffee_ut.tools.run_toffee.load_runtime_config", lambda *_: {"ucagent_python_path": str(project)})
+    manager = SimpleNamespace(cfg=cfg, agent=SimpleNamespace(is_break=lambda: False))
+    tool = RunToffee(manager=manager, workspace=str(project), project="ut_project", dut="Block")
+    run = tool._run()
+    assert run["ok"], run
+    assert tool._run()["reused"]
+    state = read_run_state(project, "ut_project", "Block")
+    if change == "recipe":
+        cfg.set_value("runtime_options.ut_native_build_recipe.source_file", other)
+    elif change == "source":
+        (project / source).write_text("module Block; endmodule\n")
+    else:
+        (project / "ut_project/dut/Block/__init__.py").write_text("# New output\n")
+    monkeypatch.setattr("toffee_ut.simulation.pytest_runner.execute", lambda *_: pytest.fail("stale native package"))
+    for args in ({}, {"refresh": True}, {"targets": ["testbenches/block/tests/test_contract.py::test_value"]}):
+        result = tool._run(**args)
+        assert not result["ok"] and result["error_code"] == "UT_WRAPPER_BUILD_EVIDENCE", result
+    assert read_run_state(project, "ut_project", "Block") == state

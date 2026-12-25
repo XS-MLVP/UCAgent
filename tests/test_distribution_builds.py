@@ -45,7 +45,7 @@ def runtime_probe(import_root, workspace):
 
 
 def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout(tmp_path):
-    """Both build routes ship the ToffeeUT workflow and the DVSpec plugin."""
+    """Both build routes ship and resolve only the bundled ToffeeUT workflow."""
     source = tmp_path / "source"
     source.mkdir()
     for name in ("pyproject.toml", "MANIFEST.in", "LICENSE", "NOTICE.md", "README.en.md"):
@@ -63,7 +63,6 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
     sdist = build_artifact(source, "sdist")
     unpacked = tmp_path / "sdist"
     with tarfile.open(sdist) as archive:
-        assert all("/ucagent/applications/UnitTest/" not in name for name in archive.getnames())
         assert not any('/ToffeeUT/src/ucagent_toffee_ut.egg-info/' in name for name in archive.getnames())
         archive.extractall(unpacked, filter="data")
     rebuilt = build_artifact(next(unpacked.iterdir()), "wheel")
@@ -75,7 +74,7 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
             metadata_file = next(name for name in names if name.endswith(".dist-info/METADATA"))
             metadata = BytesParser().parsebytes(archive.read(metadata_file))
             requirements = set(map(Requirement, metadata.get_all("Requires-Dist", [])))
-            assert {Requirement("uc-toffee[runner]>=2.4.2,<3"), Requirement("pydantic>=2.7,<3"),
+            assert {Requirement("uc-toffee[runner]>=2.5.0,<3"), Requirement("pydantic>=2.7,<3"),
                     Requirement("markdown-it-py>=3,<5"), Requirement("wavekit>=0.7.0,<0.8")} <= requirements
             assert "ucagent/applications/ToffeeUT/src/toffee_ut/plugin.py" in names
             references = "ucagent/applications/ToffeeUT/src/toffee_ut/skills/ucv4xs-workflow/references/"
@@ -86,7 +85,7 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
             runtime_roots = [source / "ucagent" / path for path in (
                 "core/backends/assets", "core/locales", "launcher/presets", "scripts",
                 "interfaces/server/static", "interfaces/server/templates", "interfaces/terminal/tui/styles",
-                "applications/ToffeeUT/src", "applications/DVSpec/src")]
+                "applications/ToffeeUT/src")]
             for directory in runtime_roots:
                 for file in directory.rglob("*"):
                     if (not file.is_file() or metadata_dir in file.parents or "__pycache__" in file.parts
@@ -96,12 +95,8 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
                     assert member in names, f"Runtime resource missing from {wheel.name}: {member}"
                     assert archive.read(member) == file.read_bytes(), member
             assert not any(name.startswith("ucagent/applications/" + plugin + "/") for name in names
-                           for plugin in ("Formal", "DesignWithPPA", "RTL2Spec", "ACT4", "UnitTest"))
+                           for plugin in ("Formal", "DesignWithPPA", "RTL2Spec", "ACT4"))
             assert not any(name.startswith("ucagent/applications/ToffeeUT/tests/") for name in names)
-            assert not any(name.startswith("ucagent/applications/DVSpec/tests/") for name in names)
-            for document in ("README.md", "docs/integration.md"):
-                member = f"ucagent/applications/DVSpec/{document}"
-                assert archive.read(member) == (source / member).read_bytes()
             assert not any('/ToffeeUT/src/ucagent_toffee_ut.egg-info/' in name for name in names)
             assert not any("/__pycache__/" in name for name in names)
             archive.extractall(installed)
@@ -111,7 +106,7 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
 from pathlib import Path
 import ucagent
 from ucagent.core.agent.configuration import resolve_task_configuration
-from ucagent.core.plugins import available_plugin_names, load_plugin
+from ucagent.core.plugins import load_plugin
 from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
 from ucagent.util.config import Config
 from ucagent.util.config import load_yaml_with_env_vars, resolve_workflow_pointer_path
@@ -135,25 +130,7 @@ workspace = Path.cwd() / 'workspace'
 workspace.mkdir()
 task = resolve_task_configuration(workspace, 'DUT')
 assert task.workflow_ref == 'toffee-ut:ut' and task.output == 'ut_project'
-assert [item.plugin.name for item in task.plugins] == ['dvspec', 'toffee-ut']
-reference = load_plugin('dvspec').plugin
-assert reference.kind == 'plugin' and reference.root.is_relative_to(root)
-assert reference.root == root / 'applications/DVSpec'
-from dvspec import SPEC, DESIGN_TEMPLATE, PLAN_TEMPLATE
-from dvspec.reader import ReadDVSpec
-from dvspec.verification_model import parse_model
-from dvspec.model_views import render_views
-assert (SPEC / 'Model/schema.yaml').is_file()
-overview = ReadDVSpec().invoke({})
-assert overview['path'] == 'README.md'
-assert overview['content'] == '\\n'.join((reference.root / 'README.md').read_text().splitlines()[:40])
-assert DESIGN_TEMPLATE.is_file() and PLAN_TEMPLATE.is_file()
-example = SPEC / 'Model/example'
-raw = (example / 'GenericBlock_model.yaml').read_text()
-for name, content in render_views(parse_model(raw), raw).items():
-    assert content == (example / name).read_text()
-assert 'DVSpec' in reference.launch_hooks.cli_help()
-assert 'unittest' not in available_plugin_names()
+assert [item.plugin.name for item in task.plugins] == ['toffee-ut']
 from ucagent.interfaces.cli.arguments import get_args
 assert get_args(['toffee-ut', 'workspace', 'DUT']).applications == ['toffee-ut']
 """
@@ -169,19 +146,51 @@ assert get_args(['toffee-ut', 'workspace', 'DUT']).applications == ['toffee-ut']
         assert "--meta" in result.stdout
 
 
-@pytest.mark.parametrize("name", ["RTL2Spec", "DesignWithPPA", "ACT4"])
-def test_standalone_plugin_builds_from_checkout_and_complete_sdist(tmp_path, name):
-    """License roots survive both source-checkout and published-sdist build layouts."""
+def copy_plugin_project(tmp_path, name):
+    """Recreate the checkout layout used to include root license notices."""
     repository = tmp_path / "repository"
     project = repository / "ucagent/applications" / name
-    if name == "RTL2Spec":
-        reference = ROOT / "ucagent/applications/DVSpec"
-        shutil.copytree(reference, project.parent / "DVSpec", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(ROOT / "ucagent/applications" / name, project,
                     ignore=shutil.ignore_patterns("__pycache__", ".venv", "build", "*.egg-info"))
     (repository / "ucagent/__init__.py").touch()
     for policy in ("LICENSE", "NOTICE.md"):
         shutil.copy2(ROOT / policy, repository / policy)
+    return project
+
+
+@pytest.mark.parametrize("name", ["Formal", "ToffeeUT", "ACT4", "RTL2Spec", "DesignWithPPA"])
+def test_standalone_launch_plugins_require_a_compatible_host(tmp_path, name):
+    """pip must reject old hosts before an entry point constructs a new PluginWorkflow."""
+    project = copy_plugin_project(tmp_path, name)
+    wheel = build_artifact(project, "wheel")
+    installed = tmp_path / "installed"
+    with zipfile.ZipFile(wheel) as archive:
+        archive.extractall(installed)
+    script = """
+from importlib.metadata import distributions
+from pathlib import Path
+import sys
+from packaging.requirements import Requirement
+
+installed = Path(sys.argv[1])
+sys.path[:0] = sys.argv[1:]
+distribution, = distributions(path=[str(installed)])
+host, = (req for req in map(Requirement, distribution.requires) if req.name.lower() == 'ucagent')
+assert host == Requirement('UCAgent>=2.6.0,<4.0.0'), host
+entry, = (ep for ep in distribution.entry_points if ep.group == 'ucagent.plugins')
+plugin = entry.load()()
+assert plugin.root.is_relative_to(installed)
+assert host == Requirement('UCAgent' + plugin.requires_ucagent)
+"""
+    result = subprocess.run([sys.executable, "-I", "-B", "-c", script, str(installed), str(ROOT)],
+                            cwd=tmp_path, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("name", ["RTL2Spec", "DesignWithPPA", "ACT4"])
+def test_standalone_plugin_builds_from_checkout_and_complete_sdist(tmp_path, name):
+    """License roots survive both source-checkout and published-sdist build layouts."""
+    project = copy_plugin_project(tmp_path, name)
     build_artifact(project, "wheel")
     sdist = build_artifact(project, "sdist")
     assert not (project / "LICENSE").exists() and not (project / "NOTICE.md").exists()
@@ -189,15 +198,6 @@ def test_standalone_plugin_builds_from_checkout_and_complete_sdist(tmp_path, nam
     with tarfile.open(sdist) as archive:
         archive.extractall(unpacked, filter="data")
     standalone = next(unpacked.iterdir())
-    if name == "RTL2Spec":
-        assert "(standards/DVSpec/README.md)" in (standalone / "README.md").read_text()
-        assert "(../DVSpec/README.md)" in (project / "README.md").read_text()
-        bundled = standalone / "standards/DVSpec"
-        expected = {Path("README.md"), Path("docs/integration.md")}
-        expected.update(path.relative_to(reference) for path in (reference / "src/dvspec/spec").rglob("*") if path.is_file())
-        assert {path.relative_to(bundled) for path in bundled.rglob("*") if path.is_file()} == expected
-        for relative in expected:
-            assert (bundled / relative).read_bytes() == (reference / relative).read_bytes()
     build_artifact(standalone, "wheel")
     for policy in ("LICENSE", "NOTICE.md"):
         assert (standalone / policy).read_bytes() == (ROOT / policy).read_bytes()

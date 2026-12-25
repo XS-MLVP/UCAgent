@@ -20,6 +20,7 @@ from ucagent.interfaces.terminal.tui.widgets.console import ConsoleEntry, Consol
 from ucagent.interfaces.terminal.tui.widgets.console_input import ConsoleInput
 from ucagent.interfaces.terminal.tui.widgets.messages_panel import MessagesPanel
 from ucagent.interfaces.terminal.tui.widgets.status_bar import StatusBar
+from ucagent.interfaces.terminal.tui.widgets.task_panel import TaskPanel
 from ucagent.interfaces.terminal.tui.utils import agent_display_name, format_check_result
 
 
@@ -444,7 +445,6 @@ class TestVerifyAppPersistence:
         app = VerifyApp(console)
         async with app.run_test():
             status_bar = app.query_one("#status-bar", StatusBar)
-            status_bar.update_content()
 
             assert "Speed: 12.35 tok/s" in status_bar._raw_text
             assert "Idle: 8.77 s" in status_bar._raw_text
@@ -455,7 +455,6 @@ class TestVerifyAppPersistence:
         app = VerifyApp(console)
         async with app.run_test():
             status_bar = app.query_one("#status-bar", StatusBar)
-            status_bar.update_content()
 
             assert "Speed: 0.00 tok/s" in status_bar._raw_text
             assert "Idle: 0.00 s" in status_bar._raw_text
@@ -510,6 +509,22 @@ class TestVerifyAppPersistence:
                 ("output", "line1\nline2\n"),
             ]
             assert widget.output_line_count() > 0
+
+    @pytest.mark.asyncio
+    async def test_panel_tick_during_shutdown(self, console, monkeypatch):
+        """A final timer tick can arrive after the task panel loses its children."""
+        app = VerifyApp(console)
+        ticks = []
+
+        def late_tick(panel):
+            assert not list(panel.query("#mission-title"))
+            app.refresh_panel()
+            ticks.append(True)
+
+        monkeypatch.setattr(TaskPanel, "on_unmount", late_tick, raising=False)
+        async with app.run_test():
+            assert app.query_one("#mission-title")
+        assert ticks == [True]
 
     @pytest.mark.asyncio
     async def test_restored_app_shows_shared_pdb_console_history(self, console):
@@ -755,3 +770,15 @@ async def test_message_title_stays_fixed_after_eviction_scroll_restore_and_clear
         assert panel.border_title == "Message"
         panel.clear()
         assert panel.border_title == "Message"
+
+
+def test_check_batch_progress_is_distinct_from_failure():
+    """Only an explicit successful batch transition can replace a negative status."""
+    result = {"check_pass": False, "progress_summary": {"status": "batch_advanced"}}
+    rendered = format_check_result(result, "Agent")
+    assert rendered.startswith("[Check] Agent | PROGRESS")
+    assert "bold cyan" in [span.style for span in MessagesPanel._message_text(rendered).spans]
+    assert result["check_pass"] is False
+    result["failure_summary"] = {"error": "missing file"}
+    assert format_check_result(result, "Agent").startswith("[Check] Agent | FAIL")
+    assert "| FAIL" in format_check_result({"check_pass": False, "error_code": "UT_BATCH_PENDING"}, "Agent")

@@ -7,8 +7,7 @@ import json
 from pathlib import Path
 
 from ucagent.util.persistence import atomic_json
-from ucagent.core.workflow.contracts import canonical_file
-from ucagent.core.multi_agent.global_agent.session_contracts import SuperSpec
+from ucagent.core.multi_agent.global_agent.session_contracts import SuperSpec, canonical_file
 from ucagent.core.multi_agent.global_agent.contracts import (
     ArtifactReceipt,
     StageReceipt,

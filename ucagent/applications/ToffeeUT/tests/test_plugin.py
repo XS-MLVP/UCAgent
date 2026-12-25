@@ -56,18 +56,37 @@ assert ToffeeUTChecker is defined_checker
     subprocess.run([sys.executable, '-B', '-c', script, str(ROOT / 'src')], cwd=tmp_path, check=True)
 
 
+def test_bundled_plugin_accepts_the_installed_v3_host(monkeypatch):
+    """The wheel must load its own default workflow after the breaking API release."""
+    from ucagent.core.plugins import PluginError
+
+    monkeypatch.setattr("ucagent.core.plugins.SOURCE_TREE_RUNTIME", False)
+    monkeypatch.setattr("ucagent.core.plugins.__version__", "3.0.0")
+    validate_plugin(get_plugin(), check_dependencies=False)
+    monkeypatch.setattr("ucagent.core.plugins.__version__", "4.0.0")
+    with pytest.raises(PluginError, match="requires UCAgent"):
+        validate_plugin(get_plugin(), check_dependencies=False)
+
+
 def test_workflow_selectors_resolve_to_their_own_entry_and_stage_file():
     """Keep every selectable workflow paired with its own preparation, stages and resources."""
+    from toffee_ut.workflows.bug_review import prepare_review_workspace, validate_review_source
+    from toffee_ut.workspace.launch_inputs import validate_launch_source
+    from toffee_ut.workspace.source_staging import prepare_toffee_workspace
+
     plugin = validate_plugin(get_plugin())
     assert plugin.default_workflow_name == 'ut'
     assert [w.name for w in plugin.workflows] == ['ut', 'review', 'fix', 'adopt', 'bug_review']
+    preparation = {'ut': prepare_toffee_workspace, 'bug_review': prepare_review_workspace}
+    validators = {'ut': validate_launch_source, 'bug_review': validate_review_source}
     for workflow in plugin.workflows:
         entry = import_module(f'toffee_ut.workflows.{workflow.name}')
         assert workflow.template_context_factory is entry.prepare_context
         assert workflow.config_file == Path(entry.__file__).with_suffix('.yaml')
         assert workflow.guide_doc_paths == (plugin.root / 'guide_doc',)
         assert workflow.skill_paths == ((plugin.root / 'skills',) if workflow.name in {'ut', 'adopt'} else ())
-        assert callable(workflow.prepare_workspace) == (workflow.name == 'ut')
+        assert workflow.prepare_workspace is preparation.get(workflow.name)
+        assert workflow.validate_launch_source is validators.get(workflow.name)
 
 
 def test_descriptor_manifest_packaging_and_mcp_contracts(tmp_path):
@@ -91,7 +110,6 @@ def test_descriptor_manifest_packaging_and_mcp_contracts(tmp_path):
         schema = to_mcp_tool(tool).parameters
         assert schema["additionalProperties"] is False
     assert to_mcp_tool(RunToffee()).parameters["additionalProperties"] is False
-    assert not any("unit_test" in str(value) for value in plugin.python_requirements)
 
 
 def test_precompiled_simulator_requires_unambiguous_selection(tmp_path, monkeypatch):
@@ -285,7 +303,7 @@ def test_reopened_workflow_does_not_map_its_own_design_spec(tmp_path, monkeypatc
 
 @pytest.mark.parametrize("skills", [True, False])
 def test_model_free_agent_requires_real_stage_artifacts_with_or_without_skills(
-        project, checked_evidence, monkeypatch, skills):
+        project, checked_evidence, monkeypatch, skills, contract_writer):
     """Stage traversal rejects synthetic PASS when behavior-group evidence is absent."""
     monkeypatch.chdir(project)
     # Isolate UCAgent config, not the interpreter's existing user installation.
@@ -379,6 +397,11 @@ def test_model_free_agent_requires_real_stage_artifacts_with_or_without_skills(
             assert result.get("complete"), result
             completed.append(stage.name)
         assert completed == ["requirement_analysis_and_planning", "dut_function_understanding"]
+        from toffee_ut.workspace.specifications import read_spec
+        path = project / 'ut_project/docs/spec/design/Block.md'
+        design = read_spec(path, 'design', 'Block')
+        del design['behavior_groups']
+        contract_writer(path, design)
         stage = agent.stage_manager.get_current_stage()
         assert stage.name == "dut_function_grouping"
         stage.set_reference_file_status({name: "Readed" for name in stage.reference_files})
@@ -443,6 +466,7 @@ def test_guide_examples_obey_the_actual_contract_parser(tmp_path, checked_eviden
     record_source_documents(workspace, "Queue", "ut_project", capture_source_documents(
         workspace, "Queue", "ut_project", ["inputs/queue-interface.md"]))
     assert audit_project(workspace, "Queue", phase="plan")["ok"]
+    assert audit_project(workspace, 'Queue', phase='refine')['ok']
     results = (package / "guide_doc/ut_results.md").read_text()
     issue, report = re.findall(r"````markdown\n(.*?)^````$", results, re.M | re.S)
     reader, binding = parse_case_submission(issue)
@@ -451,10 +475,11 @@ def test_guide_examples_obey_the_actual_contract_parser(tmp_path, checked_eviden
     wave_guide = (package / "guide_doc/ut_waveform.md").read_text()
     confirmed, = re.findall(r"````markdown\n(.*?)^````$", wave_guide, re.M | re.S)
     reader, rtl = parse_case_submission(confirmed)
-    validate_case_links(reader, {'report.md', 'original.log', 'waveform.fst'}, 'original.log')
+    validate_case_links(reader, {'report.md', 'original.log', 'waveform-BUG-002-CASE-001-恢复出队时重复交付旧条目.fst'}, 'original.log')
     observation, = rtl["waveform_evidence"]
     assert rtl["classification"] == "rtl" and rtl["nodeids"] == [observation["nodeid"]]
-    assert set(observation) == {"nodeid", "waveform", "at_time", "signal_groups", "values", "analysis"}
+    assert set(observation) == {"nodeid", "waveform", "begin_time", "end_time", "at_time", "signal_groups", "values", "analysis"}
+    assert observation['begin_time'] <= observation['at_time'] < observation['end_time']
     assert {name for group in observation["signal_groups"].values() for name in group} == set(observation["values"])
     assert all(isinstance(bits, str) and re.fullmatch("[01xz]+", bits) for bits in observation["values"].values())
     data = summarize(project, "Block", "ut_project")

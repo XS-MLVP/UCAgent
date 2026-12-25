@@ -367,7 +367,7 @@ def test_tool_do_check_passes_stage_args_to_function():
     result = tool.invoke({
         "timeout": 12,
         "stage_args": {
-            "refined": {"CK-1": "done"},
+            "metadata": {"item-1": "done"},
             "note": "extra",
             "detail": True,
         },
@@ -378,7 +378,7 @@ def test_tool_do_check_passes_stage_args_to_function():
         12,
         {
             "stage_args": {
-                "refined": {"CK-1": "done"},
+                "metadata": {"item-1": "done"},
                 "note": "extra",
                 "detail": True,
             },
@@ -399,7 +399,7 @@ def test_mcp_check_preserves_stage_args():
     result = asyncio.run(mcp_tool.run({
         "timeout": 13,
         "stage_args": {
-            "refined": {"CK-2": "done"},
+            "metadata": {"item-2": "done"},
             "detail": False,
         },
     }, context=None))
@@ -409,7 +409,7 @@ def test_mcp_check_preserves_stage_args():
         13,
         {
             "stage_args": {
-                "refined": {"CK-2": "done"},
+                "metadata": {"item-2": "done"},
                 "detail": False,
             },
         },
@@ -439,19 +439,19 @@ def test_check_and_complete_schemas_expose_one_stage_args_object():
 def test_check_arguments_accept_only_stage_args_json_object():
     structured = ArgsDoCheck.model_validate({
         "stage_args": {
-            "refined": {"FG-A/FC-A/CK-A": "reviewed"},
-            "generated": {"FG-A/FC-A/CK-A": "generated"},
-            "bug_list": [{"bug_name": "overflow"}],
+            "metadata": {"group-a/item-a": "reviewed"},
+            "results": {"group-a/item-a": "generated"},
+            "items": [{"name": "overflow"}],
         },
     })
 
     assert structured.stage_args == {
-        "refined": {"FG-A/FC-A/CK-A": "reviewed"},
-        "generated": {"FG-A/FC-A/CK-A": "generated"},
-        "bug_list": [{"bug_name": "overflow"}],
+        "metadata": {"group-a/item-a": "reviewed"},
+        "results": {"group-a/item-a": "generated"},
+        "items": [{"name": "overflow"}],
     }
     with pytest.raises(ValueError):
-        ArgsDoCheck.model_validate({"refined": {"CK": "reviewed"}})
+        ArgsDoCheck.model_validate({"metadata": {"item": "reviewed"}})
 
 
 def test_check_accepts_json_string_stage_args_fallback():
@@ -463,13 +463,13 @@ def test_check_accepts_json_string_stage_args_fallback():
 
     result = ToolDoCheck().set_function(check_func).invoke({
         "timeout": 15,
-        "stage_args": '{"refined":{"FG-A/FC-A/CK-A":"reviewed"}}',
+        "stage_args": '{"metadata":{"group-a/item-a":"reviewed"}}',
     })
 
     assert result == "ok"
     assert calls == [(
         15,
-        {"stage_args": {"refined": {"FG-A/FC-A/CK-A": "reviewed"}}},
+        {"stage_args": {"metadata": {"group-a/item-a": "reviewed"}}},
     )]
 
 
@@ -483,13 +483,13 @@ def test_mcp_check_accepts_json_string_stage_args_fallback():
     mcp_tool = to_mcp_tool(ToolDoCheck().set_function(check_func))
     result = asyncio.run(mcp_tool.run({
         "timeout": 16,
-        "stage_args": '{"generated":{"FG-A/FC-A/CK-A":"generated"}}',
+        "stage_args": '{"results":{"group-a/item-a":"generated"}}',
     }, context=None))
 
     assert result == "ok"
     assert calls == [(
         16,
-        {"stage_args": {"generated": {"FG-A/FC-A/CK-A": "generated"}}},
+        {"stage_args": {"results": {"group-a/item-a": "generated"}}},
     )]
 
 
@@ -497,7 +497,7 @@ def test_check_rejects_invalid_or_non_object_stage_args_string():
     tool = ToolDoCheck().set_function(lambda timeout, **kwargs: "not called")
 
     invalid_json = tool.invoke({"stage_args": "not-json"})
-    json_array = tool.invoke({"stage_args": '[{"refined":{}}]'})
+    json_array = tool.invoke({"stage_args": '[{"metadata":{}}]'})
     invalid_full_output = tool.invoke({"stage_args": {"full_output": "yes"}})
     invalid_timeout_string = tool.invoke({"stage_args": {"timeout": "long"}})
     invalid_timeout_negative = tool.invoke({"stage_args": {"timeout": -5}})
@@ -524,13 +524,13 @@ def test_check_passes_stage_args_timeout_through_to_manager_function():
 
     result = ToolDoCheck().set_function(check_func).invoke({
         "timeout": 15,
-        "stage_args": {"timeout": 5000, "refined": {"CK": "reviewed"}},
+        "stage_args": {"timeout": 5000, "metadata": {"item": "reviewed"}},
     })
 
     assert result == "ok"
     assert calls == [(
         15,
-        {"stage_args": {"timeout": 5000, "refined": {"CK": "reviewed"}}},
+        {"stage_args": {"timeout": 5000, "metadata": {"item": "reviewed"}}},
     )]
 
 
@@ -546,8 +546,8 @@ def test_mcp_complete_preserves_stage_args():
     result = asyncio.run(mcp_tool.run({
         "timeout": 14,
         "stage_args": {
-            "generated": {"CK-3": "done"},
-            "bug_list": [{"bug_name": "overflow"}],
+            "results": {"item-3": "done"},
+            "items": [{"name": "overflow"}],
             "detail": True,
         },
     }, context=None))
@@ -557,8 +557,8 @@ def test_mcp_complete_preserves_stage_args():
         14,
         {
             "stage_args": {
-                "generated": {"CK-3": "done"},
-                "bug_list": [{"bug_name": "overflow"}],
+                "results": {"item-3": "done"},
+                "items": [{"name": "overflow"}],
                 "detail": True,
             },
         },
@@ -593,7 +593,7 @@ def test_stage_manager_check_and_complete_forward_stage_args(tmp_path):
 
     check_ret = manager.check(9, stage_args={
         "full_output": True,
-        "refined": {"CK": "check"},
+        "metadata": {"item": "check"},
         "detail": True,
     })
     missing_journal = manager.complete(10, stage_args={"full_output": True})
@@ -604,7 +604,7 @@ def test_stage_manager_check_and_complete_forward_stage_args(tmp_path):
     stage.journal = "Recorded the current work and check results"
     complete_ret = manager.complete(10, stage_args={
         "full_output": True,
-        "refined": {"CK": "complete"},
+        "metadata": {"item": "complete"},
     })
 
     assert check_ret["check_pass"] is True
@@ -614,11 +614,11 @@ def test_stage_manager_check_and_complete_forward_stage_args(tmp_path):
     assert manager.validation_revision == 2
     assert stage.calls == [
         {
-            "stage_args": {"refined": {"CK": "check"}, "detail": True},
+            "stage_args": {"metadata": {"item": "check"}, "detail": True},
             "timeout": 9,
         },
         {
-            "stage_args": {"refined": {"CK": "complete"}},
+            "stage_args": {"metadata": {"item": "complete"}},
             "timeout": 10,
             "is_complete": True,
         },
@@ -758,14 +758,14 @@ def test_stage_manager_merges_stage_args_timeout_budget():
     # truncated and a smaller one never shrinks the effective budget.
     manager.check(9, stage_args={
         "timeout": 5000,
-        "refined": {"CK": "check"},
+        "metadata": {"item": "check"},
     })
     manager.check(600, stage_args={"timeout": 30})
     complete_ret = manager.complete(10, stage_args={"timeout": 77})
 
     assert complete_ret["complete"] is True
     assert stage.calls == [
-        {"stage_args": {"refined": {"CK": "check"}}, "timeout": 5000},
+        {"stage_args": {"metadata": {"item": "check"}}, "timeout": 5000},
         {"stage_args": {}, "timeout": 600},
         {"stage_args": {}, "timeout": 77, "is_complete": True},
     ]
@@ -800,7 +800,7 @@ def test_verify_stage_expands_stage_args_at_checker_boundary(tmp_path):
     passed, _info = stage._do_check(
         timeout=9,
         stage_args={
-            "refined": {"FG-A/FC-A/CK-A": "done"},
+            "metadata": {"group-a/item-a": "done"},
             "detail": True,
         },
     )
@@ -808,26 +808,27 @@ def test_verify_stage_expands_stage_args_at_checker_boundary(tmp_path):
     assert passed is True
     assert calls == [{
         "timeout": 9,
-        "refined": {"FG-A/FC-A/CK-A": "done"},
+        "metadata": {"group-a/item-a": "done"},
         "detail": True,
     }]
 
 
-def test_report_wrapper_promotes_dynamic_bug_diagnostic_to_failure_summary():
+def test_report_wrapper_promotes_nested_diagnostic_to_failure_summary():
+    """Promote the explicit diagnostic while preserving its repair details."""
     diagnostic = {
-        "error_code": "ROOT_CAUSE_RELATION_INVALID",
-        "error": "ROOT reverse relations do not match BG references.",
+        "error_code": "INDEX_MISMATCH",
+        "error": "Index entries do not match the data files.",
         "details": {
-            "repair_scope": ["ROOT reverse relations"],
+            "repair_scope": ["index entries"],
         },
-        "next_action": "Repair the listed exact relations, then call Check.",
+        "next_action": "Update the listed index entries, then call Check.",
     }
     wrapped = {"diagnostic": diagnostic, "report": {"cases": {}}, "stdout": "test output"}
 
     summary = StageManager._build_failure_summary(
-        SimpleNamespace(name="dynamic_bug_stage"),
+        SimpleNamespace(name="index_validation"),
         [{
-            "checker_name": "dynamic_bug_check",
+            "checker_name": "index_check",
             "checker_class": "ExampleChecker",
             "checked_in_last_run": True,
             "last_check_pass": False,
@@ -836,43 +837,44 @@ def test_report_wrapper_promotes_dynamic_bug_diagnostic_to_failure_summary():
         stage_index=22,
     )
 
-    assert summary["error_code"] == "ROOT_CAUSE_RELATION_INVALID"
+    assert summary["error_code"] == "INDEX_MISMATCH"
     assert summary["details"] == diagnostic["details"]
 
 
-def test_waveform_batch_review_diagnostic_preserves_full_tool_call():
+def test_batch_review_diagnostic_preserves_full_tool_call():
+    """Preserve nested tool arguments and explicit false flags in the summary."""
     diagnostic = {
-        "error_code": "WAVEFORM_SEMANTIC_BATCH_REVIEW_REQUIRED",
-        "error": "Two current waveform records require one semantic review batch.",
+        "error_code": "BATCH_REVIEW_REQUIRED",
+        "error": "Review both records in a single batch.",
         "next_action": "Prepare and submit the complete batch, then call Check once.",
         "review_batch_call": {
-            "tool": "ReviewWaveInfoEvidenceBatch",
+            "tool": "ReviewPendingItems",
             "arguments": {
-                "target_file": "unit_test/Demo_bug_analysis.md",
+                "target_file": "output/items.json",
                 "items": [
                     {
-                        "bug_tag": "BG-DYNAMIC-80",
-                        "checkpoint_path": "FG-A/FC-A/CK-A",
-                        "test_case_tag": "TC-unit_test/tests/test_a.py::test_a",
+                        "item_id": "item-80",
+                        "group_path": "group-a/items/80",
+                        "source": "inputs/a.txt:3",
                         "receipt_id": "a" * 32,
                     },
                     {
-                        "bug_tag": "BG-DYNAMIC-90",
-                        "checkpoint_path": "FG-B/FC-B/CK-B",
-                        "test_case_tag": "TC-unit_test/tests/test_b.py::test_b",
+                        "item_id": "item-90",
+                        "group_path": "group-b/items/90",
+                        "source": "inputs/b.txt:7",
                         "receipt_id": "b" * 32,
                     },
                 ],
             },
         },
-        "rerun_test": False,
-        "rerun_waveinfo": False,
+        "rerun_validation": False,
+        "regenerate_inputs": False,
     }
     summary = StageManager._build_failure_summary(
-        SimpleNamespace(name="record_and_report_bugs"),
+        SimpleNamespace(name="review_records"),
         [{
-            "checker_name": "final_waveform_bug_analysis_check",
-            "checker_class": "UnityChipCheckerWaveformBugAnalysis",
+            "checker_name": "review_check",
+            "checker_class": "BatchReviewChecker",
             "checked_in_last_run": True,
             "last_check_pass": False,
             "last_msg": {
@@ -885,46 +887,32 @@ def test_waveform_batch_review_diagnostic_preserves_full_tool_call():
 
     assert summary["error_code"] == diagnostic["error_code"]
     assert summary["review_batch_call"] == diagnostic["review_batch_call"]
-    assert summary["rerun_test"] is False
-    assert summary["rerun_waveinfo"] is False
+    assert summary["rerun_validation"] is False
+    assert summary["regenerate_inputs"] is False
 
 
 def test_check_failure_summary_precedes_verbose_diagnostics():
     class FailingStage:
-        name = "comprehensive_verification_and_bug_analysis"
+        name = "validate_results"
 
         @staticmethod
         def do_check(**_kwargs):
             return False, [{
-                "name": "UnityChipCheckerTestCase",
+                "name": "ResultChecker",
                 "checker_name": "test_check",
-                "checker_class": "UnityChipCheckerTestCase",
+                "checker_class": "ResultChecker",
                 "checked_in_last_run": True,
                 "last_check_pass": False,
                 "count_fail": 866,
                 "last_msg": {
-                    "STDOUT": "verbose pytest output" * 5000,
-                    "error": (
-                        "[Test Association Missing] Toffee recorded 8 executed tests without "
-                        "checkpoint associations: test_Demo_env_fixture.py::test_env_input."
-                    ),
+                    "STDOUT": "verbose validation output" * 5000,
+                    "error": "Missing source at output/items.json:8.",
                     "diagnostic": {
-                        "error_code": "TEST_ASSOCIATION_MISSING",
-                        "error": (
-                            "[Test Association Missing] Toffee recorded 8 executed tests "
-                            "without checkpoint associations: "
-                            "test_Demo_env_fixture.py::test_env_input."
-                        ),
-                        "observed": {
-                            "unassociated_tests": [
-                                "test_Demo_env_fixture.py::test_env_input"
-                            ],
-                        },
-                        "expected": "Every executed test has checkpoint associations.",
-                        "next_action": (
-                            "Associate the listed test with its exact checkpoint, then "
-                            "call `Check` again."
-                        ),
+                        "error_code": "SOURCE_MISSING",
+                        "error": "Missing source at output/items.json:8.",
+                        "observed": {"missing_sources": ["output/items.json:8"]},
+                        "expected": "Every item has a source.",
+                        "next_action": "Add the missing source and call `Check` again.",
                     },
                 },
             }]
@@ -942,9 +930,9 @@ def test_check_failure_summary_precedes_verbose_diagnostics():
     assert result["failure_summary"]["stage_index"] == 25
     assert result["failure_summary"]["failed_validation_gate_index"] == 0
     assert "checker" not in str(result["failure_summary"]).lower()
-    assert result["failure_summary"]["error_code"] == "TEST_ASSOCIATION_MISSING"
-    assert "test_Demo_env_fixture.py::test_env_input" in result["failure_summary"]["error"]
-    assert rendered.index("failure_summary:") < rendered.index("verbose pytest output")
+    assert result["failure_summary"]["error_code"] == "SOURCE_MISSING"
+    assert "output/items.json:8" in result["failure_summary"]["error"]
+    assert rendered.index("failure_summary:") < rendered.index("verbose validation output")
 
 
 def test_line_map_failure_summary_preserves_concrete_repair_fields():
@@ -954,9 +942,9 @@ def test_line_map_failure_summary_preserves_concrete_repair_fields():
         @staticmethod
         def do_check(**_kwargs):
             return False, [{
-                "name": "UnityChipBatchCheckerFileLineMap",
+                "name": "LineMapChecker",
                 "checker_name": "functional_line_mapping_batch_check",
-                "checker_class": "UnityChipBatchCheckerFileLineMap",
+                "checker_class": "LineMapChecker",
                 "checked_in_last_run": True,
                 "last_check_pass": False,
                 "last_msg": {
@@ -1007,7 +995,7 @@ def test_line_map_failure_summary_keeps_complete_uncovered_content():
     }
     check_info = [{
         "checker_name": "functional_line_mapping_batch_check",
-        "checker_class": "UnityChipBatchCheckerFileLineMap",
+        "checker_class": "LineMapChecker",
         "checked_in_last_run": True,
         "last_check_pass": False,
         "last_msg": {
@@ -1039,20 +1027,20 @@ def test_line_map_failure_summary_keeps_complete_uncovered_content():
 
 def test_check_reports_batch_advance_as_progress_not_failure():
     class BatchStage:
-        name = "generate_random_test_cases"
+        name = "generate_items"
         is_batch_success = True
 
         @staticmethod
         def do_check(**_kwargs):
             return False, [{
-                "name": "RandomTestCasesChecker",
-                "checker_name": "random_test_check",
-                "checker_class": "RandomTestCasesChecker",
+                "name": "ItemBatchChecker",
+                "checker_name": "item_batch_check",
+                "checker_class": "ItemBatchChecker",
                 "checked_in_last_run": True,
                 "last_check_pass": False,
                 "last_msg": {
                     "success": "The current batch completed.",
-                    "current_batch": [{"CK": "FG-A/FC-A/CK-NEXT"}],
+                    "current_batch": [{"id": "item-next"}],
                 },
             }]
 
@@ -1072,11 +1060,11 @@ def test_check_reports_batch_advance_as_progress_not_failure():
     assert result["progress_summary"]["validation_gate_index"] == 0
     assert "checker" not in str(result["progress_summary"]).lower()
     assert manager.last_check_info["check_info"][0]["checker_class"] == (
-        "RandomTestCasesChecker"
+        "ItemBatchChecker"
     )
     assert "check_info" not in result
     assert result["progress_summary"]["progress"]["current_batch"] == [
-        {"CK": "FG-A/FC-A/CK-NEXT"}
+        {"id": "item-next"}
     ]
     assert "not a gate failure" in result["progress_summary"]["diagnostic_note"]
     assert "Do not redo the completed batch" in result["action"]
@@ -1205,26 +1193,26 @@ def test_public_check_result_recursively_hides_validation_implementation_identit
     }
 
 
-def test_failure_summary_preserves_test_function_contract_issues():
+def test_failure_summary_preserves_multiple_validation_issues():
     diagnostic = {
-        "error_code": "TEST_FUNCTION_CONTRACT_VIOLATION",
-        "error": "Found two invalid test function names.",
+        "error_code": "INVALID_FUNCTION_NAMES",
+        "error": "Found two invalid function names.",
         "observed": {
             "issue_count": 2,
             "issues": [
-                "tests/test_Demo_api.py:3-3: test_api_basic is invalid",
-                "tests/test_Demo_random_x.py:8-8: test_random_ is invalid",
+                "src/first.py:3-3: first is invalid",
+                "src/second.py:8-8: second is invalid",
             ],
         },
-        "expected": "Every test function uses its stage-specific prefix.",
+        "expected": "Every function uses its stage-specific prefix.",
         "next_action": "Rename both functions, then call `Check` again.",
     }
     summary = StageManager._build_failure_summary(
-        SimpleNamespace(name="basic_api_functional_test"),
+        SimpleNamespace(name="validate_function_names"),
         [{
-            "name": "UnityChipCheckerDutApiTest",
-            "checker_name": "api_test_check",
-            "checker_class": "UnityChipCheckerDutApiTest",
+            "name": "FunctionNameChecker",
+            "checker_name": "function_name_check",
+            "checker_class": "FunctionNameChecker",
             "checked_in_last_run": True,
             "last_check_pass": False,
             "last_msg": {
@@ -1236,7 +1224,7 @@ def test_failure_summary_preserves_test_function_contract_issues():
         stage_index=12,
     )
 
-    assert summary["error_code"] == "TEST_FUNCTION_CONTRACT_VIOLATION"
+    assert summary["error_code"] == "INVALID_FUNCTION_NAMES"
     assert summary["observed"] == diagnostic["observed"]
     assert summary["next_action"] == diagnostic["next_action"]
 
@@ -1244,25 +1232,25 @@ def test_failure_summary_preserves_test_function_contract_issues():
 def test_failure_without_explicit_diagnostic_preserves_all_checker_output():
     """Preserve raw Check and Complete failures after satisfying completion prerequisites."""
     raw_message = {
-        "error": "[Test Function Failure] Check test functions failed.",
+        "error": "Input validation failed.",
         "details": [
-            "test_bad_name must start with test_api_Demo_env_",
-            "test_missing_env first arg must be env",
+            "Item names must start with item_",
+            "Each item requires a value",
         ],
-        "STDOUT": "full pytest stdout",
-        "STDERR": "full pytest stderr",
+        "STDOUT": "full validation stdout",
+        "STDERR": "full validation stderr",
     }
 
     class FailingStage(_RecordingCheckStage):
         """Return raw validation failure after the journal prerequisite is satisfied."""
-        name = "evaluate_env_fixture"
+        name = "validate_inputs"
 
         @staticmethod
         def do_check(**_kwargs):
             return False, [{
-                "name": "UnityChipCheckerTestMustPass",
-                "checker_name": "env_fixture_test_check",
-                "checker_class": "UnityChipCheckerTestMustPass",
+                "name": "ValidationChecker",
+                "checker_name": "input_check",
+                "checker_class": "ValidationChecker",
                 "checked_in_last_run": True,
                 "last_check_pass": False,
                 "last_msg": raw_message,
@@ -1280,7 +1268,6 @@ def test_failure_without_explicit_diagnostic_preserves_all_checker_output():
 
     assert "failure_summary" not in result
     assert result["check_info"][0]["last_msg"] == raw_message
-    assert "TEST_FUNCTION_FAILURE" not in str(result)
     assert "original `check_info`" in result["action"]
     assert "preserved without summarization" in result["action"]
 
@@ -1334,7 +1321,7 @@ def test_stage_args_full_output_preserves_raw_output_with_diagnostic(tmp_path):
 
     result = manager.check(30, stage_args={
         "full_output": True,
-        "refined": {"CK-A": "done"},
+        "metadata": {"item-a": "done"},
     })
 
     assert result["failure_summary"]["error_code"] == "EXPLICIT_FAILURE"
@@ -1346,10 +1333,10 @@ def test_stage_args_full_output_preserves_raw_output_with_diagnostic(tmp_path):
     assert (event["operation"], event["stage_index"], event["passed"]) == ("Check", 0, False)
     assert event["diagnostic"] == {"error_code": "EXPLICIT_FAILURE", "failed_validation_gate_index": 0,
                                    "next_action": raw_message["diagnostic"]["next_action"]}
-    assert "complete raw output" not in str(event) and "CK-A" not in str(event)
+    assert "complete raw output" not in str(event) and "item-a" not in str(event)
     assert calls == [{
         "timeout": 30,
-        "stage_args": {"refined": {"CK-A": "done"}},
+        "stage_args": {"metadata": {"item-a": "done"}},
     }]
 
 
@@ -1406,7 +1393,7 @@ def test_disabled_fail_suggestion_omits_duplicate_check_info():
     manager.stage_index = 0
     manager.stages = [
         SimpleNamespace(
-            name="test_case_implementation_in_batch",
+            name="process_items_in_batch",
             need_fail_llm_suggestion=False,
         )
     ]
@@ -1945,7 +1932,7 @@ def test_complete_accepts_validated_no_applicable_skill_outcome(tmp_path):
     stage = _make_precheck_gate_stage(
         tmp_path, [_RecordingChecker(calls, "checker")]
     )
-    stage.skill_list = {"example/dynamic-bug-recording": [True, True, False]}
+    stage.skill_list = {"example/review-items": [True, True, False]}
     stage.force_use_skill = True
     stage.desc = "generic stage"
     stage.task_list = []
@@ -1953,9 +1940,7 @@ def test_complete_accepts_validated_no_applicable_skill_outcome(tmp_path):
         stage.get_skill_usage(),
         validated=True,
         reasons={
-            "example/dynamic-bug-recording": (
-                "No confirmed dynamic DUT Bug exists in this checked stage."
-            )
+            "example/review-items": "No pending items require review.",
         },
     )
 
@@ -2067,12 +2052,10 @@ def test_current_tips_distinguish_optional_and_forced_skills(tmp_path):
         {
             "skill": {
                 "no_applicable_examples": {
-                    "ext/example/dynamic-bug-recording": (
-                        "For example, when no confirmed dynamic DUT Bug exists: "
-                        "{\"ext/example/dynamic-bug-recording\": {\"list\": true, "
-                        "\"read\": true, \"use\": false, \"reason\": \"No confirmed "
-                        "dynamic DUT Bug exists in this checked stage; no recording "
-                        "action was needed.\"}}."
+                    "ext/example/review-items": (
+                        "For example, when no items require review: "
+                        "{\"ext/example/review-items\": {\"list\": true, "
+                        "\"read\": true, \"use\": false, \"reason\": \"No pending items require review.\"}}."
                     ),
                 },
             },
@@ -2098,15 +2081,15 @@ def test_current_tips_distinguish_optional_and_forced_skills(tmp_path):
     )
     assert "-> Check -> SetSkillUsage -> Complete" in forced_tips
     assert "use=false with a nonempty reason" in forced_tips
-    assert "No confirmed dynamic DUT Bug exists" not in forced_tips
+    assert "No pending items require review" not in forced_tips
 
     stage.skill_list = {
-        "ext/example/dynamic-bug-recording": [False, False, False]
+        "ext/example/review-items": [False, False, False]
     }
-    dynamic_bug_tips = manager.get_current_tips()
+    review_tips = manager.get_current_tips()
 
-    assert '"use": false' in dynamic_bug_tips
-    assert "No confirmed dynamic DUT Bug exists" in dynamic_bug_tips
+    assert '"use": false' in review_tips
+    assert "No pending items require review" in review_tips
 
 
 def test_passing_check_records_text_skill_use_only_after_list_and_read(tmp_path):
@@ -2257,10 +2240,7 @@ def test_set_skill_usage_accepts_complete_forced_evidence(tmp_path):
             "list": True,
             "read": True,
             "use": False,
-            "reason": (
-                "No applicable Bug was confirmed; completed the Skill's no-Bug "
-                "branch without running its script."
-            ),
+            "reason": "No pending items require review.",
         },
     })
 
@@ -2273,10 +2253,7 @@ def test_set_skill_usage_accepts_complete_forced_evidence(tmp_path):
     }
     assert stage.meta_data["skill_usage"]["validated"] is True
     assert stage.meta_data["skill_usage"]["reasons"] == {
-        "example/required-skill": (
-            "No applicable Bug was confirmed; completed the Skill's no-Bug "
-            "branch without running its script."
-        )
+        "example/required-skill": "No pending items require review."
     }
 
 
@@ -2300,7 +2277,7 @@ def test_set_skill_usage_requires_check_for_current_forced_evidence(tmp_path):
             "list": True,
             "read": True,
             "use": False,
-            "reason": "No applicable Bug exists in the current stage result.",
+            "reason": "No pending items require review.",
         },
     })
 

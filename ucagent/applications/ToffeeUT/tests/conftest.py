@@ -34,8 +34,10 @@ def contract_writer():
 
 
 @pytest.fixture
-def project(tmp_path):
+def project(tmp_path, monkeypatch):
     """Create source/contract files without a native DUT or any compilation."""
+    # The signing directory must be private and outside the test workspace.
+    monkeypatch.setattr('ucagent.util.waveform_viewer._METADATA_KEY_DIRECTORY', tmp_path.parent / 'viewer-keys')
     inputs = tmp_path / "inputs"
     inputs.mkdir()
     (inputs / "interface.md").write_text("\n# Independent test fixture contract\n\nIdentity is preserved.\n")
@@ -51,11 +53,18 @@ def project(tmp_path):
         '"""Pure adapter test, not hardware evidence."""\nimport pytest\n'
         '@pytest.mark.scenario("S1")\ndef test_value():\n    actual = int("1")\n    assert actual == 1\n')
     write_contract(root / "docs/spec/design/Block.md", {
-        "kind": "design", "dut": "Block", "requirements": [{"id": "R1", "statement": "Identity is preserved",
+        "kind": "design", "dut": "Block",
+        "behavior_groups": [{"id": "G1", "behavior": "Identity", "source": "inputs/interface.md",
+                             "responsibility": "Block", "requirements": ["R1"]}],
+        "checkpoints": [{"id": "C1", "requirement": "R1", "stimulus": "Send one input",
+                         "observation": "Response", "comparison": "Compare with input"}],
+        "requirements": [{"id": "R1", "statement": "Identity is preserved",
         "precondition": "Legal input", "observation": "Returned value", "timing": "On response",
         "source": "inputs/interface.md", "basis": "confirmed"}]})
     write_contract(root / "docs/spec/verification/Block.md", {
-        "kind": "verification", "dut": "Block", "scenarios": [{"id": "S1", "requirement": "R1",
+        "kind": "verification", "dut": "Block",
+        "behavior_matrix": [{"id": "M1", "scenario": "S1", "checkpoint": "C1", "outcome": "identity", "status": "planned"}],
+        "scenarios": [{"id": "S1", "requirement": "R1",
         "stimulus": "Offer one legal input", "expected": "Same value", "oracle": "Independent fixture contract",
         "completion": "Compare the returned value", "status": "active"}]})
     record_source_documents(tmp_path, "Block", "ut_project", capture_source_documents(
@@ -70,6 +79,7 @@ def checked_evidence(project, monkeypatch):
     root = project / "ut_project"
     write_json(root / "results/input_inventory.json", inspect_inputs(
         project, "Block", documents=[], rtl_dirs=["inputs/Block.sv"], mode="derive"))
+    scaffold(project, "Block")
     write_contract(root / "docs/reviews/Block-static-review.md", {
         "kind": "static_review", "dut": "Block",
         "sources": [{"path": "inputs/Block.sv",
@@ -82,7 +92,7 @@ def checked_evidence(project, monkeypatch):
     source = root / "dut/Block/__init__.py"
     source.parent.mkdir(parents=True)
     source.write_text('"""Audit input fixture, not a native simulator."""\n')
-    definition = CoverGroupDef("checks", (CoverPointDef("result", {"matched": Bin.values(1)}, description="C1"),))
+    definition = CoverGroupDef("checks", (CoverPointDef("result", {"matched": Bin.values(1)}, description="[C1]"),))
     group = definition.instantiate("unit-audit-only", capture=False)
     group.sample({"result": 1})
     coverage = root / "results/unit-audit-only/functional-coverage.json"
@@ -90,6 +100,7 @@ def checked_evidence(project, monkeypatch):
     node = "testbenches/block/tests/test_contract.py::test_value"
     phases = {phase: {"outcome": "passed", "duration": 0.01, "wasxfail": None}
                for phase in ("setup", "call", "teardown")}
+    phases['call']['comparisons'] = {'M1': 'PASS'}
     native = root / "results/unit-audit-only/native/coverage.dat"
     native.parent.mkdir(parents=True, exist_ok=True)
     native.write_bytes(b"# SystemC::Coverage-3\nC '\x01f\x02inputs/Block.sv\x01l\x021\x01page\x02v_line' 1\n")

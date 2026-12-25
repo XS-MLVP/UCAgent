@@ -6,7 +6,7 @@ The UCAgent Checker first uses deterministic rules to verify stage artifacts. Th
 - **Fail Refinement**: Suggests repairs after repeated structured failures from `Check` or `Complete`.
 - **Pass Check**: After deterministic validation passes in `Complete`, a separately configured model reviews the stage. When the review returns normally, the stage needs an affirmative `ApproveStagePass` decision to advance.
 
-Both features are disabled by default. They do not replace the Checker, nor do they automatically convert test infrastructure failures into DUT Bugs.
+Both features are disabled by default. When enabled, the stage still has to meet its original checks and human review requirements.
 
 ## 1. Minimal Configuration
 
@@ -64,9 +64,9 @@ The `enable` field in the configuration file can also use environment variable p
 
 ### Fail Refinement
 
-When Fail Refinement is enabled and `Check` or `Complete` returns a `failure_summary`, the model is called once consecutive failures reach `min_fail_count` (default: `3`). Passing validation or making batch progress resets the consecutive failure count; moving to the next batch does not trigger a suggestion. To inspect the raw result, set `stage_args.full_output: true`; that failure response skips Fail Refinement.
+With Fail Refinement enabled, the suggestion model runs only when `Check` or `Complete` returns a usable `failure_summary` and consecutive failures reach `min_fail_count` (default `3`). Passing validation resets the counter. Advancing a batch also resets it first, though a stage reporting "another batch remains" sets the counter to `1` because the stage itself is still incomplete—so two more failures in the next batch hit the default threshold.
 
-The suggestion model receives the current task and failure report and can inspect files with read-only tools. Suggestions appear in `action`. Use the original `failure_summary` to verify and repair the issue, then rerun `Check`.
+Pass `stage_args.full_output: true` to inspect raw results and skip Fail Refinement for that call. The suggestion model receives the current stage task and failure report, inspects relevant files with read-only tools, and returns suggestions in `action`. Verify those suggestions against the original `failure_summary`, fix the issue, and rerun `Check`.
 
 ### Pass Check
 
@@ -75,7 +75,7 @@ When the Checker in the `Complete` path passes, and Pass Check is enabled for th
 - If it finds problems, give specific repair suggestions and submit `{"pass_or_not": false}` to `ApproveStagePass`.
 - If it finds no problems, submit `{"pass_or_not": true}` to `ApproveStagePass`.
 
-If the review returns normally without approval, `Complete` leaves the stage in place. If generating the review raises an exception, the runtime logs `Generate pass suggestion failed` and lets a stage that passed deterministic validation proceed to the remaining gates, including any human review. Configure [required human review](02_assit.md#4-forced-human-review) when a human decision must be recorded.
+An explicit rejection blocks `Complete`. **If the review call raises an exception (such as `Generate pass suggestion failed` in the logs), the current version bypasses the model review gate and lets the stage proceed as long as deterministic checks and any configured human review pass.** Inspect your model connection and logs in that case rather than treating a skipped check as model approval, and enable [required human review](02_assit.md#4-forced-human-review) whenever human sign-off is mandatory.
 
 ## 3. Stage Filtering
 
@@ -89,7 +89,7 @@ Each suggestion configuration supports:
 
 Once the feature is enabled, a stage's `need_fail_llm_suggestion` or `need_pass_llm_suggestion` overrides these filters. Use LFail/LPass on the Agent page, or inspect or set the flags with `lmcheck_fset <index> [true/false/None]` and `lmcheck_pset <index> [true/false/None]` in the Console. `None` restores the global filter. Stage flags cannot start an unconfigured review model.
 
-Each `Complete` uses the current settings. If you disable Pass Check for a stage after a rejection, the next attempt still runs the Checkers and requires any mandatory human approval. The previous model decision no longer blocks advancement.
+If `loop` keeps running after a rejection, press `Ctrl+C` to pause and wait for the active operation to finish before toggling flags (retry later on `busy`). Address the reviewer's feedback first; if you determine Pass Check does not fit the stage and disable it, the next `Complete` still runs deterministic Checkers and any mandatory human review, without being blocked by the earlier model rejection.
 
 For example, to enable Pass Check just for source review of the specification and test implementation in `toffee-ut:ut`, select those stages and configure the model as in section 1:
 
@@ -123,6 +123,6 @@ Use the `name` of a stage that actually runs in the current workflow, as shown b
 - Fail suggestion does not appear immediately: By default, 3 consecutive failures are required; you can adjust `min_fail_count`, but do not use it to mask unresolved Checker failures.
 - Pass Check does not proceed: If the review withheld approval, read the reason, fix the issue, and retry `Complete`. For reviewer errors, inspect the runtime logs for connection or configuration problems.
 - Suggestions and reviews add model calls, latency, and cost. Enable them for selected stages and set summary thresholds for the model's context window.
-- Regular Checker results are always the source of truth. LLM suggestions can only help locate issues; they cannot replace tests, source code, reports, or waveform evidence.
+- Compare suggestions with the Checker diagnostics, original inputs and actual outputs, then rerun the checks after making corrections.
 
 Configuration fields and default values are subject to the current version of `ucagent/setting.yaml`; to modify the implementation or add new review strategies, refer to `ucagent/core/stage/llm_suggestion/` and [Workflow Configuration](../03_develop/03_workflow.md).

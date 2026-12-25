@@ -30,7 +30,7 @@ class SubmissionClient:
 
     def submit(self, request):
         """Accept a submission exactly where the network client would send it."""
-        self.row = {**request, "task_id": "task-000001", "workspace_id": "workspace-1",
+        self.row = {**request, "task_id": "task-1", "workspace_id": "workspace-1",
                     "client_id": "client-1", "workspace_dir": "/managed/workspace-1",
                     "process_status": "waiting", "cmd_api": {}}
         return self.row.copy()

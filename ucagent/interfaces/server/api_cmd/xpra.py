@@ -40,6 +40,7 @@ class _Session:
     command: str
     cwd: str
     idle_timeout: int = -1
+    actor: tuple = ()
     secrets: tuple = ()
     status: str = "starting"
     created_at: float = field(default_factory=time.time)
@@ -135,33 +136,33 @@ class XpraSessionManager:
             result["log_tail"] = list(session.logs)
         return result
 
-    def list(self):
+    def list(self, *, actor=()):
         """Return owned sessions and count every not-yet-reaped active session."""
         with self._lock:
-            return dict(sessions=[self._snapshot(s) for s in self._sessions.values()],
+            return dict(sessions=[self._snapshot(s) for s in self._sessions.values() if not actor or s.actor == actor],
                         active_count=sum(s.status in ("starting", "running", "stopping") for s in self._sessions.values()),
                         max_sessions=self.max_sessions)
 
-    def get(self, session_id):
+    def get(self, session_id, *, actor=()):
         """Return bounded details, or explain that the requested session is absent."""
         with self._lock:
             session = self._sessions.get(session_id)
-            if session is None:
+            if session is None or (actor and session.actor != actor):
                 raise XpraError(404, "XPRA_SESSION_NOT_FOUND", "This Xpra session does not exist.",
                                 "Refresh the session list and open an existing session.")
             return self._snapshot(session, logs=True)
 
-    def socket_path(self, session_id):
+    def socket_path(self, session_id, *, actor=()):
         """Resolve only an owned, running session as a fixed proxy destination."""
         with self._lock:
-            self.get(session_id)
+            self.get(session_id, actor=actor)
             session = self._sessions[session_id]
             if session.status != "running" or session.process.poll() is not None:
                 raise XpraError(503, "XPRA_SESSION_UNAVAILABLE", "This session is not running.",
                                 "Inspect its status and logs, then create a new session if the application exited.")
             return str(Path(session.directory.name) / "s")
 
-    def create(self, command, mode="gui", name="", cwd=".", env=None, idle_timeout=-1):
+    def create(self, command, mode="gui", name="", cwd=".", env=None, idle_timeout=-1, *, actor=()):
         """Reserve capacity, launch one application, and wait for its HTML5 endpoint."""
         if type(idle_timeout) is not int or idle_timeout != -1 and not 1 <= idle_timeout <= 4_294_967:
             raise XpraError(422, "XPRA_IDLE_TIMEOUT_INVALID", "idle_timeout must be -1 or a positive integer up to 4294967 seconds.",
@@ -207,7 +208,7 @@ class XpraSessionManager:
                                 "Install xterm or configure cmd_api.xpra.terminal_command.")
             argv = terminal + argv
         session = _Session(uuid.uuid4().hex, name or Path(argv[0]).name, mode, command,
-                           str(working_dir.relative_to(self.workspace)) or ".", idle_timeout=idle_timeout,
+                           str(working_dir.relative_to(self.workspace)) or ".", idle_timeout=idle_timeout, actor=actor,
                            secrets=tuple(v for v in env.values() if v))
         with self._lock:
             if self._closed:
@@ -325,7 +326,28 @@ class XpraSessionManager:
                 # A reaped parent's group may no longer be signalable. Continue
                 # with identity-checked descendants before releasing capacity.
                 pass
-            self._reap_children(session)
+            # Only the watcher owns descendant cleanup, including detached Xvfb processes.
+            with self._lock:
+                children = list(session.children.values())
+                session.children.clear()
+            for child in children:
+                try:
+                    child.kill()
+                except psutil.NoSuchProcess:
+                    continue
+            # A grandchild may disappear while pidfd_open is resolving its PID.
+            # Observe the recorded identity and only reap children adopted by this process.
+            deadline = time.monotonic() + 1
+            for child in children:
+                try:
+                    while child.is_running() and time.monotonic() < deadline:
+                        if child.status() == psutil.STATUS_ZOMBIE:
+                            if child.ppid() == os.getpid():
+                                os.waitpid(child.pid, os.WNOHANG)
+                            break
+                        time.sleep(.01)
+                except psutil.NoSuchProcess:
+                    continue
             with self._lock:
                 if session.status != "failed":
                     session.status = "exited" if code == 0 or session.stop_requested.is_set() else "failed"
@@ -335,17 +357,6 @@ class XpraSessionManager:
         finally:
             if session.directory:
                 session.directory.cleanup()
-
-    def _reap_children(self, session):
-        """Reap recorded descendants, including children with separate groups."""
-        with self._lock:
-            children = list(session.children.values())
-        for child in children:
-            try:
-                child.kill()
-            except psutil.Error:
-                pass
-        psutil.wait_procs(children, timeout=1)
 
     def _stop(self, session):
         """Stop only this session's process tree and release its private resources."""
@@ -357,8 +368,9 @@ class XpraSessionManager:
                     session.status = "stopping"
             if process is not None and process.poll() is None:
                 try:
-                    descendants = psutil.Process(process.pid).children(recursive=True)
+                    # Publish the last snapshot before the watcher takes the children.
                     with self._lock:
+                        descendants = psutil.Process(process.pid).children(recursive=True)
                         session.children.update((child.pid, child) for child in descendants)
                     os.killpg(process.pid, signal.SIGTERM)
                 except (ProcessLookupError, psutil.Error):
@@ -371,19 +383,20 @@ class XpraSessionManager:
                     except ProcessLookupError:
                         pass
                     process.wait()
-            self._reap_children(session)
-            if session.worker and session.worker is not threading.current_thread():
-                session.worker.join(timeout=1)
+            if session.worker is not None:
+                session.worker.join()
+                return
+            # Creation can be cancelled before a watcher takes ownership.
             if session.directory:
                 session.directory.cleanup()
             with self._lock:
                 if session.status != "failed":
                     session.status = "exited"
 
-    def delete(self, session_id):
+    def delete(self, session_id, *, actor=()):
         """Stop an owned session and remove its in-memory record."""
         with self._lock:
-            self.get(session_id)
+            self.get(session_id, actor=actor)
             session = self._sessions[session_id]
         self._stop(session)
         with self._lock:

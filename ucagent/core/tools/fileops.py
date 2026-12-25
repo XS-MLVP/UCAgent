@@ -198,10 +198,6 @@ class BaseReadWrite:
         description="List of directories where files cannot be modified. If empty, no directories are restricted."
     )
     protected_artifacts: dict[str, str] = Field(default_factory=dict, exclude=True)
-    create_file: bool = Field(
-        default=False,
-        description="Deprecated compatibility flag. Path validation never creates files; write tools commit creation explicitly."
-    )
     call_backs: List = Field(
         default=[],
         description="List of callbacks to use for tool run management."

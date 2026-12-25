@@ -9,14 +9,13 @@ DUT 名称。共享文档可有其他 DUT 的块，但本 DUT 的同类块只能
 
 设计要求从适用规格、协议和上下游合同推导，再反查 RTL/端口遗漏；不能从已有测试
 名反推需求全集。每条要求写前提、行为、观察和时间关系；正文补充参数、单位、身份、
-复位、背压、取消边界、禁止副作用和责任移交。不适用与尚未验证必须分开。
+复位、背压、取消边界、禁止副作用和责任移交。纯环境假设和明确由上层承担的条件写在前提或责任边界。适用但判据未定的边界单列待确认，不能按出域处理。
 
 每个输入事务/行为族写本层、出域（谁承接）或未证明的来源映射。行为族、需求 ID、场景、
 参数实例与运行判定分开；旧 ID 都有归属不证明应有行为已全。观察点同时对照独立语义、
 源码读写者和实际导出端口；消费者需要但端口装不下的字段保持未证明，关闭须有独立依据。
 
-分阶段要求每个要求归到 `behavior_groups` 并关联 `checkpoints`；格式和逐行映射的完整
-工件例子见 `guide_doc/ut_stages.md`。原有设计/验证合同块仍是同一份来源，不拆出平行计划。
+按 **FG 功能组 → FC 功能点 → CK 检查点** 组织设计。`behavior_groups` 的 `requirements` 列出所属 FC，每个 FC 只归一组；`checkpoints` 用 `requirement` 指向所属 FC。新 ID 建议分别用 `FG-`、`FC-`、`CK-`，实际归属只看引用，不从场景名前缀推断。逐行映射见 `guide_doc/ut_stages.md`。
 
 `basis` 只允许：
 
@@ -53,12 +52,12 @@ DUT 名称。共享文档可有其他 DUT 的块，但本 DUT 的同类块只能
 kind: design
 dut: Queue
 behavior_groups:
-  - id: G-ORDER
+  - id: FG-ORDER
     behavior: 已接受条目按 FIFO 顺序且只返回一次
     source: inputs/queue-interface.md#fifo
     responsibility: 本层 Queue；上层仲裁不属于本 DUT 的功能证据
     requirements: [Q-ORDER]
-  - id: G-RESET
+  - id: FG-RESET
     behavior: 在途条目的复位取消边界
     source: pending-owner-confirmation
     responsibility: 本层 Queue 的复位响应；时序待接口负责人确认
@@ -80,12 +79,12 @@ requirements:
     basis: open
     next_action: 向接口负责人确认复位生效沿和已接受条目的终态
 checkpoints:
-  - id: C-ORDER
+  - id: CK-ORDER
     requirement: Q-ORDER
     stimulus: 合法握手接受相互可区分的不同条目
     observation: 在真实出队握手沿取得 payload、顺序与额外响应快照
     comparison: 与独立输入 FIFO 逐身份比较，再核对所有在途条目已结清
-  - id: C-RESET
+  - id: CK-RESET
     requirement: Q-RESET
     stimulus: 合同确认后在有在途条目的状态施加复位
     observation: 待确认复位沿前后输出和新事务身份
@@ -105,10 +104,13 @@ payload 可从实际输出端口完整观察。Q-RESET 未确认，不计入通�
 oracle 来源和 completion；正文补充观察点、禁止副作用、checker/模型位置及覆盖 bin。
 需要多个需求时拆成明确关联的场景，不使用含义不明的“其他”兜底。
 
+从 CK 到 `outcome` 再到比较代码，保留“每笔”“仅一次”“何时有效”等约束。重复事务按接受顺序、身份或输入窗口逐笔核对，先后顺序、宽度、响应时刻有独立要求时分项比较。固定时序核对指定拍，可变时延按允许窗口检查；不要把超时上界当成允许迟到的依据。
+
 矩阵逐格说明计划、缺口或不适用；gap 写缺什么与怎么补，na/出域写依据与承接，尚未分类的
 输入、字段和历史单列。结果域只取本合同适用项。实际 PASS/FAIL 留在 `docs/reviews/` 或交付报告，引用同轮 run/nodeid；写入 `docs/spec/` 会改变该运行的输入。
-关键样本应让正确规则与代表性错误产生不同观察，不能仅靠用例标题声称覆盖优先级。
-在验证规格的 `behavior_matrix` 中为每个场景记录至少一个 `outcome`；同一场景的结果名不可重复。每项写 `scenario`、`outcome` 和 `status: planned/gap/na/out-of-domain`；`planned` 只用于 `active` 场景，后面三种要有 `reason`。
+先问哪两种实现可能在现有样本上表现相同，再选能区分它们的合法输入。可交换运算在边界两侧交换不相等的操作数，逐次核对独立答案；非交换运算分别求值。状态机对照持续有效与撤销后再次有效，配置型接口只改变一项设置，检查相应的数据、标志或持续时间。只选合同适用项。
+`behavior_matrix` 每行写唯一稳定的 `id`、`scenario`、`checkpoint`、`outcome` 和 `status`。场景和 CK 必须属于同一 FC，每个场景和 CK 都要有处置。同一场景、同一 CK 下不同必验结果分行，不重复 `outcome`。`planned` 仅用于 `active` 场景；`gap/na/out-of-domain` 要有 `reason`。比较器注错属于 `selftest`，不列为 DUT 结果。
+`ut_check` 的第一个参数取预先列出的矩阵 `id`。同一结果可逐笔多次比较；拍号、运行时事务号放在观测或诊断里，不拼进 `id`。
 新增类别/结果域时，同步现有 coverage 实现和 tests 内的一致性自检；机械检查由代码完成，
 通过只证明资料关联一致，不证明 oracle、实际比较或行为全集正确。
 
@@ -139,13 +141,19 @@ expected 来自输入历史和接口 FIFO 合同，不读取 DUT 内部队列作
 kind: verification
 dut: Queue
 behavior_matrix:
-  - scenario: Q-ONE
+  - id: M-ONE
+    scenario: Q-ONE
+    checkpoint: CK-ORDER
     outcome: 单条正常完成
     status: planned
-  - scenario: Q-BACKPRESSURE
+  - id: M-RESUME
+    scenario: Q-BACKPRESSURE
+    checkpoint: CK-ORDER
     outcome: 背压后的有序完成
     status: planned
-  - scenario: Q-RESET-OUTSTANDING
+  - id: M-CANCEL
+    scenario: Q-RESET-OUTSTANDING
+    checkpoint: CK-RESET
     outcome: 在途复位取消
     status: gap
     reason: 复位生效沿和已接受条目的终态未确认；取得接口合同后补定向比较
@@ -184,5 +192,4 @@ tests/test_response.py 调用环境事务 API。checker 使用独立输入历史
 全部 active 场景应真实执行，保留原生 DUT 和覆盖产物。Q-RESET-OUTSTANDING 在确认前保持未证明。空队列行为以及复位后新条目的顺序仍需展开，结果不能写为整个 Queue 已通过。
 ````
 
-实现测试时使用 `@pytest.mark.scenario("Q-ONE")` 关联 ID。标签只能声明关联；
-真实比较与完成性由环境和用例执行，不能靠加标签或覆盖命中创造验证信用。
+用 `@pytest.mark.scenario("Q-ONE")` 关联场景，测试或 env 接收 pytest fixture `ut_check`，在真实比较位置调用 `ut_check("M-ONE", expected=独立答案, actual=实测值)`。它用 Toffee Scoreboard 比较并保留失败。每个 `planned` 单元都要在本 DUT 的功能用例中实际比较；同一节点可以比较多个单元，失败后没走到的单元仍缺证据。不得传两份预期或用常量代替 DUT 快照。完整用例见 `guide_doc/ut_environment.md`。

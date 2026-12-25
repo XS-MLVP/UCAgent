@@ -8,7 +8,8 @@ from ._project_failure_review import prepare_case_context
 def get_workflow(root):
     """Register candidate verification and its stage definition."""
     return PluginWorkflow(
-        name="fix", config_file=root / "workflows/fix.yaml",
+        manual_launch=False,
+        name="fix", in_place_for=("ut",), config_file=root / "workflows/fix.yaml",
         guide_doc_paths=(root / "guide_doc",), template_context_factory=prepare_context,
     )
 

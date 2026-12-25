@@ -28,21 +28,21 @@ def make_agent(tmp_path, *, stages=None, multi=True, config_overrides=None, no_h
     cfg = {
         "applications": [], "common.agent.backend.key_name": "blank", "common.agent.langfuse.enable": False,
         "skill.use_skill": False, "runtime_options.agent_mode": "multi" if multi else "single",
-        "agent_run.role": "super" if multi else None, "multi.super.delegation.max_subagents": 1,
+        "agent_run.agent_role": "super" if multi else None, "multi.super.delegation.max_parallel_subs": 1,
         "output": "out", "write_dirs": ["out"], "un_write_dirs": [], "template": None,
         "stage": stages or [stage("one", output_files=["out/result.md"])],
         "vmanager.llm_suggestion.check_fail_refinement.enable": False,
         "vmanager.llm_suggestion.check_pass_refinement.enable": False,
     }
-    cfg.update({("multi.sub.roles" if key == "roles" else "multi.super.delegation." + key): value
+    cfg.update({("multi.sub.profiles" if key == "profiles" else "multi.super.delegation." + key): value
                 for key, value in settings.items()})
     cfg.update(config_overrides or {})
     if cfg["common.agent.backend.key_name"] == "blank":
-        if "multi.sub.roles" in cfg:
-            cfg["multi.sub.roles"] = {name: {"agent": {"backend": {"key_name": "langchain"}}, **role}
-                                       for name, role in cfg["multi.sub.roles"].items()}
+        if "multi.sub.profiles" in cfg:
+            cfg["multi.sub.profiles"] = {name: {"agent": {"backend": {"key_name": "langchain"}}, **role}
+                                       for name, role in cfg["multi.sub.profiles"].items()}
         else:
-            cfg["multi.sub.roles.worker.agent.backend.key_name"] = "langchain"
+            cfg["multi.sub.profiles.default.agent.backend.key_name"] = "langchain"
     config_file = tmp_path / "test-launch.yaml"
     config_file.write_text("applications: []\n")
     agent = VerifyAgent(str(tmp_path), "DUT", None, config_file=str(config_file), cfg_override=cfg,
@@ -52,16 +52,16 @@ def make_agent(tmp_path, *, stages=None, multi=True, config_overrides=None, no_h
 
 @pytest.fixture
 def agent(tmp_path):
-    """Close all worker ownership before restoring prepared resources."""
+    """Close all sub ownership before restoring prepared resources."""
     value = make_agent(tmp_path)
     yield value
     assert value.multi_agent.close(5)["closed"]
     value._startup_cleanup.close()
 
 
-def tool(worker, name, **kwargs):
+def tool(sub, name, **kwargs):
     """Invoke an actual bound tool, retaining its schema and capability checks."""
-    return next(item for item in worker.test_tools if item.name == name).invoke(kwargs)
+    return next(item for item in sub.test_tools if item.name == name).invoke(kwargs)
 
 
 def finish(service, plan_id, timeout=5):
@@ -71,17 +71,30 @@ def finish(service, plan_id, timeout=5):
     return result
 
 
-def submit_ready(worker, **arguments):
-    """Prepare ordinary scripted stage results through the same public worker gates."""
-    if not worker.record.split and not worker.record.lease.steps:
-        tool(worker, "Check")
-        tool(worker, "SetCurrentStageJournal", journal=arguments["summary"])
-    return tool(worker, "SubmitTaskResult", **arguments)
+def submit_ready(sub, **arguments):
+    """Prepare ordinary scripted stage results through the same public sub gates."""
+    if not sub.record.split and not sub.record.lease.steps:
+        tool(sub, "Check")
+        tool(sub, "SetCurrentStageJournal", journal=arguments["summary"])
+    return tool(sub, "SubmitTaskResult", **arguments)
+
+
+def test_super_startup_cleanup_preserves_stage_loading_error(tmp_path, monkeypatch):
+    """A failed first load must not be reported as an operator pause during cleanup."""
+    from ucagent.core.stage.vmanager import StageManager
+
+    def fail_load(manager):
+        """Fail before the stage index and recovery state exist."""
+        raise ValueError("invalid workflow declaration")
+
+    monkeypatch.setattr(StageManager, "load_stages", fail_load)
+    with pytest.raises(ValueError, match="invalid workflow declaration"):
+        make_agent(tmp_path, config_overrides={"multi.super.launch.loop_msg": "Verify this design"})
 
 
 def test_single_mode_and_configuration_validation(tmp_path):
-    """Default/single construction never reads unused role files or creates workers."""
-    cfg = Config({'runtime_options': {'agent_mode': 'single'}, 'multi': {'sub': {'roles': {'bad': {'system_file': 'missing'}}}}})
+    """Default/single construction never reads unused role files or creates subs."""
+    cfg = Config({'runtime_options': {'agent_mode': 'single'}, 'multi': {'sub': {'profiles': {'bad': {'system_file': 'missing'}}}}})
     assert load_settings(cfg, tmp_path) is None
     cfg.set_value("runtime_options.agent_mode", "invalid")
     with pytest.raises(ValueError, match="single or multi"):
@@ -93,7 +106,7 @@ def test_single_mode_and_configuration_validation(tmp_path):
     finally:
         single._startup_cleanup.close()
     with pytest.raises(ValueError):
-        Settings.model_validate({"max_subagents": 0, "roles": {"worker": {"system": "Work"}}})
+        Settings.model_validate({"max_parallel_subs": 0, "profiles": {"default": {"system": "Work"}}})
 
 
 def test_cli_override_and_max_limit(tmp_path):
@@ -103,41 +116,41 @@ def test_cli_override_and_max_limit(tmp_path):
     from ucagent.launcher.preparation import prepare_launch
     from ucagent.launcher.plan import LaunchRequest
     config = tmp_path / "launch.yaml"
-    config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: langchain\nruntime_options:\n  agent_mode: multi\nmulti:\n  sub:\n    roles:\n      worker:\n        agent:\n          backend:\n            key_name: langchain\n')
+    config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: langchain\nruntime_options:\n  agent_mode: multi\nmulti:\n  sub:\n    profiles:\n      default:\n        agent:\n          backend:\n            key_name: langchain\n')
     args = get_args([str(tmp_path), "DUT", "--config", str(config), "--agent-mode", "single"])
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     assert prepared.cfg.get_value("runtime_options.agent_mode") == "single"
     # Each mode declares a distinct project identity.
-    args = get_args([str(tmp_path / "multi"), "DUT", "--config", str(config), "--max-subagents", "2"])
+    args = get_args([str(tmp_path / "multi"), "DUT", "--config", str(config), "--max-subs", "2"])
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
-    assert prepared.cfg.get_value("multi.global.launch_profiles.standard.super.delegation.max_subagents") == 2
-    args = get_args([str(tmp_path), "DUT", "--agent-mode", "single", "--max-subagents", "2"])
+    assert prepared.cfg.get_value("multi.global.launch_profiles.standard.super.delegation.max_parallel_subs") == 2
+    args = get_args([str(tmp_path), "DUT", "--agent-mode", "single", "--max-subs", "2"])
     with pytest.raises(ValueError, match="multi-agent execution"):
         parse_launch_options(args)
 
 
 def test_delegate_submission_freezes_tools_and_preserves_gate(agent):
-    """A real worker writes, reports once, and cannot mutate after relinquishing its lease."""
-    workers = []
-    def run(worker):
-        """Produce the required artifact through the worker's managed write tool."""
-        workers.append(worker)
-        names = {t.name for t in worker.test_tools}
+    """A real sub writes, reports once, and cannot mutate after relinquishing its lease."""
+    subs = []
+    def run(sub):
+        """Produce the required artifact through the sub's managed write tool."""
+        subs.append(sub)
+        names = {t.name for t in sub.test_tools}
         assert not names & {"GoToStage", "Exit", "SubAgentTool"}
         assert "Complete" not in names
-        assert next(t for t in worker.test_tools if t.name == "Check").worker is worker
-        tool(worker, "EditTextFile", path="out/result.md", content="real evidence")
-        submit_ready(worker, summary="Created result.md")
+        assert next(t for t in sub.test_tools if t.name == "Check").sub is sub
+        tool(sub, "EditTextFile", path="out/result.md", content="real evidence")
+        submit_ready(sub, summary="Created result.md")
         with pytest.raises(PermissionError, match="stopped"):
-            tool(worker, "EditTextFile", path="out/result.md", content="late write")
+            tool(sub, "EditTextFile", path="out/result.md", content="late write")
     service = agent.multi_agent
     service.runner_factory = run
-    service.submit({"plan_id": "one", "tasks": [{"id": "work", "instruction": "write evidence"}]})
+    service.submit({"plan_id": "one", "tasks": [{"task_ref": "work", "instruction": "write evidence"}]})
     result = finish(service, "one")
     assert result["plans"]["one"]["state"] == "completed", result
     assert (Path(agent.workspace) / "out/result.md").read_text() == "real evidence"
     assert result["tasks"][0]["summary"] == "Created result.md"
-    assert workers[0].closed
+    assert subs[0].closed
     assert service.status()["workflow_state"] == "waiting_plan"
     assert "EditTextFile" not in {t.name for t in agent.test_tools}
     assert {t.name for t in _collect_mcp_tools(agent, False)} == {t.name for t in agent.test_tools}
@@ -155,44 +168,44 @@ def test_subtree_continuous_scope_and_automatic_workflow(tmp_path, group, monkey
     value = make_agent(tmp_path, stages=[root, stage("next", output_files=["out/next.txt"])])
     install_planner(value, monkeypatch)
     sessions, visited = [], []
-    def run(worker):
+    def run(sub):
         """Exercise real Complete gates, including a failing descendant before repair."""
-        sessions.append(worker.thread_id)
-        if worker.record.lease.steps:
+        sessions.append(sub.thread_id)
+        if sub.record.lease.steps:
             for i in range(3):
-                current = tool(worker, "CurrentTips")
-                visited.append(worker.stage_manager.stage_index)
+                current = tool(sub, "CurrentTips")
+                visited.append(sub.stage_manager.stage_index)
                 if i == 1:
-                    failed = tool(worker, "CompleteSubStage", step_token=current["step_token"])
+                    failed = tool(sub, "CompleteSubStage", step_token=current["step_token"])
                     assert not failed["validation"].get("complete")
-                    assert worker.stage_manager.stage_index == 1
-                    current = tool(worker, "CurrentTips")
-                tool(worker, "EditTextFile", path=f"out/{i}.txt", content=f"evidence{i}")
-                tool(worker, "SetCurrentStageJournal", journal=f"Created {i}.txt")
-                outcome = tool(worker, "CompleteSubStage", step_token=current["step_token"])
+                    assert sub.stage_manager.stage_index == 1
+                    current = tool(sub, "CurrentTips")
+                tool(sub, "EditTextFile", path=f"out/{i}.txt", content=f"evidence{i}")
+                tool(sub, "SetCurrentStageJournal", journal=f"Created {i}.txt")
+                outcome = tool(sub, "CompleteSubStage", step_token=current["step_token"])
                 assert outcome["validation"]["complete"], outcome
-                stale = tool(worker, "CompleteSubStage", step_token=current["step_token"])
+                stale = tool(sub, "CompleteSubStage", step_token=current["step_token"])
                 assert stale["error_code"] == "STALE_STEP_TOKEN"
                 assert not stale["validation"]["complete"]
             assert outcome["scope_done"] and outcome["next_action"] == "SubmitTaskResult"
             assert "SubmitTaskResult" in outcome["validation"]["message"]
             assert "CurrentTips" not in outcome["validation"]["message"]
             assert stale["scope_done"] and "SubmitTaskResult" in stale["error"]
-            assert tool(worker, "CurrentTips")["available_tools"] == ["CurrentTips", "SubmitTaskResult"]
+            assert tool(sub, "CurrentTips")["available_tools"] == ["CurrentTips", "SubmitTaskResult"]
             for _ in range(10):
-                read = tool(worker, "ReadTextFile", path="out/0.txt")
+                read = tool(sub, "ReadTextFile", path="out/0.txt")
                 assert read["error_code"] == "SUBTREE_FINISHED"
                 assert read["success"] is False and read["next_action"] == "SubmitTaskResult"
                 assert "content" not in read
-            assert worker.record.budget.failure_streaks.get("tool_failure", 0) == 0
-            assert worker.record.execution_issue is None
+            assert sub.record.budget.failure_streaks.get("tool_failure", 0) == 0
+            assert sub.record.execution_issue is None
             with pytest.raises(PermissionError):
-                tool(worker, "CompleteSubStage", step_token=worker.record.lease.token)
+                tool(sub, "CompleteSubStage", step_token=sub.record.lease.token)
             with pytest.raises(PermissionError):
-                tool(worker, "EditTextFile", path="out/next.txt", content="too early")
+                tool(sub, "EditTextFile", path="out/next.txt", content="too early")
         else:
-            tool(worker, "EditTextFile", path="out/next.txt", content="next")
-        submit_ready(worker, summary="Authorized scope done")
+            tool(sub, "EditTextFile", path="out/next.txt", content="next")
+        submit_ready(sub, summary="Authorized scope done")
     value.multi_agent.runner_factory = run
     try:
         value.one_loop()
@@ -207,7 +220,7 @@ def test_subtree_continuous_scope_and_automatic_workflow(tmp_path, group, monkey
 def parallel_plan(count=5, plan_id="parallel", offset=0):
     """Build disjoint tasks with a real dependency and trusted contract references."""
     return {"plan_id": plan_id, "scope": "task", "tasks": [
-        {"id": f"t{i}", "instruction": f"write {i}", "role": "author" if i % 2 == 0 else "reviewer",
+        {"task_ref": f"t{i}", "instruction": f"write {i}", "profile": "author" if i % 2 == 0 else "reviewer",
          "contract": f"c{i}", "outputs": [f"out/{i}.txt"],
          "depends_on": [f"t{offset}"] if i == offset + count - 1 and count > 1 else [],
          "inputs": [f"out/{offset}.txt"] if i == offset + count - 1 and count > 1 else []}
@@ -216,13 +229,13 @@ def parallel_plan(count=5, plan_id="parallel", offset=0):
 
 def parallel_agent(tmp_path, count=5, **settings):
     """Provide role-specific prompts and independent file contracts."""
-    roles = {name: {"system": prompt, "allowed_tools": ["ReadTextFile", "EditTextFile"]}
+    profiles = {name: {"system": prompt, "allowed_tools": ["ReadTextFile", "EditTextFile"]}
              for name, prompt in [("author", "author prompt"), ("reviewer", "review prompt")]}
-    roles.update(settings.pop("roles", {}))
+    profiles.update(settings.pop("profiles", {}))
     contracts = {f"c{i}": {"rules": [{"path": f"out/{i}.txt", "contains": ["evidence"]}]}
                  for i in range(count)}
     return make_agent(tmp_path, stages=[stage("parallel", output_files=[f"out/{i}.txt" for i in range(count)])],
-                      max_subagents=2, default_role="author", roles=roles, task_contracts=contracts, **settings)
+                      max_parallel_subs=2, default_profile="author", profiles=profiles, task_contracts=contracts, **settings)
 
 
 def test_bounded_queue_roles_dependencies_idempotency_and_tools(tmp_path):
@@ -232,22 +245,22 @@ def test_bounded_queue_roles_dependencies_idempotency_and_tools(tmp_path):
     lock = threading.Lock()
     release = threading.Event()
     sessions, prompts = [], set()
-    def run(worker):
+    def run(sub):
         """Keep the first pair live long enough to observe the shared concurrency cap."""
         nonlocal running, peak
         with lock:
             running += 1
             peak = max(peak, running)
-            sessions.append(worker)
-            prompts.add(worker.record.role.system)
+            sessions.append(sub)
+            prompts.add(sub.record.profile.system)
         assert release.wait(4)
-        assert not {"Check", "CompleteSubStage"} & {t.name for t in worker.test_tools}
-        if worker.record.spec.depends_on:
+        assert not {"Check", "CompleteSubStage"} & {t.name for t in sub.test_tools}
+        if sub.record.spec.depends_on:
             assert value.multi_agent.records[value.multi_agent.plans["parallel"]["task_refs"]["t0"]].state == "verified"
         with pytest.raises(PermissionError):
-            tool(worker, "EditTextFile", path="out/other.txt", content="illegal")
-        tool(worker, "EditTextFile", path=worker.record.spec.outputs[0], content="evidence")
-        submit_ready(worker, summary="Produced evidence")
+            tool(sub, "EditTextFile", path="out/other.txt", content="illegal")
+        tool(sub, "EditTextFile", path=sub.record.spec.outputs[0], content="evidence")
+        submit_ready(sub, summary="Produced evidence")
         with lock:
             running -= 1
     value.multi_agent.runner_factory = run
@@ -268,13 +281,13 @@ def test_bounded_queue_roles_dependencies_idempotency_and_tools(tmp_path):
         value._startup_cleanup.close()
 
 
-@pytest.mark.parametrize("fault", ["role", "cycle", "output", "dependency", "path"])
+@pytest.mark.parametrize("fault", ["profile", "cycle", "output", "dependency", "path"])
 def test_plan_validation_rejects_unsafe_work_before_start(tmp_path, fault):
     """Malformed plans never acquire a lease or leave partially admitted tasks."""
     value = parallel_agent(tmp_path)
     plan = parallel_plan()
-    if fault == "role":
-        plan["tasks"][0]["role"] = "unknown"
+    if fault == "profile":
+        plan["tasks"][0]["profile"] = "unknown"
     elif fault == "cycle":
         plan["tasks"][0]["depends_on"] = ["t4"]
     elif fault == "output":
@@ -295,15 +308,15 @@ def test_plan_validation_rejects_unsafe_work_before_start(tmp_path, fault):
 def test_cancel_retains_slot_and_late_result_is_rejected(agent):
     """Cancellation is acknowledged only after the actual runner has returned."""
     entered, release = threading.Event(), threading.Event()
-    def run(worker):
+    def run(sub):
         """Represent a network call that cannot be interrupted instantly."""
         entered.set()
         assert release.wait(4)
         with pytest.raises(PermissionError):
-            tool(worker, "SubmitTaskResult", summary="late")
+            tool(sub, "SubmitTaskResult", summary="late")
     service = agent.multi_agent
     service.runner_factory = run
-    service.submit({"plan_id": "cancel", "tasks": [{"id": "t", "instruction": "wait"}]})
+    service.submit({"plan_id": "cancel", "tasks": [{"task_ref": "t", "instruction": "wait"}]})
     assert entered.wait(3)
     service.cancel("cancel")
     assert service.status()["running"] == 1
@@ -315,54 +328,54 @@ def test_cancel_retains_slot_and_late_result_is_rejected(agent):
 
 
 def test_budget_and_constructor_failure_release_capacity(agent, monkeypatch):
-    """Logical budgets do not reset on retries; early errors cannot leak worker slots."""
+    """Logical budgets do not reset on retries; early errors cannot leak sub slots."""
     service = agent.multi_agent
-    service.settings.limits.worker_tool_calls = 1
+    service.settings.limits.sub_tool_calls = 1
     service.settings.limits.task_max_attempts = 3
-    def loop(worker):
+    def loop(sub):
         """Exhaust the tool budget on harmless reads."""
-        tool(worker, "CurrentTips")
-        tool(worker, "CurrentTips")
+        tool(sub, "CurrentTips")
+        tool(sub, "CurrentTips")
     service.runner_factory = loop
-    service.submit({"plan_id": "budget", "tasks": [{"id": "t", "instruction": "loop"}]})
+    service.submit({"plan_id": "budget", "tasks": [{"task_ref": "t", "instruction": "loop"}]})
     result = finish(service, "budget")
-    assert result["tasks"][0]["attempt"] == 1
+    assert result["tasks"][0]["sub_attempt"] == 1
     assert result["tasks"][0]["state"] == "needs_attention"
     assert service.status()["running"] == 0
     def broken(*args):
         """Fail before any runner cleanup object exists."""
         raise RuntimeError("construction failed")
-    monkeypatch.setattr("ucagent.core.multi_agent.super_agent.worker.WorkerSession", broken)
-    service.submit({"plan_id": "broken", "tasks": [{"id": "t", "instruction": "run"}]})
+    monkeypatch.setattr("ucagent.core.multi_agent.super_agent.sub.SubSession", broken)
+    service.submit({"plan_id": "broken", "tasks": [{"task_ref": "t", "instruction": "run"}]})
     result = finish(service, "broken")
-    assert result["tasks"][0]["attempt"] == 1
-    assert service.status()["metrics"]["worker_starts"] == 2
+    assert result["tasks"][0]["sub_attempt"] == 1
+    assert service.status()["metrics"]["sub_attempt_starts"] == 2
     assert "construction failed" in result["tasks"][0]["error"]
     assert service.status()["running"] == 0
 
 
-def test_default_work_volume_fuses_are_disabled_and_long_worker_finishes(tmp_path):
+def test_default_work_volume_fuses_are_disabled_and_long_sub_finishes(tmp_path):
     """Healthy tool use beyond the former count/deadline defaults reaches the Checker."""
     from ucagent.core.multi_agent.super_agent.contracts import Limits
     defaults = Limits()
-    assert defaults.worker_tool_calls == 0
-    assert defaults.worker_model_rounds == 0
-    assert defaults.worker_backend_turns == 0
-    assert defaults.worker_timeout_seconds == 0
-    assert defaults.supervisor_timeout_seconds == 0
+    assert defaults.sub_tool_calls == 0
+    assert defaults.sub_model_rounds == 0
+    assert defaults.sub_backend_turns == 0
+    assert defaults.sub_timeout_seconds == 0
+    assert defaults.super_timeout_seconds == 0
     assert defaults.planning_revisions == 0
 
     value = make_agent(tmp_path)
     service = value.multi_agent
-    def run(worker):
+    def run(sub):
         """Use more than the former 200-call allowance, then submit valid work."""
         for _ in range(205):
-            tool(worker, "CurrentTips")
-        tool(worker, "EditTextFile", path="out/result.md", content="Healthy long-running work")
-        submit_ready(worker, summary="Completed after 205 successful tool calls")
+            tool(sub, "CurrentTips")
+        tool(sub, "EditTextFile", path="out/result.md", content="Healthy long-running work")
+        submit_ready(sub, summary="Completed after 205 successful tool calls")
     service.runner_factory = run
     try:
-        service.submit({"plan_id": "long-healthy", "tasks": [{"id": "work", "instruction": "complete the output"}]})
+        service.submit({"plan_id": "long-healthy", "tasks": [{"task_ref": "work", "instruction": "complete the output"}]})
         result = finish(service, "long-healthy")
         assert result["plans"]["long-healthy"]["state"] == "completed", result
         record = next(iter(service.records.values()))
@@ -376,7 +389,7 @@ def test_default_work_volume_fuses_are_disabled_and_long_worker_finishes(tmp_pat
 def test_consecutive_tool_errors_open_recoverable_circuit_after_success_resets_streak(tmp_path):
     """A healthy call resets the error streak; only repeated failures stop the Sub."""
     from ucagent.core.multi_agent.super_agent.recovery import ExecutionCircuitOpen
-    from ucagent.core.multi_agent.super_agent.worker import BoundTool
+    from ucagent.core.multi_agent.super_agent.sub import BoundTool
     from ucagent.core.tools.uctool import EmptyArgs
 
     value = make_agent(tmp_path, limits={"tool_error_streak": 2})
@@ -389,15 +402,15 @@ def test_consecutive_tool_errors_open_recoverable_circuit_after_success_resets_s
                 raise RuntimeError("temporary tool failure")
             return {"ok": True}
     delegate = Delegate()
-    def run(worker):
+    def run(sub):
         """Drive real BoundTool accounting and leave the circuit to stop the attempt."""
         bound = BoundTool(name="FlakyTool", description="Test tool", args_schema=EmptyArgs,
-                          worker=worker, delegate=delegate, action="tool")
+                          sub=sub, delegate=delegate, action="tool")
         with pytest.raises(RuntimeError, match="temporary tool failure"):
             bound._run()
         delegate.failing = False
         assert bound._run() == {"ok": True}
-        assert worker.record.budget.failure_streaks["tool_failure"] == 0
+        assert sub.record.budget.failure_streaks["tool_failure"] == 0
         delegate.failing = True
         with pytest.raises(RuntimeError, match="temporary tool failure"):
             bound._run()
@@ -405,7 +418,7 @@ def test_consecutive_tool_errors_open_recoverable_circuit_after_success_resets_s
             bound._run()
     service.runner_factory = run
     try:
-        service.submit({"plan_id": "circuit", "tasks": [{"id": "t", "instruction": "exercise circuit"}]})
+        service.submit({"plan_id": "circuit", "tasks": [{"task_ref": "t", "instruction": "exercise circuit"}]})
         result = finish(service, "circuit")
         record = next(iter(service.records.values()))
         assert result["tasks"][0]["state"] == "needs_attention"
@@ -419,7 +432,7 @@ def test_consecutive_tool_errors_open_recoverable_circuit_after_success_resets_s
 
 
 @pytest.mark.parametrize("repair_succeeds", [True, False])
-def test_worker_circuit_gives_super_one_repair_turn(tmp_path, monkeypatch, repair_succeeds):
+def test_sub_circuit_gives_super_one_repair_turn(tmp_path, monkeypatch, repair_succeeds):
     """The Super sees the concrete failure before any external pause, with a bounded retry."""
     from langchain_core.messages import AIMessage
 
@@ -428,33 +441,33 @@ def test_worker_circuit_gives_super_one_repair_turn(tmp_path, monkeypatch, repai
     instructions = []
 
     def decide(context, turn):
-        """Use prior evidence to change the work assigned to the next worker."""
+        """Use prior evidence to change the work assigned to the next sub."""
         if context["workflow_complete"]:
             return AIMessage(content="Evidence accepted.")
         instruction = "Produce evidence"
         if turn == 2:
             feedback = context["previous_result"]
             task = feedback["tasks"][0]
-            assert feedback["automatic_recovery"]["task_id"] == task["task_id"]
+            assert feedback["automatic_recovery"]["sub_id"] == task["sub_id"]
             assert task["instruction"] == instruction
             assert task["execution_issue"]["diagnostic"]["observed"] == {"missing": "out/result.md"}
             instruction = "Write the missing out/result.md and check it"
         instructions.append(instruction)
         return AIMessage(content="", tool_calls=[{"name": "SubAgentTool", "id": f"dispatch-{turn}", "args": {
             "plan_id": f"plan-{turn}", "planning_token": context["planning_token"],
-            "tasks": [{"id": "worker", "instruction": instruction}]}}])
+            "tasks": [{"task_ref": "sub", "instruction": instruction}]}}])
 
     install_planner(value, monkeypatch, decide)
 
-    def run(worker):
+    def run(sub):
         """Stop at a repeated check unless the second plan can fix the evidence."""
         if len(instructions) == 2 and repair_succeeds:
-            tool(worker, "EditTextFile", path="out/result.md", content="Real evidence")
-            submit_ready(worker, summary="Wrote and verified the missing evidence")
+            tool(sub, "EditTextFile", path="out/result.md", content="Real evidence")
+            submit_ready(sub, summary="Wrote and verified the missing evidence")
         else:
             failure = {"failure_summary": {"repeat_failure_count": 1, "error_code": "EVIDENCE_MISSING",
                                            "observed": {"missing": "out/result.md"}}}
-            assert service.observe_checker_result(worker.record, failure)
+            assert service.observe_checker_result(sub.record, failure)
 
     service.runner_factory = run
     try:
@@ -484,7 +497,7 @@ def test_super_reports_stage_issue_and_delegates_in_the_same_turn(tmp_path, monk
             assert len(service.stage_issues()) == 1
             return AIMessage(content="", tool_calls=[{"name": "SubAgentTool", "id": "dispatch", "args": {
                 "plan_id": "work", "planning_token": context["planning_token"],
-                "tasks": [{"id": "worker", "instruction": "Produce evidence"}]}}])
+                "tasks": [{"task_ref": "sub", "instruction": "Produce evidence"}]}}])
         if context["workflow_complete"]:
             return AIMessage(content="Evidence accepted.")
         return AIMessage(content="", tool_calls=[{"name": "ReportStageIssue", "id": f"report-{turn}", "args": {
@@ -494,10 +507,10 @@ def test_super_reports_stage_issue_and_delegates_in_the_same_turn(tmp_path, monk
 
     install_planner(value, monkeypatch, decide)
 
-    def run(worker):
+    def run(sub):
         """Produce evidence for the original Checker after the advisory."""
-        tool(worker, "EditTextFile", path="out/result.md", content="Real evidence")
-        submit_ready(worker, summary="Wrote and verified the evidence")
+        tool(sub, "EditTextFile", path="out/result.md", content="Real evidence")
+        submit_ready(sub, summary="Wrote and verified the evidence")
 
     service.runner_factory = run
     try:
@@ -512,25 +525,25 @@ def test_super_reports_stage_issue_and_delegates_in_the_same_turn(tmp_path, monk
 
 def test_model_budget_and_submission_stop(agent):
     """Production middleware ends submitted graphs before another model call."""
-    from ucagent.core.multi_agent.super_agent.worker import WorkerSession
+    from ucagent.core.multi_agent.super_agent.sub import SubSession
     from ucagent.core.multi_agent.super_agent.service import TaskRecord
     from ucagent.core.multi_agent.super_agent.contracts import TaskSpec
     service = agent.multi_agent
     lease = service.driver.acquire("stage")
-    record = TaskRecord("p/t", TaskSpec(id="t", instruction="work"), "p", lease, False,
-                        service.settings.roles["worker"])
-    worker = WorkerSession(service, record)
-    middleware = ExecutionBudget(session=worker)
-    service.settings.limits.worker_model_rounds = 1
+    record = TaskRecord("p/t", TaskSpec(task_ref="t", instruction="work"), "p", lease, False,
+                        service.settings.profiles["default"])
+    sub = SubSession(service, record)
+    middleware = ExecutionBudget(session=sub)
+    service.settings.limits.sub_model_rounds = 1
     assert middleware.before_model({}, None) is None
-    with pytest.raises(RuntimeError, match="worker_model_rounds"):
+    with pytest.raises(RuntimeError, match="sub_model_rounds"):
         middleware.before_model({}, None)
     record.result = {"summary": "done"}
     assert middleware.before_model({}, None) == {"jump_to": "end"}
     service.driver.release(lease)
 
 
-def test_real_langchain_graph_uses_independent_worker_sessions(agent, monkeypatch):
+def test_real_langchain_graph_uses_independent_sub_sessions(agent, monkeypatch):
     """Run the actual LangChain graph with scripted model responses and real tools."""
     from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
     from langchain_core.messages import AIMessage
@@ -552,13 +565,13 @@ def test_real_langchain_graph_uses_independent_worker_sessions(agent, monkeypatc
     ]
     models = []
     def model_factory(*args, **kwargs):
-        """Allocate each worker/summary model separately like the provider factory."""
+        """Allocate each sub/summary model separately like the provider factory."""
         model = ScriptedModel(responses=responses)
         models.append(model)
         return model
     monkeypatch.setattr(backend_module, "get_chat_model", model_factory)
     monkeypatch.setattr(backend_module, "negotiate_openai_api_mode", lambda cfg, **kwargs: None)
-    agent.multi_agent.submit({"plan_id": "graph", "tasks": [{"id": "work", "instruction": "write evidence"}]})
+    agent.multi_agent.submit({"plan_id": "graph", "tasks": [{"task_ref": "work", "instruction": "write evidence"}]})
     result = finish(agent.multi_agent, "graph")
     assert result["plans"]["graph"]["state"] == "completed", result
     assert agent.multi_agent.records[agent.multi_agent.plans["graph"]["task_refs"]["work"]].rounds == 4
@@ -571,10 +584,10 @@ def test_human_review_and_resume_with_runtime_coordinator(tmp_path, monkeypatch)
     from ucagent.runtime.control.commands import CommandSession
     value = make_agent(tmp_path, stages=[stage("human", need_human_check=True, output_files=["out/result.md"])])
     install_planner(value, monkeypatch)
-    def run(worker):
+    def run(sub):
         """Produce evidence but leave human approval to the existing control surface."""
-        tool(worker, "EditTextFile", path="out/result.md", content="human evidence")
-        submit_ready(worker, summary="Ready for review")
+        tool(sub, "EditTextFile", path="out/result.md", content="human evidence")
+        submit_ready(sub, summary="Ready for review")
     value.multi_agent.runner_factory = run
     host = RuntimeHost(value, mode="service")
     host.attach_control("test")
@@ -603,7 +616,7 @@ def test_two_plans_share_capacity_and_output_ownership(tmp_path):
     entered, release = threading.Event(), threading.Event()
     lock = threading.Lock()
     running = peak = 0
-    def run(worker):
+    def run(sub):
         """Hold two running writers while a second plan is admitted."""
         nonlocal running, peak
         with lock:
@@ -612,8 +625,8 @@ def test_two_plans_share_capacity_and_output_ownership(tmp_path):
             if running == 2:
                 entered.set()
         assert release.wait(4)
-        tool(worker, "EditTextFile", path=worker.record.spec.outputs[0], content="evidence")
-        submit_ready(worker, summary="done")
+        tool(sub, "EditTextFile", path=sub.record.spec.outputs[0], content="evidence")
+        submit_ready(sub, summary="done")
         with lock:
             running -= 1
     value.multi_agent.runner_factory = run
@@ -654,28 +667,28 @@ def test_batch_gate_remains_in_same_stage(tmp_path):
     agent.plugins = []
     agent.message_echo = lambda *args, **kwargs: None
     runtime.manager.stages[0].do_set_hmcheck_needed(False)
-    settings = Settings.model_validate({"max_subagents": 1,
-        "roles": {"worker": {"system": "work", "agent": {"backend": {"key_name": "langchain"}}, "allowed_tools": []}}})
+    settings = Settings.model_validate({"max_parallel_subs": 1,
+        "profiles": {"default": {"system": "work", "agent": {"backend": {"key_name": "langchain"}}, "allowed_tools": []}}})
     service = MultiAgentService(agent, settings)
     agent.multi_agent = service
     observed = []
-    def run(worker):
+    def run(sub):
         """Consume the real batch feedback and repair the next required batch."""
         observed.append(runtime.manager.stage_index)
         runtime.gate.generated = ["a"]
-        checked = tool(worker, "Check")
+        checked = tool(sub, "Check")
         assert not checked["check_pass"] and checked["progress_summary"]["status"] == "batch_advanced"
-        assert worker.record.result is None and not worker.is_break()
+        assert sub.record.result is None and not sub.is_break()
         runtime.gate.generated = ["a", "b"]
-        tool(worker, "SetCurrentStageJournal", journal="Processed batch evidence")
-        assert submit_ready(worker, summary="batch ready")["submitted"]
+        tool(sub, "SetCurrentStageJournal", journal="Processed batch evidence")
+        assert submit_ready(sub, summary="batch ready")["submitted"]
     service.runner_factory = run
     try:
-        service.submit({"plan_id": "batch", "scope": "stage", "tasks": [{"id": "t", "instruction": "batch"}]})
+        service.submit({"plan_id": "batch", "scope": "stage", "tasks": [{"task_ref": "t", "instruction": "batch"}]})
         result = finish(service, "batch")
         assert result["plans"]["batch"]["state"] == "completed", json.dumps(result, indent=2, default=str)
-        assert observed == [0] and result["metrics"]["worker_starts"] == 1
-        assert result["tasks"][0]["attempt"] == 1
+        assert observed == [0] and result["metrics"]["sub_attempt_starts"] == 1
+        assert result["tasks"][0]["sub_attempt"] == 1
         assert runtime.manager.stage_index == 1
     finally:
         assert service.close(3)["closed"]
@@ -685,22 +698,22 @@ def test_batch_gate_remains_in_same_stage(tmp_path):
 def test_new_plan_id_cannot_refresh_exhausted_logical_budget(agent):
     """Renaming a failed delegation leaves the same target's model/tool/time budget spent."""
     service = agent.multi_agent
-    service.settings.limits.worker_tool_calls = 1
-    def run(worker):
+    service.settings.limits.sub_tool_calls = 1
+    def run(sub):
         """Consume the target budget without a successful result."""
-        tool(worker, "CurrentTips")
-        tool(worker, "CurrentTips")
+        tool(sub, "CurrentTips")
+        tool(sub, "CurrentTips")
     service.runner_factory = run
     first = None
     for name in ["first", "renamed"]:
-        service.submit({"plan_id": name, "tasks": [{"id": name, "instruction": "same target"}]})
+        service.submit({"plan_id": name, "tasks": [{"task_ref": name, "instruction": "same target"}]})
         result = finish(service, name)
         assert result["tasks"][0]["state"] == "needs_attention"
         if first is None:
             first = next(iter(service.records.values()))
     second = next(iter(service.records.values()))
     assert first.key not in service.records
-    assert service.status("first")["tasks"][0]["task_id"] == first.key
+    assert service.status("first")["tasks"][0]["sub_id"] == first.key
     assert first.budget is second.budget
     assert first.deadline == second.deadline
     assert first.calls == 3
@@ -708,12 +721,12 @@ def test_new_plan_id_cannot_refresh_exhausted_logical_budget(agent):
 
 def test_role_files_and_agent_settings_are_resolved_without_widening_policy(tmp_path):
     """Relative role prompts resolve in the workspace and model overrides cannot edit policy."""
-    from ucagent.core.multi_agent.super_agent.contracts import Role
+    from ucagent.core.multi_agent.super_agent.contracts import SubProfile
     (tmp_path / "role.md").write_text("custom role prompt")
-    cfg = Config({'common': {'agent': {'backend': {'key_name': 'langchain', 'langchain': {'clss': 'ucagent.core.backends.langchain.UCAgentLangChainBackend', 'args': {}}}}}, 'runtime_options': {'agent_mode': 'multi'}, 'agent_run': {'role': 'super'}, 'multi': {'super': {'delegation': {'max_subagents': 1}}, 'sub': {'roles': {'worker': {'system_file': 'role.md'}}}}})
-    assert load_settings(cfg, tmp_path).roles["worker"].system == "custom role prompt"
+    cfg = Config({'common': {'agent': {'backend': {'key_name': 'langchain', 'langchain': {'clss': 'ucagent.core.backends.langchain.UCAgentLangChainBackend', 'args': {}}}}}, 'runtime_options': {'agent_mode': 'multi'}, 'agent_run': {"agent_role": 'super'}, 'multi': {'super': {'delegation': {'max_parallel_subs': 1}}, 'sub': {'profiles': {'default': {'system_file': 'role.md'}}}}})
+    assert load_settings(cfg, tmp_path).profiles["default"].system == "custom role prompt"
     with pytest.raises(ValueError, match="write_dirs"):
-        Role(system='role', agent={'write_dirs': ['.']})
+        SubProfile(system='role', agent={'write_dirs': ['.']})
 
 
 def test_background_driver_survives_mcp_client_turn_and_host_shutdown(tmp_path, monkeypatch):
@@ -722,7 +735,7 @@ def test_background_driver_survives_mcp_client_turn_and_host_shutdown(tmp_path, 
     value = make_agent(tmp_path)
     install_planner(value, monkeypatch)
     entered, release = threading.Event(), threading.Event()
-    def run(worker):
+    def run(sub):
         """Retain a non-interruptible task until the test acknowledges cancellation."""
         entered.set()
         assert release.wait(5)
@@ -745,7 +758,7 @@ def test_background_driver_survives_mcp_client_turn_and_host_shutdown(tmp_path, 
 
 
 @pytest.mark.parametrize("use_skill", [False, True])
-def test_worker_skill_evidence_uses_original_stage_gate(tmp_path, use_skill):
+def test_sub_skill_evidence_uses_original_stage_gate(tmp_path, use_skill):
     """Skill-disabled tasks need no files; enabled tasks retain real list/read/check evidence."""
     if use_skill:
         skill = tmp_path / ".ucagent/skills/probe/SKILL.md"
@@ -754,25 +767,25 @@ def test_worker_skill_evidence_uses_original_stage_gate(tmp_path, use_skill):
     value = make_agent(tmp_path, stages=[stage("skill", skill_list=["probe"], output_files=["out/result.md"])],
                        config_overrides={"skill.use_skill": use_skill})
     seen = []
-    def run(worker):
+    def run(sub):
         """Exercise forced skill rejection first, then record only actual tool evidence."""
-        tool(worker, "EditTextFile", path="out/result.md", content="skill evidence")
-        names = {t.name for t in worker.test_tools}
+        tool(sub, "EditTextFile", path="out/result.md", content="skill evidence")
+        names = {t.name for t in sub.test_tools}
         if use_skill:
             assert "ListSkill" in names
-            if worker.record.attempt > 1:
-                tool(worker, "ListSkill")
-                tool(worker, "ReadTextFile", path=".ucagent/skills/probe/SKILL.md")
-                tool(worker, "Check")
-                tool(worker, "SetSkillUsage", skill_usage={"probe": {
+            if sub.record.sub_attempt > 1:
+                tool(sub, "ListSkill")
+                tool(sub, "ReadTextFile", path=".ucagent/skills/probe/SKILL.md")
+                tool(sub, "Check")
+                tool(sub, "SetSkillUsage", skill_usage={"probe": {
                     "list": True, "read": True, "use": False, "reason": "No applicable object in this stage"}})
-            seen.append(dict(worker.stage_manager.get_current_stage().skill_list))
+            seen.append(dict(sub.stage_manager.get_current_stage().skill_list))
         else:
             assert not names & {"ListSkill", "SetSkillUsage", "RunSkillScript"}
-        submit_ready(worker, summary="evidence ready")
+        submit_ready(sub, summary="evidence ready")
     value.multi_agent.runner_factory = run
     try:
-        value.multi_agent.submit({"plan_id": "skill", "tasks": [{"id": "t", "instruction": "work"}]})
+        value.multi_agent.submit({"plan_id": "skill", "tasks": [{"task_ref": "t", "instruction": "work"}]})
         result = finish(value.multi_agent, "skill")
         assert result["plans"]["skill"]["state"] == "completed", result
         if use_skill:
@@ -799,14 +812,14 @@ def test_managed_supervisor_stops_graph_after_plan_submission(tmp_path, monkeypa
             return 20
     value = make_agent(tmp_path, config_overrides={"common.agent.backend.key_name": "langchain"})
     planner = PlannerModel(responses=[AIMessage(content="", tool_calls=[{
-        "name": "SubAgentTool", "args": {"plan_id": "planned", "tasks": [{"id": "t", "instruction": "write"}]},
+        "name": "SubAgentTool", "args": {"plan_id": "planned", "tasks": [{"task_ref": "t", "instruction": "write"}]},
         "id": "plan"}]), AIMessage(content="All stage checks passed.")])
     monkeypatch.setattr(backend_module, "get_chat_model", lambda *args, **kwargs: planner)
     monkeypatch.setattr(backend_module, "negotiate_openai_api_mode", lambda cfg, **kwargs: None)
-    def run(worker):
-        """Satisfy the declared output through the delegated worker tools."""
-        tool(worker, "EditTextFile", path="out/result.md", content="delegated evidence")
-        submit_ready(worker, summary="delegated")
+    def run(sub):
+        """Satisfy the declared output through the delegated sub tools."""
+        tool(sub, "EditTextFile", path="out/result.md", content="delegated evidence")
+        submit_ready(sub, summary="delegated")
     value.multi_agent.runner_factory = run
     try:
         value.one_loop("Delegate the current stage")
@@ -822,8 +835,8 @@ def test_background_failure_is_nonzero_once_host_result(tmp_path):
     from ucagent.runtime.host import RuntimeHost
     value = make_agent(tmp_path, limits={"task_max_attempts": 1})
     release = threading.Event()
-    def run(worker):
-        """Fail a pending background worker after its admission operation has ended."""
+    def run(sub):
+        """Fail a pending background sub after its admission operation has ended."""
         assert release.wait(5)
         raise RuntimeError("business failure")
     value.multi_agent.runner_factory = run
@@ -831,7 +844,7 @@ def test_background_failure_is_nonzero_once_host_result(tmp_path):
     host.start()
     try:
         operation = host.operations.submit("test-plan", lambda ctx: value.multi_agent.submit({
-            "plan_id": "failed", "tasks": [{"id": "t", "instruction": "fail"}]}), model=True)
+            "plan_id": "failed", "tasks": [{"task_ref": "t", "instruction": "fail"}]}), model=True)
         host.operations.wait(operation["id"], 3)
         assert host.snapshot()["instance"] == "ready"
         release.set()

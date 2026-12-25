@@ -9,6 +9,7 @@ import re
 
 from ucagent.core.workspace.preparation import PICKER_SIMULATORS
 
+from ..workspace.launch_inputs import check_main_source
 from ..workspace.paths import cached_digest, file_revision, local_path
 
 
@@ -305,6 +306,45 @@ def _current_contract(workspace, layout, receipt, record, recorded_at):
                        **snapshot}, sort_keys=True)
 
 
+def latest_build_failure(workspace, layout, expected_options):
+    """Explain a missing package only from the most recent attempt with the same actual inputs."""
+    from .dut_build import _input_snapshot, build_diagnostic, build_paths
+
+    workspace = Path(workspace).resolve()
+    root, dut = layout["root"], layout["dut"]
+    results = local_path(workspace, (root / "results").relative_to(workspace).as_posix())
+    receipts = sorted(results.glob("build-*/build.json"), key=lambda path: path.lstat().st_mtime_ns, reverse=True)
+    for receipt in receipts:
+        if not receipt.is_file() or receipt.resolve() != receipt:
+            raise ValueError(f"构建回执路径异常，请核对 {receipt}。")
+        record = json.loads(receipt.read_bytes())
+        if not isinstance(record, dict):
+            raise ValueError(f"构建回执格式异常，请核对 {receipt}。")
+        if record.get("package") != f"dut/{dut}":
+            continue
+        options = record.get("options")
+        if (record.get("ok") is not False or record.get("workspace_origin") != workspace_origin(workspace)
+                or record.get("logs") != receipt.parent.relative_to(root).as_posix()
+                or record.get("cwd") != root.relative_to(workspace).as_posix()
+                or not isinstance(options, dict) or options.get("export_name") != layout["export_name"]
+                or record.get("top") != options.get("top") or record.get("source_changed") is not False):
+            return None
+        if expected_options is not None:
+            expected = {**expected_options, "top": expected_options.get("top") or layout["top"]}
+            if any(options.get(key) != value for key, value in expected.items()):
+                return None
+        if not all(isinstance(options.get(key), list) for key in ("filelist", "include_dirs")):
+            raise ValueError(f"构建回执的输入列表无效，请核对 {receipt}。")
+        sources, includes = build_paths(workspace, root, options["source_file"], options["filelist"],
+                                        options["include_dirs"], options["simulator"])
+        current = _input_snapshot(workspace, sources, includes, root)
+        if any(record.get(key) != value for key, value in current.items()):
+            return None
+        return {**build_diagnostic(workspace, receipt.parent, record),
+                "receipt": receipt.relative_to(root).as_posix()}
+    return None
+
+
 def validate_package_receipts(workspace, layout, *, recorded_at=None, expected_options=None):
     """Return explicit credit and checkable receipt references without upgrading legacy trust.
 
@@ -392,6 +432,7 @@ def validate_package_receipts(workspace, layout, *, recorded_at=None, expected_o
             continue
         try:
             contract = _current_contract(workspace, layout, receipt, record, recorded_at)
+            check_main_source(workspace, dut, record["options"]["source_file"])
             if expected_options is not None:
                 if record.get("path_format") != "workspace-relative":
                     raise ValueError(

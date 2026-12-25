@@ -142,7 +142,7 @@ def test_invalid_target_stops_real_initialization(tmp_path, monkeypatch, workflo
         VerifyAgent(
             workspace=str(tmp_path), dut_name="UnknownSuite", output="results",
             workflow_config_file=str(workflow.config_file), plugins=[loaded],
-            plugin_workflow=f"act4:{workflow_name}", template_context_factory=workflow.template_context_factory,
+            applications=[f"act4:{workflow_name}"], template_context_factory=workflow.template_context_factory,
             cfg_override=[{"common.agent.backend.key_name": "blank"}, {"skill.use_skill": skill_enabled}, {"common.agent.langfuse.enable": False}],
             no_embed_tools=True, no_history=True,
         )

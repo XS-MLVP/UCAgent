@@ -120,6 +120,10 @@ class VerifyApp(App):
         self._stream_capture.__enter__()
         self.query_one(ConsoleWidget).restore_state(self.frontend.tui_console_state)
         self.query_one(MessagesPanel).restore_state(self.frontend.tui_messages_state)
+        self._task_panel = self.query_one(TaskPanel)
+        self._status_bar = self.query_one(StatusBar)
+        self.refresh_panel()
+        self.set_interval(1.0, self.refresh_panel)
         self._runtime_timer = self.set_interval(0.1, self.refresh_runtime_state)
         self.query_one(ConsoleInput).focus_input()
 
@@ -146,6 +150,15 @@ class VerifyApp(App):
         if messages:
             self._messages_widget.append_message(messages)
 
+    def refresh_panel(self):
+        """Render a single set of statistics on both surfaces per tick."""
+        # Textual stops the app before removing children, but calls cleanup later.
+        if self._cleaned or not self.is_running:
+            return
+        panel = self.host.views.panel()
+        self._task_panel.update_snapshot(panel)
+        self._status_bar.update_snapshot(panel)
+
     def refresh_runtime_state(self):
         """Poll owned operations; detaching this view never changes their identities."""
         if (self._cleaned or not list(self.query("#running-commands"))
@@ -153,12 +166,13 @@ class VerifyApp(App):
             return
         self.console_output(self.frontend.completed_output())
         self.flush_console_output()
-        active = self.host.operations.list(active=True, details=False)
+        activity = self.host.views.activity()
+        active = activity["operations"]
         running = self.frontend.get_running_commands(active)
         self.daemon_cmds = self.frontend.get_background_commands(active)
         self.query_one(ConsoleInput).set_busy(bool(running))
         self.query_one(ConsoleInput).update_running_commands(running)
-        if self.host.snapshot()["instance"] in {"closing", "closed", "failed"}:
+        if activity["instance"] in {"closing", "closed", "failed"}:
             self.action_detach()
 
     def on_console_input_command_submitted(self, event):

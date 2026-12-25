@@ -194,12 +194,6 @@ def test_preparation_rejects_removed_app_flag():
                   "--workspace", "/target", "--dut", "DUT"])
 
 
-def test_retired_application_is_unavailable(tmp_path):
-    """Historical UnitTest documentation cannot be selected as an application."""
-    with pytest.raises(PluginError, match="unittest"):
-        resolve_task_configuration(str(tmp_path), "DUT", applications=["unittest"])
-
-
 @pytest.mark.parametrize("reference", [False, True])
 def test_business_digest_honors_explicit_application(tmp_path, monkeypatch, reference):
     """Fingerprinting must use the same CLI-selected application as actual task startup."""

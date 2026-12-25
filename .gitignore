@@ -208,3 +208,6 @@ cython_debug/
 .marscode/
 # Default project workspace
 /workspace/
+
+# Local planning documents
+/plans/

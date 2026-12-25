@@ -141,3 +141,77 @@ def verification_plan(root, dut, requirements):
         raise ValueError("没有任何 active 场景，本轮没有可执行的必测内容；"
                          "请至少把一条适用场景设为 active，并写明其激励、预期和判据。")
     return scenarios
+
+
+def matrix_cells(root, dut, scenarios, design):
+    """Resolve each stable matrix ID to one FG/FC/CK path, never by parsing a scenario name."""
+    layout = project_layout(root, dut, '.')
+    plan = read_spec(root / layout['verification_spec'], 'verification', dut)
+    groups, points, group_ids = {}, {}, set()
+    for group in design.get('behavior_groups', []):
+        if (not isinstance(group['id'], str) or not group['id'].strip() or group['id'] in group_ids
+                or not isinstance(group['requirements'], list) or not group['requirements']):
+            raise ValueError('behavior_groups 需使用唯一的非空 FG 标识，并列出所属 FC。')
+        group_ids.add(group['id'])
+        for key in group['requirements']:
+            if key in groups:
+                raise ValueError(f'behavior_groups: 功能点 {key} 只能归属一个 FG。')
+            groups[key] = group['id']
+    for point in design.get('checkpoints', []):
+        if point['id'] in points or point['requirement'] not in groups:
+            raise ValueError(f'checkpoints: {point["id"]} 重复或缺少 FG / FC 归属。')
+        points[point['id']] = point['requirement']
+
+    rows = plan.get('behavior_matrix')
+    if not isinstance(rows, list) or not rows:
+        raise ValueError('behavior_matrix 必须是非空列表。')
+    cells, seen = {}, set()
+    for index, row in enumerate(rows, 1):
+        if not isinstance(row, dict) or any(not isinstance(row.get(k), str) or not row[k].strip()
+                                            for k in ('id', 'scenario', 'checkpoint', 'outcome', 'status')):
+            raise ValueError(f'behavior_matrix 第 {index} 行需填写 id、scenario、checkpoint、outcome、status。')
+        key, scenario, point, status = (row[k] for k in ('id', 'scenario', 'checkpoint', 'status'))
+        if scenario not in scenarios or points.get(point) != scenarios[scenario]['requirement']:
+            raise ValueError(f'{key}: {scenario} 与 {point} 必须已声明且属于同一 FC。')
+        identity = (scenario, point, row['outcome'])
+        if key in cells or identity in seen:
+            raise ValueError(f'{key}: 矩阵 id 或同一场景、检查点下的 outcome 重复。')
+        if status not in {'planned', 'gap', 'na', 'out-of-domain'} or (
+                status == 'planned' and scenarios[scenario]['status'] != 'active'):
+            raise ValueError(f'{key}: planned 仅用于 active 场景，其余处置为 gap / na / out-of-domain。')
+        if status != 'planned' and not (isinstance(row.get('reason'), str) and row['reason'].strip()):
+            raise ValueError(f'{key}: {status} 需要非空 reason。')
+        cells[key] = {**row, 'group': groups[points[point]], 'requirement': points[point]}
+        seen.add(identity)
+    missing = (set(scenarios) - {r['scenario'] for r in rows}) | (set(points) - {r['checkpoint'] for r in rows})
+    if missing:
+        raise ValueError(f'behavior_matrix 缺少场景或 CK 的处置：{sorted(missing)[:12]}。')
+    active = {name for name, row in scenarios.items() if row['status'] == 'active'}
+    unplanned = active - {row['scenario'] for row in rows if row['status'] in ('planned', 'gap')}
+    if unplanned:
+        raise ValueError(f'active 场景需要 planned 单元或明确的 gap：{sorted(unplanned)[:12]}。')
+    return cells
+
+
+def coverage_targets(cells, requirements):
+    """Only planned behavior with an independent basis requires a measured coverage link."""
+    return {row['checkpoint'] for row in cells.values()
+            if row['status'] == 'planned' and requirements[row['requirement']]['basis'] == 'confirmed'}
+
+
+def compared_cells(cells, case):
+    """Accept only call-phase comparisons for the node's own planned obligations."""
+    call = case['phases'].get('call', {})
+    if (case['selftest'] or case['status'] not in {'PASS', 'FAIL', 'UNCERTAIN'}
+            or call.get('outcome') not in ('passed', 'failed')):
+        return {}
+    results = call.get('comparisons', {})
+    if not isinstance(results, dict):
+        raise ValueError('call.comparisons 必须是按矩阵 id 记录的比较结果。')
+    for key, result in results.items():
+        row = cells.get(key)
+        if not row or row['status'] != 'planned' or row['scenario'] not in case['scenarios']:
+            raise ValueError(f'ut_check({key!r}) 必须对应本节点 scenario 下的 planned 单元。')
+        if result != 'PASS' and not (result == 'FAIL' and call['outcome'] == 'failed' and case['status'] == 'FAIL'):
+            raise ValueError(f'ut_check({key!r}) 比较结果与 call 不符；功能比较失败必须保留 FAIL。')
+    return results

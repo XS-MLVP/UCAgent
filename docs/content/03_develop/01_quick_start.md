@@ -49,19 +49,32 @@ stage:
     task:
       - "使用 ReadTextFile 阅读 {PROJECT}/README.md 和 guide_doc/project_analysis_guide.md"
       - "用 {DOC_GEN_LANG} 撰写分析，通过 EditTextFile 写入 {OUT}/{PROJECT}_analysis.md"
-      - "使用 CountWords 核对字数，并用 SetCurrentStageJournal 记录阶段日志后调用 Complete"
-    reference_files:
+      - "用 CountWords 核对字数，调用 Check 并修复问题。通过后用 SetCurrentStageJournal 记录阶段日志，再调用 Complete"
+    reference_files: &analysis_inputs
       - "{PROJECT}/README.md"
       - "guide_doc/project_analysis_guide.md"
     output_files:
       - "{OUT}/{PROJECT}_analysis.md"
     checker:
+      - name: analysis_inputs_check
+        clss: "my_checkers.RequiredInputsChecker"
+        args:
+          files: *analysis_inputs
       - name: word_count_check
         clss: "my_checkers.WordCountChecker"
         args:
           file_path: "{OUT}/{PROJECT}_analysis.md"
           word_min: 500
           word_max: 2000
+      - name: required_sections_check
+        clss: "my_checkers.RequiredSectionsChecker"
+        args:
+          file_path: "{OUT}/{PROJECT}_analysis.md"
+          required_sections: [项目基本信息, 功能概述, 技术特性, 使用场景, 分析总结]
+      - name: markdown_format_check
+        clss: "my_checkers.MarkdownFormatChecker"
+        args:
+          file_path: "{OUT}/{PROJECT}_analysis.md"
 ```
 
 字段说明：
@@ -78,13 +91,22 @@ stage:
 
 ## 3. 提供工具
 
-示例中的 `my_tools.CountWords` 可以直接导入和无参实例化。编写自己的工具时，继承 `UCTool`，用 Pydantic `BaseModel` 定义参数，并在 `_run` 中实现工具的功能。
+示例中的 `my_tools.CountWords` 可以直接导入并无参实例化。编写自己的工具时，继承 `UCTool`，用 Pydantic `BaseModel` 定义参数，并在 `_run` 中实现具体逻辑。
 
 先参考[定制工具](05_customize.md)中的完整实现，验证本地调用和 MCP schema 转换，再在 `ex_tools` 中注册。只调整任务和文档规范时，可以使用已有工具，无需新建工具类。
 
 ## 4. 定义验收
 
-示例按配置和指导文档要求编写中文分析。`WordCountChecker` 验收 500–2000 字，字数按中文字符和英文单词的总和计算。需要检查标题或其他业务规则时，再添加对应 Checker，例如 Mini 中的 `RequiredSectionsChecker`。
+本例按 `guide_doc/project_analysis_guide.md` 编写中文分析。指导文档告诉模型怎样写，下面四个 Checker 决定哪些错误会被自动拦截：
+
+| Checker | 验收条件 |
+| --- | --- |
+| `RequiredInputsChecker` | 两份必读资料都存在、可读且非空。`*analysis_inputs` 复用上面的 `reference_files` 列表。 |
+| `WordCountChecker` | 中文字符和英文单词合计 500–2000 个。 |
+| `RequiredSectionsChecker` | 五个指定的二级标题按顺序各出现一次。缺少「技术特性」时，即使字数达标也会返回 `REQUIRED_SECTIONS_INVALID`。 |
+| `MarkdownFormatChecker` | 逐行拒绝字面量 `\n`，包括代码块中的示例。 |
+
+这些检查不判断一级标题或内容是否准确。验收时还要对照 README 核实技术描述。
 
 自定义 Checker 必须验证真实产物，在失败时说明位置、期望条件和修复动作。完整可用的文件存在性检查示例见[自定义 Checker](07_checkers.md)，不要用无条件返回 `True` 的占位实现验收阶段。
 
@@ -94,25 +116,29 @@ stage:
 
 - `SKILL.md` 第一行必须是 `---`，frontmatter 至少含 `name` 和 `description`；
 - 脚本放在 `scripts/`，通过 `RunSkillScript` 执行；
-- `RunSkillScript` 为 Python 脚本准备与当前 UCAgent 一致的导入路径。脚本可用 `load_runtime_config(workspace)` 读取已解析的运行配置；
-- 启用技能且阶段的 `skill_list` 非空时，`Complete` 默认要求技能使用记录；设置 `force_use_skill: false` 可将技能设为可选。技能关闭或目录不存在时，阶段仍应能用普通工具和 Checker 完成。
+- `RunSkillScript` 会为 Python 脚本自动配置与当前 UCAgent 一致的导入路径。脚本可用 `load_runtime_config(workspace)` 读取已解析的运行配置；
+- 启用技能后，阶段启动时会检查 `skill_list` 中每项对应的目录和 `SKILL.md`。默认情况下，缺少任意一项都会阻止启动，`Complete` 也会校验技能使用记录；
+- 如果技能只提供辅助说明，可设置 `force_use_skill: false`，这样即使技能缺失也会跳过。关闭技能后，阶段会退回普通工具和 Checker 来完成，详见[技能配置与验证](../02_usage/08_skill.md)。
 
 ## 6. 启动自定义工作流
 
-先完成[源码安装](../01_start/00_installation.md#路径-b源码安装)，并按[直接使用](../02_usage/01_direct.md#1-配置模型)配置 LangChain 模型。保存 `quickstart.yaml` 后，从仓库根目录执行：
+完成[源码安装](../01_start/00_installation.md#路径-b源码安装)和[模型连接](../01_start/00_installation.md#3-配置模型后端)。保存 `quickstart.yaml` 后，在仓库根目录执行下列命令。新练习使用空工作区；若目录已存在，换一个名字。
 
 ```bash
 cd examples/MiniWorkflow
-make test
-mkdir -p quickstart_workspace
+mkdir quickstart_workspace
 cp -r Calculator quickstart_workspace/
 cd quickstart_workspace
 PYTHONPATH=.. python3 ../../../ucagent.py . Calculator \
   --config ../quickstart.yaml \
   --guide-doc-path ../guide_doc/ \
-  --backend langchain --tui --loop
+  --backend opencode --tui
 ```
 
-在仓库中，`make test` 装配的是自带的 `mini.yaml`，验证示例工具、Checker 和 Markdown 格式检查。后面的 `ucagent` 命令才加载新建的 `quickstart.yaml`。`PYTHONPATH=..` 让工作区外的 `my_tools` 和 `my_checkers` 可导入；`--guide-doc-path` 把指导文件带入工作区。分析文档生成在 `quickstart_workspace/documents/Calculator_analysis.md`。
+`PYTHONPATH=..` 让 Python 能导入上一级目录的 `my_tools` 和 `my_checkers`。`--guide-doc-path` 把指导文件带入工作区。这里先不加 `--loop`，在 TUI 底部逐条输入：
 
-启动后，可用 `task_status`、`current_tips` 和 `tool_list` 查看进度和工具。`Check` 可用于预检；记录阶段日志后，用 `Complete` 执行最终验收。两阶段配置和外部 Code Agent 的连接方式见 [Mini 示例](08_mini_example.md)。
+1. `task_status`：确认只有一个阶段 `analyze_project`。若有两个阶段，核对 `--config`。仓库中的 `make test` 检查的是自带的 `mini.yaml`。
+2. `list_checkers`：确认本阶段加载了第 4 节的四个 Checker。再用 `tool_list CountWords` 检查自定义工具。
+3. `loop`：让模型读取资料、撰写分析并调用 `Check`。预检通过后，Agent 记录阶段日志并调用 `Complete`。
+
+待 `task_status` 显示阶段已完成，用编辑器打开当前工作目录下的 `documents/Calculator_analysis.md`，对照 README 检查五个章节。若要新增第二个阶段复用分析结果，参见 [Mini 示例](08_mini_example.md)。

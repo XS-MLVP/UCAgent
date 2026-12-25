@@ -9,7 +9,7 @@ Markdown 排版契约：本技能生成、维护或展示的任何 Markdown 中�
 
 本技能用于维护 `.formal_records.yaml` 中的 `summary` 字段。
 
-本阶段的唯一事实来源是 `.formal_records.yaml.summary`。
+核对本次 `tests/avis.log`、`tests/avis/fanin.rep` 和 `.formal_records.yaml` 中的规格及缺陷记录，按 `guide_doc/formal_summary.md` 填写结论。
 
 核心规则：
 1. 禁止直接编辑 `05_{DUT}_formal_summary.md`
@@ -60,6 +60,5 @@ summary:
 
 写入约束：
 
-- `summary` 填写判断、局限与高严重度缺陷；属性数量、已记录的属性结果和 COI 数值由工作流整理到报告中。缺少数据时在结论注明，不能将超时或未执行记为通过。
-- `severe_bugs[]` 仅记录高严重度问题，普通提示或待确认项不要混入这里。
-- `checker_link` 应指向可定位的 checker 名称或断言标识，避免只写“见日志”。
+- `summary` 填写判断、局限与高严重度缺陷；属性数量、证明结果和 COI 数值由工作流从当前规格与工具报告中提取。证据缺失或过期时，先重新完成证明、分析和覆盖率检查。
+- `severe_bugs[]` 中每项 `HIGH` 缺陷各写一次，`bug_id` 和 `checker_link` 分别填写 `bugs` 中对应的 `id` 和 `property`。没有高严重度缺陷时填 `[]`。

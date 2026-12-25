@@ -15,7 +15,7 @@ from ucagent.interfaces.cli.arguments import get_args
 from ucagent.interfaces.cli.options import parse_launch_options
 from ucagent.launcher.plan import LaunchRequest
 from ucagent.launcher.preparation import prepare_launch
-from ucagent.util.config import Config, get_config, LAUNCH_CONFIG
+from ucagent.util.config import Config, build_runtime_config, get_config, LAUNCH_CONFIG
 
 
 def config_with_scopes():
@@ -54,23 +54,20 @@ def test_scopes_inherit_by_field_without_sharing_mutable_values():
     assert cfg.get_value("multi.super.agent.openai.model_name") == "super"
 
 
-def test_resolved_config_preserves_independent_template_values():
-    """Resolving again keeps task template values as an independent dictionary."""
-    prepared = resolve_agent_config(config_with_scopes()).un_freeze()
-    prepared._temp_cfg = {"DUT": "Adder", "OUT": "unit_test", "EXTRA": ["original"]}
-    prepared.freeze()
-
-    resolved = resolve_agent_config(prepared)
-
-    assert isinstance(resolved._temp_cfg, dict)
-    assert resolved._temp_cfg.get("DUT") == "Adder"
-    assert resolved._temp_cfg.get("OUT") == "unit_test"
-    assert resolved._temp_cfg is not prepared._temp_cfg
-    resolved._temp_cfg["EXTRA"].append("runtime")
-    assert prepared._temp_cfg["EXTRA"] == ["original"]
+def test_resolved_template_values_survive_execution_scope_changes():
+    """Agent construction and sub profiles must preserve independent, usable task paths."""
+    cfg = config_with_scopes()
+    cfg._temp_cfg = {"DUT": "Block", "OUT": "design"}
+    parent = resolve_agent_config(cfg, "super")
+    child = resolve_agent_config(parent, "sub")
+    for resolved in (parent, child):
+        snapshot = build_runtime_config(resolved)
+        assert (snapshot["DUT"], snapshot["OUT"]) == ("Block", "design")
+    child.get_value("_temp_cfg")["OUT"] = "scratch"
+    assert parent.get_value("_temp_cfg") == cfg._temp_cfg == {"DUT": "Block", "OUT": "design"}
 
 
-def test_role_and_child_process_preserve_sparse_parent_overrides(tmp_path, monkeypatch):
+def test_profile_and_child_process_preserve_sparse_parent_overrides(tmp_path, monkeypatch):
     """Child files override inherited declarations while untouched descendant values survive."""
     monkeypatch.setenv("HOME", str(tmp_path))
     parent = resolve_agent_config(config_with_scopes(), "global")
@@ -85,13 +82,13 @@ def test_role_and_child_process_preserve_sparse_parent_overrides(tmp_path, monke
     assert resolved.agent.openai.model_name == "super"
     assert resolved.agent.cmd_timeout == 7  # The Super scope remains more specific than common.
     assert resolved.agent.conversation_summary.max_keep_msgs == 40
-    worker = resolve_agent_config(resolved, "sub", role_agent={
+    sub = resolve_agent_config(resolved, "sub", profile_agent={
         "openai": {"model_name": "reviewer"}, "rate_limiter": {"enabled": False}})
-    assert worker.agent.openai.model_name == "reviewer"
-    assert worker.agent.openai.openai_api_key == "test-only-shared"
-    assert worker.agent.session.yield_timeout_seconds == 4
-    assert not worker.agent.rate_limiter.enabled
-    assert worker.agent.conversation_summary.max_keep_msgs == 0
+    assert sub.agent.openai.model_name == "reviewer"
+    assert sub.agent.openai.openai_api_key == "test-only-shared"
+    assert sub.agent.session.yield_timeout_seconds == 4
+    assert not sub.agent.rate_limiter.enabled
+    assert sub.agent.conversation_summary.max_keep_msgs == 0
 
 
 @pytest.mark.parametrize("scope", ["single", "global", "super", "sub"])
@@ -113,10 +110,10 @@ def test_connection_and_provider_override_in_layer_order():
     assert parent.agent.openai.openai_api_base == "https://super.invalid/v1"
     assert resolve_agent_config(parent, "sub").agent.openai.openai_api_base == "https://super.invalid/v1"
     cfg.set_value("multi.sub.agent.model_type", "anthropic")
-    cfg.set_value("multi.sub.agent.connection", {"model_name": "worker", "api_base": "https://sub.invalid"})
-    worker = resolve_agent_config(cfg, "sub")
-    assert worker.agent.anthropic.model_name == "worker"
-    assert worker.agent.anthropic.base_url == "https://sub.invalid"
+    cfg.set_value("multi.sub.agent.connection", {"model_name": "sub", "api_base": "https://sub.invalid"})
+    sub = resolve_agent_config(cfg, "sub")
+    assert sub.agent.anthropic.model_name == "sub"
+    assert sub.agent.anthropic.base_url == "https://sub.invalid"
 
 
 @pytest.mark.parametrize("field,value", [
@@ -134,7 +131,7 @@ def test_invalid_execution_fields_fail_before_runtime(field, value):
 
 @pytest.mark.parametrize("scope,patch", [
     ("single", {"policy": {}}), ("multi.super", {"unknown": True}),
-    ("multi.sub", {"delegation": {"max_subagents": 2}}),
+    ("multi.sub", {"delegation": {"max_parallel_subs": 2}}),
     ("multi.global", {"policy": {"unknown": 1}, "launch_profiles": {"standard": {}}}),
 ])
 def test_scope_ownership_is_validated_even_when_inactive(scope, patch):
@@ -187,8 +184,8 @@ def test_profile_transport_keeps_omitted_values_and_targeted_child_settings():
         "multi.super.launch.loop": False, "multi.super.launch.exit_on_completion": False,
         "skill.use_skill": False}
     assert profile.describe()["backend"] is None
-    assert profile.describe()["max_subagents"] is None
-    req = {"role": "super", "profile": profile.model_dump(exclude_unset=True),
+    assert profile.describe()["max_parallel_subs"] is None
+    req = {"agent_role": "super", "profile": profile.model_dump(exclude_unset=True),
            "task_id": "task", "client_id": "client", "workspace_id": "ws", "instruction": "work",
            "backend": "opencode", "loop": True, "no_embed_tools": True,
            "execution_config": {"layers": [{"source": "parent.yaml", "kind": "file",
@@ -233,7 +230,7 @@ def test_sub_roles_own_trace_clients_and_tool_limits(tmp_path, monkeypatch):
     from unittest.mock import Mock
     from test_multi_agent import parallel_agent, finish, tool
 
-    clients, workers = {}, []
+    clients, subs = {}, []
 
     def client_factory(**options):
         """Record independent exporters without connecting to a tracing service."""
@@ -246,34 +243,34 @@ def test_sub_roles_own_trace_clients_and_tool_limits(tmp_path, monkeypatch):
     monkeypatch.setattr("langfuse.Langfuse", client_factory)
     monkeypatch.setattr("ucagent.core.agent.construction.Langfuse", client_factory)
     monkeypatch.setattr("langfuse.langchain.CallbackHandler", Mock())
-    roles = {name: {"system": name, "agent": {"backend": {"key_name": "langchain"}, "langfuse": {"public_key": name}}}
+    profiles = {name: {"system": name, "agent": {"backend": {"key_name": "langchain"}, "langfuse": {"public_key": name}}}
              for name in ("author", "reviewer")}
-    agent = parallel_agent(tmp_path, count=2, roles=roles, config_overrides={
+    agent = parallel_agent(tmp_path, count=2, profiles=profiles, config_overrides={
         "common.agent.langfuse.enable": True,
         "multi.sub.agent.langfuse": {"enable": True, "secret_key": "fixture-only", "base_url": "https://trace.invalid"},
         "multi.sub.agent.call_time_out": 37, "multi.sub.agent.tool_block_log_count": 4})
 
-    def work(worker):
+    def work(sub):
         """Complete actual file artifacts using the role's bound tools."""
-        workers.append(worker)
-        tool(worker, "EditTextFile", path=worker.record.spec.outputs[0], content="evidence")
-        tool(worker, "SubmitTaskResult", summary="Wrote required evidence")
+        subs.append(sub)
+        tool(sub, "EditTextFile", path=sub.record.spec.outputs[0], content="evidence")
+        tool(sub, "SubmitTaskResult", summary="Wrote required evidence")
 
     agent.multi_agent.runner_factory = work
     try:
         assert not agent.langfuse_enable
         agent.multi_agent.submit({"plan_id": "tracing", "scope": "task", "tasks": [
-            {"instruction": "write", "role": role, "outputs": [f"out/{i}.txt"], "contract": f"c{i}"}
+            {"instruction": "write", "profile": role, "outputs": [f"out/{i}.txt"], "contract": f"c{i}"}
             for i, role in enumerate(("author", "reviewer"))]})
         result = finish(agent.multi_agent, "tracing")
         assert result["plans"]["tracing"]["state"] == "completed", result
         assert set(clients) == {"author", "reviewer"}
-        assert len(workers) == 2
-        for worker in workers:
-            edit = next(t.delegate for t in worker.test_tools if t.name == "EditTextFile")
+        assert len(subs) == 2
+        for sub in subs:
+            edit = next(t.delegate for t in sub.test_tools if t.name == "EditTextFile")
             assert edit.call_time_out == 37
             assert edit.block_log_count == 4
-            assert all(t.call_time_out == 37 and t.block_log_count == 4 for t in worker.test_tools)
+            assert all(t.call_time_out == 37 and t.block_log_count == 4 for t in sub.test_tools)
         for client in clients.values():
             client.shutdown.assert_called_once()
     finally:
@@ -318,9 +315,9 @@ def test_target_config_inherits_parent_common_without_masking_child_workflow(tmp
     assert super_cfg.agent.backend.key_name == "codex"
     assert super_cfg.agent.openai.model_name == "parent-model"
     assert super_cfg.agent.cmd_timeout == 31
-    worker = resolve_agent_config(super_cfg, "sub")
-    assert worker.agent.openai.model_name == "parent-model"
-    assert worker.agent.cmd_timeout == 31
+    sub = resolve_agent_config(super_cfg, "sub")
+    assert sub.agent.openai.model_name == "parent-model"
+    assert sub.agent.cmd_timeout == 31
     row = next(row for row in explain_agent_config(super_cfg)["fields"] if row["field"] == "agent.openai.model_name")
     assert row["source"] == str(parent_file)
 
@@ -330,3 +327,19 @@ def test_shared_checker_circuit_rejects_invalid_startup_limits(threshold):
     """The shared circuit retains the strict range previously enforced for delegation."""
     with pytest.raises(ValueError, match="checker_repeat_failures"):
         validate_scopes(Config({"vmanager": {"checker_repeat_failures": threshold}}))
+
+
+@pytest.mark.parametrize("path,value", [
+    ("multi.sub.roles", {}),
+    ("multi.super.delegation.default_role", "worker"),
+    ("multi.super.delegation.max_subagents", 2),
+    ("multi.super.prompts.supervisor", "Plan work"),
+    ("multi.sub.prompts.worker", "Execute work"),
+    ("agent_run.role", "super"),
+])
+def test_superseded_multi_names_fail_instead_of_being_silently_ignored(path, value):
+    """Removed configuration names cannot appear accepted while canonical defaults run."""
+    cfg = config_with_scopes()
+    cfg.set_value(path, value)
+    with pytest.raises(ValueError):
+        validate_scopes(cfg)

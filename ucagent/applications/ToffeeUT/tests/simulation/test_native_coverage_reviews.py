@@ -123,7 +123,7 @@ def handoff(native_review, publish_full):
         checker = ToffeeUTChecker(phase, dut="Block")
         checker.workspace = workspace
         stages.append(SimpleNamespace(name=phase, checker=[checker], is_reached=lambda: True,
-                                      is_skipped=lambda: False))
+                                      is_skipped=lambda: False, is_completed=lambda: False))
     work = StageWork(workspace, "Block")
     hook = ToffeeUTHandoff()
     manager = SimpleNamespace(stages=stages, stage_index=1, stage_work=work,
@@ -447,7 +447,7 @@ def test_compact_groups_cover_all_and_only_the_location_zero_sets(native_review)
             key: before[metric][key] for key in ("state", "found", "hit", "coverage", "uncovered")}
     assert audit_project(native_review["workspace"], "Block", phase="line_coverage")["ok"]
     report = delivery_data(native_review["workspace"], "Block", "ut_project")
-    assert "not a hardware verdict" in render_summary(report)
+    assert "不是硬件验收结论" in render_summary(report)
 
 
 def test_unreviewed_metrics_are_counted_independently(native_review):

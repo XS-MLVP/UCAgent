@@ -8,6 +8,7 @@ import re
 from .report_index import CASE_CLASSIFICATIONS, case_id, case_reports, case_slug
 from .report_documents import (FOLLOWUP_FILES, FOLLOWUP_OUTPUTS, case_fix_outcome, case_log, case_result, reader_report,
                                validate_case_links, validate_reader_layout)
+from .waveform_views import replay_files, view_urls
 from ..workspace.paths import cached_digest, direct_path as _direct, local_path, write_once
 from ..simulation.pytest_runner import archived_run
 
@@ -173,12 +174,13 @@ def verify_origin_files(workspace, report, origin):
     folder = report.parent
     files = origin['files']
     _verify_files(workspace, folder, files)
-    if any(p.name not in files.keys() | FOLLOWUP_FILES or p.is_symlink() or not p.is_file() for p in folder.iterdir()):
+    allowed = files.keys() | FOLLOWUP_FILES | replay_files(folder.name)
+    if any(p.name not in allowed or p.is_symlink() or not p.is_file() for p in folder.iterdir()):
         raise ValueError(f'{folder.name}：CASE 目录含无关文件或链接；机器回执只保留在 results/，'
                          '请移走这些内容后再验收。')
     prose = report.read_text(encoding='utf-8')
     validate_reader_layout(prose.strip())
-    validate_case_links(prose, files, 'original.log')
+    validate_case_links(prose, files, 'original.log', viewers=view_urls(folder.relative_to(Path(workspace).resolve()), files))
 
 
 def read_origin(workspace, project, report, *, verify_files=True):
@@ -219,9 +221,11 @@ def read_publication(workspace, project, original, row, node, action):
     """Check a publication record without depending on scratch files or trusting prose."""
     path = publication_path(workspace, project, original, row, node, action)
     folder = case_folder(workspace, project, original, row)
+    replays = replay_files(folder.name)
     if not path.exists():
         # No follow-up yet is normal; reader files without their receipt are not a fresh CASE.
-        if Path(row['path']).name != 'report.md' or not any((folder / name).exists() for name in FOLLOWUP_OUTPUTS[action]):
+        expected = FOLLOWUP_OUTPUTS[action] if action == 'fix' else (*FOLLOWUP_OUTPUTS[action], *replays)
+        if Path(row['path']).name != 'report.md' or not any((folder / name).exists() for name in expected):
             return None
     data = _read_record(path, action)
     if data['case_identity'] != _identity(project, original, row['path'], node):
@@ -238,7 +242,10 @@ def read_publication(workspace, project, original, row, node, action):
         prose = (folder / name).read_text(encoding='utf-8')
         if name == 'report.md':
             validate_reader_layout(prose.strip())
-        validate_case_links(prose, names, logfile)
+            captures = names - replays
+        else:
+            captures = names & replays if action == 'reproduce' else set()
+        validate_case_links(prose, names, logfile, viewers=view_urls(folder.relative_to(Path(workspace).resolve()), captures))
     execution, decision = data['execution'], data['decision']
     error = f'{path}：{node} 的结论、运行或日志不一致。'
     if (not all(isinstance(execution.get(k), dict) and execution[k].keys() == {node}

@@ -8,27 +8,9 @@
 <link rel="stylesheet" href="/static/share/ucagent-shell.css">
 <script src="/static/share/stage-view.js"></script>
 <script src="/static/share/console-view.js"></script>
-<script>
-(function(){
-  var CH='ucagent-dashboard';
-  var bc=typeof BroadcastChannel!=='undefined'?new BroadcastChannel(CH):null;
-  var _overlay=null;
-  function showSuperseded(){
-    if(_overlay)return;
-    _overlay=document.createElement('div');
-    _overlay.style.cssText='position:fixed;inset:0;z-index:99999;background:rgba(15,17,23,.96);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;font-family:monospace;';
-    _overlay.innerHTML='<div style="font-size:22px;color:#f87272;">&#9888; Dashboard opened in another tab</div>'
-      +'<div style="color:#6b7280;font-size:13px;">This tab has been superseded. Close it or</div>'
-      +'<button onclick="location.reload()" style="padding:8px 22px;background:#4f8ef7;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:14px;">Reactivate this tab</button>';
-    document.body?document.body.appendChild(_overlay):document.addEventListener('DOMContentLoaded',function(){document.body.appendChild(_overlay)});
-  }
-  if(bc){
-    bc.onmessage=function(e){if(e.data==='opened')showSuperseded();};
-    bc.postMessage('opened');
-    window.addEventListener('beforeunload',function(){bc.close();});
-  }
-})();
-</script>
+<link rel="stylesheet" href="/static/share/agents.css">
+<script src="/static/share/agents.js" defer></script>
+<script src="/static/share/attention.js" defer></script>
 <style>
 :root{--bg:#0f1117;--bg2:#1a1d25;--bg3:#22262f;--bg4:#2a2e3a;
       --border:#2e3340;--text:#c8cdd6;--text-dim:#6b7280;--text-bright:#e8ecf2;
@@ -261,7 +243,6 @@ html[data-theme="light"] #console-output-wrap.sub-workspace-mode{background:line
 #runtime-status-badge{font-size:10px;white-space:nowrap;padding:2px 7px;border-radius:10px;border:1px solid var(--border);color:var(--text-dim)}
 #runtime-status-badge.busy{border-color:var(--red);color:var(--red)}
 #runtime-status-badge.idle{border-color:var(--green);color:var(--green)}
-#runtime-status-badge.tui{border-color:var(--accent);color:var(--accent)}
 #runtime-running{display:none;align-items:center;gap:6px;padding:2px 8px;font-size:11px;color:var(--text-dim);border-bottom:1px solid var(--border);background:var(--bg2);min-height:22px}
 #runtime-running.visible{display:flex}
 #runtime-running-label{white-space:nowrap;opacity:.7}
@@ -352,39 +333,15 @@ textarea#edit-content{flex:1;background:var(--bg);color:var(--text);border:none;
 #view-body .stage-file-container,#view-body .stage-content-section,#view-body .stage-diff-section{min-height:0;min-width:0}
 #view-body .stage-toggle-bar{flex-shrink:0}
 #view-body .view-wrap{min-height:0;min-width:0}
-#view-body #view-pre{min-width:0}
-#view-body,#view-pre,#view-md,#view-body .stage-diff-section{overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--text-dim) var(--bg)}
-/* ── view with line numbers ── */
-.view-wrap{display:flex;height:100%;overflow:hidden;border-radius:var(--radius);background:var(--bg)}
-.view-gutter{background:var(--bg2);color:var(--text-dim);font-family:var(--mono);font-size:12px;line-height:1.6;padding:12px 8px;text-align:right;user-select:none;overflow:hidden;min-width:42px;border-right:1px solid var(--border);white-space:pre;flex-shrink:0}
-#view-pre{flex:1;font-family:var(--mono);font-size:12px;line-height:1.6;padding:12px;white-space:pre;overflow:auto;background:var(--bg);color:var(--text);margin:0;min-height:0}
-#view-frame{width:100%;height:100%;border:none;background:#fff}
-#view-img{max-width:100%;max-height:540px;display:block;margin:auto}
-/* ── markdown render ── */
-#view-md{padding:16px 20px;overflow:auto;height:100%;color:var(--text);font-size:13px;line-height:1.8;box-sizing:border-box}
-#view-md h1,#view-md h2,#view-md h3,#view-md h4{color:var(--text-bright);margin:18px 0 8px;padding-bottom:4px}
-#view-md h1,#view-md h2{border-bottom:1px solid var(--border)}
-#view-md p{margin:6px 0}
-#view-md code{background:var(--bg3);border-radius:3px;padding:1px 5px;font-family:var(--mono);font-size:12px}
-#view-md pre{background:var(--bg3);border-radius:var(--radius);padding:12px;overflow:auto;margin:8px 0}
-#view-md pre code{background:none;padding:0}
-#view-md details.md-yaml-block{background:var(--bg3);border:1px solid var(--border);border-radius:var(--radius);margin:8px 0;overflow:hidden}
-#view-md details.md-yaml-block>summary{color:var(--text-dim);cursor:pointer;font-family:var(--mono);font-size:12px;font-weight:600;padding:7px 12px;user-select:none}
-#view-md details.md-yaml-block>summary:hover{color:var(--text-bright)}
-#view-md details.md-yaml-block>pre{border-radius:0;border-top:1px solid var(--border);margin:0}
-#view-md a{color:var(--accent)}
-#view-md blockquote{border-left:3px solid var(--border);padding-left:12px;color:var(--text-dim);margin:8px 0}
-#view-md table{border-collapse:collapse;margin:8px 0;width:100%}
-#view-md th,#view-md td{border:1px solid var(--border);padding:5px 10px;text-align:left;white-space:normal;word-break:break-word}
-#view-md th{background:var(--bg3);color:var(--text-dim);font-size:12px}
-#view-md img{max-width:100%}
-#view-md ul,#view-md ol{padding-left:22px;margin:4px 0}
-#view-md li{margin:2px 0}
-#view-md hr{border:none;border-top:1px solid var(--border);margin:10px 0}
+#view-body .file-code{min-width:0}
+#view-body,.file-code,.file-markdown,#view-body .stage-diff-section{overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--text-dim) var(--bg)}
+#view-body .file-image{max-height:540px}
 .stage-task-meta{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 12px}
 .stage-task-pill{display:inline-flex;align-items:center;border:1px solid var(--border);border-radius:12px;color:var(--text-dim);font-size:11px;line-height:1.4;padding:2px 8px}
-#relaunch-modal .modal-box{width:min(980px,96vw);height:min(88vh,980px)}
-#relaunch-frame{width:100%;height:100%;border:0;background:var(--bg)}
+#relaunch-modal .modal-box{width:min(620px,96vw)}
+#relaunch-modal .modal-body{display:grid;gap:14px}
+#relaunch-modal label{display:grid;gap:6px}
+#relaunch-modal input{width:100%;padding:8px;background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:6px}
 /* ── hljs override ── */
 pre code.hljs,code.hljs{background:transparent!important;padding:0!important}
 .console-tabs{display:flex;gap:3px;flex-wrap:wrap}
@@ -396,25 +353,26 @@ pre code.hljs,code.hljs{background:transparent!important;padding:0!important}
 #console-output{white-space:normal;scrollbar-color:var(--text-dim) var(--bg);scrollbar-width:thin}
 .console-event{margin-bottom:5px}
 .console-event-label{font-size:10px;opacity:.65;white-space:normal}
-.console-event pre,#runtime-results pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+.console-event pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
 .console-event-alert .console-event-label,.console-tabs .has-notice{color:#fbbd23;opacity:1}
-.console-event details summary,#runtime-results summary{cursor:pointer}
-#runtime-results{max-height:72px;overflow:auto;font-size:11px;padding:0 8px}
-#runtime-results details{margin:2px 0}
+.console-event details summary{cursor:pointer}
 </style>
 <link rel="stylesheet" href="/static/highlight-atom-one-dark.min.css">
 <script src="/static/highlight.min.js"></script>
 <script src="/static/marked.min.js"></script>
+<link rel="stylesheet" href="/static/share/file-preview.css">
+<script src="/static/share/file-preview.js"></script>
 </head>
 <body>
 <!-- header -->
 <div id="hdr">
   <div class="logo uc-shell-brand"><span class="uc-shell-brand-mark">UC</span><span>UC<span>Agent</span></span></div>
+  <div id="super-title" hidden></div>
   <div id="status-bar"><span class="dot"></span>Loading...</div>
   <div class="sep"></div>
   <div id="uc-shell-header-actions" class="uc-shell-actions">
     <a id="master-btn" class="master-btn" href="/" style="display:none" title="Go to Master Dashboard">Master</a>
-    <a id="complete-btn" class="master-btn" href="/complete/" style="display:none" title="Open sub-workspace completion dashboard">Completed Task</a>
+    <a id="complete-btn" class="master-btn" href="/complete/" style="display:none" title="Browse saved workspaces">Saved Workspaces</a>
     <button id="web-terminal-btn" class="web-terminal-btn" disabled title="Web Terminal not running. Use 'terminal_api_start' command to start.">Web Terminal</button>
     <a id="xpra-btn" class="master-btn" href="/api/xpra/" target="_blank" rel="noopener" title="Manage GUI and console sessions">Xpra</a>
     <button id="ui-reset-btn" class="ui-reset-btn" onclick="resetUiLayout()" title="Reset saved UI layout and dashboard preferences (Alt+Shift+R)">Reset UI</button>
@@ -530,12 +488,12 @@ pre code.hljs,code.hljs{background:transparent!important;padding:0!important}
 
     <!-- console output panel -->
     <div id="console-panel">
+      <div id="attention" hidden></div>
       <div id="console-bar">
         <span class="label">Output</span>
         <div class="console-tabs" role="tablist" aria-label="Output source">
-          <button class="con-btn active" role="tab" id="console-tab-activity">Activity</button>
-          <button class="con-btn" role="tab" id="console-tab-system">System logs</button>
-          <button class="con-btn" role="tab" id="console-tab-raw">Raw output</button>
+          <button class="con-btn active" role="tab" id="console-tab-message">Message</button>
+          <button class="con-btn" role="tab" id="console-tab-console">Console</button>
         </div>
         <span class="csep"></span>
         <button class="con-btn active" id="console-autoscroll-btn" onclick="toggleAutoScroll()">Auto-scroll</button>
@@ -546,7 +504,6 @@ pre code.hljs,code.hljs{background:transparent!important;padding:0!important}
         <span id="runtime-running-label">running:</span>
         <span id="runtime-running-cmds"></span>
       </div>
-      <div id="runtime-results"></div>
       <div id="console-notice" role="status"></div>
       <button class="con-btn" id="console-new-output" hidden>New output · scroll to latest</button>
       <div id="console-output-wrap">
@@ -704,9 +661,15 @@ pre code.hljs,code.hljs{background:transparent!important;padding:0!important}
       <h2>Relaunch Task</h2>
       <button class="modal-close" onclick="closeRelaunchDialog()">&times;</button>
     </div>
-    <div class="modal-body" style="padding:0;overflow:hidden">
-      <iframe id="relaunch-frame" title="Relaunch Task"></iframe>
+    <div class="modal-body">
+      <p id="relaunch-target"></p>
+      <label>Backend<input id="relaunch-backend" placeholder="Keep saved settings"></label>
+      <label>Configuration file<input id="relaunch-config" placeholder="Keep saved settings"></label>
+      <label>Stage index<input id="relaunch-stage" type="number" min="0" placeholder="Resume saved progress"></label>
+      <label>Instruction<input id="relaunch-instruction" placeholder="Required when reopening Super stages"></label>
+      <p id="relaunch-result" role="status"></p>
     </div>
+    <div class="modal-footer"><button class="fm-btn primary" id="relaunch-submit" onclick="submitRelaunch()">Resume task</button></div>
   </div>
 </div>
 <footer id="uc-shell-footer" class="uc-shell-footer"></footer>
@@ -722,7 +685,7 @@ let _lastFileMeta = {};
 let _showFileDeleteControls = false;
 const _FILE_DELETE_CONTROLS_KEY = "ucagent-file-show-delete-controls";
 const _initialParams = new URLSearchParams(window.location.search);
-let _subWorkspace = _normalizeSubWorkspacePath(_initialParams.get("sub_worspace") || _initialParams.get("sub_workspace") || "");
+let _subWorkspace = _normalizeSubWorkspacePath(_initialParams.get("sub_workspace") || "");
 let _masterBaseUrl = "";
 let _relaunchTaskId = String(_initialParams.get("task_id") || "").trim();
 
@@ -801,9 +764,9 @@ function resetUiLayout(){
 
 function _updateSubWorkspaceUrl(){
   const url=new URL(window.location.href);
-  url.searchParams.delete("sub_workspace");
-  if(_subWorkspace)url.searchParams.set("sub_worspace",_subWorkspace);
-  else url.searchParams.delete("sub_worspace");
+  if(_subWorkspace)url.searchParams.set("sub_workspace",_subWorkspace);
+  else url.searchParams.delete("sub_workspace");
+  if(!_relaunchTaskId)url.searchParams.delete("task_id");
   window.history.replaceState(null,"",url.pathname+url.search+url.hash);
   _updateSubWorkspaceModeUi();
 }
@@ -840,17 +803,16 @@ function _withSubWorkspaceParam(path){
   try{
     const u=new URL(path,window.location.origin);
     if(u.origin===window.location.origin&&(u.pathname.startsWith("/api/")||u.pathname.startsWith("/workspace/")||u.pathname.startsWith("/wave/"))){
-      u.searchParams.set("sub_worspace",_subWorkspace);
+      u.searchParams.set("sub_workspace",_subWorkspace);
       return u.pathname+u.search+u.hash;
     }
   }catch(e){}
   const sep=String(path).includes("?")?"&":"?";
-  return path+sep+"sub_worspace="+encodeURIComponent(_subWorkspace);
+  return path+sep+"sub_workspace="+encodeURIComponent(_subWorkspace);
 }
 
 function _cmdApiPathPrefix(){
-  const match=window.location.pathname.match(/^\/(?:task|agent)\/[^/]+\/cmd(?:\/.*)?$/);
-  return match?match[0].replace(/\/cmd(?:\/.*)?$/,"/cmd"):"";
+  return UCAgentFilePreview.prefix;
 }
 
 function _waveUrlForMeta(meta){
@@ -865,7 +827,7 @@ function _decorateWaveformViewerLinks(root){
       if(url.origin!==window.location.origin||url.pathname!=="/"+"wave/"||!url.searchParams.has("meta"))return;
       const prefix=_cmdApiPathPrefix();
       if(prefix)url.pathname=prefix+url.pathname;
-      if(_subWorkspace)url.searchParams.set("sub_worspace",_subWorkspace);
+      if(_subWorkspace)url.searchParams.set("sub_workspace",_subWorkspace);
       anchor.href=url.pathname+url.search+url.hash;
       anchor.target="_blank";
       anchor.rel="noopener noreferrer";
@@ -884,31 +846,8 @@ function _workspaceBaseFileUrl(path){
   return "/workspace/"+basePath.split("/").map(encodeURIComponent).join("/");
 }
 
-let _workflowRunId = null;
-let _workflowEpochChanged = false;
-
-/** Keep edits bound to the workflow the operator opened, across background refreshes. */
-async function workflowFetch(path, options = {}) {
-  const method = String(options.method || "GET").toUpperCase();
-  const mutating = !["GET", "HEAD", "OPTIONS"].includes(method);
-  if (mutating && !_workflowRunId) {
-    const status = await fetch("/api/runtime/status");
-    _workflowRunId = status.headers.get("X-UCAgent-Run-ID");
-  }
-  if (mutating && _workflowEpochChanged) {
-    throw new Error("The workflow changed. Reload this page before submitting edits or commands.");
-  }
-  const headers = new Headers(options.headers || {});
-  if (mutating && _workflowRunId) headers.set("X-UCAgent-Run-ID", _workflowRunId);
-  const response = await fetch(path, {...options, headers});
-  const observed = response.headers.get("X-UCAgent-Run-ID");
-  if (observed && _workflowRunId && observed !== _workflowRunId) _workflowEpochChanged = true;
-  if (!_workflowRunId) _workflowRunId = observed;
-  return response;
-}
-
 async function apiFetch(path,opts){
-  const r=await workflowFetch(_withSubWorkspaceParam(path),opts);
+  const r=await fetch(_withSubWorkspaceParam(path),opts);
   const j=await r.json().catch(()=>({status:"error",detail:"Non-JSON response"}));
   if(!r.ok||j.status==="error") { const error = new Error([j.error?.message||j.detail?.message||j.message||(typeof j.detail==="string"?j.detail:"Request failed"),j.detail?.next_action].filter(Boolean).join(" ")); error.code=j.error?.code; throw error; }
   return j;
@@ -969,18 +908,10 @@ function _buildWebUrl(host,port){
 }
 
 function _taskProxyBase(){
-  const taskMatch=window.location.pathname.match(/^\/task\/([^/]+)\/cmd(?:\/.*)?$/);
-  if(taskMatch){
-    if(!_relaunchTaskId)_relaunchTaskId=decodeURIComponent(taskMatch[1]);
-    return "/task/"+encodeURIComponent(taskMatch[1]);
-  }
-  const agentMatch=window.location.pathname.match(/^\/agent\/([^/]+)\/cmd(?:\/.*)?$/);
-  if(agentMatch)return "/agent/"+encodeURIComponent(agentMatch[1]);
-  return null;
-}
-
-function _isTaskCmdProxyPath(){
-  return /^\/task\/[^/]+\/cmd(?:\/.*)?$/.test(window.location.pathname);
+  const match=window.location.pathname.match(/^(\/task\/([^/]+)(?:\/execution\/[^/]+)?|\/agent\/[^/]+)\/cmd(?:\/|$)/);
+  if(!match)return null;
+  if(match[2]&&!_relaunchTaskId)_relaunchTaskId=decodeURIComponent(match[2]);
+  return match[1];
 }
 
 function _initMasterBtn(){
@@ -1028,7 +959,7 @@ function _updateMasterAndCompleteBtns(serverInfo){
       masterBtn.href="/";
     }
     if(completeBtn){
-      if(masterApi&&!_isTaskCmdProxyPath()){
+      if(masterApi&&proxyBase.startsWith("/agent/")){
         completeBtn.style.display="";
         completeBtn.href=proxyBase+"/cmd/complete/";
       }else{
@@ -1511,8 +1442,7 @@ async function openStageTask(stageIndex){
     _viewCurrentPath="";
     _viewCurrentExt="md";
     _viewCurrentContent=_stageTaskDetailToMarkdown(data,stageIndex);
-    body.innerHTML='<div id="view-md"></div>';
-    _renderViewMarkdown(_viewCurrentContent);
+    _renderViewMarkdown(body,_viewCurrentContent);
   }catch(e){
     body.innerHTML=`<div style="color:var(--red);padding:20px">${esc(e.message)}</div>`;
   }
@@ -1536,7 +1466,7 @@ async function fetchMission(){
     let html=`<div class="mission-name">${esc(missionName)}</div>`;
     for(const stage of stages){
       const canEditFlags=!!stage.can_edit_flags;
-      const canQuickEditFlags=!_subWorkspace&&(canEditFlags||!!stage.is_current);
+      const canQuickEditFlags=!data.readonly&&!_subWorkspace&&(canEditFlags||!!stage.is_current);
       const outcome=stage.outcome;
       const outputFiles=outcome?.output_files||{};
       const outputSet=new Set(Object.values(outputFiles).flat().filter(Boolean));
@@ -1562,7 +1492,8 @@ async function fetchMission(){
       }
       html+=`<div style="flex:1;min-width:0">`;
       html+=`<div class="stage-row">`;
-      html+=`<button type="button" class="stage-text stage-title-btn" onclick="openStageTask(${stage.index})" title="View stage task detail">${UCAgentStageView.renderStage(stage,data.current_index)}</button>`;
+      if(data.readonly)html+=UCAgentStageView.renderStage(stage,data.current_index);
+      else html+=`<button type="button" class="stage-text stage-title-btn" onclick="openStageTask(${stage.index})" title="View stage task detail">${UCAgentStageView.renderStage(stage,data.current_index)}</button>`;
       if(canQuickEditFlags){
         html+=`<div class="stage-actions">`;
         html+=`<button class="stage-quick-btn${stage.needs_human_check?" active-hm":""}" onclick="toggleStageQuickAction(${stage.index},'hmcheck_needed',${stage.needs_human_check?'true':'false'})" title="Toggle human check">HM</button>`;
@@ -1858,15 +1789,7 @@ function _renderStageFileContent(body,ext,showDiff){
     }
     html+=`</div>`;
   }else{
-    if(_MD_EXTS.has(ext)){
-      html+=`<div class="stage-content-section" style="margin:0;flex:1;overflow:auto">`;
-      html+=`<div id="view-md"></div>`;
-      html+=`</div>`;
-    }else{
-      html+=`<div class="stage-content-section" style="margin:0;flex:1;overflow:auto">`;
-      html+=`<div class="view-wrap"><div id="view-gutter" class="view-gutter"></div><pre id="view-pre"></pre></div>`;
-      html+=`</div>`;
-    }
+    html+='<div class="stage-content-section" style="margin:0;flex:1;overflow:auto"></div>';
   }
   if(hasDiff||showStageTools){
     html+=`<div class="stage-toggle-bar" style="margin-top:8px;margin-bottom:0">`;
@@ -1879,14 +1802,12 @@ function _renderStageFileContent(body,ext,showDiff){
   }
   html+=`</div>`;
   body.innerHTML=html;
-  if(showDiff&&hasDiff){
-    _renderStageUnifiedDiff(diff);
+  if(showDiff){
+    if(hasDiff)_renderStageUnifiedDiff(diff);
   }else{
-    if(_MD_EXTS.has(ext)){
-      _renderViewMarkdown(content);
-    }else{
-      _renderViewCode(content,ext);
-    }
+    const section=body.querySelector(".stage-content-section");
+    if(_MD_EXTS.has(ext))_renderViewMarkdown(section,content);
+    else UCAgentFilePreview.renderCode(section,content,ext);
   }
 }
 
@@ -2027,6 +1948,7 @@ function changeWorkspace(path){
   const next=_normalizeSubWorkspacePath(path);
   if(!next||next===_subWorkspace)return;
   _subWorkspace=next;
+  _relaunchTaskId="";
   _curPath="";
   _updateSubWorkspaceUrl();
   _refreshWorkspaceViews();
@@ -2041,6 +1963,7 @@ function changeWorkspaceFromCurrent(){
 function exitSubWorkspace(){
   if(!_subWorkspace)return;
   _subWorkspace="";
+  _relaunchTaskId="";
   _curPath="";
   _updateSubWorkspaceUrl();
   _refreshWorkspaceViews();
@@ -2049,35 +1972,62 @@ function exitSubWorkspace(){
 
 function _relaunchQueryParams(){
   const params=new URLSearchParams();
-  params.set("sub_worspace",_subWorkspace);
+  params.set("sub_workspace",_subWorkspace);
   if(_relaunchTaskId)params.set("task_id",_relaunchTaskId);
   return params;
 }
 
+// Keep Master requests outside the CMD proxy's rewrite of absolute Agent API paths.
+const relaunchApi = "/" + "api/relaunch";
+
 async function _fetchRelaunchStatus(){
   const params=_relaunchQueryParams();
-  return await masterFetch("/"+"api/relaunch/status?"+params.toString());
+  return await masterFetch(relaunchApi+"/status?"+params.toString());
 }
 
+let _relaunchTarget = null;
+
+/** Close the task recovery form. */
 function closeRelaunchDialog(){
-  const frame=qs("#relaunch-frame");
-  if(frame)frame.removeAttribute("src");
   closeModal("relaunch-modal");
+  _relaunchTarget = null;
 }
 
-function _openRelaunchFrame(data){
-  const params=new URLSearchParams();
-  params.set("relaunch","1");
-  params.set("embed","1");
-  params.set("sub_worspace",_subWorkspace);
-  const selectedStage=_selectedStageIndexes()[0];
-  if(Number.isInteger(selectedStage))params.set("force_stage_index",String(selectedStage));
-  if(data&&data.task_id)params.set("task_id",data.task_id);
-  else if(_relaunchTaskId)params.set("task_id",_relaunchTaskId);
-  if(data&&data.workspace_id)params.set("workspace_id",data.workspace_id);
-  const frame=qs("#relaunch-frame");
-  frame.src=_masterPath("/launch/?"+params.toString());
+/** Present existing task identity and explicit execution overrides. */
+function _openRelaunchDialog(data){
+  _relaunchTarget = data;
+  qs("#relaunch-target").textContent = data.workspace.workspace_dir;
+  for(const id of ["relaunch-backend", "relaunch-config", "relaunch-instruction"])qs("#"+id).value = "";
+  const superTask = data.task?.agent_role === "super";
+  const allowStage = !superTask || data.task.evidence_status === "accepted";
+  qs("#relaunch-backend").closest("label").style.display = superTask ? "none" : "";
+  qs("#relaunch-config").closest("label").style.display = superTask ? "none" : "";
+  qs("#relaunch-instruction").closest("label").style.display = superTask ? "" : "none";
+  qs("#relaunch-stage").closest("label").style.display = allowStage ? "" : "none";
+  const stage = _selectedStageIndexes()[0];
+  qs("#relaunch-stage").value = allowStage && Number.isInteger(stage) ? String(stage) : "";
+  qs("#relaunch-result").textContent = allowStage ? "" : "This Super task will resume saved progress. Reopening a specific stage requires accepted evidence.";
   openModal("relaunch-modal");
+}
+
+/** Resume the same task through Master, preserving execution fencing. */
+async function submitRelaunch(){
+  const button = qs("#relaunch-submit");
+  button.disabled = true;
+  try{
+    const body = {task_id:_relaunchTarget.task_id, workspace_id:_relaunchTarget.workspace_id};
+    if(_relaunchTarget.task)body.expected_client_id = _relaunchTarget.task.client_id;
+    for(const [id,key] of [["relaunch-backend","backend"],["relaunch-config","config"],["relaunch-instruction","instruction"]]){
+      const value = qs("#"+id).value.trim();
+      if(value)body[key] = value;
+    }
+    const stage = qs("#relaunch-stage").value.trim();
+    if(stage)body.force_stage_index = Number(stage);
+    const result = await masterFetch(relaunchApi, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+    if(result.status === "failed")throw new Error(result.task.error || "Task recovery failed");
+    window.location.href = _masterPath("/task/?task_id="+encodeURIComponent(result.task.task_id));
+  }catch(error){qs("#relaunch-result").textContent = error.message;}
+  finally{button.disabled = false;}
 }
 
 async function openRelaunchDialog(){
@@ -2092,30 +2042,16 @@ async function openRelaunchDialog(){
     const status=await _fetchRelaunchStatus();
     const data=status.data||{};
     if(!data.can_relaunch){
-      showErr(data.message||"Task cannot be relaunched yet. Wait for the old task to disappear and the client to exit, or remove the related records.");
+      showErr(data.message||"Refresh the task and check its execution status before resuming.");
       return;
     }
-    _openRelaunchFrame(data);
+    _openRelaunchDialog(data);
   }catch(e){
-    if(_masterRootUrl()&&_masterRootUrl()!=="/"){
-      _openRelaunchFrame({});
-    }else{
-      showErr(e.message||String(e));
-    }
+    showErr(e.message||String(e));
   }finally{
     if(btn){btn.disabled=false;btn.textContent=oldText||"Relaunch";}
   }
 }
-
-window.addEventListener("message",function(event){
-  const frame=qs("#relaunch-frame");
-  if(frame&&event.source!==frame.contentWindow)return;
-  const data=event.data||{};
-  if(!data||data.type!=="ucagent-task-launched")return;
-  if(data.target){
-    try{window.location.href=_masterPath(data.target);}catch(e){window.location.href=data.target;}
-  }
-});
 
 /* ── file manager ── */
 async function fetchFiles(path){
@@ -2151,7 +2087,7 @@ function _updateWorkspaceControls(meta){
   if(relaunchBtn){
     const canRelaunch=!!_subWorkspace&&!!_masterRootUrl();
     relaunchBtn.style.display=canRelaunch?"":"none";
-    relaunchBtn.title=canRelaunch?"Relaunch this completed task with the existing compiled DUT workspace":"Relaunch is available only inside a sub workspace connected to master";
+    relaunchBtn.title=canRelaunch?"Resume this task in its existing workspace":"Relaunch is available only inside a sub workspace connected to master";
   }
   if(exitBtn){
     exitBtn.style.display=_subWorkspace?"":"none";
@@ -2184,7 +2120,7 @@ function _fmtSize(n){
 
 function _extBadge(e){
   if(!e)return'<span class="badge-file">file</span>';
-  const text_exts=new Set(["txt","md","py","js","ts","css","json","yaml","yml","sh","v","sv","c","h","cpp","java","rs","go","log","toml","ini","conf","xml","lua"]);
+  const text_exts=new Set(["txt","md","markdown","py","js","ts","css","json","yaml","yml","sh","v","sv","c","h","cpp","java","rs","go","log","toml","ini","conf","xml","lua"]);
   const img_exts=new Set(["png","jpg","jpeg","gif","svg","webp","ico"]);
   const html_exts=new Set(["html","htm"]);
   if(text_exts.has(e))return`<span class="badge-text">.${esc(e)}</span>`;
@@ -2192,9 +2128,8 @@ function _extBadge(e){
   return`<span class="badge-file">.${esc(e)}</span>`;
 }
 
-const _IMG_EXTS=new Set(["png","jpg","jpeg","gif","svg","webp","ico","bmp"]);
-const _HTML_EXTS=new Set(["html","htm"]);
-const _TEXT_EXTS=new Set(["txt","md","py","js","ts","css","json","yaml","yml","sh","v","sv","c","h","cpp","hpp","java","rs","go","log","toml","ini","conf","xml","lua","rst","scala","r","tex"]);
+const {imageExts:_IMG_EXTS,htmlExts:_HTML_EXTS,markdownExts:_MD_EXTS}=UCAgentFilePreview;
+const _TEXT_EXTS=new Set(["txt","md","markdown","py","js","ts","css","json","yaml","yml","sh","v","sv","c","h","cpp","hpp","java","rs","go","log","toml","ini","conf","xml","lua","rst","scala","r","tex"]);
 const _WAVE_EXTS=new Set();
 const _waveViewersReady=apiFetch("/api/waveform/viewers").then(result=>{
   result.formats.forEach(ext=>_WAVE_EXTS.add(ext));
@@ -2233,18 +2168,22 @@ function _renderFiles(entries){
       </tr>`;
     }else{
       const canEdit=_TEXT_EXTS.has(ext);
-      const canView=canEdit||_IMG_EXTS.has(ext)||_HTML_EXTS.has(ext);
+      const canView=e.is_text||_IMG_EXTS.has(ext)||_HTML_EXTS.has(ext);
       const canWave=_WAVE_EXTS.has(ext);
+      const viewArgs=esc([fpath,name,ext].map(value=>JSON.stringify(value)).join(",")).replace(/"/g,"&quot;");
+      const previewUrl=UCAgentFilePreview.fileUrl(fpath,_subWorkspace);
       const icon=_IMG_EXTS.has(ext)?"&#128444;":_HTML_EXTS.has(ext)?"&#127760;":canWave?"&#127976;":"&#128196;";
       html+=`<tr>
-        <td class="col-name"><span class="icon">${icon}</span><span class="fn" onclick="${canWave?`openWaveform('${esc(fpath)}')`:canView?`openView('${esc(fpath)}','${esc(name)}','${esc(ext)}')`:""}" style="${(canView||canWave)?"cursor:pointer":"cursor:default"}">${esc(name)}</span></td>
+        <td class="col-name"><span class="icon">${icon}</span><span class="fn" onclick="${canWave?`openWaveform('${esc(fpath)}')`:canView?`openView(${viewArgs})`:""}" style="${(canView||canWave)?"cursor:pointer":"cursor:default"}">${esc(name)}</span></td>
         <td>${_extBadge(ext)}</td>
         <td class="col-size">${_fmtSize(e.size)}</td>
         <td class="col-mtime">${esc(e.mtime_str)}</td>
         <td class="col-act">
           ${canEdit?`<button class="act-btn" onclick="openEdit('${esc(fpath)}','${esc(name)}')">Edit</button>`:""}
-          ${canView?`<button class="act-btn" onclick="openView('${esc(fpath)}','${esc(name)}','${esc(ext)}')">View</button>`:""}
-          ${canWave?`<button class="act-btn" onclick="openWaveform('${esc(fpath)}')" title="Open waveform viewer">&#127976; Wave</button>`:""}          <button class="act-btn" onclick="serveFile('${esc(fpath)}')" title="Open in browser">&#128279;</button>          <button class="act-btn" onclick="downloadFile('${esc(fpath)}')">&#8681;</button>
+          ${canView?`<button class="act-btn" onclick="openView(${viewArgs})">View</button>`:""}
+          ${canWave?`<button class="act-btn" onclick="openWaveform('${esc(fpath)}')" title="Open waveform viewer">&#127976; Wave</button>`:""}
+          <a class="act-btn" href="${esc(previewUrl)}" target="_blank" rel="noopener" title="Open in browser" aria-label="Open in browser">&#128279;</a>
+          <button class="act-btn" onclick="downloadFile('${esc(fpath)}')">&#8681;</button>
           <button class="act-btn" onclick="openRename('${esc(fpath)}','${esc(name)}')" title="Rename">&#9998;</button>
           ${_showFileDeleteControls?`<button class="act-btn del" onclick="confirmDelete('${esc(fpath)}','${esc(name)}')">Del</button>`:""}
         </td>
@@ -2368,10 +2307,12 @@ async function fetchChangedFiles(){
       const ts=_fmtTimestamp(f.timestamp);
       const recent=f.delta_seconds<180;
       const label=recent?`${ts} (${_fmtTimeDelta(f.delta_seconds)}) ${f.file}`:`${ts} ${f.file}`;
-      const canView=_TEXT_EXTS.has(ext)||_IMG_EXTS.has(ext)||_HTML_EXTS.has(ext);
+      const canView=_TEXT_EXTS.has(ext)||_MD_EXTS.has(ext)||_IMG_EXTS.has(ext)||_HTML_EXTS.has(ext);
       const canWave=_WAVE_EXTS.has(ext);
-      const onclick=canWave?`openWaveform('${esc(fullPath)}');fetchFiles('${esc(parts.join("/"))}')`:canView?`openView('${esc(fullPath)}','${esc(name)}','${esc(ext)}');fetchFiles('${esc(parts.join("/"))}')`:`fetchFiles('`+esc(parts.join("/"))+`')`;
-      return `<span class="cf-chip${recent?' recent':''}" onclick="${onclick}" title="${esc(fullPath)}">${esc(label)}</span>`;
+      const fileArgs=[fullPath,name,ext].map(value=>JSON.stringify(String(value))).join(",");
+      const directoryCall=`fetchFiles(${JSON.stringify(parts.join("/"))})`;
+      const onclick=canWave?`openWaveform(${JSON.stringify(fullPath)});${directoryCall}`:canView?`openView(${fileArgs});${directoryCall}`:directoryCall;
+      return `<span class="cf-chip${recent?' recent':''}" onclick="${esc(onclick)}" title="${esc(fullPath)}">${esc(label)}</span>`;
     }).join("");
   }catch(e){}
 }
@@ -2396,96 +2337,54 @@ function _updateEditGutter(){
 }
 
 /* ── view ── */
-const _EXT_LANG={py:"python",js:"javascript",ts:"typescript",css:"css",
-  json:"json",yaml:"yaml",yml:"yaml",sh:"bash",bash:"bash",zsh:"bash",
-  v:"verilog",sv:"verilog",c:"c",h:"c",cpp:"cpp",hpp:"cpp",
-  java:"java",rs:"rust",go:"go",rb:"ruby",scala:"scala",lua:"lua",
-  toml:"toml",xml:"xml",html:"xml",htm:"xml"};
-const _MD_EXTS=new Set(["md","markdown"]);
 let _viewIsRaw=false;
 
-function _renderViewCode(content,ext){
-  const gutter=qs("#view-gutter"),pre=qs("#view-pre");
-  if(!gutter||!pre)return;
-  const lines=content.split("\n");
-  let s="";for(let i=1;i<=lines.length;i++)s+=i+"\n";
-  gutter.textContent=s;
-  const lang=_EXT_LANG[ext]||"";
-  if(lang&&typeof hljs!=="undefined"){
-    try{const r=hljs.highlight(content,{language:lang,ignoreIllegals:true});pre.innerHTML=r.value;}
-    catch(err){pre.textContent=content;}
-  }else{pre.textContent=content;}
-  pre.onscroll=()=>{gutter.scrollTop=pre.scrollTop;};
-}
-
-function _collapseMarkdownYamlBlocks(root){
-  if(!root)return;
-  root.querySelectorAll("pre > code").forEach(code=>{
-    if(!code.classList.contains("language-yaml")&&!code.classList.contains("language-yml"))return;
-    const pre=code.parentElement;
-    if(!pre||pre.parentElement?.classList.contains("md-yaml-block"))return;
-    const details=document.createElement("details");
-    details.className="md-yaml-block";
-    const summary=document.createElement("summary");
-    summary.textContent="YAML";
-    pre.replaceWith(details);
-    details.append(summary,pre);
-  });
-}
-
-function _renderViewMarkdown(content){
-  const el=qs("#view-md");
-  if(!el)return;
-  try{el.innerHTML=typeof marked!=="undefined"?marked.parse(content):'<pre>'+esc(content)+'</pre>';}
-  catch(e){el.innerHTML='<pre>'+esc(content)+'</pre>';}
-  _collapseMarkdownYamlBlocks(el);
-  _decorateWaveformViewerLinks(el);
+function _renderViewMarkdown(root,content){
+  UCAgentFilePreview.renderMarkdown(root,content,{path:_viewCurrentPath,workspace:_subWorkspace,inline:true});
 }
 
 async function openView(path,name,ext){
   _viewCurrentPath=path;_viewCurrentExt=ext;_viewCurrentContent="";_viewIsRaw=false;
   qs("#view-title").textContent=name;
-  qs("#view-raw-btn").style.display="none";
+  const rawButton=qs("#view-raw-btn");
+  rawButton.style.display="none";
   const body=qs("#view-body");
+  body.style.padding="0";body.style.overflow="hidden";
   body.innerHTML='<div style="color:var(--text-dim);padding:20px">Loading…</div>';
+  const loading=body.firstElementChild;
   openModal("view-modal");
   try{
-    if(_HTML_EXTS.has(ext)){
-      body.style.padding="0";body.style.overflow="hidden";
-      body.innerHTML=`<iframe id="view-frame" src="${_workspaceBaseFileUrl(path)}" sandbox="allow-scripts allow-same-origin allow-popups"></iframe>`;
-    }else if(_IMG_EXTS.has(ext)){
-      body.style.padding="14px";body.style.overflow="auto";
-      body.innerHTML=`<img id="view-img" src="${_workspaceFileUrl(path)}" alt="${esc(name)}">`;
+    if(_HTML_EXTS.has(ext)||_IMG_EXTS.has(ext)){
+      if(_IMG_EXTS.has(ext)){
+        body.style.padding="14px";body.style.overflow="auto";
+      }
+      const kind=_HTML_EXTS.has(ext)?"html":"image";
+      UCAgentFilePreview.renderMedia(body,kind,path,name,_subWorkspace,_lastFileMeta.sub_workspace);
     }else{
-      body.style.padding="0";body.style.overflow="hidden";
       const j=await apiFetch("/api/file?path="+encodeURIComponent(path));
+      if(body.firstElementChild!==loading)return;
       _viewCurrentContent=j.content||"";
       if(_MD_EXTS.has(ext)){
-        qs("#view-raw-btn").style.display="inline-flex";
-        qs("#view-raw-btn").textContent="Show Raw";
-        body.innerHTML='<div id="view-md"></div>';
-        _renderViewMarkdown(_viewCurrentContent);
+        rawButton.style.display="inline-flex";
+        rawButton.textContent="Show Raw";
+        _renderViewMarkdown(body,_viewCurrentContent);
       }else{
-        body.innerHTML='<div class="view-wrap"><div id="view-gutter" class="view-gutter"></div><pre id="view-pre"></pre></div>';
-        _renderViewCode(_viewCurrentContent,ext);
+        UCAgentFilePreview.renderCode(body,_viewCurrentContent,ext);
       }
     }
-  }catch(e){body.innerHTML=`<div style="color:var(--red);padding:20px">${esc(e.message)}</div>`;}
+  }catch(e){
+    if(body.firstElementChild!==loading)return;
+    body.innerHTML=`<div style="color:var(--red);padding:20px">${esc(e.message)}</div>`;
+  }
   _applyStoredModalResize('view-modal');
 }
 
 function toggleViewRaw(){
   const body=qs("#view-body"),btn=qs("#view-raw-btn");
-  body.style.padding="0";body.style.overflow="hidden";
-  if(_viewIsRaw){
-    _viewIsRaw=false;btn.textContent="Show Raw";
-    body.innerHTML='<div id="view-md"></div>';
-    _renderViewMarkdown(_viewCurrentContent);
-  }else{
-    _viewIsRaw=true;btn.textContent="Rendered";
-    body.innerHTML='<div class="view-wrap"><div id="view-gutter" class="view-gutter"></div><pre id="view-pre"></pre></div>';
-    _renderViewCode(_viewCurrentContent,_viewCurrentExt);
-  }
+  _viewIsRaw=!_viewIsRaw;
+  btn.textContent=_viewIsRaw?"Rendered":"Show Raw";
+  if(_viewIsRaw)UCAgentFilePreview.renderCode(body,_viewCurrentContent,_viewCurrentExt);
+  else _renderViewMarkdown(body,_viewCurrentContent);
   _applyStoredModalResize('view-modal');
 }
 
@@ -2507,7 +2406,6 @@ async function openWaveform(path){
 }
 
 /* ── serve / download ── */
-function serveFile(path){window.open(_workspaceBaseFileUrl(path),"_blank");}
 
 function downloadFile(path){
   const a=document.createElement("a");
@@ -2599,7 +2497,7 @@ async function doUpload(){
     const fd=new FormData();
     fd.append("file",f);
     try{
-      const r=await workflowFetch(_withSubWorkspaceParam("/api/file/upload?path="+encodeURIComponent(_curPath)),{method:"POST",body:fd});
+      const r=await fetch(_withSubWorkspaceParam("/api/file/upload?path="+encodeURIComponent(_curPath)),{method:"POST",body:fd});
       if(r.ok)ok++;else{const j=await r.json().catch(()=>({detail:"failed"}));fail++;console.warn(f.name,j.detail);}
     }catch(e){fail++;}
   }
@@ -2635,14 +2533,12 @@ function _ansiToHtml(s){
 
 /* ── runtime command bar ── */
 let _runtimeBusy = false;
-const _submittedOperations = new Set();
 // Session identity must also work when randomUUID is unavailable (for example over HTTP).
 const _commandSession = typeof globalThis.crypto?.randomUUID === "function"
   ? globalThis.crypto.randomUUID()
   : typeof globalThis.crypto?.getRandomValues === "function"
     ? Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,"0")).join("")
     : "page-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);
-let _runtimeInTui = false;
 let _consoleChatMode = false;
 let _cmdHistory = [];
 let _cmdHistoryIdx = -1;
@@ -2652,7 +2548,7 @@ let _acIdx = -1;
 let _runtimeFocusAfterBusy = false;
 
 function _consoleChatToggleAvailable() {
-  return !_runtimeBusy && !_runtimeInTui;
+  return document.documentElement.dataset.role !== "sub" && !_runtimeBusy;
 }
 
 function _updateConsoleChatControl() {
@@ -2774,7 +2670,7 @@ async function _acComplete() {
 function handleCmdKeydown(event) {
   const ac = qs("#runtime-autocomplete");
   const visible = ac.style.display !== "none" && _acItems.length > 0;
-  if (event.key === "Tab") {
+  if (event.key === "Tab" && document.documentElement.dataset.role !== "sub") {
     event.preventDefault();
     if (visible && _acIdx >= 0) { _acPick(_acIdx); }
     else { _acComplete(); }
@@ -2817,30 +2713,13 @@ function handleCmdKeydown(event) {
   setTimeout(() => _acHide(), 0);
 }
 
-function _setRuntimeBusy(busy, inTui) {
+function _setRuntimeBusy(busy) {
   _runtimeBusy = busy;
-  _runtimeInTui = !!inTui;
-  const input = qs("#runtime-cmd-input");
-  const sendBtn = qs("#runtime-cmd-send");
   const badge = qs("#runtime-status-badge");
-  if (inTui) {
-    input.disabled = false;
-    sendBtn.disabled = false;
-    badge.className = "tui";
-    badge.textContent = "\u25cf TUI";
-  } else if (busy) {
-    input.disabled = false;
-    sendBtn.disabled = false;
-    badge.className = "busy";
-    badge.textContent = "\u25cf busy";
-  } else {
-    input.disabled = false;
-    sendBtn.disabled = false;
-    badge.className = "idle";
-    badge.textContent = "\u25cf idle";
-  }
+  badge.className = busy ? "busy" : "idle";
+  badge.textContent = busy ? "● busy" : "● idle";
   _updateConsoleChatControl();
-  if (_runtimeFocusAfterBusy && input && !input.disabled && (!busy || inTui)) {
+  if (_runtimeFocusAfterBusy && !busy) {
     _runtimeFocusAfterBusy = false;
     _focusRuntimeCmdInputSoon();
   }
@@ -2849,21 +2728,23 @@ function _setRuntimeBusy(busy, inTui) {
 async function fetchRuntimeStatus() {
   const workspace=_subWorkspace;
   try {
-    const j = await apiFetch("/api/runtime/status");
+    const j = await apiFetch("/api/runtime/status?details=false");
     if(workspace!==_subWorkspace)return;
     const d = j.data || {};
-    const inTui = false;
+    if(document.documentElement.dataset.role==="super" && d.display_name){
+      qs("#super-title").textContent=d.display_name;
+      qs("#super-title").hidden=false;
+    }
+    window.renderAttention?.(d);
+    if(document.documentElement.dataset.role==="sub"){
+      qs("#runtime-status-badge").textContent=d.status+" · "+d.workspace_mode+" workspace";
+      return;
+    }
     const operations = d.operations || [];
     const busy = operations.some(op => !["succeeded", "failed", "cancelled"].includes(op.state));
-    _setRuntimeBusy(busy, inTui);
+    _setRuntimeBusy(busy);
     // running commands
     const running = operations.filter(op => !["succeeded", "failed", "cancelled"].includes(op.state));
-    for (const op of operations) {
-      if (_submittedOperations.has(op.id) && ["succeeded", "failed", "cancelled"].includes(op.state)) {
-        _submittedOperations.delete(op.id);
-        if (op.state !== "succeeded") showErr(op.error?.message || op.command + ": " + op.state);
-      }
-    }
     const runEl = qs("#runtime-running");
     const runCmds = qs("#runtime-running-cmds");
     if (running.length) {
@@ -2884,19 +2765,7 @@ async function fetchRuntimeStatus() {
     } else {
       runEl.classList.remove("visible");
     }
-    const completed = operations.filter(op => ["succeeded", "failed", "cancelled"].includes(op.state)).slice(-3);
-    const resultBox=qs("#runtime-results");
-    const signature=JSON.stringify(completed.map(op=>[op.id,op.state]));
-    if(resultBox.dataset.signature!==signature){
-      resultBox.dataset.signature=signature;
-      resultBox.replaceChildren(...completed.map(op=>{
-        const details=document.createElement("details"),summary=document.createElement("summary"),body=document.createElement("pre");
-        summary.textContent=op.command+" · "+op.state;
-        body.textContent=JSON.stringify(op.error||op.result,null,2);
-        details.append(summary,body);return details;
-      }));
-    }
-  } catch(e) {}
+  } catch(e) {qs("#runtime-status-badge").textContent=e.message;}
 }
 
 async function sendRuntimeCmd() {
@@ -2904,22 +2773,25 @@ async function sendRuntimeCmd() {
   const rawCmd = input.value.trim();
   if (!rawCmd) return;
   try {
+    if(document.documentElement.dataset.role==="sub"){
+      await window.agentNavigation.guide(rawCmd);
+      input.value="";
+      return;
+    }
     const cmd = _commandForConsoleMode(rawCmd);
     if (!cmd) return;
     input.value = "";
     _runtimeFocusAfterBusy = true;
     _focusRuntimeCmdInputSoon(true);
-    let accepted;
     const submit = confirmed => apiFetch("/api/cmd", {
       method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({cmd, session_id: _commandSession, confirmed})
     });
-    try { accepted = await submit(false); }
+    try { await submit(false); }
     catch (error) {
       if (error.code !== "confirmation_required" || !window.confirm("Run this command?\n" + cmd)) throw error;
-      accepted = await submit(true);
+      await submit(true);
     }
-    _submittedOperations.add(accepted.operation_id);
     // Record in local history (dedup consecutive)
     if (!_cmdHistory.length || _cmdHistory[_cmdHistory.length - 1] !== rawCmd) _cmdHistory.push(rawCmd);
     _cmdHistoryIdx = -1;
@@ -2943,10 +2815,10 @@ async function sendRuntimeInterrupt() {
 let _consoleAutoScroll=true;
 const _consoleView=new UCAgentConsoleView({
   output:qs("#console-output"),notice:qs("#console-notice"),newButton:qs("#console-new-output"),
-  tabs:{activity:qs("#console-tab-activity"),system:qs("#console-tab-system"),raw:qs("#console-tab-raw")},
-  request:apiFetch,scope:()=>_subWorkspace,renderAnsi:_ansiToHtml
+  tabs:{message:qs("#console-tab-message"),console:qs("#console-tab-console")},
+  request:apiFetch,scope:()=>_subWorkspace,input:qs("#runtime-cmd-input")
 });
-async function fetchConsole(){await _consoleView.poll();}
+async function fetchConsole(){await _consoleView.refresh();}
 function toggleAutoScroll(){
   _consoleAutoScroll=!_consoleAutoScroll;
   _consoleView.autoScroll=_consoleAutoScroll;
@@ -3252,7 +3124,7 @@ function _resizeModalContent(box){
     editorWrap.style.height=Math.max(80,bodyH-padV-otherH-siblings*gap)+'px';
     return;
   }
-  // view-wrap / view-md / view-frame use height:100% → they auto-fill the body
+  // Preview content fills the modal body through the shared viewer styles.
 }
 function _applyStoredModalResize(modalId){
   const box=qs('#'+modalId+' .modal-box');

@@ -31,7 +31,7 @@ dependencies = [
     "psutil>=7.1.0",
     "langfuse>=3.9.1",
     "gitpython>=3.1.43",
-    "uc-toffee[runner]>=2.4.2,<3",
+    "uc-toffee[runner]>=2.5.0,<3",
     "textual>=7.3.0",
     "Jinja2>=3.1.6",
     "fastapi>=0.135.0",
@@ -71,15 +71,7 @@ include = ["ucagent*"]
 # The bundled workflow-plugin projects under ucagent/applications/ carry their own
 # src layouts and must never be discovered as ucagent subpackages (their code
 # imports through the plugin manifest roots, not as ucagent.applications.<P>.src.*).
-exclude = [
-    "ucagent.applications.UnitTest*",
-    "ucagent.applications.Formal*",
-    "ucagent.applications.DesignWithPPA*",
-    "ucagent.applications.RTL2Spec*",
-    "ucagent.applications.ACT4*",
-    "ucagent.applications.ToffeeUT*",
-    "ucagent.applications.DVSpec*",
-]
+exclude = ["ucagent.applications.*"]
 
 [tool.setuptools.package-data]
 ucagent = [
@@ -95,17 +87,13 @@ ucagent = [
     "interfaces/terminal/**/*.tcss",
     "scripts/**/*",
 ]
-# ToffeeUT and DVSpec are bundled with the framework. The
+# ToffeeUT is bundled with the framework. The
 # project manifest and the full src tree (workflows, presets, templates,
 # skills, docs) ship as package data; tests do not. The other plugin projects
 # stay source-tree only and are distributed as their own packages. The key is quoted because the package name contains a
 # dot; an unquoted `ucagent.applications` would try to mutate the plain `ucagent`
 # array above, which TOML forbids.
 "ucagent.applications" = [
-    "DVSpec/ucagent-plugin.toml",
-    "DVSpec/README.md",
-    "DVSpec/docs/integration.md",
-    "DVSpec/src/**/*",
     "ToffeeUT/ucagent-plugin.toml",
     "ToffeeUT/src/**/*",
 ]

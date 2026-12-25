@@ -21,15 +21,16 @@ make WS="$HOME/work/ucagent_tasks/docx/workspace" eval-approve \
   REASON='Allow adding font fallback instructions to the generated workflow documentation and running documentation checks'
 ```
 
-The approval reason should specify the target for modification and the acceptance criteria. Approval does not require the user to input large blocks of fix code individually, but rather authorizes the incremental process to formulate candidate solutions within a controlled scope.
+The approval reason should state what may be modified and how the change will be verified. Approving an item does not mean writing patches by hand—it authorizes the incremental workflow to prepare candidate fixes within those boundaries.
 
 ## 2. Start Incremental Process
 
 ```bash
-make WS="$HOME/work/ucagent_tasks/docx/workspace" run_inc
+make WS="$HOME/work/ucagent_tasks/docx/workspace" run_inc \
+  RUN_EXTRA='--no-history --override vmanager.progress_file=incremental.json'
 ```
 
-The entry point assigns a new incremental run id, saving the current round's manifest, candidate files, evidence, and status under `tmp/inc_runs/<run-id>/`. Different runs cannot share a candidate directory without an identity, as this would confuse old reports, old patches, and the current approval scope.
+Each `run_inc` invocation assigns a new run ID and saves the manifest, candidates, evidence and status under `tmp/inc_runs/<run-id>/`. A new ID does not reset UCAgent stage progress. The command above uses `--no-history` to start at the first stage and writes progress to `.ucagent/incremental.json`, keeping it separate from the default progress file. Running the command again starts a new repair run.
 
 ![Incremental Workflow Running Interface](../resource/incremental_workflow_running.png)
 
@@ -45,7 +46,7 @@ make check
 make check_example
 ```
 
-If the change affected tools or Checkers, also review their unit tests. `make check_example` checks the bundled input and is especially useful when the input contract changed.
+If the change touched tools or Checkers, check their unit tests too. `make check_example` checks the bundled input and is especially useful whenever the input contract changes.
 
 ## 4. View Results
 
@@ -55,15 +56,15 @@ If the change affected tools or Checkers, also review their unit tests. `make ch
 - `tmp/inc_runs/<run-id>/`: This run's candidates and pre-deployment backups. Look in `checks/` for command receipts.
 - `tmp/change_history/`: Backups made before a console restore; may also contain older archives.
 
-After completing the incremental process, re-run affected evaluation components. Old findings will not automatically become new conclusions just because files were modified. Aggregated reports can only form a true closure when reading a new round of evaluation results.
+Re-run the affected evaluation components after an incremental fix. Editing files does not update old findings on its own; aggregated reports only close the loop once they read a fresh evaluation run.
 
 ## Common Errors
 
-- No valid approval: Record `no_change` and the verification results without deploying changes. If there is no previous deployment, the current version rejects the empty deployment manifest at acceptance. Obtain a valid approval before launching the first repair.
-- Long first-stage reading: The cognitive phase should read indexes and summaries, then read directionally according to approved goals, not scan all large documents in full.
-- No progress after `make check` fails: Check the command receipt, whether the failure is within the approved scope, and whether the report explains a blocker.
-- Formal files read-only: The controlled deployer should handle this via temporary files in the same directory and atomic replacement, saving the old version; relying on ordinary overwrite writes is not acceptable.
-- Fix too fast: Check applied changes, source code diffs, and actual command return codes to confirm it is not just updating the report.
+- No valid approval: The run records `no_change` and verification details without deploying anything. If no prior deployment exists, acceptance rejects an empty deployment manifest, so approve at least one item before the first repair run.
+- Long first-stage reads: The discovery phase should read indexes and summaries first, then target only files relevant to approved items instead of scanning every large document in full.
+- Stalled after `make check` fails: Check the command receipt, verify whether the failure is still inside the approved scope, and see if the report notes a blocker.
+- Read-only live files: The controlled deployer updates files via a same-directory temp file and atomic replacement while backing up the old version; plain overwrites are not enough.
+- Suspiciously fast fix: Check applied changes, source diffs, and real command exit codes to make sure the run did not just update the report.
 
 ## Approval Reason Examples
 
@@ -74,7 +75,7 @@ Allow modification of workflow/config.yaml and its generation source so that the
 Must retain existing stage names, and accept with static config check and `make check` returning 0.
 ```
 
-Insufficient reasons are "Agree to fix" or "Optimize all." They lack modification boundaries, making it difficult for the incremental Agent to judge whether to modify GuideDoc, Checker, or generator. If deferring, explain missing business decisions, such as whether the user has decided to allow downloading fonts over the network.
+Vague reasons like "Agree to fix" or "Optimize all" give no boundaries, leaving the incremental Agent guessing whether it may edit a GuideDoc, Checker, or generator. When deferring an item, note the missing business decision—for example, whether downloading fonts over the network is allowed.
 
 ## Directory of Current Run
 
@@ -103,4 +104,4 @@ If step 1 or 2 fails, inspect the failure scope and deployment records in the re
 
 ## Recovery Drill
 
-After enabling version management for the first time, suggest performing a recovery drill in a test workspace with a non-critical modification: view history, restore old version, confirm hash, run checks, then restore the new version. Only after a real drill can you confirm that the backup path displayed in the console is not an isolated record.
+When you first enable version management, run a quick recovery drill on a non-critical edit in a test workspace: view history, restore the old version, verify the hash, run checks, and restore the new version. A real drill confirms the backup paths in the console actually work.

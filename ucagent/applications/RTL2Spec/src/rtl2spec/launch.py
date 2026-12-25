@@ -1,4 +1,4 @@
-"""Generate or reuse a DUT's design and verification documents from a YAML configuration."""
+"""Generate or reuse a DUT's design and verification documents from YAML."""
 
 from __future__ import annotations
 
@@ -16,8 +16,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from .evidence import output_root
 from .fmagent_workflow import ANALYSIS_WORKFLOW, FMAgentSettings, check_analysis_selector
 
-INIT_TEMPLATES = {"generic": "generic.yaml", "xiangshan": "xiangshan.yaml",
-                  ANALYSIS_WORKFLOW: "xiangshan_fmagent_analysis.yaml"}
+INIT_TEMPLATES = {
+    "generic": "generic.yaml",
+    "xiangshan": "xiangshan.yaml",
+    ANALYSIS_WORKFLOW: "xiangshan_fmagent_analysis.yaml",
+}
 
 
 class LaunchSettings(BaseModel):
@@ -26,13 +29,18 @@ class LaunchSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     workspace: str = Field(min_length=1)
     module: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
-    workflow: Literal["generic-design-document", "xiangshan-design-document", "xiangshan-fmagent-analysis"]
+    workflow: Literal[
+        "generic-design-document",
+        "xiangshan-design-document",
+        "xiangshan-fmagent-analysis",
+    ]
     output: str = Field(default="outputs", min_length=1)
     mode: Literal["run", "reuse"] = "run"
     export_docs: bool = True
     source: str | None = Field(default=None, min_length=1)
 
     def workspace_path(self, config_file: Path) -> Path:
+        """Resolve the management workspace relative to the launch YAML."""
         return (config_file.parent / Path(self.workspace).expanduser()).resolve()
 
 
@@ -51,67 +59,105 @@ def read_settings(config_file: Path) -> tuple[dict, LaunchSettings]:
     return data, settings
 
 
-def build_command(config_file: Path) -> list[str]:
+def generation_command(config_file: Path, *, prepare: bool) -> tuple[Path, str, list[str]]:
     """Resolve startup paths relative to the YAML and preserve UCAgent's config loader."""
     config_file = config_file.expanduser().resolve(strict=True)
-    return _command(config_file, *read_settings(config_file))
-
-
-def _command(config_file: Path, data: dict, settings: LaunchSettings) -> list[str]:
+    data, settings = read_settings(config_file)
+    fmagent = FMAgentSettings.model_validate(data.get("fmagent", {}))
     workflow = settings.workflow
-    if workflow != ANALYSIS_WORKFLOW:
-        fmagent = FMAgentSettings.model_validate(data.get("fmagent", {}))
-        if fmagent.enabled:
-            workflow += "-fmagent"
-    workspace = settings.workspace_path(config_file)
+    if workflow != ANALYSIS_WORKFLOW and fmagent.enabled:
+        workflow += "-fmagent"
+    workspace = Path(settings.workspace).expanduser()
+    if not workspace.is_absolute():
+        workspace = config_file.parent / workspace
+    workspace = workspace.resolve()
     output_root(workspace, settings.output)
-    return [
+    from ucagent import prepare_new_task, read_workspace_identity
+
+    selected = f"rtl2spec:{workflow}"
+    identity = read_workspace_identity(workspace)
+    flags = ["--no-history"]
+    if identity and identity["mode"] == "super":
+        raise ValueError("A Super task cannot be used as a Single task workspace")
+    if identity and identity["mode"] == "single":
+        launch = identity.get("launch", {})
+        if (not identity.get("prepared") or identity["dut"] != settings.module or identity["workflow"] != selected
+                or launch.get("config", str(config_file)) != str(config_file)
+                or launch.get("output", settings.output) != settings.output):
+            raise ValueError("Resume requires the original task directory, module, workflow, config and output")
+        flags = []
+    elif prepare:
+        from .plugin import get_plugin
+
+        descriptor = next(item for item in get_plugin().workflows if item.name == workflow)
+        workspace = prepare_new_task(workspace_root=workspace, source=workspace, dut=settings.module,
+                                     workflow_ref=selected, workflow=descriptor)
+        print(f"RTL2Spec task: {workspace}", flush=True)
+    else:
+        flags.extend(["--source", str(workspace)])
+    command = [
         sys.executable, "-P", "-m", "ucagent", str(workspace), settings.module,
-        "--application", f"rtl2spec:{workflow}", "--config", str(config_file), "--output", settings.output,
-        "--no-history", "--mcp-server-no-file-tools",
+        "--application", selected, "--config", str(config_file), "--output", settings.output,
+        *flags, "--mcp-server",
     ]
+    return workspace, selected, command
+
+
+def build_command(config_file: Path) -> list[str]:
+    """Let a standalone UCAgent command allocate its own task when no handoff needs the path."""
+    return generation_command(config_file, prepare=False)[2]
 
 
 def generate_documents(config_file: str | Path) -> Path:
-    """Run the document step synchronously and return its absolute directory without replacing the caller."""
+    """Run the document workflow and return its artifact or exported document directory."""
     path = Path(config_file).expanduser().resolve(strict=True)
     return _generate_documents(path, *read_settings(path))
 
 
 def _generate_documents(config_file: Path, data: dict, settings: LaunchSettings) -> Path:
+    """Run a numbered task when needed, validate its output, and export one document package."""
     from .delivery import delivery_files
 
-    workspace = settings.workspace_path(config_file)
-    output = output_root(workspace, settings.output)
-    source = output if settings.mode == "run" else (config_file.parent / Path(settings.source).expanduser()).resolve()
-    destination = workspace / f"{settings.module}_Doc"
-    if settings.export_docs:
-        resolved = destination.resolve()
-        for protected in (source, output):
-            if resolved.is_relative_to(protected) or protected.is_relative_to(resolved):
-                raise ValueError(f"Document directory overlaps source or output: {destination}; {protected}")
-
+    workspace_root = settings.workspace_path(config_file)
     if settings.mode == "run":
+        task_workspace, _, command = generation_command(config_file, prepare=True)
+        source = output_root(task_workspace, settings.output)
+        run_info = task_workspace / ".ucagent/ucagent_info.json"
+        before = run_info.stat().st_mtime_ns if run_info.exists() else None
+        command = [*command, "--loop", "--exit-on-completion", "--mcp-server-port", "-1"]
+        result = subprocess.run(command, check=False)
         from ucagent.util.functions import load_ucagent_info
 
-        info_path = workspace / ".ucagent/ucagent_info.json"
-        before = info_path.stat().st_mtime_ns if info_path.exists() else None
-        command = [*_command(config_file, data, settings), "--loop", "--exit-on-completion", "--mcp-server-port", "-1"]
-        result = subprocess.run(command, check=False)
-        info = load_ucagent_info(str(workspace))
-        updated = info_path.exists() and info_path.stat().st_mtime_ns != before
+        info = load_ucagent_info(str(task_workspace))
+        updated = run_info.exists() and run_info.stat().st_mtime_ns != before
         completed = (updated and isinstance(info, dict) and info.get("all_completed") is True
                      and info.get("dut_name") == settings.module and info.get("stages_info"))
         if result.returncode not in (0, 1) or not completed:
-            raise subprocess.CalledProcessError(result.returncode or 1, command, stderr=(
-                f"No current completed document mission for {settings.module}. Inspect {info_path}."))
+            raise subprocess.CalledProcessError(
+                result.returncode or 1,
+                command,
+                stderr=f"No current completed document mission for {settings.module}. Inspect {run_info}.",
+            )
+    else:
+        task_workspace = workspace_root
+        source = (config_file.parent / Path(settings.source).expanduser()).resolve()
 
-    delivery = delivery_files(source, settings.module,
-                              include_specs=settings.export_docs and settings.workflow != ANALYSIS_WORKFLOW)
+    destination = workspace_root / f"{settings.module}_Doc"
+    if settings.export_docs:
+        resolved = destination.resolve()
+        for protected in (source, workspace_root / settings.output):
+            if resolved.is_relative_to(protected) or protected.resolve().is_relative_to(resolved):
+                raise ValueError(f"Document directory overlaps source or output: {destination}; {protected}")
+
+    delivery = delivery_files(
+        source,
+        settings.module,
+        include_specs=settings.workflow != ANALYSIS_WORKFLOW,
+    )
     if settings.mode == "run":
         from .review import validate_acceptance
 
-        validate_acceptance(workspace, settings.module, delivery.config, settings.output)
+        validate_acceptance(task_workspace, settings.module, delivery.config, settings.output)
     if not settings.export_docs:
         return source
     delivery.copy_to(destination)
@@ -143,11 +189,11 @@ def main(argv: list[str] | None = None) -> int:
             directory = _generate_documents(config_file, data, settings)
             print(f"RTL2Spec documents: {directory}", flush=True)
         else:
-            os.execv(sys.executable, _command(config_file, data, settings))
+            os.execv(sys.executable, generation_command(config_file, prepare=False)[2])
     except subprocess.CalledProcessError as exc:
         print(f"rtl2spec: {exc.stderr}", file=sys.stderr)
         return exc.returncode
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError, yaml.YAMLError) as exc:
+    except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError, yaml.YAMLError) as exc:
         parser.exit(2, f"rtl2spec: {exc}\n")
     return 0
 

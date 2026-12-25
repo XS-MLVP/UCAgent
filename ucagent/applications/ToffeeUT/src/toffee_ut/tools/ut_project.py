@@ -10,9 +10,12 @@ from ucagent import UCTool
 from ..verification_report.summary import summarize
 from ..failure_review.report_documents import export_case
 from ..simulation.native_coverage import configured_thresholds
+from ..simulation.dut_build import BuildInputError, check_build_inventory
+from .build_toffee_dut import registered_build_options
 from ..simulation.waveform import Observations
 from ..waveforms.readers import configured_readers, reader_scope
 from ..workspace.layout import project_layout
+from ..workspace.pdf_documents import extract_pdfs
 from ..workspace.paths import local_path, write_json
 from ..workspace.project_setup import check_layout, has_layout, inspect_inputs, scaffold
 from ..verification_report.rendering import SUMMARY_JSON
@@ -62,6 +65,8 @@ class UTProject(UCTool):
         action = ("Publish CASE originals with UTProject(action='export_case', report=..., markdown=...). "
                   "Use ReviewUTCase for review and follow-up changes; preserve accepted originals.")
         self.managed_artifacts = {(Path(self.project) / "docs/bugs" / state).as_posix(): action for state in ("open", "closed")}
+        self.managed_artifacts["README.md"] = (
+            "Use UTProject(action='scaffold') to maintain the generated workspace navigation page.")
         self.managed_artifacts[(Path(self.project) / "results").as_posix()] = (
             "Use RunToffee for test results, UTProject for project records and ReviewUTCase for CASE reviews.")
         self._source_documents = capture_source_documents(
@@ -86,7 +91,7 @@ class UTProject(UCTool):
                 return query_api(Path(self.workspace).resolve(), local_path(self.workspace, self.project, allow_root=True),
                                  args.symbols, args.topic, args.section)
             if action == 'focus_wave':
-                from ..simulation.waveform import WaveArgs, inspect_waveform
+                from ..simulation.waveform import WaveArgs, inspect_waveform, viewer_focus
                 from ..workspace.paths import direct_path, file_revision
                 from ucagent.util.waveform_viewer import (WAVEFORM_METADATA_LOCK, build_waveform_metadata,
                                                          build_waveform_viewer_url, write_waveform_metadata)
@@ -104,8 +109,7 @@ class UTProject(UCTool):
                     raise ValueError('观察已不适用，请重新查询实际录制。')
                 meta, payload, _ = build_waveform_metadata(root, path.relative_to(root).as_posix(),
                                                            test_case=sample['nodeid'], test_dir=root / self.project / 'tests')
-                payload.update(signals=list(sample['values']), start=str(observation.begin),
-                               end=str(observation.end - 1), cursor=str(at))
+                payload.update(viewer_focus(sample))
                 with WAVEFORM_METADATA_LOCK:
                     target = direct_path(local_path(root, meta))
                     require_writable(root, self.cfg, [target])
@@ -138,7 +142,7 @@ class UTProject(UCTool):
                                                authorize=lambda paths: require_writable(self.workspace, self.cfg, paths))}
             root = local_path(self.workspace, self.project, allow_root=True)
             candidates = ([root / "results/input_inventory.json"] if action == "inspect"
-                          else [root / "docs/README.md", root / SUMMARY_JSON])
+                          else [root / "docs/Report.md", root / SUMMARY_JSON])
             require_writable(self.workspace, self.cfg, candidates)
             if action == "inspect":
                 if has_layout(root):
@@ -147,7 +151,12 @@ class UTProject(UCTool):
                                       self.cfg.get_value("runtime_options.ut_documents", None),
                                       self.cfg.get_value("runtime_options.ut_rtl_dirs", None),
                                       self.cfg.get_value("runtime_options.ut_document_mode", "auto"))
-                record_source_documents(self.workspace, self.dut, self.project, self._source_documents)
+                data.update(check_build_inventory(self.workspace, root, registered_build_options(self.cfg), data,
+                                                  self.cfg.get_value("runtime_options.ut_rtl_dirs", None)))
+                extract_pdfs(self.workspace, root, data, self._source_documents,
+                             authorize=lambda paths: require_writable(self.workspace, self.cfg, paths))
+                record_source_documents(self.workspace, self.dut, self.project, self._source_documents,
+                                        pdf_text=data.get("pdf_text"))
                 write_json(root / "results/input_inventory.json", data)
                 return {"ok": True, **data}
             with reader_scope(configured_readers(self.cfg)):
@@ -155,14 +164,18 @@ class UTProject(UCTool):
                                  line_coverage_required=self.cfg.get_value("runtime_options.ut_line_coverage", None),
                                  thresholds=configured_thresholds(self.cfg), seed=configured_seed(self.cfg))
             return {"ok": True, "status": data["status"], "run": data["run"], "tests": data["tests"],
-                    "report": f"{self.project}/docs/README.md", "machine_report": f"{self.project}/{SUMMARY_JSON}",
+                    "report": f"{self.project}/docs/Report.md", "machine_report": f"{self.project}/{SUMMARY_JSON}",
                     "problems": data["problems"],
                     "issue_problems": data["issue_problems"][:12],
+                    "case_counts": data['case_counts'], "progress": data['progress'], "rca_warnings": data['rca_warnings'][:12],
+                    "checkpoints_for_review": data['checkpoints_for_review'][:12],
                     "unclassified_failures": data["unclassified_failures"][:12],
                     "missing_scenarios": data["missing_scenarios"][:12],
                     "matrix_gaps": data["matrix_gaps"][:12], "targeted_conflicts": data["targeted_conflicts"][:12],
                     "unconfirmed_requirements": data["unconfirmed_requirements"][:12],
                     "scope_exclusions": data["scope_exclusions"][:12], "issues_total": len(data["issues"])}
+        except BuildInputError as error:
+            return {"ok": False, **error.diagnostic}
         except (ValueError, KeyError, TypeError, OSError, yaml.YAMLError) as error:
             return {"ok": False, "error_code": "UT_PROJECT_ERROR", "error": str(error)[:2000],
                     "next_action": "Check the named path or project setting, then retry this operation."}

@@ -1,103 +1,118 @@
 
-# Project Workspaces
+# Task Workspaces
 
-A workspace owns one project's state, inputs, outputs and logs. CLI, TUI and the Web Projects page use the same single/multi layouts. An omitted workspace defaults to `workspace/` below the launch directory, independently of the installation location. An explicit path is the project root; no extra workspace directory is appended.
-
-## Single and Multi
-
-Single executes and resumes directly in its project. Its workflow still selects its artifact directory, such as `ut_project/` for ToffeeUT. Multi keeps its Global conversation and Super task workspaces inside the project.
+Master and Global use the management root. To create a Single, supply this root and `--source`. To resume, pass the specific task directory. Supers run in the directories allocated by Master. Relative paths default to the launch directory.
 
 ```text
-workspace_A/                         # single
-  .ucagent/                          # configuration, identity, checkpoints
-  DUT_A/                             # inputs
-  ut_project/                        # example workflow outputs
-  log/                               # enabled system/message logs
-workspace_B/                         # multi
-  .ucagent/
-    project.json                     # project identity and mode
-    master_db/                       # project Master, tasks and history
-  output/
-    default/global/                  # Global execution workspace
-    task-000001/workspace/            # Super workspace and workflow outputs
-  log/global/                        # Global and execution-scoped child logs
+workspace/
+  .ucagent/master_db/
+  global/.ucagent/
+  task-1@Adder@toffee-ut@ut/
+    .ucagent/
+    Adder/
+    ut_project/
+  task-2@AAA@toffee-ut@ut@CCC/
+    .ucagent/
+    ut_project/
 ```
 
-`.ucagent/project.json` records the project mode and, for single, its DUT. Startup also records the config file location, backend name, application selection and explicit output path for Web reopening, without secrets or a full configuration dump. Keep additional CLI overrides in project configuration or supply them again. Opening an existing project with a different mode or a different single DUT fails. Use the recorded identity or a different workspace. One single/Global controller owns each project at a time; changing the multi output root cannot bypass this process lock. Internal Supers retain their task state without declaring separate top-level projects.
+Each task has its own execution lease, inputs, checkpoints and workflow outputs. Global stores its identity in `global/.ucagent/global.json` and its conversation alongside it. Single and Super store identity in their own `.ucagent/workspace.json`. One Master writes the database. Starting Master first lets it stay available after Global exits. Starting Global first creates a local Master if needed. Running `make as_master` then reports the existing URL. Use a fresh root for this layout.
+
+Single and Super share one task sequence under the management root. Numbering starts at `task-1` without padding and continues as `task-2`, `task-20`, `task-1020`, and so on. The directory format is `task-<number>@<DUT>@<application-ID>@<workflow>[@<task-name>]`. The `@` delimiter preserves hyphens in names such as `toffee-ut`. Web, TUI and the filesystem show the same full directory name. APIs and Global commands use `task-N`.
+
+Use `WORKSPACE` for all Make entry points. `init_Adder` allocates a task ID and prepares its inputs. `test_Adder` prepares and launches in one call. Each `test_Adder` creates a new task. To resume, set `CWD` to the full existing task directory and provide the required launch options again.
 
 ```bash
-ucagent workspace_A DUT_A --agent-mode single --backend opencode --tui --log
-ucagent workspace_B --agent-mode multi --backend opencode --log
-make multi MULTI_BACKEND=opencode
-make multi MULTI_BACKEND=opencode MULTI_WORKSPACE=workspace_B
+make as_master WORKSPACE=workspace
+make test_Adder WORKSPACE=workspace
+make test_multi_Adder WORKSPACE=workspace TASK_NAME=Adder
 ```
 
-Multi now defaults to project-local `output/`. An explicit `multi.global.policy.root` selects another output subdirectory, not another Master or independent project. `--output` continues to select the workflow artifact directory.
+The example selects `examples/Adder` via `SRC` because this repository has multiple modules named Adder. For an unambiguous source, use `make multi MULTI_DUT=Adder MULTI_TASK_WORKFLOW=toffee-ut:ut MULTI_TASK_NAME=Adder` or `ucagent workspace Adder --agent-mode multi --application toffee-ut:ut --task-name Adder --tui`. Task names allow 1–80 ASCII letters, digits, underscores or hyphens. All-digit names and a leading `task-` are reserved. `--output` selects the workflow artifact directory.
 
-Make defaults share the repository's `workspace/` directory: `make multi` uses `workspace/`, `make test_Adder` uses `workspace/Adder/`, and `make formal_Adder` uses `workspace/formal_Adder/`. The latter two are independent projects, not Global-created tasks; override their paths with `CWD` and `FORMAL_CWD` respectively. Changing `MULTI_WORKSPACE` affects only the Global entry point.
+Master discovers independently launched Single controllers directly under this root. Global can inspect them and control them on explicit request. They remain independent of Super scheduling and acceptance.
 
-Resume a single task with `make continue_Adder ARGS='--tui --loop'`. Resupply any original `CWD`, `DUT`, `APPLICATION`, `CFG`, `OUTPUT`, and `BACKEND` overrides. Include flags such as `-s`, `-hm`, and `--mcp-server` in `ARGS` if needed. `continue_Adder` uses current Make variables, not saved Web launch settings. Every `make test_Adder` runs `init_Adder` first: it copies inputs from `SRC/Adder` again and moves replaced content to `.ucagent/preparation-backups/` in the workspace. Preparing inputs again does not reset stage progress.
+Resume a Single task with `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'`. Resupply the original `DUT`, `APPLICATION`, `CFG`, `OUTPUT` and `BACKEND` as needed. `continue_Adder` uses current Make variables and does not read saved Web launch settings. `init_Adder` prepares a new numbered task without replacing another task's inputs.
+
+For a new Single, pass the management root as the positional workspace and the DUT directory with `--source`. If the management root already contains a directory named after the DUT, that directory is used when `--source` is omitted. To resume, pass the existing task directory without a source. Make `test_*` and `init_*` invoke the same CLI launch path, with `--prepare-only` for initialization.
+
+```bash
+ucagent workspace Adder --source examples/Adder --application toffee-ut:ut --task-name smoke --tui --mcp-server
+ucagent workspace Adder --source examples/Adder --application toffee-ut:ut --prepare-only
+ucagent workspace Adder --source examples/Adder --application toffee-ut:ut --agent-mode multi --tui
+ucagent workspace/task-1@Adder@toffee-ut@ut@smoke Adder --application toffee-ut:ut --tui --mcp-server
+```
+
+A shared allocator owns task numbers and directory names. Single and Super use the runtime task preparation service to declare identity and invoke workflow preparation hooks. CLI waits for preparation synchronously. Web and Global use the Master queue. Shared and independent Sub workspaces remain owned by their Super and do not consume top-level task numbers.
 
 ## Configuration, Inputs and Logs
 
-Project configuration loads from `<workspace>/.ucagent/setting.yaml`, with the existing explicit `--config` and CLI override precedence. The default project path is resolved before configuration discovery. Workflow `{WORKSPACE}` remains the actual execution directory and `{OUT}` remains the workflow's artifact directory.
+Single and Super load `<management-root>/.ucagent/setting.yaml` first, followed by the task directory’s `.ucagent/setting.yaml`, explicit `--config`, then CLI overrides. Relative `plugin.search_paths` in workspace settings resolve from the management root or task directory that declares them. The default workspace path is resolved before configuration discovery. Workflow `{WORKSPACE}` remains the actual execution directory and `{OUT}` remains the workflow's artifact directory.
 
-Single uses prepared inputs. Multi keeps original sources separate from project storage: after `make multi MULTI_BACKEND=opencode`, enter “Perform ToffeeUT verification on examples/Adder”; the project is created automatically and StartSuper prepares each task from its source. Source discovery defaults to the project and the initial launch directory. A nonempty `multi.global.policy.workspace_roots` replaces the additional roots. Relative source paths are checked under these roots; ambiguous matches require an absolute path. The resolved source roots are saved for CLI/Web reopening.
+Single uses prepared inputs. Multi keeps original sources separate from workspace storage: after `make multi MULTI_BACKEND=opencode`, enter “Perform ToffeeUT verification on examples/Adder”; the management root is created automatically and StartSuper prepares each task from its source. Source discovery defaults to the management root and the initial launch directory. A nonempty `multi.global.policy.workspace_roots` replaces the additional roots. Relative source paths are checked under these roots; ambiguous matches require an absolute path. The resolved source roots are saved for CLI/Web reopening. When the same-root Master is already running, Global inherits its source roots by default and can explicitly narrow the scope. To add roots, configure `multi.global.policy.workspace_roots` in the management root's `.ucagent/setting.yaml` and restart Master. For `make test_multi_Adder`, ensure the policy covers `SRC/Adder`.
 
-Discovery skips other declared projects. Preparation normally excludes project logs and registered managed output trees. Explicitly selecting an existing task workspace as the source preserves its task artifacts, including `results/` and `dut/` in an existing Toffee project. For a fresh verification, select the original DUT directory or a copy of the inputs without prior runs and compiled packages.
+`make test_multi_Adder PREPARE_OPTIONS='{"key":"value"}'` passes a JSON object to preparation for the initial Super. Use keys and values supported by the selected workflow. Direct CLI launches accept `--prepare-options`.
 
-`--log`, `--log-file` or `--msg-file` enable text logs. Single defaults to project `log/ucagent-log.log` and `log/ucagent-msg.log`; Global uses `log/global/`, and the Web Master controller uses `log/master/`. Explicit relative log paths resolve against the project; absolute paths are preserved.
+Discovery skips other task workspaces. Preparation normally excludes workspace logs and managed output trees. Explicitly selecting an existing task workspace as the source preserves its task artifacts, including `results/` and `dut/` in an existing Toffee project. For a fresh verification, select the original DUT directory or a copy of the inputs without prior runs and compiled packages.
 
-## Web Projects
+`--log`, `--log-file` or `--msg-file` enable text logs. Single defaults to `log/ucagent-log.log` and `log/ucagent-msg.log` in the task directory. Global and Web Master use `log/global/` and `log/master/` under the management root. Explicit relative log paths resolve against the launch workspace. Absolute paths are preserved.
 
-Start the management service, then select **Projects** on its dashboard:
+## Creating and resuming tasks from Web
 
-```bash
-ucagent web_management --as-master --log
-```
+Use the same OS user and management root for Master and your tasks. By default `make as_master` uses `workspace/` under the launch directory. Master discovers numbered Single executions in direct child directories and manages the Supers started by Global. **Launch** selects input sources and allocates a new task directory. See [Web Master](07_web_master.md).
 
-Master workspaces are persistent by default. Its management database is under `.ucagent/master_db/`; the controller's execution state is under `.ucagent/master/`, separate from business project checkpoints.
+Open or inspect executions in **Tasks**. Resuming preserves the directory and number (`workspace_id` equals `task_id`) and assigns a new `client_id`. Closing the browser leaves tasks running. After a Master restart you can inspect progress and history, and resume eligible workflows from the details page. Connection details, stage snapshots, events and retained files for local CLI and Web Single runs live under the current user’s `~/.ucagent/executions/`.
 
-1. Enter a project workspace. Relative paths resolve against the management root. Absolute paths must be inside it or an existing directory in `launch.file_browser_roots`. See [Web Master](07_web_master.md) for browser settings.
-2. Select single/multi for a new project, or **Read existing project** to read an existing identity.
-3. Supply the single DUT and optional application/workflow, backend, configuration file and instruction.
-4. **Create / open project** registers it. **Start / resume** uses the current form; omitted resume settings retain the saved launch request.
-5. Use **Open console**, **Execution and logs**, or **Stop project**. Closing the page leaves execution running.
+CLI resume inherits the declared workflow. For a Single UT task, explicitly selecting `toffee-ut:adopt`, `toffee-ut:review` or `toffee-ut:fix` preserves the primary workflow. Prepare again if the ready marker is missing. Use the CLI for unnumbered framework workspaces and the CLI or TUI to operate Global.
 
-Project launches use local processes in the original directories. They do not wrap the project in a task workspace or download a copy. Web can open CLI projects; CLI can resume the same root after the Web execution stops. Starting an already running Web project returns its existing execution. A project occupied by a CLI controller rejects another writer; stop that execution before starting it from Web.
+Each management root has its own numbering. To keep using current tasks, restart Master with the same root.
 
-APIs are `GET /api/projects`, `POST /api/projects` (`workspace`, new-project `mode`, optional `dut`), and `POST /api/projects/{project_id}/start`. Execution status, Console proxies and stop actions reuse the task APIs. Automatic service ports are allocated independently; explicit fixed ports must not conflict.
+## Upgrading from project workspaces {#workspace-migration}
 
-The upload/compile task page remains available for preparing and running compiled DUT tasks. Use Projects for the layouts described here; opening a project does not implicitly recompile it.
+Back up the entire old management root before upgrading. Master does not import old JSON management records or automatically migrate projects registered on the **Projects** page. To continue an old task, open its original workspace with the version that created it. To verify the design again in the new version, choose a fresh management root and pass the original DUT directory as `--source`.
 
-## Cleaning projects and development caches
+| Previous usage | Current usage |
+| --- | --- |
+| `make as_master_persist PATH_PERSISTENT=…` | `make as_master WORKSPACE=workspace_B`. The CLI still accepts `--as-master-persist` to select the root. |
+| `make multi MULTI_WORKSPACE=…` | `make multi WORKSPACE=workspace_B`. Use the same root for both commands to see the tasks in the same Master. |
+| Rerun `make test_Adder` to continue a task | `test_Adder` always creates a task. To resume, run `make continue_Adder CWD='workspace_B/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'` with the actual task directory. |
+| `make clean_Adder` or `make clean_formal` | Delete one stopped task by ID, for example `make clean_task-2 WORKSPACE=workspace_B`. Check the directory name first: several tasks may target the same DUT. |
+| `ucagent clean-project --workspace …` | `ucagent clean-workspace --workspace <directory>`. See the next section for the scope and restrictions. |
 
-Run these commands from the repository root. Cleanup uses the same `MULTI_WORKSPACE` parameter as startup:
+If you manage tasks with scripts, see the [Master HTTP API migration table](07_web_master.md#master-api-migration).
 
-```bash
-make clean
-make clean MULTI_WORKSPACE=workspace_B
-make clean_cache
-```
+## Cleaning workspaces and development caches
 
-- `make clean` deletes the entire default `workspace/`, then removes development caches and build artifacts.
-- Setting `MULTI_WORKSPACE` deletes only that project; the default workspace and other projects remain.
-- `make clean_cache` preserves projects. It removes `.pytest_cache`, `__pycache__`, `UCAgent.egg-info`, `build`, `dist` and `site` at the repository root, plus Python caches in the `ucagent/` and `tests/` source trees. Projects and virtual environments within these locations are skipped.
+Run Make from the source repository root. The management root defaults to `workspace/`. Cleanup requires GNU Make and Python 3.11+ on Linux or WSL. You can run it without installing UCAgent's runtime dependencies. Set `PYTHON` to select an interpreter instead of the default `python3`. Preview the command and target path with `make -n clean WORKSPACE=workspace_B`.
 
-Whole-project deletion includes `.ucagent/`, databases and history, outputs, logs, inputs and manually created files inside the project. External DUT sources such as `examples/Adder` remain untouched. Cleanup no longer recursively removes every `output` directory or `.dat`, `.vcd` and `.fst` file in the repository. Existing root-level `output/` and `log/` directories are also preserved.
+| Command | What it deletes |
+| --- | --- |
+| `make clean` | Deletes all of `workspace/`, then removes repository development caches and build artifacts. |
+| `make clean WORKSPACE=workspace_B` | Deletes `workspace_B/`, then removes repository development caches and build artifacts. |
+| `make clean_task-2` | Deletes the Single or Super task directory with ID `task-2`. |
+| `make clean_task-2@AAA@toffee-ut@ut@CCC` | Deletes only an exact match for the complete name. |
+| `make clean_cache` | Removes only repository development caches and build artifacts. |
+| `ucagent clean-workspace --workspace <directory>` | Deletes one stopped workspace. Works outside the repository and defaults to `workspace/` under the current directory. |
 
-The CLI workspace argument and `clean-project --workspace` resolve against the current directory; `--output` resolves against the workspace. In Web Projects, the workspace field resolves against the management root and the configuration file against the project. The example above uses `web_management/` as the management root; omitting the workspace defaults to `workspace/`. Check the absolute path in Projects, then clean the example project from the launch directory:
+`make clean` deletes the entire management root without prompting, including Master data, Global, tasks, inputs and logs. Stop all controllers first. Active workspace locks block cleanup. Passing `FORCE=1` on the Make command line bypasses the root lock check and can cause data loss while processes are still running. A failed workspace deletion skips cache cleanup.
 
-```bash
-ucagent clean-project --workspace web_management/workspace_B
-```
+Single-task cleanup accepts only a numbered ID or a full task directory name. For example, `make clean_task-2 WORKSPACE=workspace_B` selects a direct child of `workspace_B/` starting with `task-2@` and leaves `task-20@…` intact. To also check the DUT and workflow, use `make clean_task-2@Adder@formal@formal WORKSPACE=workspace_B`. For a named task, include the final `@task-name` in the full name.
 
-Select the whole project root. Do not delete individual Global session or task subdirectories. Stop the project and its child tasks first; closing a Web page does not stop execution. Cleanup checks runtime locks within the target tree. A missing path succeeds without creating it. A nonempty directory must contain a real `.ucagent/` directory, and any project identity must match its location. Empty directories, prepared but unstarted workspaces and stopped Master management directories can also be cleaned. Filesystem roots, user home, repository roots, symlink workspaces and mismatched project identities are rejected. Independent projects nested inside a directory must each be cleaned explicitly first.
+Cleanup fails on duplicate IDs, invalid directory names, inconsistent workspace identities or active tasks. It checks task locks even with `FORCE=1`. Use `WORKSPACE` to choose the root. Explicit `MULTI_WORKSPACE`, `CWD` and `FORMAL_CWD` values are rejected. Siblings and external history copies remain available, but history references to files inside the deleted task will no longer work.
 
-`make clean_Adder` deletes the entire DUT workspace selected by `CWD` (default `workspace/Adder`) without cleaning development caches. Run `make init_Adder` to prepare fresh inputs from source, using the same `CWD` for both commands. `reset_Adder` and `clean_test_Adder` reject partial deletion with an error, preventing completed task state from surviving the removal of its evidence. For Formal, explicitly select one workspace with `make clean_formal FORMAL_CWD=workspace/formal_Adder`.
+`ucagent clean-workspace` checks runtime locks and any declared workspace identity. A nonempty target must contain a real `.ucagent/` directory. Remove nested independent Single or Multi workspaces separately first. Super tasks can be deleted with their management root. This command leaves repository caches intact.
 
-If `workspace/` contains independent single/Formal projects that have been started, `make clean` refuses recursive deletion. Stop and clean those projects individually with `make clean_Adder` or `make clean_formal FORMAL_CWD=workspace/formal_Adder`. If only single tasks have run and Global has never started, the outer `workspace/` may not be a managed project; clean each DUT separately in that case as well.
+Workspace cleanup removes the directory itself. A missing target succeeds. Cleanup refuses filesystem roots, the user home, repository roots and target paths containing symlinks. Symlinks inside a deleted tree are removed without following them. DUT sources outside the workspace, such as `examples/Adder`, remain intact.
 
-## Existing Directories
+Make and `clean-workspace` check directory permissions before removing a workspace. If cleanup reports a protected directory, confirm the task has exited, restore the original permissions on the reported path and retry. `FORCE=1` does not bypass this check.
 
-Startup does not move or delete existing state, outputs or logs. Explicitly select `.` for an existing project rooted at the launch directory, and explicitly select the original in-project Global output root when necessary. Databases and checkpoints contain path references. Do not migrate by moving directories; a moved declared project fails its identity check.
+The cache cleanup step in `make clean_cache` and `make clean` lists the removed paths and their total count.
+
+| Location | Artifacts removed |
+| --- | --- |
+| Repository root and recursively under `ucagent/`, `tests/` and `examples/` | `__pycache__/`, `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`, `*.pyc`, `*.pyo` |
+| Repository root and application roots with `ucagent-plugin.toml` directly under `ucagent/applications/` | `build/`, `dist/`, `*.egg-info/`, `htmlcov/`, `.coverage`, `.coverage.*`, `coverage.xml` |
+| Repository root | `site/` |
+| The `src/` directory of each application above | `*.egg-info/` |
+
+Cache discovery skips workspaces, virtual environments, nested Git repositories, symlinks, `output/` and `log/`. A build directory containing a workspace, virtual environment or Git repository is preserved in full. The version file `ucagent/_version.py` is also preserved.

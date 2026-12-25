@@ -10,7 +10,10 @@ from pathlib import Path
 from ...workspace.specifications import REVIEW_KEYS_WITH_RUN, read_spec
 from .coverage_model import functional_coverage_blocker
 from ...workspace.paths import local_path, review_source
-from ...verification_report.rendering import SUMMARY_JSON, machine_summary, render_summary, summary_block_slice
+from ...verification_report.rendering import (SUMMARY_JSON, WORKSPACE_README_START, machine_summary,
+                                              render_summary, render_workspace_readme, validate_report,
+                                              validate_workspace_readme)
+from ...workspace.project_setup import inspect_inputs
 
 
 def _stage_in_scope(ctx, stage_name):
@@ -32,8 +35,9 @@ def _delivery(ctx):
 def _delivery_facts(data):
     """Return the shared delivery facts used by a passing triage, review or final check."""
     return {"run": data["run"], "verification_status": data["status"], "tests": data["tests"],
+            "checkpoints_for_review": data['checkpoints_for_review'][:12],
             "failures": len(data["failing_nodes"]), "issues": len(data["issues"]),
-            "matrix_gaps": data.get("matrix_gaps", [])[:12],
+            "matrix_gaps": sorted(data['matrix_gaps'], key=lambda row: row['status'] != 'planned')[:12],
             "targeted_conflicts": data.get("targeted_conflicts", [])[:12]}
 
 
@@ -105,12 +109,11 @@ def _matrix_failure(ctx, data):
     """Keep a mandatory matrix gap visible as unfinished verification."""
     return ctx.failure(
         "UT_DELIVERY_MATRIX_GAP",
-        "验证矩阵中仍有 active 场景的必测单元停留在 gap，说明这些行为还没有合法的激励或独立的比较结果。",
-        "对列出的每个 gap，用合法激励和独立比较补齐证据；确实不在本轮范围时，在场景中写明理由并"
-        "明确处置方式。更新 behavior_matrix 后再执行 Check。",
+        "验证矩阵仍有必测缺口或未执行比较的 planned 单元。",
+        "按 guide_doc/ut_contracts.md 核对矩阵 id 与场景，用 ut_check 比较独立预期和实测值，复跑全量后 Check。",
         artifact=f"{ctx.project}/{ctx.layout['verification_spec']}",
         observed={"run": data["run"], "gaps": data["matrix_gaps"][:12]},
-        expected="active 场景在 behavior_matrix 中不再有状态为 gap 的单元。")
+        expected="每个 planned 单元都有当前原生比较，active 场景没有 gap。")
 
 
 def triage(ctx):
@@ -160,9 +163,11 @@ def comprehensive(ctx):
             expected="当前全量运行中不再有 ERROR 或 XPASS 结果。")
     if triaged["targeted_conflicts"]:
         return _conflict_failure(ctx, triaged)
+    if any(row['status'] == 'planned' for row in triaged['matrix_gaps']):
+        return _matrix_failure(ctx, triaged)
     return ctx.success(**{key: triaged[key] for key in (
         "run", "verification_status", "tests", "failures", "issues",
-        "matrix_gaps", "targeted_conflicts")}, scope=scope,
+        "matrix_gaps", "targeted_conflicts", "checkpoints_for_review")}, scope=scope,
         note="已核对批次对账、全量范围和定向冲突；通过本检查不代表硬件行为通过。")
 
 
@@ -399,7 +404,7 @@ def final(ctx):
     if blocker := functional_coverage_blocker(data, ctx.project, "final"):
         return blocker
 
-    report = local_path(ctx.workspace, (Path(ctx.project) / "docs/README.md").as_posix())
+    report = local_path(ctx.workspace, (Path(ctx.project) / "docs/Report.md").as_posix())
     machine = local_path(ctx.workspace, (Path(ctx.project) / SUMMARY_JSON).as_posix())
     machine_matches = False
     if machine.is_file():
@@ -415,19 +420,26 @@ def final(ctx):
             artifact=(Path(ctx.project) / SUMMARY_JSON).as_posix(),
             observed={"run": data["run"]},
             expected="机器摘要就是当前证据的交付投影，摘要与本次运行一致。")
-    text = report.read_bytes()
     try:
-        block = summary_block_slice(text)
-    except ValueError:
-        block = None
-    if block is None or text[block] != render_summary(data).encode('utf-8'):
+        validate_report(report.read_bytes(), ctx.dut, expected_summary=render_summary(data).encode('utf-8'))
+    except (OSError, ValueError) as error:
         return ctx.failure(
             "UT_FINAL_SUMMARY_STALE",
-            "人类可读报告中由本工作流维护的交付区块缺失、起止标记异常，或内容与当前证据不一致。",
-            "对当前运行调用 UTProject(action='summary') 重新生成该区块，只更新受维护的摘要部分，"
-            "不要手改区块正文或标记，然后执行 Check。",
-            artifact=(Path(ctx.project) / "docs/README.md").as_posix(),
+            f"交付报告缺失、格式错误或与当前证据不一致。{str(error)[:800]}",
+            "按诊断修正报告标题或标记，调用 UTProject(action='summary') 更新摘要，然后执行 Check。",
+            artifact=(Path(ctx.project) / "docs/Report.md").as_posix(),
             observed={"run": data["run"]},
             expected="报告中的受维护区块是当前证据渲染出的最新摘要。")
+    try:
+        readme = local_path(ctx.workspace, 'README.md').read_bytes()
+        if WORKSPACE_README_START.encode() in readme:
+            inventory = inspect_inputs(ctx.workspace, ctx.dut, ctx.project, layout=ctx.layout)
+            expected = render_workspace_readme(ctx.dut, ctx.project, ctx.layout, inventory)
+            validate_workspace_readme(readme, ctx.dut, ctx.project, expected_text=expected)
+    except (OSError, ValueError) as error:
+        return ctx.failure(
+            "UT_FINAL_NAVIGATION_INVALID", f"工作区 README.md 缺失或导航与当前工程不符。{str(error)[:800]}",
+            "调用 UTProject(action='scaffold') 生成工作区目录说明，再执行 Check。",
+            artifact="README.md", expected="工作区入口列出当前工程、规格、用例和报告路径。")
     return ctx.success(**_delivery_facts(data),
                        note="工作流交付完成不代表所有硬件行为都已通过。")

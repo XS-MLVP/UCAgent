@@ -114,9 +114,22 @@ class PluginWorkflow:
     inputs: Mapping[str, str] = field(default_factory=dict)
     outputs: Mapping[str, str] = field(default_factory=dict)
     skill_packages: Mapping[str, str] = field(default_factory=dict)
+    in_place_for: tuple[str, ...] = ()
+    validate_launch_source: Callable | None = None
+    launch_source_help: str = ""
+    source_categories: Mapping[str, str] = field(default_factory=dict)
+    source_suffixes: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    required_source_categories: tuple[str, ...] = ()
+    validate_launch_settings: Callable | None = None
+    manual_launch: bool = True
+    resume_blocker: str = ""
 
     def __post_init__(self):
         """Normalize optional catalog metadata without registering any business tools."""
+        if not isinstance(self.in_place_for, tuple) or any(
+            not isinstance(name, str) or not _PLUGIN_NAME_RE.fullmatch(name) for name in self.in_place_for
+        ):
+            raise PluginError("Workflow in_place_for must contain workflow names from this application")
         if not isinstance(self.skill_packages, Mapping) or any(
             not isinstance(dist, str) or not _PLUGIN_NAME_RE.fullmatch(dist)
             or not isinstance(package, str) or not package.isidentifier()
@@ -128,6 +141,30 @@ class PluginWorkflow:
             if not isinstance(value, Mapping) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in value.items()):
                 raise PluginError(f"Workflow {name} must map file paths to descriptions")
         from ucagent.core.workspace.preparation import PreparationOptions
+        if self.validate_launch_source is not None and not callable(self.validate_launch_source):
+            raise PluginError("Workflow validate_launch_source must be callable")
+        if not isinstance(self.launch_source_help, str):
+            raise PluginError("Workflow launch_source_help must be a string")
+        if not isinstance(self.resume_blocker, str):
+            raise PluginError("Workflow resume_blocker must be a string")
+        if type(self.manual_launch) is not bool:
+            raise PluginError("Workflow manual_launch must be a boolean")
+        if self.validate_launch_settings is not None and not callable(self.validate_launch_settings):
+            raise PluginError("Workflow validate_launch_settings must be callable")
+        if (not isinstance(self.source_categories, Mapping)
+                or any(not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", key)
+                       or key in {"config", "misc"} or not isinstance(label, str) or not label.strip()
+                       for key, label in self.source_categories.items())):
+            raise PluginError("Workflow source_categories must map role IDs to labels, excluding config and misc")
+        if (not isinstance(self.source_suffixes, Mapping)
+                or any(role not in self.source_categories or not isinstance(suffixes, tuple)
+                       or any(not isinstance(value, str) or not value for value in suffixes)
+                       for role, suffixes in self.source_suffixes.items())):
+            raise PluginError("Workflow source_suffixes must map declared categories to tuples of filename suffixes")
+        if (not isinstance(self.required_source_categories, tuple)
+                or any(not isinstance(name, str) or name not in self.source_categories for name in self.required_source_categories)
+                or len(set(self.required_source_categories)) != len(self.required_source_categories)):
+            raise PluginError("Workflow required_source_categories must be a tuple of unique declared tags")
         if self.prepare_workspace is not None and not callable(self.prepare_workspace):
             raise PluginError("Workflow prepare_workspace must be callable")
         if self.preparation_schema is not None and (not isinstance(self.preparation_schema, type) or
@@ -491,13 +528,15 @@ def configured_plugin_search_paths(cfg: Any) -> tuple[Path, ...]:
         values = []
     if not isinstance(values, list):
         raise PluginError("Configuration value plugin.search_paths must be a list")
+    source = Path(cfg.__dict__.get("_config_sources", {}).get("plugin.search_paths", ""))
+    base = source.parent.parent if source.parts[-2:] == (".ucagent", "setting.yaml") else Path.cwd()
     paths = []
     for value in values:
         if not isinstance(value, str) or not value.strip():
             raise PluginError(
                 "Configuration value plugin.search_paths must contain non-empty strings"
             )
-        paths.append(Path(value).expanduser().resolve())
+        paths.append((base / Path(value).expanduser()).resolve())
     _local_plugin_manifests(paths)
     return tuple(paths)
 
@@ -861,7 +900,7 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
                     _resolve_skill_root(root, Path(path), "workflow skill")
                     for path in workflow.skill_paths
                 ),
-                skill_packages=dict(workflow.skill_packages),
+                skill_packages=dict(workflow.skill_packages), in_place_for=workflow.in_place_for,
                 python_requirements=workflow_python_requirements,
                 command_requirements=workflow_command_requirements,
                 template_target=workflow.template_target,
@@ -869,8 +908,17 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
                 runtime_config_keys=workflow_runtime_config_keys,
                 purpose=workflow.purpose, inputs=dict(workflow.inputs), outputs=dict(workflow.outputs),
                 prepare_workspace=workflow.prepare_workspace, preparation_schema=workflow.preparation_schema,
+                validate_launch_source=workflow.validate_launch_source, launch_source_help=workflow.launch_source_help,
+                source_categories=workflow.source_categories, source_suffixes=workflow.source_suffixes,
+                required_source_categories=workflow.required_source_categories,
+                validate_launch_settings=workflow.validate_launch_settings, manual_launch=workflow.manual_launch,
+                resume_blocker=workflow.resume_blocker,
             )
         )
+    for workflow in plugin.workflows:
+        missing = set(workflow.in_place_for) - workflow_names
+        if missing:
+            raise PluginError(f"Workflow {workflow.name!r} references unknown in_place_for workflows: {sorted(missing)}")
     if plugin.default_workflow is not None and (
         not isinstance(plugin.default_workflow, str) or plugin.default_workflow not in workflow_names
     ):
@@ -1489,7 +1537,7 @@ def create_plugin_runtime_hooks(plugins: Sequence[LoadedPlugin]) -> list[Any]:
     ``snapshot_sections(cfg)``, ``validate_runtime_snapshot(data)``, and
     ``on_stage_start(workspace)``. For autonomous StageWork, an optional
     ``stage_work_handoff_blocker(manager)`` runs before an external-input
-    pause or a completed-stage exit. It must be read-only and return None
+    pause on unfinished stages. It must be read-only and return None
     (no objection) or a nonempty continuation instruction. A veto is subject
     to existing stall limits and does not approve a check, exit or human review.
     The same hook class registered through several plugins instantiates once.

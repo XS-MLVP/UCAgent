@@ -14,7 +14,7 @@ import pytest
 from ucagent import VerifyAgent
 from ucagent.core.tools.uctool import to_mcp_tool
 from ucagent.runtime.host import RuntimeHost
-from ucagent.util.workspace_cleanup import clean_project
+from ucagent.util.workspace_cleanup import clean_workspace
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -168,6 +168,7 @@ def test_custom_tool_local_and_mcp():
 def isolated_make(monkeypatch):
     """Keep parent Make jobs and exported overrides out of the example subprocesses."""
     for key in ('MAKEFLAGS', 'MFLAGS', 'GNUMAKEFLAGS', 'MAKEOVERRIDES', 'BASELINE', 'WORKSPACE',
+                'PROJECT_ROOT',
                 'WORKFLOW_WORKSPACE', 'MCP_SERVER_PORT'):
         monkeypatch.delenv(key, raising=False)
 
@@ -179,16 +180,18 @@ def test_increment_projects(tmp_path, monkeypatch, isolated_make, custom):
     shutil.copytree(ROOT / 'examples/IncrementTest', example, ignore=shutil.ignore_patterns('output', 'workspace'))
     shutil.copytree(ROOT / 'examples/Adder', example.parent / 'Adder', ignore=shutil.ignore_patterns('output', 'workspace'))
     monkeypatch.setenv('PYTHONPATH', os.pathsep.join([str(ROOT), os.environ.get('PYTHONPATH', '')]))
-    standard = tmp_path / 'workspace/Adder'
+    standard = tmp_path / 'workspace/task-99@Adder@toffee-ut@ut'
     standard.mkdir(parents=True)
     (standard / 'keep').write_text('standard project')
-    baseline, changed = tmp_path / 'workspace/Adder_baseline', tmp_path / 'workspace/Adder_changed'
+    project_root = tmp_path / 'workspace/increment-test'
     command = ['make', '-j1', '-C', str(example), f'PYTHON={sys.executable}', 'UCAGENT=true']
     if custom:
-        baseline, changed = tmp_path / 'custom baseline', tmp_path / 'custom changed'
-        command.extend([f'BASELINE={baseline}', f'WORKSPACE={changed}'])
+        project_root = tmp_path / 'custom root'
+    command.append(f'PROJECT_ROOT={project_root}')
     for action in ('baseline', 'prepare', 'verify'):
         subprocess.run([*command, action], check=True, timeout=45)
+    baseline = next(project_root.glob('task-*@Adder@toffee-ut@ut@baseline'))
+    changed = next(project_root.glob('task-*@Adder@toffee-ut@ut@changed'))
     assert (baseline / 'Adder/Adder.v').read_bytes() == (ROOT / 'examples/Adder/Adder.v').read_bytes()
     assert (changed / 'Adder/Adder.v').read_bytes() == (example / 'Adder_new.v').read_bytes()
     (baseline / 'result').write_text('saved state')
@@ -200,15 +203,14 @@ def test_increment_projects(tmp_path, monkeypatch, isolated_make, custom):
         assert subprocess.run([*command, action], timeout=20).returncode != 0
     assert (baseline / 'Adder/README.md').read_text() == 'local spec'
     assert (changed / 'Adder/Adder.v').read_text() == 'local edits'
-    assert clean_project(changed) and baseline.exists()
-    assert clean_project(baseline)
+    assert clean_workspace(changed) and baseline.exists()
+    assert clean_workspace(baseline)
     assert (standard / 'keep').read_text() == 'standard project'
 
 
-@pytest.mark.parametrize('override', ['WORKSPACE=', 'BASELINE=', 'WORKSPACE=.', 'WORKSPACE=/',
-                                      'WORKSPACE=original', 'WORKSPACE=original/sub', 'WORKSPACE=link/sub',
-                                      'WORKSPACE=../Adder/sub', 'BASELINE=.git/sub',
-                                      'BASELINE=../../workspace/Adder', 'WORKSPACE=../../workspace/Adder/sub'])
+@pytest.mark.parametrize('override', ['PROJECT_ROOT=', 'PROJECT_ROOT=.', 'PROJECT_ROOT=/',
+                                      'PROJECT_ROOT=original', 'PROJECT_ROOT=original/sub', 'PROJECT_ROOT=link/sub',
+                                      'PROJECT_ROOT=../Adder/sub', 'PROJECT_ROOT=.git/sub'])
 def test_increment_rejects_unsafe_paths(tmp_path, isolated_make, override):
     """Fail before preparing anything in a shared, nested or redirected directory."""
     example = tmp_path / 'examples/IncrementTest'
@@ -216,8 +218,7 @@ def test_increment_rejects_unsafe_paths(tmp_path, isolated_make, override):
     for name in ('Makefile', 'workspace.py'):
         shutil.copyfile(ROOT / 'examples/IncrementTest' / name, example / name)
     (example / 'link').symlink_to(tmp_path, target_is_directory=True)
-    result = subprocess.run(['make', 'prepare', f'PYTHON={sys.executable}', 'BASELINE=original',
-                             'WORKSPACE=changed', override], cwd=example,
+    result = subprocess.run(['make', 'prepare', f'PYTHON={sys.executable}', override], cwd=example,
                             text=True, capture_output=True, timeout=15)
     assert result.returncode != 0 and 'Traceback' not in result.stderr
     assert not (tmp_path / 'sub').exists() and not (example / 'changed').exists()

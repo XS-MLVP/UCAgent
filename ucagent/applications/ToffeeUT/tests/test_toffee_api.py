@@ -181,6 +181,59 @@ def test_only_selected_installed_reference_is_returned(tool, monkeypatch, tmp_pa
     assert tool.invoke({**request, 'section': '4'})['error_code'] == 'UT_API_SECTION_UNAVAILABLE'
 
 
+def test_queue_guide_checks_identity_and_order_in_the_actual_receive_path(project):
+    """Run the guide controls and inject equal-count corruptions at the consumer boundary."""
+    from toffee_ut.simulation.pytest_runner import current_run, run_tests
+
+    guide = Path(__file__).parents[1] / 'src/toffee_ut/guide_doc/ut_environment.md'
+    test = project / 'ut_project/testbenches/block/tests/test_contract.py'
+    test.write_text(guide.read_text().split('```python\n')[-1].split('```')[0] + '''
+from unittest.mock import AsyncMock
+
+@pytest.fixture(params=[(0, 1), (1, 0), (0, 0)], ids=['fifo', 'reordered', 'duplicate'])
+def env(request):
+    """Deliver the same number of responses in each mode."""
+    entries = [SimpleNamespace(uid=0, payload=0x12), SimpleNamespace(uid=1, payload=0xA7)]
+    return SimpleNamespace(reset=AsyncMock(), offer=AsyncMock(), backpressure=AsyncMock(), finish=AsyncMock(),
+                           receive=AsyncMock(side_effect=[entries[i] for i in request.param]))
+''')
+    result = run_tests(project, 'Block')
+    assert result['ok'] and result['tests'] == {'PASS': 2, 'FAIL': 2}, result
+    cases = current_run(project, 'ut_project', 'Block', full=True)['cases']['cases']
+    assert {node.split('::')[-1] for node, c in cases.items() if c['selftest'] and c['status'] == 'PASS'} == {
+        'test_resume_comparison'}
+    assert {node.split('[')[-1].rstrip(']'): c['phases']['call']['comparisons']['M-RESUME']
+            for node, c in cases.items() if not c['selftest']} == {'fifo': 'PASS', 'reordered': 'FAIL', 'duplicate': 'FAIL'}
+
+
+def test_seeded_guide_exercises_both_orders_and_carry_boundaries(project):
+    """Run the documented nodes with an asymmetric response stub, not a hardware verdict."""
+    from toffee_ut.simulation.pytest_runner import current_run, run_tests
+
+    guide = Path(__file__).parents[1] / 'src/toffee_ut/guide_doc/ut_port_width_example.md'
+    test = project / 'ut_project/testbenches/block/tests/test_contract.py'
+    test.write_text(guide.read_text().split('```python\n')[-1].split('```')[0] + '''
+
+@pytest.fixture
+def env():
+    """Return incorrect carry only when the first operand is small."""
+    class Response:
+        """Controlled responses to the guide's transaction interface."""
+        async def check_add(self, *, a, b, cin):
+            """Keep the sum correct and inject a one-sided carry error."""
+            carry, word = divmod(a + b + cin, 1 << 64)
+            return word, carry & (a >> 63)
+    return Response()
+''')
+    result = run_tests(project, 'Block', targets=['testbenches/block/tests/test_contract.py::test_carry_boundary'],
+                       seed=138969)
+    assert result['ok'] and result['tests'] == {'PASS': 3, 'FAIL': 1}, result
+    cases = current_run(project, 'ut_project', 'Block', seed=138969)['cases']['cases']
+    failed, = [node for node, case in cases.items() if case['status'] == 'FAIL']
+    assert failed.endswith('[carry-small-first]')
+    assert all('random' in case['roles'] for case in cases.values())
+
+
 def test_adder_controls():
     """Bind one unchanged environment to truncated, compliant and independently faulty outputs."""
     namespace = {}
@@ -198,7 +251,11 @@ def test_adder_controls():
 
     namespace['XCommClockBackend'] = lambda dut: toffee.MemoryBackend(on_comb=settle)
     coverage = namespace['CARRY'].instantiate('control', capture=False)
-    env = namespace['AdderEnv'](dut, coverage)
+    def compare(cell, **values):
+        """Use the guide's native comparator without recording this unit test as a DUT run."""
+        toffee.Scoreboard(cell).check(**values)
+
+    env = namespace['AdderEnv'](dut, coverage, compare)
     with pytest.raises(ValueError):
         env.inputs.drive({'a': 5})
     env.check_widths()
@@ -206,14 +263,14 @@ def test_adder_controls():
     assert asyncio.run(env.check_add(**args)) == (0, 1)
     assert coverage.report()['points'][0]['counts']['high'] == 1
     dut.sum.width = 63
-    narrow = namespace['AdderEnv'](dut, coverage)
+    narrow = namespace['AdderEnv'](dut, coverage, compare)
     with pytest.raises(AssertionError):
         narrow.check_widths()
     assert asyncio.run(narrow.check_add(a=1, b=2, cin=0)) == (3, 0)
     with pytest.raises(toffee.ScoreboardMismatch):
         asyncio.run(narrow.check_add(**args))
     dut.sum.width = 64
-    env = namespace['AdderEnv'](dut, coverage)
+    env = namespace['AdderEnv'](dut, coverage, compare)
     env.check_widths()
     high = dict(a=1 << 63, b=0, cin=0)
     assert asyncio.run(env.check_add(**high)) == (1 << 63, 0)

@@ -112,3 +112,56 @@ def test_single_round_human_wait_obeys_missing_control_policy(tmp_path):
     operation = host.registry.execute("nr", runtime.session).data
     assert host.operations.wait(operation["id"], 2)["result"]["reason"] == "waiting_human"
     assert host.wait(3)["exit_code"] == 2
+
+
+def test_last_complete_stops_single_loop_and_revalidation_reopens_it(tmp_path, monkeypatch):
+    """A live model returning after Complete cannot restart the mission clock."""
+    host, r = make_host(tmp_path, mode="console")
+    consumed = threading.Event()
+    completed_since = host.operations.completed_since
+
+    def delayed_completion(cursor, **kwargs):
+        """Deliver the old loop result after reopening and observe the next supervisor pass."""
+        if cursor:
+            consumed.set()
+        next_cursor, records = completed_since(cursor, **kwargs)
+        if records and r.agent.is_exit():
+            return cursor, []
+        if records:
+            host._wake.set()
+        return next_cursor, records
+
+    monkeypatch.setattr(host.operations, "completed_since", delayed_completion)
+    host.start()
+    finished = threading.Event()
+    release = threading.Event()
+    try:
+        r.control.review_stage(0, r.manager.control_revision, True, "Approved")
+
+        def run_stage():
+            r.manager.set_current_stage_journal("Evidence checked")
+            assert r.manager.complete(1)["complete"]
+            r.agent.invoke_round += 1
+            if r.manager.all_completed:
+                finished.set()
+                assert release.wait(3)
+
+        r.agent.one_loop = run_stage
+        op = host.registry.execute("continue", r.session).data
+        assert finished.wait(3)
+        assert host.snapshot()["execution"] == "completed"
+        assert host.snapshot()["instance"] == "ready"
+        assert r.manager.time_end is not None
+        release.set()
+        assert host.operations.wait(op["id"], 2)["result"] == {"reason": "completed", "invoke_round": 3}
+        r.manager.invalidate_from(2)
+        assert consumed.wait(3)
+        assert r.manager.time_end is None and not r.agent.is_exit()
+        assert host.snapshot()["task_outcome"] is None
+        assert host.snapshot()["execution"] == "idle"
+        run_stage()
+        assert host.snapshot()["task_outcome"] == "completed"
+    finally:
+        release.set()
+        host.request_shutdown()
+        host.wait(3)

@@ -1,22 +1,22 @@
 
 # MCP 接入
 
-MCP 接入有两种用法：
+MCP（模型上下文协议）让外部 AI 助手调用 UCAgent 提供的工作流工具，例如查询阶段、读写文件和请求检查。先决定由谁启动外部客户端：
 
 1. **命令行后端（推荐）**：用 `--backend=opencode`、`--backend=codex` 等启动 UCAgent。UCAgent 启动 MCP Server、渲染客户端配置并调用外部 Code Agent，通常只需一个终端。
 2. **手动双终端**：只启动 UCAgent MCP Server，再在另一个终端手动启动 MCP 客户端，适合调试连接和交互流程。
 
-普通模式的 LangChain 后端不需要 MCP。本页用单元测试演示两种接入方式；用 `--mcp-server` 启动的独立监听默认在 `http://127.0.0.1:5000/mcp`，并开放工作流使用的文件工具。
+[LangChain 直连](../02_usage/01_direct.md)在进程内调用工具，不需要额外配置 MCP。
 
-## 3.1 前置准备
+## 前置准备 {#31-前置准备}
 
-先完成[前置依赖安装](00_installation.md)，再从下面两种接入方式中选择一种；同一工作区只启动一个 UCAgent 进程。
+先[安装 UCAgent](00_installation.md)，按所用客户端的要求连接模型，按工作流要求准备输入。同一工作区只启动一个 UCAgent 进程。
 
-按[普通模式](02_normal_mode.md)准备 Adder 的 RTL、规格和 `workspace/Adder/` 工作区。
+下方命令以 ToffeeUT 为例，要先按[单任务指南](02_normal_mode.md)准备 `workspace/task-1@Adder@toffee-ut@ut/`。若你使用[文档工作流](../03_develop/08_mini_example.md)，请用该示例的命令启动服务，再按本页说明连接客户端。
 
-## 3.2 使用命令行后端
+## 使用命令行后端 {#32-使用命令行后端}
 
-先[安装 OpenCode V2](00_installation.md#3-配置模型后端)，按 [OpenCode 文档](https://opencode.ai/v2/docs/providers)配置模型和凭据。UCAgent 使用 OpenCode 的模型配置；也可以显式指定模型：
+先[安装 OpenCode V2 并连接模型](00_installation.md#3-配置模型后端)。没有额外覆盖时，UCAgent 使用 OpenCode 的模型配置。要指定模型，在启动 UCAgent 的终端中执行以下命令，把 `<provider/model>` 整体替换为 `opencode models` 列出的完整 ID：
 
 ```bash
 export UC_ENV_CMD_BACKEND_EX_ARGS="--model <provider/model>"
@@ -25,24 +25,26 @@ export UC_ENV_CMD_BACKEND_EX_ARGS="--model <provider/model>"
 启动单元测试和 OpenCode：
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --agent-mode single \
-  --backend opencode --no-embed-tools --mcp-server --mcp-server-port -1 --tui --loop
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single \
+  --backend opencode --tui --loop
 ```
 
-命令行后端在模型工作前启动私有的认证 MCP 端点。示例中的 `--mcp-server` 另外为手动接入的客户端开放监听，`--mcp-server-port -1` 为该监听自动分配可用端口。客户端配置位于 `ucagent/core/backends/assets`。
+托管命令行后端会在第一次调用模型时自动拉起一个带认证的私有 MCP 服务，并替你配好客户端。如果只是打开 TUI、还没跑 `loop` 或 `chat`，这个私有端口不会启动；需要用其他外部客户端手工连接时，按下一节加上 `--mcp-server`。内置客户端的配置模板保存在 `ucagent/core/backends/assets`。
 
-## 3.3 手动双终端接入（以 Codex 为例） {#33-手动双终端接入以-codex-为例}
+使用 Codex 后端时，UCAgent 按 32 KiB 的 UTF-8 字节预算生成 `AGENTS.md`。超限时先改为引用 DUT 的 README，仍过长则把完整验证指令写入 `.ucagent/verification-instructions.md`，并在入口文件中注明读取路径。启动日志会提示调整前后的大小。
+
+## 手动双终端接入（以 Codex 为例） {#33-手动双终端接入以-codex-为例}
 
 在终端 A 启动单元测试任务和 MCP Server，等待终端 B 连接：
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --agent-mode single \
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single \
   --backend codex --no-embed-tools --mcp-server --tui
 ```
 
 按上述命令启动后，保持终端 A 等待，不要在其中输入 `loop`。Codex 使用终端 B 的登录和模型配置，见 [Codex 文档](https://developers.openai.com/codex/extend/mcp)。
 
-要使用纯文本控制台，可将 `--tui` 换成 `--human`。两者都省略时仅启动服务，没有交互控制台。未指定 `--loop` 或其他模型执行命令时，服务等待客户端连接，不创建或探测主模型。显式启用的 embedding、审核等能力仍需各自的配置，见[运行控制](../02_usage/10_runtime_control.md)。
+如果需要纯文本控制台，把 `--tui` 换成 `--human`；两个参数都省掉，则只以无界面服务模式启动。只要没有加 `--loop` 或其他执行命令，服务就会安静等待外部客户端连入，不会主动连接或探测主模型；不过如果你显式开启了 embedding 或阶段审核，它们各自的配置仍然要准备好，详见[运行控制](../02_usage/10_runtime_control.md)。
 
 在终端 A 的 TUI 或文本控制台输入 `mcp_server_status`。等 `state` 为 `ready` 后，复制 `endpoint.url`。默认端口 `5000` 被占用或指定了 `--mcp-server-port -1` 时，实际端口可能不同。
 
@@ -59,7 +61,7 @@ Codex 使用 `url` 配置 streamable HTTP MCP；不需要另写 `transport = "ht
 在终端 B 切换到同一工作区，再启动客户端：
 
 ```bash
-cd workspace/Adder
+cd workspace/task-1@Adder@toffee-ut@ut
 codex
 ```
 
@@ -71,21 +73,21 @@ codex
 
 `CurrentTips` 返回的阶段指导与终端 A 的 `current_tips` 一致，就确认连到了目标任务。若找不到工具或阶段不符，核对该任务的实际端口和 `/mcp` 路径，重连并刷新工具列表。执行中暂停时，在终端 A 查看 `task_status`、`current_tips`，修复问题后在客户端输入继续提示。
 
-## 3.4 端口、权限与安全
+## 端口、权限与安全 {#34-端口权限与安全}
 
 - single 中，`--mcp-server-no-file-tools` 省略文件操作工具组，仍保留基础 `ReadTextFile`、阶段和已注册的扩展工具。仅在最终工具集合满足工作流要求时可用；客户端原生工具不会计入 MCP 工具集合。
 - `--mcp-server` 额外暴露文件操作工具组。`--no-write` 限制 UCAgent 工具的写入；客户端自身的文件工具需单独配置权限。
-- 独立监听不要求认证，默认绑定 `127.0.0.1`。远程访问时显式设置 `--mcp-server-host` 并在网络层限制来源。若绑定 `0.0.0.0`，远端客户端需将 `endpoint.url` 中的 `127.0.0.1` 换为可达的服务端地址，保留实际端口和 `/mcp` 路径。
+- 独立监听服务不带认证，默认只绑定在 `127.0.0.1`。如果要从远程连接，请显式指定 `--mcp-server-host` 并在网络层做好访问限制；如果监听在 `0.0.0.0`，远端客户端要把 `endpoint.url` 里的 `127.0.0.1` 换成实际可达的服务端地址，端口和 `/mcp` 路径保持不变。
 - 客户端 URL 要与服务端的主机、端口和 `/mcp` 路径匹配；连接失败时先检查 UCAgent 日志和端口占用，再检查客户端配置。
 
-MCP 调用共享当前实例的工具和阶段规则，但不等于 Console/HTTP 命令提交，不自动获得运行控制 API 的操作 ID。当前入口与取消边界见[运行控制](../02_usage/10_runtime_control.md)。
+MCP 调用走的是同一个实例的工具和阶段状态，但和 Console / HTTP 接口下达的命令不是一回事，也不会生成运行控制 API 的操作 ID。关于接口分工和取消操作的具体限制，见[运行控制](../02_usage/10_runtime_control.md)。
 
-普通任务工作流可以通过 `runtime_options.required_mcp_tools` 声明必需工具，MCP 启动前按过滤后的最终集合校验。缺失时先检查启动开关、`tools.ignore_tools` / `tools.selected_tools` 和插件注册；此时尚未调用主模型。multi 的 Global/Super 端点提供角色专属工具，见[多 Agent](../02_usage/11_multi_agent.md)。
+任务工作流可以通过 `runtime_options.required_mcp_tools` 声明必需工具，MCP 会在启动前按最终过滤后的工具列表做一次预检。如果报错缺工具，优先检查启动开关、`tools.ignore_tools` / `tools.selected_tools` 和插件注册（此时还没走到模型调用）。multi 模式下的 Global/Super 端点各自暴露对应角色的工具，详情见[多 Agent](../02_usage/11_multi_agent.md)。
 
-## 3.5 停止与重新启动服务
+## 停止与重新启动服务 {#35-停止与重新启动服务}
 
-在 Console 或 TUI 控制台使用 `stop_mcp_server` 停止独立 MCP 监听，使用 `mcp_server_status` 查询状态，再通过 `start_mcp_server [host] [port]` 重新启动。停止时会主动结束本服务的空闲 SSE 通知连接，其他 MCP 实例的连接不受影响；正在执行的工具请求仍按 HTTP 优雅关闭时限等待完成。该时限为 60 秒，超过时限的请求仍会被取消并记录超时错误。
+在 Console 或 TUI 输入 `stop_mcp_server` 可以停掉独立的 MCP 监听服务，用 `mcp_server_status` 查看状态，再用 `start_mcp_server [host] [port]` 重新拉起。停止服务时会断开当前服务的空闲 SSE 通知连接（不影响其他 MCP 实例），同时给正在执行的工具调用留出最多 60 秒收尾；超时还没结束的请求会被取消并记为超时错误。
 
-停止命令默认等待后台线程 5 秒。线程尚未退出时，命令明确返回 `still shutting down` 并保留服务状态，此时不能启动替代实例；等待当前调用结束后，再查询状态或重试 `stop_mcp_server`。只有线程实际退出才报告停止成功。启动超时后仍在清理的服务也保留相同的查询与停止入口。
+`stop_mcp_server` 默认等待后台线程最多 5 秒。如果这时还有工具调用没退出，命令会返回 `still shutting down` 并暂不释放服务端口，避免直接起新服务引起冲突；等调用结束后再查状态或重跑一次 `stop_mcp_server` 即可。
 
-`cmd_api_start` 启动独立的 CMD API，不会停止 MCP；MCP、CMD 和 Master API 的启动不会重置进程共享的 Uvicorn 日志级别或处理器。退出 TUI 会返回 Console，服务是否运行应以状态命令为准。
+另外，启动独立的 `cmd_api_start` 不会停掉 MCP，几种 HTTP/API 服务彼此独立；退出 TUI 只是回到 Console，服务有没有停请以状态命令的结果为准。

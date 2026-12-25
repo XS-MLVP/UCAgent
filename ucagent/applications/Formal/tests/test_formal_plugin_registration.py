@@ -104,7 +104,6 @@ def test_formal_workflow_mission_appends_to_framework_layer(tmp_path, monkeypatc
     assert "技能系统" in cfg.get_value("mission.prompt.skill_system")
     assert cfg.get_value("template") == "formal_test"
     assert cfg.get_value("skill.use_skill") is True
-    assert cfg.get_value("tools.RunTestCases", "absent") == "absent"
     import re
 
     guide = PLUGIN_PATH / "src/formal/guide_doc/basic_info.md"
@@ -208,6 +207,11 @@ def test_formal_stage_tasks_and_planning_without_script_dependency(tmp_path, mon
                 ok, diagnostic = stage.checker[0].do_check()
                 assert not ok and "parameters" in str(diagnostic), diagnostic
             basic["parameters"] = [dict(name="WIDTH", default=1, range="1-8", desc="Width of the data path")]
+            basic["clock_reset"]["clock_signal"] = "a"
+            path.write_text(yaml.safe_dump(records))
+            ok, diagnostic = stage.checker[0].do_check()
+            assert not ok and "clock_count" in str(diagnostic)
+            basic["clock_reset"]["clock_signal"] = ""
             path.write_text(yaml.safe_dump(records))
             report.write_text("old successful report")
             result = manager.complete(timeout=20)
@@ -238,8 +242,8 @@ def test_spec_stages_require_both_exact_group_ids(tmp_path, monkeypatch, level):
     path.parent.mkdir()
     groups = [dict(id=f"FG-{name}", functions=[dict(id=f"FC-{name}", check_points=[
         dict(id=f"CK-{name}", description="Legal input", style=style)])])
-        for name, style in (("API", "Assume"), ("COVERAGE", "Cover"))]
-    for group in groups:
+        for name, style in (("API", "Assume"), ("COVERAGE", "Cover"), ("LOGIC", "Comb"))]
+    for group in groups[:2]:
         original = group["id"]
         group["id"] += "-OTHER"
         path.write_text(yaml.safe_dump(dict(dut="Block", spec=dict(function_groups=groups))))

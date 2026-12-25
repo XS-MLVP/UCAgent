@@ -528,7 +528,7 @@ class DesignAllPassBatchTestsChecker(SharedTestBatchChecker):
 
 
 class DesignRandomTestCasesChecker(RandomTestCasesChecker):
-    """Generate deterministic random coverage without a Bug-analysis document."""
+    """Validate deterministic random coverage."""
 
     accepted_stage_args = ("generated",)
 
@@ -712,7 +712,7 @@ class DesignRandomTestCasesChecker(RandomTestCasesChecker):
             return False, diagnostic(
                 "design_random_test_run_failed",
                 "The random-test execution did not complete successfully.",
-                "Use observed to locate the first collection, fixture, API, reference, or assertion failure; repair that exact shared artifact, rerun the node with RunDesignTests, then call Check. Do not record a design Bug.",
+                "Use observed to locate the first collection, fixture, API, reference, or assertion failure; repair that exact shared artifact, rerun the node with RunDesignTests, then call Check.",
                 artifact=self.target_test_file,
                 location=self.target_test_file,
                 observed=message,

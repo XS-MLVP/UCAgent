@@ -1,73 +1,76 @@
 
 # Batch Execution
 
-The core of batching is for a task to exit upon completion, then start the next task; in MCP scenarios, you can also use the Code Agent's Stop hook to automatically send continue or exit prompts. Each task must use an independent workspace to avoid confusion with history and artifacts.
+To run independent tasks sequentially, give each task its own workspace and launch the next run after the previous one exits. This page covers automatic exit and acceptance for single-mode tasks. If a downstream task needs outputs produced by an earlier workflow, see [workflow handoff](../02_usage/12_workflow_handoff.md).
 
 ## 1. Automatic Exit
 
-Start UCAgent with `--exit-on-completion` (short form `-eoc`). After the workflow passes its checks and the agent successfully calls `Exit`, the process exits automatically.
+Launch UCAgent with `--exit-on-completion` (short form `-eoc`). In Single mode the process exits automatically when the last required stage passes `Complete`.
 
-Prepare separate workspaces and configure the backend as described in [Normal Mode](../01_start/02_normal_mode.md), then run the unit testing tasks in sequence. These commands use OpenCode:
+Run this Bash script at the repository root to verify Adder and then Mux with OpenCode. `--prepare-only` allocates an ID under `workspace/` and prints the [task directory](../01_start/02_normal_mode.md) on the last line. The script passes that path to the launch command, omits `--tui` and `--human`, and uses GNU `timeout` to limit each verification to two hours.
 
 ```bash
-set -e
-ucagent toffee-ut workspaces/adder Adder --backend opencode --tui --loop --exit-on-completion
-ucagent toffee-ut workspaces/mux Mux --backend opencode --tui --loop --exit-on-completion
+set -eo pipefail
+for dut in Adder Mux; do
+  task=$(ucagent toffee-ut workspace "$dut" --source "examples/$dut" --prepare-only | tail -n 1)
+  printf 'Task: %s\n' "$task"
+  timeout -k 60s 2h ucagent toffee-ut "$task" "$dut" --backend opencode --loop --exit-on-completion
+done
 ```
 
-`set -e` only checks the process exit code. To advance only after a task passes its checks, use the Make example below or check stage status and actual artifacts in your script.
+The script stops if preparation or execution returns a nonzero exit code. To resume an interrupted run, wait for its process to exit and repeat the `timeout` command with the printed directory and matching DUT. Rerunning the entire script creates new tasks starting with Adder. To advance only after acceptance, also check stage status and artifacts as in the Make example below.
 
 ## 2. Source Repository Example
 
-??? note "Make batch example"
-
-    [examples/BatchRun/README.md](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/README.md) and the [Makefile](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/Makefile) provide `api_batch` and `mcp_batch`, defaulting to `toffee-ut:ut`. Each run creates a separate batch directory and checks the process exit code, stage completion, and `Exit` in `.ucagent/ucagent_info.json`.
+The [batch example](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/README.md) provides a [Makefile](https://github.com/XS-MLVP/UCAgent/blob/main/examples/BatchRun/Makefile) with `api_batch` and `mcp_batch` targets, defaulting to `toffee-ut:ut`. Each run creates an isolated batch directory and checks the process exit code alongside stage completion and `Exit` status in `.ucagent/ucagent_info.json`.
 
 ## 3. MCP + Hook
 
-MCP batching typically involves two terminals:
+MCP batching typically uses two terminals:
 
-1. Start `ucagent toffee-ut <workspace> <DUT>` with `--backend blank --no-embed-tools --mcp-server --mcp-server-port -1 --human --exit-on-completion` so the client can use the workflow and file tools over MCP.
-2. In the UCAgent Console, run `mcp_server_status`. Once `state` is `ready`, append `/mcp` to `endpoint.url` for the code agent's connection. At each stop, its hook retrieves the next prompt.
+1. Prepare a task as in section 1. Start `ucagent toffee-ut <task-directory> <DUT>` with `--backend blank --no-embed-tools --mcp-server --mcp-server-port -1 --human --exit-on-completion` so the external client accesses workflow and file tools over MCP.
+2. In the UCAgent Console, run `mcp_server_status`. Once `state` becomes `ready`, append `/mcp` to `endpoint.url` and configure it in your code agent. At each turn stop, the client's hook fetches the next prompt.
 
-Run this command from the current task's workspace.
+Run this command inside the numbered task directory (for example, `workspace/task-1@Adder@toffee-ut@ut/`):
 
 ```bash
 ucagent --hook-message 'continue|quit'
 ```
 
-The format of `--hook-message` is `[config_file.yaml::]continue_key[|stop_key]`:
+`--hook-message` uses the format `[config_file.yaml::]continue_key[|stop_key]`:
 
-- Environment variables with the same names take precedence over the configured `hooks` values. `continue` and `quit` are built-in keys; the default exit prompt is `/quit`.
-- Pass `'/absolute/path/to/config.yaml::my_continue|my_stop'` to explicitly load the task's custom prompts.
-- The command reads the workspace's task status. It prints the continue prompt while the task is active, prints the stop prompt after the agent calls `Exit`, and exits successfully with no output while waiting for human review. The client hook handles the output.
+- Environment variables with matching names override `hooks` values from the config. `continue` and `quit` are built-in keys, with `/quit` as the default exit prompt.
+- Pass `'/absolute/path/to/config.yaml::my_continue|my_stop'` to load custom prompts explicitly.
+- The command checks the task status and outputs the next action: it prints the continue prompt while active, prints the stop prompt on mission completion, and exits with code 0 and no output while waiting for human review. Your client hook reads and applies that output.
 
-In shell hooks, quote prompts containing spaces and specify the target pane if forwarding through tmux. Hook schemas and timeout units differ across Code Agents; refer to your client's documentation.
+Note that this command inspects only `.ucagent/ucagent_info.json` in the current directory. With a custom `vmanager.progress_file` or scoped ToffeeUT stages, it may read another task's state and suggest continuing when it should not—check `task_status` inside the actual task instead. Custom prompts also require an explicit config path, as the workspace's `.ucagent/setting.yaml` is not loaded automatically.
 
-Example command to add MCP for Claude Code (replace `5000` with the actual `endpoint.port`):
+Quote prompts containing spaces in shell hooks, and target the exact pane when forwarding via tmux. Hook schemas and timeout units vary across code agents, so check your client's documentation.
+
+Example MCP setup for Claude Code (replace `5000` with the actual `endpoint.port`):
 
 ```bash
 claude mcp add --transport http ucagent http://127.0.0.1:5000/mcp
 ```
 
-See the documentation for your client for its complete hook configuration.
+See your client's documentation for the full hook setup.
 
-## 4. Reliable Batch Verification
+## 4. Check batch results
 
-Each task must record at least:
+For each task, record at least:
 
-- workspace, DUT, configuration file, and MCP port;
-- startup command, start/end time, and exit code;
-- `.ucagent/` status, test report, and major phase results;
-- logs and next actions for failed tasks.
+- workspace, target, workflow, configuration file, and any service ports;
+- launch command, start/end timestamps, and exit code;
+- `.ucagent/` status, key stage outcomes, and deliverables;
+- logs and next steps for any failed tasks.
 
-Batch scripts should stop or enter a clear failure queue upon encountering failures, rather than continuing to copy half-finished artifacts that may overwrite successful results. Before retrying, determine whether the failure is due to model/API issues, test infrastructure, configuration, or DUT defects.
+If a task fails, halt the script or move it to a retry queue while keeping earlier successful outputs intact. Before retrying, figure out whether startup failed, execution got interrupted, or a workflow check flagged an issue.
 
 ## 5. Troubleshooting
 
-- **Task does not exit automatically**: Verify that all phases passed, the Agent called `Exit`, and `--exit-on-completion` was passed.
-- **Hook not triggered**: First run `ucagent --hook-message 'continue|quit'` alone to check output, then verify the client hook command, tmux pane, and permissions.
-- **MCP connection fails**: Check `--mcp-server-port`, client `/mcp` address, host, firewall, and client timeout.
-- **Repeated execution overwrites results**: Give each independent task a separate workspace for its progress and ToffeeUT results (under `ut_project/results/` by default).
+- **Task does not exit automatically**: Confirm all required stages passed and `--exit-on-completion` was enabled.
+- **Hook not triggered**: Run `ucagent --hook-message 'continue|quit'` directly first to check its output, then inspect the client hook command, tmux pane, and permissions.
+- **MCP connection fails**: Check `--mcp-server-port`, the client's `/mcp` URL, host, firewall, and client timeout settings.
+- **Repeated execution overwrites results**: Give each independent task its own workspace to keep progress and ToffeeUT results (`ut_project/results/` by default) separate.
 
-Run a single task first, then add the same command to the batch; for parallel instead of serial execution, see [Multi-instance Concurrent Execution](01_multirun.md).
+Verify a single run first before wrapping the command in a batch loop; if you want parallel execution instead of sequential runs, see [Multi-instance Concurrent Execution](01_multirun.md).

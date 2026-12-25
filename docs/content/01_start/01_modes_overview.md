@@ -1,83 +1,62 @@
 
 # UCAgent 运行模式总览
 
-先区分执行组织、任务管理、接入界面和后端；它们不是一组互斥的“模式”。具体阶段和验收产物由工作流决定。
+先看你想怎样分配工作。已经选好工作流，想让一个 Agent 直接执行，用 **single**。想通过对话安排任务、让多个 Agent 分工，用 **multi**。Web Master 的 **Launch** 可创建独立 Single 或由 Super 协调的 Multi 任务。
 
-| 维度 | 选择 | 含义 |
-| --- | --- | --- |
-| 执行组织 | `--agent-mode single` / `--agent-mode multi` | 单 Agent 执行，或 Global→Super→Sub 分层协作 |
-| 任务管理 | 普通启动 / Master | Master 提供多任务创建、启动与监控面板，不是 multi 的别名 |
-| 接入与展示 | Console / TUI / HTTP / MCP | 本地交互、可视化或网络接入；MCP 提供工具协议，不是执行角色 |
-| 执行后端 | `--backend` | 选择 LangChain 或命令行后端，不改变 Checker 验收要求 |
+继续已有任务时，沿用原项目的模式和[工作区](../02_usage/15_workspaces.md)。查看状态、暂停和恢复的步骤见[任务生命周期](../02_usage/00_lifecycle.md)。
 
-- 已知工作区和 DUT，调试单个工作流：从下面的普通模式开始，默认 `single`。
-- 需要自然语言编排工作流和委派执行：阅读 [Global Agent](../02_usage/13_global_agent.md) 与 [多 Agent](../02_usage/11_multi_agent.md)。
-- 需要浏览器管理多个任务：阅读 [Master 模式](04_master_mode.md)。不能仅因 Master 管理多个任务，就推断子任务使用 multi。
+## 多 Agent 模式（multi）
 
-`--agent-mode multi` 与 `--as-master` 不能写在同一条启动命令中；Web Master 可以通过 **Projects** 分别启动 single 和 multi 项目。CLI 与 Web 共用[项目工作区规则](../02_usage/15_workspaces.md)。
-
-## 普通模式
-
-普通模式下，一个 UCAgent 进程驱动一个验证任务。按[普通模式](02_normal_mode.md)准备 RTL、规格和工作区后，启动单元测试：
+先打开 [Global Agent](../02_usage/13_global_agent.md)。以下命令在当前目录创建或打开 `workspace/`，等待你输入请求：
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --agent-mode single \
-  --backend opencode --no-embed-tools --mcp-server --mcp-server-port -1 --tui
+ucagent --agent-mode multi --backend opencode --tui
 ```
 
-### 后端选择（--backend）
+告诉 Global 要完成什么、输入放在哪里。Global 从可用应用中选择工作流，启动负责该任务的 Super，再由 Super 分配具体工作。完成后，你可以继续追问结果或提交下一项任务。角色分工和权限见[多 Agent](../02_usage/11_multi_agent.md)。
 
-普通模式通过 `--backend=<name>` 选择驱动验证的大模型后端。内置模型后端定义在 `ucagent/setting.yaml` 的 `common.agent.backend` 中：
+## 单任务模式（single） {#普通模式}
+
+默认的 `single` 模式由一个 Agent 执行一个工作流。按[应用指南](../04_case/applications.md)准备工作区和输入，再指定目标名和工作流。下列是命令格式，尖括号内的内容要换成实际值：
+
+```text
+ucagent <工作区> <目标名> --application <应用ID>:<工作流名> --backend opencode --tui
+```
+
+例如，[用 ToffeeUT 验证自己的电路](02_normal_mode.md)时，`toffee-ut:ut` 是工作流，`workspace/task-1@Adder@toffee-ut@ut` 是工作区，`Adder` 是目标名：
+
+```bash
+ucagent workspace/task-1@Adder@toffee-ut@ut Adder --application toffee-ut:ut --backend opencode --tui
+```
+
+在终端界面输入 `loop` 开始执行。要在 single 启动后立即执行，给启动命令加 `--loop`（`-l`）。无本地界面的启动规则见[运行控制](../02_usage/10_runtime_control.md)。
+
+## 怎样连接模型？
+
+用 `--backend=<name>` 选择 Agent 连接大模型的方式。内置后端定义在 `ucagent/setting.yaml` 的 `common.agent.backend` 中：
 
 - `langchain` 通过 LangChain 库直连大模型并绑定进程内工具。
 - `opencode`（默认）、`codex`、`claude`、`copilot`、`qwen`、`kilo` 使用各自的命令行客户端配置。
 - 其他后端可参照内置条目，在用户配置的 `common.agent.backend` 中添加。
 
-命令行后端会为会话启动私有 MCP 端点；`--mcp-server` 另外为独立客户端启用监听。详见 [MCP 接入](03_mcp_mode.md)。
+托管的命令行后端在首次需要调用模型时才准备私有 MCP 端点。只打开交互界面时不必等待这个端口。要手动接入独立客户端，请另加 `--mcp-server`，详见 [MCP 接入](03_mcp_mode.md)。
 
-上述交互示例默认等待手动输入 `loop`。加上 `--loop`（`-l`）可在启动时提交自动执行循环。无本地界面的服务启动默认行为见[运行控制](../02_usage/10_runtime_control.md)。
+首次使用 OpenCode，先[安装并连接模型](00_installation.md#3-配置模型后端)。使用模型服务 API 时，见 [LangChain 直连](../02_usage/01_direct.md)。
 
-以 opencode 为例的完整步骤（安装、LLM API 配置、启动）见 [MCP 接入](03_mcp_mode.md)；手动启动 MCP Server、再从另一个终端连接的方式也在该章。LangChain 直连的模型配置见[直接使用](../02_usage/01_direct.md)。
+## 在哪里查看和控制任务？
 
-### TUI 终端
+在终端中，启动时加 `--tui`，或在 Console 中输入 `tui`，即可打开[终端界面](../02_usage/04_tui.md)。
 
-加 `--tui` 参数（或启动后在 Console 控制台输入 `tui` 命令）进入终端交互界面：左侧任务/阶段/工具面板，右侧消息面板，底部命令输入框，任务命令与 Console 共用，退出和显示操作按当前界面处理。完整上手（含 DUT 准备与模型配置）见[普通模式](02_normal_mode.md)，界面操作见 [TUI](../02_usage/04_tui.md)。
+在浏览器中查看 single 任务，可以选择以下入口：
 
-### Web 界面
-
-普通模式不依赖终端也能完成交互，Web 入口有三种：
-
-- **Agent 仪表盘**：启动参数 `--export-cmd-api`，或启动后在 Console/TUI 控制台执行 `cmd_api_start`，浏览器打开 `http://127.0.0.1:8765`。可查看阶段进度、任务与工具状态，切换阶段 HM/Skip 等人工审核开关，管理工作区文件，并通过 Chat 模式直接与所配置的大模型对话。该入口不要求先进入 TUI。
-- **`--web-console`**：在浏览器中托管完整的命令行/TUI 会话（默认 `localhost:8000`）。
-- **`--web-terminal`**：Web 终端与本地终端并行使用，默认在 `localhost` 上从 `8000` 起选择可用端口。
+- **Agent 仪表盘**：启动时加 `--export-cmd-api`，或在 Console/TUI 运行 `cmd_api_start`，即可查看进度、管理文件和审核阶段。默认地址是 `http://127.0.0.1:8765`，端口占用时可能顺延。按启动输出访问，或用 `cmd_api_status` 查 `endpoint.url`。
+- **`--web-console`**：在浏览器里操作托管的终端会话，默认从 `localhost:8000` 开始。single 要显示交互界面，搭配 `--tui` 或 `--human`。
+- **`--web-terminal`**：让浏览器和本地终端共用交互界面，默认在 `localhost` 上从 `8000` 起选择可用端口。single 中要搭配 `--tui` 或 `--human`，否则即使能打开页面也没有交互界面接收命令。
 
 各参数细节见[参数说明](../02_usage/03_option.md)。
 
 ## Master 模式
 
-Master 用于管理多个验证任务；浏览器面板（本机访问 `http://127.0.0.1:8800`）负责工作区、RTL 编译、任务下发和运行监控。任务 Agent 由 Master 按所选 Launch Mode 拉起，并通过 `--master` 回连注册。
+Master 在浏览器中管理任务（本机通常访问 `http://127.0.0.1:8800`）。用 **Launch** 创建任务，用 **Tasks** 查看或恢复任务。Global 控制器由终端启动。`--as-master` 与 `--agent-mode multi` 需要分开运行。
 
-源码仓库中启动 Master：
-
-```bash
-make as_master_persist
-```
-
-展开后的完整命令为：
-
-```bash
-python3 ucagent.py --as-master-persist --export-cmd-api --as-master
-```
-
-通过 pip 安装时使用原生 CLI：
-
-```bash
-ucagent --as-master-persist --as-master
-```
-
-说明：
-
-- `--as-master` 进入 Master 模式，默认持久保存到 `./workspace`；`--as-master-persist` 用于指定管理目录，必须与 `--as-master` 搭配使用。`make as_master` 和 `make as_master_persist` 均保留 Master 工作区。
-- Launch 的后端、模型配置和控制台命令说明见 [Web Master 使用指南](../02_usage/07_web_master.md)。
-
-上手实操见[Master 模式](04_master_mode.md)，功能详解见[Web Master 使用指南](../02_usage/07_web_master.md)。
+第一次使用，按[图文教程](04_master_mode.md)启动 Master 并打开任务。管理运行中的任务、查看日志或配置执行环境，见 [Web Master 使用指南](../02_usage/07_web_master.md)。

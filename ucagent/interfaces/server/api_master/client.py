@@ -59,9 +59,9 @@ class MasterClient:
         self._stop_event = threading.Event()
         self._force_next = False
         self._last_capabilities: Dict[str, Any] = {}
-        self.worker_updates = None
-        self.worker_ack = None
-        self._worker_cursor = 0
+        self.sub_updates = None
+        self.sub_ack = None
+        self._sub_cursor = 0
         self._display_revision = -1
 
     def _headers(self) -> Dict[str, str]:
@@ -82,8 +82,8 @@ class MasterClient:
         display = body.get("display_snapshot")
         if display and display["revision"] == self._display_revision:
             body.pop("display_snapshot")
-        if self.worker_updates is not None:
-            body["worker_updates"] = self.worker_updates(self._worker_cursor)
+        if self.sub_updates is not None:
+            body["sub_updates"] = self.sub_updates(self._sub_cursor)
         return body
 
     def _heartbeat_loop(self) -> None:
@@ -103,9 +103,9 @@ class MasterClient:
                     data = resp.json()
                     if data.get("display_revision") is not None:
                         self._display_revision = data["display_revision"]
-                    self._worker_cursor = data.get("worker_cursor") or self._worker_cursor
-                    if self.worker_ack is not None and data.get("worker_cursor") is not None:
-                        self.worker_ack(self._worker_cursor)
+                    self._sub_cursor = data.get("sub_cursor") or self._sub_cursor
+                    if self.sub_ack is not None and data.get("sub_cursor") is not None:
+                        self.sub_ack(self._sub_cursor)
                     if data.get("status") == "removed":
                         self._kicked = True
                         self._running = False
@@ -142,22 +142,22 @@ class MasterClient:
         stopped, message = self.stop(timeout=10)
         if not stopped:
             return False, message
-        while self.worker_updates is not None:
+        while self.sub_updates is not None:
             pending = self._build_payload()
-            if not pending["worker_updates"]["workers"]:
+            if not pending["sub_updates"]["subs"]:
                 break
             try:
                 response = requests.post(f"{self.master_url}/api/register", json=pending,
                                          timeout=10, headers=self._headers())
                 response.raise_for_status()
-                cursor = response.json().get("worker_cursor")
-                if cursor is None or cursor <= self._worker_cursor:
-                    raise ValueError("Master did not acknowledge worker history")
-                self._worker_cursor = cursor
-                if self.worker_ack is not None:
-                    self.worker_ack(cursor)
+                cursor = response.json().get("sub_cursor")
+                if cursor is None or cursor <= self._sub_cursor:
+                    raise ValueError("Master did not acknowledge sub history")
+                self._sub_cursor = cursor
+                if self.sub_ack is not None:
+                    self.sub_ack(cursor)
             except (requests.RequestException, ValueError) as error:
-                return False, f"Worker history is not acknowledged: {error}"
+                return False, f"Sub history is not acknowledged: {error}"
         payload = self._build_payload()
         payload["client_exit"] = True
         payload["exited_at"] = _now()
@@ -192,7 +192,7 @@ class MasterClient:
         return False, f"Exit heartbeat failed for master {self.master_url}: HTTP {resp.status_code} {self._response_detail(resp)}"
 
     def start(self) -> Tuple[bool, str]:
-        """Start one heartbeat worker; reconnect waits remain interruptible."""
+        """Start one heartbeat sub; reconnect waits remain interruptible."""
         with self._lifecycle_lock:
             if self.is_running:
                 return False, f"Master client is already running or stopping: {self.master_url}"

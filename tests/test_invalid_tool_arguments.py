@@ -9,7 +9,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 
 from test_multi_agent import make_agent
-from test_multi_agent_worker_context import ContextModel, call
+from test_multi_agent_sub_context import ContextModel, call
 from test_langchain_message_accounting import _middleware, _FakeSummaryModel
 from ucagent.core.backends.langchain.agent import UCAgentLangChainBackend
 
@@ -34,7 +34,7 @@ def assert_error_call_protocol(messages):
 
 
 @pytest.mark.parametrize("streaming", [False, True])
-def test_super_and_worker_correct_json_in_the_same_session(tmp_path, monkeypatch, streaming):
+def test_super_and_sub_correct_json_in_the_same_session(tmp_path, monkeypatch, streaming):
     """Real graphs repair the logged invalid escape; only corrected plans/writes execute once."""
     import ucagent.core.backends.langchain.agent as backend_module
 
@@ -53,7 +53,7 @@ def test_super_and_worker_correct_json_in_the_same_session(tmp_path, monkeypatch
             if context["workflow_complete"]:
                 return AIMessage(content="Verified.")
             args = {"plan_id": "recover", "planning_token": context["planning_token"],
-                    "tasks": [{"id": "write", "instruction": expected}]}
+                    "tasks": [{"task_ref": "write", "instruction": expected}]}
             if len(model.seen) == 1:
                 raw = json.dumps(args).replace("\\\\{", "\\{")
                 return AIMessage(content="", invalid_tool_calls=[
@@ -98,13 +98,13 @@ def test_super_and_worker_correct_json_in_the_same_session(tmp_path, monkeypatch
         assert value.multi_agent.workflow_state == "completed", value.multi_agent.status()
         assert (tmp_path / "out/result.md").read_text().strip() == expected
         assert value.get_tool_by_name("SubAgentTool").call_count == 1
-        worker_id = value.multi_agent.plans["recover"]["task_refs"]["write"]
-        record = value.multi_agent.records[worker_id]
-        assert record.attempt == 1 and record.calls == 4
-        worker = next(model for model in models if "EditTextFile" in model.names and model.seen)
-        assert sum(message.name == "EditTextFile" for message in worker.seen[-1]
+        sub_id = value.multi_agent.plans["recover"]["task_refs"]["write"]
+        record = value.multi_agent.records[sub_id]
+        assert record.sub_attempt == 1 and record.calls == 4
+        sub = next(model for model in models if "EditTextFile" in model.names and model.seen)
+        assert sum(message.name == "EditTextFile" for message in sub.seen[-1]
                    if isinstance(message, ToolMessage) and message.status != "error") == 1
-        assert value.multi_agent.status()["metrics"]["worker_starts"] == 1
+        assert value.multi_agent.status()["metrics"]["sub_attempt_starts"] == 1
         assert len([model for model in models if model.seen]) == 2
         assert "INVALID_TOOL_ARGUMENTS" in "".join(rendered)
         assert value._tool__call_error == []
@@ -154,10 +154,10 @@ def test_mixed_calls_keep_normal_tools_and_schema_validation_in_async_graph():
 
 
 def test_repeated_invalid_plans_stop_at_existing_model_budget(tmp_path, monkeypatch):
-    """Invalid calls neither start workers nor evade the managed planning round limit."""
+    """Invalid calls neither start subs nor evade the managed planning round limit."""
     from multi_agent_fakes import install_planner
 
-    value = make_agent(tmp_path, limits={"supervisor_model_rounds": 2})
+    value = make_agent(tmp_path, limits={"super_model_rounds": 2})
 
     def choose(context, turn):
         """Keep emitting malformed arguments to exercise the production budget boundary."""

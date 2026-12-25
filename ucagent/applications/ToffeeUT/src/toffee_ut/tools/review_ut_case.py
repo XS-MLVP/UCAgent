@@ -34,7 +34,7 @@ class ReviewUTCase(UCTool):
 
     name: str = 'ReviewUTCase'
     description: str = ('List selected cases, compare existing replays with compare_batch, check Markdown format, reproduce an exact nodeid with the original DUT, '
-                        'record the review, optionally edit authorized candidate RTL and rebuild, '
+                        'inspect the replay with replay_wave, record its observation and analysis, optionally edit authorized candidate RTL and rebuild, '
                         'and publish checked notes beside report.md. '
                         'The tool prepares its own isolated copy. See guide_doc/ut_bug_review.md.')
     args_schema: type[BaseModel] = FollowupArgs

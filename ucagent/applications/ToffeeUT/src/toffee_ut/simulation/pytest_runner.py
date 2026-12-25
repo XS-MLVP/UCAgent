@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from packaging.specifiers import SpecifierSet
 
-from .build_receipts import native_build_records, selected_wrapper
+from .build_receipts import native_build_records, selected_wrapper, validate_package_receipts
 from .dut_build import LINE_COVERAGE_SIMULATORS, package_entry, resolve_simulator
 from ..workspace.testbench_analysis import case_input_changes, collect_test_files
 from ..workspace.paths import cached_digest, direct_path, file_revision, local_path, source_identity, write_json
@@ -25,7 +25,7 @@ from .process import execute, pytest_command, pytest_environment
 
 
 MAX_RUN_SEED = 2**31 - 1
-SUPPORTED_TOFFEE = SpecifierSet(">=2.4.2,<3")
+SUPPORTED_TOFFEE = SpecifierSet(">=2.5.0,<3")
 
 
 def runtime_info():
@@ -311,10 +311,22 @@ def _read_run_document(path):
     return data, revision
 
 
+class RunBuildMismatch(ValueError):
+    """The selected native package does not match its inputs or the requested build."""
+
+
+def check_run_build(workspace, layout, build_options):
+    """Use the wrapper gate's receipt policy before executing or reusing a run."""
+    try:
+        return validate_package_receipts(workspace, layout, expected_options=build_options)
+    except (ValueError, KeyError, TypeError, OSError) as error:
+        raise RunBuildMismatch(str(error)) from error
+
+
 def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="", markers="",
               workers=1, timeout=1200, seed=1, cancelled=lambda: False, progress=lambda message: None,
               python_paths=(), waveforms=True, line_coverage_required=None, expected_sources=None,
-              coverage_batch=None, thresholds=None, simulator=None):
+              coverage_batch=None, thresholds=None, simulator=None, build_options=None):
     """Execute selected real tests and retain partial logs on cancellation or timeout."""
     root = local_path(workspace, project, allow_root=True)
     results = local_path(workspace, (Path(project) / "results").as_posix())
@@ -322,6 +334,7 @@ def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="",
     from .run_state import edit_run_state, finish_run, prune_runs
 
     layout = project_layout(workspace, dut, project)
+    build = check_run_build(workspace, layout, build_options)
     check_layout(root)
     if line_coverage_required is None or simulator is not None:
         simulator = resolve_simulator(package_entry(workspace, layout), layout['export_name'], configured=simulator)
@@ -532,10 +545,14 @@ def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="",
             if not record["full_selection"] or set(checked["cases"]["collection"]) != expected_nodes:
                 raise ValueError("Full execution differs from the collected selection")
         cases = checked["cases"]["cases"]
+        if check_run_build(workspace, layout, build_options) != build:
+            raise RunBuildMismatch("构建回执在运行期间发生变化，请核对当前 DUT 包后重新运行。")
         outcomes = {node: row["status"] for node, row in cases.items()}
         state = finish_run(workspace, project, dut, run, order, seed, outcomes, full=record["full_selection"],
                            receipt=record, coverage_baseline=coverage_batch.baseline if coverage_batch is not None else None)
     except (ValueError, KeyError, TypeError, OSError, RuntimeError, ImportError) as error:
+        if isinstance(error, RunBuildMismatch):
+            error_code = "UT_WRAPPER_BUILD_EVIDENCE"
         cleanup_error = None
         if error_code in {"CANCELLED", "TIMEOUT"}:
             try:

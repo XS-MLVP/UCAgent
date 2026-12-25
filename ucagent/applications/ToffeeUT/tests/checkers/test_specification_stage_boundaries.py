@@ -63,8 +63,7 @@ def test_dut_consumes_the_validated_contract_and_declared_bench(project, contrac
 def test_points_pass_before_checkpoint_design_exists(project, contract_writer):
     """Classification and the validated requirement fields suffice at the points stage."""
     value = design(project)
-    value["behavior_groups"] = [{"id": "G1", "behavior": "Input identity", "source": "inputs/interface.md",
-                                 "responsibility": "Block", "requirements": ["R1"]}]
+    del value['checkpoints']
     write_design(project, contract_writer, value)
     result = check(project, "points")
     assert result["ok"] and result["points"] == 1
@@ -97,7 +96,7 @@ def test_checkpoints_cover_every_requirement(project, contract_writer):
     assert check(project, "checkpoints")["ok"]
 
 
-def test_specification_review_reuses_mapping_only_with_documents(project, contract_writer):
+def test_specification_review_reuses_mapping_only_with_documents(project, contract_writer, monkeypatch):
     """The review covers design structure alone, or design plus the current source mapping."""
     value = design(project)
     value["behavior_groups"] = [{"id": "G1", "behavior": "Input identity", "source": "inputs/interface.md",
@@ -112,7 +111,7 @@ def test_specification_review_reuses_mapping_only_with_documents(project, contra
     assert result["ok"] and result["documents"] is False and result["mapping_reviewed"] is False
 
     (project / "inputs/diagram.pdf").write_bytes(b"%PDF-1.4\n")
-    write_json(inventory, inspect_inputs(project, "Block", documents=["inputs/interface.md", "inputs/diagram.pdf"],
+    write_json(inventory, inspect_inputs(project, "Block", documents=["inputs/interface.md"],
                                          rtl_dirs=["inputs/Block.sv"], mode="provided"))
     result = check(project, "specification_review")
     assert not result["ok"] and result["error_code"] == "UT_LINE_MAP_INCOMPLETE"
@@ -132,19 +131,33 @@ def test_specification_review_reuses_mapping_only_with_documents(project, contra
 
     write_json(inventory, inspect_inputs(project, "Block", documents=["inputs/diagram.pdf"],
                                          rtl_dirs=["inputs/Block.sv"], mode="provided"))
-    assert check(project, "line_map")["error_code"] == "UT_LINE_MAP_NO_DOCUMENTS"
-    result = check(project, "specification_review")
-    assert result["ok"] and result["documents"] is True and result["mapping_reviewed"] is False
+    assert not check(project, "line_map")["ok"]
+    assert not check(project, "specification_review")["ok"]
 
-    # A PDF can support a confirmed requirement, but it has no physical text lines.
-    from toffee_ut.workspace.spec_sources import capture_source_documents, record_source_documents
-    record_source_documents(project, 'Block', 'ut_project', capture_source_documents(
-        project, 'Block', 'ut_project', ['inputs/diagram.pdf']))
-    value['requirements'][0]['source'] = 'inputs/diagram.pdf'
+    from subprocess import CompletedProcess
+    from toffee_ut.tools import UTProject
+    from ucagent.util.config import Config
+
+    monkeypatch.setattr("toffee_ut.workspace.pdf_documents.subprocess.run",
+                        lambda *a, **kw: CompletedProcess(a, 0, b"Identity\n\fOutput\n\f", b""))
+    tool = UTProject(workspace=str(project), dut="Block", project="ut_project",
+                     cfg=Config({"write_dirs": ["ut_project"], "runtime_options": {
+                         "ut_documents": ["inputs/diagram.pdf"], "ut_rtl_dirs": ["inputs/Block.sv"]}}))
+    result = tool.invoke({"action": "inspect"})
+    text = result["pdf_text"]["inputs/diagram.pdf"]["text"]
+    value["requirements"][0]["source"] = "inputs/diagram.pdf"
     write_design(project, contract_writer, value)
-    result = check(project, 'specification_review')
-    assert result['ok'] and not result['mapping_reviewed']
-    assert result['unmapped_confirmed_sources'] == [{'requirement': 'R1', 'source': 'inputs/diagram.pdf'}]
+    assert not check(project, "specification_review")["ok"]
+    contract_writer(project / "ut_project/docs/spec/verification/Block-line-map.md", {
+        "kind": "line_map", "dut": "Block",
+        "sources": [{"path": text, "lines": [{"start": 1, "end": 2, "checkpoint": "C1"}]}]})
+    assert source_review(project, layout, "Block", "line_map", checkpoints={"C1"}, record=True)["completed"] == [text]
+    result = check(project, "specification_review")
+    assert result["ok"] and result["mapping_reviewed"] and not result["unmapped_confirmed_sources"]
+    (project / text).write_text("Replaced\n")
+    assert not check(project, "specification_review")["ok"]
+    assert tool.invoke({"action": "inspect"})["ok"]
+    assert check(project, "specification_review")["ok"]
     (project / 'inputs/diagram.pdf').write_bytes(b'%PDF-1.5\n')
     assert not check(project, 'specification_review')['ok']
 
@@ -230,7 +243,7 @@ def test_refine_requires_a_reasoned_disposition_for_every_scenario(project, cont
     """A planned matrix is not PASS, and a gap without a reason cannot complete the stage."""
     path = Path(project) / "ut_project/docs/spec/verification/Block.md"
     value = {"kind": "verification", "dut": "Block",
-             "behavior_matrix": [{"scenario": "S1", "outcome": "normal response", "status": "gap"}],
+             "behavior_matrix": [{"id": "M1", "checkpoint": "C1", "scenario": "S1", "outcome": "normal response", "status": "gap"}],
              "scenarios": [{"id": "S1", "requirement": "R1", "stimulus": "Offer one input",
                             "expected": "Same value", "oracle": "Independent fixture contract",
                             "completion": "Compare the returned value", "status": "active"}]}
@@ -245,6 +258,28 @@ def test_refine_requires_a_reasoned_disposition_for_every_scenario(project, cont
     value["behavior_matrix"][0]["scenario"] = "unknown"
     contract_writer(path, value)
     assert not check(project, "refine")["ok"]
+
+
+def test_matrix_ids_and_parentage_are_unambiguous(project, contract_writer):
+    """A cell must identify exactly one scenario and CK of the same function."""
+    value = design(project)
+    value['behavior_groups'][0]['requirements'].append('R2')
+    value['requirements'].append({**value['requirements'][0], 'id': 'R2'})
+    value['checkpoints'].append({**value['checkpoints'][0], 'id': 'C2', 'requirement': 'R2'})
+    write_design(project, contract_writer, value)
+    path = project / 'ut_project/docs/spec/verification/Block.md'
+    plan = read_spec(path, 'verification', 'Block')
+    plan['scenarios'].append({**plan['scenarios'][0], 'id': 'S2', 'requirement': 'R2'})
+    first, = plan['behavior_matrix']
+    second = {**first, 'id': 'M2', 'scenario': 'S2', 'checkpoint': 'C2'}
+    for wrong in (dict(id='M1'), dict(checkpoint='C1'), dict(checkpoint='unknown'), dict(id='')):
+        contract_writer(path, {**plan, 'behavior_matrix': [first, {**second, **wrong}]})
+        assert check(project, 'refine')['error_code'] == 'UT_REFINE_MATRIX_INVALID'
+    contract_writer(path, {**plan, 'behavior_matrix': [first, second]})
+    assert check(project, 'refine')['ok']
+    value['behavior_groups'].append({**value['behavior_groups'][0], 'id': 'G2'})
+    write_design(project, contract_writer, value)
+    assert check(project, 'groups')['error_code'] == 'UT_BEHAVIOR_GROUPS_INVALID'
 
 
 def test_static_review_does_not_need_a_scenario_plan(project, contract_writer):

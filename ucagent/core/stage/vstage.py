@@ -146,6 +146,8 @@ class VerifyStage(object):
             sub.parent = self
         self.parent = None
         self.time_start = None
+        self.time_paused_at = None
+        self.time_paused_cost = 0.0
         self.time_end = None
         self.time_prev_cost = 0.0
         self.llm_approved = True
@@ -598,6 +600,9 @@ class VerifyStage(object):
     @coordinated_stage_mutation("human")
     def invalidate_acceptance(self):
         """Clear acceptance evidence while preserving files and historical attempts."""
+        self.time_prev_cost = self.get_time_cost()
+        self.time_start = self.time_paused_at = None
+        self.time_paused_cost = 0.0
         self.is_complete = False
         self.time_end = None
         self.check_pass = False
@@ -642,12 +647,24 @@ class VerifyStage(object):
             return ""
         return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.time_end))
 
+    def pause_timing(self):
+        """Freeze an active stage while execution waits for operator recovery."""
+        if self.time_start is not None and self.time_end is None and self.time_paused_at is None:
+            self.time_paused_at = time.time()
+
+    def resume_timing(self):
+        """Exclude the paused interval without changing the recorded start timestamp."""
+        if self.time_paused_at is not None:
+            self.time_paused_cost += max(0, time.time() - self.time_paused_at)
+            self.time_paused_at = None
+
     def get_time_cost(self):
+        """Return cumulative stage execution time, excluding explicit recovery waits."""
         if self.time_start is None:
             return self.time_prev_cost
-        if self.time_end is None:
-            return time.time() - self.time_start + self.time_prev_cost
-        return self.time_end - self.time_start + self.time_prev_cost
+        end = self.time_end if self.time_end is not None else (
+            self.time_paused_at if self.time_paused_at is not None else time.time())
+        return end - self.time_start - self.time_paused_cost + self.time_prev_cost
 
     def get_time_cost_str(self):
         """Render the current duration with the same format used by remote stage clocks."""

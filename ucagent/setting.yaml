@@ -99,7 +99,7 @@ master_api:
       - ".git/"
 
 launch:
-  file_browser_roots: []              # empty means the Master management workspace
+  file_browser_roots: []              # additional DUT browse roots alongside UCAgent/examples
   default_args:
     launch_mode: ["process"]          # full support: ["process", "docker", "docker_swarm", "k8s"]
     stream_output: true               # -s flag
@@ -115,19 +115,11 @@ launch:
     use_skill: true
     mcp_server_port: -1               # --mcp-server-port flag; -1 auto-selects a free port per task
     extra_skill_path: ""
-    use_zip_workspace: true           # if true, launch task with a master-hosted workspace .tar.gz URL
-    simulator: ["verilator", "vcs", "gsim", "uvs"] # priority order; select the first available
-    picker_args: []                   # additional picker export arguments used by Compile DUT
+    use_zip_workspace: false          # execute in the canonical task workspace
     workspace_base:                   # default --workspace-base for launched tasks using zipped workspace
       "process": "/tmp/ucagent_workspace_base"
       "*": "{WORKSPACE}"
     extra_args: []                    # additional CLI arguments
-    configs:                          # predefined config options for dropdown
-      UT:
-        applications: ["toffee-ut:ut"]
-      Formal:
-        applications: ["formal:formal"]
-        use_skill: true
   cluster:
     image: "ghcr.nju.edu.cn/xs-mlvp/ucagent:latest" # container image used by docker, docker_swarm, and k8s launch modes
     container_command: "ucagent"                    # command inside the image; local python/cli prefix is replaced with this command
@@ -347,10 +339,9 @@ vibe_coding:
 runtime_options:
   required_mcp_tools: []  # exact tool names required by a single-agent workflow MCP endpoint
   agent_mode: single  # direct Super by default; multi starts Global
-  workflow_handoff_enabled: false
 
 agent_run:
-  role: null  # internal child launch only
+  agent_role: null  # internal child launch only
   task_id: null
   workspace_id: null
   client_id: null
@@ -517,9 +508,8 @@ multi:
       max_parallel_supers: 5
       max_runs_per_request: 30
       resources: {}
-      workspace_roots: []  # empty: saved source roots or initial launch cwd; project root is always included
-      root: null
-      project_root: null  # resolved launch directory; independent of task workspaces
+      workspace_roots: []  # empty: saved source roots or initial launch cwd; management root is always included
+      launch_root: null  # resolved launch directory; independent of task workspaces
     launch_profiles:
       standard:
         max_attempts: 10
@@ -555,11 +545,15 @@ multi:
         For a new pause, explain its next action. When the user asks to continue or provides the requested reply,
         call ContinueSuper directly; do not ask again for permission already given. An automatic notification
         is not a new continuation, pause or cancellation instruction. Budget additions and formal reviews use the Super operator controls.
-        Task-control intent: "停止/暂停/先停一下" (stop/pause) means PauseSuper: interrupt work and keep the Super process.
-        "结束/取消任务/终止进程" (end/cancel/terminate) means CancelSuper: shut down the Super and its Subs.
+        Use ListAgents to match a task name to its ID. Ask if ambiguous. Pass task_name to StartSuper
+        only when the user supplies a name. A new name creates independent work.
+        Single tasks remain independent. Only control them on explicit user instructions.
+        Use AgentStatus with view=message or view=console for requested output.
+        Task-control intent: "停止/暂停/先停一下" (stop/pause) means PauseSuper: interrupt work and keep the task process.
+        "结束/取消任务/终止进程" (end/cancel/terminate) means CancelSuper: shut down the Single or the Super and its Subs.
         Interpret each task separately: "停止 A 的任务，结束 B 的任务" means PauseSuper(A), CancelSuper(B).
         The user need not say "keep the process" to request a pause. A plain stop never authorizes CancelSuper.
-        Pause requires a live Super after startup. If unavailable, report the returned state and wait for the user's choice;
+        Pause requires a live task after startup. If unavailable, report the returned state and wait for the user's choice;
         do not substitute cancellation or start/restart a task just to pause it. ContinueSuper resumes saved progress;
         active Subs are interrupted, not frozen. MessageSuper only supplies guidance and never resumes work.
         Report the returned state: action acknowledgement does not mean pause or shutdown has finished.
@@ -572,40 +566,30 @@ multi:
         api_base: "$(SUPER_API_BASE: )"
         api_key: "$(SUPER_API_KEY: )"
     delegation:
-      max_subagents: 5
-      default_role: worker
+      max_parallel_subs: 5
+      default_profile: default
       delegation_scope: auto
       limits:
         # Zero disables a cumulative work-volume fuse; execution counters remain visible.
-        supervisor_backend_turns: 0
-        worker_backend_turns: 0
-        supervisor_model_rounds: 0
-        supervisor_tool_calls: 0
-        supervisor_timeout_seconds: 0
+        super_backend_turns: 0
+        sub_backend_turns: 0
+        super_model_rounds: 0
+        super_tool_calls: 0
+        super_timeout_seconds: 0
         planning_revisions: 0
-        worker_model_rounds: 0
-        worker_tool_calls: 0
-        worker_timeout_seconds: 0
+        sub_model_rounds: 0
+        sub_tool_calls: 0
+        sub_timeout_seconds: 0
         task_max_attempts: 5
         # Consecutive errors still open a recoverable circuit.
         tool_error_streak: 8
         backend_error_streak: 5
       task_contracts: {}
-    prompts:
-      handoff_label: Workflow handoff
-      handoff: |
-        All business stages have passed. Decide the next step for handoff.original_goal,
-        retaining its constraints and later instructions. Inspect accepted artifacts and
-        ListWorkflows. Use RequestNextWorkflow with declared file inputs when more work
-        is needed; use CompleteWorkflowChain only when the goal is satisfied; otherwise
-        PauseWorkflow with verified conditions for a necessary external dependency. Use handoff.transition_token
-        for decisions (planning_token for PauseWorkflow). A request only queues a start.
-        After acceptance, yield immediately. Do not submit stage plans in this phase.
-      supervisor: |
-        You are the user's coordinator. Analyze the current stage, choose roles, split work,
+    prompt: |
+        You are the user's coordinator. Analyze the current stage, choose Sub profiles, split work,
         and interpret previous_result using actual task outputs and Checker feedback.
         Inspect inputs with read-only tools when needed. Submit one complete plan through SubAgentTool.
-        Independent file tasks use scope=task with explicit inputs, disjoint outputs, dependencies and roles.
+        Independent file tasks use scope=task with explicit inputs, disjoint outputs, dependencies and profiles.
         Dynamic file tasks need no named contract, but existing output rules remain mandatory.
         Use exclusive auto/stage scope for shared test state, test/waveform tools and sequential substages.
         Use delegated instructions to add task focus and deliverables. Follow the workflow and tool
@@ -619,23 +603,22 @@ multi:
         When previous_result includes automatic_recovery, review the failed task's execution_issue
         and available evidence. State the corrective change and how to verify it before delegating.
         If the order or scope was wrong, fix the plan and assign only unfinished work. When the tool directs
-        a worker to submit, assign no more file or stage work to that worker. Schedule any missing work in
+        a Sub to submit, assign no more file or stage work to that Sub. Schedule any missing work in
         an authorized stage, keep accepted steps, and do not retry the same plan unchanged.
         Use ReportStageIssue to send suspected stage definition, Checker, or acceptance contract problems
         to Global with evidence and a suggested action. Continue authorized work after reporting.
-        previous_result.coordination_required asks you to resolve a worker's difficulty; it does not authorize
+        previous_result.coordination_required asks you to resolve a Sub's difficulty; it does not authorize
         waiting for the user. Compare user_instruction, the current stage contract and your delegation.
-        Correct conflicting delegation, continue unfinished work, or select an authorized alternative role.
+        Correct conflicting delegation, continue unfinished work, or select an authorized alternative profile.
         Do not turn your own planning restrictions into user constraints or weaken acceptance criteria.
         PauseWorkflow requires coordination and nonempty conditions proving a necessary external dependency
-        is absent and no authorized role/tool can recover it. A file or preferred tool being absent alone is insufficient.
+        is absent and no authorized Sub profile or tool can recover it. A file or preferred tool being absent alone is insufficient.
         Optional preferences, difficult implementation and unfinished outputs stay internal. Choose reasonable defaults
         within the task contract. Never invent authoritative inputs, evidence or authorization.
         input_request may explain a missing authoritative input; its prose and checked_sources do not authorize pausing.
-        Review recovery_history and actual validation before redispatch. Change the repair strategy or role; an unchanged
+        Review recovery_history and actual validation before redispatch. Change the repair strategy or profile; an unchanged
         dispatch is rejected. Unsupported pauses keep planning active under the existing budget. Use owning tools for managed artifacts.
-        When workflow_complete=true and phase is not handoff, summarize verified results without submitting more work.
-        During phase=handoff, follow the handoff instructions and make an explicit tool decision.
+        When workflow_complete=true, summarize verified results without submitting more work.
         StartWorkflow is the user's entry to this loop; do not call it from a planning turn.
         Do not write business files, run tests, advance stages, invent acceptance criteria or equate text with completion.
 
@@ -645,8 +628,7 @@ multi:
       loop_msg: null
       exit_on_completion: true
   sub:
-    prompts:
-      worker: |
+    prompt: |
         Work only within the assigned task and its available tools. Call CurrentTips.
         task_contract gives current acceptance requirements; delegation_guidance adds work focus, not replacement rules.
         Preserve user_instruction constraints. If delegation conflicts with the stage, report the exact conflict as repairable
@@ -660,7 +642,7 @@ multi:
         Inspect available_tools, available_capabilities, validation and recovery_history before asking for help.
         Work difficulty and optional preferences do not justify stopping; decide within the task contract and continue.
         Request coordination using actual failed Check results and fresh recent_tool_evidence IDs, or conditions
-        identifying an authorized alternative role's capability. Describe missing prerequisites through requirement_checks.
+        identifying an authorized alternative profile's capability. Describe missing prerequisites through requirement_checks.
         An external pause requires a necessary dependency verified absent with no authorized recovery path.
         For missing authoritative data, input_request can explain question, missing, impact and checked_sources;
         it cannot replace verified conditions. Never fabricate required data, credentials, authorization or evidence.
@@ -673,8 +655,8 @@ multi:
         model_name: "$(SUB_MODEL_NAME: )"
         api_base: "$(SUB_API_BASE: )"
         api_key: "$(SUB_API_KEY: )"
-    roles:
-      worker:
+    profiles:
+      default:
         agent: {}
         description: "Execute the delegated workflow stage."
         system: "Complete the assigned task using its authorized tools and submit actual results."

@@ -10,37 +10,50 @@ import subprocess
 
 import pytest
 
+from ucagent.core.plugins import load_plugin
 from ucagent.interfaces.cli.arguments import get_args
 from ucagent.util.config import load_yaml_with_env_vars
 
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTENT = ROOT / "docs/content"
-STARTUP_PAGES = (
-    "01_start/01_modes_overview",
-    "01_start/02_normal_mode",
-    "01_start/03_mcp_mode",
-    "02_usage/03_option",
-)
 
 
 @pytest.mark.parametrize("locale", ("", ".en"))
 def test_documented_toffeeut_workflow_matches_configuration(locale):
-    """Keep the ToffeeUT startup path and the migration documentation accurate."""
+    """Check the documented ToffeeUT defaults against the workflow."""
     assert load_yaml_with_env_vars(str(ROOT / "ucagent/core/locales/zh.yaml"))["applications"] == ["toffee-ut"]
     selector = "ucagent/applications/ToffeeUT/src/toffee_ut/workflows/ut.yaml"
-    options = (CONTENT / f"02_usage/03_option{locale}.md").read_text(encoding="utf-8")
-    assert "ucagent/applications/UnitTest/README.md" in options
-    assert "ucagent unittest" not in options and "unittest:unittest" not in options
     toffeeut = load_yaml_with_env_vars(str(ROOT / selector))
     assert len(toffeeut["stage"]) == 21 and toffeeut["output"] == "ut_project"
     assert toffeeut["runtime_options"]["ut_line_coverage"] is None
-    architecture = (CONTENT / f"01_start/05_architecture{locale}.md").read_text(encoding="utf-8")
-    assert f"`{toffeeut['output']}`" in architecture and "ucagent toffee-ut" in architecture
-    text = (CONTENT / f"03_develop/03_workflow{locale}.md").read_text(encoding="utf-8")
-    assert "ucagent toffee-ut" in text
-    assert "runtime_options.ut_line_coverage" in text
-    assert "NEED_REF_MODEL=true" not in text
+    single = (CONTENT / f"01_start/02_normal_mode{locale}.md").read_text(encoding="utf-8")
+    assert "ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder" in single
+    assert f"`workspace/task-1@Adder@toffee-ut@ut/{toffeeut['output']}/docs/Report.md`" in single
+    reference = (CONTENT / f"04_case/toffee_ut/options{locale}.md").read_text(encoding="utf-8")
+    stages = reference.split("{#ut-stages}", 1)[1]
+    assert re.findall(r"^\| `([a-z_]+)` \|", stages, re.MULTILINE) == [s["name"] for s in toffeeut["stage"]]
+    assert "runtime_options.ut_line_coverage" in reference
+    assert "NEED_REF_MODEL=true" not in reference
+
+
+@pytest.mark.parametrize("locale", ("", ".en"))
+def test_toffeeut_guides_launch_the_workflows_offered_in_the_overview(locale):
+    """Follow the application's workflow links and parse their actual launch examples."""
+    app = load_plugin("toffee-ut", check_dependencies=False).plugin
+    guides = CONTENT / "04_case/toffee_ut"
+    overview = (guides / f"overview{locale}.md").read_text(encoding="utf-8")
+    for workflow in app.workflows:
+        assert f"]({workflow.name}.md)" in overview
+        page = (guides / f"{workflow.name}{locale}.md").read_text(encoding="utf-8")
+        commands = re.findall(r"^(?:python -m )?ucagent (.+)$", page.replace("\\\n", " "), re.MULTILINE)
+        selections = [get_args(shlex.split(line)).applications for line in commands if "--agent-mode" in line]
+        assert selections, workflow.name
+        for selection in selections:
+            if selection == [app.name]:
+                assert workflow.name == app.default_workflow_name
+            else:
+                assert selection == [f"{app.name}:{workflow.name}"]
 
 
 @pytest.mark.parametrize("locale", ("", ".en"))
@@ -57,30 +70,41 @@ def test_global_quickstart_waits_for_input_without_restricting_the_catalog(local
     assert not args.override and not args.plugin
 
 
-@pytest.mark.parametrize("page", STARTUP_PAGES)
+@pytest.mark.parametrize(("page", "backends"), (
+    ("01_start/01_modes_overview", {"opencode"}),
+    ("01_start/02_normal_mode", {"opencode"}),
+    ("01_start/03_mcp_mode", {"opencode", "codex"}),
+    ("02_usage/03_option", {"blank"}),
+))
 @pytest.mark.parametrize("locale", ("", ".en"))
-def test_startup_mcp_examples_select_toffeeut_with_file_tools(page, locale):
-    """Parse the copyable commands and check that the business tools stay enabled."""
+def test_startup_mcp_examples_select_toffeeut_with_file_tools(page, backends, locale):
+    """Managed OpenCode uses private MCP; manual clients need a listener and file tools."""
     source = (CONTENT / f"{page}{locale}.md").read_text()
-    checked = 0
+    checked = set()
     for block in re.findall(r"```bash\n(.*?)```", source, re.DOTALL):
         for line in block.replace("\\\n", " ").splitlines():
             tokens = shlex.split(line, comments=True)
             if not tokens or tokens[0] != "ucagent":
                 continue
-            if not {"--mcp-server", "--mcp-server-no-file-tools"}.intersection(tokens):
+            if "--backend" not in tokens and not {"--mcp-server", "--mcp-server-no-file-tools"}.intersection(tokens):
                 continue
             args = get_args(tokens[1:])
+            if not (args.mcp_server or args.mcp_server_no_file_tools or
+                    (args.backend == "opencode" and args.agent_mode != "multi")):
+                continue
             assert args.applications in (["toffee-ut"], ["toffee-ut:ut"])
-            assert args.mcp_server and not args.mcp_server_no_file_tools
-            checked += 1
-    assert checked, f"No MCP startup example checked in {page}{locale}"
+            assert not args.mcp_server_no_file_tools
+            assert bool(args.mcp_server) == (args.backend != "opencode")
+            if args.mcp_server:
+                assert not args.loop
+            checked.add(args.backend)
+    assert checked == backends
 
 
 @pytest.mark.skipif(shutil.which("make") is None, reason="GNU Make is required for dry runs")
 @pytest.mark.parametrize(("target", "variables", "loop", "backend"), (
     ("test_Adder", ("BACKEND=",), True, None),
-    ("test_multi_Adder", ("BACKEND=",), True, None),
+    ("test_multi_Adder", ("BACKEND=", 'PREPARE_OPTIONS={"fixture":"abc"}'), True, None),
     ("test_with_master_Adder", ("BACKEND=",), True, None),
     ("test_Adder", ("BACKEND=codex", "LOOP=", "ARGS=--mcp-server-port -1"), False, "codex"),
 ))
@@ -90,10 +114,11 @@ def test_documented_make_targets_keep_mcp_and_startup_options(target, variables,
         ["make", "--no-print-directory", "-n", target, "CMD=ucagent", "MASTER_IP=127.0.0.1", *variables],
         cwd=ROOT, capture_output=True, text=True, check=True, timeout=20,
     )
-    assert "-m ucagent prepare-workspace" in result.stdout
-    commands = [shlex.split(line) for line in result.stdout.splitlines() if line.startswith("ucagent ")]
-    assert len(commands) == 1, result.stdout
-    args = get_args(commands[0][1:])
+    assert "--source" in result.stdout and "prepare-task-workspace" not in result.stdout
+    launch = result.stdout.split("&& ", 1)[-1].strip()
+    commands = shlex.split(launch)
+    assert commands and commands[0] == "ucagent", result.stdout
+    args = get_args(commands[1:])
     assert args.dut == "Adder" and args.tui and args.human and args.stream_output
     assert args.mcp_server and not args.mcp_server_no_file_tools
     assert bool(args.loop) is loop and args.backend == backend
@@ -105,6 +130,9 @@ def test_documented_make_targets_keep_mcp_and_startup_options(target, variables,
         assert args.mcp_server_port == -1
     if target == "test_multi_Adder":
         assert args.agent_mode == "multi"
+        assert args.prepare_options == {"fixture": "abc"}
+        assert (ROOT / args.workspace).resolve() == ROOT / "workspace"
+        assert (ROOT / args.source).resolve() == ROOT / "examples/Adder"
     if target == "test_with_master_Adder":
         assert args.master == [["127.0.0.1"]] and args.export_cmd_api == ""
 
@@ -127,6 +155,43 @@ def test_developer_translations_preserve_inline_api_identifiers(source):
     assert not extra, f"Extra English identifiers: {extra}"
 
 
+@pytest.mark.parametrize(("locale", "headings"), (
+    ("", ("项目概述", "功能说明")),
+    (".en", ("Project Overview", "Function Description")),
+))
+def test_documented_checker_stage_enforces_section_order(tmp_path, monkeypatch, locale, headings):
+    """Exercise the guide's YAML through stage assembly, including a plausible wrong report."""
+    from ucagent import VerifyAgent
+    from ucagent.runtime.host import RuntimeHost
+
+    page = (CONTENT / f"03_develop/03_workflow{locale}.md").read_text(encoding="utf-8")
+    block, = (s for s in re.findall(r"```yaml\n(.*?)```", page, re.DOTALL)
+              if "my_checkers.RequiredSectionsChecker" in s)
+    config = tmp_path / "workflow.yaml"
+    config.write_text(block, encoding="utf-8")
+    example = ROOT / "examples/MiniWorkflow"
+    monkeypatch.syspath_prepend(str(example))
+    shutil.copytree(example / "Calculator", tmp_path / "Calculator")
+    report = tmp_path / "output/Calculator_documentation.md"
+    report.parent.mkdir()
+    agent = VerifyAgent(str(tmp_path), "Calculator", None, config_file=str(config), no_embed_tools=True,
+                        cfg_override=[{"common.agent.backend.key_name": "blank"},
+                                      {"common.agent.langfuse.enable": False}])
+    host = RuntimeHost(agent)
+    host.start()
+    try:
+        agent.get_tool_by_name("ReadTextFile").invoke({"path": "Calculator/README.md"})
+        first, second = (f"\n## {title}\n\nCalculator\n" for title in headings)
+        report.write_text(second + first, encoding="utf-8")
+        failure = agent.stage_manager.check(0)["failure_summary"]
+        assert failure["error_code"] == "REQUIRED_SECTIONS_INVALID"
+        report.write_text(first + second, encoding="utf-8")
+        assert agent.stage_manager.check(0)["check_pass"]
+    finally:
+        host.request_shutdown()
+        assert host.wait(3)["instance"] == "closed"
+
+
 @pytest.mark.parametrize("page", ("05_customize", "07_checkers"))
 @pytest.mark.parametrize("locale", ("", ".en"))
 def test_documented_framework_imports_exist(page, locale):
@@ -146,14 +211,43 @@ def test_documented_framework_imports_exist(page, locale):
     assert checked
 
 
-@pytest.mark.parametrize("page", ("03_workflow", "07_checkers"))
 @pytest.mark.parametrize("locale", ("", ".en"))
-def test_documented_batch_engine_uses_the_public_class(page, locale):
-    """The shared helper remains importable and is not replaced by a translated name."""
-    from ucagent import BatchTask
-    from ucagent.core.checkers.base import BatchTask as CoreBatchTask
+def test_multi_examples_validate_current_profiles_and_task_references(locale):
+    """Copyable Multi configuration and delegation examples use the executable public contract."""
+    import json
+    import yaml
+    from ucagent.core.agent.settings import merge_settings, validate_scopes
+    from ucagent.core.multi_agent.super_agent.contracts import TaskPlan
+    from ucagent.util.config import Config
 
-    source = (CONTENT / f"03_develop/{page}{locale}.md").read_text()
-    assert BatchTask is CoreBatchTask
-    assert "`BatchTask`" in source
-    assert set(re.findall(r"`([A-Za-z_]*BatchTask)`", source)) == {BatchTask.__name__}
+    source = (CONTENT / f"02_usage/11_multi_agent{locale}.md").read_text()
+    defaults = load_yaml_with_env_vars(str(ROOT / "ucagent/setting.yaml"))
+    examples = [load_yaml_with_env_vars(str(ROOT / "docs/examples/multi-agent.yaml"))]
+    examples.extend(yaml.safe_load(block) for block in re.findall(r"```yaml\n(.*?)```", source, re.DOTALL)
+                    if "agent_mode: multi" in block)
+    for example in examples:
+        cfg = Config(merge_settings(defaults, example))
+        validate_scopes(cfg)
+        assert cfg.get_value("multi.sub.profiles") is not None
+    plans = [json.loads(block) for block in re.findall(r"```json\n(.*?)```", source, re.DOTALL)
+             if '"plan_id"' in block]
+    assert plans
+    for document in plans:
+        plan = TaskPlan.model_validate(document)
+        assert plan.tasks[0].task_ref == "work"
+        assert plan.tasks[0].profile == "analyst"
+
+
+@pytest.mark.parametrize("locale", ("", ".en"))
+def test_workflow_chaining_example_uses_current_super_input_contract(locale):
+    """The documented input mapping pins an accepted task execution using the public schema."""
+    import json
+    from ucagent.core.multi_agent.global_agent.session_contracts import SuperRequest
+
+    source = (CONTENT / f"02_usage/12_workflow_handoff{locale}.md").read_text()
+    example = re.search(r"```json\n(.*?)```", source, re.DOTALL)
+    assert example
+    request = SuperRequest.model_validate(json.loads(example[1]))
+    assert set(request.inputs) == {"inputs/payload.json"}
+    reference = request.inputs["inputs/payload.json"]
+    assert reference.task_id and reference.client_id and reference.path == "result_a/payload.json"

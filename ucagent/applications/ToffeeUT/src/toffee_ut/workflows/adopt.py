@@ -12,7 +12,8 @@ from ._task_scope import adoption_report_path, stage_catalog, validate_task_sele
 def get_workflow(root):
     """Register the handoff stages and their optional skills."""
     return PluginWorkflow(
-        name="adopt", config_file=root / "workflows/adopt.yaml", template_context_factory=prepare_context,
+        manual_launch=False,
+        name="adopt", in_place_for=("ut",), config_file=root / "workflows/adopt.yaml", template_context_factory=prepare_context,
         guide_doc_paths=(root / "guide_doc",), skill_paths=(root / "skills",),
     )
 

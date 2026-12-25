@@ -42,7 +42,7 @@ mkdir -p ~/work/ucagent_tasks/docx/input/test_input/assets
 提供完整用户文档、开发者文档、`requirements.txt`、`setup.py`、`Makefile`、示例输入及 `make check`、`make check_example`、`make run` 入口。
 ```
 
-这个版本只用于解释最低结构。正式需求应逐项说明工具输入输出、异常情况、Checker 证据和业务验收，否则 Agent 仍需要在首阶段补足大量设计决策。
+上面只是最小骨架。写正式需求时，尽量把每个工具的输入输出、异常处理、Checker 核验依据和业务验收标准写具体，否则 Agent 在第一阶段就得自己做很多设计决定。
 
 ## 2. 准备样例输入
 
@@ -56,12 +56,20 @@ test_input/
     └── architecture.png
 ```
 
-正文应至少包含二级标题、段落、列表、表格和一个图片引用。要求文档应明确中文字体回退、页面大小、图片缺失时的行为和输出文件名。生成器可据此为工具和 Checker 编写单元测试及测试夹具。
+将本页的[样例正文](#sample-body)保存为 `test_input/content.md`。在同一目录创建 `document_requirements.md`，例如：
+
+```markdown
+使用 A4 纵向纸张，四边页边距 2.5 cm。保留一级和二级标题，按两级标题生成目录。
+正文用宋体，缺失时改用 Noto Serif CJK SC，并在生成报告中记录字体选择。
+表格首行加粗，页脚居中显示页码。图片保留替代文字，等比缩放到不超过 15 cm 宽。
+缺少引用的图片时停止生成，在检查报告中列出缺失路径。成功时输出 document.docx。
+```
 
 使用本页后面的样例正文时，可以复制文档截图作为 `assets/architecture.png`：
 
 ```bash
-cp ~/work/UCAgent/docs/content/04_case/03_workflow_builder/resource/workflow_builder_running.png \
+assets=~/work/UCAgent/docs/content/04_case/03_workflow_builder/resource
+cp "$assets/workflow_builder_running.png" \
   ~/work/ucagent_tasks/docx/input/test_input/assets/architecture.png
 ```
 
@@ -75,11 +83,13 @@ export UCAGENT_VENV="${UCAGENT_VENV:-$UCAGENT_HOME/.venv}"
 cd "$UCAGENT_HOME/examples/workflow_builder" || exit 1
 source "$UCAGENT_VENV/bin/activate" || exit 1
 make configure-check
-test -f ~/work/ucagent_tasks/docx/input/guide.md
-test -d ~/work/ucagent_tasks/docx/input/test_input
+inputs="$HOME/work/ucagent_tasks/docx/input"
+for file in guide.md test_input/content.md test_input/document_requirements.md test_input/assets/architecture.png; do
+  test -s "$inputs/$file" || echo "Missing or empty: $inputs/$file"
+done
 ```
 
-检查通过后再启动。网络代理是否必需取决于模型服务；不要把 Token 写进 `guide.md` 或本机路径配置。
+`make configure-check` 应通过，循环应没有输出。出现 `Missing or empty` 时，先补齐对应文件。需要代理时按[环境配置](00_overview.md#环境配置)启用。
 
 ## 4. 启动监督模式
 
@@ -89,7 +99,7 @@ test -d ~/work/ucagent_tasks/docx/input/test_input
 make WS="$HOME/work/ucagent_tasks/docx/workspace" run
 ```
 
-`run` 默认附带 `--loop`，Agent 会自动获取并继续任务。要在另一个终端观察，可以在 tmux 中执行同一条命令，见下方示例。监督模式下不要替 Agent 生成业务文件；连续失败时检查母工作流契约、指导文档和 Checker。
+`run` 默认附带 `--loop`，Agent 会自动领取并推进任务。想在另一个终端旁观，可以在 tmux 里执行同一条命令（见下文）。监督模式下不要替 Agent 手写业务文件；如果连续失败，去查母工作流的输入约定、指导文档和 Checker。
 
 ![Workflow Builder 运行界面](../resource/workflow_builder_running.png)
 
@@ -104,17 +114,18 @@ find ~/work/ucagent_tasks/docx/workspace/wfgen -maxdepth 1 -type f -print
 find ~/work/ucagent_tasks/docx/workspace/workflow -maxdepth 2 -type f | head
 ```
 
-不要因为单次长模型调用就立即终止。连续多次失败、同一检查反复执行且产物时间戳不变、上下文连续压缩或明确异常堆栈，才属于需要诊断的信号。
+单次模型调用耗时长不用急着中断。真正需要排查的信号是：连续多次失败、同一项检查反复跑但文件时间戳毫无变化、上下文连续被压缩，或者直接抛出了异常堆栈。
 
-## 6. 构建结束后的检查
+## 6. 构建结束后的检查 {#6-构建结束后的检查}
 
-生成工作流使用独立的 `.workflow/local/environment.yaml`。首次在本机配置时运行下面的 `setup.py`，它还会更新 `Makefile` 和 `ucagent_setup.sh` 的配置区。后续可跳过这条命令。
+下面切换到生成的项目。先检查它的 README 中列出的系统依赖，例如本例的中文字体。如果工作流通过 LibreOffice 渲染页面，再确认它已安装。Python 依赖以生成的 `requirements.txt` 为准。首次配置时，`setup.py` 会写入独立的 `.workflow/local/environment.yaml` 并更新 `Makefile` 和 `ucagent_setup.sh` 的配置区。
 
 ```bash
 export UCAGENT_HOME="${UCAGENT_HOME:-$HOME/work/UCAgent}"
 export UCAGENT_VENV="${UCAGENT_VENV:-$UCAGENT_HOME/.venv}"
 source "$UCAGENT_VENV/bin/activate" || exit 1
 cd ~/work/ucagent_tasks/docx/workspace/workflow || exit 1
+python -m pip install -r requirements.txt
 python3 setup.py --non-interactive --set ucagent_home="$UCAGENT_HOME" \
   --set ucagent_venv="$VIRTUAL_ENV" --set python="$VIRTUAL_ENV/bin/python"
 make configure-check
@@ -122,17 +133,32 @@ make check
 make check_example
 ```
 
-`make configure-check` 执行生成工作流的 `python3 setup.py --check`。`make check` 包含静态检查和单元测试，`make check_example` 检查示例输入。构建阶段还会通过本地 MCP 验证工具调用；完整业务运行使用[运行评估](02_evaluate_workflow.md#运行评估)或生成工作流自己的 `make run TARGET=example`。检查失败时保留返回码和日志。
+**需要代理时**，生成项目使用自己的配置，不读取 Builder 的 `.workflow_builder/local.mk`。设置 `HTTP_PROXY` 和 `HTTPS_PROXY`，在上面的 `python3 setup.py` 命令后追加 `--set proxy_enabled=true --set http_proxy="$HTTP_PROXY" --set https_proxy="$HTTPS_PROXY"` 再运行配置和检查。生成的启动脚本会清除 `ALL_PROXY`。
+
+`make configure-check` 验证本机设置，`make check` 运行静态检查和单元测试，`make check_example` 只检查示例输入。三项通过仍不代表已生成 DOCX。
+
+**改用 LangChain 时**，生成项目的 `make run` 不读取 Builder 的 `RUN_EXTRA`。在当前终端加载[模型 API 配置](../../../02_usage/01_direct.md#1-配置模型)，在生成项目的 `config.yaml` 中按以下层级设置 `key_name`。合并到已有的 `common.agent`，保留 `loop_settings` 等其他字段：
+
+```yaml
+common:
+  agent:
+    backend:
+      key_name: langchain
+```
+
+在生成项目目录执行 `python -m ucagent . example --config ./config.yaml --explain-config single`，确认 `agent.backend.key_name` 的值为 `langchain`，再运行 `make check`。这里和下面的 `example` 均换成生成项目的实际示例名。
+
+在当前目录按生成的 README 确认示例名。若目录是 `input/example/`，执行 `make run TARGET=example`，也可以按[运行评估](02_evaluate_workflow.md#运行评估)验证。按本例需求，打开 `output/example/document.docx`，对照 `generation_report.json` 和 `validation_report.json` 核对表格、图片和字体。失败时保留返回码和日志。
 
 ## 常见失败
 
 - `missing guide file`：`WS` 应指向业务根目录下的 `workspace/`，而不是业务根目录。
 - TUI 没有自动开始：确认启动的是 Builder 的 `run`，且没有清空 `RUN_LOOP_ARGS`。
-- 恢复旧阶段：这是 `.ucagent` 历史行为；是否清历史应根据本次是否需要续跑决定。
-- 引用文件不存在：检查 workflow build spec 是否把未来文件误写为当前 reference。
+- 恢复到旧阶段：这是 `.ucagent` 保留历史状态的机制，不打算接着上次跑时清掉历史即可。
+- 引用文件不存在：看看 workflow build spec 是不是把后续阶段才生成的文件提前写成了当前引用。
 - 阶段反复失败：先看 TUI 中 Checker 的准确描述，再查 `workflow_implementation_plan.md` 的“问题与处理”。
 
-## 可直接使用的样例正文
+## 可直接使用的样例正文 {#sample-body}
 
 `input/test_input/content.md` 可以包含：
 
@@ -160,8 +186,6 @@ make check_example
 ![工作流架构](assets/architecture.png)
 ```
 
-`document_requirements.md` 应写明 A4、页边距、标题层级、中文字体回退、页码、目录、表格样式、图片最大宽度、缺图行为和输出文件名。图片可以使用本文档 `resource/` 中一张较小截图复制为样例，但不得只提供图片而没有替代文字。
-
 ## tmux 启动与查看
 
 先在 tmux 中启动，再从另一个终端只读观察：
@@ -174,7 +198,7 @@ make WS="$HOME/work/ucagent_tasks/docx/workspace" run
 tmux attach -t ucagent_workflow_builder -r
 ```
 
-只读 attach 不会把按键传给 TUI。需要停止时进入可写会话，在 UCAgent 输入 `shutdown` 并等待进程实际退出；`Ctrl+C` 只取消前台操作，TUI 的 `q` 只退出界面。不要直接删除 tmux session，让子进程和权限守护留在后台。
+只读 attach 不会把按键传给 TUI。要停掉运行，切回可写会话，在 UCAgent 里输入 `shutdown` 并等进程彻底退出；`Ctrl+C` 只会取消前台操作，TUI 里按 `q` 也只是退出界面。别直接删掉 tmux session，以免把子进程和权限守护进程留在后台。
 
 ## 阶段观察表
 
@@ -182,10 +206,10 @@ tmux attach -t ucagent_workflow_builder -r
 | --- | --- | --- |
 | 工具调用持续变化，文件增加 | 正常执行 | 继续监督 |
 | 同一 Checker 失败 1–2 次且内容变化 | Agent 正在修复 | 暂不干预 |
-| 同一错误连续多次，文件无变化 | 可能是契约或指导问题 | 检查阶段 GuideDoc 和 Checker |
+| 同一错误连续多次，文件无变化 | 可能是规则或指导文档有问题 | 检查阶段 GuideDoc 和 Checker |
 | 出现模型流异常后自动 retry | 外部调用中断 | 观察重试是否恢复 |
 | 压缩后立即再次全文读取 | 上下文策略问题 | 限制读取并修母指导 |
 
 ## 产物抽查顺序
 
-构建完成后先检查 `workflow_implementation_plan.md` 是否覆盖全部阶段和问题记录，再检查 `workflow_build.yaml` 中工具/Checker是否比用户原始需求更具体。随后核对 `workflow/` 公开文件、config 注册、开发者文档源码分析和环境入口。最后才运行 Make 验收。这个顺序能避免在设计明显缺项时反复运行昂贵检查。
+构建完成后，建议按这个顺序抽查：先看 `workflow_implementation_plan.md` 是否覆盖全部阶段和问题记录，再看 `workflow_build.yaml` 里的工具和 Checker 有没有比原始需求细化到位。接着核对 `workflow/` 的对外文件、config 注册项、开发者文档的源码分析和环境入口，最后再跑 Make 验收。先查设计再跑验收，可以省掉设计有明显缺漏时反复跑耗时检查的工夫。

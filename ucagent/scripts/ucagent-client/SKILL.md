@@ -26,10 +26,7 @@ Do not print password values. It is fine to report whether a password is set.
 - Supported targets: `http://host:port`, `https://host:port`, `host:port`,
   `unix:///path/to.sock`, and `/absolute/path/to.sock`.
 - Default state file: `.agents/ucagent-client.json` in the current workspace.
-- Legacy state files `.uclient/ucagent-client.json` and `.uclient/ucagent.json` are
-  still read for compatibility.
 - Override state with `UCAGENT_CLIENT_STATE=/path/to/state.json`.
-  `UCAGENT_UCLIENT_STATE` is accepted only as a legacy override.
 
 ## Command Mapping
 

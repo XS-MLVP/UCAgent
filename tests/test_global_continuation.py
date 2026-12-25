@@ -37,6 +37,8 @@ def test_exited_continue_follows_relaunch_through_restored_pause(runtime):
     task_id, row = paused(runtime, stopped=True)
     result = runtime.continue_super(task_id, "Fixed the missing file", request_id="user-continue", control_id="resume-1")
     assert result["action"] == "starting" and result["continuation"]["status"] == "pending"
+    launch = runtime.client.calls[-1][2]
+    assert launch["execution_config"]["overrides"][-1] == {"multi.super.launch.loop": False}
     assert result["workspace_dir"] == row["workspace_dir"]
     runtime.continue_super(task_id, request_id="duplicate-click")
     runtime.tick()
@@ -154,7 +156,7 @@ def test_continue_preserves_actual_super_recovery_gates(runtime, tmp_path, monke
     service = agent.multi_agent
     try:
         service.set_issue(kind, "Operator decision needed", "Resolve the pending decision",
-                          budget={"dimension": "worker_tool_calls", "used": 1, "limit": 1} if kind == "budget" else None)
+                          budget={"dimension": "sub_tool_calls", "used": 1, "limit": 1} if kind == "budget" else None)
         row["recovery"] = service.recovery_status()
         monkeypatch.setattr(runtime.client, "recover", lambda task, request: service.recover(request, start=False))
         result = runtime.continue_super(task_id)

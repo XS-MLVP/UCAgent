@@ -1,14 +1,12 @@
 """Regress source/RTL evidence, flexible writing, packaged execution and stage lifecycle."""
 
 import json
-import re
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from conftest import RTL, draft, complete_review, fixture_model
+from conftest import RTL, draft, complete_review
 from rtl2spec.checkers import RTL2SpecArtifactsChecker, RTL2SpecGenericArtifactsChecker
 from rtl2spec.evidence import read_json
 from rtl2spec.documents import METADATA_RE, artifact_paths, template_version
@@ -19,7 +17,7 @@ from rtl2spec.validation import validate
 def prepare_related_source(artifacts, command):
     """Commit a fixture helper module and regenerate evidence at that source baseline."""
     source = artifacts / "third_party/XiangShan/src/main/scala/Helper.scala"
-    source.write_text("\nclass Helper\n")
+    source.write_text("class Helper\n")
     subprocess.run(
         ["git", "-C", str(artifacts / "third_party/XiangShan"), "add", "src/main/scala/Helper.scala"],
         check=True,
@@ -172,7 +170,7 @@ def test_new_output_directory_preserves_previous_run(artifacts, command):
 
 def test_related_sources_are_recorded_and_reported(artifacts, command):
     """Related Scala source is recorded with a stable location/hash and surfaced in the report."""
-    prepare_related_source(artifacts, command)
+    source = prepare_related_source(artifacts, command)
     result = command._run(
         "related_sources", "Sbuffer", related_modules=["Helper"]
     )
@@ -181,11 +179,11 @@ def test_related_sources_are_recorded_and_reported(artifacts, command):
     record = manifest["related_sources"][0]
     assert record["evidence_id"] == "E-REL-HELPER"
     assert record["path"] == "third_party/XiangShan/src/main/scala/Helper.scala"
-    assert record["line"] == 2
+    assert record["line"] == 1
     assert len(record["sha256"]) == 64
     assert command._run("metadata", "Sbuffer")["ok"]
     report = (artifacts / "outputs/Sbuffer_document_quality_review.md").read_text()
-    assert "E-REL-HELPER" in report and "Helper.scala:2" in report
+    assert "E-REL-HELPER" in report and "Helper.scala:1" in report
 
 
 def test_related_source_change_invalidates_evidence(artifacts, command):
@@ -255,20 +253,20 @@ def test_invalid_artifacts_fail_with_diagnostics(artifacts, target):
     elif target == "template":
         design.write_text(
             design.read_text().replace(
-                template_version(), "v2.0.0"
+                f"| 使用模板版本 | {template_version()} |", "| 使用模板版本 | v2.0.0 |"
             )
         )
     elif target == "empty":
         design.write_text("\n# Empty\n\n<!-- no content -->\n")
     elif target == "reference":
-        design.write_text(design.read_text() + "\nRelated rule `BEH-UNKNOWN`.\n")
+        design.write_text(design.read_text() + "\nRelated rule `P-UNKNOWN`.\n")
     elif target == "link":
         design.write_text(design.read_text() + "\n[RTL](missing.sv)\n")
     elif target == "width":
         design.write_text(
             design.read_text().replace(
-                "| `io_data` | `input.data` | 数据 | `outputs/evidence/Sbuffer.sv:5` | I | 8 |",
-                "| `io_data` | `input.data` | 数据 | `outputs/evidence/Sbuffer.sv:5` | I | 32 |",
+                "| `IO-INPUT-01` | `input.data` | 数据 | `outputs/evidence/Sbuffer.sv:5` | `I/8` |",
+                "| `IO-INPUT-01` | `input.data` | 数据 | `outputs/evidence/Sbuffer.sv:5` | `I/32` |",
             )
         )
     elif target == "comments":
@@ -303,20 +301,26 @@ def test_fabricated_documents_without_tool_evidence_fail(tmp_path):
 def test_content_remains_flexible_within_template(artifacts, command):
     """Table row counts, cell formatting, prose and Mermaid source are not fixed by the template."""
     design = artifact_paths(artifacts, "Sbuffer")[0]
-    design.write_text(design.read_text().replace("#### BEH-FORWARD：组合转发", "#### BEH-FORWARD：更新后的行为名称"))
-    result = validate(artifacts, "Sbuffer", "DefaultConfig", "draft")
+    design.write_text(
+        design.read_text()
+        .replace(
+            "| 直连实例 | 1 | 转发 8 位数据 |",
+            "| 直连实例 | 1 | 转发 8 位数据 |\n| 未启用实例 | 0 | 不适用 |",
+        )
+        .replace("#### `P-FORWARD`：组合转发", "#### P-FORWARD：更新后的行为名称")
+    )
+    result = validate(artifacts, "Sbuffer", "DefaultConfig")
     assert result["ok"], result
 
 
 def test_metadata_updates_only_current_documents(artifacts, command):
     """Repeat metadata synchronization preserves author content without document versions."""
-    design, _, report = artifact_paths(artifacts, "Sbuffer")
-    plan = artifact_paths(artifacts, "Sbuffer")[1]
-    before = [path.read_bytes() for path in (design, plan, report)]
+    design, report = artifact_paths(artifacts, "Sbuffer")
+    before = [path.read_bytes() for path in (design, report)]
     result = command._run("metadata", "Sbuffer")
     assert result["ok"], result
     assert not (artifacts / "outputs/VERSION_HISTORY.md").exists()
-    assert [path.read_bytes() for path in (design, plan, report)] == before
+    assert [path.read_bytes() for path in (design, report)] == before
     for path in (design, report):
         metadata = json.loads(METADATA_RE.findall(path.read_text())[0])
         assert set(metadata) == {
@@ -327,7 +331,7 @@ def test_metadata_updates_only_current_documents(artifacts, command):
 
 def test_metadata_missing_report_preserves_design(artifacts, command):
     """A missing report must fail before any design metadata is rewritten."""
-    design, _, report = artifact_paths(artifacts, "Sbuffer")
+    design, report = artifact_paths(artifacts, "Sbuffer")
     report.unlink()
     design.write_text(design.read_text().replace('"module": "Sbuffer"', '"module": "wrong"'))
     before = design.read_bytes()
@@ -434,10 +438,8 @@ def test_checker_reads_current_state(artifacts):
 
 @pytest.mark.parametrize("enabled", [False, True])
 @pytest.mark.parametrize("workflow", ["xiangshan", "generic"])
-@pytest.mark.parametrize("output_dir,fmagent,reader_enabled", [
-    ("outputs", False, True), ("unit_test", False, False), ("runs/custom output", False, True), ("outputs", True, True),
-])
-def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_dir, fmagent, reader_enabled):
+@pytest.mark.parametrize("output_dir", ["outputs", "runs/custom output"])
+def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_dir):
     """Both workflows complete in the selected directory with Skills enabled or absent."""
     from ucagent import VerifyAgent
     from ucagent.runtime.host import RuntimeHost
@@ -459,7 +461,7 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
             loaded = load_plugin(str(project))
     else:
         loaded = load_plugin("rtl2spec")
-    workflow_id = f"rtl2spec:{workflow}-design-document" + ("-fmagent" if fmagent else "")
+    workflow_id = f"rtl2spec:{workflow}-design-document"
     selected = resolve_workflow_ref([loaded], workflow_id)
     docs, skills = collect_plugin_resources([loaded], selected)
     monkeypatch.setenv("XIANGSHAN_CONFIG", "TestConfig")
@@ -469,12 +471,6 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
         inputs.mkdir(parents=True)
         (inputs / "Sbuffer.sv").write_text(RTL)
     action_prefix = "generic_" if workflow == "generic" else ""
-    export_figures = (fmagent or output_dir.startswith('runs/')) and shutil.which('dot') is not None
-    if fmagent:
-        project_root = workspace / ("inputs/Sbuffer" if workflow == "generic" else "third_party/XiangShan")
-        extracted = project_root / "fm_agent/extracted_functions"
-        extracted.mkdir(parents=True)
-        (extracted / "Sbuffer_spec.md").write_text("Expected output follows input.\n")
     agent = VerifyAgent(
         workspace=str(workspace),
         dut_name="Sbuffer",
@@ -483,15 +479,12 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
             {"common.agent.backend.key_name": "blank"},
             {"common.agent.langfuse.enable": False},
             {"skill.use_skill": enabled},
-            {"runtime_options.rtl2spec_export_figures": export_figures},
-            {"fmagent": {"enabled": fmagent, "mode": "reuse"}},
-            *([] if reader_enabled else [{"plugin.selectors": []}]),
         ],
         no_embed_tools=True,
         no_history=True,
         plugins=[loaded],
         plugin_guide_doc_paths=[str(path) for path in docs],
-        plugin_skill_paths=skills,
+        plugin_skill_paths=[],
         workflow_config_file=str(selected[1].config_file),
         applications=[workflow_id],
         template_context_factory=selected[1].template_context_factory,
@@ -499,51 +492,27 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
     try:
         command = next(tool for tool in agent.test_tools if tool.name == "RTL2SpecCommand")
         assert command.output_dir == output_dir
-        assert command.export_figures is export_figures
-        assert skills == [("rtl2spec", get_plugin().root / "skills")]
+        assert skills == []
         tool_names = {tool.name for tool in agent.test_tools}
-        expected = set(agent.cfg.tools.selected_tools)
-        if not reader_enabled:
-            expected.remove('ReadDVSpec')
-        else:
-            reader = next(tool for tool in agent.test_tools if tool.name == 'ReadDVSpec')
-            assert '验证目标' in reader.invoke({'document': 'plan_template'})['content']
-        assert tool_names == (expected if enabled else expected - {"ListSkill", "SetSkillUsage"})
+        assert tool_names == set(agent.cfg.tools.selected_tools)
         assert {"RTL2SpecCommand", "Check", "Complete", "ReadTextFile"} <= tool_names
-        assert not {"RunBashCommand", "RunTestCases", "RunSkillScript"} & tool_names
-        assert not any(path.exists() for path in artifact_paths(workspace, "Sbuffer", output_dir))
+        assert not {"RunBashCommand", "RunSkillScript"} & tool_names
+        assert not (workspace / "rendered/chip_design_document_template_zh.md").exists()
+        assert "ListSkill" not in tool_names
+        assert all(not stage.skill_list for stage in agent.stage_manager.stages)
         assert agent.cfg.skill.use_skill is enabled
-        assert (workspace / ".ucagent/skills").exists() is enabled
-        for stage_index, stage in enumerate(agent.stage_manager.stages):
-            index = stage_index - int(fmagent)
-            assert agent.stage_manager.stage_index == stage_index
+        assert not (workspace / ".ucagent/skills").exists()
+        for index, stage in enumerate(agent.stage_manager.stages):
+            assert agent.stage_manager.stage_index == index
             assert stage.reference_files
-            assert len(agent.stage_manager.stages) == 5 + int(fmagent)
+            assert len(agent.stage_manager.stages) == 4
             stage.need_pass_llm_suggestion = False
-            if enabled and index in (0, 1, 2):
-                skill = ("ext/rtl2spec/interface-transactions", "ext/rtl2spec/behavior-to-checks", "ext/rtl2spec/evidence-figures")[index]
-                expected = {skill}
-                assert set(stage.skill_list) == expected and not stage.force_use_skill
-                listed = next(tool for tool in agent.test_tools if tool.name == "ListSkill").invoke({})
-                for identifier in expected:
-                    assert identifier in listed
-                    assert "description:" in agent.tool_read_text.invoke({"path": f".ucagent/skills/{identifier}/SKILL.md"})
-            else:
-                assert not stage.skill_list
             if index == 1:
                 assert f"{output_dir}/evidence/manifest.json" in stage.reference_files
                 assert f"{output_dir}/evidence/ports.md" in stage.reference_files
-                drafting = '\n'.join(agent.cfg.stage[stage_index].task)
-                assert "knowledge" in drafting and f"{action_prefix}instantiate" in drafting
-                assert 'guide_doc/verification_plan_guide.md' in stage.reference_files
-            if index in (2, 3):
-                instructions = '\n'.join(agent.cfg.stage[stage_index].task)
-                assert '功能和特性描述' in instructions and '接口和数据流' in instructions
             for name in stage.reference_files:
                 agent.tool_read_text.invoke({"path": name})
-            if index == -1:
-                assert stage.name == "prepare_fmagent"
-            elif index == 0:
+            if index == 0:
                 assert not stage.do_check(is_complete=True)[0]
                 result = command._run(
                     f"{action_prefix}evidence", "Sbuffer", config="TestConfig"
@@ -551,35 +520,17 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
                 assert result["ok"], result
                 assert command._run(f"{action_prefix}ports", "Sbuffer", config="TestConfig")["ok"]
             elif index == 1:
-                assert stage.name == 'author_verification_model'
-                assert not stage.do_check(is_complete=True)[0]
-                result = command._run(f"{action_prefix}model_init", "Sbuffer", config="TestConfig")
-                assert result['ok'] and 'coverage_candidates' in result
-                assert not stage.do_check(is_complete=True)[0]
-                source = Path(__file__).parent / 'fixtures/Sbuffer_design_document_zh.md'
-                fixture_model(workspace, 'Sbuffer', output_dir, document=source.read_text())
-                result = command._run(f"{action_prefix}model_render", "Sbuffer", config="TestConfig")
-                assert result['ok'] and result['views'] == ['Sbuffer_verification_plan_zh.md', 'Sbuffer_trace.md']
-                assert not (workspace / output_dir / 'Sbuffer_design_document_zh.md').exists()
-            elif index == 2:
                 assert any(name.endswith("ports.md") for name in stage.reference_files)
                 assert any(name.endswith("manifest.json") for name in stage.reference_files)
-                result = command._run(f"{action_prefix}scaffold", "Sbuffer", config="TestConfig")
-                assert result["ok"], result
-                assert len(json.loads(result["stdout"])["created"]) == 2
-                scaffold = (workspace / output_dir / 'Sbuffer_design_document_zh.md').read_text()
-                assert '(#证据索引)' in scaffold
-                assert '## 术语与缩写' in scaffold and scaffold.index('# 附录') < scaffold.index('## 端口明细')
-                functions = scaffold.split('# 功能说明', 1)[1].split('# 接口描述、时钟与复位', 1)[0]
-                assert [line for line in functions.splitlines() if line.startswith('#')] == [
-                    '## [组件名称]', '### 功能和特性描述', '### 接口和数据流', '#### BEH-[NAME]：[数据流名称]',
-                ]
+                for path in artifact_paths(workspace, "Sbuffer", output_dir):
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.touch()
                 assert not stage.do_check(is_complete=True)[0]
                 draft(workspace, output_dir)
                 assert command._run(
                     f"{action_prefix}metadata", "Sbuffer", config="TestConfig"
                 )["ok"]
-            elif index == 3:
+            elif index == 2:
                 assert any(name.endswith("Sbuffer_design_document_zh.md") for name in stage.reference_files)
                 assert not stage.do_check(is_complete=True)[0]
                 complete_review(workspace, "Sbuffer", "TestConfig", generic=workflow == "generic", output_dir=output_dir)
@@ -587,7 +538,6 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
                 assert not stage.do_check(is_complete=True)[0]
                 result = command._run(f"{action_prefix}finalize", "Sbuffer", config="TestConfig")
                 assert result["ok"], result
-                assert json.loads((workspace/output_dir/'expert_review.json').read_bytes())['export_figures'] is export_figures
             passed, result = stage.do_check(is_complete=True)
             assert passed, result
             stage.meta_set_journal(
@@ -596,16 +546,8 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
             result = agent.stage_manager.complete(timeout=30)
             assert result["complete"], result
         assert agent.stage_manager.all_completed
-        folder = workspace / output_dir
-        design = (folder / 'Sbuffer_design_document_zh.md').read_text()
-        for suffix in ('verification_plan_zh', 'trace'):
-            view = (folder / f'Sbuffer_{suffix}.md').read_text()
-            anchors = re.findall(r'\]\(Sbuffer_design_document_zh\.md#([^)]+)\)', view)
-            assert 'BEH-FORWARD' in anchors
-            for anchor in anchors:
-                assert design.count(f'<a id="{anchor}"></a>') == 1
         timings = [json.loads(line) for line in (workspace / output_dir / "logs/stages.jsonl").read_text().splitlines()]
-        assert [item["phase"] for item in timings] == ["evidence", "model", "draft", "review", "final"]
+        assert [item["phase"] for item in timings] == ["evidence", "draft", "review", "final"]
         assert all(item["elapsed_seconds"] >= 0 and item["completed_at"] >= item["started_at"] for item in timings)
         for path in artifact_paths(workspace, "Sbuffer", output_dir):
             assert path.is_file()
@@ -639,13 +581,13 @@ def test_partial_finalization_enforces_the_final_stage_contract(command, workspa
     monkeypatch.setenv("RTL2SPEC_TEST_RC", "7")
     assert command._run("evidence", "Sbuffer")["ok"]
     draft(workspace)
-    plan, _, report = artifact_paths(workspace, "Sbuffer")
+    design, report = artifact_paths(workspace, "Sbuffer")
     if open_state is not None:
-        text = plan.read_text()
+        text = design.read_text()
         row = contract_rows(text)["open"][0]
         lines = text.splitlines()
         lines.insert(row["line"], f"| `OPEN-GENERATION-PARTIAL` | Downstream generation failed | Only captured target RTL is covered | Repair the downstream build and regenerate | {open_state} |")
-        plan.write_text("\n".join(lines) + "\n")
+        design.write_text("\n".join(lines) + "\n")
     report.write_text(report.read_text() + "\nDownstream generation failed; conclusions cover only the captured target RTL.\n")
     assert command._run("metadata", "Sbuffer")["ok"]
     complete_review(workspace)
@@ -690,11 +632,13 @@ def test_elaborated_port_parser(text, valid):
 
 def test_markdown_fences_are_checked_without_fixed_layout():
     """Alternative Markdown fence delimiters work; unfinished blocks fail."""
-    from rtl2spec.documents import markdown_tokens
+    from rtl2spec.documents import mermaid_sources
 
-    assert markdown_tokens("~~~mermaid\nflowchart LR\n A --> B\n~~~\n")[0].content == "flowchart LR\n A --> B\n"
+    assert mermaid_sources("~~~mermaid\nflowchart LR\n A --> B\n~~~\n") == [
+        "flowchart LR\n A --> B\n"
+    ]
     with pytest.raises(ValueError, match="unclosed"):
-        markdown_tokens("```mermaid\nflowchart LR\n")
+        mermaid_sources("```mermaid\nflowchart LR\n")
 
 
 @pytest.mark.parametrize("config", ["DefaultConfig", "TestConfig"])
@@ -718,7 +662,6 @@ def test_cached_status_cannot_be_upgraded_by_editing_one_record(
     """Ancillary cache files cannot turn partial generation into success."""
     monkeypatch.setenv("RTL2SPEC_TEST_RC", "7")
     assert command._run("evidence", "Sbuffer")["ok"]
-    fresh = read_json(workspace / "outputs/evidence/manifest.json")
     folder = next((workspace / ".cache/rtl").iterdir())
     if modified == 'log':
         (folder / "generation.exit-code").write_text("0\n")
@@ -732,9 +675,7 @@ def test_cached_status_cannot_be_upgraded_by_editing_one_record(
     manifest = read_json(workspace / "outputs/evidence/manifest.json")
     assert manifest["generation_status"] == "partial"
     assert manifest["tool_versions"]["java"] != "fabricated"
-    assert all(manifest[key] == fresh[key] for key in ("generation_status", "command", "generator_flags", "tool_versions"))
-    expected_calls = "2" if modified == "receipt" else "1"
-    assert (workspace / ".cache/compiler-calls").read_text() == expected_calls
+    assert (workspace / ".cache/compiler-calls").read_text() == "1"
 
 
 @pytest.mark.parametrize("phase", ["draft", "final"])
@@ -744,9 +685,11 @@ def test_stage_gates_template_structure(artifacts, phase, defect):
     path = artifact_paths(artifacts, "Sbuffer")[0]
     text = path.read_text(encoding="utf-8")
     if defect == "heading":
-        text = text.replace("# 概览", "# 自定义标题")
+        text = text.replace("## 文档摘要", "## 自定义标题")
     else:
-        text = text.replace("| 逻辑接口 | 接口用途 | 生产者 / 消费者 | 接入约束 |", "")
+        text = text.replace(
+            "| 参数 ID | 参数 / 派生常量 | 配置值 | 约束或裁剪 | 证据 |\n| --- | --- | --- | --- | --- |\n| `PARAM-01` | 数据宽度 | `8` | 声明常量，不是可覆盖参数 | `E-RTL-01` |", ""
+        )
     path.write_text(text, encoding="utf-8")
     checker = RTL2SpecArtifactsChecker(
         "Sbuffer", phase=phase
@@ -755,4 +698,4 @@ def test_stage_gates_template_structure(artifacts, phase, defect):
         passed, result = checker.do_check(is_complete=complete)
         assert not passed, result
         assert result["artifact"].endswith("_design_document_zh.md")
-        assert "guide_doc/design_document_guide.md" in result["next_action"]
+        assert "guide_doc/chip_design_document_template_zh.md" in result["next_action"]

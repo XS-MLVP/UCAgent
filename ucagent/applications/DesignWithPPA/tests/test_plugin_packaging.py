@@ -49,7 +49,8 @@ def test_plugin_metadata_requires_managed_toffee_runner() -> None:
     )
     host, = (req for req in map(Requirement, project['project']['dependencies']) if req.name == 'UCAgent')
     assert host.specifier == SpecifierSet(plugin.requires_ucagent)
-    assert '2.3.5' not in host.specifier and '2.4.0' in host.specifier and '3.0.0' not in host.specifier
+    assert '2.4.4' not in host.specifier and '2.5.0' not in host.specifier and '2.6.0' in host.specifier and '3.0.0' in host.specifier
+    assert '4.0.0' not in host.specifier and '26.9.2' not in host.specifier
     assert plugin.version == "0.4.7"
     assert project["project"]["version"] == "0.4.7"
     excluded = project["tool"]["setuptools"]["exclude-package-data"]["*"]
@@ -112,15 +113,17 @@ def test_make_targets_fall_back_to_installed_ucagent_without_source(
 
 
 
-def test_make_clean_removes_only_declared_plugin_artifacts(tmp_path: Path) -> None:
+def test_make_clean_removes_only_declared_plugin_artifacts(tmp_path: Path, monkeypatch) -> None:
     """The Makefile clean target is Git-independent and bounded to known artifacts."""
 
+    monkeypatch.setenv("PYTHONPATH", str(REPOSITORY_ROOT))
     project_root = tmp_path / "DesignWithPPA"
     project_root.mkdir()
     shutil.copy2(PLUGIN_SOURCE.parent / "Makefile", project_root / "Makefile")
     shutil.copy2(PLUGIN_SOURCE.parent / "ucagent-plugin.toml", project_root / "ucagent-plugin.toml")
     for relative in (
         "output/workspace/design",
+        "log",
         "dist",
         "build",
         ".pytest_cache",
@@ -136,8 +139,15 @@ def test_make_clean_removes_only_declared_plugin_artifacts(tmp_path: Path) -> No
         "src/pkg/module.pyo",
         ".coverage",
         ".coverage.worker",
+        "coverage.xml",
     ):
         (project_root / relative).touch()
+    protected = ["src/pkg/build/source.sv", ".venv/lib/__pycache__/source.pyc",
+                 "experiments/.ucagent/workspace.json", "experiments/__pycache__/keep.pyc"]
+    for name in protected:
+        path = project_root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
     sentinel = project_root / "notes.txt"
     sentinel.write_text("keep", encoding="utf-8")
     external_workspace = tmp_path / "external-workspace"
@@ -150,6 +160,7 @@ def test_make_clean_removes_only_declared_plugin_artifacts(tmp_path: Path) -> No
             "make",
             "-s",
             "clean",
+            f"PYTHON={sys.executable}",
             f"WORKSPACE_ROOT={external_workspace}",
         ],
         cwd=project_root,
@@ -158,10 +169,12 @@ def test_make_clean_removes_only_declared_plugin_artifacts(tmp_path: Path) -> No
         check=False,
     )
     assert result.returncode == 0, result.stderr
+    assert all((project_root / name).is_file() for name in protected)
     assert sentinel.read_text(encoding="utf-8") == "keep"
     assert external_sentinel.read_text(encoding="utf-8") == "keep external"
     for relative in (
         "output",
+        "log",
         "dist",
         "build",
         ".pytest_cache",
@@ -173,6 +186,7 @@ def test_make_clean_removes_only_declared_plugin_artifacts(tmp_path: Path) -> No
         "src/pkg/module.pyo",
         ".coverage",
         ".coverage.worker",
+        "coverage.xml",
     ):
         assert not (project_root / relative).exists(), relative
     makefile = (project_root / "Makefile").read_text(encoding="utf-8")
@@ -383,7 +397,7 @@ def test_design_dashboard_renders_as_a_relative_read_only_application(
     assert "EMBEDDED_SNAPSHOT[source.snapshotKey]" in dashboard
     assert ".ucagent/runtime_config.json" in dashboard
     assert ".ucagent/design_with_ppa/state.json" in dashboard
-    assert ".ucagent/current_test_report.json" in dashboard
+    assert 'byId("toffee-report-link").href = resource("uc_test_report/index.html").href' in dashboard
     assert "file.text()" in dashboard
     assert "webkitdirectory" in dashboard
     assert 'getContext("2d")' in dashboard
@@ -485,25 +499,6 @@ def test_design_dashboard_renders_as_a_relative_read_only_application(
             check=False,
         )
         assert result.returncode == 0, result.stderr
-
-
-
-
-def test_design_dashboard_derives_toffee_html_from_current_report() -> None:
-    """The dashboard must link to the actual Toffee directory with a safe fallback."""
-
-    dashboard = (
-        PLUGIN_SOURCE
-        / "design_with_ppa"
-        / "templates"
-        / "unit_design"
-        / "{{DUT}}_ppa_dashboard.html"
-    ).read_text(encoding="utf-8")
-
-    assert 'context.result_path' in dashboard
-    assert 'parts[parts.length - 1] = "index.html"' in dashboard
-    assert 'return "uc_test_report/index.html"' in dashboard
-    assert 'link.href = `${WORKSPACE_PREFIX}${path}`' in dashboard
 
 
 

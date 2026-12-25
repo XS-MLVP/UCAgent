@@ -9,6 +9,7 @@ import pytest
 
 from test_console_runtime import console, start_foreground_sleep
 from test_runtime_host import make_host
+from test_runtime_services import wait_until
 from test_tui_parity import observe
 from ucagent.interfaces.terminal.console import Console
 from ucagent.runtime.control.controller import ControlError
@@ -91,6 +92,11 @@ def test_sessions_do_not_replace_global_executors_or_interrupt_targets(console):
     Console(host, session=other, output_stream=io.StringIO())
     second = start_foreground_sleep(other, 30)
     assert host.registry.executors == executors
+    wait_until(
+        lambda: all(host.operations.get(op["id"])["state"] == "running" for op in (first, second)),
+        description="Both sessions running before interrupting the active control",
+        diagnostics=lambda: [host.operations.get(op["id"])["state"] for op in (first, second)],
+    )
     host.interrupt()
     assert host.operations.wait(first["id"], 2)["state"] == "cancelled"
     assert host.operations.get(second["id"])["state"] == "running"

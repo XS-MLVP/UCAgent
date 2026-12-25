@@ -1,50 +1,54 @@
 
 # Multi-Agent Development Architecture
 
-This page is for maintainers of scheduling, authorization, backends, and acceptance. [Multi-Agent](../02_usage/11_multi_agent.en.md) and [Global Agent](../02_usage/13_global_agent.en.md) define user startup and tool contracts; [Architecture](02_architecture.en.md) describes general layering.
+This page is for maintainers of scheduling, authorization, backends, and acceptance. [Multi-Agent](../02_usage/11_multi_agent.md) and [Global Agent](../02_usage/13_global_agent.md) define user startup and tool contracts; [Architecture](02_architecture.md) describes general layering.
 
 ## Roles, Processes, and Source Ownership
 
 ```text
 Global host: persistent conversation, catalog, task reuse and result notifications
   └─ Shared Master: preparation, launch queue, lifecycle, history and result acceptance
-     └─ Super task process: one workflow, StageManager, planning and delegation
-        └─ Sub execution session: authorized scope, role tools, backend and submission
+  └─ Super child process: one workflow, StageManager, planning and delegation
+       └─ Sub execution session: authorized scope, role tools, backend and submission
 ```
 
-The tree shows delegation of responsibilities. Global calls Master through a task client. The Master service can be hosted by Global or by a separately running Web Master for the same project. Master starts each Super in its own task process; Super schedules Sub sessions within that process, and command-line backends launch their own CLI processes. LangChain and CLI backends follow the same workflow authorization and acceptance rules.
+This is a responsibility tree rather than a one-process-per-role mapping: Super runs as its own child process and schedules Sub sessions, while command-line backends spawn their own CLI processes. LangChain and CLI backends enforce the same authorization and acceptance boundaries rather than relying on prompt promises for isolation.
 
 | Source | Ownership |
 | --- | --- |
 | `ucagent/core/multi_agent/mode.py` | Public single/multi modes and internal Super identity validation |
-| `ucagent/core/multi_agent/global_agent/` | Workflow catalog, launch contracts, role tools, artifact receipt validation |
-| `ucagent/runtime/agent_sessions.py` | Persistent conversation references, compatible-task discovery, task operations and notifications |
-| `ucagent/runtime/task_contracts.py` / `ucagent/runtime/agent_view.py` | Transport-independent task client contract and shared Global/standalone TUI state projection |
-| `ucagent/runtime/task_queue.py` | Ordering, per-session parallelism and resource capacity over the same task records |
-| `ucagent/runtime/task_store.py` / `ucagent/runtime/workflow_evidence.py` | Transactional management commits, history and budgets; exit-evidence verification and accepted snapshot publication |
-| `ucagent/runtime/agent_events.py` / `ucagent/runtime/events.py` | Serialized Global delivery, bounded recovery and live event buffers |
-| `ucagent/interfaces/server/api_master/` | Shared Web/Multi HTTP routes, executors and preparation/relaunch coordination; `task_client.py` implements the HTTP adapter |
-| `ucagent/interfaces/server/api_cmd/` | Shared runtime state, events, operations, pause, guidance and review |
+| `ucagent/core/multi_agent/global_agent/` | Workflow catalog, launch parameters, role tools, and artifact receipt validation |
+| `ucagent/runtime/agent_sessions.py` | Persistent conversation references, compatible-task discovery, task operations, and notifications |
+| `ucagent/runtime/task_contracts.py` / `agent_view.py` | Transport-independent task client interface and shared Global/standalone TUI state view |
+| `ucagent/runtime/task_queue.py` | Ordering, per-session parallelism, and resource capacity over the shared task records |
+| `ucagent/runtime/task_store.py` / `workflow_evidence.py` | Recoverable management commits, history, and budgets; exit-evidence verification and immutable artifact publication |
+| `ucagent/runtime/agent_events.py` / `events.py` | Serialized Global delivery, bounded recovery, and live event buffers |
+| `ucagent/interfaces/server/api_master/` | Shared Web/Multi HTTP routes, executors, and preparation/relaunch coordination; `task_client.py` implements the HTTP adapter |
+| `ucagent/interfaces/server/api_cmd/` | Shared runtime state, events, operations, pause, guidance, and review |
 | `ucagent/core/multi_agent/super_agent/service.py` | Plans, Sub scheduling, cancellation, and post-execution acceptance |
 | `ucagent/core/multi_agent/super_agent/supervisor.py` | StageDriver, scope leases, exclusive mutation ownership, and step tokens |
-| `ucagent/core/multi_agent/super_agent/worker.py` | Sub tool binding, input/output boundaries, and submission prerequisites |
+| `ucagent/core/multi_agent/super_agent/sub.py` | Sub tool binding, input/output boundaries, and submission prerequisites |
 | `ucagent/core/agent/session.py` / `ucagent/core/backends/cmdline.py` | Backend sessions and client endpoint/configuration/process lifecycle |
 
-The `launcher` connects these components and injects the endpoint factory and task client; core does not import runtime or interfaces to construct network services. Global owns cross-workflow selection in public `multi`, and managed Supers run with `runtime_options.workflow_handoff_enabled` disabled. Same-process handoff is a separate internal path implemented by `ucagent/launcher/workflow_handoff.py`, `ucagent/runtime/workflow_handoff.py`, and `ucagent/core/workflow/`. See [public workflow handoff](../02_usage/12_workflow_handoff.en.md).
+The launcher wires these components and injects endpoints and process-launch capabilities; core modules never import runtime or interfaces to stand up network services. Global owns cross-workflow selection in multi mode; see [Workflow Handoff](../02_usage/12_workflow_handoff.md).
 
-## Project Paths and Ownership
+## Workspace Paths and Ownership
 
-`util/project.py` resolves the project root and reads/writes `.ucagent/project.json`. `launcher/preparation.py` retains the project controller lease until shutdown, derives execution/log paths, and passes `project_root` separately from the task workspace. Single executes at the project root; Global executes under `output/default/global/`; internal Supers retain their own task workspace without declaring another project. Source discovery excludes project logs and managed output trees. Preparation allows an [explicitly selected task workspace](../02_usage/15_workspaces.en.md#configuration-inputs-and-logs) as the source.
+`util/workspace_identity.py` allocates task numbers and validates identities. `launcher/preparation.py` holds the execution lock and distinguishes `launch_root` from the execution directory. Single and Super use `.ucagent/workspace.json` inside each task. Global uses `global/.ucagent/global.json`.
 
-`api_master/projects.py` registers roots in the existing workspace store and reuses launch/relaunch and task execution. It validates the shared identity and controller lease rather than creating another scheduler. A standalone Web Master keeps management records in `.ucagent/master_db/` and its controller state in `.ucagent/master/`. This avoids writing a business project's stage checkpoint. Layouts, configuration and user-facing constraints are specified in [Project Workspaces](../02_usage/15_workspaces.md).
+`runtime/executions.py` saves local execution snapshots and private loopback endpoints. `api_master/workspaces.py` discovers numbered Singles under the same root, checks workspace and execution identity, and reuses task history and the CMD proxy. `interfaces/server/workspace_client.py` supports local TUI attachment. `SavedGlobalViews` reads the offline Global tree.
 
-`tests/test_project_workspaces.py` covers default paths, locks, CLI/Web reopening, independent single/single, multi/multi and mixed lifetimes, project-local plugin discovery, and Global→Super→Sub completion. `tests/test_project_page.js` covers page registration and execution controls.
+`runtime/task_workspaces.py` builds the same preparation job for Single and Super. CLI waits for preparation during startup, Make forwards CLI arguments, and Master schedules preparation in its existing task queue. Web form and DUT source adaptation belongs to `api_master/manual_launch.py`, which reuses shared task allocation, preparation, execution and recovery.
+
+Master keeps management records in `.ucagent/master_db/` and its own control state in `.ucagent/master/`. Task details report available actions. Connections and control requests check execution identity. See [Task Workspaces](../02_usage/15_workspaces.md).
+
+`tests/test_workspace_discovery.py` and `tests/test_workspace_attachment.py` cover discovery, locks, cross-interface resume, history and root isolation. `tests/test_manual_launch.py` covers Web forms, preparation and queuing.
 
 ## Master and Runtime Boundaries
 
 `AgentSessions` receives a `TaskClient`; it does not construct HTTP paths, decode response envelopes or catch requests exceptions. The HTTP adapter maps connection failures to `TaskUnavailable` and missing tasks to `TaskNotFound`. Global and standalone TUI share state projection. Runtime snapshots cannot overwrite task identity, process state or accepted evidence, or merge another client's state into the current execution.
 
-Master owns the task collection, launch lock, and executors. `TaskQueue` orders that collection and checks per-session concurrency and named resource capacity. Master can release these allocations after a heartbeat reports `waiting_human` and `workers_drained=true`; the active execution still owns its workspace. `TaskStore` and `WorkflowEvidence` receive explicit data and a history root. Master's monitor probes processes and services; list queries read only the selected page and may lag by one monitor cycle. Each Global notification pass reads at most 100 changes and 100 active references before querying the matching tasks. Detail views and pending continuations can query the selected task's CMD without probing all processes.
+Master retains the single task collection, launch lock and executors. `TaskQueue` orders that collection and evaluates capacity without a second queue or task database. `TaskStore` and `WorkflowEvidence` receive explicit data and a history root, never a Master object. The Master monitor probes processes/services; list and detail queries read its snapshot. Each notification pass reads at most 100 changes and 100 active references before querying those tasks; lists read only their selected page. Detail views and pending continuations may query the selected task's CMD without probing every task. Lists may lag by one monitor cycle.
 
 `AgentSessions` implements `ContinueSuper` by selecting process recovery and following it through in the existing notification loop. Pending requests bind the current client and original interruption; asynchronous commands are queried by operation ID without resubmission. Recovery does not authorize a later interruption. Cancellation withdraws pending continuation; reopening Global marks unfinished continuations interrupted until a new request. Master retains launch, stop and capacity ownership.
 
@@ -52,15 +56,23 @@ Source manifests and generic copying share exclusions; ordinary hidden files par
 
 Persistence has these boundaries:
 
-- `TaskStore` commits changed records, indexed counts and change events in one WAL/FULL transaction in `management.sqlite3`. Reads do not implicitly commit pending mutations. Private launch material remains in restricted digest-referenced files. Logs, receipts and accepted artifacts retain their locations; these external files are not part of the database transaction. Old JSON records are read only by explicit offline import.
+- `TaskStore` commits changed records, indexed counts and change events in one WAL/FULL transaction in `management.sqlite3`. Reads do not implicitly commit pending mutations. Private launch material remains in restricted digest-referenced files. Logs, receipts and accepted artifacts retain their locations; these external files are not part of the database transaction.
 - Inbox retains all pending input, 20 terminal turns and up to 2000 characters of the last assistant reply per turn. Historical entries retain identity/request/state deduplication only. Recovery is independent of output logging.
-- EventBuffer retains bounded live events only. Optional text files reuse producer logging plus runtime output sinks, route by actor context to separate handlers, and use explicit deferral to avoid duplicate terminal/system/raw writes. Both multi channels rotate and release worker handlers after teardown.
+- `EventBuffer` classifies Message and Console before pagination. `Transcript` stores the two bounded channels per execution. Optional text files reuse producer logging plus runtime output sinks, route by actor context to separate handlers, and use explicit deferral to avoid duplicate terminal/system/raw writes. Both multi channels rotate and release Sub handlers after teardown.
+
+## Multi-Agent Runtime Views
+
+- `GlobalViews` reads the task tree, counts, and conversation from the current `AgentSessions`. Initial pages and changes use the same workflow and source-root checks. Keep the page position separate from the change watermark. Advance the source cursor even when all changes are filtered out. Remove rows that leave the scope and reload the current page.
+- `TaskViews` serves Super and Sub details and events for both Global and standalone attach. An execution is identified by `task_id` and `client_id`. A Sub also needs `sub_id` and `sub_attempt`. Retries start with independent statistics and cursors. A temporary disconnect can freeze a previous snapshot of the same actor as read-only. Report permission failures and deleted records to the caller.
+- `ManagementViews` binds to one Master's `TaskStore` and `TaskQueue` for paged tasks, execution history, and children. Each Master reads its own records. The server retains authentication, publication, process monitoring, and log draining after exit.
+
+`final` marks the last display snapshot. `partial` indicates missing display data. While the owning Super is running, the Sub page checks for retries even if the previous attempt is marked `final`. A read-only Super page can stop fetching final history only after the Master confirms `history_complete` and children load successfully. Display fields cannot override execution identity or acceptance decisions.
 
 ## Event Attribution and Display Contract
 
-Producers distinguish messages and system output with `source`, `kind`, and `message_role`. Super/Sub TUI routes events to Messages or Console through `event_display.py` and excludes HTTP. Attribution uses structured fields such as `worker_id` and `worker_attempt`. Each private MCP service belongs to its session, and shared services belong to the host. Events carry `id` and `time`; pages use `generation`, `cursor`, and `gap` to handle restarts and buffer eviction.
+Producers identify messages and system output using source/kind/message_role. Web and TUI share the Message and Console classification in `runtime/transcript.py`. Both channels exclude HTTP access records. Web switches between the channels in one panel. The TUI displays them separately. Attribution uses sub_id/sub_attempt and explicit service ownership, never text prefixes.
 
-Tool-event `text` is the display projection, while `content` holds the original body. The MCP adapter prefers a tool's `format_mcp_message`; otherwise it applies the existing `display_result` to results and renders remaining dictionaries/lists through `format_message_value`. Strings remain verbatim and actual MCP return values are unchanged. Display fields cannot replace protocol data or acceptance evidence. See [Global Agent](../02_usage/13_global_agent.en.md#local-message-and-log-archives) for log paths and retention boundaries.
+Tool-event `text` is only the display string while `content` keeps the raw body. The MCP adapter prefers a tool's `format_mcp_message`, falling back to `display_result` and then `format_message_value` for remaining dicts or lists (plain strings stay verbatim and the underlying MCP return value is unchanged). Display fields never substitute for protocol data or acceptance evidence; see [Global Agent](../02_usage/13_global_agent.md#local-message-and-log-archives) for log paths and retention limits.
 
 ## Do Not Collapse Every State into done
 
@@ -71,40 +83,39 @@ Tool-event `text` is the display projection, while `content` holds the original 
 | Sub validation | Authorized inputs/outputs pass their checks | Final gates for the whole delegated scope pass |
 | StageDriver finalization | All writers stopped and applicable scope acceptance passed | Super has exited or Global received the result |
 | Super receipt | Runtime recorded workflow completion and artifact digests | Master verified task/client identity, exit outcome, and files |
-| Master acceptance | Exit, stage and artifact evidence passed review and Global can use the result | Global has processed the result notification |
 | Global request completion | Child tasks are terminal and result notifications processed | Process exit, which also depends on the exit option |
 
-UI snapshots, scheduling state, and business receipts must retain their distinct meanings. See [Global Agent](../02_usage/13_global_agent.en.md) for evidence locations and exit conditions.
+UI snapshots, scheduling state, and business receipts track different layers of progress and keep their own fields and semantics rather than aliasing one to another. See [Global Agent](../02_usage/13_global_agent.md) for evidence locations and exit conditions.
 
 ## Authorization and Stage Advancement
 
-StageDriver acquires a lease for a delegation, recording its root, descendant sequence, and expected stage position. It calls the existing StageManager under exclusive ownership; late requests cannot bypass an invalid lease or changed current stage.
+StageDriver acquires a lease for each delegation—recording its root, descendant sequence, and expected stage position—and calls `StageManager` under exclusive ownership so late requests cannot bypass an expired lease or a changed stage.
 
-- `Check` runs existing validation and BatchTask transitions for the authorized step. The next normal batch stays with the same Sub rather than returning to Super for replanning.
-- `CompleteSubStage` advances only the current authorized descendant using the latest `step_token`. Continue with the returned tips/token. Under a valid lease, using an old token returns `STALE_STEP_TOKEN`.
-- `step_token` authorizes descendant progression; it is not the `control_revision` used by HTTP/human review. They guard different stale-write scopes and are not interchangeable.
-- A single-stage `ready` submission requires valid current checks, all batches passed, applicable Skill evidence, and a journal. Tools that may change business results invalidate the previous check credential and require another `Check`.
-- Subtree submission requires all authorized descendants to finish. File tasks receive no stage tools and validate explicit input/output and artifact contracts. `needs_attention` can report unfinished work but cannot bypass success gates.
+- `Check` runs existing validation and `BatchTask` transitions for the authorized step; moving to the next batch stays with the same Sub instead of returning to Super for replanning.
+- `CompleteSubStage` advances only the active authorized descendant and requires the latest `step_token`; continue with the returned tips and token, as a stale token returns `STALE_STEP_TOKEN` and must not be replayed.
+- `step_token` authorizes descendant progression and is distinct from the `control_revision` used by HTTP/human review—they guard different stale-write scopes and are not interchangeable.
+- A single-stage `ready` submission requires passing current checks, all batches completed, applicable Skill evidence, and a stage journal; tool calls that can mutate business artifacts invalidate the prior check credential and require a fresh `Check`.
+- Subtree submission requires all authorized descendants to finish. File tasks receive no stage tools and are validated against explicit input/output and artifact rules. `needs_attention` can report unfinished work but never bypasses acceptance gates.
 
-The [role tool matrix](../02_usage/11_multi_agent.en.md#role-tool-matrix) defines availability and callers. Do not re-expose root-stage `Complete` to Subs or supervisors.
+Tool availability and callers are governed by the [role tool matrix](../02_usage/11_multi_agent.md#role-tool-matrix); root-stage `Complete` stays hidden from Sub and supervisor roles.
 
 ## Submission, Teardown, and Final Acceptance
 
-After a Sub returns its result, its execution thread still owns tool/backend cleanup, protected-input checks, and declared-artifact validation/publication. Construction, running, submitted-but-not-exited, and cancelling-but-not-exited tasks retain capacity. Receiving submission text must not free slots or start conflicting writers.
+After a Sub returns its result, its execution thread still owns tool/backend cleanup, protected-input checks, and validation or publication of declared artifacts. Construction, running, submitted-but-not-exited, and cancelling-but-not-exited tasks all retain capacity; receiving submission text never frees slots early or starts conflicting writers.
 
-Once all writers stop, `_accept_scope` recomputes artifact digests and calls `StageDriver.finish`. Ordinary roots run their existing final gates; a pure group closes the scope after its descendants finish without adding a fictional parent Checker. These branches represent different stage structures, not different standards of business correctness.
+Once all writers stop, `_accept_scope` recomputes artifact digests and calls `StageDriver.finish`. Ordinary roots run their existing final gates, whereas pure grouping roots close the scope once their authorized descendants finish without inventing a synthetic parent Checker—these are two stage structures under the same correctness standard.
 
-After Super exits with code zero, Master requires the final exit heartbeat and verifies the receipt's task/workspace/client identity, workflow, stages and artifacts. Master checks the bytes and publishes a read-only accepted snapshot. Global uses that result for handoff. Reading or copying the snapshot rechecks its digests.
+After Super actually exits, Master verifies task/workspace/client identity, workflow, stages, and artifacts in the framework receipt and persists an immutable accepted snapshot for Global to reference. A zero exit code, a model's completion claim, or an unverified receipt file alone is insufficient, and runtime records are not a manual recovery interface.
 
 ## Cancellation, Recovery, and Security
 
-Cancel requests, backend termination, tool draining, and scope release are separate events. Recovery planning must use the latest batch state; changing plan/task names must not reset cumulative budgets or completed batches. Live paused tasks recover through CMD. Exited tasks continue in place through the shared `/api/relaunch`, retaining task/workspace identity with a new client.
+Cancel requests, backend termination, tool draining, and scope release are separate events. Recovery planning must read the latest batch state, and renaming plans or tasks must never reset cumulative budgets or completed batches. Live paused tasks recover via CMD; exited tasks continue in place through `/api/relaunch`, keeping the task and workspace identity with a new client.
 
-VerifyStage resolves declared file membership for both read gates and recovery snapshots. The existing pause snapshot covers completed stages and the current stage; it is a pause-time comparison baseline, not a stage-completion receipt. Startup restores StageManager progress and Super interruption state first. A pending interruption defers current-checker initialization until recovery compares the files. Revalidation reuses `invalidate_from`, preserving files, history and BatchTask checkpoints. Stage-entry actions are separate from rebuilding process state. Global's existing notification loop owns CMD operation tracking; the transport does not poll the same operation again.
+- **Stage file sets and pause snapshots**: `VerifyStage` resolves declared file membership consistently for both read gates and recovery snapshots. The pause snapshot covers completed stages and the active stage as a pause-time baseline rather than a completion receipt; startup restores `StageManager` progress and Super interruption state first, deferring current-checker initialization on pending interruptions until recovery finishes comparing files. Revalidation reuses `invalidate_from` while preserving files, history, and `BatchTask` checkpoints.
+- **Progress file ownership**: Task recovery state lives in the workflow progress file (`.ucagent/ucagent_info.json` by default, or `vmanager.progress_file`). Its `multi_agent` section tracks Super budgets, pending decisions, guidance, and pause evidence; stages are keyed by their stable `name` rather than changing display titles, recovered issue IDs come from recovery history, and batch lists sit in `stages_info[index].meta_data.batches`. `StageManager` is the single atomic writer—deferring nested or overlapping stage, batch, and recovery updates until all participating updates finish without taking the Super lock (this commits state together, rather than making external tools transactional).
+- **Layout boundaries**: Runtime configuration, artifact history, and Master records keep their own owners. Workspaces containing legacy standalone Super or batch recovery files are rejected before progress is written; resume with the matching UCAgent version or use a fresh workspace rather than expecting automatic migration.
 
-The existing workflow progress file (`.ucagent/ucagent_info.json` by default, or `vmanager.progress_file`) owns task recovery state. Its `multi_agent` section stores Super budgets, pending decisions, guidance and pause evidence; workflow identity uses the existing fields, and stage identity uses the stable `name` in each stage record rather than its changing display title. Recovered issue IDs are derived from recovery history. Batch lists belong to `stages_info[index].meta_data.batches`, keyed by checker index and batch name; they restore after stage metadata is loaded. StageManager is the single atomic writer. Nested or overlapping stage, batch and recovery updates defer publication until all participating updates finish, preserving the latest published state without taking the Super lock from the writer. This commits saved state together; it does not make external tool execution transactional. Runtime configuration, artifact history and Master records retain their separate owners. Workspaces containing separate Super or batch recovery files are explicitly rejected before progress is written; use the matching UCAgent version or a new workspace. Existing runtime data is not migrated or overwritten.
-
-Stage and subtree tasks inherit the workflow write policy. Split file tasks can write only declared outputs. With an MCP backend, they work on private copies of declared inputs and existing outputs, then publish validated artifacts. LangChain file tasks write in the original workspace through restricted file tools. Directory isolation, read-only restrictions and MCP authorization do not provide an OS sandbox. Endpoint credentials and generated configuration must stay out of public diagnostics.
+Stage and subtree tasks inherit the workflow write policy, while split file tasks work on private copies of declared inputs/outputs and publish validated artifacts. Directory isolation, read-only rules, and MCP authorization do not constitute an OS sandbox—native CLI capabilities need separate controls, and endpoint credentials or generated configs must stay out of public diagnostics.
 
 ## Validation After Changes
 
@@ -117,56 +128,44 @@ Stage and subtree tasks inherit the workflow write policy. Split file tasks can 
 
 Deterministic offline backends validate scheduling and protocols, not real models, MCP client capability restrictions, or EDA integration. Keep public identifiers and startup examples synchronized through contract tests as well.
 
-Documentation regression has two layers: `tests/test_docs_contracts.py` runs with the unit tests to check launch examples, expanded Make commands, example imports, and bilingual identifiers. `tests/test_docs_i18n.py` requires documentation dependencies and checks the built site's bilingual pages, navigation, and anchors. Run `mkdocs build -f mkdocs.yml --strict` after page or navigation changes. `tests/test_dependency_boundaries.py` checks the layer constraints.
+Documentation regression has two layers: `tests/test_docs_contracts.py` runs with ordinary unit tests to check launch examples, expanded Make commands, example imports, and bilingual identifiers; `tests/test_docs_i18n.py` requires documentation dependencies and checks the actual site's bilingual pages, navigation, and anchors. Neither replaces the other; run `mkdocs build -f mkdocs.yml --strict` after page or navigation changes. `tests/test_dependency_boundaries.py` checks layer constraints through root-package imports.
 
 
 ## History Storage and Resource Bounds
 
-| Area | Current behavior |
-| --- | --- |
-| Master management state | SQLite serves indexed queries; transactions update only changed records and maintain counts |
-| Global references and notifications | References and deduplication markers persist. Global rotates batches of active references and consumes change cursors; a full inbox leaves the cursor unchanged |
-| Finished Super plans | Drained older plans are archived when no current recovery issue references them; current plans and recovery records are retained |
-| Regular heartbeats | Carry current summaries. Finished Subs transfer in batches of at most 20, acknowledged after Master commits them; shutdown drains unacknowledged batches |
-| Completed operations | An anonymous on-disk SQLite database retains results. Runtime objects are released after threads exit; the current instance can still query results by ID |
-| File displays and pages | Recent file scans share a one-second cache; Sub baselines use temporary disk indexes. Only active pages poll, and two hidden page objects are retained |
+Master records and Global references are indexed on disk, with incremental transactions instead of whole-history loading/saving. Global rotates batches of active references and consumes change cursors; inbox pressure does not acknowledge undelivered changes. Drained Super plans leave hot state once no current recovery decision references them. Their budgets and results remain queryable.
 
-Each record collection caches at most 64 clean records and 2 MiB of serialized data. Dirty or externally held active records remain pinned. SQLite uses a 2 MiB page cache. File-display queries share a one-second cache capped at 16 queries and 2 MiB of path data; worker change/deletion baselines use temporary disk indexes. These are not hard RSS limits. With fixed active work, history grows on disk; active tasks, pending input, large artifacts and explicit source discovery/history searches still have costs. History is not automatically deleted.
+Each record collection caches at most 64 clean records and 2 MiB of serialized data while pinning dirty or externally held active records; SQLite uses a 2 MiB page cache, and file-display queries share a one-second cache (up to 16 queries and 2 MiB of path data) with Sub change/deletion baselines stored in temporary disk indexes. These are cache bounds rather than hard RSS limits—with steady active work, history grows on disk, though active tasks, pending inputs, large artifacts, and explicit discovery/history searches still carry memory costs, and disk history is not pruned automatically.
 
-Master's `/api/tasks` accepts `after` or `before` and a `limit` of up to 100. `/api/task-changes` uses a numeric cursor. Task details use `/api/task/{task_id}`; append `/history` or `/workers` to page through executions or Subs, and `/execution/{client_id}` or `/worker/{client_id}/{worker_id}` for exact records. CMD's `/api/runtime/status` includes only active operation metadata. `/api/operations?after=...&limit=...` pages completions, and `/api/operations/{operation_id}` returns details. Queue dispatch reads up to 100 indexed candidates per pass and advances its window when none can run. Web reorder updates only one complete contiguous window.
+- **Pagination and queue dispatch**: `/api/tasks` pages via `after/limit` (up to 100 entries) and `/api/task-changes` uses a numeric cursor; task details, execution pages, and Sub pages live at `/api/task/{task_id}`, `/history`, and `/subs` (with individual Sub details at `/sub/{client_id}/{sub_id}`). `/api/runtime/status` includes active operation metadata only, while `/api/operations?after=...&limit=...` pages completions and operation-ID queries fetch full results. Queue dispatch reads 100 indexed candidates per window and advances when none are runnable; Web reordering updates one contiguous window, and only active TUI pages poll (two hidden pages retain drafts while older pages are evicted).
+- **Status filters and shutdown**: Task lists accept repeated `status` parameters (such as `status=running&status=stopping`) to filter by their union within the same indexed page alongside other scope filters. During shutdown, Global queries active states together, tracks accepted stop requests by `task_id/client_id`, and polls draining every 0.5 seconds (retrying uncertain transport outcomes without duplicating stops for executions already stopping) until admitted control calls and cleanup finish.
 
-Task lists accept repeated `status` parameters, such as `status=running&status=stopping`, selecting their union within the same indexed page while preserving the other scope filters. During shutdown, Global queries active states together, tracks accepted stop requests by `task_id/client_id`, and checks draining at 0.5-second intervals. Uncertain transport results remain retryable; executions already stopping receive no duplicate stop. Admitted control calls and task cleanup must finish before closure.
+A CMD `operation_id` must belong to the current executor—business results containing `id/state` fields are not sufficient on their own. Synchronous guidance returns a queryable completed command operation whose result carries the guidance queue state, and command acceptance does not imply the guidance has already been consumed.
+
+Super history lives in `.ucagent/multi_agent/history/<history_id>.sqlite3` inside the business workspace, with the progress checkpoint tracking `history_id`, cumulative metrics, and stable budget references (new workflows allocate a fresh identity; resumed work reuses its original one). Automatic planning time still consumes archived budgets while human wait and stopped-process time do not, and `StageManager` remains authoritative for stages and batches.
 
 A CMD `operation_id` must belong to the current executor; business results with `id/state` fields are not sufficient. Synchronous guidance returns a queryable completed command operation whose result contains the separate guidance queue state. Command acceptance does not mean the guidance has been consumed.
 
 Super history lives in `.ucagent/multi_agent/history/<history_id>.sqlite3` inside the business workspace. The progress checkpoint retains this identity, cumulative metrics and stable budget references. A fresh workflow gets a new identity; resumed work reuses its original identity. Automatic planning time still consumes archived budgets; human wait and stopped-process time do not. StageManager remains authoritative for stages and batches.
 
-Stop Global, Master and all Supers, back up management/progress state, then explicitly import old data:
+Multi uses `agent_role`, `sub_id`, `sub_attempt`, `task_ref` and `profile`, Super checkpoint version `3` and the `subs` history collection. Master, Super and Global require current records. Preserve incompatible directories and evidence. Start with a new management root and run acceptance checks in a new task.
 
-```bash
-python -m ucagent.runtime.task_store import-json /absolute/project/.ucagent/master_db
-python -m ucagent.runtime.task_store import-session /absolute/session/default
-python -m ucagent.runtime.task_store import-super /absolute/workspace/.ucagent/ucagent_info.json
-```
-
-For custom progress locations, pass the actual JSON file to `import-super`. Master/Global imports use their existing writer leases, temporary databases, integrity checks and atomic publication. Master retains the original JSON; Global saves the old manifest as `session.pre-import.json`. If the database was published but the manifest was not updated, repeat the same Global import command to finish publication. Super import converts the checkpoint to include a history ID and budget references without resetting stage evidence or balances. It appends `.pre-import.json` to the filename for the backup. Older Supers do not use this import lock and must be stopped first. Resolve any old Master `pending_commit.json` under its original version before importing. Runtime does not automatically convert old state.
-
-`tests/test_runtime_scaling.py` grows history through 100, 1000 and 10000 records, checking cache/allocation bounds, indexed polling work, incremental writes, import locking and failed-publication recovery. Operation tests also cover 2000 completions. These deterministic checks do not replace a long real-backend soak.
+`tests/test_runtime_scaling.py` checks cache and allocation bounds, indexed queries and incremental writes with 100, 1,000 and 10,000 records. `tests/test_multi_persistence.py` covers transaction recovery and rejection of incompatible management directories.
 
 
 ### Presentation snapshots and UI resources
 
-Task summaries, presentation and acceptance evidence have separate owners. Master's `displays` collection stores full stage titles, failures, elapsed time, statistics, tool counts and recent files by `task_id/client_id`; summary responses exclude these details. Supers save current presentation during execution and capture final values before releasing runtime resources. A local copy lives at `.ucagent/display/<client_id>.json`. Master acknowledges durable revisions, rejects stale updates after final capture, and never uses presentation as acceptance evidence.
+Task summaries, presentation, and acceptance evidence have separate owners:
 
-Live, disconnected and completed pages share stage rendering. Disconnects retain the last observed values; completion freezes timers. Missing historical measurements are shown as unavailable. Sub statistics are captured after execution settles and before the worker object is released; stage results are updated after parent validation. The parent CMD endpoint `/api/runtime/worker/{worker_id}` reads one Sub without collecting sibling file changes or statistics.
+Live, disconnected and completed pages share stage rendering. Disconnects retain the last observed values; completion freezes timers. Missing historical measurements remain unavailable rather than becoming zero. Sub statistics are captured before backend shutdown, with stage results updated after parent validation. The parent CMD endpoint `/api/runtime/sub/{sub_id}` reads one Sub without collecting sibling file changes or statistics.
 
-Live trees, individual Sub reads and persisted presentation share scheduler facts and display data from the same attempt. Capture retries when a worker is retried, archived or replaced, with at most three attempts. Repeated conflicts return HTTP 503 on live routes, allowing views to retain their last valid content rather than mixing old statistics with a new attempt. File scans do not hold the scheduler lock.
+Live trees, individual Sub reads and persisted presentation share scheduler facts and display data from the same attempt. Capture retries when a Sub is retried, archived or replaced, with at most three attempts. Repeated conflicts return HTTP 503 on live routes, allowing views to retain their last valid content rather than mixing old statistics with a new attempt. File scans do not hold the scheduler lock.
 
-Global expands branches through `/api/task/{task_id}/children`, retaining only the displayed pages. Task and worker history support forward and backward cursors. Active counts cover the selected source/workflow scope rather than one page. Global task pagination appears below the right Agent tree only when multiple pages exist. Super pages show stages and the Sub tree directly, with history navigation inside the tree; Sub pages omit descendant UI. Super/Sub pages expose a clickable `ESC Back` footer shortcut using the same action as the Escape key; open help, scroll mode or completion suggestions are dismissed before returning to the previous screen. Sub names use `stage-number-stage-name-sub-number`: both numbers start at 1, and the Sub number comes from the persisted per-stage creation sequence, with current and archived workers merged in stage order. Read errors appear in the affected section. Web history opens readable `/task/history/` details.
+Global expands branches through `/api/task/{task_id}/children`, retaining only the displayed pages. Task and Sub history support forward and backward cursors. Active counts cover the selected source/workflow scope rather than one page. Global task pagination appears below the right Agent tree only when multiple pages exist. Super pages show stages and the Sub tree directly, with history navigation inside the tree; Sub pages omit descendant UI. Super/Sub pages expose a clickable `ESC Back` footer shortcut using the same action as the Escape key; open help, scroll mode or completion suggestions are dismissed before returning to the previous screen. Sub names use `stage-number-stage-name-sub-number`: both numbers start at 1, and the Sub number comes from the persisted per-stage creation sequence, with current and archived Subs merged in stage order. Read errors appear in the affected section. Web history opens readable `/task/history/` details.
 
-Evicted pages retain drafts, bounded message tails, Console content, positions and column sizes in a session-private anonymous SQLite database. This is UI-session storage, not a cross-process log archive; existing logging settings still determine availability after restart. Hidden pages stop status and event polling; restored pages retain automatic following or manual scrolling. Completed browsing freezes only after final display capture and the drained exit heartbeat, with bounded retries while either is pending. Full background display capture runs at most every 30 seconds for unchanged stage/worker state; stage/worker transitions and shutdown capture immediately. File age is derived from timestamps rather than persisted on each heartbeat. Live detail polling remains unchanged.
+Evicted pages retain drafts, bounded message tails, Console content, positions and column sizes in a session-private anonymous SQLite database. This is UI-session storage, not a cross-process log archive; the runtime transcript is stored separately. Hidden pages stop status and event polling; restored pages retain automatic following or manual scrolling. Completed browsing freezes only after final display capture and the drained exit heartbeat, with bounded retries while either is pending. Full background display capture runs at most every 30 seconds for unchanged stage/Sub state; stage/Sub transitions and shutdown capture immediately. File age is derived from timestamps rather than persisted on each heartbeat. Live detail polling remains unchanged.
 
-To recover missing stage presentation for completed executions in Master's current task records, stop Master and run:
+To recover stage presentation for existing completed executions, stop Master and run:
 
 ```bash
 python -m ucagent.runtime.task_store repair-displays /absolute/project/.ucagent/master_db

@@ -22,6 +22,7 @@ def two_scenarios(project, contract_writer):
     path = project / "ut_project/docs/spec/verification/Block.md"
     specification = read_spec(path, "verification", "Block")
     specification["scenarios"].append({**specification["scenarios"][0], "id": "S2"})
+    specification['behavior_matrix'].append({**specification['behavior_matrix'][0], 'id': 'M2', 'scenario': 'S2'})
     contract_writer(path, specification)
     return project
 
@@ -246,9 +247,101 @@ def _param_cases(template, **changes):
     for suffix, scenario in (("one", "S1"), ("two", "S2")):
         case = deepcopy(template)
         case.update(selftest=False, roles=["api"], scenarios=[scenario], status="PASS", **changes)
+        case['phases']['call']['comparisons'] = {'M1' if suffix == 'one' else 'M2': 'PASS'}
         case.setdefault("phases", {}).setdefault("call", {})["outcome"] = "passed"
         cases[f"testbenches/block/tests/test_contract.py::test_value[{suffix}]"] = case
     return cases
+
+
+def test_comparison_cannot_claim_another_scenario_or_hide_a_failure(two_scenarios, checked_evidence):
+    """A call must compare its own matrix IDs and propagate mismatches."""
+    (two_scenarios / 'ut_project/testbenches/block/tests/test_contract.py').write_text(_param_marked_source())
+    case, = checked_evidence['cases']['cases'].values()
+    ctx = StageCheckContext(str(two_scenarios), 'ut_project', 'Block', 'case_batch')
+    for invalid in ({'M2': 'PASS'}, {'M1': 'FAIL'}, {'missing': 'PASS'}):
+        case['phases']['call']['comparisons'] = invalid
+        result = ctx.check()
+        assert not result['ok'] and 'ut_check' in result['error']
+
+
+def test_active_scenario_with_only_a_gap_still_needs_execution(project, checked_evidence, contract_writer):
+    """A gap is neither a batch exemption nor a planned comparison."""
+    path = project / 'ut_project/docs/spec/verification/Block.md'
+    plan = read_spec(path, 'verification', 'Block')
+    plan['behavior_matrix'][0].update(status='gap', reason='Unconfirmed response deadline')
+    contract_writer(path, plan)
+    case, = checked_evidence['cases']['cases'].values()
+    call = case['phases'].pop('call')
+    ctx = StageCheckContext(str(project), 'ut_project', 'Block', 'case_batch')
+    assert execution.case_batch_items(ctx) == (['S1'], [])
+    case['phases']['call'] = {**call, 'comparisons': {}}
+    assert execution.case_batch_items(ctx) == (['S1'], ['S1'])
+
+
+def test_partial_batch_title_reconciles_against_receipts_on_resume(
+        two_scenarios, checked_evidence, attach_batch_checker):
+    """A resumed batch keeps its denominator but loses credit for withdrawn evidence."""
+    from toffee_ut.checkers import ToffeeUTExecutionBatchChecker
+
+    (two_scenarios / 'ut_project/testbenches/block/tests/test_contract.py').write_text(_param_marked_source())
+    cases = checked_evidence["cases"]["cases"]
+    original = cases.copy()
+    cases.clear()
+
+    def resume():
+        checker = attach_batch_checker(ToffeeUTExecutionBatchChecker("case_batch", dut="Block", batch_size=2))
+        checker.on_init()
+        return checker
+
+    checker = resume()
+    assert "[场景: 0/2 | 本批: 0/2]" in checker.get_stage().title()
+    cases.update(original)
+    assert not checker.do_check()[0]
+    assert "[场景: 1/2 | 本批: 1/2]" in checker.get_stage().title()
+    assert "[场景: 1/2 | 本批: 1/2]" in resume().get_stage().title()
+    cases.clear()
+    assert "[场景: 0/2 | 本批: 0/2]" in resume().get_stage().title()
+
+
+def test_batch_advances_by_scenario_only_after_all_its_comparisons(
+        two_scenarios, checked_evidence, contract_writer, attach_batch_checker):
+    """Keep one scenario together across nodes and reopen it if a comparison goes missing."""
+    from toffee_ut.checkers import ToffeeUTExecutionBatchChecker
+
+    root = two_scenarios / 'ut_project'
+    (root / 'testbenches/block/tests/test_contract.py').write_text(_param_marked_source())
+    path = root / 'docs/spec/verification/Block.md'
+    plan = read_spec(path, 'verification', 'Block')
+    plan['behavior_matrix'].append({**plan['behavior_matrix'][0], 'id': 'M3', 'outcome': 'boundary'})
+    contract_writer(path, plan)
+    checked_evidence['record']['full_selection'] = False
+    cases = checked_evidence['cases']['cases']
+    node, case = next(iter(cases.items()))
+    checker = attach_batch_checker(ToffeeUTExecutionBatchChecker('case_batch', dut='Block', batch_size=1))
+    checker.on_init()
+    title = checker.get_stage().title
+    assert "[场景: 0/2 | 本批: 0/1]" in title()
+    passed, result = checker.do_check()
+    assert not passed and result['diagnostic']['observed']['items'] == ['S1']
+    assert result['diagnostic']['observed']['missing_cells'] == ['M3']
+    assert checker.batch_task.source_task_list == ['S1', 'S2']
+
+    boundary = cases[node + '[boundary]'] = deepcopy(case)
+    boundary['status'] = 'FAIL'
+    boundary['phases']['call'].update(outcome='failed', comparisons={'M3': 'FAIL'})
+    passed, result = checker.do_check(is_complete=True)
+    assert not passed and result['diagnostic']['observed']['items'] == ['S2']
+    assert result['diagnostic']['observed']['missing_cells'] == ['M2']
+    assert "[场景: 1/2 | 本批: 0/1]" in title()
+    cases.update(_param_cases(case))
+    assert checker.do_check(is_complete=True)[0]
+
+    assert "[场景: 2/2]" in title()
+    del cases[node + '[boundary]']
+    passed, result = checker.do_check(is_complete=True)
+    assert not passed and result['diagnostic']['observed']['items'] == ['S1']
+    assert result['diagnostic']['observed']['missing_cells'] == ['M3']
+    assert "[场景: 1/2 | 本批: 0/1]" in title()
 
 
 def test_parameter_marked_scenarios_rely_on_current_recorded_cases(project, two_scenarios,
@@ -277,6 +370,7 @@ def test_hook_marked_scenarios_rely_on_current_recorded_cases(project, two_scena
     template = next(iter(checked_evidence["cases"]["cases"].values()))
     case = {**deepcopy(template), "selftest": False, "roles": ["api"],
             "scenarios": ["S1", "S2"], "status": "PASS"}
+    case['phases']['call']['comparisons']['M2'] = 'PASS'
     case["phases"]["call"]["outcome"] = "passed"
     node = "testbenches/block/tests/test_contract.py::test_value"
     checked_evidence["cases"]["cases"] = {node: case}
@@ -302,6 +396,7 @@ def test_dynamic_marks_cannot_be_impersonated_by_selftest_or_wrong_build(project
     batch = execution.case_batch(make_context(project, monkeypatch, "case_batch", [checked_evidence]))
     assert not batch["ok"] and batch["error_code"] == "UT_CASE_BATCH_RUN_INCOMPLETE"
     assert batch["observed"]["missing_scenarios"] == ["S1"]
+    assert batch["observed"]["missing_cells"] == ["M1"]
 
     cases = _param_cases(template)
     for case in cases.values():

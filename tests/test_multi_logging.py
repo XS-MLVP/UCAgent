@@ -29,27 +29,27 @@ def files(tmp_path):
         log.__log_logger__, log.__msg_logger__ = previous
 
 
-def test_concurrent_workers_have_separate_files_and_attempts(files):
+def test_concurrent_subs_have_separate_files_and_attempts(files):
     """Threads never redirect their siblings, overwrite the parent or merge retry attempts."""
     log.msg_msg("parent")
 
-    def worker(number):
-        """Write a worker attempt under the same production actor context."""
-        token = AGENT_ACTOR.set({"role": "sub", "worker_id": f"plan/{number % 2}", "worker_attempt": number // 2 + 1})
+    def sub(number):
+        """Write a sub attempt under the same production actor context."""
+        token = AGENT_ACTOR.set({"agent_role": "sub", "sub_id": f"plan/{number % 2}", "sub_attempt": number // 2 + 1})
         try:
             for _ in range(20):
-                log.msg_msg(f"worker {number}", end="|")
+                log.msg_msg(f"sub {number}", end="|")
                 log.log_msg(f"system {number}")
-            log.close_worker_logs(f"plan/{number % 2}", number // 2 + 1)
+            log.close_sub_logs(f"plan/{number % 2}", number // 2 + 1)
         finally:
             AGENT_ACTOR.reset(token)
 
     with ThreadPoolExecutor(max_workers=4) as executor:
-        list(executor.map(worker, range(4)))
+        list(executor.map(sub, range(4)))
     assert (files / "messages.log").read_text() == "parent\n"
     for number in range(4):
         path = sub_log_path(files / "messages.log", f"plan/{number % 2}", number // 2 + 1)
-        assert path.read_text() == f"worker {number}|" * 20
+        assert path.read_text() == f"sub {number}|" * 20
         system = sub_log_path(files / "system.log", f"plan/{number % 2}", number // 2 + 1).read_text()
         assert system.count(f"system {number}") == 20
         assert all(f"system {other}" not in system for other in range(4) if other != number)
@@ -99,8 +99,8 @@ def test_super_paths_and_sub_path_cannot_escape(tmp_path):
     """Custom channel directories remain independent and execution IDs cannot become paths."""
     settings = {"run_id": "launch", "system": str(tmp_path / "sys/custom.log"),
                 "messages": str(tmp_path / "msg/chat.log")}
-    one = super_log_files(settings, "task-1", "client-1")
-    two = super_log_files(settings, "task-1", "client-2")
+    one = super_log_files(settings, tmp_path / "task-1", "client-1")
+    two = super_log_files(settings, tmp_path / "task-1", "client-2")
     assert one != two
     assert Path(one["system"]).name == "custom.log"
     assert Path(one["messages"]).name == "chat.log"
@@ -184,19 +184,19 @@ def test_source_manifest_ignores_only_owned_logs(tmp_path):
     from ucagent.util.log_files import log_source_exclusions
     settings = {"run_id": "current", "system": str(tmp_path / "system.log"),
                 "messages": str(tmp_path / "messages.log")}
-    files = super_log_files(settings, "task", "client")
+    files = super_log_files(settings, tmp_path, "client")
     paths = [Path(settings["system"]), Path(settings["messages"]), Path(settings["system"] + ".1"),
              sub_log_path(files["system"], "plan/task", 1)]
     for path in paths:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("initial output")
-    old = Path(super_log_files({**settings, "run_id": "previous"}, "task", "client")["system"])
+    old = Path(super_log_files({**settings, "run_id": "previous"}, tmp_path, "client")["system"])
     old.parent.mkdir(parents=True)
     old.write_text("previous execution output")
     neighbors = [tmp_path / "dut.v", tmp_path / "system.log.keep"]
     for path in neighbors:
         path.write_text("input")
-    exclusions = log_source_exclusions(settings)
+    exclusions = [tmp_path / "log", *log_source_exclusions(settings)]
     before = preparation_manifest(tmp_path, exclusions)
     assert set(before) == {"dut.v", "system.log.keep"}
     for path in paths:
@@ -248,7 +248,7 @@ def test_private_and_shared_http_logs_follow_service_owner(files, tmp_path):
     host, _ = make_host(tmp_path / "host")
     host.events.log_output = True
     host.start()
-    actor = {"role": "sub", "worker_id": "plan/task", "worker_attempt": 1}
+    actor = {"agent_role": "sub", "sub_id": "plan/task", "sub_attempt": 1}
     token = AGENT_ACTOR.set(actor)
     try:
         with host.capture_output():

@@ -31,8 +31,6 @@ class Observation:
     run: str
     revision: list[int]
     sample: dict
-    begin: int
-    end: int
 
 
 class Observations:
@@ -45,11 +43,10 @@ class Observations:
     def remember(self, response, revision, time):
         """Capture a snapshot, not a mutable reference to a tool response."""
         row = next(row for row in reversed(response['timeline']) if row['time'] <= time)
-        sample = {key: response[key] for key in ('nodeid', 'waveform', 'signal_groups')}
+        sample = {key: response[key] for key in ('nodeid', 'waveform', 'signal_groups', 'begin_time', 'end_time')}
         sample.update(at_time=time, values=row['values'])
         key = 'obs-' + uuid4().hex
-        self._items[key] = Observation(response['run'], list(revision), deepcopy(sample),
-                                       response['begin_time'], response['end_time'])
+        self._items[key] = Observation(response['run'], list(revision), deepcopy(sample))
         if len(self._items) > 128:
             self._items.popitem(last=False)
         return key
@@ -75,6 +72,14 @@ class Observations:
                 or record['waveforms'].get(sample['waveform']) != observation.revision):
             raise ValueError('observation_id 与本例的运行、节点或录制不符，请重新查询本例。')
         submission['waveform_evidence'] = [{**sample, 'analysis': entries[0]['analysis']}]
+
+
+def viewer_focus(sample):
+    """Project a checked half-open window into the viewer's inclusive native ticks, in signal role order."""
+    at = sample['at_time']
+    signals = [name for role in SignalGroups.model_fields for name in sample['signal_groups'].get(role, ())]
+    return dict(signals=signals, start=str(sample.get('begin_time', at)),
+                end=str(sample.get('end_time', at + 1) - 1), cursor=str(at))
 
 
 def waveform_revision(root, record, relative):
@@ -162,10 +167,10 @@ def validate_waveform_evidence(workspace, project, dut, checked, nodeids, entrie
     seen = set()
     fields = {"nodeid", "waveform", "at_time", "signal_groups", "values", "analysis"}
     for entry in entries:
-        if not isinstance(entry, dict) or entry.keys() != fields:
+        if not isinstance(entry, dict) or entry.keys() not in (fields, fields | {'begin_time', 'end_time'}):
             actual = list(entry) if isinstance(entry, dict) else type(entry).__name__
-            raise ValueError("每个 waveform_evidence 条目必须恰好包含 nodeid、waveform、at_time、"
-                             f"signal_groups、values 和 analysis 这些字段；当前条目字段为 {actual}，"
+            raise ValueError("每个 waveform_evidence 条目必须包含 nodeid、waveform、at_time、"
+                             f"signal_groups、values 和 analysis；窗口需同时填写 begin_time 和 end_time。当前字段为 {actual}，"
                              "请按 WaveInfo 结果补齐或删除多余字段。")
         node, time = entry["nodeid"], entry["at_time"]
         if not isinstance(node, str) or node not in nodeids or node in seen:
@@ -184,10 +189,13 @@ def validate_waveform_evidence(workspace, project, dut, checked, nodeids, entrie
                              f"当前 at_time={time!r}、waveform={entry['waveform']!r}、"
                              f"signal_groups 类型={type(entry['signal_groups']).__name__}。")
         groups = SignalGroups.model_validate(entry["signal_groups"], strict=True)
+        begin, end = entry.get('begin_time', time), entry.get('end_time', time + 1)
+        if type(begin) is not int or type(end) is not int or not 0 <= begin <= time < end:
+            raise ValueError(f'{node}：请按实际观察窗口填写 0 <= begin_time <= at_time < end_time。')
         args = WaveArgs(test_case_name=node, waveform=entry["waveform"], signal_groups=groups,
-                        begin_time=time, end_time=time + 1)
+                        begin_time=begin, end_time=end)
         result = _inspect_checked(workspace, project, dut, checked, args)
-        observed = result["timeline"][0]["values"]
+        observed = next(row['values'] for row in reversed(result['timeline']) if row['time'] <= time)
         if not isinstance(entry["values"], dict) or entry["values"].keys() != observed.keys():
             supplied = (list(entry["values"]) if isinstance(entry["values"], dict)
                         else type(entry["values"]).__name__)

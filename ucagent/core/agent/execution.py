@@ -64,7 +64,6 @@ class VerifyAgent:
         plugin_runtime_config_keys: Optional[List[str]] = None,
         *,
         _task_configuration=None,
-        _defer_workspace_activation=False,
         _run_backend_startup=True,
     ):
         """Construct a task through the shared preparation and component assembly path."""
@@ -86,9 +85,7 @@ class VerifyAgent:
         success = {}
         if self.message_manage_node is None:
             return success
-        aliases = {"max_token": "max_tokens"}
-        for requested_key, value in cfg.items():
-            key = aliases.get(requested_key, requested_key)
+        for key, value in cfg.items():
             if not hasattr(self.message_manage_node, key):
                 continue
             if key in {
@@ -123,7 +120,7 @@ class VerifyAgent:
                 setattr(self, key, value)
             if key == "max_tokens":
                 self.max_token = value
-            success[requested_key] = value
+            success[key] = value
         return success
 
     def summary_mode(self):
@@ -137,7 +134,9 @@ class VerifyAgent:
     def generate_instruction_file(self, file_path):
         """Generate workspace instructions using the shared resource writer."""
         from ucagent.core.workspace.assets import generate_instruction_file
-        return generate_instruction_file(self.workspace, self.dut_name, self._default_system_prompt, file_path)
+        backend = self.cfg.get_value("agent.backend.key_name", None) if hasattr(self, "cfg") else None
+        return generate_instruction_file(self.workspace, self.dut_name, self._default_system_prompt, file_path,
+                                         byte_budget=32768 if backend == "codex" else None)
 
     def render_template(self, template_cfg=None, tmp_overwrite=False):
         """Refresh workflow templates using the shared resource renderer."""
@@ -159,7 +158,7 @@ class VerifyAgent:
         """Echo a message using the custom message echo handler if set."""
         if self.message_echo_handler is not None:
             # Frontends may forward through message(), which also logs. The
-            # outer Agent owns this record; context-local deferral isolates workers.
+            # outer Agent owns this record; context-local deferral isolates Subs.
             from ucagent.util.output import defer_file_log
             token = MESSAGE_LOG_DEFERRED.set(True)
             try:
@@ -245,6 +244,10 @@ class VerifyAgent:
             system = f"{system}\n\n{runtime_boundary}"
         warning(f"System prompt: {system}")
         return system
+
+    def queue_guidance(self, message: str):
+        """Keep operator guidance in the user message for the next planning round."""
+        self.set_continue_msg(f"{self._continue_msg}\n{message}" if self._continue_msg else message)
 
     def set_continue_msg(self, msg: str):
         """Set the continue message for the agent."""
@@ -730,8 +733,8 @@ class VerifyAgent:
         if service is not None:
             state = service.status()
             stats["Multi-Agent"] = (f"{state['workflow_state']} / "
-                f"workers={state['running']}/{state['max_subagents']} / "
-                f"plans={state['metrics']['plans']} / starts={state['metrics']['worker_starts']}")
+                f"subs={state['running']}/{state['max_parallel_subs']} / "
+                f"plans={state['metrics']['plans']} / starts={state['metrics']['sub_attempt_starts']}")
         return stats
 
     def message_get_str(self, index, count):

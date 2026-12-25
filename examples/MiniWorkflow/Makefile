@@ -1,10 +1,11 @@
 # Makefile for MiniWorkflow Example
 
 # 检测 ucagent 命令
+PYTHON ?= python3
 UCAGENT_PY := $(wildcard ../../ucagent.py)
 
 ifdef UCAGENT_PY
-CMD ?= python3 ../../ucagent.py
+CMD ?= $(PYTHON) ../../ucagent.py
 else
 CMD ?= ucagent
 endif
@@ -28,16 +29,13 @@ help:
 	@echo "  make run         - 为 Calculator 项目生成文档"
 
 clean:
-	@echo "清理输出目录..."
-	@rm -rf output/
-	@echo "清理完成"
+	@PYTHONPATH="../..:$${PYTHONPATH}" $(PYTHON) -B -m ucagent.util.workspace_cleanup output '$(lastword $(MAKEFILE_LIST))'
 
 init:
-	@echo "初始化输出目录..."
 	@mkdir -p output
-	@echo "初始化完成"
 
-run: clean init
+run: clean
+	@mkdir -p output
 	@echo "启动 UCAgent 工作流..."
 	@echo "项目: $(PROJECT)"
 	@echo ""

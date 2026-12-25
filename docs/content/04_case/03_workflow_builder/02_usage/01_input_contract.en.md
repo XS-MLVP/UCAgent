@@ -25,11 +25,13 @@ By default, the user maintains the source `input/` directory next to `WS`. At th
 7. Requirements for user documentation and developer documentation.
 8. Whether independent evaluation workflows, incremental workflows, and a knowledge base directory are required.
 
-Requirements should not pre-ask the user to generate testbenches, configurations, Checker code, or tool source code; these are capabilities that the workflow should generate automatically. Users provide business code, descriptions, verification requirements, assets, and knowledge.
+Requirements should not ask users to prepare testbenches, configs, Checker code, or tool source code upfront—the workflow generates those capabilities. Instead, provide business code, descriptions, verification criteria, sample assets, and domain knowledge.
 
 ## test_input Design
 
-Samples must cover primary paths without being large enough to slow down every regression. Filenames, extensions, and directory levels must align with future `input/<TARGET>/`. If the real business allows optional files, both samples and requirements must specify behavior when they are missing, avoiding the generation of Checkers that force all optional fields.
+Keep the sample small enough for repeated tests. Match file names, extensions and subdirectories to the expected layout under `input/<TARGET>/`. For optional files, specify what happens when they are missing so the generated Checkers do not treat them as required.
+
+`<TARGET>` names one input directory in the generated workflow. Its Makefile requires a nonempty name containing only ASCII letters, digits and underscores. For example, put the files in `input/docx_demo/` and run `make check_input TARGET=docx_demo` from the generated project. Using `docx-demo` triggers `unsafe or empty TARGET`.
 
 Binary assets should be small, publicly shareable files; text should use UTF-8. Do not include tokens, private certificates, customer data, oversized media, or links that require external network access to resolve.
 
@@ -39,7 +41,7 @@ Evaluation and incremental maintenance use domain knowledge from `res/` in the b
 
 ## Input Changes
 
-Modifying `guide.md` during the build causes inconsistencies between the requirements list, plan, and generated specs. Major changes should stop the current run, save necessary reports, and then rebuild from a clean workspace. Minor fix requests, after the workflow has generated outputs, should be prioritized via user suggestions and incremental workflows.
+Editing `guide.md` mid-build creates mismatches across the requirements manifest, implementation plan, and generated specs. For major changes, stop the run, save any needed reports, and rebuild in a clean workspace. Once the workflow is generated, handle minor fixes through user suggestions and the incremental workflow.
 
 ## Input Self-Check
 
@@ -50,7 +52,7 @@ test -d "$BUSINESS_ROOT/input/test_input"
 find "$BUSINESS_ROOT/input" -type l -print
 ```
 
-It is not recommended for inputs to contain symbolic links pointing outside the business root. Example paths in requirements should use relative business paths, avoiding absolute paths specific to a particular machine.
+Avoid symlinks pointing outside the business root. Keep example paths in requirements relative to the business directory rather than hardcoding machine-specific absolute paths.
 
 ## Recommended Requirements Template
 
@@ -78,8 +80,8 @@ It is not recommended for inputs to contain symbolic links pointing outside the 
 
 ```
 
-Each file contract should specify relative paths, format versions, encoding, top-level structure, required fields, allowed sizes, and error handling. Directory inputs should specify whether they are recursive, allowed extensions, sorting rules, and behavior for empty directories. Binary inputs should specify the parsing library and behavior for corrupted files.
+For each file rule, specify the relative path, format version, encoding, top-level structure, required fields, size limits, and error handling. For directory inputs, specify recursion, allowed extensions, sort order, and empty-directory handling. For binary inputs, name the parsing library and explain how to handle corrupted files.
 
-Tool requirements are not requests for users to write source code, but rather descriptions of business capabilities. Checker requirements should specify what evidence is used for judgment, not just "check results." The first stage of the parent workflow should expand these contents into an implementation-level plan; conservative inferences must be recorded as design decisions and cannot be disguised as user requirements.
+Tool requirements describe business capabilities rather than asking the user to write source code. Checker requirements should state what evidence determines pass or fail, not just "check results." The first stage of the parent workflow turns these into an implementation-level plan—any conservative assumptions must be logged as design decisions, never passed off as explicit user requirements.
 
-Domain requirements in `res/` should indicate scope and source. The evaluation Agent can read them but cannot modify them to favor its own conclusions. After the run begins, it is recommended to record the `guide.md` and sample tree revision; if inputs change during the build, the process should stop and choose to rebuild or proceed with incremental updates.
+Domain rules in `res/` should state their scope and source. The evaluation Agent may read them, never modify them to bias its own results. Once a run starts, record the revisions of `guide.md` and the sample tree; if inputs change mid-build, stop and choose between rebuilding or handling the change incrementally later.

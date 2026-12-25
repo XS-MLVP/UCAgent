@@ -3,11 +3,11 @@
 
 ## 准备开发环境
 
-UCAgent 主发行包自带 ToffeeUT 应用，使用 `ucagent toffee-ut <workspace> <DUT>` 启动默认工作流 `toffee-ut:ut`。独立开发包名为 `ucagent-toffee-ut`，导入名为 `toffee_ut`，它另行提供 `toffee-ut` 辅助命令。工作流入口和适用任务见[用户指南](user-guide.md#已注册工作流)。
+UCAgent 主发行包自带 ToffeeUT 应用，使用 `ucagent toffee-ut <workspace> <DUT>` 启动默认工作流 `toffee-ut:ut`。独立开发包名为 `ucagent-toffee-ut`，导入名为 `toffee_ut`，它另行提供 `toffee-ut` 辅助命令。独立安装该包需要 `UCAgent>=2.6.0,<4.0.0`。工作流入口和适用任务见[用户指南](user-guide.md#已注册工作流)。
 
 运行 `python ucagent/applications/ToffeeUT/scripts/setup_env.py --venv /abs/venv` 可创建单独的插件虚拟环境。脚本使用仓库和插件的 requirements 文件安装依赖、以 editable 模式安装独立插件包，并通过 `.pth` 引用所选 UCAgent 源码。激活该环境后运行以下命令；工具和 pytest 使用同一解释器。
 
-使用 `uc-toffee[runner]>=2.4.2,<3`，由发布包提供 `toffee.project.check_project` 和 `init_project`。
+使用 `uc-toffee[runner]>=2.5.0,<3`，由发布包提供 `toffee.project.check_project` 和 `init_project`。
 独立复核使用同一虚拟环境的 `python -I`。把 Toffee、xcomm 和工程依赖安装到该环境，
 再验证隔离进程的导入。只通过 `PYTHONPATH` 接入 Toffee 源码会在独立复核时丢失。
 
@@ -87,6 +87,7 @@ python -m ucagent --validate-plugin ./ucagent/applications/ToffeeUT
   网页查看。`CoverageInfo` 和阶段验收读取本轮原始 DAT，额外生成的摘要只供排查。
 - 比较两轮覆盖时用相同口径重读原始计数，核对 `line_coverage.uncovered` 中受影响的条目。需要新的全量基线时调用 `RunToffee()`。
 - 自检辅助组用 `instantiate(..., capture=False)` 和 `report()` 核对本地采样。再从同次运行的 `functional-coverage.json` 核对正式组的导出和命中。共享受管组在 `selftest` 期间暂停，功能用例恢复采样。
+- Toffee 负责覆盖明细；交付主表按 CK 汇总本轮唯一必验项的实际比较，失败也计入执行进度。点、bin 和交叉的显式关联见[覆盖指南](../src/toffee_ut/guide_doc/ut_coverage.md)，独立 CASE 和可选跨例假设见[交付指南](../src/toffee_ut/guide_doc/ut_results.md)。
 
 需要离线查看 Verilator 源码覆盖详情时，从本轮 manifest 选定实际 DAT，在新的输出位置生成 Toffee 的报告站点。
 
@@ -99,7 +100,9 @@ toffee-coverage-report --verilator-dat DUT=/abs/run/native/build-id/coverage.dat
 
 `toffee-ut:ut` 注册 `prepare_workspace`，由 Master 的准备队列调用。原始 DUT 来源目录复制到新工作区的 `<DUT>/`，保留 RTL、Scala、include 和文档之间的相对位置；例如 `IntegerDivider/IntegerDivider.v` 与 `IntegerDivider/README.md`。已有 `<DUT>/`、`<DUT>_RTL/` 或已登记的 Toffee 工程保持原目录结构。通用复制规则跳过 `.ucagent/` 等目录，但不会自动排除工程的 `results/` 和 `dut/`。全新验证应从原始 DUT 目录或不含旧运行和编译包的输入副本开始，保留原工程供追溯。
 
-首次盘点默认读取 `<DUT>/README.md`、`<DUT>/Doc/`、`<DUT>_Doc/`、工作区根的 `inputs/docs/` 等资料，以及 `<DUT>/`、`<DUT>_RTL/` 等源码。平铺工作区中存在 `<DUT>.v`、`<DUT>.sv` 或 `<DUT>.fir` 时，也识别根目录 README、Doc 和源码文件。显式 `ut_documents` 和 `ut_rtl_dirs` 分别替换整份默认列表。原始来源中的 `inputs/docs/` 复制后应在 `ut_documents` 中与其他所需资料一起登记为 `<DUT>/inputs/docs/`。构建配方也使用工作区相对路径。
+Web Launch 新建 `toffee-ut:ut` 任务时，选择一份 Main RTL 和一份 Verification Needs，按需补充 Extra RTL 和 Spec。准备阶段将复制后的工作区相对路径与标签写入 `.ucagent/toffee_ut_launch_inputs.json`。启动和续跑时，`ut_rtl_dirs` 使用主文件和附加源码，`ut_documents` 使用需求和规格，Other Source 不参与自动盘点。`.f` 列表不会展开，请逐个选择实际源码。显式配置选中的文件集合须与标签一致，构建配方的 `source_file` 须匹配 Main RTL。
+
+未通过标签指定输入时，首次盘点默认读取 `<DUT>/README.md`、`<DUT>/Doc/`、`<DUT>_Doc/`、工作区根的 `inputs/docs/` 等资料，以及 `<DUT>/`、`<DUT>_RTL/` 等源码。平铺工作区中存在 `<DUT>.v`、`<DUT>.sv` 或 `<DUT>.fir` 时，也识别根目录 README、Doc 和源码文件。显式 `ut_documents` 和 `ut_rtl_dirs` 分别替换整份默认列表。原始来源中的 `inputs/docs/` 复制后应在 `ut_documents` 中与其他所需资料一起登记为 `<DUT>/inputs/docs/`。构建配方也使用工作区相对路径。
 
 准备阶段整理输入。工作流通过 `UTProject(inspect/scaffold)` 建立输入清单和验证工程，再由 `BuildToffeeDUT` 按登记配方或明确的构建参数调用 Picker。原生包在 `{OUT}/dut/<DUT>/`，构建命令、日志及输入/输出摘要在 `{OUT}/results/build-*/`。
 
@@ -117,7 +120,7 @@ toffee-coverage-report --verilator-dat DUT=/abs/run/native/build-id/coverage.dat
 | `WaveInfo` | 从指定运行的用例波形中读取信号目录或事件窗口；查询只读 |
 | `CoverageInfo` | 查询受支持的原生行、分支、翻转统计，分页定位可审阅的未命中项 |
 | `UTProject(audit)` / Checker | 相同的阶段验收，不自动启动测试或改变资料 |
-| `UTProject(summary)` | 从当前运行更新 docs/README.md 的人读总览和证据入口，保留生成区块外的人工说明 |
+| `UTProject(summary)` | 从当前全量证据生成 docs/Report.md 和 docs/delivery-summary.json；固定章节与统计由同一结果生成 |
 
 `UTProject(action="export_case", report="docs/bugs/open/<CASE>/report.md", markdown=...)` 核验完整提交并原地发布。省略 `markdown` 只读核验已有交付，不另建副本。`ReviewUTCase` 在同一目录追加复核与试修验收。
 
@@ -152,7 +155,7 @@ CLI 不经过 UCAgent 的文件写策略，使用者负责只对授权工作区�
 
 `failure_review/publication_records.py` 读取明确的 `results/<run-id>/receipt.json`，与 `latest` 无关。`failure_review/review_workspace.py` 在执行前核对原件和当前可比输入；工具在 `.ucagent/toffee-ut-reviews/` 开隔离副本。`failure_review/replay_and_rebuild.py` 用原包和完整 nodeid 复跑；试修时核对完整输入闭包、实编 diff、输出指纹、种子和实际判定。移动引起的绝对路径失效只保留查阅信用；不能改旧回执来恢复运行资格。
 
-`failure_review/report_documents.py` 发布四项题录、七行摘要、十三节的 `report.md`、本例 `original.log` 和已有的原波形。`ReviewUTCase` 仅复现时加 `reproduce.md`、`reproduce.log`；试修实际重编复验后才加 `fix.md`、`fix.log`、`candidate.diff`。`results/case-reviews/<CASE>/` 记录原运行、报告和各步交付文件的摘要，不随目录打包。总报告直接链接在册 `report.md`，机器摘要独立。
+`failure_review/report_documents.py` 发布四项题录、七行摘要、十三节的 `report.md`、本例 `original.log` 和已有的原波形。`ReviewUTCase` 复现时加 `reproduce.md`、`reproduce.log`，有经核验的复跑观察时另交付复跑波形。`failure_review/waveform_views.py` 为每份交付波形生成按最终路径签名的查看配置。试修实际重编复验后才加 `fix.md`、`fix.log`、`candidate.diff`。`results/case-reviews/<CASE>/` 记录原运行、报告和各步交付文件的摘要，不随目录打包。总报告直接链接在册 `report.md`，机器摘要独立。
 保留原始运行、构建记录、CASE 目录和对应的验收记录。验收后可清理 `.ucagent/toffee-ut-reviews/`，单独打开或继续试修不需要它。历史报告可留作查阅。若同一原运行/节点已经在旧档登记，先请操作者决定如何处理，不并存两份正式材料。
 
 单独 `review` / `fix` 按入口和 CASE 选择分开保存阶段进度，不读写 UT 的 `.ucagent/ucagent_info.json`。
@@ -187,7 +190,7 @@ CLI 不经过 UCAgent 的文件写策略，使用者负责只对授权工作区�
 - **全量是否完整？** `RunToffee` 在独立目录中用同一个 Toffee pytest 后端执行串行或 xdist。全量先收集精确 nodeid，再与实际执行集合对账；空集、收集错误、重复或中断都不能发布 `full`。用例判定取自 setup/call/teardown。日志、JUnit 和 `captured_diagnostics` 用于定位首错，不能从日志文本推断比较已执行或原生种子已生效。[执行回归](../tests/simulation/test_runner.py)
 - **哪些结果仍可复用？** `results/<DUT>-runs.json` 区分全量、定向和未完成的尝试。复用时核对输入、构建、种子、运行环境及请求的采集项。改动 `top`、宏等构建配方后，须核对新配方与包的构建证据，必要时请操作者归档旧包并重建，再用 `RunToffee(refresh=true)` 获取新全量。`reused: true` 不能证明配方变更已生效。同一 DUT 的全量请求互斥。保留 CASE 和覆盖对比基线引用的原件；运行记录与实际工件不一致时先定位原因。
 - **失败能否作为执行证据？** API 或随机功能用例要能追到相应场景和本 DUT 的构建。真实 call 失败另需有独立依据和波形的在册 RTL 问题。设施失败要修复，空模板不能凭一个 FAIL 取得实现信用。验收结果只说明该阶段所需的证据齐全，原用例仍是 FAIL。[执行阶段边界测试](../tests/checkers/test_execution_stage_boundaries.py)
-- **报告如何复查？** Markdown 与 JSON 使用同一份交付数据。缺口、排除项和原判定要如实呈现；场景标签只表示关联，同一节点不能重复计数。`summary` 只更新 `docs/README.md` 的生成区块，`final` 用当前证据核对两份报告。[报告回归](../tests/verification_report/test_reports.py) · [逐例报告与反例](examples/case-reports/README.md)
+- **报告如何复查？** Markdown 与 JSON 使用同一份交付数据。缺口、排除项和原判定要如实呈现；场景标签只表示关联，同一节点不能重复计数。`scaffold` 生成并检查固定模板，`summary` 只从当前全量证据生成报告正文与机器摘要，`final` 用当前证据核对两份报告。[报告回归](../tests/verification_report/test_reports.py) · [逐例报告与反例](examples/case-reports/README.md)
 
 ## 验证构建和波形证据的改动
 

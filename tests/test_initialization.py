@@ -140,8 +140,17 @@ def test_startup_modes_preserve_initial_command_order(tmp_path, cli_runtime, opt
         cli_runtime.registry.execute.return_value.data = {"ok": True}
         run()
     assert cli_runtime.startup.start.call_args.args[0] == ["logo_and_version", "pwd", "status", "config-tail"]
+    if mode == "master":
+        cli_runtime.services.start.assert_not_called()
+    else:
+        cli_runtime.services.start.assert_called_once_with("attachment", mock.ANY)
     startup_session = cli_runtime.startup.start.call_args.args[1]
     assert startup_session.session.cwd == tmp_path
+    if "--export-cmd-api" in options:
+        assert any(
+            call.args[0] == "cmd_api_start --no-browser"
+            for call in cli_runtime.registry.execute.call_args_list
+        )
     if "--tui" in options:
         tui_entry.assert_called_once_with(startup_session)
     else:
@@ -153,6 +162,9 @@ def test_startup_modes_preserve_initial_command_order(tmp_path, cli_runtime, opt
 
 def test_failed_service_start_stops_startup_and_shuts_down(tmp_path, cli_runtime):
     """A failed listener never reaches model/user commands and is cleaned up."""
+    dut_source = tmp_path / "DUT"
+    dut_source.mkdir()
+    (dut_source / "DUT.v").write_text("module DUT; endmodule\n", encoding="utf-8")
     with mock.patch("sys.argv", ["ucagent", str(tmp_path), "DUT", "--mcp-server"]), \
          mock.patch("ucagent.core.agent.execution.VerifyAgent"):
         cli_runtime.services.start_mcp.return_value = {"ok": False, "message": "listener failed"}
@@ -171,6 +183,7 @@ def test_emulation_traverses_agent_checks(tmp_path, cli_runtime):
          mock.patch("ucagent.core.agent.execution.VerifyAgent") as factory:
         run()
     factory.return_value.emulate_config.assert_called_once()
+    cli_runtime.services.start.assert_not_called()
     assert factory.call_args.kwargs["_run_backend_startup"] is False
     cli_runtime.startup.start.assert_not_called()
     cli_runtime.request_shutdown.assert_called_once_with("emulation_finished")
@@ -197,9 +210,9 @@ def test_grouped_help_covers_public_options_and_hides_internal_transport():
     parser = build_argument_parser()
     groups = {group.title: group for group in parser._action_groups}
     expected = {
-        "Task and workspace": {"workspace", "dut", "workspace_base", "output"},
+        "Task and workspace": {"workspace", "dut", "workspace_base", "output", "source", "prepare_only"},
         "Configuration and workflows": {"config", "override", "plugin", "applications", "explain_config"},
-            "Execution and models": {"agent_mode", "max_subagents", "backend", "loop", "loop_msg", "interaction_mode", "icmd", "exit_on_completion", "seed", "sys_tips"},
+            "Execution and models": {"agent_mode", "task_name", "prepare_options", "max_parallel_subs", "backend", "loop", "loop_msg", "interaction_mode", "icmd", "exit_on_completion", "seed", "sys_tips"},
         "Interface and display": {"human", "tui", "stream_output", "web_console", "web_terminal"},
         "Stages and history": {"force_stage_index", "skip", "unskip", "ref", "no_history"},
         "Documents, templates and file protection": {"template_dir", "template_overwrite", "template_cfg_override", "guide_doc_path", "gen_instruct_file", "no_write"},
@@ -237,35 +250,16 @@ def test_application_prefix_selects_workflow(tmp_path, prefix, selection, workfl
     from ucagent.launcher.preparation import prepare_launch
     from toffee_ut.workspace.project_setup import scaffold
 
-    if workflow == "toffee-ut:adopt":
-        scaffold(tmp_path, "DUT")
+    scaffold(tmp_path, "DUT")
     config = tmp_path / "launch.yaml"
     config.write_text("{}\n")
-    args = get_args([*prefix, str(tmp_path), "DUT", "--config", str(config), *selection])
-    prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
+    args = get_args([*prefix, str(tmp_path), "DUT", "--config", str(config), "--emulate-config", *selection])
+    request = LaunchRequest(**parse_launch_options(args))
+    options = dict(request.task_options, workspace=str(tmp_path), dut_name="DUT")
+    prepared, _, _ = prepare_launch(LaunchRequest(**{**request.__dict__, "task_options": options,
+        "temporary_prefix": None, "emulate_config": True}))
     assert prepared.workflow_ref == workflow
     assert prepared.output == "ut_project"
-
-
-def test_default_workflow_does_not_overwrite_saved_unittest_progress(tmp_path):
-    """Starting the new default cannot resume a legacy numerical stage in the same workspace."""
-    from ucagent import VerifyAgent
-    from ucagent.interfaces.cli.options import parse_launch_options
-    from ucagent.launcher.preparation import prepare_launch
-
-    state = tmp_path / ".ucagent"
-    state.mkdir()
-    progress = state / "ucagent_info.json"
-    original = '{"workflow_ref": "unittest:unittest", "dut_name": "DUT", "stage_index": 8}'
-    progress.write_text(original)
-    config = tmp_path / "launch.yaml"
-    config.write_text("{}\n")
-    args = get_args([str(tmp_path), "DUT", "--config", str(config), "--backend", "blank"])
-    _, _, options = prepare_launch(LaunchRequest(**parse_launch_options(args)))
-    with pytest.raises(ValueError, match="Workspace progress belongs to 'unittest:unittest'.*separate workspace"):
-        VerifyAgent(**options)
-    assert progress.read_text() == original
-    assert not (state / "runtime_config.json").exists()
 
 
 def test_application_resolves_in_workspace_with_templated_plugin_paths(tmp_path, monkeypatch):
@@ -276,12 +270,17 @@ def test_application_resolves_in_workspace_with_templated_plugin_paths(tmp_path,
     workspace = tmp_path / "toffee-ut"
     workspace.mkdir()
     (workspace / "plugins").mkdir()
+    from toffee_ut.workspace.project_setup import scaffold
+    scaffold(workspace, "DUT")
     config = tmp_path / "launch.yaml"
     config.write_text('plugin:\n  search_paths: ["{WORKSPACE}/plugins"]\n')
     plugin_path = Path(__file__).resolve().parents[1] / "ucagent/applications/ToffeeUT"
     for selection in ([], ["--override", "plugin.search_paths=" + json.dumps([str(plugin_path)])]):
-        args = get_args(["toffee-ut", str(workspace), "DUT", "--config", str(config), *selection])
-        prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
+        args = get_args(["toffee-ut", str(workspace), "DUT", "--config", str(config), "--emulate-config", *selection])
+        request = LaunchRequest(**parse_launch_options(args))
+        options = dict(request.task_options, workspace=str(workspace), dut_name="DUT")
+        prepared, _, _ = prepare_launch(LaunchRequest(**{**request.__dict__, "task_options": options,
+            "temporary_prefix": None, "emulate_config": True}))
         assert prepared.workflow_ref == "toffee-ut:ut"
         assert [item.plugin.name for item in prepared.plugins] == ["dvspec", "toffee-ut"]
 
@@ -291,14 +290,22 @@ def test_reserved_application_name_can_be_used_as_workspace():
     assert get_args(["--config", "toffee-ut", "workspace", "DUT"]).config == "toffee-ut"
 
 
-def test_attach_subcommand_dispatches_parsed_values():
+@pytest.mark.parametrize(("options", "selection"), [
+    ([], (None, None, None)),
+    (["--agent", "task-1"], ("task-1", None, None)),
+    (["--agent", "task-1", "--sub", "stage-001-check-sub-001", "--execution", "a" * 32],
+     ("task-1", "stage-001-check-sub-001", "a" * 32)),
+])
+def test_attach_subcommand_dispatches_parsed_values(options, selection):
+    """Allow either the project itself or an actor from the selected execution."""
     with mock.patch("ucagent.interfaces.cli.attach.attach") as attach:
-        run(["attach", "session dir", "--agent", "super-1"])
-    attach.assert_called_once_with("session dir", "super-1")
+        run(["attach", "project dir", *options])
+    attach.assert_called_once_with("project dir", *selection)
 
 
 @pytest.mark.parametrize(("arguments", "required_option"), [
-    (["attach", "session"], "--agent"),
+    (["attach"], "workspace"),
+    (["attach", "project", "--sub", "stage-001-check-sub-001"], "--agent"),
     (["prepare-workspace", "--application", "toffee-ut"], "--source"),
 ])
 def test_subcommands_reject_missing_required_options(arguments, required_option, capsys):

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from graphlib import CycleError, TopologicalSorter
 from itertools import islice
 import json
+import os
 from pathlib import Path
 import re
 
@@ -51,6 +53,24 @@ def is_reference(value):
     return isinstance(value, str) and _DIRECTIVE.match(value.strip()) is not None
 
 
+def reference_templates(overwrites, values):
+    """Resolve named template aliases in dependency order before selecting YAML fragments."""
+    templates = dict(values)
+    dependencies = TopologicalSorter()
+    for key, value in overwrites.items():
+        if key in values or is_reference(value):
+            continue
+        names = TEMPLATE_VARIABLE.findall(value) if isinstance(value, str) else ()
+        dependencies.add(key, *(name for name in names if name in overwrites and name not in values
+                                and not is_reference(overwrites[name])))
+    try:
+        for key in dependencies.static_order():
+            templates[key] = render_config_value(overwrites[key], templates)
+    except CycleError as error:
+        raise ConfigReferenceError("Template alias cycle: " + " -> ".join(error.args[1])) from error
+    return templates
+
+
 def _arguments(text):
     """Split at commas outside quoted strings and YAML flow collections."""
     parts, brackets = [], []
@@ -81,12 +101,16 @@ def _arguments(text):
 class ConfigFileRender:
     """Read configuration files with one task's template and file lookup policy."""
 
-    def __init__(self, context=None, *, application_root=None, preview=False, discover=False, discovery_sections=()):
+    def __init__(self, context=None, *, application_root=None, preview=False, discover=False, discovery_sections=(),
+                 environment=None, check_local_path=None):
         """Allow discovery reads and a preview before workflow template values exist."""
         self.context = context or {}
         self.application_root = application_root
         self.preview = preview
         self.discover = discover
+        self.environment = environment
+        self.check_local_path = check_local_path
+        self.staged_root = None
         self.discovery_sections = frozenset(discovery_sections)
         self.has_references = False
         self.pending = []
@@ -131,7 +155,7 @@ class ConfigFileRender:
         path = Path(file).resolve()
         if path not in self._raw:
             try:
-                data = load_yaml_with_env_vars(path)
+                data = load_yaml_with_env_vars(path, environment=self.environment)
             except yaml.YAMLError as error:
                 mark = getattr(error, "problem_mark", None)
                 location = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""
@@ -288,6 +312,8 @@ class ConfigFileRender:
         if "{" in name or "}" in name:
             raise UnresolvedConfigTemplate(f"{file}: unresolved template variable in file path")
         path = Path(name).expanduser()
+        staged = (root is None and self.staged_root is not None and not path.is_absolute()
+                  and Path(file).is_relative_to(self.staged_root))
         qualified = _APP_PATH.fullmatch(name) if not path.is_absolute() else None
         if qualified:
             if self.discover:
@@ -300,11 +326,17 @@ class ConfigFileRender:
             root = Path(self.application_root(qualified[1])).resolve()
             path = root / qualified[2]
         else:
+            if root is None and self.check_local_path is not None and not path.is_absolute():
+                self.check_local_path(Path(file), path)
             path = Path(file).parent / path
         if root is not None:
             path = path.resolve()
             if not path.is_relative_to(root):
                 raise ConfigReferenceError(f"YAML path must stay within application root {root}")
+        elif staged:
+            resolved = path.resolve()
+            if not path.is_file() or not resolved.is_relative_to(self.staged_root) or resolved != Path(os.path.abspath(path)):
+                raise ConfigReferenceError(f"Restore the selected Config file {name!r} referenced by {file}.")
         elif include:
             path = Path(_resolve_include_file(name, file))
         elif not path.is_file() and not name.startswith(("./", "../")) and not Path(name).expanduser().is_absolute():

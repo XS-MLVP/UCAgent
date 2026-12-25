@@ -225,6 +225,15 @@ def document_process(monkeypatch, workspace, *, status=0, failure=None):
 
     monkeypatch.setattr("rtl2spec.launch.subprocess.run", run)
     monkeypatch.setattr("rtl2spec.launch.os.execv", lambda *args: pytest.fail("must return to caller"))
+    monkeypatch.setattr(
+        "rtl2spec.launch.generation_command",
+        lambda config_file, *, prepare: (
+            workspace,
+            "rtl2spec:xiangshan-design-document-fmagent",
+            ["ucagent", str(workspace), "Sbuffer", "--application",
+             "rtl2spec:xiangshan-design-document-fmagent"],
+        ),
+    )
     return calls
 
 

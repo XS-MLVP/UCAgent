@@ -1,5 +1,6 @@
 """Workspace-safe paths, input fingerprints and atomic JSON files."""
 
+from contextlib import contextmanager
 from functools import lru_cache
 import hashlib
 import json
@@ -76,6 +77,12 @@ def write_once(path, content):
         os.link(draft.name, path)
 
 
+def has_content(path):
+    """Ignore a UTF-8 BOM and whitespace without loading a large source into memory."""
+    with path.open(encoding="utf-8-sig", errors="replace") as stream:
+        return any(block.strip() for block in iter(lambda: stream.read(4096), ""))
+
+
 def digest(path):
     """Hash actual file bytes, including empty files."""
     with Path(path).open("rb") as stream:
@@ -112,18 +119,25 @@ def cached_digest(path, revision=None):
     return _cached_digest(path, file_revision(path) if revision is None else revision)
 
 
-def write_json(path, data):
-    """Replace a JSON file atomically without leaving a partially written record."""
+@contextmanager
+def atomic_text(path):
+    """Publish UTF-8 generated artifacts atomically in their destination directory."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, name = tempfile.mkstemp(prefix=".pending-", dir=path.parent)
     try:
-        with os.fdopen(handle, "w") as stream:
-            json.dump(data, stream, ensure_ascii=False, indent=2, allow_nan=False)
-            stream.write("\n")
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            yield stream
         os.replace(name, path)
     finally:
         Path(name).unlink(missing_ok=True)
+
+
+def write_json(path, data):
+    """Replace a JSON file atomically without leaving a partially written record."""
+    with atomic_text(path) as stream:
+        json.dump(data, stream, ensure_ascii=False, indent=2, allow_nan=False)
+        stream.write("\n")
 
 
 def verification_sources(project, bench='.'):

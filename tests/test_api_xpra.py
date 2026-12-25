@@ -3,6 +3,7 @@
 import asyncio
 import atexit
 from concurrent.futures import ThreadPoolExecutor
+import errno
 import json
 import os
 from pathlib import Path
@@ -45,7 +46,7 @@ command = next(x.split("=", 1)[1] for x in sys.argv if x.startswith("--start-chi
 print("SERVER_ARGS:" + json.dumps(sys.argv[1:]), flush=True)
 print("ARGS:" + json.dumps(shlex.split(command)), flush=True)
 child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"],
-                         stdout=subprocess.DEVNULL, start_new_session=behavior == "crash")
+                         stdout=subprocess.DEVNULL, start_new_session=behavior in ("crash", "detached"))
 print("CHILD:" + str(child.pid), flush=True)
 async def handler(request):
     """Return client assets or negotiate the same protocol as a real Xpra peer."""
@@ -130,6 +131,14 @@ def _wait_for(predicate, timeout=5):
     raise AssertionError("Timed out waiting for process state")
 
 
+def _child_exited(pid):
+    """A reaper may remove the child even while psutil is reading its status."""
+    try:
+        return psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return True
+
+
 def _start_listener(server):
     """Start a real listener and return its OS-assigned TCP port."""
     ok, message = server.start()
@@ -181,10 +190,43 @@ def test_lifecycle_console_quoting_and_owned_cleanup(manager):
     assert manager.delete(session_id) == dict(id=session_id, deleted=True)
     assert process.poll() is not None
     assert not socket_dir.exists()
-    assert not psutil.pid_exists(child_pid) or psutil.Process(child_pid).status() == psutil.STATUS_ZOMBIE
+    assert _child_exited(child_pid)
     assert manager.list()["active_count"] == 0
     with pytest.raises(XpraError, match="does not exist"):
         manager.get(session_id)
+
+
+def test_delete_reaps_detached_child_once(manager, monkeypatch):
+    """Deleting a session must finish cleanup even if the child exits during the wait."""
+    session_id = manager.create(sys.executable, env={"FAKE_BEHAVIOR": "detached"})["id"]
+    pid = _wait_for(lambda: next((int(line[6:]) for line in manager.get(session_id)["log_tail"]
+                                  if line.startswith("CHILD:")), None))
+    child = psutil.Process(pid)
+    directory = Path(manager.socket_path(session_id)).parent
+    kills = []
+    kill = psutil.Process.kill
+    wait = psutil.Process.wait
+
+    def record_kill(process):
+        """Count cleanup attempts for the separate process group."""
+        if process == child:
+            kills.append(process.pid)
+        return kill(process)
+
+    def wait_during_exit(process, timeout=None):
+        """Reproduce a pidfd lookup racing with removal of an exited descendant."""
+        if process == child:
+            _wait_for(lambda: _child_exited(pid))
+            raise OSError(errno.EINVAL, "Invalid argument")
+        return wait(process, timeout)
+
+    monkeypatch.setattr(psutil.Process, "kill", record_kill)
+    monkeypatch.setattr(psutil.Process, "wait", wait_during_exit)
+    assert manager.delete(session_id) == {"id": session_id, "deleted": True}
+    assert kills == [pid]
+    assert _child_exited(pid)
+    assert not directory.exists()
+    assert manager.list()["active_count"] == 0
 
 
 @pytest.mark.parametrize("idle_timeout", [-1, 1, 60])
@@ -298,7 +340,7 @@ def test_unexpected_exit_updates_state_and_releases_quota(manager, monkeypatch, 
     _wait_for(lambda: manager.get(session["id"])["status"] == "failed")
     assert manager.list()["active_count"] == 0
     assert manager.get(session["id"])["last_error"]["error_code"] == "XPRA_PROCESS_EXITED"
-    assert not psutil.pid_exists(child_pid) or psutil.Process(child_pid).status() == psutil.STATUS_ZOMBIE
+    assert _child_exited(child_pid)
     _wait_for(lambda: not directory.exists())
     if deny_group_cleanup:
         assert denied == [process.pid]
@@ -567,7 +609,7 @@ def test_master_http_and_ws_proxy_auth_prefix_and_credentials(cmd_server, tmp_pa
     master = MasterApiServer(workspace=str(tmp_path), host="127.0.0.1", port=0, sock="",
                                 password="master-test-password", cfg=Config({"launch":{"file_browser_roots":[], "default_args": {}}}))
     child = dict(status="running",base_url_internal=f"http://127.0.0.1:{port}",password=cmd_server.password)
-    master._tasks["test"] = dict(task_id="test",cmd_api=child,launch_mode="local")
+    master._tasks["test"] = dict(task_id="test",cmd_api=child,launch_mode="process")
     prefix = f"/{kind}/test/cmd/api/xpra"
     with TestClient(master._app, client=("127.0.0.1", 50000)) as client:
         registered = client.post("/api/register", json={
@@ -765,3 +807,17 @@ def test_terminal_console_and_xpra_remain_independent(cmd_server):
     finally:
         console.stop()
         terminal.stop()
+
+
+def test_sub_viewer_belongs_to_one_attempt(manager):
+    """A shared cwd does not grant one Sub access to another attempt's application."""
+    actor = ("stage-001-test-sub-001", 1)
+    session = manager.create(sys.executable, actor=actor)
+    key = session["id"]
+    assert manager.list(actor=actor)["sessions"][0]["id"] == key
+    for other in [(actor[0], 2), ("stage-001-test-sub-002", 1)]:
+        assert manager.list(actor=other)["sessions"] == []
+        for operation in (manager.get, manager.socket_path, manager.delete):
+            with pytest.raises(XpraError, match="does not exist"):
+                operation(key, actor=other)
+    assert manager.delete(key, actor=actor)["deleted"]

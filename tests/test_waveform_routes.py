@@ -222,32 +222,28 @@ def test_subworkspace_creation_containment_and_command_injection(tmp_path, servi
     (child/'.ucagent/ucagent_info.json').write_text('{}')
     monkeypatch.setattr('ucagent.util.config.load_runtime_config', lambda workspace: {'DUT':'Demo'})
     (child/'a.fsdb').write_bytes(b'child')
-    response = client.post('/api/waveform/metadata?sub_worspace=child',json={'waveform_file':'a.fsdb'})
+    response = client.post('/api/waveform/metadata?sub_workspace=child',json={'waveform_file':'a.fsdb'})
     assert response.status_code == 200, response.text
     response = client.post('/api/xpra/sessions?sub_workspace=child',json={'wave_meta':'a.fsdb.json'})
     assert response.status_code == 201
     assert server._xpra.created[-1]['cwd'] == 'child'
     assert shlex.split(server._xpra.created[-1]['command'])[3] == str((child/'a.fsdb.json').resolve())
     for body in ({'wave_meta':'a.fsdb.json','command':'sh'}, {'wave_meta':'a.fsdb.json','env':{'X':'Y'}}):
-        assert client.post('/api/xpra/sessions?sub_worspace=child',json=body).status_code == 422
+        assert client.post('/api/xpra/sessions?sub_workspace=child',json=body).status_code == 422
     server.agent.cfg.un_write_dirs=['child/protected']
     (child/'protected').mkdir()
     (child/'protected/a.vcd').write_bytes(b'wave')
-    assert client.post('/api/waveform/metadata?sub_worspace=child',json={'waveform_file':'protected/a.vcd'}).status_code == 422
+    assert client.post('/api/waveform/metadata?sub_workspace=child',json={'waveform_file':'protected/a.vcd'}).status_code == 422
     assert not (child/'protected/a.vcd.json').exists()
     (child/'escape.vcd').symlink_to(tmp_path/'outside.vcd')
     (tmp_path/'outside.vcd').write_bytes(b'outside')
-    assert client.post('/api/waveform/metadata?sub_worspace=child',json={'waveform_file':'escape.vcd'}).status_code == 422
+    assert client.post('/api/waveform/metadata?sub_workspace=child',json={'waveform_file':'escape.vcd'}).status_code == 422
 
 
-@pytest.mark.parametrize('enabled', [False, True])
-def test_viewer_config_environment_and_template_resolution(monkeypatch, enabled):
-    """Resolved YAML preserves launch placeholders under representative boolean defaults."""
+def test_viewer_config_preserves_launch_placeholders():
+    """Resolving workspace templates must preserve the viewer's launch arguments."""
     from ucagent.util.config import load_yaml_with_env_vars
     root = Path(__file__).resolve().parents[1]
-    monkeypatch.setenv('NEED_REF_MODEL', str(enabled).lower())
-    monkeypatch.setenv('ENABLE_SKILL', str(enabled).lower())
-    monkeypatch.setenv('IGNORE_LLM_CALL', str(enabled).lower())
     cfg = Config(load_yaml_with_env_vars(str(root/'ucagent/setting.yaml')))
     cfg.update_template({'DUT':'Demo','OUT':'out','GUIDE_DOC':'guide_doc'})
     viewer = cfg.cmd_api.waveform_viewers.fsdb

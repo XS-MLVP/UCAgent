@@ -92,8 +92,8 @@ async def main():
         config_file = next(option.split("@", 1)[1] for option in options if option.startswith("--additional-mcp-config=@"))
         cfg = json.loads(Path(config_file).read_text())
         own = next(iter(cfg["mcpServers"].values()))
-        assert own["url"] == os.environ["UCAGENT_WORKER_MCP_URL"]
-        assert own["headers"]["Authorization"] == "Bearer " + os.environ["UCAGENT_WORKER_MCP_TOKEN"]
+        assert own["url"] == os.environ["UCAGENT_SUB_MCP_URL"]
+        assert own["headers"]["Authorization"] == "Bearer " + os.environ["UCAGENT_SUB_MCP_TOKEN"]
         resumed = any(option.startswith("--resume=") for option in options)
         prefix = "--resume=" if resumed else "--session-id="
         session_id = next(option.removeprefix(prefix) for option in options if option.startswith(prefix))
@@ -104,7 +104,7 @@ async def main():
             config_file = os.environ["QWEN_CODE_SYSTEM_SETTINGS_PATH"]
         cfg = json.loads(Path(config_file).read_text())
         own = next(iter(cfg["mcpServers"].values()))
-        assert own.get("url", own.get("httpUrl")) == os.environ["UCAGENT_WORKER_MCP_URL"]
+        assert own.get("url", own.get("httpUrl")) == os.environ["UCAGENT_SUB_MCP_URL"]
         assert "Authorization" in own["headers"]
         resumed = "--resume" in options
         first_id = options[options.index("--session-id") + 1] if "--session-id" in options else str(uuid4())
@@ -121,8 +121,8 @@ async def main():
                 permission.get("bash") == "deny" and permission.get("external_directory") == "deny"
             )
             assert servers[name]["enabled"] is True
-            assert servers[name]["url"] == os.environ["UCAGENT_WORKER_MCP_URL"]
-            assert servers[name]["headers"]["Authorization"] == "Bearer {env:UCAGENT_WORKER_MCP_TOKEN}"
+            assert servers[name]["url"] == os.environ["UCAGENT_SUB_MCP_URL"]
+            assert servers[name]["headers"]["Authorization"] == "Bearer {env:UCAGENT_SUB_MCP_TOKEN}"
         else:
             assert "--standalone" in options
             servers = cfg["mcp"]["servers"]
@@ -130,9 +130,9 @@ async def main():
             permissions = cfg["agents"][name]["permissions"]
             assert [(r["action"], r["effect"]) for r in permissions] == [
                 ("*", "deny"), ("execute", "allow"), (name + "_*", "allow")]
-            assert servers[name]["url"] == os.environ["UCAGENT_WORKER_MCP_URL"]
+            assert servers[name]["url"] == os.environ["UCAGENT_SUB_MCP_URL"]
             assert servers[name]["codemode"] and servers[name]["oauth"] is False
-            assert servers[name]["headers"]["Authorization"] == "Bearer {env:UCAGENT_WORKER_MCP_TOKEN}"
+            assert servers[name]["headers"]["Authorization"] == "Bearer {env:UCAGENT_SUB_MCP_TOKEN}"
         resumed = "--session" in options
         session_id = options[options.index("--session") + 1] if resumed else "ses_" + uuid4().hex
     else:
@@ -144,12 +144,12 @@ async def main():
         session_id = options[options.index("resume") + 1] if resumed else str(uuid4())
     SESSION = session_id
     emit("thread.started", thread_id=session_id)
-    directory = Path(os.environ["UCAGENT_WORKER_SESSION_DIR"])
+    directory = Path(os.environ["UCAGENT_SUB_SESSION_DIR"])
     with (directory / "invocations.jsonl").open("a") as stream:
         stream.write(json.dumps({"session_id": session_id, "pid": os.getpid(), "resumed": resumed}) + "\n")
-    token = os.environ["UCAGENT_WORKER_MCP_TOKEN"]
+    token = os.environ["UCAGENT_SUB_MCP_TOKEN"]
     async with httpx2.AsyncClient(headers={"Authorization": "Bearer " + token} if token else {}) as client:
-        async with streamable_http_client(os.environ["UCAGENT_WORKER_MCP_URL"], http_client=client) as (read, write):
+        async with streamable_http_client(os.environ["UCAGENT_SUB_MCP_URL"], http_client=client) as (read, write):
             async with ClientSession(read, write, read_timeout_seconds=5) as session:
                 await session.initialize()
                 catalog = (await session.list_tools()).tools
@@ -157,7 +157,7 @@ async def main():
                 if "SubAgentTool" in names:
                     schema = next(t.input_schema for t in catalog if t.name == "SubAgentTool")
                     tasks = schema["properties"]["tasks"]["items"]
-                    assert tasks["type"] == "object" and "instruction" in tasks["required"] and "id" in tasks["properties"]
+                    assert tasks["type"] == "object" and "instruction" in tasks["required"] and "task_ref" in tasks["properties"]
 
                 async def call(name, **arguments):
                     """Require real tool acceptance and expose its public completion event."""
@@ -199,23 +199,6 @@ async def main():
                     emit("turn.completed", usage={"input_tokens": 10, "output_tokens": 4})
                     return
                 tips = await call("CurrentTips")
-                if "--relay-fixture" in options:
-                    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-                    from relay_fakes import decision, worker_action
-                    if "SubAgentTool" in names:
-                        name, arguments = decision(tips)
-                        await call(name, **arguments)
-                    else:
-                        source = ""
-                        for index in range(6):
-                            name, arguments = worker_action(index, tips, source)
-                            result = await call(name, **arguments)
-                            if index == 1:
-                                source = str(result)
-                            if name == "Check":
-                                assert result["check_pass"], result
-                    emit("turn.completed", usage={"input_tokens": 10, "output_tokens": 4})
-                    return
                 if "SubAgentTool" in names:
                     assert not names & {"EditTextFile", "Complete", "SubmitTaskResult"}
                     if any(flag in options for flag in ("--pause-fixture", "--restart-fixture")) and not Path("operator-ready.txt").is_file():
@@ -226,7 +209,7 @@ async def main():
                         if reported:
                             issue = reported["issue"]
                             paused = await call("PauseWorkflow", planning_token=tips["planning_token"],
-                                task_id=reported["task_id"], kind=issue["kind"], reason=issue["summary"],
+                                sub_id=reported["sub_id"], kind=issue["kind"], reason=issue["summary"],
                                 next_action=issue["next_action"], conditions=issue["conditions"],
                                 coordination="The workflow requires an external source file; no authorized role can produce it.")
                             assert paused["paused"], paused
@@ -235,7 +218,7 @@ async def main():
                     if tips["stage"] is not None:
                         await call("SubAgentTool", plan_id=f"cli-{tips['stage_index']}-{uuid4().hex[:8]}",
                                    planning_token=tips["planning_token"],
-                                   tasks=[{"id": "work", "instruction": "Complete the authorized stage"}])
+                                   tasks=[{"task_ref": "work", "instruction": "Complete the authorized stage"}])
                 elif "Complete" in names:
                     paths = set(re.findall(r'out/[A-Za-z0-9_.-]+', json.dumps(tips)))
                     assert paths, tips

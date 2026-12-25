@@ -12,6 +12,28 @@ from .rules import PHASE_FAMILIES, PHASE_MODULE
 from .project_audit import StageCheckContext
 
 
+# Only project counts returned by the corresponding audit. Never use these for acceptance.
+_RESULT_COUNTS = tuple((key, key) for key in ("PASS", "FAIL", "UNCERTAIN", "ERROR", "SKIP", "XFAIL", "XPASS"))
+_PHASE_COUNTS = {
+    "dut": (("requirements", "需求"),),
+    **{phase: (*_RESULT_COUNTS, ("issues", "CASE")) for phase in ("comprehensive", "review", "final")},
+    "groups": (("groups", "FG"),),
+    "points": (("points", "FC"),),
+    "checkpoints": (("checkpoints", "CK"),),
+    "specification_review": (("groups", "FG"), ("requirements", "FC"), ("checkpoints", "CK")),
+    "refine": (("scenarios", "场景"), ("cells", "矩阵")),
+    "static": (("candidates", "疑点"),),
+    "static_validation": (("candidates", "疑点"),),
+    "coverage_groups": (("groups", "FG"),),
+    "coverage_points": (("checkpoints", "CK"),),
+    "templates": (("scenarios", "场景"), ("templates", "模板文件")),
+    "random": (("strategies", "策略"), ("tested", "用例")),
+    **{phase: (("cases", "用例"),) for phase in ("mock_tests", "env_selftest", "model_fixture", "api_tests")},
+}
+_BATCH_LABELS = {"line_map": "文件", "static": "文件", "coverage_checks": "CK",
+                 "mock_batch": "组件", "case_batch": "场景"}
+
+
 class ToffeeUTChecker(Checker):
     """Run the one validator assigned to this stage through the Checker lifecycle."""
 
@@ -24,6 +46,42 @@ class ToffeeUTChecker(Checker):
             raise ValueError(f"此检查器没有名为 {phase!r} 的阶段。请核对工作流中 checker.args.phase。")
         self.phase, self.project, self.dut, self.cfg = phase, project, dut, cfg
 
+    def on_init(self):
+        """Discard a previous attempt's totals when the stage is reopened."""
+        if self.stage is not None and not self.stage.is_completed():
+            self._record_counts({})
+        return super().on_init()
+
+    def _record_counts(self, result):
+        """Keep only verified numbers in the stage snapshot, never paths or raw output."""
+        if self.stage is None or self.phase not in _PHASE_COUNTS:
+            return
+        key = f"toffee_ut_counts:{self.phase}"
+        if not result.get("ok"):
+            self.stage.meta_data.pop(key, None)
+            return
+        tests = result.get("tests", {})
+        self.stage.meta_data[key] = {
+            field: result.get(field, tests.get(field)) for field, _ in _PHASE_COUNTS[self.phase]
+            if field in result or field in tests
+        }
+
+    def _progress_parts(self):
+        """Read cached counts without reopening files or changing validation state."""
+        counts = self.stage.meta_data.get(f"toffee_ut_counts:{self.phase}")
+        if not isinstance(counts, dict):
+            return []
+        return [f"{label}: {counts[key]}" for key, label in _PHASE_COUNTS.get(self.phase, ())
+                if type(counts.get(key)) is int and counts[key] >= 0]
+
+    def filter_vstage_description(self, stage_description):
+        """Append a compact, read-only summary to the shared stage title."""
+        description = super().filter_vstage_description(stage_description)
+        if self.stage_manager is None or not (self.stage.is_completed() or self.stage.is_curent_active()):
+            return description
+        parts = self._progress_parts()
+        return f"{description} [{' | '.join(parts)}]" if parts else description
+
     def context(self):
         """Resolve the task policy once for this live check."""
         return StageCheckContext.from_config(self.workspace, self.project, self.dut, self.phase, self.cfg)
@@ -31,6 +89,7 @@ class ToffeeUTChecker(Checker):
     def do_check(self, is_complete=False, **kwargs):
         """Check actual artifacts and recorded execution evidence for the current phase."""
         result = self.context().check()
+        self._record_counts(result)
         return result["ok"], result
 
 
@@ -75,6 +134,17 @@ class ToffeeUTBatchChecker(ToffeeUTChecker, ABC):
         self.pending_action, self.guide = self.phase_actions[phase]
         self.batch_size = batch_size
         self.batch_task = BatchTask(phase, self)
+        self._batch_invalid = False
+
+    def _progress_parts(self):
+        """Count reconciled items, including verified failures, separately from PASS."""
+        batch = self.batch_task
+        if self._batch_invalid or batch.checkpoint_error or not batch.source_task_list:
+            return []
+        parts = [f"{_BATCH_LABELS[self.phase]}: {batch.get_process_str()}"]
+        if batch.tbd_task_list:
+            parts.append(f"本批: {len(batch.cmp_task_list)}/{len(batch.tbd_task_list)}")
+        return parts + super()._progress_parts()
 
     def on_init(self):
         """Derive initial work from current source and discard checkpoint-only progress."""
@@ -82,11 +152,16 @@ class ToffeeUTBatchChecker(ToffeeUTChecker, ABC):
             source, generated = self._current_items()
         except CONTRACT_ERRORS:
             source, generated = [], []
+        self._batch_invalid = not source
         self.batch_task.source_task_list = source
         self.batch_task.gen_task_list = generated
-        self.batch_task.tbd_task_list = [item for item in self.batch_task.tbd_task_list
-                                         if item in source and item not in generated]
-        self.batch_task.cmp_task_list = []
+        # Keep an unfinished batch together across restarts. Recompute credit from live evidence.
+        current = [item for item in self.batch_task.tbd_task_list if item in source]
+        completed = [item for item in current if item in generated]
+        if len(completed) == len(current):
+            current, completed = [], []
+        self.batch_task.tbd_task_list = current
+        self.batch_task.cmp_task_list = completed
         self.batch_task.update_current_tbd()
         return super().on_init()
 
@@ -102,6 +177,13 @@ class ToffeeUTBatchChecker(ToffeeUTChecker, ABC):
 
     def do_check(self, is_complete=False, **kwargs):
         """Reconcile each batch with live files; enforce the full phase gate after all items."""
+        passed, result = self._check_batch(is_complete, **kwargs)
+        self._record_counts(result)
+        return passed, result
+
+    def _check_batch(self, is_complete, **kwargs):
+        """Only publish progress after a successful reconciliation with live evidence."""
+        self._batch_invalid = True
         ctx = self.context()
         if self.batch_task.checkpoint_error is not None:
             saved = self.batch_task.checkpoint_error
@@ -126,6 +208,7 @@ class ToffeeUTBatchChecker(ToffeeUTChecker, ABC):
                 notes, is_complete, "本阶段登记的来源或场景编号",
                 "已核对的行号、覆盖点或用例运行记录",
                 f" 按 {self.guide} 处理下一批列出的条目。")
+            self._batch_invalid = False
             if not passed:
                 current = [item for item in self.batch_task.tbd_task_list if item not in generated]
                 diagnostic = self.pending(ctx, current)
@@ -144,13 +227,13 @@ class ToffeeUTCoverageBatchChecker(ToffeeUTBatchChecker):
     """Compare planned checkpoints with coverage definitions independently of runtime sampling."""
 
     phase_actions = {
-        'coverage_checks': ('按列出的检查点核对覆盖定义，在对应点或组的说明中填写准确的 ID。',
+        'coverage_checks': ('在对应覆盖点或交叉的 description 开头用 [CK-A, CK-B] 声明本批实际检查点 ID。',
                             'guide_doc/ut_coverage.md'),
     }
     accepted_phases = tuple(phase_actions)
 
     def _current_items(self, ctx=None, **options):
-        """Return the checkpoint IDs and those associated with a coverage definition."""
+        """Return checkpoint IDs and those with a definition or an explicit scope disposition."""
         from .rules.coverage_model import coverage_batch_items
 
         items = coverage_batch_items(ctx or self.context())
@@ -161,7 +244,7 @@ class ToffeeUTExecutionBatchChecker(ToffeeUTBatchChecker):
     """Track component selftests or functional cases against current recorded executions."""
 
     phase_actions = {
-        'case_batch': ('按列出的场景补齐用例，用本任务的种子定向运行并检查实际 DUT 的结果。',
+        'case_batch': ('按 missing_cells 补齐 ut_check 比较，用本任务的种子在真实 DUT 上定向运行所列场景。',
                        'guide_doc/ut_results.md'),
         'mock_batch': ('为列出的外围替身运行相应的 mockcheck 自检，处理失败后重新运行。',
                        'guide_doc/ut_stages.md'),
@@ -172,8 +255,19 @@ class ToffeeUTExecutionBatchChecker(ToffeeUTBatchChecker):
         """Return the selected components or scenarios and their verified executions."""
         from .rules.execution import case_batch_items, mock_batch_items
 
-        items = case_batch_items if self.phase == 'case_batch' else mock_batch_items
-        return items(ctx or self.context())
+        if self.phase == 'mock_batch':
+            return mock_batch_items(ctx or self.context())
+        self.missing_cells = {}
+        return case_batch_items(ctx or self.context(), missing_cells=self.missing_cells)
+
+    def pending(self, ctx, current):
+        """Show unexecuted comparisons only for scenarios in the current batch."""
+        diagnostic = super().pending(ctx, current)
+        if self.phase == 'case_batch':
+            selected = set(current)
+            missing = sorted(key for key, name in self.missing_cells.items() if name in selected)
+            diagnostic['observed'].update(missing_cells=missing[:12], missing_cells_total=len(missing))
+        return diagnostic
 
 
 class ToffeeUTSourceBatchChecker(ToffeeUTBatchChecker):

@@ -20,16 +20,18 @@ import pytest
 
 @pytest.mark.scenario("S1")
 @pytest.mark.parametrize("value", [0, 1], ids=["zero", "one::exact"])
-def test_pass(value):
-    assert value in (0, 1)
+def test_pass(value, ut_check):
+    ut_check('M1', expected=value, actual=int(str(value)))
 
 @pytest.mark.uncertain(reason="Unit contract evidence pending", reference="R1")
 def test_uncertain():
     assert True
 
 @pytest.mark.uncertain(reason="Cannot hide a real failure")
-def test_fail():
-    assert 3 == 4
+def test_fail(ut_check):
+    ut_check('M1', expected=3, actual=3)
+    ut_check('M2', expected=3, actual=4)
+    ut_check('M3', expected=3, actual=3)
 
 @pytest.mark.xfail(reason="Unit test expects failure")
 def test_xfail():
@@ -59,14 +61,19 @@ def test_error(bad_cleanup):
     assert result["tests"] == {"PASS": 2, "UNCERTAIN": 1, "FAIL": 1, "XFAIL": 1, "XPASS": 1, "SKIP": 1, "ERROR": 1}
     checked = current_run(project, "ut_project")
     assert result["uncertain_total"] == 1 and result["uncertain"] == checked["manifest"]["uncertain"]
+    # A test-only Toffee report is not evidence of functional coverage.
     assert checked["manifest"]["functional_groups"] == 0
     html = f"{result['run']}/coverage.html"
-    expected_reports = {"html": html} if (project / "ut_project" / html).is_file() else {}
-    assert [artifact["kind"] for artifact in checked["manifest"]["artifacts"]] == list(expected_reports)
-    assert result["coverage_reports"] == expected_reports
+    assert result["coverage_reports"] == {"html": html}
+    assert (project / "ut_project" / html).is_file()
+    assert delivery_data(project, "Block", "ut_project")["functional_coverage"]["state"] == "missing_report"
     assert checked["record"]["returncode"] == 1
     assert checked["record"]["seed"] == 37 and checked["cases"]["requested_seed"] == 37
     assert any("[one::exact]" in node for node in checked["cases"]["cases"])
+    for case in checked['cases']['cases'].values():
+        if case['status'] in ('PASS', 'FAIL'):
+            expected = {'M1': 'PASS'} if case['status'] == 'PASS' else {'M1': 'PASS', 'M2': 'FAIL'}
+            assert case['phases']['call']['comparisons'] == expected
     error = next(row for node, row in checked["cases"]["cases"].items() if "test_error" in node)
     assert error["status"] == "ERROR" and error["phases"]["call"]["uncertain"]
 
@@ -374,7 +381,7 @@ def test_runtime_rejects_legacy_metadata(monkeypatch):
         runtime_info()
 
 
-@pytest.mark.parametrize('unsupported', ['2.3.0', '2.4.1', '3.0.0'])
+@pytest.mark.parametrize('unsupported', ['2.3.0', '2.4.2', '2.4.99', '3.0.0'])
 def test_runtime_rejects_unsupported_toffee_even_with_2x_exports(monkeypatch, unsupported):
     """Reject unsupported distributions before scheduling and bind xcomm to accepted evidence."""
     from importlib import metadata
