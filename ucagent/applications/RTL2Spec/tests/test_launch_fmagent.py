@@ -101,7 +101,8 @@ def test_analysis_init_and_launch_never_probe(tmp_path, monkeypatch, mode):
     data = yaml.safe_load(content)
     assert data["fmagent"] == {"enabled": True, "mode": "run", "resume": False,
                               "isolate": False, "submodule": "."}
-    assert data["toffee_ut"]["enabled"] is False
+    assert data["rtl2spec"]["export_docs"] is True
+    assert "toffee_ut" not in data
     data["rtl2spec"]["export_docs"] = False
     data["fmagent"]["mode"] = mode
     target.write_text(yaml.safe_dump(data))

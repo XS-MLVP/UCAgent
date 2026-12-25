@@ -41,8 +41,7 @@ UCAgent/ucagent/applications/RTL2Spec/
 | --- | --- |
 | `__init__.py`、`plugin.py` | 插件版本、能力和依赖声明，启动前检查输出目录 |
 | `tools.py` | 工具参数、工作区权限、子进程和超时管理 |
-| `launch.py` | 从 YAML 解析启动参数，将同一文件交给 UCAgent 加载；导出随包任务模板并分派管理命令 |
-| `verification.py`、`verification_prepare.py` | 文档导出、DUT 包准备、配置隔离与 `toffee-ut:ut` 接续 |
+| `launch.py` | 提供 CLI 和同步调用入口 `generate_documents()`，按 YAML 生成或复用文档，核对完成状态并返回交付目录 |
 | `fmagent_config.py`、`fmagent.py` | 保留来源定位、分层路径与 TOML 更新；独立 fetch/install/bind/status，运行阶段仅复用路径解析、环境隔离及本地就绪检查 |
 | `fmagent_workflow.py`、`fmagent_checker.py` | resolved cfg 严格任务选项，自动 run/reuse、进程组停止、不覆盖永久迁出、一次发现和集中 references；草稿初始化一次性原字节 spec 导出，不设置内容门禁 |
 | `checkers.py` | 阶段验收入口，调用 `validation.py` |
@@ -53,7 +52,7 @@ UCAgent/ucagent/applications/RTL2Spec/
 | `sv_frontend.py` | 通过 pyslang 解析/展开端口类型，从语法树提取受限赋值、条件与事件并比较 HDL token |
 | `review.py` | 逐行为复核契约、当前工件验收记录和失效检查 |
 | `documents.py` | Markdown 解析、Mermaid 围栏、模板结构和事实元数据 |
-| `_standard.py`、`delivery.py` | 定位内置 DVSpec 公共库，为生成的文档加上交付标记 |
+| `_standard.py`、`delivery.py` | 定位内置 DVSpec 公共库，为生成的文档加上交付标记，校验并导出同一份文档快照 |
 | `model_workflow.py`、`knowledge_mapping.py` | 将采证结果填入模型，按实际驱动和端口实例化候选，发布前回查证据 |
 | `contracts.py` | 规范字段、跨表追溯、源位置与签核声明的确定性检查 |
 | `validation.py` | 组合产物检查并返回诊断 |
@@ -61,7 +60,7 @@ UCAgent/ucagent/applications/RTL2Spec/
 
 ## 修改约定
 
-- 发行包依赖与 `requires_ucagent` 均声明 `UCAgent>=2.0.0,<2.4.5`。本分支工作流通过 `multi.sub.roles.worker` 授权 `RTL2SpecCommand`，UCAgent 2.4.5 不再接受该字段。提升上限前须实测工作流启动和工具授权，不能只检查插件发现。单元测试接续还依赖当前核心提供的 `toffee-ut:ut`、Picker 编译接口与所选仿真器支持。
+- 发行包依赖与 `requires_ucagent` 均声明 `UCAgent>=2.0.0,<2.4.5`。本分支工作流通过 `multi.sub.roles.worker` 授权 `RTL2SpecCommand`，UCAgent 2.4.5 不再接受该字段。提升上限前须实测工作流启动和工具授权，不能只检查插件发现。
 - 格式或行为变化时，同步工作流、guide_doc、模板、Checker 和相关测试；阶段所需规范文件列入 `reference_files`。修改资源后用新工作区验证。
 - [设计和计划模板](../README.md#查看生成结果)在 DVSpec 中维护。[写作指南](../src/rtl2spec/guide_doc/design_document_guide.md)说明如何用实际证据填写设计正文。验证计划和索引从 [DVSpec 模型](../src/rtl2spec/guide_doc/verification_model.md)生成，不直接编辑。
 - `tests/fixtures/Sbuffer_design_document_zh.md` 用于检查图文结构，测试从捕获的 RTL 构建模型并生成配套计划。[DVSpec 示例](reference.md#dvspec)展示离线模型预览；仅在独立工作区用 `python -m rtl2spec.model_workflow render <workspace> generic GenericBlock Generic --preview` 额外输出简版设计，主流程保留 AI 编写的设计正文。
@@ -99,7 +98,7 @@ git diff --check
 | 文件配置启动 | `test_launch.py`：两套模板、真实 CLI 和配置加载、相对路径、无覆盖导出、默认配置启动及非法输入拒绝 |
 | FM-Agent 管理 | `test_fmagent_config.py`、`test_fmagent.py`、`test_install_script.py`、`test_launch_fmagent.py`：分层配对、TOML 保留、本地 Git、原生调用桩、skip 编排、init隔离和exec选路 |
 | 自动规格准备 | `test_fmagent_workflow.py`、`test_fmagent_checker.py`：原生CLI桩、真实进程组取消、永久迁出、路径/权限/部分失败、真实blank VerifyAgent阶段与ReadTextFile gate、证据后导出和零/空spec |
-| 单元测试接续 | `test_verification.py`：`run` / `reuse` 分支、平铺冲突、Picker 参数和仿真器选择、下游配置与工作区隔离 |
+| 文档交付 | `test_delivery.py`：`run` / `reuse` 分支、调用方读取模型、完成与验收记录、插图及导出冲突 |
 
 修改后端权限或升级 UCAgent/OpenCode 时，在 UCAgent 仓库根目录运行框架的实机测试：
 

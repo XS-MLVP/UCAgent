@@ -44,4 +44,4 @@ ucagent formal ./formal-workspace Adder --output formal_test --tui
 
 基本信息阶段须从当前 `basic_info` 成功生成 `02_<DUT>_basic_info.md`。完整字段列表和可直接套用的 YAML 结构见 [basic_info 记录契约](src/formal/guide_doc/basic_info.md)。功能分组时登记 `spec.parameters` 与 `spec.whitebox_signals`，分组、功能点和检测点检查均要求保留 `FG-API` 和 `FG-COVERAGE`。
 
-输入目录内应提供同名顶层 Verilog/SystemVerilog 文件和完整依赖；自动环境渲染从顶层文件读取 ANSI 风格的端口声明。已有设计文档可作为参考；用 `prepare-workspace` 准备 Formal 时，源工作区根目录的 `<DUT>_Doc/` 会复制到新工作区的 `<DUT>/Doc/`。仍须提供可独立编译的 RTL。RTL2Spec 的单元测试接续不会替你创建 Formal 任务。[Formal 示例](../../../examples/Formal/README.md)说明 MCP 接入和实际交付物。
+输入目录内应提供同名顶层 Verilog/SystemVerilog 文件和完整依赖；自动环境渲染从顶层文件读取 ANSI 风格的端口声明。已有设计文档可作为参考；用 `prepare-workspace` 准备 Formal 时，源工作区根目录的 `<DUT>_Doc/` 会复制到新工作区的 `<DUT>/Doc/`。仍须提供可独立编译的 RTL。[Formal 示例](../../../examples/Formal/README.md)说明 MCP 接入和实际交付物。

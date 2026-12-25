@@ -5342,30 +5342,6 @@
       "review_note": "Tests validate the changed_files optimization log data field."
     },
     {
-      "path": "ucagent/applications/RTL2Spec/docs/reference.md",
-      "markers": [
-        "business_command"
-      ],
-      "batches": [
-        "B09"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage",
-      "review_note": "cmd_timeout is a shared downstream configuration key, not debugger control."
-    },
-    {
-      "path": "ucagent/applications/RTL2Spec/src/rtl2spec/verification.py",
-      "markers": [
-        "business_command"
-      ],
-      "batches": [
-        "B08"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage",
-      "review_note": "cmd_timeout is forwarded in resolved downstream launch configuration."
-    },
-    {
       "path": "examples/RandomTC/README.md",
       "markers": ["business_command"],
       "batches": ["B08"],

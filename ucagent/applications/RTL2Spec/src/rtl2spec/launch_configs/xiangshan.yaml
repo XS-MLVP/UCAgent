@@ -6,10 +6,6 @@ rtl2spec:
   mode: run
   export_docs: true
 
-toffee_ut:
-  enabled: false
-  workspace: verification
-
 runtime_options:
   rtl2spec_export_figures: false
 

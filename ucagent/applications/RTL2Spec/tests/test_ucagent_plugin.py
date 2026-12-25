@@ -23,8 +23,10 @@ from ucagent.core.plugins import (
     validate_plugin,
 )
 from ucagent import (
+    Plugin,
     PluginContext,
     PluginError,
+    PluginWorkflow,
 )
 import ucagent
 from ucagent import VerifyAgent, load_runtime_config, to_mcp_tool
@@ -322,17 +324,24 @@ def test_rtl2spec_can_contribute_tools_to_another_application(tmp_path, monkeypa
     """Assemble the ordinary RTL2Spec tool under another application's workflow."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     plugin = get_plugin()
-    applications = ["toffee-ut:ut", "rtl2spec"]
+    caller_root = tmp_path / "caller"
+    caller_root.mkdir()
+    workflow = caller_root / "plan.yaml"
+    workflow.write_text("output: outputs\nmission:\n  name: plan\nstage:\n  - name: plan\n    desc: Plan tests\n"
+                        "    task: [Read the verification plan]\n")
+    caller = Plugin(name="caller", version="1.0", description="Test planner", root=caller_root,
+                    workflows=(PluginWorkflow("plan", workflow),))
+    applications = ["caller:plan", "rtl2spec"]
     agent = VerifyAgent(
         workspace=str(tmp_path / "work"), dut_name="Sbuffer", output="outputs",
-        applications=applications, plugins=[LoadedPlugin(plugin, plugin.name, "test")],
+        applications=applications, plugins=[LoadedPlugin(caller, caller.name, "test"), LoadedPlugin(plugin, plugin.name, "test")],
         no_history=True, no_embed_tools=True,
         cfg_override=[{"common.agent.backend.key_name": "blank"}, {"common.agent.langfuse.enable": False},
                       {"skill.use_skill": False}],
     )
     launch = load_runtime_config(str(tmp_path / "work"))["launch_context"]
     assert launch["applications"] == applications
-    assert launch["workflow_ref"] == "toffee-ut:ut"
+    assert launch["workflow_ref"] == "caller:plan"
     assert agent.stage_manager.stage_index == 0
     tool = next(tool for tool in agent.test_tools if tool.name == "RTL2SpecCommand")
     assert tool.args_schema is RTL2SpecCommandArgs
@@ -340,10 +349,10 @@ def test_rtl2spec_can_contribute_tools_to_another_application(tmp_path, monkeypa
 
 
 @pytest.mark.parametrize("selector,applications", [
-    (None, ["toffee-ut:ut", "rtl2spec"]),
+    (None, ["caller:plan", "rtl2spec"]),
     ("rtl2spec:unknown", ["rtl2spec:unknown"]),
     ("formal:formal", ["rtl2spec:xiangshan-design-document"]),
-    ("formal:formal", ["toffee-ut:ut", "rtl2spec"]),
+    ("formal:formal", ["caller:plan", "rtl2spec"]),
 ])
 def test_factory_requires_known_workflow_ref(tmp_path, runtime_snapshot, selector, applications):
     """Reject missing or unknown launch identity before choosing a tool schema."""

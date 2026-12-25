@@ -1,7 +1,7 @@
 
 # RTL2Spec
 
-面向香山模块生成独立的中文设计文档和验证计划，两者按行为编号关联，共享源码证据和质量报告。通用 Verilog/SystemVerilog 流程可用 GenericBlock 学习如何启动和阅读产物；运行完成后，设计文档、验证计划和专家评审包均保存在任务工作区的输出目录。
+RTL2Spec 是芯片验证流程的文档生成环节。它从通用 Verilog/SystemVerilog 或香山源码提取证据，生成 DVSpec 模型、中文设计文档、验证计划和追溯索引。可以单独运行，也可以由验证应用先调用 RTL2Spec，再根据文档和模型生成测试用例。RTL2Spec 不启动验证任务。
 
 ## 安装
 
@@ -90,7 +90,7 @@ rtl2spec fmagent status
 
 新任务默认通过 FM-Agent 准备预期规格，需要先完成安装和环境准备。不使用 FM-Agent 时，在任务 YAML 中显式设 `fmagent.enabled: false`。已有原生规格时可选择 `fmagent.mode: reuse`；操作和输出目录约束见[参考手册](docs/reference.md#可选自动规格准备)。
 
-五个下游阶段均读取实际发现的 spec/info。进入建模阶段时自动向 `{OUT}/specs/` 原样导出全部发现的 `*_spec.md`，保持原层级、文件名和字节；info 若存在则只留在原生副本中。没有 spec 时创建空目录；不要求正文非空、格式或模块覆盖，不生成占位 spec，也不修订其正文。specs 不纳入中文文档质量签核；不同目录里的同名 spec 可保留在分层输出中，但会阻止后续平铺导出或单元测试接续。完整配置、直接 UCAgent 入口和失败处理见[参考手册](docs/reference.md)。
+五个文档阶段均读取实际发现的 spec/info。进入建模阶段时自动向 `{OUT}/specs/` 原样导出全部发现的 `*_spec.md`，保持原层级、文件名和字节；info 若存在则只留在原生副本中。没有 spec 时创建空目录；不要求正文非空、格式或模块覆盖，不生成占位 spec，也不修订其正文。specs 不纳入中文文档质量签核；不同目录里的同名 spec 可保留在分层输出中，但会阻止后续平铺导出。完整配置、直接 UCAgent 入口和失败处理见[参考手册](docs/reference.md)。
 
 ## 香山 FM-Agent 分析
 
@@ -105,19 +105,21 @@ rtl2spec --config analysis.yaml
 
 ## 轻量文档包导出
 
-默认将 DUT 模型、设计文档、验证计划和双向索引原样平铺到 `<workspace>/<DUT>_Doc/`，规格流程也会带入已有 specs。`rtl2spec.export_docs: false` 关闭这处导出，专家评审包和 ToffeeUT 开关独立。
+默认将模型、设计文档、验证计划、追溯索引和正文插图导出到 `<workspace>/<DUT>_Doc/`，规格流程也会带入已有 specs。`rtl2spec.export_docs: false` 关闭这处导出，不影响工作区中的原件和专家评审包。
 
-仅导出已有文档时，设置 `rtl2spec.mode: reuse`、`rtl2spec.source: ../previous-workspace/outputs`，保持 `toffee_ut.enabled: false`，无需工程、硬件工具或模型环境。可把文档包复制到常规 DUT 样例的 `examples/<DUT>/Doc/`；硬件与验证由用户准备。路径与冲突规则见[参考手册](docs/reference.md#轻量文档包导出)。
+只需导出已有文档时，设置 `rtl2spec.mode: reuse`、`rtl2spec.source: ../previous-workspace/outputs`，保留 `export_docs: true`。无需工程、硬件工具或模型环境。路径与冲突规则见[参考手册](docs/reference.md#轻量文档包导出)。
 
-## 可选接续单元测试
+## 从验证应用调用
 
-在 `rtl2spec --config` 使用的 YAML 中设置 `toffee_ut.enabled: true`；文档生成完成后，入口准备 DUT 包和文档并启动独立的 `toffee-ut:ut`。默认只生成并导出文档。接续前安装 Picker、Toffee 运行依赖和所选仿真器；默认 Verilator，也可经 `runtime_options.ut_simulator` 选择 `vcs` 或 `uvs`。GSim 的 FIRRTL 输入直接使用 `toffee-ut:ut`。旧 UnitTest 工作流不能调用，旧 `unitytest` 配置区块会被启动器拒绝。此接续不会启动 `formal:formal`。
+在验证应用的启动流程中，先调用文档生成入口，成功返回后再准备测试：
 
-`toffee_ut.workspace` 默认是上游工作区内的 `verification`；请选择无既有 DUT 包、准备记录或验证状态的新目录。Generic 继续使用现有 `rtl2spec.json` 的文件顺序、include、宏和参数。香山使用本次生成结果和完整生成器 filelist，不重复调用生成入口。
+```python
+from rtl2spec.launch import generate_documents
 
-复用已有文档并接续验证时，将 `rtl2spec.mode` 改为 `reuse` 并设置 `rtl2spec.source` 为旧输出目录，同时设置 `toffee_ut.enabled: true`。`source` 相对 YAML 解析，只提供文档。硬件仍来自当前工作区的输入工程。此模式跳过整个文档生成流程，无需 FM-Agent 环境。香山分析流程若需要补编译，会使用已配置的顶层 Scala 映射。
+documents = generate_documents("rtl2spec.yaml")
+```
 
-下游 `{DUT}_Doc/` 使用与轻量导出相同的文档选集，按原字节平铺。同名冲突、构建或包检查失败均停止并保留现场。配置隔离、参数支持条件和运行布局见[接续参考](docs/reference.md#单元测试接续)。
+`documents` 是文档目录的绝对路径。调用方核对 DUT 和配置后，按 DVSpec 模型读取验证目标、场景、检查和覆盖要求。调用失败时应停止，不能改用上次的输出。详见[调用示例与交付约定](docs/reference.md#从验证应用调用)。
 
 ## 示例一：通用 RTL（Example: GenericBlock）
 
@@ -160,10 +162,6 @@ rtl2spec:
   output: outputs                     # [本次输出目录]
   mode: run
   export_docs: true
-
-toffee_ut:
-  enabled: false
-  workspace: verification
 
 runtime_options:
   rtl2spec_export_figures: false       # 设为 true 可在专家包中附离线图册
@@ -258,10 +256,6 @@ rtl2spec:
   output: outputs                       # [本次输出目录]
   mode: run
   export_docs: true
-
-toffee_ut:
-  enabled: false
-  workspace: verification
 
 runtime_options:
   rtl2spec_export_figures: false       # 设为 true 可在专家包中附离线图册
@@ -376,7 +370,7 @@ RTL2Spec 按 [DVSpec](../DVSpec/README.md) 生成设计文档、验证计划、�
 | `evidence/` | RTL、精确端口清单、输入基线；`ports.md` 提供端口明细骨架 |
 | `logs/` | 工具调用和阶段耗时 |
 
-先读设计文档，再按行为编号对照验证计划，最后查看质量报告与验收记录。文档验收检查结构、引用和证据一致性；计划中的目标与分档不代表硬件验证已通过或已命中。启用单元测试接续后，实际测试结果另见验证工作区的 `ut_project/results/`；常见报错与修复入口见[工具参考](docs/reference.md#常见问题)。
+先读设计文档，再按行为编号对照验证计划，最后查看质量报告与验收记录。文档验收检查结构、引用和证据一致性；计划中的目标与分档不代表硬件验证已通过或已命中。常见报错与修复入口见[工具参考](docs/reference.md#常见问题)。
 
 可选 Skill 辅助辨别接口事务、把行为转成检查点，以及绘制有证据的图解；关闭 Skill 不改变验收标准。设计文档直接显示本地 SVG，单独复制 Markdown 时请带上同目录的 `diagrams/`。需要按图号浏览并取得独立图源时，启用[离线图册](docs/reference.md#离线图册)。
 
