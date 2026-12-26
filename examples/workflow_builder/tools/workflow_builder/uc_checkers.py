@@ -2847,6 +2847,32 @@ class WorkflowGuideDocSpecChecker(WorkflowBuildConfigChecker):
         return True, {"message": "GuideDoc specs passed", "spec_count": len(specs)}
 
 
+def _dependency_errors(manifest):
+    """Check the same dependency declarations at planning and delivery."""
+    stdlib = {name.casefold() for name in sys.stdlib_module_names}
+    errors = []
+    for key, required in (("required_python_dependencies", {"package"}),
+                          ("required_system_dependencies", {"name", "install"})):
+        items = manifest.get(key)
+        if not isinstance(items, list):
+            errors.append(f"{key} must be a list")
+            continue
+        for index, item in enumerate(items):
+            path = f"{key}[{index}]"
+            if not isinstance(item, dict):
+                errors.append(f"{path} must be a mapping")
+                continue
+            if unknown := item.keys() - required - {"version", "purpose"}:
+                errors.append(f"{path} has unknown fields: {sorted(unknown, key=str)}")
+            for field in sorted(required | item.keys(), key=str):
+                if not isinstance(item.get(field), str) or not item[field].strip():
+                    errors.append(f"{path}.{field} must be nonempty text")
+            name = item.get("package")
+            if isinstance(name, str) and name.strip().casefold() in stdlib:
+                errors.append(f"{path} contains a Python standard-library module: {name}")
+    return errors
+
+
 class WorkflowRequirementCoverageChecker(WorkflowBuildConfigChecker):
     """Validate requirement extraction and final generated-workflow coverage."""
 
@@ -3090,25 +3116,7 @@ class WorkflowRequirementCoverageChecker(WorkflowBuildConfigChecker):
         minimums = manifest.get("minimum_counts", {})
         if "minimum_counts" not in manifest or not isinstance(minimums, dict):
             metadata_missing.append("minimum_counts")
-        dependency_errors = []
-        for key in ("required_python_dependencies", "required_system_dependencies"):
-            if key not in manifest or not isinstance(manifest.get(key), list):
-                dependency_errors.append(f"{key} must be a list")
-        stdlib_dependencies = []
-        stdlib_names = {name.casefold() for name in getattr(sys, "stdlib_module_names", set())}
-        for item in manifest.get("required_python_dependencies", []):
-            name = (
-                item.get("package") or item.get("name")
-                if isinstance(item, dict)
-                else item
-            )
-            if isinstance(name, str) and name.casefold() in stdlib_names:
-                stdlib_dependencies.append(name)
-        if stdlib_dependencies:
-            dependency_errors.append(
-                "required_python_dependencies contains Python standard-library modules: "
-                + ", ".join(stdlib_dependencies)
-            )
+        dependency_errors = _dependency_errors(manifest)
         count_failures = {}
         if isinstance(minimums, dict):
             for key, expected in minimums.items():
@@ -3953,25 +3961,20 @@ class WorkflowDependencyChecker(WorkflowBuildConfigChecker):
             line.strip() for line in text.splitlines()
             if line.strip() and not line.lstrip().startswith("#")
         ]
+        if errors := _dependency_errors(manifest):
+            return False, {"error": "Invalid dependency declarations", "dependency_errors": errors}
         python_missing = []
-        for item in manifest.get("required_python_dependencies", []):
-            name = item.get("package") or item.get("name") if isinstance(item, dict) else item
-            if isinstance(name, str) and not any(
+        for item in manifest["required_python_dependencies"]:
+            name = item["package"]
+            if not any(
                 re.match(rf"^{re.escape(name)}(?:\[.*?\])?(?:[<>=!~].*)?$", line, re.IGNORECASE)
                 for line in package_lines
             ):
                 python_missing.append(name)
         system_missing = []
-        for item in manifest.get("required_system_dependencies", []):
-            if isinstance(item, dict):
-                name = item.get("name")
-                install = item.get("install") or item.get("installation")
-            else:
-                name, install = item, None
-            missing_parts = [
-                value for value in (name, install)
-                if isinstance(value, str) and value and value not in text
-            ]
+        for item in manifest["required_system_dependencies"]:
+            name = item["name"]
+            missing_parts = [value for value in (name, item["install"]) if value not in text]
             if missing_parts:
                 system_missing.append({"dependency": name, "missing_text": missing_parts})
         if python_missing or system_missing:

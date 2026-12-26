@@ -25,6 +25,7 @@ MONITORED_FILES = (
     "wfgen/workflow_build.yaml",
     "wfgen/requirements_manifest.yaml",
     "wfgen/workflow_implementation_plan.md",
+    "wfgen/mcp_baseline_evidence.yaml",
     "eval/applied_changes.json",
     "eval/incremental_report.json",
 )
@@ -70,7 +71,7 @@ def _metadata(path: Path, relative: str) -> dict[str, Any]:
 
 
 def monitored_file_catalog(workspace: Path) -> list[dict[str, Any]]:
-    """Return metadata for the exact six design files exposed by the console."""
+    """Return metadata for the design files exposed by the console."""
     files = []
     for relative in MONITORED_FILES:
         metadata = _metadata(workspace / relative, relative)

@@ -954,13 +954,13 @@ function smokeSelectionViewHtml(artifact) {
 
 function mcpBaselineViewHtml(artifact) {
   const view = artifact.view_model || {};
-  const tools = view.tools || [];
+  const tools = view.configured_generated_tools || [];
   const calls = view.mcp_result?.calls || [];
   const callByName = Object.fromEntries(calls.map(call => [call.name, call]));
-  return `${structureIssuesHtml(artifact)}<div class="evidence-header ${escapeHtml(view.status || "unknown")}"><div><span>${escapeHtml(view.stage || "MCP 基线")}</span><h2>${escapeHtml(view.status || "unknown")}</h2></div><dl><dt>生成时间</dt><dd>${escapeHtml(view.generated_at || "")}</dd><dt>结果日志</dt><dd>${escapeHtml(view.mcp_result?.result_log || view.result_log || "")}</dd></dl></div>
+  return `${structureIssuesHtml(artifact)}<div class="evidence-header ${escapeHtml(view.status || "unknown")}"><div><span>${escapeHtml(view.stage || "MCP 基线")}</span><h2>${escapeHtml(view.status || "unknown")}</h2></div><dl><dt>生成时间</dt><dd>${escapeHtml(view.generated_at || "")}</dd><dt>直接测试日志</dt><dd>${escapeHtml(view.direct_log || "")}</dd><dt>结果日志</dt><dd>${escapeHtml(view.result_log || "")}</dd><dt>服务日志</dt><dd>${escapeHtml(view.service_log || "")}</dd></dl></div>
     <section class="planning-panel"><h3>工具调用矩阵</h3><div class="data-table"><div class="data-row heading"><span>工具</span><span>Direct</span><span>MCP</span></div>${tools.map(tool => `<div class="data-row"><strong>${escapeHtml(tool.name || "")}</strong><span class="status-text ${escapeHtml(tool.direct_result?.status || "unknown")}">${escapeHtml(tool.direct_result?.status || "unknown")}</span><span class="status-text ${escapeHtml(callByName[tool.name]?.status || "missing")}">${escapeHtml(callByName[tool.name]?.status || "missing")}</span></div>`).join("")}</div></section>
     <section class="planning-panel split-contract"><div><h3>服务生命周期</h3>${structuredValueHtml(view.service_lifecycle || {})}</div><div><h3>测试后静态检查</h3>${structuredValueHtml(view.post_mcp_static_check || {})}</div></section>
-    <section class="planning-panel"><h3>失败摘要</h3>${(view.failure_summary || []).length ? structuredValueHtml(view.failure_summary) : `<div class="no-failures"><i data-lucide="circle-check"></i><span>没有失败记录${view.summary_note ? `<small>${escapeHtml(view.summary_note)}</small>` : ""}</span></div>`}</section>`;
+    <section class="planning-panel"><h3>失败摘要</h3>${(view.failure_summary || []).length ? structuredValueHtml(view.failure_summary) : `<div class="no-failures"><i data-lucide="circle-check"></i><span>${view.failure_summary ? "没有失败记录" : "缺少有效的失败摘要"}</span></div>`}</section>`;
 }
 
 function guidedocSchemaViewHtml(artifact) {

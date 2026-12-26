@@ -66,7 +66,7 @@ stage:
   task:
   - 第1步（必须首先执行）：只调用 ReadTextFile 读取 {DESC_FILE}；它是唯一需求入口。在成功读取前禁止读取其他参考文档、搜索、测试或 Check。
   - 第2步：读取 guide_doc/stages/00_extract_requirements_and_plan.md，严格按其中的最小通过版本、完整示例、输入路径规则和常见问题处理流程执行；随后用 PathList(path='{TEST_INPUT_DIR}', depth=-1) 枚举示例输入并用 GetFileInfo 建立完整路径、类型和大小清单，禁止调用不存在的 ListFiles。只全文读取运行契约要求的文本文件、示例入口和直接引用文件；知识库、大型文本、素材说明和代码按相关性每批最多 2 个文件读取并立即记录摘要，禁止为建立清单而全文读取全部输入。
-  - 第3步：创建 {WFGEN_DIR}/requirements_manifest.yaml、{WFGEN_DIR}/input_example_manifest.yaml 和 {WFGEN_DIR}/workflow_implementation_plan.md。requirements_manifest 的每个 required_stages 条目必须同时写精确 name、非空 label 和具体 config；标准、评估、增量阶段分别绑定 config.yaml、eval.yaml、config/inc.yaml，config 必须逐字匹配 required_configs 中已声明的具体文件，禁止省略后依赖 config.yaml 默认值。计划必须把用户需求扩展成可实施的工程设计而不是复述原文：每个 required_stage 使用精确英文名三级标题并至少写 200 个有效字符；每个 required_tool、固定基础设施 run_command_tool 与 required_checker 使用精确名称三级标题并至少 300 个有效正文字符。组件正文内部禁止再使用二级至六级标题，解析器从当前组件标题读取到下一个二级至六级标题为止，否则会在子标题处截断；内部结构统一使用加粗行内标记。Checker 正文必须逐字出现“使用阶段、检查对象、检查内容或验证内容、通过条件、失败条件、实现文件或入口类或 do_check、关键分支或判定流程或检查流程、异常或错误处理或失败传播、测试或 fixture 或回归、扩展点或调整方式或可配置”。“关键判定分支”不等于连续的“关键分支”，不得用它替代必需标记。Python 标准库不得列入 required_python_dependencies。
+  - 第3步：创建 {WFGEN_DIR}/requirements_manifest.yaml、{WFGEN_DIR}/input_example_manifest.yaml 和 {WFGEN_DIR}/workflow_implementation_plan.md。requirements_manifest 的每个 required_stages 条目必须同时写精确 name、非空 label 和具体 config；标准、评估、增量阶段分别绑定 config.yaml、eval.yaml、config/inc.yaml，config 必须逐字匹配 required_configs 中已声明的具体文件，禁止省略后依赖 config.yaml 默认值。计划必须把用户需求扩展成可实施的工程设计而不是复述原文：每个 required_stage 使用精确英文名三级标题并至少写 200 个有效字符；每个 required_tool、固定基础设施 run_command_tool 与 required_checker 使用精确名称三级标题并至少 300 个有效正文字符。组件正文内部禁止再使用二级至六级标题，解析器从当前组件标题读取到下一个二级至六级标题为止，否则会在子标题处截断；内部结构统一使用加粗行内标记。Checker 正文必须逐字出现“使用阶段、检查对象、检查内容或验证内容、通过条件、失败条件、实现文件或入口类或 do_check、关键分支或判定流程或检查流程、异常或错误处理或失败传播、测试或 fixture 或回归、扩展点或调整方式或可配置”。“关键判定分支”不等于连续的“关键分支”，不得用它替代必需标记。Python 标准库不得列入 required_python_dependencies。Python 依赖逐项填写 package，系统依赖逐项填写 name 和 install，可选文本字段为 version 和 purpose。
   - 第4步：严格仿照阶段指导中的 workflow_implementation_plan.md 最小可通过示例，对每个 manifest 阶段、工具和 Checker 逐项完成标题边界、有效字符数和精确标记自审；全部架构正文最终定稿后，才调用 WorkflowPlanAppender 为 extract_requirements_and_plan 追加包含五个必需三级标题的 Stage 00 记录。Appender 生成的 SHA256 覆盖此前全部字节，追加后禁止修改记录之前的任何正文，也禁止手填或替换摘要。在三份产物齐全且追加成功前禁止 Check，也不得创建 workflow_build.yaml 或 Checker 源码。
   - 第5步：运行本阶段 Check，读取并处理全部结构化结果；通过后用 SetCurrentStageJournal 记录需求数量、输入语义、示例来源、规划路径和 Checker 证据，再 Complete。
   reference_files:
@@ -476,15 +476,14 @@ stage:
   - 第2步：确认测试职责属于当前构建 Agent：必须验证工具后再交付给未来运行生成工作流的 Agent，不能把验证责任留给下一层。
   - 第2.1步【硬性约束】：本阶段严禁在 {TEST_WORKFLOW_ROOT} 下启动任何 TUI 会话（禁止 make run_tui、make run、make tmux
     或任何 --ui tui 参数）。子 UCAgent 必须由 Check 工具或 make test_mcp 通过受管 Console 启动。由测试脚本控制标准输入并确认停机。
-  - 第3步：使用 Check 工具触发本阶段的 checker（checker 内部会自动执行 make test_mcp，启动子 UCAgent MCP Server
-    并完成 list_tools 和 call_tool 验证）。如果 Check 不可用，才允许手动运行 make test_mcp，但仍禁止 TUI。
+  - 第3步：使用 WorkflowCommandRunner(workflow_root='{TEST_WORKFLOW_ROOT}', command='make test_mcp') 启动子 UCAgent MCP Server，验证 list_tools 和 call_tool。
   - 第4步：使用 ReadTextFile 读取 {TEST_WORKFLOW_ROOT}/output/mcp_test_result.log，确认 list_tools 以及 config.yaml 中当前所有启用的
     GeneratedTools 均有对应的 MCP call PASS；不得写死工具数量或适配器类名。
-  - 第3.1步：读取 checker 返回的 direct/MCP 结果和真实日志后，创建 {WFGEN_DIR}/mcp_baseline_evidence.yaml，记录已测工具名、direct 结果、MCP 结果、日志路径、失败摘要和生成时间；该文件是后续 smoke 基线阶段的确定引用，不能只写 passed 布尔值。
   - 第5步：使用 ReadTextFile 读取 {TEST_WORKFLOW_ROOT}/.workflow/logs/tool_mcp_run.log，确认请求确实进入子
     UCAgent，并确认子 UCAgent 收到 stop 后退出，任务已经停机。
-  - 第6步：MCP 测试完成后再次运行 make check，确认没有残留只读权限、端口占用或运行中子 UCAgent。
-  - 第7步：如果测试失败，必须根据两个日志修复 adapter、注册、启动参数或工具实现，然后重新运行 Check（或 make test_mcp）和 make check，直到通过。
+  - 第6步：MCP 测试完成后通过 WorkflowCommandRunner 运行 make check，读取 .workflow/logs/tool_direct_run.log，确认没有残留只读权限、端口占用或运行中子 UCAgent。
+  - 按 guide_doc/stages/08_verify_generated_tools_through_mcp.md 的完整示例，用本轮直接测试、MCP 调用、停机和静态检查的实际结果创建 {WFGEN_DIR}/mcp_baseline_evidence.yaml，记录日志路径、失败摘要和生成时间。
+  - 第7步：如果测试失败，必须根据两个日志修复 adapter、注册、启动参数或工具实现，然后通过 WorkflowCommandRunner 重新运行 make test_mcp 和 make check，按实测结果更新摘要。
   - 在首次调用 Check 之前，必须先完成本阶段业务工作并通过独立命令取得真实验证证据，再调用 WorkflowPlanAppender(plan_path='{WFGEN_DIR}/workflow_implementation_plan.md', stage_name='verify_generated_tools_through_mcp', stage_record='<包含五个必需三级标题且正文充分的本阶段记录>') 追加规划；追加成功后禁止再修改前序记录或当前记录，随后才允许调用 Check。禁止用 EditTextFile 的 write/replace 模式覆盖规划。
   - 第8步：使用 SetCurrentStageJournal 记录 MCP 工具发现、全部当前启用工具调用、退出清理和测试后 make check 的结果。
   - 第9步：使用 Complete 工具完成阶段。
@@ -495,8 +494,7 @@ stage:
   - '{TEST_WORKFLOW_ROOT}/.workflow/tool_tests/run_mcp_tests.py'
   - '{TEST_WORKFLOW_ROOT}/tools/mcp_adapters.py'
   - '{TEST_WORKFLOW_ROOT}/Makefile'
-  # The checker creates and then validates the MCP logs. Declaring either log as
-  # a stage output would block the checker before it can run make test_mcp.
+  # Check reruns the tests. The stage keeps the summary, not mutable test logs.
   output_files:
   - '{WFGEN_DIR}/workflow_implementation_plan.md'
   - '{WFGEN_DIR}/mcp_baseline_evidence.yaml'
