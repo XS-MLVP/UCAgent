@@ -87,7 +87,7 @@ class ManagementPolicy(StrictContract):
     file_browser_roots: list[str | dict[str, str]] = Field(default_factory=list)
     resources: dict[str, int] = Field(default_factory=dict)
     workspace_roots: list[str] = Field(default_factory=list)
-    max_parallel_supers: int = Field(default=2, ge=1, le=32)
+    max_parallel_supers: int = Field(default=10, ge=1, le=32)
     max_runs_per_request: int = Field(default=12, ge=1, le=1000)
     max_task_count: int = Field(default=100, ge=1)
 

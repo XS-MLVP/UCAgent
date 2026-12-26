@@ -111,7 +111,7 @@ services:
 # are inherited by workers before their selected task file is applied.
 management:
   max_task_count: 100
-  max_parallel_supers: 5
+  max_parallel_supers: 10
   max_runs_per_request: 30
   resources: {}
   workspace_roots: []  # management root plus saved source roots or initial launch cwd

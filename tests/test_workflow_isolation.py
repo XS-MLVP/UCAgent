@@ -68,6 +68,27 @@ def test_catalog_intersection_does_not_reopen_a_disjoint_session():
     assert WorkflowCatalog(cfg, allowed_workflows=[]).resolve("toffee-ut:ut").ref == "toffee-ut:ut"
 
 
+def test_default_global_super_capacity(tmp_path, monkeypatch):
+    """The shipped policy admits ten Supers in a session and queues the next one."""
+    from ucagent.core.orchestration.session_contracts import load_global_settings
+    from ucagent.runtime.management.service import WorkflowAdmission
+    from ucagent.runtime.task_queue import TaskQueue
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    options = parse_launch_options(get_args(["global", "--root", str(tmp_path), "--ui", "tui"]))
+    prepared, _, _ = prepare_launch(LaunchRequest(**options))
+    cfg = prepared.cfg
+    request = {"agent_role": "super", "owner_session_id": "session",
+               "execution_policy": load_global_settings(cfg).execution_policy()}
+    WorkflowAdmission(tmp_path, cfg).apply_policy(request)
+    running = [{**request, "task_id": f"task-{i}", "process_status": "running"} for i in range(1, 10)]
+    assert TaskQueue.capacity(running, request)
+    running.append({**request, "task_id": "task-10", "process_status": "preparing"})
+    assert not TaskQueue.capacity(running, request)
+    assert TaskQueue.capacity(running, {**request, "owner_session_id": "other"})
+
+
 def test_session_limits_are_bounded_without_changing_root_limits(tmp_path):
     from ucagent.core.orchestration.session_contracts import load_global_settings
     from ucagent.runtime.management.service import WorkflowAdmission

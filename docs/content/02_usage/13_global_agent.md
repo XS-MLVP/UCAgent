@@ -55,7 +55,7 @@ Global 请求 Master 准备并执行任务，你可以在右侧边栏选中任�
 management:
   workspace_roots: []
   resources: {simulator: 1}
-  max_parallel_supers: 5
+  max_parallel_supers: 10
   max_runs_per_request: 30
   catalog:
     application_selectors: []
@@ -85,7 +85,7 @@ global:
 - `management.profiles` 是操作者定义的启动参数。Global 选择名称，不提供任意 shell、argv 或配置覆盖。目录查询不会返回 profile 的秘密配置值。
 - Global 依次检查 `management.target_configs[workflow]`、所选 profile 的 `config`、`management.task_config`、已绑定的项目文件，只使用首个声明的文件。`--start SOURCE` 搭配的 `--output`、`--skills`、`--no-skills` 和 `--skill-path` 只作用于首个任务。
 - `super.execution.embed_tools: auto` 按后端能力启用嵌入工具，`"off"` 显式关闭。需要 MCP 时监听本机动态分配的端口。
-- `max_parallel_supers` 限制同时准备或执行的 Super；profile 的 `super.delegation.max_parallel_subs` 限制该 Super 的 Sub 数量。
+- 默认情况下，每个 Global 会话最多可同时准备或执行 10 个 Super。可通过 `management.max_parallel_supers` 调整上限。Profile 的 `super.delegation.max_parallel_subs` 限制该 Super 的 Sub 数量。
 - profile 的 `resources` 消耗同名容量。例如 simulator 容量为 1 时，申请它的 Single 和 Multi 任务串行执行。
 - `max_runs_per_request` 限制一个用户请求及其结果触发的后续启动，重试也消耗预算。`max_attempts` 限制失败序列中初次执行与重试的总次数；主动取消不作为失败计数，重连不消耗启动预算，原地续跑不会清零失败消耗。
 - 管理根默认为启动目录下的 `workspace/`，命令行用 `--root DIR` 指定，Make 用 `WORKSPACE` 指定。管理根保存运行状态，与 DUT 源码位置分开。默认搜索管理根和首次启动目录。非空 `management.workspace_roots` 可替换额外来源根列表，配置中的相对路径按管理根解析。
