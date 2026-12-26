@@ -726,7 +726,8 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
             source=req["source_workspace"], dut=req["dut_name"], task_name=req.get("task_name"),
             options=req.get("preparation", {}), inputs=inputs,
             timeout=req.get("preparation_timeout", 900), progress=progress,
-            launch={key: req[key] for key in ("applications", "application_sources", "config") if req.get(key)},
+            launch={key: req[key] for key in ("applications", "application_sources", "config")
+                    if key in req and (key == "applications" or req[key])},
             source_config=req.get("source_config"),
             excluded_paths=excluded, source_manifest=req.get("source_manifest"),
             selected_paths=req.get("source_files"), source_categories=req.get("source_categories"), log_path=log_path)

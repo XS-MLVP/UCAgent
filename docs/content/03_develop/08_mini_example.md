@@ -17,11 +17,11 @@ examples/MiniWorkflow/
 └── Makefile
 ```
 
-`mini.yaml` 中的 `applications: []` 让任务直接使用框架，`output: documents` 指定产物目录。Makefile 使用 `output/` 作为工作区，因此产物默认位于 `examples/MiniWorkflow/output/documents/`。需要更改产物目录时，可在 `ARGS` 中加 `--output <name>`。
+`mini.yaml` 中的 `applications: []` 让任务直接使用框架，`output: documents` 指定产物目录。Makefile 使用 `output/` 作为管理根，第一次运行时产物默认位于 `examples/MiniWorkflow/output/task-1@Calculator@ucagent@yaml/documents/`。需要更改产物目录时，可在 `ARGS` 中加 `--output <name>`。
 
 ## 2. 运行
 
-完成[源码安装](../01_start/00_installation.md#路径-b源码安装)，激活虚拟环境，沿用[开发入门](01_quick_start.md)中配置好的 OpenCode。下面从仓库根目录运行。`make test` 用 pytest 检查阶段装配和 Markdown 格式；`make run` 保留 `output/` 和已有进度，仅在 `output/Calculator/` 不存在时复制输入。
+完成[源码安装](../01_start/00_installation.md#路径-b源码安装)，激活虚拟环境，沿用[开发入门](01_quick_start.md)中配置好的 OpenCode。下面从仓库根目录运行。`make test` 用 pytest 检查阶段装配和 Markdown 格式；`make run` 每次创建新任务。续跑用 `ucagent resume task-1 --root output`。
 
 ```bash
 python -m pip install pytest
@@ -33,12 +33,10 @@ make run ARGS="--backend opencode --loop"
 如果要通过 [LangChain 直连模型](../02_usage/01_direct.md#1-配置模型)，把 `--backend opencode` 换成 `--backend langchain`。Makefile 复制 Calculator 资料，设置 Python 导入路径并启动 UCAgent。下面是手动启动的等效命令，在 `examples/MiniWorkflow/` 的空工作区上使用，和 `make run` 二选一：
 
 ```bash
-mkdir -p output/Calculator
-cp Calculator/README.md output/Calculator/
-PYTHONPATH=. python3 ../../ucagent.py run --standalone ./output/ --dut Calculator \
+PYTHONPATH=. python3 ../../ucagent.py run ./Calculator --root ./output \
   --config ./mini.yaml \
   --guide-doc-path ./guide_doc/ \
-  -s -hm --ui tui --backend opencode --loop
+  --stream --ui tui --backend opencode --loop
 ```
 
 省略 `--loop` 时，可在 TUI 中输入 `loop` 开始。`PYTHONPATH=.` 用于导入当前目录的 `my_tools` 和 `my_checkers`，Makefile 会自动加入该路径。
@@ -74,8 +72,8 @@ make run ARGS="--mcp full --backend=codex"
 ## 4. 查看结果
 
 ```bash
-cat output/documents/Calculator_analysis.md
-cat output/documents/Calculator_documentation.md
+cat output/task-1@Calculator@ucagent@yaml/documents/Calculator_analysis.md
+cat output/task-1@Calculator@ucagent@yaml/documents/Calculator_documentation.md
 ```
 
 本例的字数按中文字符与英文单词的总和计算；各阶段的通过范围由 `mini.yaml` 中的 Checker 参数指定。

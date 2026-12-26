@@ -52,8 +52,8 @@ ucagent global --backend opencode --ui tui
 在浏览器中查看 single 任务，可以选择以下入口：
 
 - **Agent 仪表盘**：启动时加 `--cmd-api`，或在 Console/TUI 运行 `cmd_api_start`，即可查看进度、管理文件和审核阶段。默认地址是 `http://127.0.0.1:8765`，端口占用时可能顺延。按启动输出访问，或用 `cmd_api_status` 查 `endpoint.url`。
-- **`--ui web`**：在浏览器里操作托管的终端会话，默认从 `localhost:8000` 开始。single 要显示交互界面，搭配 `--ui tui` 或 `--ui console`。
-- **`--web-terminal`**：让浏览器和本地终端共用交互界面，默认在 `localhost` 上从 `8000` 起选择可用端口。single 中要搭配 `--ui tui` 或 `--ui console`，否则即使能打开页面也没有交互界面接收命令。
+- **`--ui web`** 在浏览器中打开 Console。每次启动只选择一种 `--ui` 模式。
+- **`--web-terminal`** 开启浏览器终端。需要同时在本地操作时，搭配 `--ui tui` 或 `--ui console`。
 
 各参数细节见[参数说明](../02_usage/03_option.md)。
 

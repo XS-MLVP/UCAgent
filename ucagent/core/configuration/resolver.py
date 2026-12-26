@@ -30,7 +30,7 @@ def validate_defaults(policy):
         except ValueError as error:
             raise ValueError(f"management.file_browser_roots: {error}") from None
     defaults = policy.task_defaults
-    known = set(FrameworkSettings.model_fields) - {"deployment", "services", "init_cmds", "plugin", "history"}
+    known = set(FrameworkSettings.model_fields) - {"deployment", "services", "init_cmds", "plugin"}
     extra = defaults.keys() - known - {"common", "single", "multi", "output", "applications"}
     if extra:
         raise ValueError("Unknown management.task_defaults fields: " + ", ".join(sorted(extra)))

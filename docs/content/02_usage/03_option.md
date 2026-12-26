@@ -9,7 +9,6 @@
 | --- | --- |
 | `run SOURCE` / `plan SOURCE` | 运行工作流，或仅预览 JSON 而不分配任务。目录名默认用作 DUT 名，发行默认工作流为 `toffee-ut:ut`。 |
 | `run ARCHIVE --dut NAME` | 解压本地或 HTTP(S) 的 `.tar.gz` 归档，省略 `--root`。 |
-| `run --standalone PATH --dut NAME` | 直接使用工作区。需要应用时显式指定。 |
 | `global` / `master [ROOT]` | 打开 [Global 会话](13_global_agent.md)或 [Web Master](07_web_master.md)。 |
 | `tasks` / `attach TASK` / `attach --path PATH` | 列出任务编号，接入当前执行或浏览保存状态。 |
 | `pause TASK` / `continue TASK` | 暂停或继续仍在运行的执行。 |
@@ -29,7 +28,7 @@
 ucagent plan Adder --app toffee-ut
 ucagent run Adder --app toffee-ut:ut --ui tui --mcp full
 ucagent run Adder --app toffee-ut --multi --no-skills --loop
-ucagent run --standalone ./work --dut Example --config job.yaml
+ucagent run ./Example --root ./work --config job.yaml
 ucagent global --start Adder --single
 ucagent global --message "List tasks" --once
 ucagent master
@@ -41,7 +40,7 @@ ucagent config explain skill.enabled --role single
 
 ## 如何判断配置是否生效
 
-帮助和下表中的 `--[no-]skills` 表示两种互斥写法。输入 `--skills` 开启，输入 `--no-skills` 关闭，省略则继承配置。工作流默认开启技能。其他成对开关遵循同一规则。Global 的 Single 专属选项仅用于 `--start SOURCE --single` 指定的首个任务。`--once`、`--overwrite-template` 等一次性操作仅在本次明确请求时执行。
+帮助和下表中的 `--[no-]skills` 表示两种互斥写法。输入 `--skills` 开启，输入 `--no-skills` 关闭，省略则继承配置。工作流默认开启技能。其他成对开关遵循同一规则。Global 的 Single 专属选项仅用于 `--start SOURCE --single` 指定的首个任务。`--once` 等一次性操作仅在本次明确请求时执行。
 
 | 设置 | Web Launch | Global | 任务 TUI |
 | --- | --- | --- | --- |
@@ -66,7 +65,6 @@ ucagent config explain common.agent.cli_backend.extra_args --role single
 
 | 参数 | 适用命令 | 功能 |
 | --- | --- | --- |
-| `--standalone PATH` | run, plan | 直接使用工作区，须提供 `--dut`，省略 SOURCE 和 `--root` |
 | `--root DIR` | run, plan, global, resume, attach, tasks, pause, continue, stop, cancel, delete, config | 管理根目录，默认 ./workspace |
 | `--dut NAME` | run, plan, global | 指定 DUT 名，默认使用输入目录名 |
 | `--app ID[:FLOW]` | run, plan, global, config | 选择应用或工作流，可重复 |
@@ -120,9 +118,7 @@ ucagent config explain common.agent.cli_backend.extra_args --role single
 | `--unskip N` | run, plan | 启用指定阶段 |
 | `--ref [N:]FILES` | run, plan | 按阶段添加逗号分隔的文件，可重复。默认第 0 阶段，`--ref=-1:FILE` 用于全部阶段 |
 | `--protect PATH` | run, plan, global | 保护工作区路径，每个路径传一次 |
-| `--[no-]history` | run, plan | 启用或关闭独立工作区的历史记录 |
-| `--overwrite-template` | run, plan | 仅本次覆盖独立工作区模板 |
-| `--template-dir DIR` | run, plan | 指定独立工作区模板目录 |
+| `--template-dir DIR` | run, plan | 指定任务模板目录 |
 | `--template-values FILE` | run, plan, global | 从文件提供模板变量 |
 | `--gen-instruct-file FILE` | run, plan, global | 在工作区内生成指令文件 |
 | `--ex-tools TOOLS` | run, plan, global | 加载附加工具 |
@@ -168,7 +164,7 @@ ucagent config explain common.agent.cli_backend.extra_args --role single
 
 | 参数 | 适用命令 | 功能 |
 | --- | --- | --- |
-| `--path PATH` | attach | 直接打开任务目录或 Global 根目录，与任务编号和 `--root` 互斥 |
+| `--path PATH` | attach, plan, resume | 指定编号任务目录用于接入、预览或续跑。仅 attach 还可指定 Global 根目录。省略 TASK 和 `--root`。 |
 | `--sub ID` | attach | 选择 Super 下的 Sub |
 | `--execution ID` | attach | 按客户端编号选择历史执行 |
 | `--attempt N` | attach | 选择 Sub 尝试，从 1 开始，须同时指定 `--sub` 和 `--execution` |

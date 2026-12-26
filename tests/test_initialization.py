@@ -1,5 +1,6 @@
 """CLI and Python startup contracts, including validation, ordering and cleanup."""
 
+from master_workspace_fixture import yaml_worker_args
 from ucagent.launcher.plan import LaunchRequest
 import argparse
 import json
@@ -32,7 +33,7 @@ def argument_contract():
         return original(parser, *args, **kwargs)
 
     with mock.patch.object(argparse.ArgumentParser, "parse_args", capture):
-        parse_arguments("run", "--standalone", "workspace", "--dut", "DUT")
+        parse_arguments("run", "DUT", "--root", "workspace", "--dut", "DUT")
     return {
         action.option_strings[0] if action.option_strings else action.dest: {
             "options": action.option_strings,
@@ -62,14 +63,14 @@ def test_skill_explicitness(options, enabled):
     assert parse_arguments("run", "dut", *options).use_skill is enabled
 
 
-@pytest.mark.parametrize("flag", ["skills", "loop", "history", "cmd-api", "log", "stream", "force-todo",
+@pytest.mark.parametrize("flag", ["skills", "loop", "cmd-api", "log", "stream", "force-todo",
                                   "todo-tools", "context-tools", "web-terminal", "exit-on-completion"])
 def test_reject_contradictory_switches(flag):
     """Both conflicting orders must fail instead of selecting the last value."""
     pair = ["--" + flag, "--no-" + flag]
     for arguments in (pair, pair[::-1]):
         with pytest.raises(SystemExit) as error:
-            parse_arguments("run", "--standalone", ".", "--dut", "DUT", *arguments)
+            parse_arguments("run", "DUT", "--root", ".", "--dut", "DUT", *arguments)
         assert error.value.code == 2
 
 
@@ -101,7 +102,7 @@ def test_embedding_mode(value):
 def test_invalid_interaction_choice_is_rejected():
     """Invalid choices fail at the parser boundary."""
     with pytest.raises(SystemExit) as error:
-        parse_arguments("run", "--standalone", "workspace", "--dut", "DUT", "--interaction-mode", "invalid")
+        parse_arguments("run", "DUT", "--root", "workspace", "--dut", "DUT", "--interaction-mode", "invalid")
     assert error.value.code == 2
 
 
@@ -128,7 +129,7 @@ def test_startup_modes_preserve_initial_command_order(tmp_path, cli_runtime, opt
     """Services start before ordered user commands and configuration commands."""
     config = tmp_path / "launch.yaml"
     config.write_text(yaml.safe_dump({'applications': [], 'common': {'agent': {'backend': {'key_name': 'langchain'}}}}))
-    with mock.patch("sys.argv", ["ucagent", "run", "--standalone", str(tmp_path), "--dut", "DUT", "--config", str(config),
+    with mock.patch("sys.argv", ["ucagent", *yaml_worker_args(tmp_path), "--config", str(config),
         *options, "--icmd", "pwd", "--icmd", "status"]), \
          mock.patch("ucagent.core.agent.execution.VerifyAgent") as factory, \
          mock.patch("ucagent.interfaces.terminal.tui.enter_tui", return_value="") as tui_entry:
@@ -163,7 +164,7 @@ def test_failed_service_start_stops_startup_and_shuts_down(tmp_path, cli_runtime
     dut_source = tmp_path / "DUT"
     dut_source.mkdir()
     (dut_source / "DUT.v").write_text("module DUT; endmodule\n", encoding="utf-8")
-    with mock.patch("sys.argv", ["ucagent", "run", "--standalone", str(tmp_path), "--dut", "DUT", "--mcp", "full"]), \
+    with mock.patch("sys.argv", ["ucagent", "run", str(tmp_path / "DUT"), "--root", str(tmp_path), "--dut", "DUT", "--mcp", "full"]), \
          mock.patch("ucagent.core.agent.execution.VerifyAgent"):
         cli_runtime.services.start_mcp.return_value = {"ok": False, "message": "listener failed"}
         with pytest.raises(RuntimeError, match="listener failed"):
@@ -230,7 +231,7 @@ def test_grouped_help_covers_public_options_and_hides_internal_transport():
 def test_parser_accepts_explicit_vector_without_reading_process_argv():
     """Library callers can parse arguments without mutating global process state."""
     with mock.patch("sys.argv", ["ucagent", "--invalid-process-option"]):
-        args = get_args(["run", "--standalone", "workspace", "--dut", "DUT", "--seed", "12"])
+        args = get_args(["run", "DUT", "--root", "workspace", "--dut", "DUT", "--seed", "12"])
     assert args.workspace == "workspace" and args.seed == 12
 
 
@@ -249,7 +250,7 @@ def test_explicit_application_selects_workflow(tmp_path, selection, workflow):
     scaffold(tmp_path, "DUT")
     config = tmp_path / "launch.yaml"
     config.write_text("{}\n")
-    args = get_args(["run", "DUT", "--root", str(tmp_path), "--config", str(config), *selection])
+    args = get_args(["run", str(tmp_path / "DUT"), "--root", str(tmp_path), "--config", str(config), *selection])
     request = LaunchRequest(**parse_launch_options(args))
     options = dict(request.task_options, workspace=str(tmp_path), dut_name="DUT")
     prepared, _, _ = prepare_launch(LaunchRequest(**{**request.__dict__, "task_options": options,
@@ -282,7 +283,7 @@ def test_application_resolves_in_workspace_with_templated_plugin_paths(tmp_path,
 
 
 def test_reserved_application_name_can_be_used_as_workspace():
-    assert get_args(["run", "--standalone", "toffee-ut", "--dut", "DUT"]).workspace == "toffee-ut"
+    assert get_args(["run", "DUT", "--root", "toffee-ut", "--dut", "DUT"]).workspace == "toffee-ut"
     assert get_args(["run", "--config", "toffee-ut", "DUT"]).config == str(Path("toffee-ut").resolve())
 
 
@@ -348,8 +349,8 @@ def test_cli_prepared_configuration_is_reused_by_direct_construction(tmp_path):
     from ucagent.launcher.preparation import prepare_launch
     from ucagent.interfaces.cli.options import parse_launch_options
     from ucagent import VerifyAgent
-    args = get_args(["run", "--standalone", str(tmp_path), "--dut", "DUT", "--config", str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
-                     "--backend", "langchain", "--no-history", "--embed-tools", "off"])
+    args = get_args([*yaml_worker_args(tmp_path), "--config", str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
+                     "--backend", "langchain", "--embed-tools", "off"])
     prepared, plan, options = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     with mock.patch("ucagent.core.agent.configuration.get_config", side_effect=AssertionError("duplicate config load")):
         agent = VerifyAgent(**options)
@@ -366,7 +367,7 @@ def test_final_config_backend_override_determines_dependency(tmp_path):
     from ucagent.interfaces.cli.options import parse_launch_options
     config = tmp_path / "launch.yaml"
     config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: codex\n')
-    args = get_args(["run", "--standalone", str(tmp_path), "--dut", "DUT", "--config", str(config), "--backend", "langchain"])
+    args = get_args([*yaml_worker_args(tmp_path), "--config", str(config), "--backend", "langchain"])
     prepared, plan, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     assert prepared.cfg.agent.backend.key_name == plan.backend == "langchain"
     assert "mcp" not in plan.services
@@ -435,14 +436,15 @@ def test_instruction_destination_rejects_workspace_escape(tmp_path):
         generate_instruction_file(str(tmp_path), "DUT", "task", "../outside.md")
 
 
-def manual_launch_args(tmp_path, *options):
+def manual_launch_args(tmp_path, *options, dut="DUT"):
     """Build a deterministic task with one protected input and no model integrations."""
-    target = tmp_path / "input.txt"
+    entry = yaml_worker_args(tmp_path, dut)
+    target = Path(entry[2]) / "input.txt"
     target.write_text("preserved input")
     target.chmod(0o640)
     config = tmp_path / "launch.yaml"
     config.write_text(yaml.safe_dump({'applications': [], 'common': {'agent': {'backend': {'key_name': 'langchain'}, 'langfuse': {'enable': False}}}, 'skill': {'enabled': False}, 'un_write_dirs': ['input.txt'], 'vmanager': {'llm_suggestion': {'check_fail_refinement': {'enable': False}, 'check_pass_refinement': {'enable': False}}}, 'stage': [{'name': 'probe', 'desc': 'Probe', 'task': ['Inspect evidence'], 'checker': []}]}))
-    return get_args(["run", "--standalone", str(tmp_path), "--dut", "DUT", "--config", str(config), "--no-history", *options])
+    return get_args([*entry, "--config", str(config), *options])
 
 
 @pytest.mark.parametrize("boundary", ["tools", "backend", "stage"])
@@ -465,7 +467,7 @@ def test_component_failure_restores_prepared_permissions(tmp_path, boundary):
                 agent.require_backend()
             finally:
                 agent._startup_cleanup.close()
-    assert stat.S_IMODE((tmp_path / "input.txt").stat().st_mode) == 0o640
+    assert stat.S_IMODE((tmp_path / "task-1@DUT@ucagent@yaml/input.txt").stat().st_mode) == 0o640
     assert close.call_count == (1 if boundary == "backend" else 0)
 
 
@@ -491,7 +493,7 @@ def test_application_failure_releases_resources_and_host_threads(tmp_path, bound
         with pytest.raises(RuntimeError if boundary != "command" else SystemExit):
             run_application(LaunchRequest(**parse_launch_options(args)))
     close.assert_not_called()
-    assert stat.S_IMODE((tmp_path / "input.txt").stat().st_mode) == 0o640
+    assert stat.S_IMODE((tmp_path / "task-1@DUT@ucagent@yaml/input.txt").stat().st_mode) == 0o640
     leaked = [thread for thread in threading.enumerate()
               if thread.ident not in before and thread.name.startswith("ucagent-")]
     for thread in leaked:
@@ -518,7 +520,7 @@ def test_host_takes_constructor_cleanup_once(tmp_path):
         assert host.wait(3)["instance"] == "closed"
         host.request_shutdown()
     close.assert_called_once()
-    assert stat.S_IMODE((tmp_path / "input.txt").stat().st_mode) == 0o640
+    assert stat.S_IMODE((tmp_path / "task-1@DUT@ucagent@yaml/input.txt").stat().st_mode) == 0o640
 
 
 @pytest.mark.parametrize("options, automatic, requested", [
@@ -756,7 +758,7 @@ def test_compact_preferences_match_the_command_scope(help_pages):
     """One row per reversible setting, with concrete syntax for one-way actions."""
     common = {"log", "cmd-api"}
     task = common | {"skills", "loop", "exit-on-completion", "stream", "context-tools"}
-    workflow = task | {"force-todo", "todo-tools", "history", "web-terminal"}
+    workflow = task | {"force-todo", "todo-tools", "web-terminal"}
     expected = {"run": workflow, "plan": workflow, "global": task | {"force-todo", "todo-tools"},
                 "master": common | {"web-terminal"}, "resume": {"log", "loop", "exit-on-completion"}}
     for command, names in expected.items():
@@ -922,9 +924,8 @@ def test_agent_with_picker_library_link_restores_modes_on_shutdown(tmp_path):
     from ucagent.interfaces.cli.options import parse_launch_options
     from ucagent.runtime.host import RuntimeHost
     from ucagent import VerifyAgent
-    args = manual_launch_args(tmp_path, "--override", "un_write_dirs=['Adder']")
-    args.dut = "Adder"
-    package = tmp_path / "Adder/xspcomm"
+    args = manual_launch_args(tmp_path, "--override", "un_write_dirs=['Adder']", dut="Adder")
+    package = Path(args.workspace) / "Adder/xspcomm"
     package.mkdir(parents=True)
     library = package / "_pyxspcomm.so.0.0.1"
     library.write_bytes(b"shared library fixture")

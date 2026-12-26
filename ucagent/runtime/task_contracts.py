@@ -25,7 +25,7 @@ _RESUME_TARGET = {"task_id", "workspace_id", "sub_workspace", "submission_key", 
                   "owner_session_id", "request_id", "retry_preparation"}
 # The authenticated task-directory CLI also carries its terminal and worker context.
 _LOCAL_CONTEXT = {"client_launch", "task_environment", "submission_source", "export_cmd_api", "web_terminal",
-                  "web_console", "human", "tui", "use_zip_workspace", "launch_mode", "no_history", "template_overwrite"}
+                  "web_console", "human", "tui", "use_zip_workspace", "launch_mode"}
 
 
 def validate_launch_fields(request, *, internal=False):

@@ -70,6 +70,7 @@ def parse_launch_options(args) -> dict:
         candidate = read_workspace_identity(args.workspace)
         if candidate and candidate["kind"] == "workflow":
             identity = candidate
+            args.dut = args.dut or identity["dut"]
             if not identity.get("prepared"):
                 raise ValueError("Task preparation is incomplete. Retry preparation or create a new task.")
             mode = identity["agent_mode"]
@@ -82,6 +83,8 @@ def parse_launch_options(args) -> dict:
             args.override = _append_override(args.override, "runtime_options.agent_mode", mode)
             roots = [str(Path(source).parent) for source in saved.get("application_sources", ())
                      if Path(source).is_absolute()]
+    if getattr(args, "task_path", None) and not identity:
+        raise ValueError("Select an existing numbered task directory")
     discovery = get_config(config, discovery_overrides(args.override), args.workspace, discovery=True)
     if identity and roots:
         from ucagent.core.plugins import configured_plugin_search_paths
@@ -95,13 +98,10 @@ def parse_launch_options(args) -> dict:
             args.applications = []
         elif args.applications is None:
             args.applications = task_application_selectors(discovery, None)
-    if args.standalone and not identity and not internal_super and args.applications is None:
-        from ucagent.core.plugins import configured_application_selectors
-        args.applications = configured_application_selectors(discovery, skip_default=True)
     configured_apps = task_application_selectors(discovery, args.applications, identity=identity,
                                                   config_file=args.config, global_session=global_session)
     applications = configured_apps if identity else args.applications
-    has_startup_workflow = bool(configured_apps)
+    has_startup_workflow = bool(configured_apps) or bool(discovery._user_config_file and not global_session)
     if discovery.get_value("agent_run.agent_role", None) is not None and not internal_super and not global_session:
         raise ValueError("agent_run.agent_role is reserved for internal Super launches; use --multi")
     if internal_super and not all(discovery.get_value("agent_run." + key, None) for key in ("task_id", "workspace_id", "client_id", "result_path")):
@@ -114,7 +114,7 @@ def parse_launch_options(args) -> dict:
         validate_task_name(args.task_name)
     if args.prepare_options is not None and (not has_startup_workflow or args.dut is None or internal_super):
         raise ValueError("--prepare requires a DUT and a task workflow")
-    if args.source is not None and (internal_super):
+    if args.source is not None and internal_super:
         raise ValueError("SOURCE is for creating a new workflow task")
     if role == "super" and args.dut is None:
         raise ValueError("Multi executes one workflow and requires a DUT and SOURCE. Use ucagent global --root WORKSPACE for orchestration.")
@@ -159,7 +159,7 @@ def parse_launch_options(args) -> dict:
     for key, value in (("ui.mode", args.ui), ("ui.stream", args.stream_output),
                        ("tools.context_management", args.enable_context_manage_tools),
                        ("logging.enabled", args.log), ("logging.file", args.log_file),
-                       ("logging.message_file", args.msg_file), ("history.enabled", args.history),
+                       ("logging.message_file", args.msg_file),
                        ("services.mcp.mode", args.mcp), ("services.mcp.port", args.mcp_server_port),
                        ("services.mcp.host", args.mcp_server_host), ("services.cmd.enabled", args.cmd_api),
                        ("services.web_terminal.enabled", args.terminal_enabled)):
@@ -176,9 +176,6 @@ def parse_launch_options(args) -> dict:
         raise ValueError("Global uses a local terminal. Choose --ui tui, console or none.")
     args.tui, args.human = args.ui == "tui", args.ui in ("console", "web")
     args.stream_output = get("ui.stream", False)
-    args.no_history = not get("history.enabled", True)
-    if args.no_history and (not args.standalone or identity or internal_super):
-        raise ValueError("Managed workflows require history")
     args.log, args.log_file, args.msg_file = get("logging.enabled", False), get("logging.file"), get("logging.message_file")
     args.workspace_base = args.workspace_base or get("deployment.workspace_base.process", "/tmp/ucagent_workspace_base")
     mcp = get("services.mcp.mode", "off")
@@ -285,7 +282,6 @@ def parse_launch_options(args) -> dict:
         output=args.output,
         config_file=config,
         cfg_override=args.override,
-        tmp_overwrite=args.template_overwrite,
         template_dir=args.template_dir,
         template_cfg=template_cfg_overrides,
         guide_doc_path=args.guide_doc_path,
@@ -299,7 +295,6 @@ def parse_launch_options(args) -> dict:
         stage_skip_list=args.skip,
         stage_unskip_list=args.unskip,
         reference_files=parse_reference_files(args.ref),
-        no_history=args.no_history,
         meta=args.meta,
         applications=applications,
     )
@@ -311,10 +306,13 @@ def parse_launch_options(args) -> dict:
     web_console_session = None
     if args.web_console_session_host is not None or args.web_console_session_port is not None:
         web_console_session = {"host": args.web_console_session_host, "port": args.web_console_session_port}
+    source = args.source
+    if source and not is_workspace_archive_source(source):
+        source = str(Path(source).expanduser().resolve())
     return dict(
         applications=applications, initial_options=initial,
         task_name=args.task_name, preparation=args.prepare_options,
-        source=str(Path(args.source).expanduser().resolve()) if args.source else None,
+        source=source,
         switch_config=args.internal_switch_config,
         initial_instruction=args.loop_msg if role == "global" and has_startup_workflow else None,
         task_options=agent_options, plugin_selectors=tuple(args.plugin) if args.plugin is not None else None, workspace_base=args.workspace_base,

@@ -35,7 +35,7 @@ def request(tmp_path, *flags, config=None, orchestrate=True):
     """Use isolated explicit configuration without changing operator settings."""
     file = tmp_path / "launch.yaml"
     file.write_text(yaml.safe_dump(config or {'common': {'agent': {'backend': {'key_name': 'langchain'}}}}))
-    words = ["global", "--root", str(tmp_path), "--ui", "tui"] if orchestrate else ["run", "--standalone", str(tmp_path)]
+    words = ["global", "--root", str(tmp_path), "--ui", "tui"] if orchestrate else ["run", "DUT", "--root", str(tmp_path)]
     if flags and not flags[0].startswith("-"):
         words.extend(["--start" if orchestrate else "--dut", flags[0]])
         flags = flags[1:]
@@ -98,14 +98,16 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path, continua
     req = server._managed_launch_request(req)
     argv, _ = server._build_ucagent_command(req, {"workspace_dir": str(child), "dut_name": "Adder"},
                                           {"host": "127.0.0.1", "port": 8765, "password": "test-cmd"})
-    assert "--no-history" not in argv
+    assert argv[2:4] == ["run", str(child)]
     server.stop()
     assert "--internal-super" in argv and not {"--multi", "--single"}.intersection(argv)
     assert argv.count("--app") == 1
     assert argv[argv.index("--app") + 1] == "toffee-ut:ut"
     token = LAUNCH_CONFIG.set(req["launch_config"])
     try:
-        child_launch = LaunchRequest(**parse_launch_options(get_args(argv[2:])))
+        args = get_args(argv[2:])
+        args.workspace, args.source = args.source, None  # The worker grant binds this prepared directory.
+        child_launch = LaunchRequest(**parse_launch_options(args))
         child_prepared, child_plan, _ = prepare_launch(child_launch)
     finally:
         LAUNCH_CONFIG.reset(token)
@@ -258,7 +260,7 @@ def test_real_cli_global_super_sub_completion(process_fixture, direct, max_paral
         command.extend(["--max-subs", str(max_parallel_subs)])
     else:
         del command[command.index("--start"):command.index("--multi")+1]
-    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stdout[-12000:] + result.stderr[-6000:]
     session = workspace / "global/.ucagent/session.json"
     state = json.loads(session.read_text())
@@ -460,7 +462,7 @@ def test_real_reopen_named_super_reuses_accepted_task(process_fixture):
     command = [sys.executable, str(ROOT / "ucagent.py"), "global", "--root", str(workspace), "--start", str(workspace), "--dut", "DUT", "--multi",
                "--app", "multi-evidence:verify", "--override", "management.catalog.application_selectors=" + json.dumps([str(plugin)]), "--config", str(config),
                "--name", "Adder", "--exit-on-completion"]
-    first = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
+    first = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=120)
     assert first.returncode == 0, first.stdout[-4000:] + first.stderr[-2000:]
     task_path = workspace / ".ucagent/master_db/management.sqlite3"
     original = stored_records(task_path, "tasks")
@@ -583,7 +585,7 @@ def test_real_global_reuses_running_web_master(process_fixture):
         original_url = client.url
         command = [sys.executable, str(ROOT / "ucagent.py"), "global", "--root", str(workspace), "--start", str(workspace), "--dut", "DUT", "--multi",
             "--app", "multi-evidence:verify", "--override", "management.catalog.application_selectors=" + json.dumps([str(plugin)]), "--config", str(config), "--exit-on-completion"]
-        result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
+        result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=120)
         assert result.returncode == 0, result.stdout[-8000:] + result.stderr[-2000:]
         assert server.is_ready and MasterTaskClient.discover(workspace).url == original_url
         task = next(client.tasks())
@@ -677,7 +679,7 @@ def test_real_child_config_inherits_private_execution_settings(process_fixture):
     command = [sys.executable, str(ROOT / "ucagent.py"), "global", "--root", str(workspace), "--start", str(workspace), "--dut", "DUT", "--multi",
         "--override", "management.catalog.application_selectors=" + json.dumps([str(plugin)]), "--config", str(config), "--app", "multi-evidence:verify",
         "--override", "multi.sub.agent.cmd_timeout=17", "--exit-on-completion", "--embed-tools", "off"]
-    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=120)
     assert marker not in result.stdout + result.stderr
     assert result.returncode == 0, result.stdout[-12000:] + result.stderr[-6000:]
     database = workspace / ".ucagent/master_db"

@@ -33,7 +33,7 @@ def attach(workspace, agent=None, sub=None, execution=None, attempt=None):
         raise ValueError("Task ID does not match the selected task directory")
     task_id = identity["task_id"] if task_dir else agent
     root = path.parent if task_dir else path
-    if task_id and (root / ".ucagent/master_db/management.sqlite3").is_file():
+    if task_id:
         manager = MasterTaskClient.discover(root)
         try:
             current = manager.task(task_id) if manager else None
@@ -41,40 +41,28 @@ def attach(workspace, agent=None, sub=None, execution=None, attempt=None):
             current = None
         if current and task_dir and Path(current["workspace_dir"]).resolve() != path:
             raise ValueError("Task directory does not match the registered execution")
-        live = (current and current.get("cmd_api", {}).get("status") == "running"
-                and execution in (None, current["client_id"]))
-        if live:
+        if (current and current.get("cmd_api", {}).get("status") == "running"
+                and execution in (None, current["client_id"])):
             attach_terminal(manager, current, "tui", sub=sub, attempt=attempt)
             return
-        if current or execution or not task_dir or identity.get("agent_mode") == "multi":
-            views = SavedTaskViews(root, task_id, execution)
-            view = SuperAgentView(views, task_id)
-            view.initial_snapshot()
-            if sub:
-                view = SubAgentView(view, sub, client_id=execution or (current or {}).get("client_id"), attempt=attempt)
-                view.snapshot()
-            AttachApp(view).run()
-            return
+        views = SavedTaskViews(root, task_id, execution)
+        if task_dir and views.workspace != path:
+            raise ValueError("Task directory does not match the saved execution")
+        view = SuperAgentView(views, task_id)
+        view.initial_snapshot()
+        if sub:
+            view = SubAgentView(view, sub, client_id=execution or (current or {}).get("client_id"), attempt=attempt)
+            view.snapshot()
+        AttachApp(view).run()
+        return
 
-    if attempt is not None:
-        raise ValueError("Requested Sub history is unavailable in this management root")
+    if sub or attempt is not None:
+        raise ValueError("Select a Super task before opening a Sub")
     client = WorkspaceClient(path, client_id=execution)
-    if agent and client.role != "global":
-        raise ValueError("Select a management root containing the requested task with --root DIR")
-    if client.role == "global" and not agent:
-        if client.transport:
-            from ucagent.interfaces.terminal.remote import global_terminal
-            global_terminal(client)
-        else:
-            GlobalApp(remote=client).run()
-        return
-    if client.transport and client.role == "single" and not sub:
-        from ucagent.interfaces.terminal.remote import connect_workspace
-        connect_workspace(client, "tui")
-        return
-    view = SuperAgentView(client, agent or client.task_id)
-    view.initial_snapshot()
-    if sub:
-        view = SubAgentView(view, sub)
-        view.snapshot()
-    AttachApp(view).run()
+    if client.role != "global":
+        raise ValueError("Select a numbered task or Global root")
+    if client.transport:
+        from ucagent.interfaces.terminal.remote import global_terminal
+        global_terminal(client)
+    else:
+        GlobalApp(remote=client).run()

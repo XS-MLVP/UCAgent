@@ -258,7 +258,7 @@ def _prepare_workspace_archive_source(workspace: str, dut_name: str, workspace_b
     try:
         os.makedirs(base_dir, exist_ok=True)
     except OSError as exc:
-        raise WorkspaceArchiveError(f"Failed to create --workspace-base directory '{base_dir}': {exc}") from exc
+        raise WorkspaceArchiveError(f"Failed to create --extract-dir directory '{base_dir}': {exc}") from exc
 
     if os.path.lexists(extract_dir):
         try:

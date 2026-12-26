@@ -140,7 +140,6 @@ _PREFERENCES = {
     "context-tools": "context management tools",
     "force-todo": "required TODOs for Single",
     "todo-tools": "TODO tools for Single",
-    "history": "history (standalone only)",
     "cmd-api": "the HTTP command API",
     "web-terminal": "the browser terminal",
     "log": "logging",
@@ -196,6 +195,12 @@ class CommandParser(argparse.ArgumentParser):
         super().__init__(*args, **kwargs)
         self.register("action", None, Scalar)
 
+    def _parse_optional(self, arg_string):
+        # Short help is a complete option, never the first letter of a flag group.
+        if arg_string.startswith("-h") and arg_string != "-h":
+            self.error(f"unrecognized argument: {arg_string}")
+        return super()._parse_optional(arg_string)
+
     def parse_known_args(self, args=None, namespace=None):
         parsed, remaining = super().parse_known_args(args, namespace)
         vars(parsed).pop("_assigned", None)
@@ -212,7 +217,7 @@ def address(value):
 
 _COMMANDS = {
     "Launch": {
-        "run SOURCE": "Run a workflow from a DUT directory, archive or standalone workspace.",
+        "run SOURCE": "Run a workflow from a DUT directory or archive.",
         "plan SOURCE": "Preview a workflow as JSON without starting it or allocating a task.",
         "global": "Open a Global session and optionally submit an initial workflow.",
         "master [ROOT]": "Open the Web Master and management console.",
@@ -305,7 +310,11 @@ def build_argument_parser(prog="ucagent run", *, discovery=False, global_session
     """Build the task grammar, also used to validate supplemental Web arguments."""
     command = "global" if global_session else "plan" if prog == "ucagent plan" else "run"
     usage = ("%(prog)s [--root DIR] [--start SOURCE] [--message TEXT] [options]" if global_session
-             else "%(prog)s SOURCE [options]\n       %(prog)s --standalone PATH --dut NAME [options]")
+             else "%(prog)s SOURCE [options]")
+    if prog == "ucagent resume":
+        usage = "%(prog)s --path TASK_DIR [options]"
+    elif command == "plan":
+        usage = "%(prog)s (SOURCE | --path TASK_DIR) [options]"
     examples = {
         "run": ("run Adder", "run Adder --ui tui --no-skills"),
         "plan": ("plan Adder", "plan Adder --multi --max-subs 2"),
@@ -318,7 +327,10 @@ def build_argument_parser(prog="ucagent run", *, discovery=False, global_session
                             "Use --once without a UI, startup commands or a completion policy."])
     else:
         description.append("New tasks default to Single, toffee-ut:ut and Skills enabled.")
-    if command == "run":
+    if prog == "ucagent resume":
+        description = ["Restart a stopped task in its numbered directory under Master.", _PREFERENCE_HELP]
+        examples["run"] = ("resume --path workspace/task-1@Adder@toffee-ut@ut --ui tui",)
+    elif command == "run":
         description.append("For a local or HTTP(S) .tar.gz archive, use --dut NAME and omit --root.")
     p = CommandParser(prog=prog, usage=usage, description="\n".join(description),
         allow_abbrev=False, add_help=not discovery, exit_on_error=not discovery,
@@ -332,12 +344,14 @@ def build_argument_parser(prog="ucagent run", *, discovery=False, global_session
                           help="Exit after one message or submission (requires --message or --start)")
         task.add_argument("--message", dest="loop_msg", metavar="TEXT",
                           help="Send a Global message or guide the initial task")
-        p.set_defaults(standalone=None)
     else:
         task.add_argument("source", nargs="?", metavar="SOURCE",
                           help="DUT directory" if command == "plan" else "DUT directory, .tar.gz file or archive URL")
-        task.add_argument("--standalone", metavar="PATH",
-                          help="Use a workspace directly with --dut, without SOURCE or --root")
+        if command == "plan" or prog == "ucagent resume":
+            task.add_argument("--path", dest="task_path", metavar="PATH",
+                              help="Select an existing numbered task directory")
+        else:
+            p.set_defaults(task_path=None)
         task.add_argument("--loop-msg", metavar="TEXT", help="Supply the initial workflow instruction")
         p.set_defaults(once=False)
     task.add_argument("--root", metavar="DIR", help=_ROOT_HELP)
@@ -363,7 +377,6 @@ def build_argument_parser(prog="ucagent run", *, discovery=False, global_session
         switch(execution, name, dest)
     switch(execution, "force-todo")
     switch(execution, "todo-tools", "use_todo_tools")
-    switch(execution, "history", visible=not global_session)
     execution.add_argument("--skill-path", dest="extra_skill_path", metavar="DIR",
                            help="Add a directory of Skills when enabled")
     execution.add_argument("--embed-tools", choices=("auto", "on", "off"),
@@ -382,10 +395,8 @@ def build_argument_parser(prog="ucagent run", *, discovery=False, global_session
         execution.add_argument("--sys-tips", default="", metavar="TEXT", help="Set the Single or Super task prompt")
     execution.add_argument("--from-stage", dest="force_stage_index", type=int, metavar="N",
                            help=argparse.SUPPRESS if global_session else "Start at stage N (zero-based)")
-    execution.add_argument("--overwrite-template", dest="template_overwrite", action="store_true",
-                           help=argparse.SUPPRESS if global_session else "Replace standalone template files for this invocation")
     execution.add_argument("--template-dir", metavar="DIR",
-                           help=argparse.SUPPRESS if global_session else "Use a custom standalone template directory")
+                           help=argparse.SUPPRESS if global_session else "Use a custom task template directory")
     execution.add_argument("--gen-instruct-file", metavar="FILE", help="Generate a workspace instruction file")
     for name, value, purpose in (
         ("ex-tools", "TOOLS", "Load comma-separated extra tools"),
@@ -465,7 +476,7 @@ def get_args(argv=None):
     if not words or words[0].startswith("-"):
         top.parse_args(words or ["-h"])
     cmd, *rest = words
-    if cmd == "resume":
+    if cmd == "resume" and not any(word.partition("=")[0] == "--path" for word in rest):
         from .resume import resume_arguments
         return argparse.Namespace(subcommand=cmd, **resume_arguments(rest))
     p = CommandParser(prog="ucagent " + cmd, allow_abbrev=False, description=_DESCRIPTIONS.get(cmd))
@@ -496,7 +507,7 @@ def get_args(argv=None):
         a.subcommand = cmd
         return a
     test = cmd == "config" and rest[:1] == ["test"]
-    if cmd in ("run", "plan", "global") or test:
+    if cmd in ("run", "resume", "plan", "global") or test:
         global_session = cmd == "global"
         p = build_argument_parser("ucagent " + cmd, global_session=global_session)
         if test:
@@ -519,9 +530,11 @@ def get_args(argv=None):
             a = p.parse_args(rest)
         if global_session and (a.internal_super or a.internal_switch_config):
             p.error("Private worker options cannot be used by Global")
-        if a.standalone and (a.source or a.root or not a.dut):
-            p.error("use run --standalone PATH --dut NAME without SOURCE or --root")
-        if not (test or global_session or a.source or a.standalone):
+        path = getattr(a, "task_path", None)
+        if path:
+            if a.source or a.root or words[0] not in ("resume", "plan"):
+                p.error("use resume --path TASK_DIR or plan --path TASK_DIR without SOURCE or --root")
+        if not (test or global_session or a.source or path):
             p.error("SOURCE is required")
         if global_session and not a.source and any(x is not None for x in (
                 a.agent_mode, a.dut, a.applications, a.task_name, a.prepare_options, a.max_parallel_subs,
@@ -529,9 +542,7 @@ def get_args(argv=None):
             p.error("initial task options require --start SOURCE")
         if a.once and not (a.source or a.loop_msg):
             p.error("--once requires --message or --start")
-        if not a.standalone and (a.history is not None or a.template_overwrite or a.template_dir):
-            p.error("history and template replacement require --standalone")
-        location = a.source or a.standalone or ""
+        location = a.source or ""
         archive = is_workspace_archive_source(location)
         if not archive and location.startswith(("http://", "https://")):
             p.error("remote workspaces must be .tar.gz archives")
@@ -541,12 +552,11 @@ def get_args(argv=None):
             if archive:
                 p.error("archive inputs require --dut NAME")
             a.dut = Path(a.source).expanduser().resolve().name
-        a.workspace = a.standalone or a.root or "workspace"
+        a.workspace = path or a.root or "workspace"
         if a.source and archive:
             if global_session or cmd == "plan" or a.root:
                 p.error("archives require run SOURCE --dut NAME without --root")
-            a.workspace, a.source = a.source, None
-        a.subcommand, a.global_session, a.preview, a.emulate_config = cmd, global_session, cmd == "plan", test
+        a.subcommand, a.global_session, a.preview, a.emulate_config = ("run" if cmd == "resume" else cmd), global_session, cmd == "plan", test
         if a.connect_key_file and len(a.connect_key_file) != len(a.master):
             p.error("Provide one --connect-key-file per --connect-master, or omit key files")
         a._task_arguments = words

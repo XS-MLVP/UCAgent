@@ -84,7 +84,7 @@ def management_settings(request, cfg, *, management=False):
     return result
 
 
-def ensure_master(workspace, *, timeout=30, idle_seconds=60, settings=None):
+def ensure_master(workspace, *, timeout=90, idle_seconds=60, settings=None):
     """Serialize cold starts separately from the lifetime writer lease."""
     root = management_root(workspace)
     directory = root / ".ucagent/master_db"

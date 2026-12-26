@@ -178,7 +178,7 @@ Inheritance and merging follow these rules:
 These environment variables populate the matching scope's `agent.connection`, while shared provider settings live under `common.agent.openai`, `anthropic`, and `google_genai`. Environment substitution runs when YAML loads: for instance, `UC_ENV_CMD_BACKEND_EX_ARGS="-m deepseek-flash"` fills the package default for `common.agent.cli_backend.extra_args`, which later config files or scope overrides can replace. Per-backend `backend.<name>.args.extra_args` overrides that Agent's shared CLI arguments.
 
 ```bash
-ucagent run --standalone ./workspace --dut DUT --single --override single.agent.cmd_timeout=1800
+ucagent run ./workspace/DUT --root ./workspace --single --override single.agent.cmd_timeout=1800
 ucagent run examples/Adder --root ./project --multi --override multi.super.agent.backend.key_name=codex --override multi.sub.agent.call_time_out=900
 ucagent config explain --role sub --root ./project
 ```

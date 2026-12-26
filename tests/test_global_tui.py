@@ -214,7 +214,7 @@ async def test_independent_super_sub_pages_and_draft(global_session):
     runtime.events.append("CHILD NOISE\n", source="agent", kind="message", scope="task")
     app = GlobalApp(frontend)
     async with app.run_test(size=(120, 38)) as pilot:
-        await pilot.pause(.3)
+        await asyncio.wait_for(app.refresh_global(), timeout=5)
         text = panel_text(app.query_one("#global-conversation", MessagesPanel))
         assert "GLOBAL CHAT" in text and "CHILD NOISE" not in text
         node = app.query_one("#agent-tree", Tree).root.children[0]

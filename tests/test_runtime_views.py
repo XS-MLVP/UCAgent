@@ -28,7 +28,7 @@ from ucagent.runtime.views.tasks import TaskViews
 async def test_single_tick_shares_statistics_and_keeps_http_cursors_independent(console, monkeypatch):
     """Render both widgets from one sample while Web reads the same runtime independently."""
     host = console.host
-    host.agent.cfg.set_value("cmd_api", {"xpra": {}})
+    host.agent.cfg.set_value("services.cmd", {"xpra": {}})
     server = ControlApiServer(host.controller, host_control=host, operations=host.operations, registry=host.registry)
     try:
         with TestClient(server._app) as http:
@@ -82,7 +82,7 @@ def test_panel_and_activity_cost_and_http_parity(api, monkeypatch):
 def test_standalone_cmd_and_saved_workspace_query_contract(tmp_path):
     """Use the existing executor and buffer with no Host or borrowed saved-workspace data."""
     state = build_runtime(tmp_path)
-    state.agent.cfg.set_value("cmd_api", {"xpra": {}})
+    state.agent.cfg.set_value("services.cmd", {"xpra": {}})
     server = ControlApiServer(state.control)
     try:
         child = tmp_path / "child"

@@ -24,7 +24,7 @@ Single 和 Super 分别持有一个 RuntimeHost 和一份 StageManager 状态。
 | `ucagent/core/orchestration/` | Global 的请求、策略、DUT 选择和会话工作流 |
 | `ucagent/runtime/management/settings.py` | 预览和派发共用配置覆盖顺序，Master 最后绑定执行身份 |
 | `ucagent/runtime/global_session/sessions.py` | 持久会话引用、兼容任务发现、任务操作与通知 |
-| `ucagent/runtime/task_contracts.py` / `agent_view.py` | 与传输无关的任务客户端接口、Global 与独立 TUI 共用的状态视图 |
+| `ucagent/runtime/task_contracts.py` / `agent_view.py` | 与传输无关的任务客户端接口、Global 与直接接入任务的 TUI 共用的状态视图 |
 | `ucagent/runtime/management/` | `MasterManagement` 持有同一管理根的写锁、队列、准备作业、监控循环和证据验收状态 |
 | `ucagent/runtime/task_queue.py` | 同一份任务记录的排队顺序、会话并行与资源容量规则 |
 | `ucagent/runtime/task_store.py` / `workflow_evidence.py` | 管理记录的恢复式提交、历史与预算；退出证据复核及只读产物发布 |
@@ -52,7 +52,7 @@ Master 将管理记录写入 `.ucagent/master_db/`，将自身控制状态写入
 
 ## Master 与 runtime 的边界
 
-`GlobalSession` 只通过 `TaskClient` 通信，不拼接 HTTP 路径、解析响应外壳或捕获 `requests` 异常（HTTP 适配器会把连接失败映射为 `TaskUnavailable`，任务不存在映射为 `TaskNotFound`）。Global 和独立 TUI 共用同一套状态视图；运行快照只用于展示，不会覆盖任务身份、进程状态或验收证据，也不会混入其他 client 的状态。
+`GlobalSession` 只通过 `TaskClient` 通信，不拼接 HTTP 路径、解析响应外壳或捕获 `requests` 异常（HTTP 适配器会把连接失败映射为 `TaskUnavailable`，任务不存在映射为 `TaskNotFound`）。Global 和直接接入任务的 TUI 共用同一套状态视图；运行快照只用于展示，不会覆盖任务身份、进程状态或验收证据，也不会混入其他 client 的状态。
 
 `WorkflowSelection` 单独表示工作流执行方式与编排关系。任务列表和详情按执行角色给出 `agent_mode`，`submission_source` 记录提交来源。关联 Global 时必须同时提供 `owner_session_id` 和 `request_id`。
 
@@ -97,7 +97,7 @@ Global 每轮最多读取 100 条变更和 100 个活动引用后再逐个查验
 ## 多 Agent 运行视图
 
 - `GlobalViews` 从当前 `GlobalSession` 读取任务树、计数和对话。初始页和增量都按工作流、源目录校验范围。任务翻页位置与变更水位分开保存，即使整批变更都被过滤，也要推进来源游标。已显示的任务移出范围后，界面移除该行并重读当前页。
-- `TaskViews` 让 Global 和独立 attach 共用 Super/Sub 详情和事件查询。执行由 `task_id` 和 `client_id` 确定，Sub 还需 `sub_id` 和 `sub_attempt`。重试后不能沿用旧尝试的统计或游标。暂时断连时可冻结同一身份的上次快照并标为只读。权限失败和记录删除必须向调用方报告。
+- `TaskViews` 让 Global 和 `ucagent attach` 共用 Super/Sub 详情和事件查询。执行由 `task_id` 和 `client_id` 确定，Sub 还需 `sub_id` 和 `sub_attempt`。重试后不能沿用旧尝试的统计或游标。暂时断连时可冻结同一身份的上次快照并标为只读。权限失败和记录删除必须向调用方报告。
 - `ManagementViews` 绑定当前 Master 的 `TaskStore` 和 `TaskQueue`，按页读取项目下的任务、执行历史和子项。每个 Master 独立查询自己的记录。服务端仍负责认证、发布、进程探测和退出后的日志收尾。
 
 `final` 表示展示快照已结束，`partial` 表示展示数据有缺失。只要所属 Super 仍在运行，Sub 页就会继续检查是否有新尝试，即使上一次尝试已标记为 `final`。只有 Master 确认 `history_complete` 且子项加载成功后，只读 Super 页才可停止补查最终历史。展示字段不能覆盖执行身份或验收结论。

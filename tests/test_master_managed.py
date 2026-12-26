@@ -59,6 +59,30 @@ def complete(server, task, *, before_exit=None):
     return target, result
 
 
+@pytest.mark.parametrize("method, attempts", [("GET", 3), ("POST", 1)])
+def test_proxy_handles_worker_disconnect_during_shutdown(managed, monkeypatch, method, attempts):
+    """A draining CMD endpoint is unavailable. Never replay a submitted command."""
+    import aiohttp
+
+    server, request = managed
+    task = prepare(server, request)
+    task.update(process_status="running", cmd_api={"status": "running"})
+    monkeypatch.setattr(server, "_task_cmd_target", lambda *_: ("http://127.0.0.1:1/api/events", ""))
+    calls = []
+
+    def disconnected(session, verb, url, **kwargs):
+        calls.append(verb)
+        raise aiohttp.ClientConnectionError("Cannot write to closing transport")
+
+    monkeypatch.setattr(aiohttp.ClientSession, "request", disconnected)
+    with TestClient(server._app) as client:
+        route = "events" if method == "GET" else "cmd"
+        response = client.request(method, f"/task/{task['task_id']}/cmd/api/{route}",
+                                  params={"expected_client_id": task["client_id"]}, auth=("", "operator-test"))
+        assert response.status_code == 502
+        assert calls == [method] * attempts
+
+
 def test_single_writer_sequence_and_restart(managed):
     """Every frontend shares the durable allocator and exclusive management writer."""
     server, _ = managed

@@ -205,7 +205,7 @@ class RoutesMixin:
                             response_headers["Content-Length"] = resp.headers["Content-Length"]
                         response = Response(content=raw, status_code=resp.status, headers=response_headers, media_type=None)
                         return xpra_browser_access.grant(request, response)
-                except (aiohttp.ClientConnectorError, aiohttp.ServerDisconnectedError, aiohttp.ClientOSError, asyncio.TimeoutError) as exc:
+                except (aiohttp.ClientConnectionError, aiohttp.ClientPayloadError, asyncio.TimeoutError) as exc:
                     last_exc = exc
                     if request.method not in {"GET", "HEAD"} or attempt >= 2:
                         break
@@ -984,7 +984,7 @@ class RoutesMixin:
             directory = run_directory(root, client)
             if not (directory / "display.json").is_file():
                 return {}
-            saved = saved_snapshot(root, client)
+            saved = saved_snapshot(root, client, archived_task_id=task)
             if saved["task_id"] != task:
                 raise HTTPException(409, "Saved execution identity changed")
             base = directory / "artifacts"

@@ -19,7 +19,7 @@ def _serve(directory):
     from ucagent.interfaces.server.api_cmd import ControlApiServer
     from ucagent.util.persistence import atomic_json
     host, runtime = make_host(directory)
-    runtime.agent.cfg.set_value("cmd_api", {"xpra": {}, "waveform_viewers": {}})
+    runtime.agent.cfg.set_value("services.cmd", {"xpra": {}, "waveform_viewers": {}})
     host.events.identity.update(client_id="run-1", task_id="task-1", agent_role="single")
     server = ControlApiServer(host.controller, registry=host.registry, operations=host.operations,
                               services=host.services, host_control=host, sock="", password="test-only", port=0)
@@ -73,6 +73,10 @@ def test_command_page_interrupt_is_session_local(worker):
         return worker.request("POST", "/api/operations/foreground/cancel-session",
                               params={"session_id": session, "expected_client_id": client})
 
+    background = worker.request("POST", "/api/cmd", body={"cmd": "sleep 2", "session_id": "mine",
+                                                           "foreground": False})
+    assert background["data"]["foreground"] is False
+    assert not cancel("mine")["cancelled"]
     command = worker.request("POST", "/api/cmd", body={"cmd": "sleep 30", "session_id": "mine"})
     operation = "/api/operations/" + command["operation_id"]
     assert not cancel("another")["cancelled"]
@@ -81,6 +85,7 @@ def test_command_page_interrupt_is_session_local(worker):
     assert cancel("mine")["cancelled"]
     until(lambda: worker.request("GET", operation)["data"]["state"] == "cancelled")
     assert not cancel("mine")["cancelled"]
+    until(lambda: worker.request("GET", "/api/operations/" + background["operation_id"])["data"]["state"] == "succeeded")
     paused = worker.request("POST", "/api/cmd", body={"cmd": "pause", "session_id": "mine"})
     assert paused["data"]["state"] == "succeeded"
     assert worker.request("GET", "/api/runtime/status")["data"]["execution"] == "paused"

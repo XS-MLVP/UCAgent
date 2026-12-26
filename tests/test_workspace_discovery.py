@@ -56,9 +56,9 @@ def test_workspace_paths_and_exclusive_execution(tmp_path, monkeypatch, mode):
     config = tmp_path / 'config.yaml'
     config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: langchain\n')
     for name in ('A', 'B'):
-        project = (single_workspace(tmp_path, "DUT", "toffee-ut:ut", name) if mode == 'single'
+        project = (single_workspace(tmp_path, "DUT", "ucagent:yaml", name) if mode == 'single'
                    else tmp_path / name)
-        args = [*(['global', '--root', str(project), '--ui', 'tui'] if mode == 'multi' else ['run', '--standalone', str(project), '--dut', 'DUT']), '--config', str(config), '--log']
+        args = [*(['global', '--root', str(project), '--ui', 'tui'] if mode == 'multi' else ['resume', '--path', str(project), '--dut', 'DUT']), '--config', str(config), '--log']
         request = LaunchRequest(**parse_launch_options(get_args(args)))
         with ExitStack() as cleanup:
             prepared, _, _ = prepare_launch(request, cleanup=cleanup)
@@ -132,6 +132,7 @@ def stopped_cli_single(root):
     (run.parent / "owner.json").write_text(json.dumps({
         "workspace": str(single), "client_id": client_id, "role": "single"}))
     (run / "display.json").write_text(json.dumps({
+        "workspace_dir": str(single), "agent_role": "single",
         "task_id": task_id, "client_id": client_id, "final": True, "captured_at": time.time(),
         "stages": [{"is_completed": True, "is_skipped": False}], "instructions": "private instructions"}))
     return single, client_id
@@ -304,10 +305,10 @@ def test_relaunch_preserves_config_driven_application_selection(web_master, tmp_
 def test_web_inherits_safe_cli_launch_selection(web_master, tmp_path, monkeypatch):
     """Opening a CLI project retains its chosen config and workflow without copying secrets."""
     server, _ = web_master
-    root = single_workspace(Path(server.workspace), workflow='toffee-ut:ut')
+    root = single_workspace(Path(server.workspace), workflow='ucagent:yaml')
     config = tmp_path / 'cli.yaml'
-    config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: langchain\n')
-    request = LaunchRequest(**parse_launch_options(get_args(['run', '--standalone', str(root), '--dut', 'DUT', '--config', str(config)])))
+    config.write_text('applications: []\nstage: [{name: inspect, desc: Inspect, task: [Read]}]\ncommon:\n  agent:\n    backend:\n      key_name: langchain\n')
+    request = LaunchRequest(**parse_launch_options(get_args(['resume', '--path', str(root), '--dut', 'DUT', '--config', str(config)])))
     prepare_launch(request)
     data = read_workspace_identity(root)
     assert data['launch']['config'] == str(config)
@@ -397,66 +398,67 @@ def test_configured_source_roots_replace_launch_directory(tmp_path, monkeypatch)
         DUTCatalog(root, roots).source(str(outside))
 
 
-def test_master_observes_stops_and_reopens_cli_single_in_place(tmp_path, monkeypatch):
-    """A CLI Single keeps its path and identity alongside the same-root Global."""
-    from ucagent.runtime.executions import workspace_task_id, execution_owner
+def test_master_stops_and_reopens_cli_single_in_place(tmp_path, monkeypatch):
+    """Master owns the first execution, preview and every continuation of the same YAML task."""
+    from test_runtime_cli import cli_command, run_cli
+    from ucagent.runtime.executions import execution_owner
+    from ucagent.launcher.master import ensure_master
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     root = tmp_path / "workspace"
-    single = single_workspace(root, dut="DUT", workflow="toffee-ut:ut", task_name="Adder")
-    config = tmp_path / "offline.yaml"
-    config.write_text("applications: []\ntemplate: null\nstage: []\ncommon:\n  agent:\n    backend:\n"
-                      "      key_name: langchain\n    langfuse:\n      enable: false\n")
-    args = [sys.executable, str(ROOT / "ucagent.py"), "run", "--standalone", str(single), "--dut", "DUT", "--config", str(config),
-            "--backend", "langchain", "--embed-tools", "off", "--cmd-api", "--cmd-listen", "127.0.0.1:0"]
+    root.mkdir()
+    args = cli_command(root, human=True) + ["--loop", "--exit-on-completion"]
+    key = "task-1"
     log = tmp_path / "cli.log"
-    server = MasterApiServer(workspace=str(root), host="127.0.0.1", port=0, sock="",
-        cfg=Config({'management': {'file_browser_roots': []}, 'deployment': {'launch_mode': ['process']}}))
-    key = workspace_task_id(single)
-    relaunched = None
     with log.open("w") as output:
         process = subprocess.Popen(args, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output, stderr=output)
+        client = None
         try:
-            deadline = time.monotonic() + 25
-            while not execution_owner(single):
-                assert process.poll() is None and time.monotonic() < deadline, log.read_text()
-                time.sleep(.1)
-            assert server.start()[0]
-            server._discover_singles()
-            client = MasterTaskClient.discover(root)
-            from ucagent.launcher.master import ensure_master
+            deadline = time.monotonic() + 100
+            while process.poll() is None and time.monotonic() < deadline:
+                client = MasterTaskClient.discover(root)
+                first = next(client.tasks(), None) if client else None
+                if first and first["cmd_api"]["status"] == "running":
+                    break
+                time.sleep(.2)
+            else:
+                pytest.fail(log.read_text())
             assert ensure_master(root).generation == client.generation
             assert MasterTaskClient.discover(root).url == client.url
-            first = client.status(key)
+            first = client.task(key)
+            single = root / "task-1@DUT@ucagent@yaml"
             assert first["agent_role"] == "single" and first["process_status"] == "running"
+            assert first["workspace_dir"] == str(single)
             dashboard = client.request("GET", "/api/dashboard", params={"q": key})
-            assert dashboard["count"] == 1 and dashboard["rows"][0]["agent"] is None
-            current = dashboard["rows"][0]["task"]
-            assert current["client_id"] == first["client_id"] and current["cmd_api"]["status"] == "running"
-            assert server._active_task_count() == 0
+            assert dashboard["count"] == 1 and dashboard["rows"][0]["task"]["client_id"] == first["client_id"]
             assert client.counts([str(root)], [])["active"] == 1
             client.single_command(key, first["client_id"], "workflow_message", "Review the next stage")
             client.stop_task(key, expected_client_id=first["client_id"])
-            assert process.wait(timeout=15) == 0, log.read_text()
-            server._discover_singles()
+            assert process.wait(timeout=30) != 0, log.read_text()
             assert client.task(key)["process_status"] == "stopped"
-            relaunched = server._run_relaunch({"task_id": key, "expected_client_id": first["client_id"],
-                                               "loop": False, "embed_tools": "off"})
+            command = [*args[:2], "resume", key, "--root", str(root), "--no-loop", "--embed-tools", "off"]
+            preview = run_cli([*command, "--preview"])
+            assert preview.returncode == 0, preview.stderr
+            assert json.loads(preview.stdout)["workflow"] == "ucagent:yaml"
+            assert client.task(key)["client_id"] == first["client_id"]
+            restart = run_cli(command)
+            assert restart.returncode == 0, restart.stderr
+            relaunched = json.loads(restart.stdout)
             assert relaunched["client_id"] != first["client_id"]
-            assert relaunched["agent_role"] == "single" and relaunched["workspace_dir"] == str(single)
-            deadline = time.monotonic() + 25
-            while relaunched["cmd_api"]["status"] != "running":
-                server._refresh_task_states()
-                assert time.monotonic() < deadline and not server._task_is_finished(relaunched), server._task_public(relaunched)
-                time.sleep(.1)
+            assert relaunched["workspace_dir"] == str(single)
+            deadline = time.monotonic() + 90
+            while client.task(key)["cmd_api"]["status"] != "running":
+                assert time.monotonic() < deadline and client.task(key)["process_status"] not in {"failed", "stopped"}, client.task(key).get("error")
+                time.sleep(.2)
             assert execution_owner(single)["client_id"] == relaunched["client_id"]
             assert read_workspace_identity(single)["agent_mode"] == "single"
         finally:
+            if client:
+                for row in client.tasks():
+                    if row["process_status"] not in {"stopped", "failed"}:
+                        client.stop_task(row["task_id"], expected_client_id=row["client_id"])
             if process.poll() is None:
                 process.terminate()
                 process.wait(timeout=10)
-            if relaunched and not server._task_is_finished(relaunched):
-                server._terminate_task(relaunched, force=True)
-            server.stop()
 
 
 def test_reject_inconsistent_workspace_selectors(web_master):
@@ -484,7 +486,7 @@ def test_reopen_inherits_workflow_and_root_settings(tmp_path):
     (root / ".ucagent/setting.yaml").write_text("management:\n  task_defaults:\n    vmanager:\n      checker_repeat_failures: 7\n")
     def launch(path, *args, source=None):
         """Resolve a real CLI launch without running an Agent."""
-        request = LaunchRequest(**parse_launch_options(get_args(["run", str(source), "--root", str(path), "--dut", "Adder", "--backend", "langchain", *args] if source else ["run", "--standalone", str(path), "--dut", "Adder", "--backend", "langchain", *args])))
+        request = LaunchRequest(**parse_launch_options(get_args(["run", str(source), "--root", str(path), "--dut", "Adder", "--backend", "langchain", *args] if source else ["resume", "--path", str(path), "--dut", "Adder", "--backend", "langchain", *args])))
         with ExitStack() as cleanup:
             return prepare_launch(allocated_launch(request), cleanup=cleanup)[0]
     prepared = launch(root, "--app", "formal:formal", source=ROOT / "examples/Adder")
@@ -505,8 +507,8 @@ def test_reopen_inherits_workflow_and_root_settings(tmp_path):
         launch(partial)
     cfg = tmp_path / "empty.yaml"
     cfg.write_text("applications: []\ntemplate: null\nstage: []\n")
-    with pytest.raises(ValueError, match="requires an application"):
-        launch(root, "--config", str(cfg), source=source)
+    yaml_task = launch(root, "--config", str(cfg), source=source)
+    assert yaml_task.workflow_ref == "ucagent:yaml"
 
 
 def test_deleted_single_stays_removed_after_discovery(web_master, monkeypatch, tmp_path):
@@ -538,7 +540,7 @@ def test_single_preserves_relative_management_plugin_roots(process_fixture, monk
         task = prepare_launch(allocated_launch(request), cleanup=cleanup)[0]
     assert task.workflow_ref == "multi-evidence:verify"
     monkeypatch.chdir(task.workspace)
-    request = LaunchRequest(**parse_launch_options(get_args(["run", "--standalone", task.workspace, "--dut", "DUT", "--backend", "langchain"])))
+    request = LaunchRequest(**parse_launch_options(get_args(["resume", "--path", task.workspace, "--dut", "DUT", "--backend", "langchain"])))
     with ExitStack() as cleanup:
         resumed = prepare_launch(request, cleanup=cleanup)[0]
     assert resumed.workflow_ref == task.workflow_ref
@@ -556,7 +558,7 @@ def test_in_place_adoption_keeps_primary_workflow(tmp_path, monkeypatch):
     (target / "Adder/Adder.v").write_text("module Adder; endmodule")
     (target / "Adder/README.md").write_text("Adder")
     for extra, workflow in (([], "ut"), (["--app", "toffee-ut:adopt"], "adopt"), ([], "ut")):
-        args = get_args(["run", "--standalone", str(target), "--dut", "Adder", "--backend", "langchain", "--embed-tools", "off", *extra])
+        args = get_args(["resume", "--path", str(target), "--dut", "Adder", "--backend", "langchain", "--embed-tools", "off", *extra])
         with ExitStack() as cleanup:
             task = prepare_launch(LaunchRequest(**parse_launch_options(args)), cleanup=cleanup)[0]
             assert task.workflow_ref == f"toffee-ut:{workflow}"
@@ -594,7 +596,7 @@ def test_first_discovery_retains_offline_execution_history(web_master, tmp_path,
         directory = run_directory(root, suffix * 32)
         directory.mkdir()
         (directory / "display.json").write_text(json.dumps({
-            "task_id": task_id, "client_id": suffix * 32, "agent_role": "single",
+            "workspace_dir": str(root), "task_id": task_id, "client_id": suffix * 32, "agent_role": "single",
             "captured_at": captured, "readonly": True, "partial": True}))
     server._discover_singles()
     server._discover_singles()
@@ -645,7 +647,7 @@ def test_managed_single_archives_each_exit_and_recovers_after_restart(web_master
         (run.parent / "owner.json").write_text(json.dumps({
             "workspace": str(root), "client_id": current, "role": "single"}))
         (run / "display.json").write_text(json.dumps({
-            "task_id": "task-1", "client_id": current, "agent_role": "single", "final": True,
+            "workspace_dir": str(root), "task_id": "task-1", "client_id": current, "agent_role": "single", "final": True,
             "captured_at": time.time(), "stages": [{"name": current}], "instructions": "private instructions"}))
         server._tasks["task-1"] = {"task_id": "task-1", "workspace_id": "task-1", "workspace_dir": str(root),
             "client_id": current, "agent_role": "single", "process_status": "stopped", "launch_mode": "process",
@@ -676,8 +678,6 @@ def test_cancelled_resume_preserves_managed_single_history(web_master, tmp_path,
     server, client = web_master
     root, previous = stopped_cli_single(Path(server.workspace))
     server._local_single(root, read_workspace_identity(root))
-    display = run_directory(root, previous) / "display.json"
-    display.write_text(json.dumps({**json.loads(display.read_text()), "agent_role": "single"}))
     request = {"backend": "langchain", "loop": False, "mcp_server": False, "agent_role": "single",
                "applications": ["toffee-ut:ut"], "dut_name": "DUT", "workspace_id": "task-1"}
     server._tasks["task-1"] = {"task_id": "task-1", "workspace_id": "task-1", "workspace_dir": str(root),

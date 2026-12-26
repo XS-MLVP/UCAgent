@@ -10,7 +10,7 @@ from ucagent.core.orchestration.session_contracts import GlobalSettings
 
 ROOT = Path(__file__).resolve().parents[1]
 
-@pytest.mark.parametrize("flag", ["--standalone=bad", "--from-unknown=bad"])
+@pytest.mark.parametrize("flag", ["--from-unknown=bad"])
 def test_global_rejects_invalid_entry_options(tmp_path, flag, capsys):
     with pytest.raises(SystemExit) as error:
         get_args(["global", "--root", str(tmp_path), flag])
@@ -262,7 +262,7 @@ def test_global_directory_does_not_dispatch_commands(directory):
     assert args.subcommand == "global"
 
 
-@pytest.mark.parametrize("flag", ["--internal-super", "--internal-switch-config", "--standalone", "--unrelated"])
+@pytest.mark.parametrize("flag", ["--internal-super", "--internal-switch-config", "--unrelated"])
 def test_global_parser_rejects_task_and_master_options(flag):
     with pytest.raises(SystemExit) as error:
         get_args(["global", "--root", "workspace", flag])
@@ -275,7 +275,7 @@ def test_global_help_only_lists_controller_options(capsys):
     assert exit.value.code == 0
     help_text = capsys.readouterr().out
     assert "usage: ucagent global " in help_text
-    assert all(flag not in help_text for flag in ("--standalone", "--internal-super", "--preview"))
+    assert all(flag not in help_text for flag in ("--internal-super", "--preview"))
 
 
 @pytest.mark.parametrize("mode", ["single", "multi"])

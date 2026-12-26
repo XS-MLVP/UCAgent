@@ -1319,7 +1319,7 @@ def test_launch_hook_receives_resolved_config_and_controls_startup(
     set_hooks("sample_plugin", before_launch=inspect)
     set_hooks("sample_app", before_launch=start, cli_help=help_hook)
     argv = [
-        "run", "--app", "sample-app", "--standalone", str(workspace), "--dut", "Adder", "--config", str(config), "--plugin", "sample-plugin",
+        "run", "--app", "sample-app", str(workspace / "Adder"), "--root", str(workspace), "--dut", "Adder", "--config", str(config), "--plugin", "sample-plugin",
         "--backend", "langchain", "--output", "reports", "--override", "probe.mode=override",
     ]
     with mock.patch("ucagent.core.agent.execution.VerifyAgent", side_effect=RuntimeError("Agent reached")) as factory:
@@ -1338,7 +1338,7 @@ def test_launch_hook_receives_resolved_config_and_controls_startup(
 
 
 @pytest.mark.parametrize("outcome, managed", [(0, False), (True, False), (RuntimeError("hook exception"), False), (0, True)])
-def test_launch_hook_releases_temporary_workspace(launch_extensions, tmp_path, outcome, managed):
+def test_launch_hook_releases_task_lease(launch_extensions, tmp_path, outcome, managed):
     """A stopped or failed launch releases its workspace and skips later hooks."""
     from ucagent.launcher.launch import run_application
     from ucagent.launcher.plan import LaunchRequest
@@ -1347,7 +1347,7 @@ def test_launch_hook_releases_temporary_workspace(launch_extensions, tmp_path, o
     workspaces = []
 
     def hook(context):
-        """Confirm the temporary workspace exists before stopping startup."""
+        """Confirm the task workspace exists before stopping startup."""
         assert (context.workspace / ".ucagent/workspace.json").is_file()
         workspaces.append(context.workspace)
         if isinstance(outcome, Exception):
@@ -1371,18 +1371,28 @@ def test_launch_hook_releases_temporary_workspace(launch_extensions, tmp_path, o
         with pytest.raises(ValueError, match="Internal Super requires its allocated task directory"):
             run_application(request)
         assert not (tmp_path / "result.json").exists()
-    elif outcome is True:
-        with pytest.raises(PluginError, match="must return None or an exit code"):
-            run_application(request)
-    elif isinstance(outcome, Exception):
-        with pytest.raises(PluginError, match="sample-plugin.*before_launch hook failed") as exc:
-            run_application(request)
-        assert exc.value.__cause__ is outcome
+        assert not workspaces
     else:
-        assert run_application(request) == outcome
-    assert len(workspaces) == (0 if managed else 1)
-    if workspaces:
-        assert not workspaces[0].exists()
+        from dataclasses import replace
+        from master_workspace_fixture import allocated_launch
+        from ucagent.util.persistence import DirectoryLease
+        from contextlib import closing
+        source = tmp_path / "Adder"
+        source.mkdir()
+        request = allocated_launch(replace(request, task_options={**request.task_options, "workspace": str(tmp_path / "root")},
+                                           source=str(source), temporary_prefix=None))
+        if outcome is True:
+            with pytest.raises(PluginError, match="must return None or an exit code"):
+                run_application(request)
+        elif isinstance(outcome, Exception):
+            with pytest.raises(PluginError, match="sample-plugin.*before_launch hook failed") as exc:
+                run_application(request)
+            assert exc.value.__cause__ is outcome
+        else:
+            assert run_application(request) == outcome
+        assert workspaces == [Path(request.task_options["workspace"])]
+        with closing(DirectoryLease(workspaces[0] / ".ucagent/controller.lock")):
+            assert (workspaces[0] / ".ucagent/workspace.json").is_file()
     application_hook.assert_not_called()
 
 
@@ -1459,7 +1469,7 @@ def test_application_default_workflow_in_launch_and_preparation(tmp_path, monkey
     (workspace / "Adder").mkdir()
     with mock.patch("ucagent.core.agent.execution.VerifyAgent", side_effect=RuntimeError("Agent reached")) as factory:
         with pytest.raises(RuntimeError, match="Agent reached"):
-            run(["run", "--app", chosen, "--standalone", str(workspace), "--dut", "Adder", "--backend", "langchain"])
+            run(["resume", "--path", str(workspace), "--app", chosen, "--dut", "Adder", "--backend", "langchain"])
     assert factory.call_args.kwargs["applications"] == [f"sample-app:{expected}"]
 
 
@@ -1525,7 +1535,7 @@ def test_workflow_ref_keeps_declared_skills_optional_when_disabled(
     with mock.patch(
         "sys.argv",
         [
-            "ucagent", "run", "--standalone", str(workspace), "--dut", "dut",
+            "ucagent", "run", str(workspace), "--root", str(tmp_path / "tasks"), "--dut", "dut",
             "--override",
             "plugin.search_paths=" + json.dumps([str(project)]),
             "--app",
@@ -1586,13 +1596,14 @@ def test_cli_activates_plugin_level_docs_and_skills_without_a_workflow(
     )
     workspace = tmp_path / "workspace"
     workspace.mkdir()
+    config = tmp_path / "task.yaml"
+    config.write_text("applications: []\nstage: []\n")
 
     with mock.patch(
         "sys.argv",
         [
-            "ucagent", "run", "--standalone", str(workspace), "--dut", "dut",
-            "--plugin",
-            str(project),
+            "ucagent", "run", str(workspace), "--root", str(tmp_path / "tasks"), "--dut", "dut",
+            "--plugin", str(project), "--config", str(config),
             "--override",
             "applications=[]",
             "--no-skills",

@@ -1,10 +1,9 @@
-"""Supervise a standalone CLI job and require a matching private completion receipt."""
+"""Supervise a managed CLI task and require a matching private completion receipt."""
 
 import argparse
 import json
 import os
 from pathlib import Path
-import re
 import secrets
 import selectors
 import signal
@@ -35,7 +34,7 @@ def _forward_log(process, log):
 
 def _verify_receipt(stream, expected, pid):
     """Require matching admission and completion frames for the originating worker."""
-    from ucagent.runtime.executions import workspace_key
+    from ucagent.runtime.automatic import accepted_worker
 
     def read(event):
         """Reject missing, truncated and out-of-order messages."""
@@ -50,22 +49,26 @@ def _verify_receipt(stream, expected, pid):
 
     started = read("started")
     completed = read("completed")
-    if started != completed or stream.read(1):
-        raise RuntimeError("Conflicting or duplicate completion receipt")
-    for key, size in (("generation", 32), ("plan", 64), ("business", 64)):
-        value = started.pop(key, None)
-        if not isinstance(value, str) or not re.fullmatch(f"[a-f0-9]{{{size}}}", value):
-            raise RuntimeError(f"Invalid automatic workflow {key}")
-    if started != dict(expected, pid=pid, workspace_key=workspace_key(expected["identity"]["workspace"])):
+    if (set(started) != {*expected, "pid", "task_id", "client_id", "task_dir"}
+            or any(started[k] != value for k, value in expected.items()) or started["pid"] != pid):
         raise RuntimeError("Completion receipt does not match the launched workflow")
+    if stream.read(1) or completed != {**started, **accepted_worker(started)}:
+        raise RuntimeError("Conflicting or duplicate completion receipt")
+    return Path(started["task_dir"])
 
 
-def run(command, arguments, log=None):
+def run(command, arguments, log=None, *, result_dir=None):
     """Require a normal process exit and exactly one matching receipt, independently of stdout."""
     from ucagent.interfaces.cli.arguments import get_args
     args = get_args(arguments)
     if args.subcommand != "run":
         raise ValueError("Automatic verification requires run")
+    if args.task_path and not args.dut:
+        from ucagent.util.workspace_identity import read_workspace_identity
+        identity = read_workspace_identity(args.workspace)
+        if not identity or identity["kind"] != "workflow":
+            raise ValueError("Select an existing numbered task directory")
+        args.dut = identity["dut"]
     expected = dict(identity=completion_identity(args.workspace, args.dut, args.config, arguments), nonce=secrets.token_hex(24))
     with tempfile.TemporaryFile() as stream:
         payload = json.dumps(expected).encode() + b"\n"
@@ -89,7 +92,10 @@ def run(command, arguments, log=None):
         stream.seek(0)
         if stream.readline(len(payload) + 1) != payload:
             raise RuntimeError("Invalid automatic workflow result channel")
-        _verify_receipt(stream, expected, process.pid)
+        directory = _verify_receipt(stream, expected, process.pid)
+        if result_dir:
+            with Path(result_dir).open("x") as output:
+                output.write(str(directory))
     return 0
 
 
@@ -97,6 +103,7 @@ def main():
     """Parse supervisor options separately from the unmodified agent command."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--log")
+    parser.add_argument("--result-dir-file")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     if "--" not in sys.argv:
         parser.error("expected COMMAND -- run SOURCE [--config FILE]")
@@ -110,7 +117,7 @@ def main():
 
     signal.signal(signal.SIGTERM, cancel)
     try:
-        return run(options.command, sys.argv[boundary + 1:], options.log)
+        return run(options.command, sys.argv[boundary + 1:], options.log, result_dir=options.result_dir_file)
     except (OSError, ValueError, RuntimeError) as error:
         parser.exit(1, f"{parser.prog}: {error}\n")
 

@@ -395,7 +395,7 @@ class Config:
         for token in tokens[:-1]:
             if isinstance(token, str):
                 if (isinstance(current, Config) and not current.has_attr(token) and value is not _DELETE_OVERRIDE
-                        and tokens[0] in {"common", "single", "multi", "global", "management", "deployment", "services", "ui", "logging", "history", "agent_run"}):
+                        and tokens[0] in {"common", "single", "multi", "global", "management", "deployment", "services", "ui", "logging", "agent_run"}):
                     setattr(current, token, Config())
                 current = self._get_config_attr(current, token)
             else:
@@ -1297,7 +1297,10 @@ def get_config(
     sources = dict(cfg.__dict__.get("_config_sources", {}))
     for override in overrides:
         rendered = render_config_value(override, renderer.context) if renderer.context else override
-        cfg.set_values(rendered)
+        try:
+            cfg.set_values(rendered)
+        except AttributeError as error:
+            raise ValueError(f"Invalid configuration override: {error}") from error
         if renderer.validate_layer and not renderer.pending:
             renderer.validate_layer(cfg, rendered, "startup override")
         # Record decoded values at their declared paths, without pinning untouched defaults.
@@ -1336,6 +1339,6 @@ def discovery_overrides(
 
 def _is_discovery_key(key):
     """Identify settings consumed while selecting a task or a launch mode."""
-    return key in {"lang", "workflow_config_file", "applications", "plugin", "plugin.selectors", "plugin.search_paths", "runtime_options", "agent_run", "multi", "global", "deployment", "management", "services", "ui", "logging", "history", "skill", "single"} or key.startswith(
-        ("applications[", "plugin.selectors[", "plugin.search_paths[", "runtime_options.", "agent_run.", "global.", "multi.", "management.", "deployment.", "services.", "ui.", "logging.", "history.", "skill.", "single.")
+    return key in {"lang", "workflow_config_file", "applications", "plugin", "plugin.selectors", "plugin.search_paths", "runtime_options", "agent_run", "multi", "global", "deployment", "management", "services", "ui", "logging", "skill", "single"} or key.startswith(
+        ("applications[", "plugin.selectors[", "plugin.search_paths[", "runtime_options.", "agent_run.", "global.", "multi.", "management.", "deployment.", "services.", "ui.", "logging.", "skill.", "single.")
     )

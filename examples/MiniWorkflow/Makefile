@@ -31,12 +31,10 @@ clean:
 	@PYTHONPATH="../..:$${PYTHONPATH}" $(PYTHON) -B -m ucagent.util.workspace_cleanup output '$(lastword $(MAKEFILE_LIST))'
 
 run:
-	@mkdir -p output
 	@echo "启动 UCAgent 工作流..."
 	@echo "项目: $(PROJECT)"
 	@echo ""
-	@test -d "output/$(PROJECT)" || cp -r "$(PROJECT)" output/
-	PYTHONPATH="$(CURDIR):$${PYTHONPATH:-}" $(CMD) run --standalone ./output/ --dut $(PROJECT) \
+	PYTHONPATH="$(CURDIR):$${PYTHONPATH:-}" $(CMD) run "./$(PROJECT)" --root ./output \
 		--config ./mini.yaml \
 		--guide-doc-path ./guide_doc/ \
 		--stream --ui tui $(ARGS)

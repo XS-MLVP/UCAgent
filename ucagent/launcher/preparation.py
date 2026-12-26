@@ -3,7 +3,7 @@
 from ucagent.core.agent.configuration import resolve_task_configuration
 from ucagent.launcher.plan import LaunchRequest, build_launch_plan
 from ucagent.launcher.workspace import prepare_workspace
-from ucagent.util.workspace_archive import is_workspace_archive_source
+from ucagent.core.task.contracts import YAML_WORKFLOW
 from ucagent.util.log import init_log_logger, init_msg_logger
 from ucagent.util.config import get_config, discovery_overrides
 from ucagent.core.agent.mode import GLOBAL_DUT_NAME, agent_role
@@ -21,7 +21,6 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
     if request.global_session:
         # The controller owns one progress file across submissions for different DUTs.
         options["dut_name"] = GLOBAL_DUT_NAME
-    ephemeral = bool(request.temporary_prefix or is_workspace_archive_source(options.get("workspace")))
     options["workspace"] = prepare_workspace(
         options.get("workspace") or str(workspace_path()), options["dut_name"], request.workspace_base,
         temporary_prefix=request.temporary_prefix, create_workspace=request.create_workspace,
@@ -43,7 +42,6 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
     application_selectors = None
     auxiliary = False
     if not request.emulate_config:
-        workflow_task = False
         if role in {"single", "super"}:
             from ucagent.core.plugins import (
                 check_task_workflow,
@@ -61,21 +59,8 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
                 config_file=options.get("config_file"))
             _, selected = resolve_application_selection(
                 application_selectors, search_paths=configured_plugin_search_paths(discovery))
-            workflow_task = selected is not None
-            if not workflow_task and (request.source is not None or request.preparation is not None):
-                raise ValueError("SOURCE or --prepare requires an application workflow")
             if existing:
                 auxiliary = check_task_workflow(identity, selected)
-        if role == "single" and ephemeral and workflow_task and not identity:
-            # A disposable library/archive invocation has no persistent management root.
-            from ucagent.runtime.task_workspaces import prepare_new_task
-            owner, workflow = selected
-            root = prepare_new_task(workspace_root=root, source=root / options["dut_name"],
-                dut=options["dut_name"], workflow_ref=f"{owner.plugin.name}:{workflow.name}",
-                workflow=workflow, task_name=request.task_name, options=request.preparation)
-            identity = read_workspace_identity(root)
-            configuration_workspace = options["workspace"] = str(root)
-        elif role in {"single", "super"} and workflow_task:
             if identity is None or workspace_role(identity) != role:
                 if role == "super":
                     raise ValueError("Internal Super requires its allocated task directory")
@@ -88,7 +73,7 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
             from ucagent.util.persistence import DirectoryLease
             lease = DirectoryLease(controller_lock(root, role))
             cleanup.callback(lease.close)
-        if role in {"single", "super"} and workflow_task:
+        if role in {"single", "super"}:
             write_workspace_identity(root, role, options["dut_name"], task_id=identity["task_id"],
                             workflow=identity["workflow"], task_name=identity.get("task_name"))
     if role == "global":
@@ -168,8 +153,10 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
             "plugin_runtime_config_keys", "seed",
         ) if key in options},
     )
-    if (not request.emulate_config and role in {"single", "super"}
-            and identity and workflow_task and not auxiliary):
+    from dataclasses import replace
+    if not request.emulate_config and role in {"single", "super"} and not auxiliary:
+        if selected is None and not prepared.workflow_ref:
+            prepared = replace(prepared, workflow_ref=YAML_WORKFLOW)
         if prepared.workflow_ref != identity["workflow"]:
             raise ValueError("Resolved application workflow does not match the task directory")
     if (not auxiliary and not internal_super
@@ -200,7 +187,6 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
     from ucagent.core.configuration.resolver import embedding_enabled
     if options.get("no_embed_tools") is None:
         options["no_embed_tools"] = not embedding_enabled(prepared.cfg)
-    from dataclasses import replace
     prepared = replace(prepared, launch_root=str(root))
     options["initial_workflow"] = prepared.initial_workflow
     request = replace(request, task_options=options)

@@ -134,7 +134,12 @@ def test_parallel_mcp_subs_keep_tools_files_and_logs_separate(tmp_path, monkeypa
                         path = sub.record.spec.outputs[0]
                         result = await session.call_tool("EditTextFile", {"path": path, "content": "evidence " + task})
                         assert not result.is_error, result
-                        result = await session.call_tool("ReadTextFile", {"path": path})
+                        # Exercise both omitted options and explicitly supplied default values.
+                        arguments = {"path": path}
+                        if task == "t1":
+                            arguments.update(start=1, count=-1, include_line_numbers=True, structured_output=False,
+                                             include_sha256=False, include_total_lines=False)
+                        result = await session.call_tool("ReadTextFile", arguments)
                         assert not result.is_error, result
                         returns[task] = result.content[0].text
                         result = await session.call_tool("SubmitTaskResult", {"summary": "Produced " + task})
@@ -176,9 +181,16 @@ def test_parallel_mcp_subs_keep_tools_files_and_logs_separate(tmp_path, monkeypa
             reads = [e for e in calls if e["content"].startswith("ReadTextFile\n")]
             assert len(reads) == 1
             sender = "Sub:super-a/" + child["sub_id"]
-            assert reads[0]["text"] == (f"[{sender}] \nTool Call: ReadTextFile\npath: out/{i}.txt\n"
-                                        "start: 1\ncount: -1\ninclude_line_numbers: True\nstructured_output: False\n"
-                                        "include_sha256: False\ninclude_total_lines: False\n")
+            expected = f"[{sender}] \nTool Call: ReadTextFile\npath: out/{i}.txt\n"
+            if i == 1:
+                expected += ("start: 1\ncount: -1\ninclude_line_numbers: True\nstructured_output: False\n"
+                             "include_sha256: False\ninclude_total_lines: False\n")
+            assert reads[0]["text"] == expected
+            assert json.loads(reads[0]["content"].split("\n", 1)[1]) == (
+                {"path": "out/0.txt"} if i == 0 else
+                {"path": "out/1.txt", "start": 1, "count": -1, "include_line_numbers": True,
+                 "structured_output": False, "include_sha256": False, "include_total_lines": False}
+            )
             read_replies = [e for e in replies if e["tool_call_id"] == reads[0]["tool_call_id"]]
             assert len(read_replies) == 1
             assert read_replies[0]["text"].startswith(f"[{sender}] \nTool Result: ReadTextFile (")

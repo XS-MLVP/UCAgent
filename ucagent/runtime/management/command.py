@@ -123,7 +123,7 @@ def build_command(
         workspace_arg = archive_url(archive_ref, launch_mode, master_host)
     else:
         workspace_arg = workspace_dir
-    argv = [sys.executable, cli_path, "run", "--standalone", workspace_arg, "--dut", prepared["dut_name"]]
+    argv = [sys.executable, cli_path, "run", workspace_arg, "--dut", prepared["dut_name"]]
 
     def add_flag(flag: str, enabled: Any) -> None:
         if enabled:
@@ -150,7 +150,6 @@ def build_command(
     if req.get("use_zip_workspace", True):
         add_value("--extract-dir", req.get("workspace_base"))
     add_value("--template-dir", req.get("template_dir"))
-    add_flag("--overwrite-template", req.get("template_overwrite"))
     add_list("--template-values", req.get("template_cfg_override", []))
     add_value("--output", req.get("output"))
 
@@ -218,7 +217,6 @@ def build_command(
     add_list("--skip", req.get("skip", []))
     add_list("--unskip", req.get("unskip", []))
     add_list("--icmd", req.get("icmd", []))
-    add_flag("--no-history", req.get("no_history"))
     if req.get("enable_context_manage_tools") is not None:
         argv.append("--context-tools" if req["enable_context_manage_tools"] else "--no-context-tools")
     if req.get("exit_on_completion") is not None:

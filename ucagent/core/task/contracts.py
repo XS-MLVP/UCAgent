@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal, TypeVar
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
+YAML_WORKFLOW = "ucagent:yaml"
 ID_PATTERN = r"^[A-Za-z0-9_-]{1,80}$"
 
 
@@ -103,9 +104,16 @@ class WorkflowRequest(StrictContract):
 
 class WorkflowSpec(WorkflowRequest):
     """Bind a selected workflow to its stable Master task identity."""
-    applications: list[str] = Field(min_length=1)
+    applications: list[str]
     application_sources: list[str] = Field(default_factory=list)
     task_id: str = Field(pattern=ID_PATTERN)
+
+    @model_validator(mode="after")
+    def validate_workflow_origin(self):
+        """A configuration-defined workflow has no application owner."""
+        if (self.workflow == YAML_WORKFLOW) != (not self.applications):
+            raise ValueError("Workflow reference and selected applications disagree")
+        return self
 
 
 class ArtifactReceipt(StrictContract):

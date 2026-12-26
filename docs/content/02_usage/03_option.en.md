@@ -9,7 +9,6 @@ Use `ucagent --help` to list commands and `ucagent COMMAND --help` for the relev
 | --- | --- |
 | `run SOURCE` / `plan SOURCE` | Run a workflow or preview it as JSON without allocating a task. A directory supplies the DUT name by default. The packaged default workflow is `toffee-ut:ut`. |
 | `run ARCHIVE --dut NAME` | Extract a local or HTTP(S) `.tar.gz` archive. Omit `--root`. |
-| `run --standalone PATH --dut NAME` | Use a workspace directly. Specify the application explicitly if needed. |
 | `global` / `master [ROOT]` | Open a [Global session](13_global_agent.md) or [Web Master](07_web_master.md). |
 | `tasks` / `attach TASK` / `attach --path PATH` | List task IDs, connect to an execution or browse saved state. |
 | `pause TASK` / `continue TASK` | Pause or continue a live execution. |
@@ -29,7 +28,7 @@ Run each command independently. Substitute an existing task ID for `task-1`.
 ucagent plan Adder --app toffee-ut
 ucagent run Adder --app toffee-ut:ut --ui tui --mcp full
 ucagent run Adder --app toffee-ut --multi --no-skills --loop
-ucagent run --standalone ./work --dut Example --config job.yaml
+ucagent run ./Example --root ./work --config job.yaml
 ucagent global --start Adder --single
 ucagent global --message "List tasks" --once
 ucagent master
@@ -41,7 +40,7 @@ ucagent config explain skill.enabled --role single
 
 ## How settings take effect
 
-In help and the tables below, `--[no-]skills` means choose `--skills` to enable skills or `--no-skills` to disable them. Omit both to inherit the setting. Workflow skills default to enabled. The same syntax applies to other paired flags. In Global, Single-specific options apply only to the initial task with `--start SOURCE --single`. One-time actions such as `--once` and `--overwrite-template` run only when requested.
+In help and the tables below, `--[no-]skills` means choose `--skills` to enable skills or `--no-skills` to disable them. Omit both to inherit the setting. Workflow skills default to enabled. The same syntax applies to other paired flags. In Global, Single-specific options apply only to the initial task with `--start SOURCE --single`. One-time actions such as `--once` run only when requested.
 
 | Setting | Web Launch | Global | Task TUI |
 | --- | --- | --- | --- |
@@ -66,7 +65,6 @@ Read the command column before combining options. The management root defaults t
 
 | Option | Commands | Purpose |
 | --- | --- | --- |
-| `--standalone PATH` | run, plan | Use a workspace directly with `--dut`, without SOURCE or `--root` |
 | `--root DIR` | run, plan, global, resume, attach, tasks, pause, continue, stop, cancel, delete, config | Management root, default ./workspace |
 | `--dut NAME` | run, plan, global | DUT name, defaults to the input directory name |
 | `--app ID[:FLOW]` | run, plan, global, config | Select ID or ID:FLOW, repeatable |
@@ -120,8 +118,6 @@ Read the command column before combining options. The management root defaults t
 | `--unskip N` | run, plan | Unskip a stage |
 | `--ref [N:]FILES` | run, plan | Add comma-separated references (repeatable). Default stage 0, `--ref=-1:FILE` for all stages |
 | `--protect PATH` | run, plan, global | Protect a workspace path from writes, once per path |
-| `--[no-]history` | run, plan | Enable or disable history in standalone workspaces |
-| `--overwrite-template` | run, plan | Replace standalone templates once |
 | `--template-dir DIR` | run, plan | Standalone template directory |
 | `--template-values FILE` | run, plan, global | Supply template values from a file |
 | `--gen-instruct-file FILE` | run, plan, global | Generate instructions at a workspace-relative path |
@@ -168,7 +164,7 @@ Read the command column before combining options. The management root defaults t
 
 | Option | Commands | Purpose |
 | --- | --- | --- |
-| `--path PATH` | attach | Open a task directory or Global root directly, without TASK or `--root` |
+| `--path PATH` | attach, plan, resume | Select a numbered task for attach, preview or restart. Only attach also accepts a Global root. Omit TASK and `--root`. |
 | `--sub ID` | attach | Select a Sub under the Super |
 | `--execution ID` | attach | Select a saved execution by client ID |
 | `--attempt N` | attach | Select a Sub attempt from 1 with both `--sub` and `--execution` |

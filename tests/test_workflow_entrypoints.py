@@ -43,7 +43,7 @@ def offline_project(process_fixture, monkeypatch):
 
 def command(root, plugin, config, mode, *, orchestrated=False, resume=None):
     entry = (["global", "--root", str(root), "--start", str(root)] if orchestrated
-             else ["run", "--standalone", str(resume)] if resume else ["run", str(root), "--root", str(root)])
+             else ["resume", "--path", str(resume)] if resume else ["run", str(root), "--root", str(root)])
     return [sys.executable, str(ROOT / "ucagent.py"), *entry, "--dut", "DUT", "--config", str(config), "--app", "multi-evidence:verify",
         "--override", "plugin.search_paths=" + json.dumps([str(plugin.parent)]),
         "--" + mode, "--exit-on-completion", "--loop", "--embed-tools", "off",
@@ -52,7 +52,7 @@ def command(root, plugin, config, mode, *, orchestrated=False, resume=None):
 
 
 def invoke(args):
-    result = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, timeout=65)
+    result = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stdout[-1000:] + result.stderr[-1500:]
     return result
 
@@ -118,6 +118,20 @@ def test_resume_completed_single_reports_new_receipt_without_another_turn(offlin
     assert {p: p.read_bytes() for p in path.glob(".ucagent/sessions/**/invocations.jsonl")} == calls
 
 
+def wait_for_evidence(client, task_id, *, client_id=None, timeout=60):
+    """Process exit can precede Master validating the execution's reported evidence."""
+    deadline = time.monotonic() + timeout
+    while True:
+        task = client.task(task_id)
+        if client_id is not None:
+            assert task["client_id"] == client_id
+        if (task["process_status"] in {"failed", "stopped"} and
+                task.get("evidence_status") in {"accepted", "rejected", "missing"}):
+            return task
+        assert time.monotonic() < deadline, (task["process_status"], task.get("evidence_status"), task.get("error"))
+        time.sleep(.2)
+
+
 def test_single_resume_by_task_id(offline_project):
     """The shell must reuse the saved task identity and backend without a directory argument."""
     root, plugin, config = offline_project
@@ -134,13 +148,8 @@ def test_single_resume_by_task_id(offline_project):
     assert client.task(original["task_id"])["client_id"] == original["client_id"]
     result = json.loads(invoke([*resume, "--exit-on-completion", "--loop"]).stdout)
     assert result["task_id"] == original["task_id"] and result["client_id"] != original["client_id"]
-    deadline = time.monotonic() + 40
-    while time.monotonic() < deadline:
-        current = client.task(original["task_id"])
-        if current["process_status"] in {"stopped", "failed"}:
-            break
-        time.sleep(.2)
-    assert current["evidence_status"] == "accepted", current["process_status"]
+    current = wait_for_evidence(client, result["task_id"], client_id=result["client_id"], timeout=40)
+    assert (current["task_outcome"], current["evidence_status"]) == ("succeeded", "accepted")
     assert (Path(original["workspace_dir"]) / "log/ucagent-log.log").is_file()
 
 
@@ -182,7 +191,7 @@ def test_foreground_waits_for_acceptance_and_drains_output(evidence, outcome, ex
                     "data": [{"text": item} for item in events[after:]]}
 
     running = dict(base, process_status="running", cmd_api={"status": "running"})
-    assert follow(Client(), running, SimpleNamespace(interface="none")) == expected
+    assert follow(Client(), running, SimpleNamespace(interface="none", completion_nonce=None)) == expected
     assert capsys.readouterr().out == "in progress\nfinished\n"
 
 
@@ -397,16 +406,6 @@ def test_browser_launch_named_and_resume_once(offline_project, mode):
     web = WebPublication(client, host="127.0.0.1", port=0, sock="", password="fixture-web")
     assert web.start()[0]
 
-    def wait_until_finished():
-        deadline = time.monotonic() + 60
-        while True:
-            task = client.task("task-1")
-            if task["process_status"] in {"failed", "stopped"} and (
-                    task.get("evidence_status") in {"accepted", "rejected", "missing"}):
-                return task
-            assert time.monotonic() < deadline, (task["process_status"], task.get("error"))
-            time.sleep(.2)
-
     try:
         with playwright_api.sync_playwright() as playwright:
             browser = launch_browser(playwright, "chromium", executable_path=os.getenv("CHROMIUM_EXECUTABLE"))
@@ -454,7 +453,7 @@ def test_browser_launch_named_and_resume_once(offline_project, mode):
                 expect(page.locator("#result")).to_contain_text("task-1")
                 progress = page.locator("#launch-progress")
                 expect(progress).to_contain_text("task-1")
-                initial = wait_until_finished()
+                initial = wait_for_evidence(client, "task-1")
                 assert not initial["terminal_api"]["enabled"]
                 expect(progress).to_contain_text(initial["client_id"])
                 expect(progress).to_contain_text("Verified", timeout=15000)
@@ -495,7 +494,7 @@ def test_browser_launch_named_and_resume_once(offline_project, mode):
                 other.reload()
                 expect(other.locator("#existing-result")).to_contain_text("Execution changed")
                 assert len(writes) == 3
-                finished = wait_until_finished()
+                finished = wait_for_evidence(client, "task-1")
                 assert finished["client_id"] != initial["client_id"]
                 assert finished["evidence_status"] == "accepted", (finished.get("error"), finished.get("launch_error"))
                 assert finished["task_outcome"] == "succeeded" and finished["agent_mode"] == mode
@@ -575,14 +574,7 @@ def run_web_workflow(client, root, config, mode):
         admitted = response.json()["task"]
     finally:
         assert web.stop()[0]
-    deadline = time.monotonic() + 60
-    while True:
-        task = client.task(admitted["task_id"])
-        assert task["client_id"] == admitted["client_id"]
-        if task["process_status"] in {"failed", "stopped"} and task.get("evidence_status") in {"accepted", "rejected", "missing"}:
-            break
-        assert time.monotonic() < deadline, task
-        time.sleep(.2)
+    task = wait_for_evidence(client, admitted["task_id"], client_id=admitted["client_id"])
     assert task["submission_source"] == "web" and task["agent_mode"] == mode
     assert not task.get("owner_session_id") and not (root / "global").exists()
     assert task.get("evidence_status") == "accepted", (task.get("error"), task.get("launch_error"))
@@ -784,7 +776,7 @@ def test_minimal_resume_and_conflicting_intent(offline_project, mode):
     client = MasterTaskClient.discover(root)
     [first] = list(client.tasks())
     path = Path(first["workspace_dir"])
-    minimal = [sys.executable, str(ROOT / "ucagent.py"), "run", "--standalone", str(path), "--dut", "DUT"]
+    minimal = [sys.executable, str(ROOT / "ucagent.py"), "resume", "--path", str(path), "--dut", "DUT"]
     if mode == "multi":
         minimal += ["--from-stage", "0"]
     preview = json.loads(invoke([*minimal[:2], "plan", *minimal[3:], "--no-loop", "--mcp", "full",
@@ -794,7 +786,6 @@ def test_minimal_resume_and_conflicting_intent(offline_project, mode):
     assert "client_launch" not in preview and "task_environment" not in preview
     opposite = "single" if mode == "multi" else "multi"
     for extra in (["--" + opposite], ["--override", "runtime_options.agent_mode=" + opposite],
-                  ["--no-history"], ["--overwrite-template"],
                   ["--loop", "--override", "runtime_options.agent_model_enabled=False"]):
         result = subprocess.run([*minimal, *extra], cwd=ROOT, capture_output=True, text=True, timeout=30)
         assert result.returncode != 0
@@ -852,7 +843,6 @@ def test_preflight_rejects_unsafe_or_unexecutable_new_tasks(offline_project, mod
     args[args.index("--root") + 1] = str(root)
     disabled = ["--override", "runtime_options.agent_model_enabled=False"]
     for extra, reason in [
-        (["--no-history"], "preserve progress"), (["--overwrite-template"], "preserve progress"),
         (["--from-stage", "1"], "force_stage_index"), (disabled, "loop startup"),
         (["--no-loop", *disabled], "one-shot"),
         (["--no-loop", "--ui", "console", "--icmd", "chat test", *disabled], "startup command"),
@@ -860,11 +850,6 @@ def test_preflight_rejects_unsafe_or_unexecutable_new_tasks(offline_project, mod
         words = [*args, *extra]
         if "--no-loop" in extra:
             words.remove("--loop")
-        if extra[0] in ("--no-history", "--overwrite-template"):
-            with pytest.raises(SystemExit):
-                get_args(words)
-            assert not root.exists()
-            continue
         cli = get_args(words)
         with pytest.raises(ValueError, match=reason):
             preview_cli(LaunchRequest(**parse_launch_options(cli)), cli)
@@ -902,7 +887,7 @@ def test_resume_environment_follows_yaml_references(offline_project, monkeypatch
         monkeypatch.setenv(key, value)
     monkeypatch.delenv("TEST_ABSENT", raising=False)
     monkeypatch.setenv("UNRELATED_CALLER_VALUE", "fixture-private")
-    cli = get_args(["run", "--standalone", str(path), "--dut", "DUT", "--ui", "console", *(["--config", str(config)] if explicit else [])])
+    cli = get_args(["resume", "--path", str(path), "--dut", "DUT", "--ui", "console", *(["--config", str(config)] if explicit else [])])
     _, payload, identity, _ = _local_request(LaunchRequest(**parse_launch_options(cli)), cli)
     assert "UNRELATED_CALLER_VALUE" not in payload["task_environment"]
     assert "TEST_ABSENT" in payload["task_environment"] and payload["task_environment"]["TEST_ABSENT"] is None

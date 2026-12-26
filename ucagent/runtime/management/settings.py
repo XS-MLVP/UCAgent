@@ -8,6 +8,7 @@ import yaml
 
 from ucagent.core.agent.settings import worker_scopes
 from ucagent.core.task.catalog import CatalogEntry
+from ucagent.core.task.contracts import YAML_WORKFLOW
 from ucagent.core.task.launch import ExecutionOptions, SingleLaunchOptions
 from ucagent.core.task.profiles import WorkflowLaunchProfile
 from ucagent.runtime.task_contracts import workflow_mode
@@ -19,14 +20,11 @@ from ucagent.util.workspace_identity import read_workspace_identity
 
 # These fields have exactly one owner during admission, queueing and resume.
 # Translate to the Agent constructor only when granting an execution.
-MANAGED_OPTIONS = {"config": "config_file", "no_history": "no_history",
-                   "template_overwrite": "tmp_overwrite", "force_stage_index": "force_stage_index"}
+MANAGED_OPTIONS = {"config": "config_file", "force_stage_index": "force_stage_index"}
 
 
 def validate_managed_options(req):
     """Protect managed history and identity at every admission and execution boundary."""
-    if req.get("no_history") or req.get("template_overwrite"):
-        raise ValueError("Managed workflows preserve progress; no_history/template_overwrite are not allowed")
     client = (req.get("client_launch") or {}).get("task_options", {})
     if set(client).intersection(MANAGED_OPTIONS.values()):
         raise ValueError("Supply managed options only in the launch request")
@@ -72,11 +70,15 @@ def submission_settings(workspace, cfg, req, workflow):
     for source in dict.fromkeys(sources):
         item = load_plugin(source, check_dependencies=False)
         providers[item.plugin.name] = item
-    name = req["workflow"].split(":")[0]
-    owner = providers.get(name) or load_plugin(name)
-    providers[name] = owner
-    entry = CatalogEntry(req["workflow"], owner, workflow)
+    entry = None
+    if req["applications"]:
+        name = req["workflow"].split(":")[0]
+        owner = providers.get(name) or load_plugin(name)
+        providers[name] = owner
+        entry = CatalogEntry(req["workflow"], owner, workflow)
     names, resolved = resolve_child_settings(workspace, providers, entry, req, environment)
+    if req.get("workflow") == YAML_WORKFLOW and not resolved.get_value("stage"):
+        raise ValueError("A YAML workflow must define at least one stage")
     settings = effective_settings(resolved, names)
     from ucagent.core.configuration.resolver import validate_skill_request
     validate_skill_request(resolved, [req.get("override", {}), req.get("profile", {}).get("task", {}),
@@ -114,7 +116,7 @@ def submission_settings(workspace, cfg, req, workflow):
             if state["protected"] != base["protected"] or state["plan"] != base["plan"]:
                 raise ValueError("Business configuration changed. Restore the original inputs, stage plan and protected settings.")
         req["resume_state"] = state
-    validate_backend_services(resolved, requested, mcp)
+    validate_backend_services(resolved, requested, mcp, environment=environment if client else None)
     from ucagent.core.agent.stages import validate_stage_selection
     options = (client or {}).get("task_options", {})
     validate_stage_selection(resolved, options.get("stage_skip_list", req.get("skip")),
@@ -188,6 +190,23 @@ def resolve_child_settings(workspace, providers, entry, req, environment):
         LAUNCH_CONFIG.reset(token)
 
 
+def single_overrides(req):
+    """Translate managed Single settings consistently for preflight and resumed workers."""
+    task = {} if "profile" in req else dict(req.get("override") or {})
+    if req.get("backend") and req["agent_role"] == "single" and not req.get("owner_session_id"):
+        task["single.agent.backend.key_name"] = req["backend"]
+    if "profile" not in req:
+        if req.get("use_skill") is not None:
+            task["skill.enabled"] = req["use_skill"]
+        for key in ExecutionOptions.__annotations__:
+            if req.get(key) is not None:
+                task[f"single.execution.{key}"] = req[key]
+        for key in SingleLaunchOptions.__annotations__:
+            if req.get(key) is not None:
+                task[f"single.direct.{key}"] = req[key]
+    return task
+
+
 def _resolve_child_settings(workspace, providers, entry, req, environment):
     from ucagent.core.agent.settings import resolve_agent_config
     from ucagent.util.config_references import ConfigFileRender
@@ -195,18 +214,7 @@ def _resolve_child_settings(workspace, providers, entry, req, environment):
     from ucagent.runtime.transcript import failure_message
     try:
         client = req.get("client_launch", {}).get("task_options", {})
-        task = {} if "profile" in req else dict(req.get("override") or {})
-        if req.get("backend") and req["agent_role"] == "single" and not req.get("owner_session_id"):
-            task["single.agent.backend.key_name"] = req["backend"]
-        if "profile" not in req:
-            if req.get("use_skill") is not None:
-                task["skill.enabled"] = req["use_skill"]
-            for key in ExecutionOptions.__annotations__:
-                if req.get(key) is not None:
-                    task[f"single.execution.{key}"] = req[key]
-            for key in SingleLaunchOptions.__annotations__:
-                if req.get(key) is not None:
-                    task[f"single.direct.{key}"] = req[key]
+        task = single_overrides(req)
         output = client.get("output")
         if output is None:
             output = req.get("output")
@@ -272,12 +280,10 @@ def _resolve_child_settings(workspace, providers, entry, req, environment):
                 if path != Path(req["config"])
             )
         # Only providers used by this invocation may declare workflow-specific fields.
-        if entry:
+        if entry or client_launch:
             sections = tuple(section for plugin in sources.values() for section in plugin.plugin.config_sections)
             object.__setattr__(cfg, "_plugin_config_sections", sections)
         resolved = resolve_agent_config(cfg, req["agent_role"])
-        if not resolved.get_value("history.enabled", True):
-            raise ValueError("Managed workflows require history")
         if req.get("launch_mode") in {"docker", "docker_swarm", "k8s"}:
             req["config_mounts"] = sorted(map(str, external_configs))
         req["settings_digest"] = renderer.input_digest()

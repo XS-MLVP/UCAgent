@@ -178,7 +178,7 @@ vmanager:
 以上环境变量用于填充对应作用域的 `agent.connection`（公共连接位于 `common.agent.openai`、`anthropic`、`google_genai`）。环境变量替换发生在 YAML 加载阶段：例如 `export UC_ENV_CMD_BACKEND_EX_ARGS="-m deepseek-flash"` 会设置包配置的 `common.agent.cli_backend.extra_args`，后续配置文件或作用域覆盖仍可替换它。另外，特定 backend 的 `backend.<name>.args.extra_args` 优先级高于通用的 CLI 参数。
 
 ```bash
-ucagent run --standalone ./workspace --dut DUT --single --override single.agent.cmd_timeout=1800
+ucagent run ./workspace/DUT --root ./workspace --single --override single.agent.cmd_timeout=1800
 ucagent run examples/Adder --root ./project --multi --override multi.super.agent.backend.key_name=codex --override multi.sub.agent.call_time_out=900
 ucagent config explain --role sub --root ./project
 ```

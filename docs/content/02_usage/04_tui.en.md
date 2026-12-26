@@ -59,7 +59,7 @@ Enter `tool_invoke UTProject {"action":"inspect"}` and check for `Adder/Adder.v`
 
 ToffeeUT stage titles show the latest verified counts. For example, `[场景: 86 | 矩阵: 156]` means 86 scenarios and 156 matrix cells. During test implementation, `[场景: 43/86 | 本批: 3/10]` means 43 of 86 active scenarios have execution and required comparison evidence, including 3 of the 10 in the current batch. Verified failures count toward progress. See the full run’s PASS and FAIL counts for outcomes. Batch progress initializes on stage entry and updates on `Check` and `Complete`.
 
-The standalone TUI refreshes stage durations every second. Super/Sub pages advance an active stage timer from the latest snapshot while waiting for remote updates and stop estimating once disconnected. Completed stage durations stay fixed, and polling the stage list does not read artifact history.
+The Single task TUI refreshes stage durations every second. Super/Sub pages advance an active stage timer from the latest snapshot while waiting for remote updates and stop estimating once disconnected. Completed stage durations stay fixed, and polling the stage list does not read artifact history.
 
 To keep the UI responsive, messages and console output are rendered in slices with bounded buffers:
 
@@ -121,7 +121,7 @@ Closing the TUI of a live task opened with `--ui tui` or `ucagent attach` also r
 - Use `config_explain skill.enabled` in a task to see the current value and its source. It reads the resolved task configuration without reloading files.
 - History Commands: Use Up / Down to select a historical command, then press Enter to execute.
 - Clear output: Enter `clear` to clear Console Output while keeping the Message panel and log files.
-- Background commands: Append `&` to run work in the background for this session; completion notices appear in Output. This does not increase model concurrency, and Ctrl+C still targets active foreground work only.
+- Background commands: Append `&` to run work in the background for this session; completion notices appear in Output. This does not increase model concurrency, and Ctrl+C still targets active foreground work only. On writable Single and Super pages, try `sleep 9 &`. A Sub page sends guidance to its Super and keeps the ampersand in the message.
 - System commands: Run shell commands explicitly with `shell <command>`. Unknown commands fail with an error; Python expression evaluation is not supported.
 - Active operations appear above the command input. `list_demo_cmds` lists configured example commands.
 

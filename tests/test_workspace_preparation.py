@@ -437,7 +437,7 @@ def test_continue_preserves_launch_settings_without_preparation():
     command = next(shlex.split(line) for line in preview.splitlines() if "ucagent" in line)
     assert command[:2] == ["/tmp/selected-python", "ucagent.py"]
     args = get_args(command[2:])
-    assert args.source is None and Path(args.standalone) == Path(task_workspace)
+    assert args.source is None and Path(args.task_path) == Path(task_workspace)
     assert args.dut == "Adder" and args.config == "/tmp/custom config.yaml"
     assert Path(args.workspace).name == Path(task_workspace).name
     assert args.output == "verification" and args.backend == "langchain"
@@ -484,7 +484,7 @@ def test_incremental_and_multirun_use_current_entrypoints():
     script_index = next(index for index, token in enumerate(command) if token.endswith('/ucagent.py'))
     launch_args = command[script_index + 1:]
     assert launch_args[0] == "--"
-    launch_args[:1] = ["run", "--standalone", "/tmp/tasks"]
+    launch_args[:1] = ["run", "/tmp/tasks"]
     args = get_args(launch_args)
     assert args.applications == ['toffee-ut:ut'] and args.config.endswith('/toffee_ut.yaml')
     assert args.mcp == "full"

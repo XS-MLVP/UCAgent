@@ -1,0 +1,8 @@
+applications: []
+mission:
+  name: Custom tool demonstration
+stage:
+  - name: exercise_tool
+    desc: Exercise the custom tool
+    task:
+      - Inspect the registered custom tool, invoke it with a sample input and record its actual result.

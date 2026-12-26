@@ -8,17 +8,39 @@ import threading
 import time
 import traceback
 
-from ucagent.core.plugins import load_plugin, resolve_application_selection
+from pydantic import StrictBool
+
+from ucagent.core.plugins import PluginWorkflow, load_plugin, resolve_application_selection
+from ucagent.core.task.contracts import YAML_WORKFLOW
 from ucagent.core.workspace.preparation import WorkspacePreparation, PreparationOptions, preparation_manifest
 from ucagent.core.task.result import sha256_file, _artifact_path
 
 
+class YamlPreparation(PreparationOptions):
+    """Project layouts keep input/, tools and other declared paths at the task root."""
+    project_layout: StrictBool = False
+
+
+def _stage_dut(context):
+    """Keep file-defined workflows' DUT paths relative to their numbered workspace."""
+    context.copy(context.source, context.workspace if context.options.project_layout else context.workspace / context.dut_name)
+
+
 def resolve_task_workflow(request):
     """Resolve a managed task's declared workflow for preparation and final evidence checks."""
+    if request.get("workflow") == YAML_WORKFLOW:
+        if request["applications"] or request.get("application_sources") or not (
+                request.get("client_launch") or request.get("workspace_id")):
+            raise ValueError("YAML tasks require a local configuration and no application providers")
+        config = request.get("config")
+        if not config or not Path(config).is_file():
+            raise ValueError("Supply a workflow YAML file with --config")
+        return PluginWorkflow(name="yaml", config_file=Path(config), prepare_workspace=_stage_dut,
+                              preparation_schema=YamlPreparation)
     sources = [load_plugin(selector) for selector in request.get("application_sources", [])]
-    _, selected = resolve_application_selection(request["applications"], sources)
+    _, selected = resolve_application_selection(request.get("applications", []), sources)
     if selected is None:
-        raise ValueError("Unknown workflow; select an application-ID:workflow-name")
+        raise ValueError("Select the task with applications: [application-ID:workflow-name].")
     return selected[1]
 
 

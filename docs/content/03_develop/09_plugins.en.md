@@ -48,9 +48,11 @@ Framework internals import their own modules directly, while plugins should rely
 
 The package root exports:
 
-`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `prepare_new_task`, `read_workspace_identity`, `task_directory`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`.
+`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `prepare_new_task`, `read_workspace_identity`, `runtime_progress_path`, `stop_task_execution`, `task_directory`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`.
 
 A dedicated application launcher can call `prepare_new_task(workspace_root=..., source=..., dut=..., workflow_ref=..., workflow=...)` once to prepare a numbered Single. Keep the returned path. For a restart, resolve the saved identity with `task_directory(root, task_id, dut_name, workflow, task_name=None)` and check the mode, DUT, workflow and prepared state with `read_workspace_identity(path)`. Use `atomic_json(path, value)` for an application-owned binding and close each `DirectoryLease(lock_path)` after use.
+
+Supervisors can locate progress with `runtime_progress_path(path)`. After checking the observation ID, pass the task and execution IDs from that snapshot to `stop_task_execution(root, task_id, client_id)`. This returns only after Master confirms process termination. If the execution changed, inspect the task again before taking action.
 
 Version and package information retains `__version__`, `__author__`, `__email__`,
 `__description__`, `banner`, and `SOURCE_TREE_RUNTIME`. Package-location discovery
@@ -311,7 +313,7 @@ Use the source application from the repository root. This example prepares the d
 ```bash
 ucagent plugin validate ./ucagent/applications/DesignWithPPA
 make -C ucagent/applications/DesignWithPPA prepare-verilog-case VERILOG_WORKSPACE="$PWD/workspace"
-ucagent run --standalone ./workspace --dut LowPrecisionMatMul2x2 \
+ucagent run ./workspace/LowPrecisionMatMul2x2 --root ./workspace \
   --app design-with-ppa --override 'plugin.search_paths=["./ucagent/applications/DesignWithPPA"]'
 ```
 
@@ -319,7 +321,7 @@ If `./config.yaml` already lists `./ucagent/applications/DesignWithPPA` under `p
 
 ```bash
 ucagent plugins --config ./config.yaml
-ucagent run --standalone ./workspace --dut LowPrecisionMatMul2x2 \
+ucagent run ./workspace/LowPrecisionMatMul2x2 --root ./workspace \
   --config ./config.yaml \
   --app design-with-ppa
 ```
@@ -642,7 +644,7 @@ workflow = PluginWorkflow(
 Use the prepared example and project configuration from above. `--app` activates the application and selects its workflow:
 
 ```bash
-ucagent run --standalone ./workspace --dut LowPrecisionMatMul2x2 \
+ucagent run ./workspace/LowPrecisionMatMul2x2 --root ./workspace \
   --app design-with-ppa:unit-design-tdd \
   --config ./config.yaml
 ```

@@ -15,7 +15,7 @@ from ucagent.launcher.plan import LaunchRequest
 from ucagent.launcher.master import management_settings
 
 
-def run_application(request: LaunchRequest, *, standalone_ready=None):
+def run_application(request: LaunchRequest):
     """Prepare one task and retain startup cleanup until its host accepts ownership."""
     with ExitStack() as workspace_cleanup:
         prepared, plan, agent_options = prepare_launch(request, cleanup=workspace_cleanup)
@@ -165,15 +165,17 @@ def run_application(request: LaunchRequest, *, standalone_ready=None):
                         host.request_shutdown("emulation_finished")
                     else:
                         agent.pre_run()
-                        host.startup.start(commands, session, wait_for_display=(request.interface == "tui"),
+                        # The construction-time checkpoint predates RuntimeHost and its
+                        # generation. An idle interactive task may never advance a stage.
+                        if getattr(agent, "observer_id", None):
+                            agent.stage_manager.save_stage_info()
+                        host.startup.start(commands, session, wait_for_display=(plan.interface == "tui"),
                                            interactive=mode in {"console", "service"},
                                            default_model=plan.default_model)
-                        if standalone_ready:
-                            standalone_ready(host)
-                        elif request.interface == "tui":
+                        if request.interface == "tui":
                             console.output.write(enter_tui(session))
                             console.output.flush()
-                        if local_console and not standalone_ready:
+                        if local_console:
                             console.run()
                             # EOF is a launch-policy decision; detaching a view never shuts down its host.
                             if host.snapshot()["instance"] == "ready" and (request.global_session or host.services.status("cmd")["state"] != "ready"):

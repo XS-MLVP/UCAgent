@@ -17,7 +17,7 @@ from ucagent.util.viewer_settings import XpraSettings, validate_viewers
 
 
 CONFIG_SECTIONS = frozenset({
-    "agent_run", "services", "logging", "history", "ui", "common", "guide_doc", "hist_ignore_pattern", "hooks", "init_cmds",
+    "agent_run", "services", "logging", "ui", "common", "guide_doc", "hist_ignore_pattern", "hooks", "init_cmds",
     "lang", "global", "management", "deployment", "markdown", "multi", "plugin", "runtime_options",
     "single", "skill", "template", "template_overwrite", "tools", "tui", "un_write_dirs", "vibe_coding",
     "vmanager", "write_dirs", "mission", "applications", "workflow_config_file", "output", "stage", "manager_tools", "include",
@@ -190,10 +190,6 @@ class LogSettings(StrictSettings):
     message_file: str | None = None
 
 
-class HistorySettings(StrictSettings):
-    enabled: bool = True
-
-
 class FrameworkSettings(StrictSettings):
     """Check framework-owned subtrees without inserting defaults into sparse patches."""
 
@@ -201,7 +197,6 @@ class FrameworkSettings(StrictSettings):
     tui: DisplaySettings = Field(default_factory=DisplaySettings)
     services: ServiceSettings = Field(default_factory=ServiceSettings)
     ui: InterfaceSettings = Field(default_factory=InterfaceSettings)
-    history: HistorySettings = Field(default_factory=HistorySettings)
     logging: LogSettings = Field(default_factory=LogSettings)
     deployment: LaunchConfiguration = Field(default_factory=LaunchConfiguration)
     markdown: MarkdownSettings = Field(default_factory=MarkdownSettings)

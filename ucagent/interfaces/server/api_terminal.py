@@ -64,7 +64,7 @@ _TEMPLATE_DIR = _SERVER_DIR / "templates"
 _STATIC_DIR = _SERVER_DIR / "static"
 
 def _build_web_console_command(arguments: List[str]) -> str:
-    """Build the subprocess command served by textual-serve."""
+    """Build the subprocess command served in a WebTerminalServer PTY."""
     import ucagent
     cli_path = str(pathlib.Path(ucagent.__file__).resolve().parent / "__main__.py")
     cmd = [
@@ -152,7 +152,7 @@ def _get_web_console_exit_code(server: "WebTerminalServer") -> Optional[int]:
 
 def _serve_web_console(arguments: List[str], *, application: str | None,
                        spec: str, capture_path: str | None) -> None:
-    """Serve the UCAgent TUI in a browser via a PTY-based web terminal."""
+    """Serve a UCAgent terminal in a browser via a PTY-based web terminal."""
     from ucagent.util.config import WORKER_FDS
     worker_env = {name: os.environ.pop(name) for name in WORKER_FDS if name in os.environ}
     requested_capture_path = (capture_path or "").strip()

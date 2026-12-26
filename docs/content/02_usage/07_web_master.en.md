@@ -1,6 +1,8 @@
 
 # Web Master User Guide
 
+In the Global Console, use `/agents` to list tasks. In the shell, `ucagent tasks --root DIR` lists basic actions. Check restart eligibility with `ucagent resume TASK --root DIR --preview`.
+
 See [Task Workspaces](15_workspaces.md) for the shared CLI and Web layout.
 
 This document provides the complete operational workflow for UCAgent Web Master:
@@ -47,7 +49,7 @@ make as_master WORKSPACE=workspace_B
 ucagent master
 ```
 
-The terminal shows the UCAgent logo and version, workspace path, and the address and start time of each active service. Open the Web page at the address on the `master ready at` line. Enter `tui` for live tasks and press `Esc` to return to the console.
+The terminal shows the UCAgent logo and version, workspace path, and the address and start time of each active service. Open the Web page at the address on the `master ready at` line. Enter `tui` for live tasks and press Ctrl+Q to return to the console.
 
 Default access address:
 

@@ -8,7 +8,7 @@ import shutil
 import time
 
 from ucagent.util.persistence import atomic_json
-from ucagent.util.workspace_identity import is_numbered_task_id, workspace_path, read_workspace_identity
+from ucagent.util.workspace_identity import workspace_path, read_workspace_identity
 from ucagent.util.redaction import redact_config
 from ucagent.runtime.agent_view import freeze_display, task_status
 from ucagent.runtime.transcript import Transcript, saved_events
@@ -57,20 +57,34 @@ def run_directory(workspace, client_id):
     return execution_storage() / workspace_key(workspace) / client_id
 
 
-def saved_snapshot(workspace, client_id):
+def saved_snapshot(workspace, client_id, *, archived_task_id=None):
     """Read only the display captured by the requested controller."""
     path = run_directory(workspace, client_id) / "display.json"
     if not path.is_file():
         raise ValueError("Execution snapshot unavailable")
     row = json.loads(path.read_text(encoding="utf-8"))
-    if row.get("agent_role") == "global":
+    identity = read_workspace_identity(workspace)
+    root = workspace_path(workspace)
+    if row.get("workspace_dir") != str(root):
+        raise ValueError("Execution snapshot workspace mismatch")
+    if archived_task_id is not None:
+        # A Master archive survives disk loss. Bind it to the registered path and
+        # execution even when there is no longer a live workspace to inspect.
+        from ucagent.util.workspace_identity import is_numbered_task_id
+        if (row.get("agent_role") != "single" or not is_numbered_task_id(archived_task_id)
+                or root.name.partition("@")[0] != archived_task_id
+                or (root.exists() and workspace_task_id(root) != archived_task_id)):
+            raise ValueError("Archived Single identity mismatch")
+        task_id = archived_task_id
+    elif not identity:
+        raise ValueError("Missing workspace identity")
+    elif identity["kind"] == "global" and row.get("agent_role") == "global":
         task_id = workspace_key(workspace)
+    elif identity["kind"] == "workflow" and row.get("agent_role") == "single":
+        task_id = workspace_task_id(workspace)
     else:
-        identity = read_workspace_identity(workspace)
-        task_id = identity["task_id"] if identity else row["task_id"]
-        if not is_numbered_task_id(task_id):
-            raise ValueError("Execution snapshot has an invalid task identity")
-    if (row["task_id"], row["client_id"]) != (task_id, client_id):
+        raise ValueError("Execution snapshot role mismatch")
+    if (row.get("task_id"), row.get("client_id")) != (task_id, client_id):
         raise ValueError("Execution snapshot identity mismatch")
     return row
 
@@ -118,11 +132,10 @@ def prepare_run(host, workspace):
         return False
     host.execution_root = workspace_path(workspace)
     role = "global" if hasattr(host, "agent_sessions") else "single"
-    identity = read_workspace_identity(workspace)
-    host.controller_id = workspace_key(workspace) if role == "global" or identity is None else workspace_task_id(workspace)
+    host.controller_id = workspace_key(workspace) if role == "global" else workspace_task_id(workspace)
     client = host.agent.cfg.get_value("agent_run.client_id", None) or host.events.generation
     host.events.identity.update(client_id=client, agent_role=role)
-    if role == "single" and identity is not None:
+    if role == "single":
         host.events.identity["task_id"] = host.controller_id
     root = run_directory(workspace, client)
     root.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -216,7 +229,7 @@ def actor_transcript(workspace, row, view, **params):
     if row.get("agent_role") == "single":
         task_root = workspace_path(row["workspace_dir"])
         if (task_root.parent != workspace_path(workspace)
-                or saved_snapshot(task_root, row["client_id"])["task_id"] != row["task_id"]):
+                or saved_snapshot(task_root, row["client_id"], archived_task_id=row["task_id"])["task_id"] != row["task_id"]):
             raise ValueError("Single history is outside the workspace")
         return saved_events(run_directory(task_root, row["client_id"]), view, sub_id="", **params)
     directory = (root / row["task_id"] / row["client_id"]).resolve()

@@ -52,8 +52,8 @@ In a terminal, pass `--ui tui` at launch or enter `tui` in Console to open the [
 To monitor a single-mode task in a browser, choose one of these interfaces:
 
 - **Agent Dashboard**: Add `--cmd-api` at startup or run `cmd_api_start` in Console/TUI to monitor progress, manage files and review stages. The default address is `http://127.0.0.1:8765`. A busy port may cause the service to select another. Use the startup output or look up `endpoint.url` with `cmd_api_status`.
-- **`--ui web`**: Use a hosted terminal session in the browser, starting at `localhost:8000` by default. For an interactive single session, add `--ui tui` or `--ui console`.
-- **`--web-terminal`**: Share the interactive session between the browser and local terminal on an available `localhost` port starting at `8000`. In single mode, add `--ui tui` or `--ui console`. Otherwise the page may open without an interactive session to receive commands.
+- **`--ui web`** opens a browser Console. Choose one `--ui` value per invocation.
+- **`--web-terminal`** adds a browser terminal. Combine it with `--ui tui` or `--ui console` for simultaneous local access.
 
 See [Parameter Description](../02_usage/03_option.md) for details on each parameter.
 

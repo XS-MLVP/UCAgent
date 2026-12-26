@@ -116,7 +116,7 @@ def test_cli_writes_exception_to_web_console_capture_arg():
         command = shlex.join([
             sys.executable,
             os.path.abspath(os.path.join(current_dir, "..", "ucagent", "__main__.py")),
-            "run", "--standalone", "/tmp/no-workspace", "--dut", "NoDut",
+            "run", "/tmp/no-workspace", "--dut", "NoDut",
             "--no-skills",
             "--skill-path",
             "/tmp",
@@ -199,7 +199,7 @@ def test_private_startup_failure_reaches_parent_without_replay(tmp_path, console
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    command = [sys.executable, "-m", "ucagent", "run", "--standalone", ".", "--dut", "Sample"]
+    command = [sys.executable, "-m", "ucagent", "run", ".", "--dut", "Sample"]
     if console:
         command.extend(["--ui", "web"])
     with tempfile.TemporaryFile() as launch, tempfile.TemporaryFile() as diagnostic:

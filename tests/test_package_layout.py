@@ -115,6 +115,8 @@ def test_python_launch_request_preserves_explicit_workflow_input(tmp_path):
     """A non-CLI caller's workflow and template context reach the shared resolver unchanged."""
     from ucagent.launcher.plan import LaunchRequest
     from ucagent.launcher.preparation import prepare_launch
+    from master_workspace_fixture import yaml_worker_workspace
+    workspace = yaml_worker_workspace(tmp_path)
     workflow = tmp_path / "workflow.yaml"
     workflow.write_text("output: generated\n")
 
@@ -122,7 +124,7 @@ def test_python_launch_request_preserves_explicit_workflow_input(tmp_path):
         """Provide a workflow-specific value from the final task context."""
         return {"TASK_LABEL": values["DUT"]}
 
-    request = LaunchRequest(task_options={"workspace": str(tmp_path), "dut_name": "DUT", "output": None,
+    request = LaunchRequest(task_options={"workspace": str(workspace), "dut_name": "DUT", "output": None,
         "config_file": str(Path(__file__).parent / "fixtures/runtime/framework.yaml"), "cfg_override": [{"common.agent.backend.key_name": "langchain", "single.execution.embed_tools": "off"}],
         "workflow_config_file": str(workflow), "template_context_factory": template_context,
         "template_target": "rendered"})
@@ -141,7 +143,7 @@ def test_master_rejects_workflow_mode():
 
 
 def test_launch_logging_opens_after_workspace_source_is_ready(tmp_path, monkeypatch):
-    """Workspace creation/extraction precedes opening logs that may live in that workspace."""
+    """A configuration test creates its temporary workspace before opening logs there."""
     from ucagent.launcher.plan import LaunchRequest
     from ucagent.launcher.preparation import prepare_launch
     workspace = tmp_path / "new-workspace"
@@ -156,7 +158,7 @@ def test_launch_logging_opens_after_workspace_source_is_ready(tmp_path, monkeypa
     monkeypatch.setattr("ucagent.launcher.preparation.init_msg_logger", open_log)
     request = LaunchRequest(task_options={"workspace": str(workspace), "dut_name": "empty", "output": None,
         "config_file": str(Path(__file__).parent / "fixtures/runtime/framework.yaml"), "cfg_override": [{"common.agent.backend.key_name": "langchain", "single.execution.embed_tools": "off"}]},
-        create_workspace=True, log=True)
+        create_workspace=True, emulate_config=True, log=True)
     prepare_launch(request)
     assert events == ["log", "log"]
 

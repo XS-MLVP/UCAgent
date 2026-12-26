@@ -41,7 +41,7 @@ When a workflow declares a workspace template, UCAgent uses Jinja2 to render fil
 
 Use double braces `{{ DUT }}` in template files and single braces `{DUT}` in stage YAML. Here the template directory `report/` is separate from `output/`, where the agent writes the analysis. If an application workflow declares its own template directory, `--template-dir` cannot redirect it to a different one.
 
-Rendering is skipped by default when the destination directory already exists. Managed workflows preserve existing content. Standalone runs can use `--overwrite-template` to render again. With `template_target`, only files supplied by the template are overwritten. Without a target, the renderer uses the template directory's name and replaces the entire destination directory. Pass a YAML mapping to `--template-values <yaml-file>` to override values for file rendering. Stage configuration and Checker rules are unaffected.
+Rendering is skipped by default when the destination directory already exists. Managed workflows preserve existing content. Pass a YAML mapping to `--template-values <yaml-file>` to override values for file rendering. Stage configuration and Checker rules are unaffected.
 
 Applications can also create files with dedicated tools. For instance, `toffee-ut:ut` declares `template: null` and uses `UTProject(action="scaffold")` to initialize a [unit testing project](../04_case/toffee_ut/project.md#workspace).
 
@@ -77,7 +77,7 @@ stage:
 Prepare `MyWorkflow/workspace/Calculator/README.md` and the guide above. You can use the files of the same name from the [Mini example](08_mini_example.md). Connect a model and run this from `MyWorkflow/`:
 
 ```bash
-ucagent run --standalone ./workspace --dut Calculator --config ./config.yaml --guide-doc-path ./guide_doc --ui tui --loop
+ucagent run ./workspace/Calculator --root ./workspace --config ./config.yaml --guide-doc-path ./guide_doc --ui tui --loop
 ```
 
 Open `workspace/guide_doc/project_analysis_guide.md` to confirm the model will read the intended version. In this example, `--guide-doc-path` does not overwrite a file already at that path. After editing the source guide, prepare the inputs in a fresh workspace and test again.

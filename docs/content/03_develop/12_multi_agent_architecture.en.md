@@ -24,7 +24,7 @@ Each Single or Super owns one RuntimeHost and one StageManager. TUI, Console and
 | `ucagent/core/orchestration/` | Global requests, policy, DUT selection and session workflow |
 | `ucagent/runtime/management/settings.py` | Shared preview and dispatch settings, with Master binding execution identity last |
 | `ucagent/runtime/global_session/sessions.py` | Persistent conversation references, compatible-task discovery, task operations, and notifications |
-| `ucagent/runtime/task_contracts.py` / `agent_view.py` | Transport-independent task client interface and shared Global/standalone TUI state view |
+| `ucagent/runtime/task_contracts.py` / `agent_view.py` | Transport-independent task client interface and state view shared by Global and the attached task TUI |
 | `ucagent/runtime/management/` | MasterManagement owns one root’s writer lease, queue, preparation jobs, monitor and evidence lifecycle |
 | `ucagent/runtime/task_queue.py` | Ordering, per-session parallelism, and resource capacity over the shared task records |
 | `ucagent/runtime/task_store.py` / `workflow_evidence.py` | Recoverable management commits, history, and budgets; exit-evidence verification and immutable artifact publication |
@@ -52,7 +52,7 @@ Master keeps management records in `.ucagent/master_db/` and its own control sta
 
 ## Master and Runtime Boundaries
 
-`GlobalSession` receives a `TaskClient`; it does not construct HTTP paths, decode response envelopes or catch requests exceptions. The HTTP adapter maps connection failures to `TaskUnavailable` and missing tasks to `TaskNotFound`. Global and standalone TUI share state projection. Runtime snapshots cannot overwrite task identity, process state or accepted evidence, or merge another client's state into the current execution.
+`GlobalSession` receives a `TaskClient`; it does not construct HTTP paths, decode response envelopes or catch requests exceptions. The HTTP adapter maps connection failures to `TaskUnavailable` and missing tasks to `TaskNotFound`. Global and the attached task TUI share state projection. Runtime snapshots cannot overwrite task identity, process state or accepted evidence, or merge another client's state into the current execution.
 
 `WorkflowSelection` represents the workflow executor and its optional orchestration context independently. Task summaries and details derive `agent_mode` from the execution role. The `submission_source` field identifies the origin. A Global association requires both `owner_session_id` and `request_id`.
 
@@ -97,7 +97,7 @@ Persistence has these boundaries:
 ## Multi-Agent Runtime Views
 
 - `GlobalViews` reads the task tree, counts, and conversation from the current `GlobalSession`. Initial pages and changes use the same workflow and source-root checks. Keep the page position separate from the change watermark. Advance the source cursor even when all changes are filtered out. Remove rows that leave the scope and reload the current page.
-- `TaskViews` serves Super and Sub details and events for both Global and standalone attach. An execution is identified by `task_id` and `client_id`. A Sub also needs `sub_id` and `sub_attempt`. Retries start with independent statistics and cursors. A temporary disconnect can freeze a previous snapshot of the same actor as read-only. Report permission failures and deleted records to the caller.
+- `TaskViews` serves Super and Sub details and events for both Global and `ucagent attach`. An execution is identified by `task_id` and `client_id`. A Sub also needs `sub_id` and `sub_attempt`. Retries start with independent statistics and cursors. A temporary disconnect can freeze a previous snapshot of the same actor as read-only. Report permission failures and deleted records to the caller.
 - `ManagementViews` binds to one Master's `TaskStore` and `TaskQueue` for paged tasks, execution history, and children. Each Master reads its own records. The server retains authentication, publication, process monitoring, and log draining after exit.
 
 `final` marks the last display snapshot. `partial` indicates missing display data. While the owning Super is running, the Sub page checks for retries even if the previous attempt is marked `final`. A read-only Super page can stop fetching final history only after the Master confirms `history_complete` and children load successfully. Display fields cannot override execution identity or acceptance decisions.

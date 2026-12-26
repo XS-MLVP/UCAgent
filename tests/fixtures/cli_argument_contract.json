@@ -243,18 +243,6 @@
     "required": false,
     "type": "str"
   },
-  "--history": {
-    "choices": null,
-    "const": true,
-    "default": null,
-    "hidden": false,
-    "nargs": 0,
-    "options": [
-      "--history"
-    ],
-    "required": false,
-    "type": null
-  },
   "--icmd": {
     "choices": null,
     "const": null,
@@ -515,18 +503,6 @@
     "required": false,
     "type": null
   },
-  "--no-history": {
-    "choices": null,
-    "const": false,
-    "default": null,
-    "hidden": false,
-    "nargs": 0,
-    "options": [
-      "--no-history"
-    ],
-    "required": false,
-    "type": null
-  },
   "--no-log": {
     "choices": null,
     "const": false,
@@ -622,18 +598,6 @@
     ],
     "required": false,
     "type": "get_override_dict"
-  },
-  "--overwrite-template": {
-    "choices": null,
-    "const": true,
-    "default": false,
-    "hidden": false,
-    "nargs": 0,
-    "options": [
-      "--overwrite-template"
-    ],
-    "required": false,
-    "type": null
   },
   "--plugin": {
     "choices": null,
@@ -754,18 +718,6 @@
     ],
     "required": false,
     "type": "int"
-  },
-  "--standalone": {
-    "choices": null,
-    "const": null,
-    "default": null,
-    "hidden": false,
-    "nargs": null,
-    "options": [
-      "--standalone"
-    ],
-    "required": false,
-    "type": null
   },
   "--stream": {
     "choices": null,

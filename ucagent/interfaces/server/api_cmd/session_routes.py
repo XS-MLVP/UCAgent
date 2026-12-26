@@ -145,7 +145,7 @@ def register_session_routes(app, server):
             if name == "cancel_foreground":
                 return tasks.cancel_foreground(selected, body["session_id"])
             if name == "command":
-                return session.client.cmd(task_id, "cmd", body={"cmd": body["command"],
+                return session.client.cmd(task_id, "cmd", body={"cmd": body["command"], "foreground": body.get("foreground", True),
                     "session_id": body["session_id"]}, params={"expected_client_id": body["client_id"]}, method="POST")
             if name == "recover":
                 return session.client.cmd(task_id, "runtime/recover", body=body["recovery"],

@@ -35,6 +35,7 @@ _EXPORTS = {
     'explain_agent_config': ('ucagent.core.agent.settings', 'explain_agent_config'),
     'prepare_new_task': ('ucagent.runtime.task_workspaces', 'prepare_new_task'),
     'read_workspace_identity': ('ucagent.util.workspace_identity', 'read_workspace_identity'),
+    'stop_task_execution': ('ucagent.launcher.management', 'stop_task_execution'),
     'task_directory': ('ucagent.util.workspace_identity', 'task_directory'),
     'runtime_progress_path': ('ucagent.util.progress', 'runtime_progress_path'),
     'load_runtime_config': ('ucagent.util.config', 'load_runtime_config'),

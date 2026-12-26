@@ -9,13 +9,18 @@ from ucagent.util.config import Config
 
 def get_backend_class(cfg: Config) -> type[AgentBackendBase]:
     """Resolve the configured backend class without constructing a model client."""
-    from importlib import import_module
     from ucagent.core.agent.settings import execution_config
     cfg = execution_config(cfg)
     backend = cfg.agent.backend.get_value(cfg.agent.backend.key_name, None)
     if backend is None:
         raise ValueError(f"Backend configuration for '{cfg.agent.backend.key_name}' not found.")
     path = backend.get_value("clss", "ucagent.core.backends.langchain.UCAgentLangChainBackend")
+    return resolve_backend_class(path)
+
+
+def resolve_backend_class(path: str) -> type[AgentBackendBase]:
+    """Resolve and validate one fully qualified backend class."""
+    from importlib import import_module
     module_name, class_name = path.rsplit(".", 1)
     backend_class = getattr(import_module(module_name), class_name)
     if not isinstance(backend_class, type) or not issubclass(backend_class, AgentBackendBase):

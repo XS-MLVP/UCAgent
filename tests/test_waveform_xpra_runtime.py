@@ -87,10 +87,10 @@ def waveform_service(root, host='127.0.0.1', port=0):
         signals={name: [[str(start), 0], [str(start + 60), 1], [str(start + 140), 0]]
                  for name in signals})), encoding='utf-8')
     password = uuid.uuid4().hex
-    cfg = Config(dict(cmd_api=dict(xpra=dict(executable=shutil.which('xpra'), max_sessions=1,
+    cfg = Config(dict(services=dict(cmd=dict(xpra=dict(executable=shutil.which('xpra'), max_sessions=1,
         startup_timeout=30, shutdown_timeout=5), waveform_viewers=dict(fsdb=dict(kind='xpra',
         script='verdi/launch_verdi.py', args=['--meta', '{wave_meta}', '--verdi', str(binary),
-        '--', '--fake-state', str(state)], env={'HOME': str(profile)}, idle_timeout=-1)))))
+        '--', '--fake-state', str(state)], env={'HOME': str(profile)}, idle_timeout=-1))))))
     if not port:
         with socket.socket() as reservation:
             reservation.bind((host, 0))
@@ -169,7 +169,7 @@ def test_real_xpra_launch_restore_reuse_quota_and_reopen(runtime):
     assert observed['reviewed'] == 0
     assert psutil.pid_exists(observed['pid'])
     # A distinct configured view consumes another slot instead of bypassing the quota.
-    service.cfg.cmd_api.waveform_viewers.fsdb.idle_timeout = 60
+    service.cfg.services.cmd.waveform_viewers.fsdb.idle_timeout = 60
     response = client.post(base + '/api/xpra/sessions', json={'wave_meta': service.meta}, timeout=10)
     assert response.status_code == 409, response.text
     assert response.json()['detail']['error_code'] == 'XPRA_SESSION_LIMIT'

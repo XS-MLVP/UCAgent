@@ -3,6 +3,8 @@
 
 Use `ucagent run SOURCE` to create a Single or Multi task and `ucagent resume TASK` to restart a stopped task. Both accept `--root` to select a management root, which also holds the optional Global session. CLI paths resolve from the launch directory.
 
+Single and Super tasks always go through Master. A YAML workflow can declare `applications: []` and define its stages directly. Use `ucagent run ./Calculator --config mini.yaml --root output` to stage the source under `output/task-1@Calculator@ucagent@yaml/Calculator/`. Projects with root-relative inputs can use `--prepare '{"project_layout":true}'` to stage the source contents at the task root. Each run gets a new directory. Use `ucagent resume task-1 --root output` to keep the same task and start another execution.
+
 ```text
 workspace/
   .ucagent/master_db/
@@ -36,14 +38,14 @@ All same-root tasks enter the Master queue. A direct submission neither creates 
 
 To resume, use `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--ui tui --loop'` with the actual task path. The task record supplies the mode, applications and configuration file when omitted. A `config.yaml` copied as input stays data. Relative paths passed to `--config` resolve from the caller’s directory. Make passes `CFG` and `APPLICATION` only when explicitly set. For Single, resupply any required backend, output, interface, loop, service and temporary overrides. Super inherits its last effective settings. Specify the interface and any adjustable settings for this run as needed. For a completed Super, include a starting stage such as `--from-stage 0` in `ARGS`. A rewind applies only to this execution.
 
-Before creating a task, run `ucagent plan examples/Adder --app toffee-ut:ut --multi` to check the backend, output, Skills, source digest, preparation options and quotas. Before resuming, use `ucagent plan --standalone workspace/task-1@Adder@toffee-ut@ut --dut Adder --ui tui --no-loop` to check the task, mode and effective choices. Preview allocates no ID and starts no service. `ucagent config explain` only reports settings and their sources. Admission checks startup requirements and dispatch rechecks inputs and settings.
+Before creating a task, run `ucagent plan examples/Adder --app toffee-ut:ut --multi` to check the backend, output, Skills, source digest, preparation options and quotas. Before resuming, use `ucagent plan --path workspace/task-1@Adder@toffee-ut@ut --dut Adder --ui tui --no-loop` to check the task, mode and effective choices. Preview allocates no ID and starts no service. `ucagent config explain` only reports settings and their sources. Admission checks startup requirements and dispatch rechecks inputs and settings.
 
-For new tasks, supply the DUT directory as `SOURCE`. For a known task directory, `--standalone PATH --dut NAME` opens that directory and verifies its identity.
+For new tasks, supply the DUT directory as `SOURCE`. For a known task directory, `resume --path TASK_DIR` opens that directory and verifies its identity.
 
 ```bash
 ucagent run examples/Adder --app toffee-ut:ut --name smoke --ui tui --mcp full
 ucagent run examples/Adder --app toffee-ut:ut --multi --ui tui
-ucagent run --standalone workspace/task-1@Adder@toffee-ut@ut@smoke --dut Adder --app toffee-ut:ut --ui tui --mcp full
+ucagent resume --path workspace/task-1@Adder@toffee-ut@ut@smoke --dut Adder --app toffee-ut:ut --ui tui --mcp full
 ```
 
 Master assigns a task ID and calls the workflow preparation hook. On success, the same execution enters the queue automatically. CLI, Web and Global share this record. Retry and resume keep the task ID and allocate a new execution ID. Super manages its Sub directories.
@@ -94,7 +96,7 @@ Run Make commands from the source repository root. The default management root i
 | `make clean_task-2` | Permanently deletes Single or Super task `task-2`, its directory and execution history. |
 | `make clean_task-2@AAA@toffee-ut@ut@CCC` | Deletes only an exact match for the complete name. |
 | `make clean_cache` | Removes only repository development caches and build artifacts. |
-| `ucagent clean-workspace --workspace <directory>` | Deletes one stopped workspace. Works outside the repository and defaults to `workspace/` under the current directory. |
+| `ucagent clean-workspace PATH` | Remove the specified stopped workspace. PATH is required. |
 
 `make clean` deletes the entire management root without prompting, including Master data, Global, tasks, inputs and logs. Stop all controllers first. Active workspace locks block cleanup. Passing `FORCE=1` on the Make command line bypasses the root lock check and can cause data loss while processes are still running. A failed workspace deletion skips cache cleanup.
 

@@ -13,6 +13,13 @@ from ucagent.util.config import Config, load_yaml_with_env_vars
 from ucagent.util.workspace_identity import allocate_task_workspace, write_workspace_identity
 
 
+def worker_options(command):
+    """Apply the same allocated worker arguments as the CLI grant handler."""
+    args = get_args(command[2:])
+    args.workspace, args.source = args.source, None
+    return parse_launch_options(args)
+
+
 def task_workspace(parent, workflow="toffee-ut:ut"):
     """Declare a task before testing launch configuration against its identity."""
     task_id, root = allocate_task_workspace(parent, "DUT", workflow)
@@ -37,7 +44,7 @@ def test_web_preset_resolves_to_real_workflow_ref(tmp_path, name, selector, monk
     request = {"applications": [selected["workflow"]], "use_zip_workspace": False}
     command, _ = server._build_ucagent_command(request, {"workspace_dir": str(task_workspace(tmp_path)), "dut_name": "DUT"},
                                               {"host": "127.0.0.1", "port": 8765, "password": ""})
-    options = parse_launch_options(get_args(command[2:]))
+    options = worker_options(command)
     assert options["task_options"]["applications"] == [selector]
     assert "--config" not in command and "--output" not in command
     plugin = load_plugin(request["applications"][0].split(":")[0], check_dependencies=False)
@@ -82,10 +89,10 @@ def test_master_empty_selection_suppresses_child_defaults(tmp_path):
     from ucagent.launcher.preparation import prepare_launch
     server = MasterApiServer(workspace=str(tmp_path), cfg=Config({}).freeze())
     request = {"applications": [], "plugin": [], "use_zip_workspace": False}
-    command, _ = server._build_ucagent_command(request, {"workspace_dir": str(task_workspace(tmp_path)), "dut_name": "DUT"},
+    command, _ = server._build_ucagent_command(request, {"workspace_dir": str(task_workspace(tmp_path, "ucagent:yaml")), "dut_name": "DUT"},
         {"host": "127.0.0.1", "port": 8765, "password": ""})
-    prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(get_args(command[2:]))))
-    assert prepared.workflow_ref is None
+    prepared, _, _ = prepare_launch(LaunchRequest(**worker_options(command)))
+    assert prepared.workflow_ref == "ucagent:yaml"
     assert prepared.plugins == ()
 
 
@@ -101,7 +108,7 @@ def test_master_pins_exact_manifest_source(tmp_path, monkeypatch):
         {"host": "127.0.0.1", "port": 8765, "password": ""})
     from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
     monkeypatch.setenv(CONFIG_APPLICATION_SOURCES_ENV, env[CONFIG_APPLICATION_SOURCES_ENV])
-    prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(get_args(command[2:]))))
+    prepared, _, _ = prepare_launch(LaunchRequest(**worker_options(command)))
     assert prepared.workflow_ref == "toffee-ut:ut"
     assert Path(prepared.plugins[0].selector).resolve() == manifest
 
@@ -137,7 +144,7 @@ def test_master_local_provider_reaches_child(tmp_path, monkeypatch, installed_co
             {"host": "127.0.0.1", "port": 8765, "password": ""})
         monkeypatch.chdir(child)
         monkeypatch.setenv(CONFIG_APPLICATION_SOURCES_ENV, env[CONFIG_APPLICATION_SOURCES_ENV])
-        prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(get_args(command[2:]))))
+        prepared, _, _ = prepare_launch(LaunchRequest(**worker_options(command)))
         assert prepared.workflow_ref == "sample-app:analyze"
         assert Path(prepared.plugins[0].source) == project / "ucagent-plugin.toml"
     finally:
@@ -161,8 +168,8 @@ def test_normalization_preserves_explicit_empty_and_disabled_options(tmp_path):
         server.stop()
 
 
-@pytest.mark.parametrize("flag", ["--loop", "--no-loop", "--config=other.yaml", "--no-history",
-                                 "--overwrite-template", "--from-stage=0", "--backend=other", "--version",
+@pytest.mark.parametrize("flag", ["--loop", "--no-loop", "--config=other.yaml", "--no-skills",
+                                 "--template-dir=other", "--from-stage=0", "--backend=other", "--version",
                                  "--help", "--no-exit-on-completion", "--mcp=full", "--ui=web",
                                  "--embed-tools=off", "--max-subs=3", "--arbitrary-option", "unexpected-position"])
 def test_managed_extra_args_respect_dedicated_options(tmp_path, flag):
@@ -189,7 +196,7 @@ def test_resume_default_config_is_scoped_to_task(tmp_path, monkeypatch, local):
     (tmp_path / "config.yaml").write_text("output: $(OTHER_PROJECT_OUTPUT: unrelated)\n")
     if local:
         (root / "config.yaml").write_text("output: $(TASK_OUTPUT: project)\n")
-    args = get_args(["run", "--standalone", str(root), "--dut", "DUT", "--ui", "console"])
+    args = get_args(["resume", "--path", str(root), "--dut", "DUT", "--ui", "console"])
     request = LaunchRequest(**parse_launch_options(args))
     _, payload, _, _ = _local_request(request, args)
     assert "OTHER_PROJECT_OUTPUT" not in payload["task_environment"]
@@ -202,7 +209,7 @@ def test_extra_arguments_use_current_parser_without_mutating_launch_defaults():
 
     args = ["--stream", "--seed", "0", "--log", "--guide-doc-path", "guide folder"]
     validate_task_arguments(args)
-    parsed = get_args(["run", "--standalone", "workspace", "--dut", "DUT", *args])
+    parsed = get_args(["run", "DUT", "--root", "workspace", "--dut", "DUT", *args])
     assert parsed.stream_output and parsed.log and parsed.seed == 0
     assert parsed.guide_doc_path == ["guide folder"]
     with pytest.raises(ValueError, match="Invalid command-line"):

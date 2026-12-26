@@ -14,12 +14,16 @@ class ResumeParser(CommandParser):
 
 def resume_arguments(arguments, *, global_session=False):
     """Keep omitted preferences absent so an explicit false overrides the saved value."""
+    usage = "%(prog)s TASK [options]" if global_session else "%(prog)s (TASK | --path TASK_DIR) [options]"
     parser = ResumeParser(prog="/resume" if global_session else "ucagent resume",
                           argument_default=argparse.SUPPRESS, allow_abbrev=False,
-                          add_help=not global_session, usage="%(prog)s TASK [options]", formatter_class=PreferenceHelp,
-                          description="Restart a stopped workflow. Omitted Super options inherit the last "
-                                      "successfully initialized execution.\n" + _PREFERENCE_HELP)
+                          add_help=not global_session, usage=usage, formatter_class=PreferenceHelp,
+                          description=(("" if global_session else "Use ucagent resume --path TASK_DIR for run options and interactive attachment.\n")
+                                      + "Restart a stopped workflow. Omitted Super options inherit the last "
+                                      "successfully initialized execution.\n" + _PREFERENCE_HELP))
     if not global_session:
+        parser.add_argument("--path", metavar="PATH",
+                            help="Restart in a numbered directory with run options. See resume --path PATH --help.")
         parser.add_argument("--root", default="workspace", metavar="DIR",
                             help="Management root (default ./workspace)")
         parser.add_argument("--preview", action="store_true",

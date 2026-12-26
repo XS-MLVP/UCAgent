@@ -269,7 +269,7 @@ class TaskViews:
         if current["client_id"] != row["client_id"] or current["readonly"]:
             raise ValueError("Execution changed or ended. Reopen the task.")
 
-    def send(self, row, text, *, command, session_id):
+    def send(self, row, text, *, command, session_id, foreground=True):
         """Route actor input to the pinned parent command owner."""
         self._verify_target(row)
         params = {"expected_client_id": row["client_id"]}
@@ -277,7 +277,7 @@ class TaskViews:
             params.update(guide_sub=row["sub_id"], attempt=row["sub_attempt"])
             text = f"Regarding Sub {row['sub_id']}: {text}"
         line = text if command else "workflow_message " + shlex.quote(text)
-        return self.client.cmd(row["task_id"], "cmd", params=params, method="POST", body={"cmd": line, "session_id": session_id})
+        return self.client.cmd(row["task_id"], "cmd", params=params, method="POST", body={"cmd": line, "session_id": session_id, "foreground": foreground})
 
     def recover(self, row, request):
         """Use the same interruption fence as the browser."""

@@ -95,17 +95,17 @@ def test_configuration_and_framework_only_selection(applications, tmp_path):
     assert empty.plugins == ()
 
 
-def test_application_selection_on_task_and_standalone():
-    """Repeated selectors preserve the same order for both workspace modes."""
+def test_application_selection_on_run_and_plan():
+    """Repeated selectors preserve the same order during preview and submission."""
     managed = get_args(["run", "DUT", "--app", "toffee-ut:ut", "--app", "formal"])
-    standalone = get_args(["run", "--standalone", "workspace", "--dut", "DUT", "--app", "toffee-ut:ut", "--app", "formal"])
-    assert managed.applications == standalone.applications == ["toffee-ut:ut", "formal"]
+    preview = get_args(["plan", "DUT", "--root", "workspace", "--dut", "DUT", "--app", "toffee-ut:ut", "--app", "formal"])
+    assert managed.applications == preview.applications == ["toffee-ut:ut", "formal"]
 
 
 def test_unknown_selection_flag_is_rejected():
     """Misspelled application flags must fail during argument parsing."""
     with pytest.raises(SystemExit):
-        get_args(["run", "--standalone", "workspace", "--dut", "DUT", "--applicatio", "ut"])
+        get_args(["run", "DUT", "--root", "workspace", "--dut", "DUT", "--applicatio", "ut"])
 
 
 @pytest.mark.parametrize("selected, expected", [(None, ["extension"]), ([], [])])

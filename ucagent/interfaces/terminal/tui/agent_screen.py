@@ -365,7 +365,7 @@ class AgentScreen(Screen):
         self.status_bar.update_snapshot(snapshot)
         self.input_panel.prompt = "(To Super) " if role == "Sub" else "(Guidance · /chat) "
         if snapshot.get("readonly"):
-            self.input_panel.prompt = "(Read-only; Esc back) "
+            self.input_panel.prompt = "(Read-only, q exits) " if self.is_task_root else "(Read-only, Esc back) "
         self.input_panel.refresh_prompt()
         running = [r["command"] for r in snapshot.get("operations", [])
                    if r["state"] not in {"succeeded", "failed", "cancelled"}] if role != "Sub" else []
@@ -572,6 +572,9 @@ class AgentScreen(Screen):
         event.stop()
         text = event.command.strip()
         if not text: return
+        sub = isinstance(self.view, SubAgentView)
+        if sub and event.daemon:
+            text += " &"
         if not getattr(self.view, "terminal", None):
             self.history.append(text)
             self.history[:] = self.history[-100:]
@@ -595,7 +598,10 @@ class AgentScreen(Screen):
             self.console_panel.echo_command(text, sync_to_console=False)
             history_help = ("/subs-next · /subs-previous · /subs-first: Sub history pages\n"
                             if isinstance(self.view, SuperAgentView) else "")
-            navigation = "q or Ctrl+Q returns to Console." if self.is_task_root else "Esc, back, q or Ctrl+Q returns to the parent."
+            navigation = "Esc, back, q or Ctrl+Q returns to the parent."
+            if self.is_task_root:
+                navigation = ("q or Ctrl+Q exits." if self.snapshot_data.get("readonly")
+                              else "q or Ctrl+Q returns to Console.")
             if self.snapshot_data.get("readonly"):
                 actions = "This execution is read-only."
             elif isinstance(self.view, SubAgentView):
@@ -622,7 +628,8 @@ class AgentScreen(Screen):
                     self.console_panel.append_output("Action accepted.\n", sync_to_console=False)
                     return
             result = await asyncio.to_thread(self.view.submit_input, command if text.startswith("/") else text,
-                                             command=text.startswith("/") or text.split()[0] in self.command_names() | {"stop"})
+                                             command=text.startswith("/") or text.split()[0] in self.command_names() | {"stop"},
+                                             **({} if sub else {"foreground": not event.daemon}))
             if getattr(self.view, "terminal", None) and result:
                 self.console_panel.echo_command(text, sync_to_console=False)
                 self.console_panel.append_output(self.view.terminal.format_result(result) + "\n", sync_to_console=False)

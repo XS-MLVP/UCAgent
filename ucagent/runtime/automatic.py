@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import sys
 from typing import BinaryIO
@@ -67,40 +68,93 @@ def completion_channel():
             _CHANNEL.reset(token)
 
 
-def _run_identity(host, prepared, request):
-    """Derive the same identity at admission and shutdown without rerunning any factories."""
+def _worker_identity(host):
+    """Fingerprint the actual worker and the plan that reached its stage manager."""
     from ucagent.core.task.business import resolved_business_digest
-    from ucagent.runtime.executions import workspace_key
-
     agent = host.agent
-    return dict(identity=completion_identity(prepared.workspace, prepared.dut_name,
-                                            request.task_options["config_file"], sys.argv[1:]),
-                workspace_key=workspace_key(agent.workspace), generation=host.events.generation,
-                pid=os.getpid(), plan=agent.stage_plan_digest,
+    return dict(task_id=agent.cfg.get_value("agent_run.task_id"),
+                client_id=agent.cfg.get_value("agent_run.client_id"), generation=host.events.generation,
+                workspace=str(Path(agent.workspace).resolve()), plan=agent.stage_plan_digest,
                 business=resolved_business_digest(agent.cfg.as_dict()))
 
 
 def begin_automatic_run(host, prepared, request):
-    """Bind this request to one prepared generation before executing any startup commands."""
+    """Capture the worker state before startup commands, separate from the submitting CLI."""
+    if request.completion_nonce:
+        host.automatic_start = _worker_identity(host)
+
+
+def automatic_nonce():
+    """Bind one worker receipt to the private request even if a task is resumed."""
+    channel = _CHANNEL.get()
+    return channel.expected["nonce"] if channel else None
+
+
+def record_admission(task, args):
+    """Bind the first frame to the IDs returned by Master before following the execution."""
     channel = _CHANNEL.get()
     if channel is None:
         return
-    actual = _run_identity(host, prepared, request)
-    if channel.started is not None or actual["identity"] != channel.expected["identity"]:
-        raise RuntimeError("Automatic workflow identity changed during startup")
-    channel.started = dict(actual, nonce=channel.expected["nonce"])
+    if channel.started or completion_identity(args.workspace, args.dut, args.config, sys.argv[1:]) != channel.expected["identity"]:
+        raise RuntimeError("Automatic submission differs from the requested launch")
+    channel.started = dict(channel.expected, pid=os.getpid(), task_id=task["task_id"],
+                           client_id=task["client_id"], task_dir=str(Path(task["workspace_dir"]).resolve()))
     channel.send("started")
+
+
+def accepted_worker(run):
+    """Check the durable receipt and worker against this invocation's numbered task."""
+    from ucagent.core.task.contracts import WorkflowRunResult
+    from ucagent.util.workspace_identity import read_workspace_identity
+    root = Path(run["task_dir"])
+    selected = Path(run["identity"]["workspace"])
+    task_id, client_id = run["task_id"], run["client_id"]
+    if (root.resolve() != root or selected not in (root, root.parent)
+            or not re.fullmatch("[0-9a-f]{32}", client_id)):
+        raise RuntimeError("Invalid automatic task directory or execution")
+    identity = read_workspace_identity(root)
+    if (not identity or identity.get("task_id") != task_id or identity.get("dut") != run["identity"]["dut"]
+            or identity.get("prepared") is not True):
+        raise RuntimeError("Invalid automatic task identity")
+    history = root.parent / ".ucagent/master_db/task_history" / task_id / client_id
+    result = WorkflowRunResult.model_validate_json((history / "accepted/receipt.json").read_bytes())
+    worker = json.loads((history / "completed_worker.json").read_text())
+    if (worker.get("nonce") != run["nonce"] or result.task_id != task_id or result.client_id != client_id or result.status != "succeeded"
+            or result.workflow != identity["workflow"] or worker.get("task_id") != task_id
+            or worker.get("client_id") != client_id or worker.get("workspace") != str(root)):
+        raise RuntimeError("Automatic completion does not match the admitted task")
+    proof = {}
+    for key, size in (("generation", 32), ("plan", 64), ("business", 64)):
+        value = worker.get(key)
+        if not isinstance(value, str) or not re.fullmatch(f"[a-f0-9]{{{size}}}", value):
+            raise RuntimeError(f"Invalid automatic workflow {key}")
+        proof[key] = value
+    return proof
+
+
+def record_acceptance(task, args):
+    """Only mark completion after the admitted execution has been accepted by Master."""
+    channel = _CHANNEL.get()
+    if channel is None:
+        return
+    if (not channel.started or completion_identity(args.workspace, args.dut, args.config, sys.argv[1:]) != channel.started["identity"]
+            or any(task.get(key) != channel.started[key] for key in ("task_id", "client_id"))
+            or task.get("task_outcome") != "succeeded" or task.get("evidence_status") != "accepted"):
+        raise RuntimeError("Automatic workflow was not accepted for this invocation")
+    channel.started.update(accepted_worker(channel.started))
+    channel.completed = True
 
 
 def wait_for_result(host, prepared, request):
     """Require the same generation, a closed mission and real completed work."""
     state = host.wait()
-    channel = _CHANNEL.get()
-    if channel is not None:
-        actual = dict(_run_identity(host, prepared, request), nonce=channel.expected["nonce"])
-        if (channel.completed or actual != channel.started or state["instance"] != "closed"
-                or state["exit_code"] != 0 or state["errors"] or state["task_outcome"] != "completed"
-                or not host.agent.is_exit() or not host.agent.stage_manager.has_completed_work()):
+    if request.completion_nonce:
+        from ucagent.util.persistence import atomic_json
+        actual = _worker_identity(host)
+        if (actual != host.automatic_start or state["instance"] != "closed" or state["exit_code"] != 0
+                or state["errors"] or state["task_outcome"] != "completed" or not host.agent.is_exit()
+                or not host.agent.stage_manager.has_completed_work()):
             raise RuntimeError("Automatic workflow did not complete all required stages and close cleanly")
-        channel.completed = True
+        directory = Path(host.agent.cfg.get_value("agent_run.result_path")).parent
+        atomic_json(directory / "completed_worker.json", dict(actual, nonce=request.completion_nonce), private=True)
     return state

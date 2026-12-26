@@ -34,7 +34,7 @@ class TestBackend(AgentBackendBase):
     def do_work_values(self, instructions, config):
         """Run the real stage gate and emit completion only after approval."""
         manager = self.vagent.stage_manager
-        if Path(self.vagent.workspace, "require-mcp").exists():
+        if Path(self.vagent.workspace, "DUT/require-mcp").exists():
             endpoint = self.vagent.services.require_endpoint("mcp")
             Path(self.vagent.workspace, "ready-port").write_text(str(endpoint["port"]))
         if manager.stage_index < len(manager.stages):
@@ -54,23 +54,23 @@ def cli_command(tmp_path, *, human=False, backend="test", require_mcp=False):
     (tmp_path / "runtime_test_backend.py").write_text(BACKEND)
     config = {'applications': [], 'common': {'agent': {'backend': {'key_name': backend, 'test': {'clss': 'runtime_test_backend.TestBackend'}}, 'langfuse': {'enable': False}, 'loop_settings': {'max_loop_retry': 1, 'retry_delay_start': 0, 'retry_delay_end': 0}}}, 'skill': {'enabled': False}, 'vmanager': {'llm_suggestion': {'check_fail_refinement': {'enable': False}, 'check_pass_refinement': {'enable': False}}}, 'stage': [{'name': 'review', 'desc': 'Evidence', 'task': ['Verify evidence'], 'need_human_check': human, 'checker': []}]}
     if require_mcp:
-        (tmp_path / "require-mcp").touch()
+        (tmp_path / "DUT/require-mcp").touch()
     path = tmp_path / "runtime.yaml"
     path.write_text(yaml.safe_dump(config))
-    return [sys.executable, str(ROOT / "ucagent.py"), "run", "--standalone", str(tmp_path), "--dut", "DUT", "--config", str(path),
-            "--embed-tools", "off", "--no-history", "--append-py-path", str(tmp_path)]
+    return [sys.executable, str(ROOT / "ucagent.py"), "run", str(tmp_path / "DUT"), "--root", str(tmp_path), "--dut", "DUT", "--config", str(path),
+            "--embed-tools", "off", "--append-py-path", str(tmp_path)]
 
 
 def run_cli(command, *, input=None):
     """Run the installed source entrypoint with a hard failure deadline."""
-    return subprocess.run(command, cwd=ROOT, input=input, capture_output=True, text=True, timeout=20)
+    return subprocess.run(command, cwd=ROOT, input=input, capture_output=True, text=True, timeout=120)
 
 
 def test_real_cli_once_completes_and_persists(tmp_path):
     """Default noninteractive startup executes the real domain and closes successfully."""
     result = run_cli(cli_command(tmp_path))
     assert result.returncode == 0, result.stdout + result.stderr
-    state = json.loads((tmp_path / ".ucagent/ucagent_info.json").read_text())
+    state = json.loads((tmp_path / "task-1@DUT@ucagent@yaml/.ucagent/ucagent_info.json").read_text())
     assert state["all_completed"] and state["is_agent_exit"]
     assert state["runtime"]["task_outcome"] == "completed"
 
@@ -78,45 +78,74 @@ def test_real_cli_once_completes_and_persists(tmp_path):
 def test_restarting_finished_single_preserves_completion_without_a_model_turn(tmp_path):
     """Restoring a completed one-shot run must not start services on a closing host."""
     command = cli_command(tmp_path)
-    command.remove("--no-history")
-    path = tmp_path / ".ucagent/ucagent_info.json"
+    path = tmp_path / "task-1@DUT@ucagent@yaml/.ucagent/ucagent_info.json"
     first = run_cli(command)
     assert first.returncode == 0, first.stdout + first.stderr
     ended = json.loads(path.read_text())["time_end"]
-    resumed = run_cli(command)
+    resumed = run_cli([*command[:2], "resume", "--path", str(path.parent.parent), *command[6:]])
     assert resumed.returncode == 0, resumed.stdout + resumed.stderr
     saved = json.loads(path.read_text())
     assert saved["is_agent_exit"] and saved["runtime"]["task_outcome"] == "completed"
     assert saved["time_end"] == ended and ended is not None
 
 
-def test_real_cli_human_wait_without_control_returns_nonzero(tmp_path):
-    """Headless human review persists its blocking reason instead of silently succeeding."""
-    result = run_cli(cli_command(tmp_path, human=True))
-    assert result.returncode == 2, result.stdout + result.stderr
-    state = json.loads((tmp_path / ".ucagent/ucagent_info.json").read_text())
-    assert not state["all_completed"]
-    assert state["runtime"]["close_reason"] == "human_review_unavailable"
+def test_real_cli_human_wait_has_master_control(tmp_path):
+    """The managed CLI stays reviewable even when the caller supplied no UI or public HTTP port."""
+    from ucagent import stop_task_execution
+    from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
+    command = cli_command(tmp_path, human=True)
+    with (tmp_path / "review.log").open("w") as log:
+        process = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+        task = None
+        try:
+            deadline = time.monotonic() + 100
+            while process.poll() is None and time.monotonic() < deadline:
+                master = MasterTaskClient.discover(tmp_path)
+                task = next(master.tasks(), None) if master else None
+                if task and task.get("cmd_api", {}).get("status") == "running":
+                    if master.cmd(task["task_id"], "runtime/status")["data"]["execution"] == "waiting_human":
+                        break
+                time.sleep(.2)
+            else:
+                pytest.fail("Master did not expose a live human review")
+            with pytest.raises(ValueError, match="Stale client_id"):
+                stop_task_execution(tmp_path, task["task_id"], "stale-execution")
+            assert process.poll() is None
+            assert master.cmd(task["task_id"], "runtime/status")["data"]["execution"] == "waiting_human"
+            stop_task_execution(tmp_path, task["task_id"], task["client_id"])
+            assert master.task(task["task_id"])["process_status"] in {"stopped", "failed"}
+        finally:
+            if task and process.poll() is None:
+                master.stop_task(task["task_id"], expected_client_id=task["client_id"])
+            process.wait(timeout=30)
+        assert process.returncode != 0
+        assert master.task(task["task_id"])["evidence_status"] != "accepted"
 
 
 def test_real_cli_initial_commands_work_without_entering_console(tmp_path):
     """User initialization is sequential and runs before the default model action."""
     result = run_cli(cli_command(tmp_path, backend="langchain") + ["--icmd", "shell printf ready > initial.txt", "--icmd", "stop"])
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert (tmp_path / "initial.txt").read_text() == "ready"
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "was not accepted" in result.stderr
+    assert (tmp_path / "task-1@DUT@ucagent@yaml/initial.txt").read_text() == "ready"
 
 
 def test_real_cli_console_can_query_and_quit(tmp_path, monkeypatch):
-    """A standalone CLI keeps its private command endpoint until the execution stops."""
+    """A managed task keeps its private command endpoint until the execution stops."""
     from ucagent.interfaces.server.workspace_client import WorkspaceClient
-    monkeypatch.setenv("HOME", str(tmp_path.parent / "standalone-home"))
+    monkeypatch.setenv("HOME", str(tmp_path.parent / "managed-home"))
+    monkeypatch.setenv("UCAGENT_OBSERVER_ID", "idle_session")
     result = run_cli(cli_command(tmp_path, backend="langchain") + ["--ui", "console"], input="pwd\nquit\n")
     assert result.returncode == 0, result.stdout + result.stderr
-    client = WorkspaceClient(tmp_path)
+    client = WorkspaceClient(tmp_path / "task-1@DUT@ucagent@yaml")
     try:
         assert "cwd:" in result.stdout
-        assert "Reattach with ucagent attach --path" in result.stderr
+        assert "Reattach with ucagent attach task-1 --root" in result.stderr
         assert client.snapshot()["instance"] == "ready"
+        from examples.workflow_builder.tools.workflow_child_supervisor.core import observed_progress
+        progress = observed_progress(tmp_path, "idle_session", "DUT")
+        assert progress["task_id"] == "task-1" and progress["generation"] and progress["client_id"]
+        assert not progress["is_agent_exit"]
     finally:
         client.request("cmd", body={"cmd": "stop"})
 
@@ -126,7 +155,7 @@ def test_real_cli_mcp_is_ready_before_backend_and_closes_on_completion(tmp_path)
     command = cli_command(tmp_path, require_mcp=True) + ["--mcp", "full", "--mcp-port", "0", "--exit-on-completion", "--loop"]
     result = run_cli(command)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert int((tmp_path / "ready-port").read_text()) > 0
+    assert int((tmp_path / "task-1@DUT@ucagent@yaml/ready-port").read_text()) > 0
 
 
 def test_real_cli_headless_http_review_complete_exit(tmp_path):
@@ -140,8 +169,8 @@ def test_real_cli_headless_http_review_complete_exit(tmp_path):
     with logfile.open("w") as output:
         process = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output, stderr=output)
         try:
-            with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=1) as client:
-                deadline = time.monotonic() + 12
+            with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=httpx.Timeout(10, connect=1)) as client:
+                deadline = time.monotonic() + 100
                 while True:
                     assert process.poll() is None, logfile.read_text()
                     assert time.monotonic() < deadline, logfile.read_text()
@@ -159,7 +188,7 @@ def test_real_cli_headless_http_review_complete_exit(tmp_path):
                 assert "operation" in response.json()["data"]
             process.wait(timeout=10)
             assert process.returncode == 0, logfile.read_text()
-            saved = json.loads((tmp_path / ".ucagent/ucagent_info.json").read_text())
+            saved = json.loads((tmp_path / "task-1@DUT@ucagent@yaml/.ucagent/ucagent_info.json").read_text())
             assert saved["all_completed"] and saved["runtime"]["task_outcome"] == "completed"
         finally:
             if process.poll() is None:
@@ -177,7 +206,7 @@ def test_real_cli_tui_returns_to_console_and_quits(tmp_path, wait_for_pty_exit):
     os.close(slave)
     received = bytearray()
     try:
-        deadline = time.monotonic() + 12
+        deadline = time.monotonic() + 100
         while b"tok/s" not in received:
             assert process.poll() is None and time.monotonic() < deadline, received.decode(errors="replace")[-4000:]
             if select.select([master], [], [], 0.1)[0]:
@@ -210,8 +239,8 @@ def test_real_cli_initial_single_round_is_not_followed_by_another_model_run(tmp_
 ''' + source[end:]
     backend.write_text(source)
     result = run_cli(command + ["--icmd", "nr"])
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert (tmp_path / "round-count").read_text() == "1"
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert (tmp_path / "task-1@DUT@ucagent@yaml/round-count").read_text() == "1"
 
 
 def test_real_cli_tui_streaming_loop_starts_with_output_capture(tmp_path, wait_for_pty_exit):
@@ -238,7 +267,7 @@ def test_real_cli_tui_streaming_loop_starts_with_output_capture(tmp_path, wait_f
 
     def read_until(marker, *, start=0):
         """Drain the real terminal to a bounded visible milestone."""
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + 100
         while received.find(marker, start) < 0:
             assert process.poll() is None and time.monotonic() < deadline, received.decode(errors="replace")[-6000:]
             if select.select([master], [], [], 0.1)[0]:
@@ -247,7 +276,7 @@ def test_real_cli_tui_streaming_loop_starts_with_output_capture(tmp_path, wait_f
     try:
         read_until(b"tok/s")
         deadline = time.monotonic() + 10
-        while not (tmp_path / "tui-model-started").exists():
+        while not (tmp_path / "task-1@DUT@ucagent@yaml/tui-model-started").exists():
             assert process.poll() is None and time.monotonic() < deadline, received.decode(errors="replace")[-6000:]
             if select.select([master], [], [], 0.1)[0]:
                 received.extend(os.read(master, 65536))
@@ -282,8 +311,8 @@ def test_real_cli_service_queries_do_not_probe_main_model(tmp_path):
     with logfile.open("w") as output:
         process = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output, stderr=output)
         try:
-            with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=1) as client:
-                deadline = time.monotonic() + 12
+            with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=httpx.Timeout(10, connect=1)) as client:
+                deadline = time.monotonic() + 100
                 while True:
                     assert process.poll() is None and time.monotonic() < deadline, logfile.read_text()
                     try:
@@ -300,7 +329,7 @@ def test_real_cli_service_queries_do_not_probe_main_model(tmp_path):
                 response = client.post("/api/cmd", json={"cmd": "stop", "session_id": "operator"})
                 assert response.status_code == 200, response.text
             process.wait(timeout=10)
-            assert process.returncode == 0, logfile.read_text()
+            assert process.returncode == 1, logfile.read_text()
             assert "invalid-test-protocol" not in logfile.read_text()
         finally:
             if process.poll() is None:

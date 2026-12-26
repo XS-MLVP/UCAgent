@@ -12,7 +12,7 @@ from .sources import project_file
 
 _PUBLIC = (
     "lang", "applications", "output", "skill.enabled", "skill.extra_path", "ui.mode", "ui.stream",
-    "logging.enabled", "history.enabled", "tools.context_management",
+    "logging.enabled", "tools.context_management",
     "services.mcp.mode", "services.mcp.host", "services.mcp.port",
     "services.cmd.enabled", "services.cmd.host", "services.cmd.port", "services.master.host",
     "services.master.port", "services.web_terminal.enabled", "deployment.launch_mode",

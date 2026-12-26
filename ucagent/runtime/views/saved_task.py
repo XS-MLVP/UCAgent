@@ -32,7 +32,8 @@ class SavedTaskViews(TaskViews):
                 task = read("history", task_id + "/" + client_id)
             if not task or task["task_id"] != task_id or (client_id and task["client_id"] != client_id):
                 raise ValueError("Requested task execution is unavailable")
-            if Path(task["workspace_dir"]).resolve().parent != self.root:
+            self.workspace = Path(task["workspace_dir"]).resolve()
+            if self.workspace.parent != self.root:
                 raise ValueError("Task directory belongs to a different management root")
             client_id = task["client_id"]
             key = task_id + "/" + client_id

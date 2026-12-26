@@ -20,7 +20,7 @@ make -C examples/Gencov gencov_IFU ARGS='--backend langchain'
 通过外部客户端以 MCP 模式运行时，直接启用包含文件工具的 MCP 服务：
 
 ```bash
-python -m ucagent run --standalone "$workspace" --dut IFU --config examples/Gencov/GenCov/gencov.yaml \
+python -m ucagent run "$workspace"/IFU --root "$workspace" --config examples/Gencov/GenCov/gencov.yaml \
   --no-loop --override runtime_options.agent_model_enabled=False --ui tui --embed-tools off --mcp full --mcp-port -1
 ```
 

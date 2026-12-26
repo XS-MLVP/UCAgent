@@ -39,7 +39,7 @@ stage:
 Connect a model and start in the directory containing `skills/` and `workspace/`:
 
 ```bash
-ucagent run --standalone ./workspace --dut Calculator --config ./analysis.yaml --skills --skill-path ./skills --ui tui --loop
+ucagent run ./workspace/Calculator --root ./workspace --config ./analysis.yaml --skills --skill-path ./skills --ui tui --loop
 ```
 
 The first `ListSkill` call should show `ext/analysis`. Inspect `workspace/output/notes.md` after completion. Add the skill to `skill.general_skill_list` to make it available on demand to other stages. When editing an existing workflow, add the skill fields to the original stage instead of [replacing the entire list](../03_develop/03_workflow.md#3-configuration-loading-and-template-variables) with a single stage.

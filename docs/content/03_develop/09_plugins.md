@@ -48,9 +48,11 @@ plugin:
 
 根包公开以下接口：
 
-`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `prepare_new_task`, `read_workspace_identity`, `task_directory`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`。
+`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `prepare_new_task`, `read_workspace_identity`, `runtime_progress_path`, `stop_task_execution`, `task_directory`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`。
 
 应用专用启动器可调用一次 `prepare_new_task(workspace_root=..., source=..., dut=..., workflow_ref=..., workflow=...)` 准备编号 Single，保存返回的任务路径。续跑时用 `task_directory(root, task_id, dut_name, workflow, task_name=None)` 定位已创建的任务，通过 `read_workspace_identity(path)` 核对模式、DUT、工作流和准备状态。应用可用 `atomic_json(path, value)` 保存自己的绑定记录，用完 `DirectoryLease(lock_path)` 后须调用 `close()`。
+
+监督器用 `runtime_progress_path(path)` 定位任务进度，核对本次观察标识后，向 `stop_task_execution(root, task_id, client_id)` 传入同一份进度中的任务和执行编号。Master 确认对应进程结束后调用才会成功。执行已更换时，重新核对任务，勿沿用旧进度。
 
 版本和包信息保留 `__version__`、`__author__`、`__email__`、`__description__`、`banner` 和 `SOURCE_TREE_RUNTIME`。需要定位运行中的安装时，可以读取 `ucagent.__file__`；框架内部从 `ucagent.version` 导入版本信息。
 
@@ -308,7 +310,7 @@ Master/Global 启动子任务时会传递已解析的应用来源，本地来源
 ```bash
 ucagent plugin validate ./ucagent/applications/DesignWithPPA
 make -C ucagent/applications/DesignWithPPA prepare-verilog-case VERILOG_WORKSPACE="$PWD/workspace"
-ucagent run --standalone ./workspace --dut LowPrecisionMatMul2x2 \
+ucagent run ./workspace/LowPrecisionMatMul2x2 --root ./workspace \
   --app design-with-ppa --override 'plugin.search_paths=["./ucagent/applications/DesignWithPPA"]'
 ```
 
@@ -316,7 +318,7 @@ ucagent run --standalone ./workspace --dut LowPrecisionMatMul2x2 \
 
 ```bash
 ucagent plugins --config ./config.yaml
-ucagent run --standalone ./workspace --dut LowPrecisionMatMul2x2 \
+ucagent run ./workspace/LowPrecisionMatMul2x2 --root ./workspace \
   --config ./config.yaml \
   --app design-with-ppa
 ```
@@ -645,7 +647,7 @@ workflow = PluginWorkflow(
 用前面准备的案例和项目配置启动，通过 `--app` 同时激活应用和选择工作流：
 
 ```bash
-ucagent run --standalone ./workspace --dut LowPrecisionMatMul2x2 \
+ucagent run ./workspace/LowPrecisionMatMul2x2 --root ./workspace \
   --app design-with-ppa:unit-design-tdd \
   --config ./config.yaml
 ```

@@ -24,7 +24,7 @@ from textual.widgets import Input
 async def test_leaving_view_preserves_tasks_and_real_http_service(console, command):
     """Each ordinary TUI exit preserves the same operation ID and reachable service."""
     host = console.host
-    console.agent.cfg.set_value("cmd_api", {"xpra": {}, "waveform_viewers": {}})
+    console.agent.cfg.set_value("services.cmd", {"xpra": {}, "waveform_viewers": {}})
     status = host.services.start("cmd", lambda: ControlApiServer(
         host.controller, registry=host.registry, operations=host.operations,
         services=host.services, host_control=host, host="127.0.0.1", port=0, sock=""))
@@ -251,7 +251,7 @@ def test_startup_waits_for_review_continuation_before_next_model(console):
 def test_http_batch_waits_for_approval_continuation(console):
     """HTTP batch ordering uses the same continuation ownership as local startup."""
     host = console.host
-    console.agent.cfg.set_value("cmd_api", {"xpra": {}, "waveform_viewers": {}})
+    console.agent.cfg.set_value("services.cmd", {"xpra": {}, "waveform_viewers": {}})
     server = ControlApiServer(host.controller, registry=host.registry, operations=host.operations,
                               services=host.services, host_control=host, sock="")
     entered, release = threading.Event(), threading.Event()

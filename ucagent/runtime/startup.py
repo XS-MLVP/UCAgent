@@ -36,7 +36,11 @@ class StartupCommands:
 
         def initialize(context):
             """Execute startup with bounded cancellation waits and ordered model admission."""
-            while not self._ready.is_set():
+            # A submitting terminal may detach or die before acknowledging the
+            # first screen. It must not permanently suspend a managed task.
+            import time
+            deadline = time.monotonic() + 15
+            while not self._ready.is_set() and time.monotonic() < deadline:
                 context.wait(0.05)
             try:
                 for line in commands:
