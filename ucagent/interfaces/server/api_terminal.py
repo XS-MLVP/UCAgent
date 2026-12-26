@@ -81,18 +81,6 @@ def _resolve_web_console_bind(spec: str) -> tuple[str, int, str]:
     return web_console_address(spec, bind_automatically=True)
 
 
-def _read_web_console_capture(path: str, max_bytes: int = 256 * 1024) -> str:
-    """Read the tail of the captured PTY output as text."""
-    try:
-        size = os.path.getsize(path)
-        with open(path, "rb") as f:
-            if size > max_bytes:
-                f.seek(-max_bytes, os.SEEK_END)
-            return f.read().decode("utf-8", "replace")
-    except OSError:
-        return ""
-
-
 def _tail_text_lines(text: str, max_lines: int = 100) -> str:
     lines = text.splitlines()
     if len(lines) > max_lines:
@@ -108,20 +96,6 @@ def _web_console_output_looks_abnormal(output: str) -> bool:
         "AssertionError",
     )
     return any(marker in output for marker in markers)
-
-
-def _print_web_console_abnormal_exit_output(
-    exit_code: Optional[int],
-    capture_path: str,
-) -> bool:
-    """Replay abnormal child-process output to the parent terminal.
-
-    ``--ui web`` runs the real CLI inside a PTY so its stdout/stderr are
-    normally visible only in the browser.  When startup fails before the
-    browser is useful, replay the captured tail so command-line users still see
-    the exception and traceback.
-    """
-    return _replay_output(exit_code, _read_web_console_capture(capture_path))
 
 
 def _replay_output(exit_code: int | None, output: str) -> bool:
@@ -177,11 +151,8 @@ def _serve_web_console(arguments: List[str], *, application: str | None,
     )
     server.start_blocking()
     exit_code = _get_web_console_exit_code(server)
-    if capture_path:
-        replayed_abnormal = _print_web_console_abnormal_exit_output(exit_code, capture_path)
-    else:
-        output = server._capture_tail.snapshot(256 * 1024).decode("utf-8", "replace")
-        replayed_abnormal = _replay_output(exit_code, output)
+    output = server._capture_tail.snapshot(256 * 1024).decode("utf-8", "replace")
+    replayed_abnormal = _replay_output(exit_code, output)
     if exit_code not in (None, 0):
         sys.exit(exit_code if exit_code > 0 else 1)
     if replayed_abnormal:
@@ -579,8 +550,11 @@ class WebTerminalServer:
         self._output_ring = _OutputRing()
         self._reader_task: Optional[asyncio.Task] = None
         self._process_output_capture_path = process_output_capture_path
+        self._bounded_file = bool(process_output_capture_path and process_output_capture_limit is not None)
+        # An append-only log can include earlier runs. Diagnose only this PTY.
         self._capture_tail = (_OutputTail(process_output_capture_limit)
-                              if process_output_capture_limit is not None else None)
+                              if process_output_capture_limit is not None else
+                              _OutputTail(256 * 1024) if process_output_capture_path else None)
         self._process_exit_code: Optional[int] = None
 
         # Console mode state
@@ -1141,7 +1115,8 @@ class WebTerminalServer:
         """Keep a bounded diagnostic tail and report capture failures without stopping live output."""
         if self._capture_tail is not None:
             self._capture_tail.append(data)
-            return stream
+            if self._bounded_file:
+                return stream
         if stream is None:
             return None
         try:
@@ -1162,7 +1137,7 @@ class WebTerminalServer:
         if self._process_output_capture_path:
             try:
                 capture_file = open(self._process_output_capture_path, "a+b")
-                if self._capture_tail is not None:
+                if self._bounded_file:
                     # A programmatic caller can request a bounded file. Seed it
                     # once and publish the final tail once after the PTY drains.
                     size = min(capture_file.tell(), self._capture_tail.capacity)
@@ -1197,7 +1172,7 @@ class WebTerminalServer:
             if capture_file is not None:
                 try:
                     with capture_file:
-                        if self._capture_tail is not None:
+                        if self._bounded_file:
                             capture_file.seek(0)
                             capture_file.truncate()
                             capture_file.write(self._capture_tail.snapshot())
