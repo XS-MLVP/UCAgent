@@ -818,9 +818,12 @@ class GlobalSession:
         issue = row.get("recovery", {}).get("issue") or {}
         continuation = row.get("continuation", {})
         advisories = ",".join(entry["id"] for entry in row.get("stage_issues", []))
+        pause = ""
+        if row.get("status") in {"paused", "pausing"}:
+            pause = f":{row.get('pause_operation_id')}:{row.get('stop_reason')}"
         return (f"{row['task_id']}:{row['client_id']}:{row.get('status')}:{row.get('evidence_status')}:"
                 f"{issue.get('id')}:{advisories}:{reference['request_id']}:"
-                f"{continuation.get('control_id')}:{continuation.get('status')}")
+                f"{continuation.get('control_id')}:{continuation.get('status')}{pause}")
 
     def _notification_rows(self, keys):
         """Bound HTTP fan-out even during a full reconciliation or a backlog of changes."""
@@ -983,10 +986,15 @@ class GlobalSession:
                     or row.get("evidence_status") not in {"accepted", "rejected", "missing"}):
                 settled = False
             previous_notice = self.notifications.get(task_id, {}).get("key")
-            if (row.get("execution") in {"pausing", "paused", "waiting_human"}
-                    and row.get("process_status") == "running"
-                    and row.get("cmd_api", {}).get("status") == "running"
-                    and self._notification_key(row, reference) != previous_notice):
+            new_pause = (row.get("execution") in {"pausing", "paused", "waiting_human"}
+                         and row.get("process_status") == "running"
+                         and self._notification_key(row, reference) != previous_notice)
+            if new_pause and row.get("cmd_api", {}).get("status") != "running":
+                # A Single with no reason yet may still be waiting on its first CMD heartbeat.
+                if row.get("agent_role") == "single" and self._routine_update(row):
+                    retry_tasks.add(task_id)
+                    continue
+            elif new_pause:
                 # A continuation can observe live running before Master's next heartbeat.
                 # Confirm a newly observed pause before asking the user to intervene.
                 row = self.agent_status(task_id)

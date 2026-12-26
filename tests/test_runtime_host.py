@@ -59,6 +59,24 @@ def test_checker_stall_does_not_request_human_review(tmp_path):
     assert not runtime.agent._need_human
 
 
+def test_checker_stall_identity_survives_repeated_pause(tmp_path):
+    host, runtime = make_host(tmp_path, mode="service")
+    runtime.agent.one_loop = lambda message=None: None
+    runtime.agent._update_stalled_rounds = lambda revision, index: True
+    host.attach_control("test-control")
+    host.start()
+    try:
+        op = host.registry.execute("continue", runtime.session).data
+        host.operations.wait(op["id"], 2)
+        wait_state(host, "paused")
+        assert host.snapshot()["pause_operation_id"] == op["id"]
+        state = host.pause()
+        assert state["stop_reason"] == "checker_stall" and state["pause_operation_id"] == op["id"]
+    finally:
+        host.request_shutdown("test")
+        host.wait(3)
+
+
 @pytest.mark.parametrize("mode", ["console", "service"])
 def test_review_entry_keeps_host_alive_and_domain_gates_still_apply(tmp_path, mode):
     """Human review does not equate to Complete, and premature Exit cannot close the host."""
@@ -195,3 +213,29 @@ def test_reopening_a_stage_clears_the_pending_completion(tmp_path):
     finally:
         host.request_shutdown()
         host.wait(3)
+
+
+def test_supervisor_does_not_hold_host_lock_while_querying_cmd(tmp_path, monkeypatch):
+    """A stalled CMD status read must leave snapshots available to Super persistence."""
+    host, runtime = make_host(tmp_path, mode="service")
+    entered, release, saved = threading.Event(), threading.Event(), threading.Event()
+    original = host.services.status
+
+    def status(name=None):
+        if name == "cmd" and threading.current_thread() is host._thread:
+            entered.set()
+            release.wait(5)
+        return original(name)
+
+    monkeypatch.setattr(host.services, "status", status)
+    host.start()
+    try:
+        host.registry.execute("continue", runtime.session)
+        assert entered.wait(3)
+        reader = threading.Thread(target=lambda: (host.snapshot(), saved.set()))
+        reader.start()
+        assert saved.wait(1)
+    finally:
+        release.set()
+        host.request_shutdown()
+        host.wait(5)

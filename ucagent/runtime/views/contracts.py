@@ -30,6 +30,8 @@ class TaskSummary(TypedDict):
     progress: NotRequired[dict]
     stage_count: int
     stage_index: NotRequired[int]
+    stop_reason: NotRequired[str]
+    pause_operation_id: NotRequired[str]
     management_root: NotRequired[str]
     queue_position: NotRequired[int]
     agent_model_enabled: NotRequired[bool]

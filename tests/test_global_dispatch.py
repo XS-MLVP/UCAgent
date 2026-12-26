@@ -232,3 +232,45 @@ def test_exit_after_cancellation_needs_no_model_turn(runtime):
         assert not session.inbox.pending()
     finally:
         session.close()
+
+
+def test_single_pause_observations_survive_batch_projection_and_reconnect(runtime, tmp_path):
+    from ucagent.runtime.task_queue import TaskQueue
+    from ucagent.runtime.views.management import ManagementViews
+
+    key = start(runtime, mode="single")["task_id"]
+    row = runtime.client.rows[key]
+    runtime.close()
+    store = TaskStore(tmp_path / "master")
+    views = ManagementViews(store, TaskQueue())
+    session = reopen(runtime)
+    session.client.status_batch = lambda ids: {r["task_id"]: r for r in views.status_batch(ids)["tasks"]}
+
+    def observe(execution, reason=None, operation=None, cmd="running"):
+        row.update(process_status="running", cmd_api={"status": cmd}, runtime_snapshot={
+            "execution": execution, "stop_reason": reason, "pause_operation_id": operation})
+        store.tasks[key] = row.copy()
+        store.flush()
+        session.tick()
+
+    try:
+        observe("paused")
+        observe("running")
+        observe("paused", "checker_stall", "a")
+        assert session.inbox.state()["queued"] == 1
+        first = session.inbox.items[0]["event_id"]
+        assert session._current_notification(first)
+        observe("paused", "checker_stall", "a")
+        observe("paused", "checker_stall", "b")
+        assert not session._current_notification(first)
+        assert session.inbox.state()["queued"] == 2
+        observe("running")
+        observe("paused", cmd="pending")
+        observe("paused", "checker_stall", "c")
+        observe("paused", "checker_stall", "c")
+        assert session.inbox.state()["queued"] == 3
+        assert all("checker_stall" in item["text"] for item in session.inbox.items)
+        assert len(session.host.output.get_lines()) == 1
+    finally:
+        session.close()
+        store.db.close()
