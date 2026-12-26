@@ -103,6 +103,10 @@ Enter `q` on Global home to return to Console. Enter `q` in the launching Consol
 
 Reopen Global on the same root without repeating the first task’s `--start` and `--dut`. Global reconciles current state first, then collects important changes for linked tasks within current permissions and advances its cursor after saving the inbox. Expired requests and previous executions are informational only. Check interrupted turns before issuing fresh instructions. Ordinary output stays in task history. Deleting the task removes its Master notification records.
 
+**Message priority.** Global handles user messages in submission order. When the current model turn ends, user messages take priority over queued notifications, including after a restart. Global can process input while Master synchronizes task state. Task queries and controls still require an available Master.
+
+After a bulk pause or cancellation, check the Agents tree for individual states. The Console groups routine pauses and cancellations by status without calling the model for each task. Requests for input, stage issues, renewed interruptions after a continuation and verification results requiring follow-up still receive individual attention. Process exit alone never proves acceptance.
+
 Use `--name Adder`, `GLOBAL_TASK_NAME=Adder` or `StartWorkflowTask(task_name="Adder", …)` to set a custom name. A new name starts independent work, and a repeated name resumes compatible work. An occupied name with a conflicting task identity is rejected. Without a name, Global uses its standard reuse rules. Use the ID from `ListAgents` to control the task. See [Task Workspaces](15_workspaces.md) for directory naming.
 
 Tasks are visible within the authorized catalog and source roots. `AgentStatus(task_id, view="message")` or `view="console"` returns up to 8,192 recent characters. Only Single and Multi tasks linked to this session and request count toward its budget, result notifications and automatic exit. Viewing a manual task does not grant the model control.

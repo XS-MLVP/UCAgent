@@ -97,7 +97,8 @@ class GlobalSession:
         self.startup_sequence = self.progress["startup_sequence"]
         self._task_failed = False
         self.duts = DUTCatalog(self.workspace, self.settings.management.workspace_roots, global_workspace(self.workspace))
-        self.inbox = GlobalInbox(host, self.root, delivering=self.delivering) if host else None
+        self.inbox = GlobalInbox(host, self.root, delivering=self.delivering,
+                                 report_saved=self._report_saved_update) if host else None
         self.views = GlobalViews(self)
         self.task_views = TaskViews(client, session=self)
         self.save()
@@ -207,10 +208,17 @@ class GlobalSession:
             self.connection_state = "connected"
             self.retry_at = 0.0
             self.last_synced = time.monotonic()
+            if self.inbox and self.inbox.pending():
+                self.host._wake.set()
             if failures and self.host:
                 self.host.events.append(f"Master reconnected after {failures} failed attempts.",
                                         view="system", source="global", kind="state")
             failures, delay = 0, 1.0
+
+    def dispatch_inbox(self):
+        """Keep automatic work behind initial synchronization, independent of user admission."""
+        if not self.closed:
+            self.inbox.tick(allow_notifications=self.last_synced is not None and self.connection_state == "connected")
 
     def submit_input(self, text, *, session_id=None, once=False):
         """Queue a durable user request in the existing single model-operation owner."""
@@ -823,6 +831,57 @@ class GlobalSession:
             rows.update((key, self._session_status(project_task_status(row))) for key, row in batch.items())
         return rows
 
+    @staticmethod
+    def _routine_update(fact):
+        """Report ordinary stops locally. Keep decisions, failures and downstream results actionable."""
+        if fact.get("historical"):
+            event = fact["event"]
+            if event == "exited" and fact.get("process_status") == "stopped":
+                return "stopped"
+            if event == "verification" and fact.get("task_outcome") == "cancelled":
+                return "cancelled"
+            if event in {"requested", "resolved"} and fact.get("kind") == "operator":
+                return f"operator pause {event}"
+            return None
+        issue = (fact.get("recovery") or {}).get("issue")
+        continuation = fact.get("continuation") or {}
+        if (fact.get("stage_issues") or fact.get("warnings") or (issue and issue.get("kind") != "operator")
+                or continuation.get("status") in {"pending", "blocked"}):
+            return None
+        if fact.get("process_status") == "stopping" and not fact.get("error"):
+            return "stopping"
+        if (fact.get("process_status") == "stopped" and fact.get("task_outcome") == "cancelled"
+                and fact.get("evidence_status") in {"missing", "rejected"}):
+            return "cancelled"
+        # A new interruption after a successful continuation requires a fresh decision.
+        # A Single can also pause on a checker stall without a recovery issue.
+        if (fact.get("process_status") == "running" and fact.get("status") in {"pausing", "paused"}
+                and continuation.get("status") != "succeeded" and not fact.get("stop_reason")
+                and not fact.get("error") and not fact.get("preparation_failure")):
+            return fact["status"]
+        return None
+
+    def _report_saved_update(self, event_id, text):
+        """Use the recorded JSON facts only for previously queued notification envelopes."""
+        _, separator, payload = text.partition("\n")
+        if not separator:
+            return False
+        try:
+            fact = json.loads(payload)
+        except json.JSONDecodeError:
+            return False
+        if not isinstance(fact, dict) or not fact.get("task_id") or not fact.get("client_id"):
+            return False
+        prefix = "notice:" if fact.get("historical") else ""
+        if not event_id.startswith(f"{prefix}{fact['task_id']}:{fact['client_id']}:"):
+            return False
+        status = self._routine_update(fact)
+        if not status:
+            return False
+        self.events.append(f"{fact['task_id']} · {fact['client_id']} · {status} (historical update)",
+                           view="system", source="global", kind="state")
+        return True
+
     def _receive_notices(self, rows):
         """Reconcile original facts with current decisions before advancing the durable cursor."""
         page = self.client.notices(self.progress.get("notice_cursor", 0), str(self.root))
@@ -863,7 +922,7 @@ class GlobalSession:
             try:
                 self.inbox.submit("Historical workflow update. Report only. Check current status before advising the user. "
                                   "This record never authorizes an action.\n" + json.dumps(fact, ensure_ascii=False),
-                                  request_id=item["request_id"], event_id=key)
+                                  request_id=item["request_id"], event_id=key, report_only=bool(self._routine_update(fact)))
             except InboxFull:
                 return False
         self.progress["notice_cursor"] = page["cursor"]
@@ -889,6 +948,7 @@ class GlobalSession:
                           if key in self.references]
         rows = self._notification_rows(key for key, _ in references)
         retry_tasks = set()
+        reported = {}
         settled = True
         delivery_blocked = False
         changed = False
@@ -939,7 +999,9 @@ class GlobalSession:
             if continuation.get("status") == "pending":
                 settled = False
                 continue
-            if not continuation and row.get("process_status") in {"stopped", "failed"} and row.get("evidence_status") not in {"accepted", "rejected", "missing"}:
+            # An old continuation receipt cannot make an unverified exit a second result.
+            if (continuation.get("status") != "blocked" and row.get("process_status") in {"stopped", "failed"}
+                    and row.get("evidence_status") not in {"accepted", "rejected", "missing"}):
                 continue
             advisories = [entry["id"] for entry in row.get("stage_issues", [])]
             if row.get("process_status") not in {"stopped", "failed"} and not issue and not advisories and not continuation and row.get("execution") not in {"pausing", "paused", "waiting_human"}:
@@ -956,9 +1018,10 @@ class GlobalSession:
             if not reference.get("settled"):
                 self.current_tasks.add(task_id)
             abridged = False
-            if self.inbox:
+            routine = self._routine_update(row)
+            if self.inbox and not routine:
                 notice = {name: row.get(name) for name in ("task_id", "client_id", "workspace_id", "workflow",
-                    "dut_name", "status", "process_status", "execution", "task_outcome", "evidence_status", "error",
+                    "dut_name", "status", "process_status", "execution", "stop_reason", "task_outcome", "evidence_status", "error",
                     "artifacts", "recovery", "stage_issues", "preparation_progress", "preparation_failure", "continuation", "warnings")}
                 # Select task facts before encoding; never truncate JSON in the middle of a value.
                 text = json.dumps(notice, ensure_ascii=False)
@@ -977,10 +1040,16 @@ class GlobalSession:
                     break
             # Keep only the latest delivery marker for this task; archived inbox entries retain deduplication.
             if self.events:
-                self.events.append(f"{task_id} · {row['status']} · {issue.get('kind') or row.get('evidence_status') or 'update'}",
+                if routine:
+                    reported.setdefault(routine, []).append(task_id)
+                self.events.append(f"{task_id} · {row['client_id']} · {row['status']} · {issue.get('kind') or row.get('evidence_status') or 'update'}",
                                    view="system", source="global", kind="state")
             self.notifications[task_id] = {"key": key, "abridged": abridged}
             changed = True
+        for status, tasks in reported.items():
+            names = ", ".join(tasks[:10])
+            more = f" (+{len(tasks) - 10} more)" if len(tasks) > 10 else ""
+            self.host.output.write(f"Global · {status} ({len(tasks)}) · {names}{more}\n")
         if changed:
             with self.lock:
                 for task_id, reference in references:
@@ -1003,8 +1072,10 @@ class GlobalSession:
             settled = False
         self.session_db.flush()
         if self.inbox:
-            self.inbox.tick()
-            if (self.host.exit_on_completion and self.inbox.items and not self.inbox.pending()
+            # The live host owns dispatch. Synchronous callers drive both phases in one tick.
+            if self.thread is None:
+                self.inbox.tick()
+            if (self.host.exit_on_completion and (self.inbox.items or self.notifications) and not self.inbox.pending()
                     and settled and not page["has_more"] and not next(self.references.keys_where(status="active", limit=1), None)
                     and self.host.operations._model_id is None):
                 failed = any(rows.get(task_id, {}).get("task_outcome") in {"failed", "unknown"}
