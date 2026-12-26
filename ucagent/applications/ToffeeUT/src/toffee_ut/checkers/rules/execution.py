@@ -253,6 +253,37 @@ def templates(ctx):
     return ctx.success(scenarios=len(active), templates=len(tests))
 
 
+def _missing_contract_check_hint(ctx, cases):
+    """Surface missing required ST-*/CH-*:guarantee checks early without blocking partial stages."""
+    from ...workspace.specifications import contract_check_targets
+
+    try:
+        cells = matrix_cells(ctx.root, ctx.dut, ctx.scenarios, ctx.design, plan=ctx.verification_optional)
+        targets = contract_check_targets(ctx.design, requirements=ctx.requirements, matrix=cells)
+    except CONTRACT_ERRORS:
+        return {}
+    required = {key for key, meta in targets.items() if meta.get("required")}
+    if not required:
+        return {}
+    covered = set()
+    for _, case in cases:
+        if case.get("selftest") is not False:
+            continue
+        results = case.get("phases", {}).get("call", {}).get("contract_checks", {})
+        if isinstance(results, dict):
+            covered.update(k for k, v in results.items() if k in required and v in ("PASS", "FAIL"))
+    missing = sorted(required - covered)
+    if not missing:
+        return {}
+    return {
+        "missing_contract_checks": missing[:12],
+        "recommendations": [
+            f"以下必验不变量/通道 Guarantee 尚未在非 selftest 的真实 DUT 功能用例中记录 ut_contract_check：{missing[:12]}；"
+            "注意 selftest 中的检查不计入交付验收，请在功能用例中提前补齐以免全量阶段（comprehensive）返工（非阻塞提示）。"
+        ],
+    }
+
+
 def case_batch(ctx):
     """Require every active scenario to have current functional execution with a native DUT."""
     phase = "case_batch"
@@ -312,7 +343,8 @@ def case_batch(ctx):
                       "seed": ctx.seed},
             expected={"execution": "每个 active 场景都有当前同 seed 的原生功能用例，且已比较其全部 planned 单元"},
         )
-    return ctx.success(scenarios=len(active), cases=len(cases))
+    hint = _missing_contract_check_hint(ctx, cases.values())
+    return ctx.success(scenarios=len(active), cases=len(cases), **hint)
 
 
 def rtl_failure_problem(ctx, checked, cases):
@@ -434,4 +466,5 @@ def api_tests(ctx):
                 observed=run_observation(checked, cases),
                 expected={"failure": "当前已归因的 RTL 失败，或无失败信用的 PASS"},
             )
-    return ctx.success(cases=len(matched))
+    hint = _missing_contract_check_hint(ctx, ((checked, case) for checked, _, case in _recorded_cases(ctx)))
+    return ctx.success(cases=len(matched), **hint)

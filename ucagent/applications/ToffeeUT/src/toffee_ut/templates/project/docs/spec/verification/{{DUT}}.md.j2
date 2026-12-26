@@ -1,14 +1,27 @@
 
-# {{DUT}} 验证规格
+# {{DUT}} 验证规格（TestPlan）
 
-填入需求到场景、独立预期、观察点、完成义务和范围的关联。完整样例见
-`guide_doc/ut_contracts.md`。场景标记只声明关联，不代表实际观察或比较已经发生。
-`behavior_matrix` 每行写唯一 `id`、同一 FC 的 `scenario` 和 `checkpoint`、非空 `outcome` 及 `status`。`planned` 单元由 `ut_check` 按 id 比较；`gap`、`na` 或 `out-of-domain` 写明 `reason`。
-实际 run、nodeid 和结果写入 `docs/reviews/` 或交付报告，避免回填使本轮运行输入失效。
+本计划描述如何验证 `docs/spec/design/{{DUT}}.md`，通过 `FG / FC`（及可选 `OP / CH / ST / HZ / EV` 锚点）单向引用设计规格。
+`checkpoints`（`CK-*`）、`scenarios`（`S-*`）和 `behavior_matrix`（`M-*`）在本文件维护；实际运行 `run`、`nodeid` 与结果写入 `docs/reviews/` 或交付报告，避免回填使运行输入失效。
+格式与完整示例见 `guide_doc/ut_contracts.md`。
+
+## 范围、风险、覆盖目标与退出条件
+
+说明本轮验证风险、覆盖目标、必须硬件通过或如实披露残余的退出条件，以及不适用/交由上层承接的范围。
+
+## 分层测试矩阵（L0 → L3）
+
+- **L0（最小功能单元）**：每个业务操作的最简合法闭环、复位初值、握手与无效载荷不解释。
+- **L1（边界与状态空间）**：空/满/单条/连续、ID 或指针回绕、位宽极值及允许自由度边界。
+- **L2（流控与例外）**：单拍/多拍反压与恢复、冲刷/重定向取消边界及取消后新身份事务。
+- **L3（并发与交互矩阵）**：围绕设计规格板块 5 枚举 `op_i × op_j` 或 `event × state` 组合，覆盖转发/旧值、优先级与探索性疑点。
+
+`behavior_matrix` 每行写唯一 `id`、同一 `FC` 的 `scenario` 和 `checkpoint`、非空 `outcome` 及 `status`（`planned` / `gap` / `na` / `out-of-domain`），可用可选 `operations` / `hazards` / `related_requirements` 关联跨操作交互。场景可用可选 `tier`（`L0`–`L3`）与 `purpose`（`contract` / `exploration` / `assume_check` / `invariant`）标注层次与性质。
 
 ```yaml
 kind: verification
 dut: {{DUT}}
+checkpoints: []
 behavior_matrix: []
 scenarios: []
 ```

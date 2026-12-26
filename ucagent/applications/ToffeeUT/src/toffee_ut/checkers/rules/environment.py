@@ -288,7 +288,7 @@ def environment_impl(ctx):
 
 
 def api(ctx):
-    """Require a public transaction entry beyond reset/step lifecycle methods."""
+    """Require a public transaction entry and verify alignment with declared Design Spec operations."""
     environment = ctx.root / ctx.layout["environment"]
     if not environment.is_file():
         return ctx.failure("UT_API_ENVIRONMENT_MISSING", f"声明的环境文件不存在：{ctx.layout['environment']}。",
@@ -302,7 +302,44 @@ def api(ctx):
         return ctx.failure("UT_API_MISSING", "环境没有实现公共事务方法。",
                            "提供稳定 API，区分请求发出、接受、响应和完成；不要暴露原始引脚或 step。",
                            artifact=_relative(ctx.root, environment))
-    return ctx.success(methods=methods[:12])
+    extras = {}
+    design = None
+    design_path = ctx.root / ctx.layout["design_spec"]
+    if design_path.is_file():
+        from ...workspace.specifications import read_spec
+
+        design = read_spec(design_path, "design", ctx.dut, required=False)
+    operations = design.get("operations") if isinstance(design, dict) else None
+    if isinstance(operations, list) and operations:
+        import re
+
+        method_set = set(methods)
+        corpus = "\n".join(path.read_text(encoding="utf-8") for path in sources)
+        missing_bound = []
+        unmapped = []
+        for op in operations:
+            if not isinstance(op, dict) or not isinstance(op.get("id"), str):
+                continue
+            explicit_api = op.get("api")
+            if isinstance(explicit_api, str) and explicit_api.strip():
+                method_name = explicit_api.strip().rsplit(".", 1)[-1]
+                if explicit_api.strip() not in method_set and method_name not in method_set:
+                    missing_bound.append({"operation": op["id"], "api": explicit_api})
+                continue
+            normalized = op["id"].lower().removeprefix("op_").removeprefix("op-").replace("-", "_")
+            if not re.search(rf"\b{re.escape(op['id'])}\b", corpus) and normalized not in method_set:
+                unmapped.append(op["id"])
+        if missing_bound:
+            return ctx.failure(
+                "UT_API_OPERATION_MISSING",
+                f"以下业务操作声明的事务 API 方法在环境中未实现：{missing_bound[:12]}。",
+                "对照设计规格板块 4 的 operations 清单，在环境事务 API 中补齐对应方法后重新 Check。",
+                artifact=_relative(ctx.root, environment),
+                observed={"missing_operations": missing_bound[:12], "methods": methods[:12]})
+        extras["operations_declared"] = len(operations)
+        if unmapped:
+            extras["unmapped_operations"] = unmapped[:12]
+    return ctx.success(methods=methods[:12], **extras)
 
 
 def model(ctx):

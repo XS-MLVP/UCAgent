@@ -10,14 +10,54 @@ from ...workspace.testbench_analysis import non_verifying_cases
 from .execution import current_case_nodes, rtl_failure_problem, run_observation
 
 
-def _random_case_problem(ctx, scenario, checked, case):
+_SELECTOR_KEYS = ("scenario", "operation", "hazard", "tier")
+
+
+def _strategy_selector(row):
+    """Return (kind, value) when exactly one supported selector key is present."""
+    if not isinstance(row, dict):
+        return None
+    present = [key for key in _SELECTOR_KEYS if key in row]
+    if len(present) != 1:
+        return None
+    key = present[0]
+    value = row.get(key)
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return key, value
+
+
+def _group_scenarios(ctx, kind, value, *, matrix=None):
+    """Resolve one scenario/operation/hazard/tier selector to its declared scenarios."""
+    if kind == "scenario":
+        return {value} if value in ctx.scenarios else None
+    if kind == "tier":
+        if value not in {"L0", "L1", "L2", "L3"}:
+            return None
+        return {name for name, row in ctx.scenarios.items() if row.get("tier") == value}
+    section = "operations" if kind == "operation" else "hazards"
+    items = ctx.design.get(section)
+    if not isinstance(items, list) or not any(isinstance(item, dict) and item.get("id") == value for item in items):
+        return None
+    matched = {name for name, row in ctx.scenarios.items() if value in (row.get(section) or ())}
+    if matrix:
+        matched.update(row["scenario"] for row in matrix.values() if value in (row.get(section) or ()))
+    return matched
+
+
+def _random_case_problem(ctx, matched_scenarios, checked, case, label=None):
     """Describe why one random strategy's cited node is not current evidence, or return None."""
+    if isinstance(matched_scenarios, str):
+        label = label or f"scenario={matched_scenarios}"
+        matched_scenarios = {matched_scenarios}
+    elif label is None:
+        label = str(sorted(matched_scenarios)[:3])
     if case is None or checked is None:
         return ("该 nodeid 不在当前结果中（可能已过期、来自其他 run 或未执行）")
     if case.get("selftest") is not False:
         return "该用例被标记为 selftest，不能提供功能随机证据"
-    if scenario not in (case.get("scenarios") or ()):
-        return f"该用例没有声明场景 {scenario}"
+    if not matched_scenarios.intersection(case.get("scenarios") or ()):
+        return f"该用例没有声明 {label} 对应的场景（要求至少覆盖 {sorted(matched_scenarios)[:6]} 之一）"
     if "random" not in (case.get("roles") or ()):
         return "该用例缺少 random 标记"
     if not case.get("native_duts"):
@@ -36,9 +76,10 @@ def _random_case_problem(ctx, scenario, checked, case):
 
 
 def random(ctx):
-    """Count every declared scenario once: not-applicable with a reason, or tested on an exact node.
+    """Cover every declared scenario via explicit scenario entries or operation/hazard/tier groups.
 
-    First validate the review and its scenario coverage. Then verify each cited execution
+    First validate the review and selector coverage (explicit scenario entries override groups;
+    disagreeing groups covering the same scenario are rejected). Then verify each cited execution
     and check any FAIL against the same RTL evidence required for API tests.
     """
     path = ctx.root / f"docs/reviews/{ctx.dut}-stage-evidence.md"
@@ -91,83 +132,147 @@ def random(ctx):
         )
     review_source(ctx.workspace, path, entry["source"])
 
-    # Count and membership together require exactly one strategy per declared scenario.
     strategies = entry.get("strategies")
-    if (not isinstance(strategies, list) or len(strategies) != len(ctx.scenarios)
-            or {row.get("scenario") for row in strategies if isinstance(row, dict)} != set(ctx.scenarios)):
+    if not isinstance(strategies, list) or not strategies:
         return ctx.failure(
             "UT_RANDOM_STRATEGY_INCOMPLETE",
-            "随机审阅必须为每个已声明场景给出且仅给出一条策略；当前策略数量或场景集合不一致，"
-            "会遗漏或有重复地覆盖场景。",
-            "为每个场景添加一条 tested 或有理由的 not-applicable 记录，并保持场景唯一。",
+            "随机审阅缺少 strategies 列表；请按场景或 operation/hazard/tier 组覆盖全部已声明场景。",
+            "为每个场景或分组添加 tested / 带理由的 not-applicable 记录。",
             artifact=artifact,
-            observed={"strategies": len(strategies) if isinstance(strategies, list) else None,
+            observed={"strategies": None if not isinstance(strategies, list) else 0,
                       "scenarios": len(ctx.scenarios)},
-            expected={"strategies": "每个已声明场景恰好一条记录"},
+            expected={"strategies": "覆盖全部已声明场景的 scenario 或 operation/hazard/tier 策略"},
         )
-    # An exemption needs a written reason; its technical merits are a review judgment.
+    seen_selectors = set()
+    explicit_covered = set()
+    group_assignments = {}
+    matrix = None
+    if any((sel := _strategy_selector(row)) and sel[0] in {"operation", "hazard"} for row in strategies):
+        from ...workspace.specifications import matrix_cells
+
+        matrix = matrix_cells(ctx.root, ctx.dut, ctx.scenarios, ctx.design, plan=ctx.verification_optional)
     recorded = current_case_nodes(ctx)
     cases_by_run = {}
     for row in strategies:
-        scenario, status = row.get("scenario"), row.get("status")
+        selector = _strategy_selector(row)
+        if selector is None:
+            return ctx.failure(
+                "UT_RANDOM_STRATEGY_INVALID",
+                "随机策略条目必须且只能填写 scenario、operation、hazard 或 tier 之一。",
+                "修正策略选择键，并填写 status（tested 或 not-applicable）及相应 nodeid/reason。",
+                artifact=artifact,
+                expected={"selector_keys": list(_SELECTOR_KEYS)},
+            )
+        kind, value = selector
+        if selector in seen_selectors:
+            return ctx.failure(
+                "UT_RANDOM_STRATEGY_INCOMPLETE",
+                f"随机策略中重复出现 {kind}={value}；同一选择器只能登记一次。",
+                "合并或移除重复的策略条目。",
+                artifact=artifact, observed={"selector": f"{kind}={value}"},
+            )
+        seen_selectors.add(selector)
+        matched = _group_scenarios(ctx, kind, value, matrix=matrix)
+        if not matched:
+            return ctx.failure(
+                "UT_RANDOM_STRATEGY_INVALID",
+                f"随机策略选择器 {kind}={value} 未声明或未匹配任何已声明场景。",
+                "使用已声明的场景/操作/并发 ID 或有效层级（L0–L3），并确认存在匹配的场景。",
+                artifact=artifact, observed={"selector": f"{kind}={value}"},
+            )
+        label = f"{kind}={value}"
+        status = row.get("status")
         if status == "not-applicable":
             if not isinstance(row.get("reason"), str) or not row["reason"].strip():
                 return ctx.failure(
                     "UT_RANDOM_NOT_APPLICABLE_UNJUSTIFIED",
-                    f"场景 {scenario} 声称随机测试不适用，但没有给出理由；无理由的豁免会绕过该场景的随机验证目标。",
-                    "说明随机激励为何不能为该场景增加验证，或引用一个当前 tested node。",
-                    artifact=artifact, observed={"scenario": scenario},
-                    expected={"reason": "该场景输入域或 oracle 的具体限制"},
+                    f"随机策略 {label} 声称不适用，但没有给出理由；无理由的豁免会绕过随机验证目标。",
+                    "说明该范围输入域或 oracle 的具体限制，或引用一个当前 tested node。",
+                    artifact=artifact, observed={"selector": label},
+                    expected={"reason": "具体限制说明"},
                 )
-            continue
-        if status != "tested":
+            signature = ("not-applicable", None)
+        elif status == "tested":
+            node = row.get("nodeid")
+            if not isinstance(node, str) or not node:
+                return ctx.failure(
+                    "UT_RANDOM_STRATEGY_INVALID",
+                    f"随机策略 {label} 没有精确的 tested nodeid；没有节点身份就无法核对当前执行证据。",
+                    "引用 RunToffee 为该范围产生的精确当前 nodeid。",
+                    artifact=artifact, observed={"selector": label},
+                    expected={"nodeid": "精确的当前 pytest 节点身份"},
+                )
+            checked, case = recorded.get(node, (None, None))
+            problem = _random_case_problem(ctx, matched, checked, case, label)
+            if problem:
+                return ctx.failure(
+                    "UT_RANDOM_EVIDENCE_INVALID",
+                    f"随机策略 {label} 需要当前同 seed、原生注册的真实 DUT PASS 或已归因的 RTL FAIL；"
+                    f"当前引用不满足：{problem}。因此该范围的随机证据没有达到可接受标准。",
+                    "用当前 build 和任务 seed 重新 RunToffee() 执行该范围，保留 random 标记与场景身份，"
+                    "再引用新的 nodeid；阅读 guide_doc/ut_stages.md。",
+                    artifact=artifact,
+                    observed={"selector": label, "nodeid": node,
+                              "found": case is not None,
+                              "status": case.get("status") if case else None,
+                              "selftest": case.get("selftest") if case else None,
+                              "native": bool(case.get("native_duts")) if case else None,
+                              "seed": checked["record"].get("seed") if checked else None,
+                              "declared_native_seed": case.get("declared_native_seed") if case else None},
+                    expected={"case": "当前同 seed、非 selftest、带 native DUT 的随机用例"},
+                )
+            run = checked["record"]["run"]
+            if "run" in entry and entry["run"] != run:
+                return ctx.failure(
+                    "UT_RANDOM_RUN_MISMATCH",
+                    "引用的随机节点不属于审阅记录中声明的 run；跨 run 引用会让策略与执行证据错配。",
+                    "使用被引用随机节点所属的 run，或在审阅使用多个 run 时省略 run。",
+                    artifact=artifact, observed={"recorded_run": entry["run"], "node_run": run, "nodeid": node,
+                                                 "seed": checked["record"].get("seed")},
+                    expected={"run": "被引用节点的 run，或多 run 时省略"},
+                )
+            _, cases = cases_by_run.setdefault(run, (checked, {}))
+            cases[node] = case
+            signature = ("tested", node)
+        else:
             return ctx.failure(
                 "UT_RANDOM_STRATEGY_INVALID",
-                f"场景 {scenario} 的随机测试处置未知：{status!r}；只有 tested 或 not-applicable 能被接受。",
+                f"随机策略 {label} 的处置未知：{status!r}；只有 tested 或 not-applicable 能被接受。",
                 "使用 status=tested 加当前 nodeid，或 status=not-applicable 加理由。",
-                artifact=artifact, observed={"scenario": scenario, "status": status},
+                artifact=artifact, observed={"selector": label, "status": status},
                 expected={"status": ["tested", "not-applicable"]},
             )
-        node = row.get("nodeid")
-        if not isinstance(node, str) or not node:
-            return ctx.failure(
-                "UT_RANDOM_STRATEGY_INVALID",
-                f"场景 {scenario} 没有精确的 tested nodeid；没有节点身份就无法核对当前执行证据。",
-                "引用 RunToffee 为该场景产生的精确当前 nodeid。",
-                artifact=artifact, observed={"scenario": scenario},
-                expected={"nodeid": "精确的当前 pytest 节点身份"},
-            )
-        checked, case = recorded.get(node, (None, None))
-        problem = _random_case_problem(ctx, scenario, checked, case)
-        if problem:
-            return ctx.failure(
-                "UT_RANDOM_EVIDENCE_INVALID",
-                f"场景 {scenario} 需要当前同 seed、原生注册的真实 DUT PASS 或已归因的 RTL FAIL；"
-                f"当前引用不满足：{problem}。因此该场景的随机证据没有达到可接受标准。",
-                "用当前 build 和任务 seed 重新 RunToffee() 执行该场景，保留 random 标记与场景身份，"
-                "再引用新的 nodeid；阅读 guide_doc/ut_stages.md。",
-                artifact=artifact,
-                observed={"scenario": scenario, "nodeid": node,
-                          "found": case is not None,
-                          "status": case.get("status") if case else None,
-                          "selftest": case.get("selftest") if case else None,
-                          "native": bool(case.get("native_duts")) if case else None,
-                          "seed": checked["record"].get("seed") if checked else None,
-                          "declared_native_seed": case.get("declared_native_seed") if case else None},
-                expected={"case": "当前同 seed、非 selftest、带 native DUT 的随机用例"},
-            )
-        run = checked["record"]["run"]
-        if "run" in entry and entry["run"] != run:
-            return ctx.failure(
-                "UT_RANDOM_RUN_MISMATCH",
-                "引用的随机节点不属于审阅记录中声明的 run；跨 run 引用会让策略与执行证据错配。",
-                "使用被引用随机节点所属的 run，或在审阅使用多个 run 时省略 run。",
-                artifact=artifact, observed={"recorded_run": entry["run"], "node_run": run, "nodeid": node,
-                                             "seed": checked["record"].get("seed")},
-                expected={"run": "被引用节点的 run，或多 run 时省略"},
-            )
-        _, cases = cases_by_run.setdefault(run, (checked, {}))
-        cases[node] = case
+        if kind == "scenario":
+            explicit_covered.update(matched)
+        else:
+            for sc in matched:
+                prev = group_assignments.setdefault(sc, (label, signature))
+                if prev[0] == "CONFLICT":
+                    continue
+                if prev[1] != signature:
+                    # Explicit scenario entries may resolve an overlap below.
+                    group_assignments[sc] = ("CONFLICT", (prev[0], label))
+
+    conflicts = sorted(sc for sc, (src, _) in group_assignments.items()
+                       if src == "CONFLICT" and sc not in explicit_covered)
+    if conflicts:
+        return ctx.failure(
+            "UT_RANDOM_STRATEGY_CONFLICT",
+            f"以下场景被多个分组策略覆盖且结论不一致：{conflicts[:12]}。",
+            "为冲突场景补充显式 scenario 条目裁定，或统一相关分组的处置与 nodeid。",
+            artifact=artifact, observed={"conflicts": conflicts[:12]},
+        )
+    covered = explicit_covered | set(group_assignments)
+    missing = sorted(set(ctx.scenarios) - covered)
+    if missing:
+        return ctx.failure(
+            "UT_RANDOM_STRATEGY_INCOMPLETE",
+            f"随机审阅尚未覆盖以下已声明场景：{missing[:12]}。",
+            "为剩余场景补充 scenario 或 operation/hazard/tier 分组策略。",
+            artifact=artifact,
+            observed={"missing_scenarios": missing[:12], "strategies": len(strategies), "scenarios": len(ctx.scenarios)},
+            expected={"strategies": "覆盖全部已声明场景"},
+        )
 
     vacuous = non_verifying_cases(ctx.workspace, ctx.project,
                                   (node for _, cases in cases_by_run.values() for node in cases))

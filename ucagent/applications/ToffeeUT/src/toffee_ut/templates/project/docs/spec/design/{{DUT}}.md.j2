@@ -3,14 +3,54 @@
 
 <!-- toffee-ut:unfilled -->
 
-依据实际输入填写。`confirmed` 引用启动时已提供且未变化的独立输入文件；仅有 RTL 时保持 `inferred`，关键规则待定时用 `open`，并写明 `next_action`。
-完整规范与例子见运行指南 `guide_doc/ut_contracts.md`。
-按 FG（behavior_groups）→ FC（requirements）→ CK（checkpoints）列出来源、责任边界和观察精度，每个 FC 只归一组。
+本规格描述 {{DUT}} 的设计契约与观测映射，不包含覆盖目标、退出条件或用例步骤（这些写入 `docs/spec/verification/{{DUT}}.md`）。
+可参考四层渐进方式整理：**理想功能层 → 时间与并发行为层 → 边界与接口契约层 → 实现映射与核验层**；按模块 `profile` 声明行为特征，纯组合或固定延迟模块可将板块 3、5 显式标为 `N/A`。
+
+## 1. 边界与上下文（Scope & Context）
+
+说明覆盖的 RTL 模块、适用源码版本与配置参数、上下游关系，以及本模块职责与明确不负责的范围。
+
+## 2. 接口契约（Interface Contracts）
+
+按逻辑通道分组，写清信号/载荷结构、环境前提（Assume）、模块保证（Guarantee）、握手与采样约定、无效载荷不解释规则。
+
+## 3. 对象与状态（Objects & State）
+
+列出跨拍事务/对象、身份标识与映射关系，以及影响行为的抽象状态、复位初值与不变量。纯组合或固定延迟模块标为 `N/A`。
+
+## 4. 业务操作（Operations）
+
+按业务操作组织（而非按 RTL 文件或寄存器堆砌）。每个操作写清：发起方、接受条件、真实生效条件、读取时刻、状态/输出效应（数学关系或允许集合）、生效与可见时刻、未触发/未接受时的默认行为。
+
+## 5. 并发与例外矩阵（Concurrency & Hazards）
+
+用矩阵收口同拍多事件交互：优先级序、同拍读写（旧值或转发）、冲刷/重定向取消哪拍哪笔事务、反压/停顿对已接受与未接受请求的影响。无此类特征标为 `N/A`。
+
+## 6. 可观测事件与映射（Events & Grounding）
+
+列出关键可观测事件（事件 ID、语义判定式、关联对象、对应 RTL 信号或推导式、采样时刻）。
+
+## 7. 语义状态与核验台账（Epistemic & Ledger）
+
+每条规则显式区分四类标签（`epistemic` 与现有 `basis` 映射见 `guide_doc/ut_contracts.md`）：
+
+- `[设计要求]`：`basis: confirmed` + `epistemic: requirement`（独立启动输入支撑；若仅当前 RTL 与明确规范不符且规范未挂起裁决，仍保持本类并可选附 `sides: {spec, rtl}` 或在 `spec_ledger` 记 `conflict-open`）
+- `[实现事实-待确认]`：`basis: inferred` + `epistemic: impl-fact-pending`（必填 `next_action`，禁止自证为 oracle；资料未明写但影响时序/相位/保留编码/输出掩码的隐含细节优先探索实测并记录至 `spec_ledger`，勿直接 `deferred`）
+- `[明确允许的自由]`：`epistemic: allowed-freedom`（配合 `allowed_set` / `latency_window`；具备独立来源 `basis: confirmed` 时按允许集合/窗口校验且不阻塞）
+- `[冲突/未知]`：`basis: open` + `epistemic: conflict | unknown`（仅用于规范本身冲突/挂起待决或缺乏独立依据；冲突必填 `sides: {spec, rtl}` 与 `next_action`）
+
+可按需在下方 YAML 块补充可选结构化锚点（纯组合或无并发模块可将 `objects_state` 或 `hazards` 设为 `"N/A"`；`profile` 声明相关特征时不可设为 `"N/A"`）：
+
+- `channels`：`id`、`requirement`、`signals`/`payload`、`assume`、`guarantee`、`handshake`、`invalid_payload`
+- `objects_state`：`id`、`kind`（`object`/`state`）、`identity`/`mapping`、`reset`、`invariant`（可选 `states` 列出 3–5 个抽象状态/更新相位）
+- `operations`：`id`、`requirement`、七项必填卡片（`initiator`、`accept`、`effective`、`read_at`、`effect`、`visible_at`、`default`）及可选 `api`、`touches`（触达的 `objects_state` ID）
+- `hazards`：`id`、`requirements`/`operations`、`interactions`（处置 `op_a x op_b` 与 `op @ st.phase` 候选键）、`rule`/`priority`、`forwarding`/`flush_effect`/`backpressure_effect`（排除时填 `status: na|out-of-domain` + `reason`）
+- `events`：`id`、`requirement`、`predicate`、`rtl`、`sample_at`（可选 `object`）
 
 ```yaml
 kind: design
 dut: {{DUT}}
+profile: {}
 behavior_groups: []
 requirements: []
-checkpoints: []
 ```

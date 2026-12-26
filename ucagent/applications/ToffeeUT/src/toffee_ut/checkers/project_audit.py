@@ -92,6 +92,14 @@ class StageCheckContext:
         return read_spec(self.root / self.layout["design_spec"], "design", self.dut)
 
     @cached_property
+    def verification_optional(self):
+        """Read the maintained verification contract when present without requiring scenarios yet."""
+        from ..workspace.specifications import read_spec
+
+        path = self.root / self.layout["verification_spec"]
+        return read_spec(path, "verification", self.dut, required=False) if path.is_file() else None
+
+    @cached_property
     def scenarios(self):
         """Return scenario obligations after validating them against requirements."""
         from ..workspace.specifications import verification_plan

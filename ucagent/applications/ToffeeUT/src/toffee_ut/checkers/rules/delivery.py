@@ -116,6 +116,56 @@ def _matrix_failure(ctx, data):
         expected="每个 planned 单元都有当前原生比较，active 场景没有 gap。")
 
 
+def _contract_check_failure(ctx, data):
+    """Block unexecuted or uncertain required invariants/guarantees while allowing triaged FAIL delivery."""
+    blocking = [gap for gap in data.get("contract_check_gaps", []) if gap.get("status") != "FAIL"]
+    if not blocking:
+        return None
+    return ctx.failure(
+        "UT_DELIVERY_CONTRACT_CHECK_GAP",
+        "设计规格声明的必验不变量或通道 Guarantee 尚未执行检查或结果不确定。",
+        "在真实 DUT 功能用例中调用 ut_contract_check(id, condition=...) 检查 ST-* 或 CH-*:guarantee，复跑全量后 Check。",
+        artifact=f"{ctx.project}/{ctx.layout['design_spec']}",
+        observed={"run": data["run"], "gaps": blocking[:12]},
+        expected="每个必验不变量和通道 Guarantee 都有当前原生 PASS 或已归因的 FAIL 检查。")
+
+
+def _bug_grouping_hints(ctx, data):
+    """Warn (non-blocking) when one open BUG ID spans distinct requirements, operations, or scenarios."""
+    by_bug = {}
+    for issue in data.get("issues", []):
+        if issue.get("state") == "open" and issue.get("bug"):
+            by_bug.setdefault(issue["bug"], []).append(issue)
+    candidates = {bug: items for bug, items in by_bug.items() if len(items) > 1}
+    if not candidates:
+        return []
+    case_details = data.get("case_details", {})
+    scenarios = getattr(ctx, "scenarios", None) or {}
+    hints = []
+    for bug, items in sorted(candidates.items()):
+        reqs = sorted({item["requirement"] for item in items if item.get("requirement")})
+        sc_set = set()
+        cases = []
+        for item in items:
+            if item.get("case"):
+                cases.append(f"BUG-{bug}-CASE-{item['case']}")
+            for node in item.get("nodeids") or ():
+                sc_set.update(case_details.get(node, {}).get("scenarios") or ())
+        sc_list = sorted(sc_set)
+        ops = sorted({op for sc in sc_list for op in (scenarios.get(sc, {}).get("operations") or ())})
+        if len(reqs) > 1 or len(ops) > 1 or (not ops and len(sc_list) > 1):
+            hints.append({
+                "bug": f"BUG-{bug}",
+                "cases": sorted(cases),
+                "requirements": reqs,
+                "operations": ops,
+                "scenarios": sc_list,
+                "hint": ("同一 BUG 编号跨多个独立要求、操作或场景；若属不同子模块/责任位置、"
+                         "核心操作或失效模式，请拆分 BUG 编号（根因未确认时宁拆勿并，跨例关联写入 RCA）。"),
+            })
+    return hints
+
+
 def triage(ctx):
     """Attribute every current full-run failure to one current CASE report.
 
@@ -129,7 +179,15 @@ def triage(ctx):
     failure = _triage_failure(ctx, data)
     if failure:
         return failure
+    extra = {}
+    hints = _bug_grouping_hints(ctx, data)
+    if hints:
+        extra["bug_grouping_hints"] = hints
     return ctx.success(**_delivery_facts(data),
+                       **extra,
+                       contract_check_gaps=sorted(
+                           data.get("contract_check_gaps", []),
+                           key=lambda row: row.get("status") == "FAIL")[:12],
                        unclassified_failures=data["unclassified_failures"][:12],
                        scope={"full_selection": data["full_selection"],
                               "missing_scenarios": data["missing_scenarios"][:12],
@@ -165,9 +223,12 @@ def comprehensive(ctx):
         return _conflict_failure(ctx, triaged)
     if any(row['status'] == 'planned' for row in triaged['matrix_gaps']):
         return _matrix_failure(ctx, triaged)
+    if failure := _contract_check_failure(ctx, triaged):
+        return failure
+    extra = {"bug_grouping_hints": triaged["bug_grouping_hints"]} if triaged.get("bug_grouping_hints") else {}
     return ctx.success(**{key: triaged[key] for key in (
         "run", "verification_status", "tests", "failures", "issues",
-        "matrix_gaps", "targeted_conflicts", "checkpoints_for_review")}, scope=scope,
+        "matrix_gaps", "targeted_conflicts", "checkpoints_for_review")}, **extra, scope=scope,
         note="已核对批次对账、全量范围和定向冲突；通过本检查不代表硬件行为通过。")
 
 
@@ -281,6 +342,8 @@ def review(ctx):
             expected="一次当前全量运行，且每个 active 场景都有已完成登记的原生用例。")
     if data.get("matrix_gaps"):
         return _matrix_failure(ctx, data)
+    if failure := _contract_check_failure(ctx, data):
+        return failure
     if data.get("targeted_conflicts"):
         return _conflict_failure(ctx, data)
     if blocker := functional_coverage_blocker(data, ctx.project, "review"):
@@ -369,6 +432,8 @@ def final(ctx):
         return _conflict_failure(ctx, data)
     if data.get("matrix_gaps"):
         return _matrix_failure(ctx, data)
+    if failure := _contract_check_failure(ctx, data):
+        return failure
     if failure := _native_coverage_failure(ctx, data):
         return failure
     problems = _blocking_report_problems(ctx, data)

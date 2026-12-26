@@ -258,6 +258,60 @@ def render_summary(data):
         ("依据未确认的需求", "unconfirmed_requirements"), ("范围排除项", "scope_exclusions"),
         ("静态检查候选", "static_candidates")) if data[field]]
     lines.extend(f"- {title}: {_text(value)}" for title, value in gaps)
+    if data.get("allowed_freedom_requirements"):
+        lines.append("- 已确认允许自由度的需求（按允许集合/窗口校验，不阻塞）："
+                     + _text(data["allowed_freedom_requirements"]))
+    ledger = data.get("epistemic_ledger")
+    if isinstance(ledger, dict) and ledger.get("has_epistemic"):
+        counts = ledger["counts"]
+        lines.extend(["", "### 语义状态与核验台账", "",
+                      "| 类别 | 数量 | 需求 ID |", "|---|---:|---|"])
+        labels = (
+            ("requirement", "[设计要求] confirmed"),
+            ("allowed-freedom-confirmed", "[明确允许的自由] confirmed（不阻塞）"),
+            ("impl-fact-pending", "[实现事实-待确认] inferred"),
+            ("allowed-freedom-pending", "[明确允许的自由] 待确认"),
+            ("conflict", "[冲突] open"),
+            ("unknown", "[未知] open"),
+            ("legacy-confirmed", "未细分类 confirmed"),
+            ("legacy-inferred", "未细分类 inferred"),
+            ("legacy-open", "未细分类 open"),
+        )
+        for key, label in labels:
+            if counts.get(key):
+                lines.append(f"| {label} | {counts[key]} | {_text(', '.join(ledger['items'][key]))} |")
+    spec_ledger = data.get("spec_ledger")
+    if isinstance(spec_ledger, dict) and spec_ledger.get("entries"):
+        lines.extend(["", "动态台账（" + report_link(data, spec_ledger["path"]) + "，不改变设计规格 basis 结论）：", "",
+                      "| 条目 | 动态状态 | 依据 / 证据 | 说明 |", "|---|---|---|---|"])
+        for entry in spec_ledger["entries"]:
+            lines.append("| " + " | ".join((_text(entry["id"]), _text(entry["status"]),
+                         _text(entry.get("evidence") or entry.get("source") or "—"),
+                         _text(entry.get("note") or "—"))) + " |")
+    tier_summary = data.get("tier_summary")
+    if isinstance(tier_summary, dict) and tier_summary:
+        lines.extend(["", "### 分层测试矩阵（L0 → L3）", "",
+                      "| 层级 | 场景数 | 计划单元 | PASS | FAIL | MISSING |", "|---|---:|---:|---:|---:|---:|"])
+        for tier in ("L0", "L1", "L2", "L3"):
+            if tier in tier_summary:
+                row = tier_summary[tier]
+                lines.append(f"| {tier} | {row['scenarios']} | {row['cells']} | {row['PASS']} | {row['FAIL']} | {row['MISSING']} |")
+    op_summary = data.get("operation_summary")
+    if isinstance(op_summary, list) and op_summary:
+        lines.extend(["", "业务操作覆盖：" + "；".join(
+            f"{_text(row['id'])}({row['cells']} 单元)" for row in op_summary) + "。"])
+    hz_summary = data.get("hazard_summary")
+    if isinstance(hz_summary, list) and hz_summary:
+        lines.extend(["", "并发与例外矩阵覆盖：" + "；".join(
+            f"{_text(row['id'])}[{_text(row['status'])}]({row['cells']} 单元)" for row in hz_summary) + "。"])
+    contract_checks = data.get("contract_checks")
+    if isinstance(contract_checks, dict) and contract_checks:
+        lines.extend(["", "### 不变量与通道契约检查", "",
+                      "| 标识 | 类型 | 必验 | 结果 | 节点 |", "|---|---|---|---|---|"])
+        for key, entry in sorted(contract_checks.items()):
+            nodes = case_refs(sorted(entry["results"])) if entry.get("results") else "—"
+            required = "是" if entry.get("required") else "否"
+            lines.append(f"| {_text(key)} | {_text(entry['kind'])} | {required} | {_text(entry['status'])} | {nodes} |")
     matrix_gaps = data.get("matrix_gaps", [])
     if matrix_gaps:
         lines.append("- 必须比较但仍缺失的矩阵项：" + _text(matrix_gaps))
@@ -298,8 +352,9 @@ def render_summary(data):
         scope = _text(contract["status"])
         if contract.get("reason"):
             scope += " / " + _text(contract["reason"])
+        basis = requirement["basis"] + (f" / {requirement['epistemic']}" if requirement.get("epistemic") else "")
         lines.append("| " + " | ".join((_text(scenario), _text(contract["requirement"]) + " / "
-                     + _text(requirement["basis"]), report_link(data, requirement["source"], workspace=True), scope,
+                     + _text(basis), report_link(data, requirement["source"], workspace=True), scope,
                      case_refs(observed["nodeids"]) if observed["nodeids"] else "没有记录到匹配的 call 阶段候选用例",
                      _text(observed["outcomes"]))) + " |")
     lines.extend(["", "### Bug 与逐例问题记录", "",

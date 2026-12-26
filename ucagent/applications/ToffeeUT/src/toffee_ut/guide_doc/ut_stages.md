@@ -67,7 +67,7 @@ manifest 构建身份；仅写 rtl 分类或登记其他 native DUT 不足以通
 
 ## 结构化设计规格
 
-在既有 `kind: design` 块中增加 `behavior_groups` 与 `checkpoints`，不要另建运行前计划：
+在既有 `kind: design` 块中维护 `behavior_groups`、`requirements` 及可选 `profile` / `channels` / `objects_state` / `operations` / `hazards` / `events`；新工程将 `checkpoints`（`CK-*`）放入 `kind: verification` 块单向引用 `FC-*`（旧工程留在 `kind: design` 中仍兼容）。不要另建运行前计划：
 
 ```yaml
 behavior_groups:
@@ -84,9 +84,10 @@ checkpoints:
     comparison: 与独立输入 FIFO 按身份、payload 和顺序比较，并结清在途条目
 ```
 
-完整 `kind: design` 工件和 `basis` 状态见
-`guide_doc/ut_contracts.md` 的完整设计规格示例。每个要求都需要行为归属和检查点，
-原始规格的物理行映射指向已声明的检查点，或使用下述 `IGNORE`。
+完整 `kind: design` / `kind: verification` 工件、`basis` 与 `epistemic` 状态及 `spec_ledger` 示例见
+`guide_doc/ut_contracts.md`。每个要求都需要行为归属和检查点；声明 `operations` 时在 `function_point_definition` 与 `specification_review` 校验七项卡片必填字段及 `profile` 与 `"N/A"` 的一致性，并在 `refine` 对未在 `behavior_matrix` 行回引 `operations` 的操作给出非阻塞 `unlinked_operations` 提示；声明 `events` 时在 `static_bug_analysis` 校验 `predicate` / `rtl` / `sample_at`；声明 `operations[].api` 时在 `basic_api_implementation` 核验对应事务方法存在；声明 `hazards` 时在 `refine` 与覆盖模型阶段核验所有 active 项均有承接与覆盖关联。
+标注语义时，若独立启动规范已有明确硬约束而当前 RTL 与之冲突（疑似 RTL 缺陷且规范未挂起裁决），保持 `basis: confirmed` + `epistemic: requirement`（可选附 `sides: {spec, rtl}` 或写入 `spec_ledger`）；资料未明写但影响时序、相位、保留编码或输出掩码等行为的隐含细节须主动列为 `basis: inferred` + `epistemic: impl-fact-pending` 并做探索观察写入 `spec_ledger`，勿仅因文档未写就标 `deferred`；仅在规范本身冲突/挂起待决或缺乏独立依据时才标 `basis: open` + `epistemic: conflict|unknown`。
+原始规格的物理行映射在 `checkpoint` 字段可填写 `FC-*`、设计锚点（`OP/CH/ST/HZ/EV`）、`CK-*`，或使用下述 `IGNORE`；标注 `[实现事实-待确认]` / `[冲突/未知]` / `[冲突]` / `[未知]` 的物理行不得映射到 `basis: confirmed` 的要求。
 
 盘点到非空文本原文时，在 `docs/spec/verification/<DUT>-line-map.md` 中按实际路径
 记录每条非空物理行；映射可指检查点 ID 或 `IGNORE` 并说明理由。一次区间不超过 100
@@ -170,9 +171,7 @@ reviews:
 `refine_tests`、`line_coverage` 和综合 `review` 使用当前运行记录的 `run`。`refine_tests` 的
 `observation` 记录逐场景断言与完成义务的复核结果。核对计数来自实际输入、独立预期、DUT 实测还是比较事件，引用能区分预期与实测的节点和字段。
 
-随机阶段的 `random` 条目对每个已声明场景增加 `strategies`；`not-applicable` 需
-`reason`，`tested` 需当前运行中带 `@pytest.mark.random` 的真实 DUT `nodeid`，且
-原生 fixture 的已声明 seed 与请求值一致。声明值仍不能独自证明 native argv 生效。
+随机阶段的 `random` 条目对每个已声明场景（或按 `operation`、`hazard`、`tier` 分组）在 `strategies` 中登记：每项只填写 `scenario`、`operation`、`hazard` 或 `tier`（`L0`–`L3`）之一。`not-applicable` 需写出具体的输入域或 oracle 限制（不得仅因定向用例已失败就豁免随机补测），`tested` 需当前运行中带 `@pytest.mark.random` 的真实 DUT `nodeid`（分组策略须至少命中该组内的一个场景），且原生 fixture 的已声明 seed 与请求值一致。随机用例应优先覆盖核心/已定义操作与 active 状态/交互路径，不得仅测保留编码或非法默认输入；随机偏移与持续长度区间应包含 `0`、`1` 与周期/状态边界极值，不得为避开边沿歧义人为排除转移沿。显式 `scenario` 条目优先于分组条目；相互矛盾的分组须用显式 `scenario` 裁定。声明值仍不能独自证明 native argv 生效。
 用实际接受和比较记录核对 `random.observation`，写出相对定向用例新增的组合、未到达的范围及原因。固定种子不等于覆盖了边界；一次失败提前中止时，未执行的样本不能算已测。组合输入示例见 `guide_doc/ut_port_width_example.md`。
 随机反例与定向用例检查同一义务时，复用同一判据和对应的 `ut_check` 单元。独立的新行为另列，不能借用相近的 id。对定向判据放过的反例，提取最小输入历史补测，复核时引用两侧节点与首次偏差。
 随机和原生覆盖一起收尾时，先定向运行随机场景，`random` 条目省略 `run`，由当前 `nodeid`

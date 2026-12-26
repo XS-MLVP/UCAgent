@@ -14,18 +14,19 @@
 
 | kind | updates 中的 section | 输入与记录身份 |
 |---|---|---|
-| design | requirements、behavior_groups、checkpoints | items 列表，按 id 更新完整记录 |
-| verification | scenarios | items 列表，按 id 更新完整记录 |
-| verification | behavior_matrix | items 列表，按单元 id 更新完整记录，含 scenario、checkpoint、outcome 和 status |
+| design | requirements、behavior_groups、checkpoints（旧工程兼容）、channels、objects_state、operations、hazards、events | items 列表，按 id 更新完整记录 |
+| verification | checkpoints（新工程推荐）、scenarios | items 列表，按 id 更新完整记录 |
+| verification | behavior_matrix | items 列表，按单元 id 更新完整记录，含 scenario、checkpoint、outcome 和 status（若已声明 `design.operations`，建议一并回引 `operations: [OP-*]`） |
 | line_map | sources | items 列表，按 path 更新该文件完整 lines 数组 |
 | static_review | sources、candidates | items 列表，分别按 path、id 更新完整记录 |
 | stage_evidence | reviews.env_spec_review、reviews.env_review、reviews.refine_tests、reviews.random、reviews.review | fields 对象，仅合入显式给出的 run/source/observation/next_action |
-| stage_evidence | reviews.random.strategies | items 列表，按 scenario 更新完整记录 |
+| stage_evidence | reviews.random.strategies | items 列表，按 `scenario` / `operation` / `hazard` / `tier` 选择键更新完整记录 |
+| spec_ledger | entries | items 列表，按 id 更新动态台账记录（位于 `docs/reviews/<DUT>-spec-ledger.md`，不影响 `source_after`） |
 | handoff_inventory | metadata | fields 对象：schema_version 必须为 2，另可写 run、scope_review |
 | handoff_inventory | items | items 列表，按 id 更新完整记录 |
 
 设计、验证规格使用工程登记的路径；其余文件使用 `docs/spec/verification/<DUT>-line-map.md`
-或 `docs/reviews/<DUT>-{static-review,stage-evidence,handoff-inventory}.md`。文件不存在时创建带
+或 `docs/reviews/<DUT>-{static-review,stage-evidence,spec-ledger,handoff-inventory}.md`。文件不存在时创建带
 标题和单一 typed YAML 的骨架，补充当前阶段需要的正文。批量添加不要求提前完成后续阶段。
 需求、场景、行映射和静态审阅的完整合同分别见 `guide_doc/ut_contracts.md`、
 `guide_doc/ut_stages.md`、`guide_doc/ut_static_review.md`；交接合同见 `guide_doc/ut_coverage.md`。
