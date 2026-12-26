@@ -13,7 +13,7 @@
 本流程仅适用于已准备的 Single UT 编号任务目录。停止原有实例，把下面命令中的工作区、DUT、工程目录和 CASE 编号换成实际值（来自 Global 的 CASE 请先[定位任务工作区](project.md#from-global)）。为了控制候选修改的权限范围，自动试修只支持 UCAgent 管理的 [OpenCode](../../01_start/00_installation.md#3-配置模型后端) 或 LangChain。命令末尾的 `--override` 用来授权 Agent 修改隔离副本：
 
 ```bash
-ucagent run --standalone /abs/workspace --dut MyDUT --output ut_project \
+ucagent resume --path /abs/workspace/task-1@MyDUT@toffee-ut@ut --dut MyDUT --output ut_project \
   --app toffee-ut:fix \
   --override "runtime_options.ut_review_cases=['BUG-001-CASE-001']" \
   --override "runtime_options.ut_authorize_fix=True" \

@@ -18,7 +18,7 @@ python -m ucagent run /abs/inputs/MyDUT --root /abs/workspace --app toffee-ut --
 
 ## 继续已有工程
 
-使用启动时返回的编号任务目录重新打开，例如 `python -m ucagent run --standalone /abs/workspace/task-1@MyDUT@toffee-ut@ut --dut MyDUT --output ut_project --ui tui`。工程就是工作区时用 `--output .`。已有 `testbenches/<DUT>/` 工程先核验再沿用，不搬目录、不重写可以复用的规格和测试。只接手部分工作时，可用 `toffee-ut:adopt` 盘点，或在 `ut` 用 `ut_task` 和 `ut_task_stages` 指定范围。
+使用启动时返回的编号任务目录重新打开，例如 `python -m ucagent resume --path /abs/workspace/task-1@MyDUT@toffee-ut@ut --dut MyDUT --output ut_project --ui tui`。工程就是工作区时用 `--output .`。已有 `testbenches/<DUT>/` 工程先核验再沿用，不搬目录、不重写可以复用的规格和测试。只接手部分工作时，可用 `toffee-ut:adopt` 盘点，或在 `ut` 用 `ut_task` 和 `ut_task_stages` 指定范围。
 
 停止已准备的 Single UT 实例后，在续跑命令中加上 `--app` 选择原地辅助工作流，再指定 CASE。辅助执行保留主任务的验收结果。
 

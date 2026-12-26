@@ -35,7 +35,7 @@ workspace/task-1@Adder@toffee-ut@ut/             # 任务工作区
 
 假设已有的 Adder 任务已停止，用以下命令继续该任务。请替换为实际任务目录。
 
-`ucagent run --standalone workspace/task-1@Adder@toffee-ut@ut --dut Adder --output ut_project`
+`ucagent resume --path workspace/task-1@Adder@toffee-ut@ut --dut Adder --output ut_project`
 
 | 在哪里看到路径 | 相对哪个目录 | 示例 |
 | --- | --- | --- |

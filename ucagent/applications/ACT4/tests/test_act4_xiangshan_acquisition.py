@@ -105,7 +105,7 @@ def test_gap_generation_runs_existing_workflow_and_requires_completed_stages(har
         """Emulate command boundaries while preserving actual filesystem receipt checks."""
         calls.append(argv)
         log.write_text("fixture child process")
-        assert argv[1:8] == ["-m", "ucagent", "run", "--standalone", str(cwd), "--dut", "H"]
+        assert argv[1:8] == ["-m", "ucagent", "resume", "--path", str(cwd), "--dut", "H"]
         assert cwd.name == f"task-1@H@act4@{workflow_name}"
         assert json.loads((cwd / "handoff-request.json").read_text())["job"]["id"] == "G1"
         assert json.loads((cwd / ".ucagent/workspace.json").read_text())["prepared"] is True
