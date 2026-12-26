@@ -16,6 +16,7 @@ from .simulation.vendor_coverage import vcs_arguments
 
 
 _COMPARISONS = pytest.StashKey[dict[str, str]]()
+_CONTRACT_CHECKS = pytest.StashKey[dict[str, str]]()
 
 
 @pytest.fixture
@@ -34,6 +35,22 @@ def ut_check(request):
         results.setdefault(cell, 'PASS')
 
     return compare
+
+
+@pytest.fixture
+def ut_contract_check(request):
+    """Record one standing invariant or channel Assume/Guarantee check during the test call."""
+    def check(identifier, *, condition, message=""):
+        """Require a non-empty ST-* / CH-*:assume / CH-*:guarantee ID and retain failures."""
+        results = request.node.stash.get(_CONTRACT_CHECKS, None)
+        if results is None or not isinstance(identifier, str) or not identifier.strip():
+            raise ValueError('Call ut_contract_check with an invariant/channel contract id during the test call')
+        if not condition:
+            results[identifier] = 'FAIL'
+            raise AssertionError(message or f'Contract/invariant violated: {identifier}')
+        results.setdefault(identifier, 'PASS')
+
+    return check
 
 
 def _fixture_definition(fixturedef):
@@ -288,6 +305,7 @@ class CaseEvidence:
     def pytest_runtest_call(self, item):
         """Inspect actual fixture resources for existing suites that register automatically."""
         item.stash[_COMPARISONS] = {}
+        item.stash[_CONTRACT_CHECKS] = {}
         for name, value in item.funcargs.items():
             self.observe_native(item, value, fixture=name, definition=_definition_for(item, name))
 
@@ -357,6 +375,9 @@ class CaseEvidence:
         if call.when == 'call' and _COMPARISONS in item.stash:
             report.toffee_ut_comparisons = item.stash[_COMPARISONS]
             del item.stash[_COMPARISONS]
+        if call.when == 'call' and _CONTRACT_CHECKS in item.stash:
+            report.toffee_ut_contract_checks = item.stash[_CONTRACT_CHECKS]
+            del item.stash[_CONTRACT_CHECKS]
         scenario_ids = []
         for marker in item.iter_markers("scenario"):
             if marker.kwargs or not marker.args or any(not isinstance(value, str) or not value for value in marker.args):
@@ -380,6 +401,8 @@ class CaseEvidence:
         phase = phase_record(report)
         if report.when == 'call' and getattr(report, 'toffee_ut_comparisons', None):
             phase['comparisons'] = report.toffee_ut_comparisons
+        if report.when == 'call' and getattr(report, 'toffee_ut_contract_checks', None):
+            phase['contract_checks'] = report.toffee_ut_contract_checks
         capture = {"unit": "unicode_characters", "retention": "head",
                    "limits": {"section_chars": 6000, "phase_chars": 12000, "sections": 12},
                    "sections": [], "omitted_sections": 0, "omitted_chars": 0}

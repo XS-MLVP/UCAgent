@@ -19,16 +19,40 @@ def _model_artifact(ctx):
 
 
 def coverage_batch_items(ctx, *, model=None):
-    """Reconcile the design checkpoint IDs with declarations, without reading sampling code."""
-    cells = matrix_cells(ctx.root, ctx.dut, ctx.scenarios, ctx.design)
+    """Reconcile the design checkpoint IDs (and optional hazards) with declarations."""
+    cells = matrix_cells(ctx.root, ctx.dut, ctx.scenarios, ctx.design, plan=ctx.verification_optional)
     source = {row['checkpoint'] for row in cells.values()}
     required = coverage_targets(cells, ctx.requirements)
     if model is None:
         model = coverage_implementation(ctx.layout, check_sampling=False)
     # An explicit scope disposition completes the definition review, never a runtime hit.
     missing = required - model['checkpoints']
+    from ...workspace.specifications import HAZARD_EXCLUDED_STATUSES
+
+    hazards = ctx.design.get("hazards")
+    hazard_ids = ({row["id"] for row in hazards
+                   if isinstance(row, dict) and isinstance(row.get("id"), str)
+                   and row.get("status") not in HAZARD_EXCLUDED_STATUSES}
+                  if isinstance(hazards, list) else set())
+    required_hazards = set()
+    if hazard_ids:
+        for row in cells.values():
+            if row["status"] == "planned" and ctx.requirements[row["requirement"]]["basis"] == "confirmed":
+                for hz in row.get("hazards") or ():
+                    if hz in hazard_ids:
+                        required_hazards.add(hz)
+    covered_hazards = set()
+    for hz in required_hazards:
+        if hz in model["checkpoints"]:
+            covered_hazards.add(hz)
+            continue
+        if any(hz in (row.get("hazards") or ()) and row["checkpoint"] in model["checkpoints"]
+               for row in cells.values()):
+            covered_hazards.add(hz)
     return {"source": sorted(source), "generated": sorted(source - missing),
-            "missing": sorted(missing), "unknown": sorted(model['checkpoints'] - source),
+            "missing": sorted(missing), "unknown": sorted(model['checkpoints'] - source - hazard_ids),
+            "required_hazards": sorted(required_hazards),
+            "missing_hazards": sorted(required_hazards - covered_hazards),
             "artifact": _model_artifact(ctx)}
 
 
@@ -74,7 +98,14 @@ def coverage_points(ctx, *, model=None):
                            observed={"missing_checkpoints": items["missing"][:12], "missing_total": len(items["missing"]),
                                      "unknown_checkpoints": items['unknown'][:12], "declared_checkpoints": len(items["source"])},
                            expected={"checkpoint_links": "已确认且有 planned 单元的 CK 需显式关联正式覆盖点或交叉"})
-    return ctx.success(checkpoints=len(items["source"]), model=items["artifact"])
+    if items["missing_hazards"]:
+        return ctx.failure("UT_COVERAGE_HAZARDS_MISSING",
+                           f"以下已确认并发/例外项（hazards）缺少关联覆盖定义：{items['missing_hazards'][:12]}。",
+                           f"按 {_MODEL_GUIDE} 在对应覆盖点或交叉的 description 开头声明 [CK-...] 或 [HZ-...]，再 Check。",
+                           artifact=items["artifact"],
+                           observed={"missing_hazards": items["missing_hazards"][:12]})
+    extras = {"hazards": len(items["required_hazards"])} if items["required_hazards"] else {}
+    return ctx.success(checkpoints=len(items["source"]), model=items["artifact"], **extras)
 
 
 def coverage_checks(ctx):

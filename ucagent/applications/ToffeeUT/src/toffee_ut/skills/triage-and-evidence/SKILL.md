@@ -48,7 +48,7 @@ metadata:
 | ruled-out | 针对原假设记录反证和适用范围；静态候选按 `guide_doc/ut_static_review.md` 关联 requirement、scenario、run 和原生 PASS 用例 nodeids |
 
 记录原假设、证明/反证、变更理由、修前/修后运行、注入层、持续检查位置和残余。
-按 `guide_doc/ut_results.md` 用 `UTProject(action="export_case", report=..., markdown=...)` 将每个失败 nodeid 发布到自己的 `docs/bugs/open/BUG-001-CASE-001-具体症状/report.md`。疑似同源只共用 BUG 号，不共用报告、波形或结论。修复方向写明能恢复哪个不变量、哪个相邻行为应保持、什么观察能否定建议；证据不足只列判别实验。定向复验不自动关闭。请求 seed 不证明 native argv 生效，收据完整不证明 oracle 独立。
+按 `guide_doc/ut_results.md` 用 `UTProject(action="export_case", report=..., markdown=...)` 将每个失败 nodeid 发布到自己的 `docs/bugs/open/BUG-001-CASE-001-具体症状/report.md`。按“子模块/责任位置 × 核心操作 × 失效模式”合理拆分 `BUG` 编号：根因未确认时宁拆勿并（跨例关联线索写入可选 RCA），仅同一责任位置与失效机制在不同参数或复测下的重复触发共用 `BUG` 号，且不共用报告、波形或结论。修复方向写明能恢复哪个不变量、哪个相邻行为应保持、什么观察能否定建议；证据不足只列判别实验。定向复验不自动关闭。请求 seed 不证明 native argv 生效，收据完整不证明 oracle 独立。
 
 ## 如何验收
 

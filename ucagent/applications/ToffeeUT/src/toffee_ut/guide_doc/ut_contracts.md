@@ -7,6 +7,11 @@
 分别维护一个 `kind: design`、`kind: verification` 的 YAML 块，`dut` 必须等于本次
 DUT 名称。共享文档可有其他 DUT 的块，但本 DUT 的同类块只能有一份。
 
+设计规格（Design Spec）与验证规格（TestPlan）职责分离，保持 **TestPlan 单向引用 Design Spec**：
+
+- **设计规格（`docs/spec/design/<DUT>.md`）**：按 7 个标准板块组织（**1. 边界与上下文 / 2. 接口契约 / 3. 对象与状态 / 4. 业务操作 / 5. 并发与例外矩阵 / 6. 可观测事件与映射 / 7. 语义状态与核验台账**），可参考“理想功能层 → 时间与并发行为层 → 边界与接口契约层 → 实现映射与核验层”四层渐进整理。`profile` 可选声明布尔特征（`stateful`、`multi_cycle`、`backpressure`、`flush_redirect`、`same_cycle_concurrency`、`nondeterminism`）；纯组合或固定延迟模块可将 `objects_state`、`hazards` 显式标为 `"N/A"`。`channels`、`objects_state`、`operations`、`hazards`、`events` 为可选锚点列表（每项带全局唯一的 `id`，可用 `requirement`/`requirements` 关联 `FC-*`）。
+- **验证规格 / TestPlan（`docs/spec/verification/<DUT>.md`）**：承载验证风险、覆盖目标与退出条件，并维护 `checkpoints`（`CK-*`，单向引用设计规格 `FC-*`）、`scenarios`（`S-*`）与 `behavior_matrix`（`M-*`）。旧工程仍保存在 `design.checkpoints` 中的检查点继续兼容，但不得在两份规格同时非空定义 `checkpoints`。
+
 设计要求从适用规格、协议和上下游合同推导，再反查 RTL/端口遗漏；不能从已有测试
 名反推需求全集。每条要求写前提、行为、观察和时间关系；正文补充参数、单位、身份、
 复位、背压、取消边界、禁止副作用和责任移交。纯环境假设和明确由上层承担的条件写在前提或责任边界。适用但判据未定的边界单列待确认，不能按出域处理。
@@ -15,7 +20,7 @@ DUT 名称。共享文档可有其他 DUT 的块，但本 DUT 的同类块只能
 参数实例与运行判定分开；旧 ID 都有归属不证明应有行为已全。观察点同时对照独立语义、
 源码读写者和实际导出端口；消费者需要但端口装不下的字段保持未证明，关闭须有独立依据。
 
-按 **FG 功能组 → FC 功能点 → CK 检查点** 组织设计。`behavior_groups` 的 `requirements` 列出所属 FC，每个 FC 只归一组；`checkpoints` 用 `requirement` 指向所属 FC。新 ID 建议分别用 `FG-`、`FC-`、`CK-`，实际归属只看引用，不从场景名前缀推断。逐行映射见 `guide_doc/ut_stages.md`。
+按 **FG 功能组（业务操作或交互族）→ FC 功能点（可判定规则）→ CK 检查点（TestPlan）** 组织。`behavior_groups` 的 `requirements` 列出所属 FC，每个 FC 只归一组；`checkpoints` 用 `requirement` 单向指向所属 FC。新 ID 建议分别用 `FG-`、`FC-`、`CK-`（可选锚点用 `CH-`、`ST-`、`OP-`、`HZ-`、`EV-`），实际归属只看引用，不从场景名前缀推断。逐行映射见 `guide_doc/ut_stages.md`。
 
 `basis` 只允许：
 
@@ -26,6 +31,17 @@ DUT 名称。共享文档可有其他 DUT 的块，但本 DUT 的同类块只能
   RTL 头文件也不构成独立依据，改用文档名的符号链接不能改变实际来源身份。
 - `inferred`：从实现推断的候选行为。保留实际来源及 `next_action`，不冒充 oracle。
 - `open`：关键规则尚未确定。写明缺什么和下一确认动作；不为通过验收伪造依据。
+
+可选 `epistemic` 字段用于与四类语义标签精确对应（不改变现有 `basis` 机制）：
+
+- `requirement`（`[设计要求]`）：`basis` 必须为 `confirmed`。若独立启动规范已有明确硬约束、而当前 RTL 与之不符（疑似 RTL 缺陷），且规范本身未将该条款挂起为待决，仍保持 `basis: confirmed` + `epistemic: requirement`（可选附 `sides: {spec, rtl}` 或在 `spec_ledger` 记 `conflict-open`），按规范断言并将差异报为 `FAIL`/Bug，不要把明确规范降格为未确认要求。
+- `impl-fact-pending`（`[实现事实-待确认]`）：`basis` 不能为 `confirmed`（通常为 `inferred`）。资料未明写但影响时序、相位、保留编码或输出掩码等行为的隐含实现细节，应主动归入本类并优先通过探索用例实测、记入 `spec_ledger`，不要仅因资料未明写就直接标为 `deferred` 跳过。
+- `allowed-freedom`（`[明确允许的自由]`）：可配合 `allowed_set` / `latency_window` 描述允许集合或延迟窗口。若具备独立启动来源且 `basis: confirmed`，交付时按允许集合/窗口校验且**不阻塞为 `INCOMPLETE`**；否则保持 `inferred`/`open` 并继续阻塞。
+- `conflict` / `unknown`（`[冲突/未知]`）：`basis` 必须为 `open`；仅用于多份独立规范互相矛盾、启动输入本身明确写明“待负责人裁决以哪份为准”，或行为根本缺乏独立依据的场景。`conflict` 必须附包含非空 `spec` 与 `rtl` 的 `sides: {spec, rtl}` 保留双侧证据。
+
+运行期间若通过探索性用例或负责人回复获得了新的确认记录、冲突结论或观察证据，请写入 `docs/reviews/<DUT>-spec-ledger.md`（`kind: spec_ledger`，支持 `UTBatchWrite`）。该动态台账位于 `docs/spec/` 之外，更新不会使已有 `full_run` 回执失效，且不会自动把 `inferred`/`open` 升格为 `confirmed`。
+
+启动输入文档中标有 `[实现事实-待确认]`、`[冲突/未知]`、`[冲突]` 或 `[未知]` 的物理行（不同时含 `[设计要求]` / `[明确允许的自由]` 时），映射复核会阻止将其升格为 `basis: confirmed`。
 
 资料与 RTL 冲突时保留两侧证据，不自动按 RTL 改平。关键 expected 无法独立确定
 时请用户确认；其他有依据的部分可以继续实现。
@@ -99,10 +115,10 @@ payload 可从实际输出端口完整观察。Q-RESET 未确认，不计入通�
 
 ## 场景与完成义务
 
-先按事务/历史类别 × 响应结果域划分行为矩阵，再实现定向边界和有区分性的组合。
+先按 **L0（最小功能单元）→ L1（边界与状态空间）→ L2（流控与例外）→ L3（并发与交互矩阵）** 划分场景与结果矩阵，再实现定向边界和有区分性的组合。
 每个场景有唯一 id 和一个已声明 requirement，写清合法 stimulus、独立 expected、
-oracle 来源和 completion；正文补充观察点、禁止副作用、checker/模型位置及覆盖 bin。
-需要多个需求时拆成明确关联的场景，不使用含义不明的“其他”兜底。
+oracle 来源和 completion；可用可选 `tier`（`L0`–`L3`）标注层次，用 `purpose`（`contract` / `exploration` / `assume_check` / `invariant`）区分契约回归与探索性证伪用例；正文补充观察点、禁止副作用、checker/模型位置及覆盖 bin。
+跨操作交互可通过 `checkpoints`、`scenarios` 或 `behavior_matrix` 行上的可选 `operations`、`hazards`、`events` 或 `related_requirements` 关联（引用的设计锚点须已在 `design` 中声明且未标为 `"N/A"`）。当 `design.operations` 已声明时，建议在对应的 `behavior_matrix` 行回引 `operations: [OP-*]`，以便交付摘要的 `operation_summary` 统计各操作覆盖（未关联时 `refine` 会给出非阻塞 `unlinked_operations` 提示）。当满足以下任一条件时，`behavior_matrix` 允许跨 `FC` 关联场景与检查点：二者同属一个 `FC`、`related_requirements` 相互引用，或二者共享同一个 `hazard` 且矩阵行显式引用该 `hazard`。`design.hazards` 中每个非 `na`/`out-of-domain` 条目须至少被一个 `planned`/`gap` 矩阵行（或其 `active` 场景/对应检查点）承接。若在 `objects_state` 声明了可选抽象 `states`（建议 3–5 类关键状态或更新相位，如 `empty/partial/full/wrap` 或 `idle/enter/mid/exit`）且在 `operations` 声明了 `touches: [ST-*]`，检查器会自动按共享 `touches` 派生 `op_a x op_b` 与 `op @ st.phase` 候选交互清单（键的字面格式如 `"OP-DEQ x OP-ENQ"`（按字典序）与 `"OP-ENQ @ ST-FIFO.full"`，由 `points` 阶段 `interaction_candidates` 返回）；`refine` 阶段要求每个候选键均在 `design.hazards[].interactions` 中显式处置（仅同一冲突机制与处置结论的少数键可合并，避免把整个子模块或数十个键塞进 1–2 个兜底 `hazard`；不适用标 `na`/`out-of-domain` 并写 `reason`），避免漏掉并发或更新沿边界同时防止组合爆炸。对跨拍状态、流控、暂停、冲刷或配置切换，除内部稳态外应覆盖进入首拍（entry edge）、状态内部（mid）与退出/转移沿（exit edge）三类时间角点；触发进入沿/退出沿时，优先按可观察事件或状态条件触发，或参数化扫描估算边界的 `[边界-1, 边界, 边界+1]` 邻域，避免仅凭手算单一绝对拍号差一拍漏测。对于保持/冻结/停顿/冲刷类检查，应一并观测并记录“事件前一拍 → 事件首拍”的跨沿变化（不要只检查事件窗口内部自洽）；仅当独立规范明确了逐拍立即冻结或同拍生效时才断言跨沿相等，若规范未给出逐拍契约或可能为合法寄存输出（NBA），则将跨沿变化按 `impl-fact-pending` 记入 `spec_ledger`，不贸然判为 `rtl` 缺陷。需要多个主需求时拆成明确关联的场景，不使用含义不明的“其他”兜底。
 
 从 CK 到 `outcome` 再到比较代码，保留“每笔”“仅一次”“何时有效”等约束。重复事务按接受顺序、身份或输入窗口逐笔核对，先后顺序、宽度、响应时刻有独立要求时分项比较。固定时序核对指定拍，可变时延按允许窗口检查；不要把超时上界当成允许迟到的依据。
 
@@ -192,4 +208,70 @@ tests/test_response.py 调用环境事务 API。checker 使用独立输入历史
 全部 active 场景应真实执行，保留原生 DUT 和覆盖产物。Q-RESET-OUTSTANDING 在确认前保持未证明。空队列行为以及复位后新条目的顺序仍需展开，结果不能写为整个 Queue 已通过。
 ````
 
-用 `@pytest.mark.scenario("Q-ONE")` 关联场景，测试或 env 接收 pytest fixture `ut_check`，在真实比较位置调用 `ut_check("M-ONE", expected=独立答案, actual=实测值)`。它用 Toffee Scoreboard 比较并保留失败。每个 `planned` 单元都要在本 DUT 的功能用例中实际比较；同一节点可以比较多个单元，失败后没走到的单元仍缺证据。不得传两份预期或用常量代替 DUT 快照。完整用例见 `guide_doc/ut_environment.md`。
+用 `@pytest.mark.scenario("Q-ONE")` 关联场景，测试或 env 接收 pytest fixture `ut_check`，在真实比较位置调用 `ut_check("M-ONE", expected=独立答案, actual=实测值)`。它用 Toffee Scoreboard 比较并保留失败。每个 `planned` 单元都要在本 DUT 的功能用例中实际比较；同一节点可以比较多个单元，失败后没走到的单元仍缺证据。不得传两份预期或用常量代替 DUT 快照。若设计规格在 `objects_state[].invariant` 或 `channels[].assume/guarantee` 中声明了常驻契约，可通过 fixture `ut_contract_check("ST-*", condition=...)` 或 `ut_contract_check("CH-*:guarantee" / "CH-*:assume", condition=...)` 记录检查结果；必须在**非 `selftest` 的真实 DUT 功能用例**中调用（写在自检中不计入交付核对）。未绑定要求或关联到 `confirmed` 且有 `planned` 单元的 `invariant` 与 `guarantee` 必验且缺失/不确定会阻塞验收；`FAIL` 在完成 `CASE` 归因后允许如实交付 `FAIL` 报告；`assume` 缺失为提示项。`api_tests` 与 `case_batch` 会提前给出非阻塞的 `missing_contract_checks` 提示。完整用例见 `guide_doc/ut_environment.md`。
+
+## 结构化扩展与动态台账速查（面向微架构模块）
+
+以下片段展示了 7 板块 Design Spec 结构化字段、跨 FC 并发矩阵与 `spec_ledger` 动态台账的最小合法形状（不含运行结果）：
+
+```yaml
+kind: design
+dut: QueueExt
+profile:
+  stateful: true
+  multi_cycle: true
+  backpressure: true
+  flush_redirect: true
+  same_cycle_concurrency: true
+  nondeterminism: false
+channels:
+  - id: CH-ENQ
+    requirement: Q-ENQ
+    signals: "in_valid, in_ready, in_data"
+    assume: "in_valid && !in_ready 时 in_data 保持稳定"
+    guarantee: "复位期间不接收新请求"
+    handshake: "posedge clk && in_valid && in_ready"
+    invalid_payload: "in_valid=0 时不解释 in_data"
+objects_state:
+  - id: ST-FIFO
+    kind: state
+    requirement: Q-ENQ
+    states: [empty, partial, full]
+    reset: "empty"
+    invariant: "0 <= count <= DEPTH"
+operations:
+  - id: OP-ENQ
+    requirement: Q-ENQ
+    api: offer
+    touches: [ST-FIFO]
+    initiator: upstream
+    accept: "in_valid && in_ready"
+    effective: "accept && !flush"
+    read_at: "posedge clk"
+    effect: "append in_data to tail"
+    visible_at: "next cycle"
+    default: "state unchanged"
+hazards:
+  - id: HZ-ENQ-FLUSH
+    requirements: [Q-ENQ, Q-FLUSH]
+    operations: [OP-ENQ]
+    interactions: ["OP-ENQ @ ST-FIFO.empty", "OP-ENQ @ ST-FIFO.partial", "OP-ENQ @ ST-FIFO.full"]
+    rule: "flush overrides same-cycle enqueue"
+    flush_effect: "drop enqueued item and clear count"
+events:
+  - id: EV-ENQ
+    requirement: Q-ENQ
+    predicate: "in_valid && in_ready"
+    rtl: "io_in_valid & io_in_ready"
+    sample_at: "posedge clk"
+```
+
+```yaml
+kind: spec_ledger
+dut: QueueExt
+entries:
+  - id: Q-RESET
+    status: exploration-observed
+    evidence: "results/<actual-run-id>"
+    note: "已在探索性用例观察到同步清空行为，待接口负责人正式定稿"
+```

@@ -13,6 +13,20 @@ from .spec_sources import InputChanged, confirmed_source_documents
 
 REVIEW_TEXT_FIELDS = ('observation', 'source', 'next_action')
 REVIEW_KEYS_WITH_RUN = frozenset((*REVIEW_TEXT_FIELDS, 'run'))
+EPISTEMIC_LABELS = frozenset({'requirement', 'impl-fact-pending', 'allowed-freedom', 'conflict', 'unknown'})
+FEATURE_FLAGS = frozenset({
+    'stateful', 'multi_cycle', 'backpressure', 'flush_redirect', 'same_cycle_concurrency', 'nondeterminism',
+})
+DESIGN_ANCHOR_SECTIONS = ('channels', 'objects_state', 'operations', 'hazards', 'events')
+OPERATION_CARD_FIELDS = ('initiator', 'accept', 'effective', 'read_at', 'effect', 'visible_at', 'default')
+CHANNEL_CONTRACT_FIELDS = ('signals', 'payload', 'assume', 'guarantee', 'handshake', 'invalid_payload')
+EVENT_GROUNDING_FIELDS = ('predicate', 'rtl', 'sample_at')
+HAZARD_EXCLUDED_STATUSES = frozenset({'na', 'out-of-domain'})
+SPEC_LEDGER_STATUSES = frozenset({
+    'confirmed-by-owner', 'still-pending', 'conflict-open', 'allowed-freedom', 'exploration-observed', 'ruled-out',
+})
+SCENARIO_TIERS = frozenset({'L0', 'L1', 'L2', 'L3'})
+SCENARIO_PURPOSES = frozenset({'contract', 'exploration', 'assume_check', 'invariant'})
 
 
 class ContractLoader(yaml.SafeLoader):
@@ -43,6 +57,358 @@ def read_spec(path, kind, dut=None, *, required=True):
         raise ValueError(f"{path} 必须恰好有一个 kind 为 {kind} 的 YAML 代码块，当前找到 {len(blocks)} 个；"
                          "缺少或重复会让契约来源不唯一，无法确定应以哪一段为准。")
     return blocks[0]
+
+
+def _nonempty_value(value):
+    """Accept nonempty strings, lists or mappings for freedom descriptions."""
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, (list, dict)):
+        return bool(value)
+    return False
+
+
+def _validate_requirement_epistemic(row):
+    """Validate optional 4-category epistemic metadata without breaking legacy basis values."""
+    identifier, basis = row["id"], row["basis"]
+    epistemic = row.get("epistemic")
+    if epistemic is not None:
+        if not isinstance(epistemic, str) or epistemic not in EPISTEMIC_LABELS:
+            raise ValueError(f"要求 {identifier} 的 epistemic 必须是 {sorted(EPISTEMIC_LABELS)} 之一，当前为 {epistemic!r}。")
+        if epistemic == "requirement" and basis != "confirmed":
+            raise ValueError(f"要求 {identifier} 标为 epistemic=requirement（[设计要求]），basis 必须是 confirmed（并附独立来源）。")
+        if epistemic == "impl-fact-pending" and basis == "confirmed":
+            raise ValueError(f"要求 {identifier} 标为 epistemic=impl-fact-pending（[实现事实-待确认]），basis 不能为 confirmed。")
+        if epistemic in {"conflict", "unknown"} and basis != "open":
+            raise ValueError(f"要求 {identifier} 标为 epistemic={epistemic}（[冲突/未知]），basis 必须是 open。")
+        if epistemic == "conflict":
+            sides = row.get("sides")
+            if (not isinstance(sides, dict) or not _nonempty_value(sides.get("spec"))
+                    or not _nonempty_value(sides.get("rtl"))):
+                raise ValueError(f"要求 {identifier} 标为 epistemic=conflict（[冲突]），必须提供包含非空 spec 与 rtl 的 sides。")
+        if epistemic == "allowed-freedom" and basis == "confirmed" and not (
+                _nonempty_value(row.get("allowed_set")) or _nonempty_value(row.get("latency_window"))):
+            raise ValueError(f"要求 {identifier} 标为 basis=confirmed 且 epistemic=allowed-freedom，"
+                             "必须至少提供非空 allowed_set 或 latency_window。")
+        # allowed-freedom may be basis=confirmed (non-blocking) only with an independent startup source,
+        # or basis=inferred/open (still blocking) when not yet independently confirmed.
+    if "sides" in row:
+        sides = row["sides"]
+        if (not isinstance(sides, dict) or not sides
+                or any(not isinstance(k, str) or not k.strip() or not isinstance(v, str) or not v.strip()
+                       for k, v in sides.items())):
+            raise ValueError(f"要求 {identifier} 的 sides 必须是非空字符串键到非空说明字符串的映射（例如 spec、rtl）。")
+    for field in ("allowed_set", "latency_window"):
+        if field in row and not _nonempty_value(row[field]):
+            raise ValueError(f"要求 {identifier} 的 {field} 必须是非空字符串、列表或映射。")
+
+
+def profile_recommendations(design):
+    """Suggest optional runtime flags from declared behavioral features without overriding user choice."""
+    profile = design.get("profile") if isinstance(design, dict) else None
+    if not isinstance(profile, dict):
+        return []
+    recs = []
+    if any(profile.get(flag) for flag in ("stateful", "multi_cycle", "same_cycle_concurrency")):
+        recs.append("profile 含跨拍状态或同拍并发，建议启用 runtime_options.ut_reference_model=true 实现独立参考模型。")
+    if profile.get("backpressure") or (isinstance(design.get("channels"), list) and design["channels"]):
+        recs.append("如上下游协议需要可控反压或请求替身，建议启用 runtime_options.ut_mock_components=true。")
+    return recs
+
+
+def epistemic_ledger(requirements):
+    """Summarize epistemic status counts and requirement IDs without modifying formal basis verdicts."""
+    buckets = {key: [] for key in (
+        "requirement", "impl-fact-pending", "allowed-freedom-confirmed",
+        "allowed-freedom-pending", "conflict", "unknown",
+        "legacy-confirmed", "legacy-inferred", "legacy-open",
+    )}
+    for identifier, row in sorted(requirements.items()):
+        basis = row["basis"]
+        epistemic = row.get("epistemic")
+        if epistemic == "allowed-freedom":
+            buckets["allowed-freedom-confirmed" if basis == "confirmed" else "allowed-freedom-pending"].append(identifier)
+        elif epistemic in {"requirement", "impl-fact-pending", "conflict", "unknown"}:
+            buckets[epistemic].append(identifier)
+        else:
+            buckets[f"legacy-{basis}"].append(identifier)
+    return {
+        "counts": {key: len(items) for key, items in buckets.items()},
+        "items": buckets,
+        "has_epistemic": any(row.get("epistemic") for row in requirements.values()),
+    }
+
+
+def read_spec_ledger(root, dut):
+    """Read optional dynamic ledger maintained under docs/reviews/ so updates never stale source_after."""
+    path = Path(root) / "docs/reviews" / f"{dut}-spec-ledger.md"
+    if not path.is_file():
+        return None
+    doc = read_spec(path, "spec_ledger", dut, required=False)
+    if doc is None:
+        return None
+    entries = doc.get("entries")
+    if not isinstance(entries, list):
+        raise ValueError(f"{path} 的 entries 必须是数组。")
+    seen = set()
+    for index, entry in enumerate(entries, 1):
+        if (not isinstance(entry, dict)
+                or not isinstance(entry.get("id"), str) or not entry["id"].strip()
+                or entry["id"] in seen):
+            raise ValueError(f"{path} entries 第 {index} 项缺少唯一非空 id。")
+        if entry.get("status") not in SPEC_LEDGER_STATUSES:
+            raise ValueError(f"{path} entries.{entry['id']} 的 status 无效，允许 {sorted(SPEC_LEDGER_STATUSES)}。")
+        for field in ("note", "evidence"):
+            if field in entry and entry[field] is not None and (not isinstance(entry[field], str) or not entry[field].strip()):
+                raise ValueError(f"{path} entries.{entry['id']} 的 {field} 必须是非空字符串。")
+        seen.add(entry["id"])
+    return {"path": f"docs/reviews/{dut}-spec-ledger.md", "entries": entries}
+
+
+def validate_design_extensions(design, requirements, *, strict_operations=False, strict_events=False,
+                               strict_profile=False):
+    """Validate optional 7-section Design Spec metadata while keeping legacy specs untouched."""
+    profile = design.get("profile")
+    if profile is not None:
+        if not isinstance(profile, dict):
+            raise ValueError("设计规格的 profile 必须是布尔特征映射。")
+        unknown = sorted(set(profile) - FEATURE_FLAGS)
+        if unknown:
+            raise ValueError(f"设计规格 profile 含未知特征：{unknown}；允许 {sorted(FEATURE_FLAGS)}。")
+        for key, value in profile.items():
+            if type(value) is not bool:
+                raise ValueError(f"设计规格 profile.{key} 必须是布尔值 true 或 false。")
+        if strict_profile:
+            if any(profile.get(k) for k in ("stateful", "multi_cycle")):
+                objs = design.get("objects_state")
+                if objs == "N/A" or not isinstance(objs, list) or not objs:
+                    raise ValueError("profile 声明 stateful/multi_cycle=true 时，objects_state 必须是非空列表（不能省略、为空或标为 'N/A'）。")
+            if any(profile.get(k) for k in ("backpressure", "flush_redirect", "same_cycle_concurrency")):
+                hzs = design.get("hazards")
+                if hzs == "N/A" or not isinstance(hzs, list) or not hzs:
+                    raise ValueError("profile 声明 backpressure/flush_redirect/same_cycle_concurrency=true 时，hazards 必须是非空列表（不能省略、为空或标为 'N/A'）。")
+    req_ids = set(requirements)
+    seen_anchors = {}
+    op_ids = set()
+    for section in DESIGN_ANCHOR_SECTIONS:
+        if section not in design or design[section] is None:
+            continue
+        value = design[section]
+        if value == "N/A":
+            continue
+        if not isinstance(value, list):
+            raise ValueError(f"设计规格的 {section} 必须是对象列表或 'N/A'。")
+        local_ids = set()
+        for index, row in enumerate(value, 1):
+            if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"].strip():
+                raise ValueError(f"设计规格 {section} 第 {index} 项缺少非空字符串 id。")
+            anchor = row["id"]
+            if anchor in local_ids or anchor in req_ids or anchor in seen_anchors:
+                owner = seen_anchors.get(anchor, "requirements" if anchor in req_ids else section)
+                raise ValueError(f"设计规格 {section} 的 id {anchor!r} 与 {owner} 重复。")
+            local_ids.add(anchor)
+            seen_anchors[anchor] = section
+            if "requirement" in row and row["requirement"] is not None:
+                ref = row["requirement"]
+                if not isinstance(ref, str) or ref not in req_ids:
+                    raise ValueError(f"设计规格 {section}.{anchor} 的 requirement 引用了未声明要求 {ref!r}。")
+            if "requirements" in row and row["requirements"] is not None:
+                refs = row["requirements"]
+                if (not isinstance(refs, list)
+                        or any(not isinstance(ref, str) or ref not in req_ids for ref in refs)):
+                    raise ValueError(f"设计规格 {section}.{anchor} 的 requirements 必须引用已声明要求列表。")
+            if section == "operations":
+                op_ids.add(anchor)
+                for field in OPERATION_CARD_FIELDS:
+                    if field in row and row[field] is not None and not _nonempty_value(row[field]):
+                        raise ValueError(f"设计规格 operations.{anchor} 的 {field} 不能为空。")
+                if strict_operations:
+                    missing = [field for field in OPERATION_CARD_FIELDS if not _nonempty_value(row.get(field))]
+                    if missing:
+                        raise ValueError(f"设计规格 operations.{anchor} 缺少操作卡片必填字段：{missing}；"
+                                         f"每个业务操作须写齐 {list(OPERATION_CARD_FIELDS)}。")
+                if "api" in row and row["api"] is not None and (not isinstance(row["api"], str) or not row["api"].strip()):
+                    raise ValueError(f"设计规格 operations.{anchor} 的 api 必须是非空字符串方法名。")
+            elif section == "channels":
+                for field in CHANNEL_CONTRACT_FIELDS:
+                    if field in row and row[field] is not None and not _nonempty_value(row[field]):
+                        raise ValueError(f"设计规格 channels.{anchor} 的 {field} 不能为空。")
+            elif section == "objects_state":
+                kind = row.get("kind")
+                if kind is not None and kind not in {"object", "state"}:
+                    raise ValueError(f"设计规格 objects_state.{anchor} 的 kind 必须是 'object' 或 'state'。")
+                for field in ("identity", "mapping", "reset", "invariant"):
+                    if field in row and row[field] is not None and not _nonempty_value(row[field]):
+                        raise ValueError(f"设计规格 objects_state.{anchor} 的 {field} 不能为空。")
+                if "states" in row and row["states"] is not None:
+                    states = row["states"]
+                    if (not isinstance(states, list) or not states
+                            or any(not isinstance(s, str) or not s.strip() for s in states)
+                            or len(set(states)) != len(states)):
+                        raise ValueError(f"设计规格 objects_state.{anchor} 的 states 必须是不重复的非空字符串列表。")
+            elif section == "events":
+                for field in EVENT_GROUNDING_FIELDS:
+                    if field in row and row[field] is not None and not _nonempty_value(row[field]):
+                        raise ValueError(f"设计规格 events.{anchor} 的 {field} 不能为空。")
+                if strict_events:
+                    missing = [field for field in EVENT_GROUNDING_FIELDS if not _nonempty_value(row.get(field))]
+                    if missing:
+                        raise ValueError(f"设计规格 events.{anchor} 缺少 RTL 观测映射必填字段：{missing}；"
+                                         f"每个事件须写齐 {list(EVENT_GROUNDING_FIELDS)}。")
+            elif section == "hazards":
+                status = row.get("status")
+                if status is not None and status not in {"active", *HAZARD_EXCLUDED_STATUSES}:
+                    raise ValueError(f"设计规格 hazards.{anchor} 的 status 必须是 active、na 或 out-of-domain。")
+                if status in HAZARD_EXCLUDED_STATUSES and not _nonempty_value(row.get("reason")):
+                    raise ValueError(f"设计规格 hazards.{anchor} 标为 {status}，必须提供非空 reason。")
+                if "interactions" in row and row["interactions"] is not None:
+                    interactions = row["interactions"]
+                    if (not isinstance(interactions, list)
+                            or any(not isinstance(k, str) or not k.strip() for k in interactions)
+                            or len(set(interactions)) != len(interactions)):
+                        raise ValueError(f"设计规格 hazards.{anchor} 的 interactions 必须是不重复的非空字符串列表。")
+    ops_section = design.get("operations")
+    objs_section = design.get("objects_state")
+    state_ids = ({row["id"] for row in objs_section if isinstance(row, dict) and isinstance(row.get("id"), str)}
+                 if isinstance(objs_section, list) else set())
+    if isinstance(ops_section, list):
+        for row in ops_section:
+            if "touches" in row and row["touches"] is not None:
+                if objs_section == "N/A":
+                    if row["touches"]:
+                        raise ValueError(f"设计规格 operations.{row['id']} 引用了 touches，但 objects_state 已标为 'N/A'。")
+                    continue
+                if not isinstance(objs_section, list):
+                    raise ValueError(f"设计规格 operations.{row['id']} 引用了 touches，但设计规格尚未声明 objects_state 列表。")
+                _validate_id_list(row, f"operations.{row['id']}", "touches", state_ids)
+    hazards = design.get("hazards")
+    if isinstance(hazards, list):
+        for row in hazards:
+            if "operations" in row and row["operations"] is not None:
+                if ops_section == "N/A":
+                    if row["operations"]:
+                        raise ValueError(f"设计规格 hazards.{row['id']} 引用了 operations，但设计规格已将该板块标为 'N/A'。")
+                    continue
+                if not isinstance(ops_section, list):
+                    raise ValueError(f"设计规格 hazards.{row['id']} 引用了 operations，但设计规格尚未声明 operations 列表。")
+                _validate_id_list(row, f"hazards.{row['id']}", "operations", op_ids)
+
+
+def expected_interactions(design):
+    """Derive coupled op_i x op_j and op @ state.phase candidates from touches and states."""
+    ops = design.get("operations") if isinstance(design, dict) else None
+    objs = design.get("objects_state") if isinstance(design, dict) else None
+    if not isinstance(ops, list) or not isinstance(objs, list):
+        return {"op_pairs": [], "op_states": [], "all": []}
+    states_by_id = {
+        row["id"]: list(row["states"])
+        for row in objs
+        if isinstance(row, dict) and isinstance(row.get("id"), str) and isinstance(row.get("states"), list)
+    }
+    touches_by_op = {
+        row["id"]: sorted(set(row["touches"]))
+        for row in ops
+        if isinstance(row, dict) and isinstance(row.get("id"), str) and isinstance(row.get("touches"), list) and row["touches"]
+    }
+    op_ids = sorted(touches_by_op)
+    op_pairs = [
+        f"{op_a} x {op_b}"
+        for i, op_a in enumerate(op_ids)
+        for op_b in op_ids[i + 1:]
+        if set(touches_by_op[op_a]) & set(touches_by_op[op_b])
+    ]
+    op_states = [
+        f"{op_id} @ {st_id}.{phase}"
+        for op_id in op_ids
+        for st_id in touches_by_op[op_id]
+        for phase in states_by_id.get(st_id, ())
+    ]
+    return {"op_pairs": op_pairs, "op_states": op_states, "all": [*op_pairs, *op_states]}
+
+
+def design_anchor_map(design):
+    """Map each optional Design Spec anchor ID to the requirements it constrains."""
+    anchors = {}
+    if not isinstance(design, dict):
+        return anchors
+    for section in DESIGN_ANCHOR_SECTIONS:
+        rows = design.get(section)
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"].strip():
+                continue
+            linked = set()
+            if isinstance(row.get("requirement"), str) and row["requirement"].strip():
+                linked.add(row["requirement"])
+            if isinstance(row.get("requirements"), list):
+                linked.update(ref for ref in row["requirements"] if isinstance(ref, str) and ref.strip())
+            anchors[row["id"]] = linked
+    return anchors
+
+
+def resolve_checkpoints(design, plan=None):
+    """Resolve checkpoints from verification spec (preferred) or legacy design spec.
+
+    Rejects simultaneous non-empty definitions to avoid dual sources of truth.
+    """
+    design_points = design.get("checkpoints") if isinstance(design, dict) else None
+    plan_points = plan.get("checkpoints") if isinstance(plan, dict) else None
+    for owner, value in (("design", design_points), ("verification", plan_points)):
+        if value is not None and not isinstance(value, list):
+            raise ValueError(f"{owner} 规格中的 checkpoints 必须是数组，当前为 {type(value).__name__}。")
+    if design_points and plan_points:
+        raise ValueError("checkpoints 不能同时在 design 与 verification 规格中非空定义；"
+                         "新工程请只在 verification 规格维护 checkpoints，旧工程保持在 design 规格。")
+    if plan_points:
+        return plan_points, "verification"
+    if design_points:
+        return design_points, "design"
+    if isinstance(plan, dict) and "checkpoints" in plan:
+        return [], "verification"
+    if isinstance(design, dict) and "checkpoints" in design:
+        return [], "design"
+    return [], "verification"
+
+
+def line_map_targets(design, checkpoints):
+    """Return all declared IDs a source line map may link: CK, FC and optional design anchors."""
+    targets = {row["id"] for row in checkpoints if isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"].strip()}
+    if isinstance(design, dict):
+        targets.update(row["id"] for row in design.get("requirements", ())
+                       if isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"].strip())
+    targets.update(design_anchor_map(design))
+    return targets
+
+
+def _validate_id_list(row, label, field, allowed):
+    """Validate an optional deduplicated string-ID list against a known target set."""
+    if field not in row or row[field] is None:
+        return
+    values = row[field]
+    if (not isinstance(values, list) or any(not isinstance(item, str) or not item.strip() for item in values)
+            or len(set(values)) != len(values)):
+        raise ValueError(f"{label} 的 {field} 必须是不重复的非空字符串列表。")
+    missing = sorted(set(values) - allowed)
+    if missing:
+        raise ValueError(f"{label} 的 {field} 引用了未声明的标识：{missing[:12]}。")
+
+
+def _validate_optional_links(row, label, requirements, design):
+    """Validate optional cross-references to requirements, operations, hazards and events."""
+    _validate_id_list(row, label, "related_requirements", set(requirements))
+    for field in ("operations", "hazards", "events"):
+        if field not in row or row[field] is None:
+            continue
+        section = design.get(field) if isinstance(design, dict) else None
+        if section == "N/A":
+            if row[field]:
+                raise ValueError(f"{label} 引用了 {field}，但设计规格已将该板块标为 'N/A'。")
+            continue
+        if not isinstance(section, list):
+            raise ValueError(f"{label} 引用了 {field}，但设计规格尚未声明 {field} 列表。")
+        allowed = {item["id"] for item in section if isinstance(item, dict) and isinstance(item.get("id"), str)}
+        _validate_id_list(row, label, field, allowed)
 
 
 def contracts(workspace, dut, project):
@@ -104,7 +470,9 @@ def contracts(workspace, dut, project):
         if row["basis"] != "confirmed" and (not isinstance(row.get("next_action"), str) or not row["next_action"].strip()):
             raise ValueError(f"未确认要求 {row['id']} 缺少 next_action；"
                              "没有下一步说明，无法知道该要求还缺什么依据、由谁确认。")
+        _validate_requirement_epistemic(row)
         requirements[row["id"]] = row
+    validate_design_extensions(design, requirements)
     return root, requirements
 
 
@@ -132,6 +500,10 @@ def verification_plan(root, dut, requirements):
         if row["status"] != "active" and (not isinstance(row.get("reason"), str) or not row["reason"].strip()):
             raise ValueError(f"场景 {row['id']} 的状态为 {row['status']}，但没有 reason；"
                              "没有理由就无法判断它是暂缓还是超出范围。")
+        if "tier" in row and row["tier"] is not None and row["tier"] not in SCENARIO_TIERS:
+            raise ValueError(f"场景 {row['id']} 的 tier 必须是 {sorted(SCENARIO_TIERS)} 之一，当前为 {row['tier']!r}。")
+        if "purpose" in row and row["purpose"] is not None and row["purpose"] not in SCENARIO_PURPOSES:
+            raise ValueError(f"场景 {row['id']} 的 purpose 必须是 {sorted(SCENARIO_PURPOSES)} 之一，当前为 {row['purpose']!r}。")
         scenarios[row["id"]] = row
     missing = set(requirements) - {row["requirement"] for row in scenarios.values()}
     if missing:
@@ -143,11 +515,13 @@ def verification_plan(root, dut, requirements):
     return scenarios
 
 
-def matrix_cells(root, dut, scenarios, design):
+def matrix_cells(root, dut, scenarios, design, *, plan=None):
     """Resolve each stable matrix ID to one FG/FC/CK path, never by parsing a scenario name."""
     layout = project_layout(root, dut, '.')
-    plan = read_spec(root / layout['verification_spec'], 'verification', dut)
+    if plan is None:
+        plan = read_spec(root / layout['verification_spec'], 'verification', dut)
     groups, points, group_ids = {}, {}, set()
+    req_ids = {row["id"] for row in design.get("requirements", ())}
     for group in design.get('behavior_groups', []):
         if (not isinstance(group['id'], str) or not group['id'].strip() or group['id'] in group_ids
                 or not isinstance(group['requirements'], list) or not group['requirements']):
@@ -157,10 +531,21 @@ def matrix_cells(root, dut, scenarios, design):
             if key in groups:
                 raise ValueError(f'behavior_groups: 功能点 {key} 只能归属一个 FG。')
             groups[key] = group['id']
-    for point in design.get('checkpoints', []):
-        if point['id'] in points or point['requirement'] not in groups:
-            raise ValueError(f'checkpoints: {point["id"]} 重复或缺少 FG / FC 归属。')
+    checkpoint_rows, _ = resolve_checkpoints(design, plan)
+    anchors = design_anchor_map(design)
+    active_hazard_ids = {
+        h["id"] for h in (design.get("hazards") if isinstance(design.get("hazards"), list) else ())
+        if isinstance(h, dict) and isinstance(h.get("id"), str) and h.get("status") not in HAZARD_EXCLUDED_STATUSES
+    }
+    ck_by_id = {}
+    for point in checkpoint_rows:
+        if point['id'] in points or point['id'] in anchors or point['requirement'] not in groups:
+            raise ValueError(f'checkpoints: {point["id"]} 重复、与设计锚点 ID 冲突，或缺少 FG / FC 归属。')
+        _validate_optional_links(point, f"checkpoint {point['id']}", req_ids, design)
         points[point['id']] = point['requirement']
+        ck_by_id[point['id']] = point
+    for name, scenario in scenarios.items():
+        _validate_optional_links(scenario, f"scenario {name}", req_ids, design)
 
     rows = plan.get('behavior_matrix')
     if not isinstance(rows, list) or not rows:
@@ -171,17 +556,29 @@ def matrix_cells(root, dut, scenarios, design):
                                             for k in ('id', 'scenario', 'checkpoint', 'outcome', 'status')):
             raise ValueError(f'behavior_matrix 第 {index} 行需填写 id、scenario、checkpoint、outcome、status。')
         key, scenario, point, status = (row[k] for k in ('id', 'scenario', 'checkpoint', 'status'))
-        if scenario not in scenarios or points.get(point) != scenarios[scenario]['requirement']:
+        _validate_optional_links(row, f"matrix {key}", req_ids, design)
+        if scenario not in scenarios or point not in points:
             raise ValueError(f'{key}: {scenario} 与 {point} 必须已声明且属于同一 FC。')
+        s_row, c_row = scenarios[scenario], ck_by_id[point]
+        s_req, c_req = s_row['requirement'], points[point]
+        shared_hazards = (set(s_row.get('hazards') or ()) & set(c_row.get('hazards') or ())) & active_hazard_ids
+        cross_linked = (
+            s_req == c_req
+            or s_req in (c_row.get('related_requirements') or ())
+            or c_req in (s_row.get('related_requirements') or ())
+            or bool(shared_hazards and shared_hazards.intersection(row.get('hazards') or ()))
+        )
+        if not cross_linked:
+            raise ValueError(f'{key}: {scenario} 与 {point} 必须属于同一 FC，或通过 related_requirements / 共享 hazards 显式关联跨操作交互。')
         identity = (scenario, point, row['outcome'])
         if key in cells or identity in seen:
             raise ValueError(f'{key}: 矩阵 id 或同一场景、检查点下的 outcome 重复。')
         if status not in {'planned', 'gap', 'na', 'out-of-domain'} or (
-                status == 'planned' and scenarios[scenario]['status'] != 'active'):
+                status == 'planned' and s_row['status'] != 'active'):
             raise ValueError(f'{key}: planned 仅用于 active 场景，其余处置为 gap / na / out-of-domain。')
         if status != 'planned' and not (isinstance(row.get('reason'), str) and row['reason'].strip()):
             raise ValueError(f'{key}: {status} 需要非空 reason。')
-        cells[key] = {**row, 'group': groups[points[point]], 'requirement': points[point]}
+        cells[key] = {**row, 'group': groups[c_req], 'requirement': c_req}
         seen.add(identity)
     missing = (set(scenarios) - {r['scenario'] for r in rows}) | (set(points) - {r['checkpoint'] for r in rows})
     if missing:
@@ -197,6 +594,74 @@ def coverage_targets(cells, requirements):
     """Only planned behavior with an independent basis requires a measured coverage link."""
     return {row['checkpoint'] for row in cells.values()
             if row['status'] == 'planned' and requirements[row['requirement']]['basis'] == 'confirmed'}
+
+
+def _contract_required(row, requirements, planned_reqs):
+    """Require standing invariants/guarantees when untied or linked to confirmed planned requirements."""
+    if requirements is None or planned_reqs is None:
+        return True
+    refs = set()
+    if isinstance(row.get("requirement"), str) and row["requirement"].strip():
+        refs.add(row["requirement"])
+    if isinstance(row.get("requirements"), list):
+        refs.update(ref for ref in row["requirements"] if isinstance(ref, str) and ref.strip())
+    if not refs:
+        return True
+    return any(requirements.get(ref, {}).get("basis") == "confirmed" and ref in planned_reqs for ref in refs)
+
+
+def contract_check_targets(design, *, requirements=None, matrix=None):
+    """Derive standing invariant and channel Assume/Guarantee check IDs from Design Spec."""
+    targets = {}
+    if not isinstance(design, dict):
+        return targets
+    planned_reqs = (
+        {row["requirement"] for row in matrix.values() if row.get("status") == "planned"}
+        if isinstance(matrix, dict) else None
+    )
+    states = design.get("objects_state")
+    if isinstance(states, list):
+        for row in states:
+            if isinstance(row, dict) and isinstance(row.get("id"), str) and _nonempty_value(row.get("invariant")):
+                targets[row["id"]] = {
+                    "kind": "invariant",
+                    "required": _contract_required(row, requirements, planned_reqs),
+                    "text": str(row["invariant"]),
+                }
+    channels = design.get("channels")
+    if isinstance(channels, list):
+        for row in channels:
+            if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+                continue
+            cid = row["id"]
+            if _nonempty_value(row.get("assume")):
+                targets[f"{cid}:assume"] = {"kind": "assume", "required": False, "text": str(row["assume"])}
+            if _nonempty_value(row.get("guarantee")):
+                targets[f"{cid}:guarantee"] = {
+                    "kind": "guarantee",
+                    "required": _contract_required(row, requirements, planned_reqs),
+                    "text": str(row["guarantee"]),
+                }
+    return targets
+
+
+def checked_contracts(targets, case):
+    """Accept only call-phase standing invariant/channel checks matching declared Design Spec targets."""
+    call = case['phases'].get('call', {})
+    if (case['selftest'] or case['status'] not in {'PASS', 'FAIL', 'UNCERTAIN'}
+            or call.get('outcome') not in ('passed', 'failed')):
+        return {}
+    results = call.get('contract_checks', {})
+    if not results:
+        return {}
+    if not isinstance(results, dict):
+        raise ValueError('call.contract_checks 必须是按不变量/契约 id 记录的检查结果。')
+    for key, result in results.items():
+        if key not in targets:
+            raise ValueError(f'ut_contract_check({key!r}) 引用了设计规格中未声明的不变量或通道契约标识。')
+        if result != 'PASS' and not (result == 'FAIL' and call['outcome'] == 'failed' and case['status'] == 'FAIL'):
+            raise ValueError(f'ut_contract_check({key!r}) 检查结果与 call 不符；契约/不变量失败必须保留 FAIL。')
+    return results
 
 
 def compared_cells(cells, case):

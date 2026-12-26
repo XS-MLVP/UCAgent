@@ -15,7 +15,7 @@ from .pdf_documents import validate_pdfs
 
 def source_review(workspace, layout, dut, phase, *, checkpoints=None, record=False, reviewed_sources=None):
     """Validate per-source work and record its version only during the originating stage check."""
-    from .specifications import read_spec
+    from .specifications import line_map_targets, read_spec, resolve_checkpoints
 
     root = layout["root"]
     project = root.relative_to(Path(workspace).resolve()).as_posix()
@@ -47,7 +47,10 @@ def source_review(workspace, layout, dut, phase, *, checkpoints=None, record=Fal
         return result
     if mapping and checkpoints is None:
         design = read_spec(root / layout['design_spec'], 'design', dut)
-        checkpoints = {row['id'] for row in design.get('checkpoints', [])}
+        plan_path = root / layout['verification_spec']
+        plan = read_spec(plan_path, 'verification', dut, required=False) if plan_path.is_file() else None
+        ck_rows, _ = resolve_checkpoints(design, plan)
+        checkpoints = line_map_targets(design, ck_rows)
     document_version = file_revision(path)
     review = read_spec(path, "line_map" if mapping else "static_review", dut)
     result["document"] = review
@@ -135,8 +138,9 @@ def source_review(workspace, layout, dut, phase, *, checkpoints=None, record=Fal
                     reason = segment.get("reason")
                     if (not isinstance(checkpoint, str) or checkpoint not in checkpoints
                             and (checkpoint != "IGNORE" or not isinstance(reason, str) or not reason.strip())):
-                        result["issues"][name] = (f"{name}:{first}-{last}：必须引用已有检查点，或写成带具体理由的 IGNORE；"
-                                                  "引用不存在的检查点无法把原文落到检查方案，无理由的 IGNORE 会掩盖未审阅内容。")
+                        result["issues"][name] = (f"{name}:{first}-{last}：必须引用已有检查点、要求或设计锚点，"
+                                                  "或写成带具体理由的 IGNORE；引用不存在的标识无法把原文落到规格，"
+                                                  "无理由的 IGNORE 会掩盖未审阅内容。")
                         break
                     block = range(first, last + 1)
                     if not covered.isdisjoint(block):
