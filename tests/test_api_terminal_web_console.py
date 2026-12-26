@@ -29,6 +29,7 @@ def test_web_console_child_preserves_application_and_end_of_options(application,
             assert args.workspace == "workspace with spaces"
             assert args.dut == "DUT"
             self._process_exit_code = 0
+            self._capture_tail = api_terminal._OutputTail(256 * 1024)
 
         def start_blocking(self):
             pass
@@ -79,34 +80,25 @@ def test_web_console_process_capture_records_traceback_from_pty(monkeypatch, col
 
 
 def test_web_console_prints_traceback_even_when_exit_code_is_zero(monkeypatch):
-    capture = tempfile.NamedTemporaryFile(delete=False)
-    try:
-        lines = [f"noise {i}\n".encode() for i in range(120)]
-        lines += [
-            b"UCAgent encountered an error: boom\n",
-            b"Traceback (most recent call last):\n",
-            b"  File \"demo.py\", line 1, in <module>\n",
-            b"RuntimeError: boom\n",
-            b"UCAgent is exited.\n",
-        ]
-        capture.write(b"".join(lines))
-        capture.close()
-        stderr = io.StringIO()
-        monkeypatch.setattr(api_terminal.sys, "stderr", stderr)
+    lines = [f"noise {i}\n".encode() for i in range(120)]
+    lines += [
+        b"UCAgent encountered an error: boom\n",
+        b"Traceback (most recent call last):\n",
+        b"  File \"demo.py\", line 1, in <module>\n",
+        b"RuntimeError: boom\n",
+        b"UCAgent is exited.\n",
+    ]
+    stderr = io.StringIO()
+    monkeypatch.setattr(api_terminal.sys, "stderr", stderr)
 
-        api_terminal._print_web_console_abnormal_exit_output(0, capture.name)
+    api_terminal._replay_output(0, b"".join(lines).decode())
 
-        replayed = stderr.getvalue()
-        assert "Command exited abnormally with code 0" in replayed
-        assert "Traceback (most recent call last)" in replayed
-        assert "RuntimeError: boom" in replayed
-        assert "noise 0" not in replayed
-        assert "noise 119" in replayed
-    finally:
-        try:
-            os.unlink(capture.name)
-        except OSError:
-            pass
+    replayed = stderr.getvalue()
+    assert "Command exited abnormally with code 0" in replayed
+    assert "Traceback (most recent call last)" in replayed
+    assert "RuntimeError: boom" in replayed
+    assert "noise 0" not in replayed
+    assert "noise 119" in replayed
 
 
 def test_cli_writes_exception_to_web_console_capture_arg():
@@ -288,3 +280,25 @@ def test_capped_file_publishes_one_tail_after_drain(tmp_path, monkeypatch):
     assert _get_web_console_exit_code(server) == 0
     snapshot.assert_called_once_with()
     assert path.read_bytes() == b"a" * (limit - 40960) + b"b" * 40960
+
+
+@pytest.mark.parametrize("script", ["pass", "print('success')", "print('AssertionError: current')"])
+def test_explicit_capture_only_replays_current_process(tmp_path, monkeypatch, capsys, script):
+    path = tmp_path / "shared.log"
+    path.write_text("AssertionError: earlier\n")
+    command = shlex.join([sys.executable, "-c", script])
+    monkeypatch.setattr(api_terminal, "_build_web_console_command", lambda args: command)
+
+    def serve():
+        api_terminal._serve_web_console(["run"], application=None, spec="127.0.0.1:0", capture_path=str(path))
+
+    if "current" in script:
+        with pytest.raises(SystemExit) as caught:
+            serve()
+        assert caught.value.code == 1
+    else:
+        serve()
+    err = capsys.readouterr().err
+    assert "earlier" not in err
+    assert ("AssertionError: current" in err) == ("current" in script)
+    assert path.read_text().startswith("AssertionError: earlier\n")
