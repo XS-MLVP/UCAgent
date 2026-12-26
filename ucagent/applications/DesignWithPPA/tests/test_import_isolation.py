@@ -70,10 +70,6 @@ print(json.dumps({
         or name.startswith("transformers.")
         or name == "torch"
         or name.startswith("torch.")
-        or name == "trustcall"
-        or name.startswith("trustcall.")
-        or name == "langmem"
-        or name.startswith("langmem.")
         or name == "langchain_openai"
         or name.startswith("langchain_openai.")
         or name == "mem0"

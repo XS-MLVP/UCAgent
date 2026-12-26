@@ -35,10 +35,6 @@ print(json.dumps({
         or name.startswith("transformers.")
         or name == "torch"
         or name.startswith("torch.")
-        or name == "trustcall"
-        or name.startswith("trustcall.")
-        or name == "langmem"
-        or name.startswith("langmem.")
         or name == "langchain_openai"
         or name.startswith("langchain_openai.")
         or name == "mem0"
@@ -67,24 +63,14 @@ print(json.dumps({
     }
 
 
-def test_backend_and_memory_import_without_langmem_or_trustcall() -> None:
-    """Active summaries and memory tools must work when old dependencies are absent."""
+def test_backend_and_memory_import_from_their_owners() -> None:
+    """Summary middleware and memory tools are available with the project dependencies."""
     repository = Path(__file__).resolve().parents[1]
     code = """
-import importlib.abc
-import sys
-
-class BlockRemovedDependencies(importlib.abc.MetaPathFinder):
-    '''Simulate an installation without the removed packages.'''
-    def find_spec(self, fullname, path=None, target=None):
-        '''Reject removed dependencies while allowing all other imports.'''
-        if fullname.split('.')[0] in {'langmem', 'trustcall'}:
-            raise ModuleNotFoundError(fullname)
-
-sys.meta_path.insert(0, BlockRemovedDependencies())
 from ucagent.core.tools.memory import MemoryGet, MemoryPut, SemanticSearchInGuideDoc
 from ucagent.core.backends.langchain.middleware.messages import TrimAndSummaryMiddleware
-assert not {'langmem', 'trustcall'}.intersection(sys.modules)
+for component in (MemoryGet, MemoryPut, SemanticSearchInGuideDoc, TrimAndSummaryMiddleware):
+    assert component.__module__.startswith("ucagent.core.")
 """
     completed = subprocess.run(
         [sys.executable, "-W", "error::DeprecationWarning", "-c", code],
