@@ -80,7 +80,9 @@ class _StaticReview:
 
 
 def static(ctx):
-    """Accept source-linked hypotheses; at this stage none needs a verdict or failing run."""
+    """Accept source-linked hypotheses and enforce RTL grounding when Design Spec declares events."""
+    from ...workspace.specifications import validate_design_extensions
+
     review, failure = _StaticReview.read(ctx)
     if failure:
         return failure
@@ -89,6 +91,18 @@ def static(ctx):
         if failure := review.candidate_problem(ctx, row, identifiers):
             return failure
         identifiers.add(row['id'])
+    if isinstance(ctx.design.get("events"), list) and ctx.design["events"]:
+        try:
+            validate_design_extensions(ctx.design, ctx.requirements, strict_events=True)
+        except ValueError as error:
+            return ctx.failure(
+                "UT_STATIC_EVENTS_UNGROUNDED",
+                str(error),
+                f"在 {ctx.layout['design_spec']} 的板块 6 events 中为每个事件补齐 predicate、rtl 与 sample_at。",
+                artifact=ctx.layout["design_spec"])
+        return ctx.success(review=review.path, sources=len(review.sources),
+                           candidates=len(review.candidates), requirements=len(ctx.requirements),
+                           events=len(ctx.design["events"]))
     return review.success(ctx)
 
 

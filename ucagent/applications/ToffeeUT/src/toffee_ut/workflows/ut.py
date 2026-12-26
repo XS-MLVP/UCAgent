@@ -204,6 +204,19 @@ def prepare_context(cfg, context):
                                      "tools", "docs", "dut", "results", "__init__.py", "toffee.toml",
                                      "conftest.py", "pytest.ini", "README.md", "workspace.json", "ucv.json", "requirements.txt"])
     cfg.freeze()
+    profile_hint = "未在设计规格中声明 profile；按模块实际特征在阶段 1 补充并在必要时启用 ut_reference_model / ut_mock_components。"
+    design_file = root / inventory["design_spec"]
+    if design_file.is_file():
+        try:
+            text = design_file.read_text(encoding="utf-8")
+            if "<!-- toffee-ut:unfilled -->" not in text:
+                from ..workspace.specifications import profile_recommendations, read_spec
+
+                recs = profile_recommendations(read_spec(design_file, "design", context["DUT"], required=False))
+                if recs:
+                    profile_hint = " ".join(recs)
+        except (OSError, ValueError):
+            pass
     return {"TB": inventory["testbench"], "DOCUMENT_MODE": inventory["document_mode"],
             "UT_NATIVE_BUILD_GUIDANCE": (
                 "已登记构建配方。调用不带参数的 BuildToffeeDUT()，由工具构建或核验复用。" if recipe else
@@ -213,5 +226,6 @@ def prepare_context(cfg, context):
              "UT_TESTS": ', '.join((Path(context['OUT']) / name).as_posix() for name in inventory['tests']),
             "UT_TASK": task or "完成本次配置中已启用的验证工作",
             "UT_TASK_SCOPE": "本次启用的全部阶段" if selected is None else "、".join(selected),
+            "UT_PROFILE_HINT": profile_hint,
             "DESIGN_SPEC": (Path(context["OUT"]) / inventory["design_spec"]).as_posix(),
             "VERIFICATION_SPEC": (Path(context["OUT"]) / inventory["verification_spec"]).as_posix()}

@@ -59,12 +59,13 @@ mission:
   name: '{DUT} 单元验证'
   prompt:
     system: |
-      你负责验证硬件模块 {DUT}。先弄清它在什么条件下应该做什么，再用真实 RTL 对照检查。交付时说清哪些功能测过、哪些用例出了问题、还有哪些问题缺少证据。先调用 CurrentTips 查看本阶段的任务和参考文件。
+      你负责验证硬件模块 {DUT}。依据独立资料与真实 RTL，先明确模块在何种前提与交互下应当如何行为，再通过真实仿真逐项核对，交付时准确说明已验证范围、实测失败与证据缺口。先调用 CurrentTips 查看当前阶段任务与参考文件。
 
       本次任务是 {UT_TASK}。处理范围是 {UT_TASK_SCOPE}。选父阶段时，一并完成已启用的子阶段。只选子阶段时，按该阶段的要求验收，其他阶段保留原有状态。需要补做范围外的工作时，向用户说明原因、影响和可选办法。
-      工程在 {OUT}，验证源码在 {UT_BENCH}，用例入口在 {UT_TESTS}。沿用工程登记的路径、pytest 测试准备函数（fixture）和构建方式。环境、事务接口、参考模型、比较器、覆盖模型和用例各自承担相应职责。
-      在 docs/spec/design 记录设计要求及来源，在 docs/spec/verification 记录场景、判断对错的依据、何时算完成和仍未验证的范围。问题记录保存在 docs/bugs/open 或 closed，运行结果保存在 results。
-      本次资料模式为 {DOCUMENT_MODE}。先调用 UTProject(action="inspect") 盘点输入。已有文档时核对版本和缺项。可以标为 confirmed 的要求，必须能查到任务启动时已经提供、内容仍一致的独立资料。只有 RTL、网址或本轮整理的文字时，按依据标为 inferred 或 open，在 next_action 写明还缺哪份资料。用户补齐后重新启动任务核对。
+      工程在 {OUT}，验证源码在 {UT_BENCH}，用例入口在 {UT_TESTS}。沿用工程登记的路径、pytest fixture 与构建方式。环境、事务接口、参考模型、比较器、覆盖模型与用例各司其职。
+      设计规格（docs/spec/design）与验证规格（TestPlan，docs/spec/verification）职责分离，保持 TestPlan 单向引用 Design Spec：前者按七个标准板块（边界与上下文、接口契约、对象与状态、业务操作、并发与例外矩阵、可观测事件与映射、语义状态与核验台账）描述模块契约，可参考“理想功能 → 时间与并发 → 边界与契约 → 实现映射与核验”四层渐进建模并按 profile 特征裁剪；后者维护检查点（CK）、分层场景（L0→L3）与结果矩阵（behavior_matrix），并承载风险、覆盖目标与退出条件。旧工程仍保留在 design.checkpoints 中的检查点继续兼容。问题记录保存在 docs/bugs/open 或 closed，运行结果保存在 results。
+      本次资料模式为 {DOCUMENT_MODE}。先调用 UTProject(action="inspect") 盘点输入。已有文档时核对版本和缺项。语义确信度使用现有 basis 并配合可选 epistemic 字段区分四类标签：[设计要求]（basis=confirmed, epistemic=requirement；规范有明确硬约束而仅当前 RTL 违背且规范未挂起裁决时仍保持本类，可选附 sides: {spec, rtl} 或在 spec_ledger 记 conflict-open）、[实现事实-待确认]（basis=inferred, epistemic=impl-fact-pending；资料未明写但影响时序/相位/保留编码/输出掩码等行为的隐含细节须主动单列并安排探索实测，勿仅因文档未写就标 deferred 跳过）、[明确允许的自由]（epistemic=allowed-freedom；有独立启动来源支持且 basis=confirmed 时按允许集合/窗口校验且不阻塞）、[冲突/未知]（basis=open, epistemic=conflict|unknown；仅用于规范自身冲突/挂起待决或无独立依据，冲突须填 sides: {spec, rtl}）。标为 confirmed 的要求必须能查到任务启动时已提供且内容未变的独立资料，且不得将原文中标为待确认/冲突/未知的条目升格为 confirmed。只有 RTL、网址或本轮整理文字时，按依据标为 inferred 或 open 并在 next_action 写明缺失资料。运行期间新增的台账确认记录写入 docs/reviews/{DUT}-spec-ledger.md（UTBatchWrite kind=spec_ledger），避免改写 docs/spec 使回执失效。
+      特征建议：{UT_PROFILE_HINT}
       设计阶段交付要求和检查办法。实现阶段交付测试环境、比较器和采样代码。执行阶段用真实 DUT 逐例验证，复核时按本次运行的记录下结论。还没运行的场景标明待测。
       使用 UTProject 盘点资料、建工程和汇总结果，使用 BuildToffeeDUT 编译，使用 RunToffee 运行测试。条目多时，按 guide_doc/ut_batch_writing.md 先用 UTBatchWrite 预览，再批量写入。coverage 参数可从当前证据列出所有未命中项的 selector。写入后用 Check 核对。测试代码只执行测试，文档和报告通过相应工具维护。
       可从 guide_doc/ut_methods.md 查找适合当前问题的方法。启用 Skill 时也可以使用相应说明，例如 ext/toffee-ut/artifact-batch-writing。两种方式的验收条件相同。需要扩大任务、调整覆盖目标、启用其他阶段或迁移工程时，先确认授权范围。
@@ -92,13 +93,13 @@ mission:
       random: []
 stage:
 - name: requirement_analysis_and_planning
-  desc: 盘点输入并约定验证范围
+  desc: 输入盘点与验证范围界定
   task:
-  - 先弄清这次验哪个 DUT、手上有哪些资料、工程入口在哪，再和用户把验收口径谈定。后面的规格、场景和用例都以这次盘点和约定为起点。
-  - 读取 guide_doc/ut_project.md，调用 UTProject(action="inspect") 和 UTProject(action="scaffold")。核对 {OUT}/results/input_inventory.json 里的真实资料、RTL、DUT 映射和工程入口，已有文件保持原样，不覆盖。
-  - 盘点报缺少构建输入时，请操作者补齐所列源码或目录后重新盘点。outside_review_count 非零时写明审阅范围外的构建依赖。PDF 按 guide_doc/ut_stages.md 使用提取文本和页码索引，需求来源引用 PDF 原件。
-  - 在 {DESIGN_SPEC} 正文写清本次 DUT、参数与版本、责任边界、主要风险和覆盖目标，并约定退出条件。要区分两种交付，一种是必须硬件通过，一种是可以如实披露未完成范围的报告交付。关键条件不明确时先问用户。
-  - 这里只做输入准备和范围约定，不提前写全量用例，也不声称已经验证。设计依据、行为分组和场景留给后面的独立阶段逐步补齐。
+  - 确认受验 DUT、源码与资料版本及工程入口，并与用户明确本轮验证范围和交付口径，作为后续建模与计划的基线。
+  - 读取 guide_doc/ut_project.md，调用 UTProject(action="inspect") 和 UTProject(action="scaffold")。核对 {OUT}/results/input_inventory.json 中的资料、RTL、DUT 映射与工程入口；保留已有文件不覆盖。
+  - 盘点报缺少构建输入时，请操作者补齐所列源码或目录后重新盘点。outside_review_count 非零时记录审阅范围外的构建依赖。PDF 按 guide_doc/ut_stages.md 使用提取文本和页码索引，需求来源引用 PDF 原件。
+  - 在 {DESIGN_SPEC} 填写板块 1（边界与上下文：覆盖 RTL 模块、源码版本与配置参数、上下游关系、职责与明确不负责范围），并在 YAML 块声明可选的行为特征 profile（stateful、multi_cycle、backpressure、flush_redirect、same_cycle_concurrency、nondeterminism）。
+  - 在 {VERIFICATION_SPEC} 填写本轮验证风险、覆盖目标与退出条件，区分“必须硬件通过”与“如实披露未完成范围的报告交付”两类口径。关键条件不明确时先向用户确认；本阶段不编写全量用例，也不宣称已验证。
   skill_list:
   - ext/toffee-ut/requirements-boundary
   - ext/toffee-ut/closure-and-residuals
@@ -117,12 +118,12 @@ stage:
   - '{OUT}/results/input_inventory.json'
   - '{DESIGN_SPEC}'
 - name: dut_function_understanding
-  desc: 理清 DUT 的功能与端口
+  desc: 接口契约与状态模型梳理
   task:
-  - 对着真实 RTL、手头资料和已有端口说明，写清这块 DUT 在什么前提下做什么、从哪看结果、按什么时序成立。资料不够就标成推断或待定，给后续分组和检查点设计一个可靠起点。
-  - 对照真实 RTL、适用资料和已有端口说明，在 {DESIGN_SPEC} 的 requirements 里写清行为、合法前提、观察点、时序和独立来源。资料不足的部分保持 inferred 或 open，并写明下一步。
-  - 核对时钟与复位、输入输出方向、位宽以及上下游责任。环境假设和明确排除的接口条件写在前提或责任边界，不扩成 DUT 功能点。缺观察字段时也不能把要求缩小到现有端口。
-  - 这一步的产出要能支撑行为分组和检查点设计，不要求已经运行 DUT。后续发现来源、合法域或观察不足时，回补这份规格并同步受影响的场景。
+  - 对照输入资料与实际接口，按“理想功能模型 → 逻辑通道边界”建立模块的契约与跨拍状态视图，为操作定义与并发分析提供起点。
+  - 在 {DESIGN_SPEC} 完善板块 2（接口契约）：按逻辑通道分组，写清信号/载荷结构、环境前提（Assume）、模块保证（Guarantee）、握手与采样约定及无效载荷不解释规则。
+  - 在 {DESIGN_SPEC} 完善板块 3（对象与状态）：定义跨拍事务/对象、身份标识与映射关系、抽象状态、复位初值与不变量；有状态单元建议用可选 states 列出 3–5 个抽象状态/更新相位（如 empty/partial/full/wrap 或 idle/enter/mid/exit，不枚举内部 bit）。纯组合或固定延迟模块将本板块及 objects_state 显式标为 N/A。
+  - 同步在 {DESIGN_SPEC} 的 requirements 建立可追溯基线（行为、前提、观察点、时序、来源与 basis/epistemic）；资料不足或未明写但影响时序/相位/保留编码/输出掩码的隐含细节保持 inferred（impl-fact-pending）或 open 并安排探索实测、写明 next_action，不要直接忽略或 deferred。核对时钟/复位、方向、位宽与上下游责任；缺少观察字段时不得将要求缩小到现有端口。
   skill_list:
   - ext/toffee-ut/requirements-boundary
   - ext/toffee-ut/observation-precision
@@ -138,18 +139,18 @@ stage:
       project: '{OUT}'
       dut: '{DUT}'
 - name: functional_specification_analysis
-  desc: 把设计要求整理成可检查的规格
+  desc: 设计规格建模与核验基线
   task:
-  - 把行为分组、功能定义、检查点设计和来源复核串成一条线，四步都落在同一份 {DESIGN_SPEC} 上。做完后每条要求都能找到归属、可判定的说法和检查办法。
-  - 按行为分组、功能定义、检查点方案、来源追溯与规格复核的顺序推进，四步共用 {DESIGN_SPEC}，不另建平行计划。
-  - 功能范围从真实依据和 RTL 推出，不从已有用例反推全集，也不要求运行结果。场景和实际比较留到规格细化和实现阶段。
+  - 依次完成操作与交互族划分、操作语义与并发规则定义、验证检查点定义（TestPlan）以及来源追溯与规格复核。设计契约写入 {DESIGN_SPEC}，检查点（CK）写入 {VERIFICATION_SPEC} 并单向引用设计规格。
+  - 按四层渐进建模思路组织内容，按模块 profile 裁剪不适用特征；旧工程仍留在 {DESIGN_SPEC} 的 checkpoints 继续兼容。
+  - 功能范围由独立依据和真实接口推导，不从已有用例反推全集，也不要求本阶段产出仿真结果。
   stage:
   - name: dut_function_grouping
-    desc: 按功能给设计要求分组
+    desc: 业务操作与交互族划分
     task:
-    - 把相关要求放在一起，注明由本模块负责的部分。设计用例时可以逐组查找遗漏，也能分辨哪些行为应交给上下游模块验证。
-    - 在 {DESIGN_SPEC} 的 behavior_groups 中把每个功能点 FC（requirements）归入一个功能组 FG，写清来源、本层责任和引用，不用“其他”盖住遗漏。
-    - 这一步只建立分组和责任，不写具体激励代码。发现缺要求时先回补 requirements，再调用 Check 核对归属。
+    - 按业务操作（而非 RTL 文件或寄存器堆砌）组织设计规格，并单列跨操作并发交互族（如 FG-HAZARD-*），便于后续检查遗漏与划分上下游责任。
+    - 在 {DESIGN_SPEC} 建立板块 4 的业务操作骨架（可选结构化 operations），并在 behavior_groups 中将每个功能点 FC（requirements）唯一归入一个功能组 FG，写清来源、本层责任和引用；不得用“其他”掩盖遗漏。
+    - 发现遗漏要求时先回补 requirements，再调用 Check 核对归属；本阶段不编写具体激励代码。
     skill_list:
     - ext/toffee-ut/requirements-boundary
     force_use_skill: false
@@ -163,11 +164,12 @@ stage:
         project: '{OUT}'
         dut: '{DUT}'
   - name: function_point_definition
-    desc: 逐条写清模块应该做到什么
+    desc: 操作语义与并发规则定义
     task:
-    - 一个功能点回答一个能单独判断的问题，例如复位后输出应取什么值。写清条件、预期和依据，才能分辨设计有错还是双方对要求理解不同。
-    - 在 {DESIGN_SPEC} 里逐条澄清 requirements 的行为、合法前提、可观察结果、时序和来源。按能独立判定的承诺拆分，端口名或已有 TC 都不能代替功能定义。
-    - 每个功能点先确定适用前提、可观察的承诺和时间关系。没有独立依据的标明缺口和下一步，具体激励、观察与比较方案留到检查点设计。
+    - 将分散的逻辑收拢为可独立判定的业务操作卡片与并发例外矩阵，并完成每条要求的语义确信度标注，使后续验证能区分设计违约、待确认实现与允许自由度。
+    - 在 {DESIGN_SPEC} 完善板块 4（结构化 operations 须写齐 initiator、accept、effective、read_at、effect、visible_at、default 七项字段，可选 api 与 touches 指定其触达的 objects_state ID）及板块 5（并发与例外矩阵：优先级序、同拍读写转发或旧值、冲刷/重定向取消边界、反压/停顿影响；若声明了 touches/states，Check 会返回 interaction_candidates 列表，键格式为 "OP-A x OP-B"（按字典序）与 "OP-A @ ST-X.phase"，须在 hazards[].interactions 中逐键处置；仅同一冲突机制与处置结论的少数键可合并，避免把数十个键塞进 1–2 个兜底 hazard；无此类特征且 profile 允许时将 hazards 显式标为 N/A）。
+    - '据此逐条澄清 requirements（FC）的前提、可观察结果、时序、来源及板块 7 标签：basis=confirmed 配合 epistemic=requirement（固定语义；规范已有明确硬约束且未挂起裁决、仅 RTL 与之不符时仍保持本类并可选附 sides: {spec, rtl} 或记录 spec_ledger）或 allowed-freedom（须附独立启动来源及 allowed_set/latency_window）；资料未明写但影响时序/相位/保留编码/输出掩码等隐含实现细节须主动标 inferred/impl-fact-pending 并安排探索记录；仅在规范本身冲突/挂起待决或缺乏独立依据时标 open/conflict|unknown（冲突须填 sides: {spec, rtl}）并写明 next_action。'
+    - 端口名或已有用例不能代替操作与规则定义；具体激励与比较步骤留至检查点与测试计划阶段。
     skill_list:
     - ext/toffee-ut/requirements-boundary
     force_use_skill: false
@@ -181,11 +183,11 @@ stage:
         project: '{OUT}'
         dut: '{DUT}'
   - name: check_point_design
-    desc: 为每条要求设计检查办法
+    desc: 验证检查点定义（TestPlan）
     task:
-    - 回答怎样发现这项功能出错。写清送什么输入、在哪一拍读哪个字段、与什么预期比较，以及等到什么时候可以判定响应丢失。
-    - 细化 {DESIGN_SPEC} 中带唯一 ID 的 checkpoints。对关联要求写明合法刺激、观察字段与有效相位、独立比较规则，以及必要的完成义务。
-    - 把方案和真实端口、独立语义对一遍。无法观察或还没有独立判据的部分保留为未决，之后在 {VERIFICATION_SPEC} 里安排场景或说明范围处置，不能把设计方案当成已经检查过。
+    - 定义每条设计要求的可执行核验契约，明确激励前提、观察相位、独立比较规则与完成义务。
+    - 在 {VERIFICATION_SPEC}（TestPlan）中维护带唯一 ID 的 checkpoints（CK-*），并通过 requirement 单向引用 {DESIGN_SPEC} 的 FC-*（可选引用 operations、hazards、events 或 related_requirements）；不在新工程中将 checkpoints 混写入 {DESIGN_SPEC}，旧工程保留在 design.checkpoints 时仍兼容。
+    - 对照真实端口与独立语义核查可观察性；无法观察或尚无独立判据的部分保留未决，在后续分层测试矩阵中安排缺口处置或说明范围，不得将检查方案视为已执行验证。
     skill_list:
     - ext/toffee-ut/observation-precision
     force_use_skill: false
@@ -199,19 +201,18 @@ stage:
         project: '{OUT}'
         dut: '{DUT}'
   - name: functional_source_review
-    desc: 追溯来源并复核规格
+    desc: 来源追溯与规格复核
     task:
-    - 先用原始资料把规格逐行对上，再回头核对分组、要求和检查点是不是在讲同一件事。两部分都做完，规格才算有来源、可复查。
-    - 先完成适用的逐行映射，再进入规格复核，两步都对着同一份 {DESIGN_SPEC} 和原始资料。
-    - 没有可逐行审阅的文本资料时跳过映射，复核仍要核对分组、要求和检查点与原始依据的关系。
+    - 先完成适用的原始资料逐行追溯映射，再综合核对原文、操作/并发规格、检查点与语义台账的一致性。
+    - 无可逐行审阅的文本资料时跳过映射，复核阶段仍须核对分组、要求、检查点及台账与现有依据的关系。
     stage:
     - name: functional_line_mapping_gap_analysis
-      desc: 标出原文每一段对应的检查点
+      desc: 原始资料逐行追溯映射
       task:
-      - 标明每段原文约束哪个检查点，或者说明略过的理由。复核人可以沿着行号查到原句，资料更新后也能找出需要重看的部分。
-      - 对 {OUT}/results/input_inventory.json 盘点的 .md、.txt、.rst 和 pdf_text 各条目的 text 文件去重后建立 {OUT}/docs/spec/verification/{DUT}-line-map.md。按 guide_doc/ut_stages.md 的当前格式覆盖非空物理行，每个区间不超过 100 行，功能内容关联 checkpoint，IGNORE 要给出具体理由。
-      - 按 Check 返回的批次读取来源并核对映射。资料变化时先刷新盘点，重审受影响的映射，再按 Check 给出的路径确认。行号以实际原文为准。
-      - 一行含多个独立承诺时，在正文说明这行代表哪几条。物理行有了处置，不代表其中的子承诺都已经实现或验证。
+      - 建立原文物理行到设计要求、设计锚点或检查点的可复查映射，保证资料修订后能够精确定位受影响条目。
+      - 对 {OUT}/results/input_inventory.json 盘点的 .md、.txt、.rst 和 pdf_text 各条目的 text 文件去重后建立 {OUT}/docs/spec/verification/{DUT}-line-map.md。按 guide_doc/ut_stages.md 覆盖非空物理行，每个区间不超过 100 行；checkpoint 字段可填写 FC-*、设计锚点（OP/CH/ST/HZ/EV）、CK-* 或附具体理由的 IGNORE。
+      - 按 Check 返回的批次读取来源并核对映射；原文标为 [实现事实-待确认]、[冲突/未知]、[冲突] 或 [未知] 的条目不得映射至 basis=confirmed 的要求。资料变化时先刷新盘点，重审受影响映射并按 Check 提示提交 reviewed_sources。
+      - 一行含多个独立承诺时，在正文说明其涵盖范围。物理行已有处置不代表其中子承诺已实现或已验证。
       reference_files:
       - guide_doc/ut_stages.md
       checker:
@@ -222,12 +223,12 @@ stage:
           project: '{OUT}'
           dut: '{DUT}'
     - name: functional_specification_review
-      desc: 核对原文、要求与检查点
+      desc: 原文、规格与台账一致性复核
       task:
-      - 把原始依据、行为分组、每条要求和检查点放在一起读，确认它们讲的是同一件事。原文里并列的几个要求都要有对应写法，不能只对上编号。
-      - 核对原始依据、功能分组、每条要求和检查点是否表达同一件事。原文含多个独立要求时逐条确认都写进规格且有检查办法，核对原文含义，不能只看引用编号是否存在。
-      - 修正遗漏或错链，同步更新受影响的引用。有可逐行审阅的文本时复核来源映射；没有可映射文本时仍核对分组、要求和检查点，说明依据和未确认项，不补造逐行映射。
-      - 完成前记录核对范围、实际修正和待确认项，调用 Check 验证当前产物。工具返回 scope_done=true 时直接提交结果。
+      - 综合审阅原始依据、板块 1–5 契约、板块 7 台账与 TestPlan 检查点，确认语义一致且无未披露遗漏或确信度升格。
+      - 核对每项操作卡片要素齐全、并发矩阵无未处置空白格、Assume/Guarantee 与模块 profile 一致，且原文中并列的独立要求均已拆解并有对应检查点，不能仅核对编号存在。
+      - 确认 [实现事实-待确认] 与 [冲突/未知] 未升格为 confirmed，未把规范已明文约定且未挂起裁决的要求误降格为 open/conflict，已确认的 allowed-freedom 具备独立启动来源及允许集合/窗口；修正遗漏或错链并同步受影响引用。无文本输入时仍核对分组、要求、检查点与依据，不补造逐行映射。
+      - 完成前记录核对范围、实际修正和待确认项，调用 Check 验证当前产物；工具返回 scope_done=true 时直接提交结果。
       reference_files:
       - guide_doc/ut_stages.md
       - '{DESIGN_SPEC}'
@@ -244,13 +245,13 @@ stage:
       - ext/toffee-ut/requirements-boundary
       force_use_skill: false
 - name: functional_specification_refine
-  desc: 列出必测场景和边界情况
+  desc: 分层测试计划与矩阵构建
   task:
-  - 把每条要求展开成可执行的场景和结果矩阵。对关键规则，说明选取的场景能让哪些错误表现为可观察的差异。
-  - 根据 {DESIGN_SPEC} 在 {VERIFICATION_SPEC} 维护 scenarios 和 behavior_matrix。为适用行为补合法边界、历史、响应结果、独立 oracle 与 completion，大空间说明定向或抽样的理由，不要求全笛卡尔积。
-  - 用硬件事务描述 stimulus 和 completion。写清哪个生产者在 DUT 哪个端口送什么，前态与生效条件是什么，哪个接收端在什么沿检查哪个输出。点明是握手、单周期事件、保持电平还是组合传播。单元测试代驱的上游只说明其接口角色，不用测试 API 名代替信号，也不把上游整机行为当成本层观察。
-  - 按 guide_doc/ut_contracts.md 为每个场景和检查点 CK 安排必验项或说明范围处置。每项用唯一 id 关联同一 FC 的场景和 CK。逐笔核对要求中的响应归属、次数和时序，能独立出错的结果分项保留。
-  - 这里不填还没执行的 pass 或 fail，实际结果由后续同轮运行和报告给出。独立判据或观察不足时保留 gap，不为追覆盖率扩大非法激励，也不删掉难验的行为。
+  - 以最小功能单元为起点，在 {VERIFICATION_SPEC}（TestPlan）构建分层场景与结果矩阵，系统枚举边界、流控、例外与并发交互问题。
+  - 按 L0→L3 组织 scenarios 与 behavior_matrix（可用可选 tier 标注 L0–L3，用 purpose 标注 contract、exploration、assume_check 或 invariant）：L0 覆盖各操作最小合法闭环、复位初值与无效载荷不解释；L1 覆盖空/满/连续/回绕/极值与自由度边界；L2 覆盖单/多拍反压恢复与冲刷取消及后续新事务；L3 围绕设计规格板块 5 枚举 op_i × op_j 或 event × state 交互，覆盖转发/旧值、优先级与探索性疑点。对跨拍状态、流控、暂停、冲刷或配置切换，除内部稳态外应覆盖进入首拍（entry edge）、状态内部（mid）与退出/转移沿（exit edge）三类时间角点。
+  - 跨操作或并发单元可通过 related_requirements 或“场景与检查点共享 hazards 且矩阵行显式引用该 hazard”解除单 FC 限制，并用可选 operations、hazards 或 related_requirements 字段追溯多规则交互；design.operations 已声明时建议在对应 behavior_matrix 行回引 operations（如 [OP-*]），便于 operation_summary 统计各操作覆盖（未关联时 refine 给出非阻塞提示）。design.hazards 中每个非 na/out-of-domain 项须至少被一个检查点、场景或矩阵行承接。大空间说明定向与抽样依据，不强求全笛卡尔积。
+  - 以硬件事务描述 stimulus 与 completion（生产者/端口、前态、生效条件、接收端与采样沿，区分握手、单周期事件、保持电平与组合传播），不用测试 API 名代替信号，也不把上游整机行为混作本层观察。
+  - 按 guide_doc/ut_contracts.md 为每个场景和检查点 CK 安排唯一 id 的矩阵处置（planned / gap / na / out-of-domain）。本阶段不填尚未执行的 pass/fail；独立判据或观察不足保持 gap，不为覆盖率扩大非法激励或删减难验项。
   skill_list:
   - ext/toffee-ut/behavior-equivalence
   - ext/toffee-ut/independent-oracle
@@ -267,11 +268,12 @@ stage:
       project: '{OUT}'
       dut: '{DUT}'
 - name: static_bug_analysis
-  desc: 阅读 RTL，找出值得验证的疑点
+  desc: RTL 观测映射与静态疑点分析
   task:
-  - 按盘点到的真实 RTL 逐文件读控制、状态、位宽和时序，把可疑之处连同行号和可证伪的假设记下来。这些只是候选，留到后面的定向实验再判断是否真有问题。
-  - 对照 {DESIGN_SPEC} 按 Check 批次逐个审阅真实 RTL 文件的控制、状态、位宽和时序，在 {OUT}/docs/reviews/{DUT}-static-review.md 记录每份来源路径、分析和可证伪候选。源文件变化时只重审受影响的文件，并按 Check 给出的路径确认。
-  - 候选只写怀疑、合法触发条件和后续实验，不在这一步声称动态确认。没有候选时也要保留真实的逐源审阅，不能制造 Bug 或拿波形占位。
+  - 逐文件审阅真实 RTL 的控制、状态、位宽与时序，一方面完成设计规格的观测映射定稿，另一方面登记可证伪的静态疑点候选。
+  - 在 {DESIGN_SPEC} 补齐并核实板块 6（声明 events 时每项须写齐 predicate、rtl 与 sample_at），并将发现的实现偏差或资料未明写的隐含细节（如相位差、延迟、保留编码或输出掩码）如实回标至板块 7（impl-fact-pending 或 conflict/unknown）并计划探索观察写入 spec_ledger，不要直接 deferred 略过；此时尚未进入正式仿真，不会使后续运行失效。
+  - 按 Check 批次在 {OUT}/docs/reviews/{DUT}-static-review.md 记录每份 RTL 来源路径、分析内容与可证伪候选（含行号、合法触发条件与后续实验）。源文件变更时只重审受影响文件，并按 Check 提示提交 reviewed_sources。
+  - 候选仅表述怀疑与实验方案，不得在本阶段宣称动态缺陷确认；无候选时保留真实逐源审阅。
   skill_list:
   - ext/toffee-ut/observation-precision
   force_use_skill: false
@@ -288,7 +290,7 @@ stage:
   output_files:
   - '{OUT}/docs/reviews/{DUT}-static-review.md'
 - name: dut_wrapper_implementation
-  desc: 确认用例拿到本次要测的 DUT
+  desc: 原生 DUT 封装与实例校验
   task:
   - 核对编译出来的模块和测试用例取得的对象是否对应。接错版本或拿到替身时，即使用例全部通过，也回答不了这份设计是否正确。
   - 完成两个子阶段后，核对 {OUT}/dut/{DUT} 的实际导出类、构建输入以及根 fixture 是否属于当前 DUT。 已有复杂工程沿用自己的构建配方，不能用 Python 替身或手工模型绕过构建。
@@ -310,7 +312,7 @@ stage:
   force_use_skill: false
   stage:
   - name: dut_creation_implementation
-    desc: 构建 DUT 并核对源码和参数
+    desc: 原生 DUT 构建与来源核对
     task:
     - 用指定的 RTL 和参数生成可供 Python 调用的仿真包，或核实已有包的构建记录。以后出现测试差异时，要能查到当时测的是哪份实现。
     - '{UT_NATIVE_BUILD_GUIDANCE}'
@@ -327,7 +329,7 @@ stage:
         project: '{OUT}'
         dut: '{DUT}'
   - name: pytest_fixture_dut_implementation
-    desc: 接入真实 DUT，并安排正常和异常路径的释放
+    desc: DUT Fixture 接入与释放声明
     task:
     - 让每个用例拿到自己的 DUT，并用现有工程认可的方式在正常结束和报错后释放。这里核对接入和声明的退出路径，不检查实际是否调用 Finish；需要确认释放时另行核查。
     - 在 {OUT}/conftest.py 保留唯一 fixture 注册入口。每个用例创建并复位自己的真实 DUT，在推进前用 toffee_register_dut 登记；正常和异常路径都要释放实例，例如在 yield 之后或 finally 中调用 Finish。 可以共用已编译好的原生包。
@@ -347,12 +349,11 @@ stage:
         project: '{OUT}'
         dut: '{DUT}'
 - name: coverage_model_implementation
-  desc: 建立功能覆盖模型，写清从哪里采样
+  desc: 功能覆盖模型声明与绑定
   task:
-  - 把必测情况写成能计数的覆盖项，并写清每项观察从哪里采样。后续可以据此找出从未出现过的情况，再检查用例有没有比较对错。
-  - 依据 {DESIGN_SPEC} 和 {VERIFICATION_SPEC} 实现功能覆盖定义与采样接口，保持 checkpoint、场景和覆盖项可追溯。 覆盖定义写完整、bin 已声明，都不代表运行中真的采样到，也不代表结果被比较过。
-  - 子阶段完成后，核对覆盖定义、ID 和采样代码三者的关联，确认采样入口或 Execution 绑定已经在本工程覆盖定义中声明并与之一致； 实际接线和命中留到环境和用例阶段核验。
-  - 观察或行为定义不足时，回补对应规格，不在本阶段宣称运行通过，也不为凑覆盖率删项或降低目标。 两个子阶段都通过后调用 Check 核对当前产物，再按返回的路径修正。
+  - 依据 {DESIGN_SPEC} 与 {VERIFICATION_SPEC} 建立声明式功能覆盖模型，绑定 CK-* 与操作/并发交叉格，并预留清晰的采样接口契约。
+  - 本阶段位于环境搭建之前，重点确认覆盖组、点、交叉、ID 关联及采样入口或 Execution 绑定契约已经声明（支持 declared 状态）；Monitor 物理采样接线与实际命中分别在环境实现和执行阶段核验。
+  - 覆盖定义与 bin 声明不代表已采样或已比较。观察或行为定义不足时回补对应规格，不得为凑覆盖率删项或降低目标。两个子阶段通过后调用 Check 核对当前产物。
   reference_files:
   - guide_doc/ut_coverage.md
   checker:
@@ -367,7 +368,7 @@ stage:
   force_use_skill: false
   stage:
   - name: coverage_group_creation
-    desc: 按功能组织覆盖项
+    desc: 覆盖组结构定义
     task:
     - 建模前，若启用 Skill 且 ListSkill 列出 ext/toffee-ut/toffee，先读其 SKILL.md；也可直接按 guide_doc/ut_coverage.md 建模。按需求分组，例如分别统计请求类型和响应类型。
     - 在 {UT_BENCH}/coverage.py 或同名包用 CoverGroupDef 或 Toffee 声明式覆盖类建模， 说明每组对应哪条要求，以及观察哪个信号或事务属性。
@@ -387,10 +388,10 @@ stage:
         project: '{OUT}'
         dut: '{DUT}'
   - name: coverage_point_implementation
-    desc: 定义哪些取值和组合算一次命中
+    desc: 覆盖点、交叉与采样规则定义
     task:
     - 为关键值、边界值和必要的组合设置覆盖项，写明什么时候取值才有效。否则空闲周期的信号也可能被误算成已经发生的事务。
-    - 实现覆盖点、bin 及必要交叉。按 guide_doc/ut_coverage.md 将必测 CK 关联到相应的点、bin 或交叉，写清采样条件和对应的比较位置。
+    - 实现覆盖点、bin 及必要交叉（若设计规格声明了 operations[].touches 与 objects_state[].states，优先为 active 并发交互补充 op × state_phase 或 op × op 交叉）。按 guide_doc/ut_coverage.md 将必测 CK 关联到相应的点、bin 或交叉，写清采样条件和对应的比较位置。
     - 核对 goal、命中门槛、weight、ignore 和交叉范围的含义。修订错误覆盖模型须说明依据与影响，不能为获取绿色结果删项或降低目标。
     - 区分声明与命中。bin 已被定义只表示模型覆盖了这个取值，reached 与字段 checked 仍要看后续同轮运行取到的计数和比较证据。
     skill_list:
@@ -408,7 +409,7 @@ stage:
         dut: '{DUT}'
     stage:
     - name: implemente_function_checks_in_batch
-      desc: 逐批核对检查点有没有对应的覆盖项
+      desc: 检查点覆盖关联分批核对
       task:
       - 从设计规格出发，逐项查找对应的覆盖定义，找出漏项或编号写错的地方。这样后面的命中数才能追溯到具体要求。
       - 按 Check 返回的批次，核对已确认且有 planned 单元的 CK 与点或交叉的关联。多个 CK 可以共享一个真实观察；待确认和出域项保留原处置。
@@ -424,17 +425,17 @@ stage:
           project: '{OUT}'
           dut: '{DUT}'
 - name: test_environment_implementation
-  desc: 搭建测试环境并检查环境自身
+  desc: 验证环境实现与自检
   task:
-  - 让用例能给模块送请求、读取响应并判断对错，再用已知答案检查这套环境。以后遇到失败时，才能区分是模块出了错还是测试环境出了错。
-  - 按子阶段顺序接通端口 Bundle、唯一驱动与相关通道采样、根 env fixture 和必要自检。Mock 与人工复核只在对应开关启用时执行，不自行增加外部系统或迁移工程。
-  - 设施自检只验证当前交互和比较链，不替代后续 DUT 功能场景。合法域或独立答案不明时回补规格，不能按 actual 修改预期。
+  - 基于 {DESIGN_SPEC} 的逻辑通道、观测事件、状态不变量与并发语义搭建验证环境，并用成对正负对照验证环境自身的采样、比较与收尾能力。
+  - 按子阶段顺序接通逻辑通道 Bundle、唯一驱动与全通道同拍先采样后记账 Monitor、根 env fixture 及成对自检；若模块 profile 含复杂外围交互或跨拍状态，提示操作者确认是否启用 ut_mock_components 或 ut_reference_model。
+  - 设施自检仅验证交互与比较链，不替代后续 DUT 功能场景。合法域或独立答案不明时回补规格，不得按 actual 修改预期。
   skill_list:
   - ext/toffee-ut/package-layout
   force_use_skill: false
   stage:
   - name: human_check_env_specification
-    desc: 请负责人确认测试环境的设计
+    desc: 验证环境方案人工评审
     task:
     - 在写代码前，请熟悉接口的人确认哪些输入合法、谁驱动信号、在哪一拍取值。及早消除分歧可以避免整套测试按错误的约定编写。
     - 仅在本阶段启用时，依据 {DESIGN_SPEC} 和 {VERIFICATION_SPEC}，向人工专家说明合法域、驱动与采样的所有权、 独立判据和尚未确定的事项。
@@ -453,7 +454,7 @@ stage:
       clss: HumanChecker
     skip: true
   - name: bundle_wrapper_design
-    desc: 把测试环境的信号接到实际端口
+    desc: 逻辑通道 Bundle 与端口绑定
     task:
     - 先按 guide_doc/ut_environment.md 区分规格和实测端口。若启用 Skill 且可用，优先参考 ext/toffee-ut/toffee 的绑定和采样示例。已有接线时只核对差异。
     - 绑定时核对端口元数据、实际方向和所有权，缺字段或驱动冲突报错。规格宽度由独立端口用例检查。若输出被裁剪，不把当前宽度写成初始化前提；用同一绑定路径接收符合规格的实现。
@@ -474,7 +475,7 @@ stage:
         project: '{OUT}'
         dut: '{DUT}'
   - name: mock_design_and_implementation
-    desc: 实现测试所需的外围替身
+    desc: 外围模型（Mock）实现
     task:
     - 当模块需要上下游配合时，用小组件模拟对方应有的请求或应答。只实现接口约定的部分，使 DUT 能在合法条件下独立接受测试。
     - 仅在 ut_mock_components 启用且合同确需外部 producer 或 consumer 时实现最小替身。在既有环境说明中写清合法编码、许可、历史与责任边界，并区分真实生产可达的取值和只为给端口施压而构造的取值。
@@ -493,7 +494,7 @@ stage:
         dut: '{DUT}'
     skip: true
   - name: mock_fixture_implementation
-    desc: 把外围替身接入用例
+    desc: 外围模型 Fixture 装配
     task:
     - 为每个用例准备所需的替身并清理状态。这样换顺序运行时，前一例留下的数据不会变成本例的输入。
     - 在 {OUT}/conftest.py 注册当前 Mock fixture，可引用按职责组织的实现。按用例隔离状态，核对初始化、时钟所有权和异常清理。
@@ -509,7 +510,7 @@ stage:
         dut: '{DUT}'
     skip: true
   - name: mock_functional_test
-    desc: 确认外围替身按约定工作
+    desc: 外围模型自检汇总
     task:
     - 汇总各组件的自检结果，确认已声明的正常请求和预期拒绝检查在当前运行中通过。替身出错会给 DUT 制造假故障，也可能掩盖真正的问题。
     - 用 @pytest.mark.selftest 和 @pytest.mark.mockcheck 标注真实组件自检。合法控制要通过； 预期拒绝的单错误控制也应被正确识别，不能用 setup error 代替对拒绝行为的检查。
@@ -526,7 +527,7 @@ stage:
         dut: '{DUT}'
     stage:
     - name: test_mock_components_in_batch
-      desc: 逐个运行外围替身的自检
+      desc: 外围模型分批自检
       task:
       - 为当前批次的每个组件找到对应测试并实际运行。一个组件通过只能说明它自己的情况，其他组件还要分别核对。
       - 按 Check 返回的当前 Mock 组件批次，用 RunToffee(targets=[...]) 执行对应 mockcheck 自检。节点与组件名称保持可追溯，依据真实结果推进。
@@ -544,12 +545,12 @@ stage:
       skip: true
     skip: true
   - name: env_fixture_implementation
-    desc: 接通请求、采样和结果比较
+    desc: 驱动、监视、比较与不变量集成
     task:
-    - 把驱动、监视和比较接到同一个测试环境。用例发出请求后，要能查清 DUT 何时接受、何时响应，以及响应对应哪笔请求。
-    - 在 {OUT}/conftest.py 注册 env。按接口选择 Toffee 的 Driver、Monitor 和 Scoreboard，将适用组件交给同一个 Execution 管理。简单接口按合法求值检查。
-    - 按合同核对实际接受、首个有效响应、相关通道同沿快照和身份、完成义务。有 Execution 时只保留一个推进者，不额外 Step，也不在收尾时 reset 或补响应清债。
-    - 比较器按独立规格计算完整期望；按本次绑定核对采样宽度。输出缺位单列，恢复后自动比较新增可读位。覆盖分类器不得阻断完整值的比较。合法域或 expected 不明确就回补规格。
+    - 将驱动、监视、比较器、常驻不变量检查与阶段 7 声明的覆盖组集成至统一环境，确保接受、响应与身份关联清晰可控。
+    - 在 {OUT}/conftest.py 注册 env。按接口选择 Toffee 的 Driver、Monitor 和 Scoreboard，并由同一个 Execution 推进时序；无时钟 DUT 按合法求值检查。
+    - 按 {DESIGN_SPEC} 板块 2（Assume/Guarantee）、板块 3（状态不变量）与板块 6（事件 ID）实现全通道同拍先采样后记账、首个有效响应捕获、身份关联与完成义务检查。在**非 selftest 的真实 DUT 功能用例**中用 ut_contract_check("ST-*", condition=...) 与 ut_contract_check("CH-*:guarantee" / "CH-*:assume", condition=...) 记录常驻不变量与通道契约结果（selftest 中的调用不计入交付核对；仅在声明对应条目且关联 confirmed 要求及 planned 单元时设为必验）。有 Execution 时仅保留唯一推进者，不额外 Step，也不在收尾时 reset 或补响应清债。
+    - 比较器按独立规格计算完整期望或校验允许集合/延迟窗口（针对已确认 allowed-freedom），按本次绑定核对采样宽度；输出缺位单列，恢复后自动比较新增可读位。覆盖分类器不得阻断完整值比较。
     skill_list:
     - ext/toffee-ut/toffee
     - ext/toffee-ut/checker-and-runtime
@@ -565,10 +566,10 @@ stage:
         project: '{OUT}'
         dut: '{DUT}'
   - name: evaluate_env_fixture
-    desc: 用已知的正确和错误样例检查测试环境
+    desc: 验证环境正负对照自检
     task:
-    - 用独立已知答案检查环境能否正确采样、识别错误并判断何时结束。确认覆盖命中和比较结果各自符合预期。
-    - 对关键采样、比较和完成路径编写 @pytest.mark.selftest 与 @pytest.mark.envcheck 成对自检。先用独立答案核对合规样本并验证通过，再复制该样本，只改一项受约束的观测。两份样本共用输入、预期和比较路径，反例应在目标比较处报错，自检本身判 PASS。
+    - 用独立已知答案与单偏差反例验证环境的采样、比较、不变量与完成路径，确保误报与漏报可被有效区分。
+    - 对关键采样、比较和完成路径编写 @pytest.mark.selftest 与 @pytest.mark.envcheck 成对自检。先核对合规样本通过，再复制样本仅扰动一项受约束观测；优先从 {DESIGN_SPEC} 板块 5（同拍顺序、转发与旧值、冲刷取消）和板块 6（采样沿偏差）设计反例，确保在目标比较处报错且自检本身 PASS。
     - 用 RunToffee 定向执行这些节点并核对实际检查位置，保留用例正文中的首个错误，以及清理阶段单独出现的错误。 有标记或一个普通 PASS，不能替代正负控制。
     - 有输出裁剪时，用规格宽度的受控快照做合法对照，再仅翻转恢复位，验证同一比较路径在字段比较处报错。自检不得断言真实 DUT 必须存在缺口；不要改 RTL 或把受控样本计入 DUT 覆盖。修设施后重跑相关节点。
     - 逐笔验证时优先选总量不变、归属或时序错误的反例。合同允许的变化也应通过。
@@ -586,7 +587,7 @@ stage:
         project: '{OUT}'
         dut: '{DUT}'
   - name: human_check_env_implementation
-    desc: 请负责人复核已经搭好的测试环境
+    desc: 验证环境实现人工评审
     task:
     - 请熟悉接口的人对照评审过的方案，查看实际接线、采样位置和自检结果。发现偏差时，可以指明要改哪段代码、重跑哪些用例。
     - 仅在本阶段启用时，向人工专家展示 env 关键代码、实际采样和比较位置，以及合法控制和单错误控制的原始用例。
@@ -605,13 +606,13 @@ stage:
       clss: HumanChecker
     skip: true
 - name: basic_api_implementation
-  desc: 把常用操作封装成测试接口
+  desc: 业务操作事务 API 封装
   task:
-  - 给用例提供发送请求、等待响应和结束检查的统一接口，底层时序由环境负责。响应记录本次采样宽度，独立预期保留规格精度。
-  - 在现有环境和事务职责内提供稳定的公共事务 API，明确发出请求、被接受、返回响应和结束这四件事的区别， 并校验合法取值范围、未知字段和缺失字段。测试不直接操作物理引脚，也不在 Execution 内额外执行 Step。
-  - 依据 {VERIFICATION_SPEC} 为后续基础 API 测试确定最小合法事务和独立判据。即使可选的模型阶段关闭， 也要保留独立的预期结果；简单的固定答案或性质可以承担这一职责。
-  - 本阶段只实现接口，不运行尚未实现的全部功能模板。producer 或终态合同不清时，回补规格， 不通过延长等待或缩小比较范围掩盖问题。
-  - 交付时以事务源码中可调用的公共事务方法及其校验逻辑为证据；环境文件存在、类名出现或不含占位符， 只是前置条件，不能单独证明接口可用。
+  - 将 {DESIGN_SPEC} 板块 4 的业务操作封装为统一公共事务接口，使测试场景与底层时序和引脚操作解耦。
+  - 公共事务 API 须与设计规格板块 4 的 operations 清单对账（若操作卡片显式填写 api 字段，Check 会核验对应方法已实现），明确区分发起、接受、生效与可见四个时刻及未触发/未接受时的默认行为，并校验合法取值范围、未知字段与缺失字段。测试不得直接操作物理引脚或在 Execution 内额外 Step。
+  - 依据 {VERIFICATION_SPEC} 为后续最小业务操作测试确定合法事务与独立判据；即使可选参考模型阶段关闭，也须保留独立预期或性质。
+  - 本阶段不运行尚未实现的全部功能模板；终态或接受合同不清时回补规格，不得通过延长等待或缩小比较掩盖问题。
+  - 交付以事务源码中可调用的公共事务方法及其校验逻辑为证据；文件存在、类名出现或无占位符不能单独证明接口可用。
   skill_list:
   - ext/toffee-ut/toffee
   - ext/toffee-ut/legal-stimulus
@@ -626,11 +627,11 @@ stage:
       project: '{OUT}'
       dut: '{DUT}'
 - name: reference_model_implementation
-  desc: 为测试提供独立的预期结果
+  desc: 独立参考模型与判据实现
   task:
-  - 根据规格计算正确答案，或写出结果必须满足的性质。独立的判断依据才能帮我们发现 RTL 算错的情况。
-  - 仅在 runtime_options.ut_reference_model 启用时执行本阶段，依据 {DESIGN_SPEC} 的独立来源为当前 testbench 实现 model 或 checker，并说明适用配置、输入身份、单位和粒度以及状态含义。
-  - 独立答案不读取 actual 结果自证，也不照抄 RTL 的同一算法。规范留出实现自由度时避免过严比较， 关键预期未确认时回补 {DESIGN_SPEC} 并保留未证明范围。
+  - 依据设计规格的独立语义构建预期计算或性质检查，避免参考答案与 RTL 同源同错。
+  - 仅在 runtime_options.ut_reference_model 启用时执行本阶段；模型状态直接对应板块 3 抽象状态，转移规则对应板块 4 操作卡片与板块 5 并发/冲突序，对已确认的 allowed-freedom 使用允许集合或延迟窗口校验而非硬编码单一实现值。
+  - 独立答案不得读取 actual 自证或照抄 RTL 算法。关键预期未确认时回补 {DESIGN_SPEC} 并保留未证明范围。
   - 选取关键已知样本和能够区分错误规则的样本，留给后续模型自检使用。
   - 完成条件是 testbench 下存在非占位的独立模型或检查器实现，其它阶段的独立预期仍须保留。
   skill_list:
@@ -647,7 +648,7 @@ stage:
       project: '{OUT}'
       dut: '{DUT}'
 - name: reference_model_fixture_imp
-  desc: 用已知答案校验参考模型
+  desc: 参考模型接入与自检
   task:
   - 接入参考模型，用事先知道答案的样例检验它，尤其选择能区分两种相近实现的例子。模型给错答案，会让后续功能测试误报或漏报。
   - 在 {OUT}/conftest.py 注册独立答案入口或复用已有入口，保证用例之间状态隔离，并在结束时清理。 不要求把模型实现整体搬进根文件。
@@ -668,10 +669,10 @@ stage:
       project: '{OUT}'
       dut: '{DUT}'
 - name: basic_api_functional_test
-  desc: 在真实 DUT 上跑通一笔基本事务
+  desc: 最小业务操作事务验证
   task:
   - 走一遍发请求、等响应、比较结果和收尾的完整过程。先看清基本接口在真实 DUT 上的表现，再用它编写更多场景。
-  - 为已实现的事务 API 编写带 @pytest.mark.api 标记的真实 DUT 场景，并关联已有 scenario。 用 RunToffee 定向执行这些节点，核对实际接受、合同规定的首个响应、独立比较和有界收尾。
+  - 为已实现的事务 API 编写带 @pytest.mark.api 标记的真实 DUT 场景，并关联已有 scenario。 若设计规格声明了必验 ST-* 或 CH-*:guarantee，优先在本阶段的非 selftest 功能用例中接入 ut_contract_check（selftest 不计入交付核对，Check 会在 missing_contract_checks 给出早期非阻塞提示）。用 RunToffee 定向执行这些节点，核对实际接受、合同规定的首个响应、独立比较和有界收尾。
   - 输入、时序、fixture、API 或判据出错时，先修复并复验。环境或设施错误无法在本次范围内修复时， 保留诊断并报告阻塞，不能当成 DUT 缺陷，也不能用放宽判据掩盖。
   - 正确用例稳定暴露设计违约时，保留原始 FAIL，并按 guide_doc/ut_results.md 调用 UTProject(action="export_case", report=..., markdown=...) 发布当前 run 和 nodeid 的 CASE。
   - 验收接受 PASS，或满足 guide_doc/ut_stages.md 功能失败证据条件的当前 RTL FAIL。后者要有场景对应的 confirmed 要求、当前 open 的 RTL 问题、每个节点都能从原始波形读回的关键时刻取值和分析， 以及本 DUT 原生构建的身份信息。
@@ -691,11 +692,11 @@ stage:
       project: '{OUT}'
       dut: '{DUT}'
 - name: create_test_case_templates
-  desc: 为每个待测场景建立用例入口
+  desc: 分层场景用例模板创建
   task:
   - 给每个计划执行的场景安排 pytest 能找到的用例，写清准备测什么。尚未实现的用例应明确报错，以免空模板被记成通过。
   - 依据 {VERIFICATION_SPEC}，为每个 active 场景在已登记测试路径建立有意义的入口。入口要能被工程的 pytest 收集识别； 命名沿用工程实际使用的 pytest 收集配置中的 python_files、python_classes 和 python_functions，不强制某一种装饰器写法。
-  - 为入口关联真实 scenario ID，并描述合法刺激、独立预期和完成条件。已有正确实现只核对关联，不重写。
+  - 为入口关联真实 scenario ID，并描述合法刺激、独立预期和完成条件。若同一场景覆盖多个独立子操作、边界类或失效模式（如零值、溢出、舍入、特殊值、状态残留），应按子类别拆分独立用例或参数化节点，避免单函数打包全部向量。已有正确实现只核对关联，不重写。
   - 参数化用例或由 pytest 钩子生成的用例，在有当前收集或运行记录证明入口和场景关联被识别时，可以作为模板入口。
   - 新的未实现模板保留 assert False, "Not implemented" 以防意外 PASS。本阶段只建模板，批量实现阶段再移除占位； 不把模板被收集或占位失败当作 DUT 功能证据。
   - 到批量实现验收时，不接受只含立即 pytest.fail、assert False、裸 raise、直接抛出内置异常（如 raise NotImplementedError）、pass、常量断言或 return None 的空体。混用占位语句、在失败或返回后添加不可达激励、注册 native fixture 或改为 unconfirmed 都不能替代场景实现。可以调用真实执行检查的 helper。
@@ -714,13 +715,13 @@ stage:
       project: '{OUT}'
       dut: '{DUT}'
 - name: comprehensive_verification_and_bug_analysis
-  desc: 运行全套用例，逐例分析失败原因
+  desc: 全量回归执行与失败归因
   task:
-  - 核对同一版本、构建和种子下整套用例的结果。查清有没有漏跑，定向结果是否与全量冲突，每个失败是来自 DUT 还是测试环境。
-  - 分批子阶段完成后，按全量 active 场景对账。只重新核对新增、删除、变更和受影响场景的合法刺激、独立预期、 真实字段比较和结束义务；原生注册或场景标签本身不算检查有效的证明。
-  - 用 UTProject(action="runs") 查看当前完整运行和待处理的 delta。输入、构建、选择范围和 seed 都合适时， 复用已有的完整运行。需要新的全量时，先合批，再用 RunToffee() 执行完整选择，并按原基线核对变更、退化、 未证项和旧失败。
+  - 核对同一版本、构建和种子下的完整用例结果，确认无漏跑、无定向冲突，并核查常驻不变量与 Assume/Guarantee 检查无违例，逐例区分 DUT 缺陷与验证设施问题。
+  - 分批子阶段完成后，按全量 active 场景对账。只重新核对新增、删除、变更和受影响场景的合法刺激、独立预期、真实字段比较和结束义务；原生注册或场景标签本身不算检查有效的证明。探索性用例若对 impl-fact-pending 或 conflict/unknown 取得新观察，记入 docs/reviews/{DUT}-spec-ledger.md（UTBatchWrite kind=spec_ledger），不回写 docs/spec 以免本次全量运行过期。
+  - 用 UTProject(action="runs") 查看当前完整运行和待处理的 delta。输入、构建、选择范围和 seed 都合适时，复用已有的完整运行。需要新的全量时，先合批，再用 RunToffee() 执行完整选择，并按原基线核对变更、退化、未证项和旧失败。
   - 本阶段要核对的是：一次当前完整选择覆盖全部 active 场景，每个节点带本 DUT 原生构建的身份信息； 当前完整运行不允许 ERROR 或 XPASS，也不允许与定向结果冲突。
-  - 环境、模型或测试有错时，先修正再重跑。按 guide_doc/ut_results.md 为每个失败 nodeid（含参数 ID）调用 UTProject(action="export_case", report=..., markdown=...) 发布一份 CASE；疑似同源只共用 BUG 号。 每份报告写清本例怎么触发、哪一拍最先出错、按规范应是多少、实际是多少。
+  - 环境、模型、测试或必验 ut_contract_check 有错漏时，先补齐修正并重跑出稳定的当前全量运行，再按 guide_doc/ut_results.md 为每个失败 nodeid（含参数 ID）调用 UTProject(action="export_case", report=..., markdown=...) 发布一份 CASE（避免过早导出后再因返工重复生成多轮目录）。按 guide_doc/ut_results.md 拆分 BUG 编号：不同子模块/责任位置、核心操作或失效模式各自独立编号（未确认同源时宁拆勿并，跨例关联线索可写 RCA）；仅同一机制在不同参数或复测下的重复触发共用 BUG 号。每份报告写清本例怎么触发、哪一拍最先出错、按规范应是多少、实际是多少。
   - 对 DUT 功能失败，把实际端口、实例内控制或状态和顶层输出对到同一笔事务，标出采样前值、有效沿和沿后结果； 组合逻辑要说明没有采样沿，按稳定后的值核对。对照本次受验 RTL 摘出解释首错的语句和位置，区分波形实测与源码推断。 只观测到接口违约时，写明尚不能定位到哪一级。
   - 只有在正确用例于当前构建上稳定暴露真实设计违约、并具备上述归因证据时，才保留 FAIL；这时不改断言，也不转 PASS。 证据不足、未确认或设施错误仍然阻塞，不能靠共用 BUG 号或跳过报告消除。
   reference_files:
@@ -738,10 +739,10 @@ stage:
   force_use_skill: false
   stage:
   - name: test_case_implementation_in_batch
-    desc: 分批编写并运行场景用例
+    desc: 场景用例分批实现与执行
     task:
     - 把场景模板补成能送入合法输入、检查实际输出并判断何时结束的用例。每批在真实 DUT 上运行，才能知道哪些场景已有实测结果。
-    - 按 Check 给出的当前 scenario 批次实现合法前态、输入、独立预期和完成义务，移除占位。按 guide_doc/ut_contracts.md 用 ut_check 逐项比较 planned 结果。逐笔义务按接受事件或身份配对，不能只比总数；同一义务重复比较时复用矩阵 id。首错后未执行的比较仍需补测。
+    - 按 Check 给出的当前 scenario 批次实现合法前态、输入、独立预期和完成义务，移除占位。按 guide_doc/ut_contracts.md 用 ut_check 逐项比较 planned 结果，并在非 selftest 功能用例中补齐 Check.missing_contract_checks 提示的 ut_contract_check（避免全量阶段返工）。逐笔义务按接受事件或身份配对，不能只比总数；同一义务重复比较时复用矩阵 id。多向量测试不得在单一循环内吞掉后续失配而只抛出 first_error；不同子类别/失效模式应拆成独立用例或参数化节点，使首错后的其他独立缺陷也能显性暴露。对于进入沿/退出沿等时间角点，优先按可观察事件或状态条件触发，或参数化扫描估算边界邻域 [边界-1, 边界, 边界+1]，避免仅凭手算单一绝对拍号差一拍而漏测。对于保持/冻结/停顿/冲刷类检查，应一并观测并记录“事件前一拍 → 事件首拍”的跨沿变化（不要只检查事件窗口内部自洽）；仅当独立规范明确逐拍立即冻结或同拍生效时才断言跨沿相等，若规范未定逐拍契约或可能为合法寄存输出（NBA），将跨沿变化按 impl-fact-pending 记入 spec_ledger，不贸然判为 RTL 缺陷。
     - 收齐同类场景后，先列出受影响节点和全量预期，再用 RunToffee(targets=[...]) 定向执行这一批， 保留精确 nodeid 和实际结果。新增行为或观察限制，只同步受影响的规格和覆盖定义。
     - 每批只核对这批场景的运行结果和 DUT 构建。全部批次完成后，在本阶段汇总每个 active 场景的 PASS、FAIL 或 UNCERTAIN 结果；全量回归和全量验收仍留给父阶段。
     - 目录、源码字符串或自检不能代替本 DUT 执行。全量回归留给父阶段，不为每个批次重复完整仿真，也不手填进度。
@@ -761,10 +762,10 @@ stage:
         project: '{OUT}'
         dut: '{DUT}'
 - name: refine_test_cases_based_on_functional_points
-  desc: 针对漏测的功能补用例
+  desc: 功能与交互缺口补测
   task:
   - 从功能要求和本轮覆盖报告找出没有触发或没有比较的行为。复核环境、自检和覆盖是否依赖当前缺陷；合规实现应通过，恢复位单错应在比较点失败。
-  - 从 {DESIGN_SPEC} 的要求与 checkpoints 以及 {VERIFICATION_SPEC} 的场景，反查当前用例的合法输入、 观察与比较位置和禁止副作用。优先补缺失的必验行为，不因为覆盖比例高就停止审查。
+  - 从 {DESIGN_SPEC} 的要求及 {VERIFICATION_SPEC} 的 checkpoints 和场景（旧工程仍兼容 design.checkpoints），反查当前用例的合法输入、观察与比较位置和禁止副作用。优先补缺失的必验行为，不因为覆盖比例高就停止审查。
   - 按 guide_doc/ut_coverage.md 核对当前全量的 Toffee 覆盖目标和必测 CK 关联。对未达目标的点与交叉，修正采样或补有独立比较的合法用例；功能覆盖达标后才能完成本阶段。
   - 代码或受验合同改变时，先按同一独立判据把同类问题合批，定向复验受影响场景。若原门禁要求新的当前完整运行， 等批次稳定后执行一次全量；已有当前有效的完整运行，或只修改审阅内容时，不另跑。
   - 按 guide_doc/ut_stages.md 在 {OUT}/docs/reviews/{DUT}-stage-evidence.md 写 refine_tests，关联当前 run 和实际来源，说明断言与完成义务的复核结果，并列出仍未验证的项。
@@ -786,7 +787,7 @@ stage:
       project: '{OUT}'
       dut: '{DUT}'
 - name: static_bug_validation
-  desc: 核实读 RTL 时发现的疑点
+  desc: 静态疑点动态验证
   task:
   - 回到先前记下的每个疑点，用实验、波形或反证说明它是否成立。证据不足的写清还缺什么，设计人员才能决定该改 RTL 还是继续排查。
   - 逐项复核 {OUT}/docs/reviews/{DUT}-static-review.md 的候选，核对合法可达性、独立要求和现有原件，只对能区分假设且确有必要的项安排定向实验，不要求全部候选额外做全量仿真。
@@ -806,10 +807,10 @@ stage:
       project: '{OUT}'
       dut: '{DUT}'
 - name: generate_random_test_cases
-  desc: 用可重放的随机用例补测组合情况
+  desc: 操作序列与并发随机补测
   task:
-  - 用可重放的随机用例补测定向测试未充分验证的合法输入、历史或组合。按 guide_doc/ut_stages.md 记录实际新增的验证范围和剩余缺口。
-  - 根据 {VERIFICATION_SPEC} 逐场景判断随机是否增加输入、历史或组合空间，在现有 {OUT}/docs/reviews/{DUT}-stage-evidence.md 的 random.strategies 用 tested 或带 reason 的 not-applicable 登记，不为简单可穷举或不适用行为强造随机测试。
+  - 以可重放的随机序列补充定向矩阵难以穷举的操作交错、并发冲突、反压与冲刷组合，并按 guide_doc/ut_stages.md 记录新增验证范围与残余缺口。
+  - 重点围绕 {DESIGN_SPEC} 板块 4 核心/已定义操作序列与板块 5 并发/例外矩阵设计 @pytest.mark.random 用例（不得仅对保留编码或非法默认输入做随机；随机偏移与持续长度区间须包含 0、1、周期末尾等边界，勿为避开边沿歧义人为从 2 起跳）；在 {OUT}/docs/reviews/{DUT}-stage-evidence.md 的 random.strategies 中按 scenario、operation、hazard 或 tier（L0–L3）登记 tested 或带具体输入域/oracle 限制 reason 的 not-applicable（不得仅因定向用例已失败就豁免随机补测；分组策略须覆盖全部已声明场景；显式 scenario 可覆盖分组；相互矛盾的分组须用 scenario 裁定）。
   - 适用时用 @pytest.mark.random 标记真实 DUT 节点，通过 RunToffee(targets=[精确节点], seed=...) 定向执行，核对实际 fixture 的种子接线，使用任务要求的 seed 以便定向与全量对账。
   - 随机暴露真实 FAIL 时按 guide_doc/ut_stages.md 登记独立判据和本例问题。回查同一场景的定向比较；若反例仍能通过，保留原失败，补能区分的定向用例并复验。未确认、缺证据或设施错误仍然阻塞。
   - 随机与原生覆盖改动可以合批发布，需要当前完整证据时直接调用 RunToffee()，用精确 nodeid 记录随机策略，多次运行时省略 random.run，发布后按当前用例回执复核。
@@ -829,7 +830,7 @@ stage:
       project: '{OUT}'
       dut: '{DUT}'
 - name: line_coverage_analysis_and_improvement
-  desc: 查清哪些 RTL 没跑到，并补测
+  desc: 原生代码覆盖分析与收敛
   task:
   - 查看仿真器对物理行、分支和信号翻转的实际计数。对未命中项判断是缺用例、采集有误，还是有依据地不适用，让负责人知道哪些设计行为仍有风险。
   - 用 UTProject(action="runs") 查本轮全量，通过 CoverageInfo 查看物理行、分支和翻转的计数。已有适用记录就复用； 缺记录或缺采集项时，检查输入和采集设置后直接调用 RunToffee()，不必等覆盖或审阅阶段先通过。旧运行只作对比。
@@ -853,9 +854,9 @@ stage:
       project: '{OUT}'
       dut: '{DUT}'
 - name: verification_review_and_summary
-  desc: 验收前逐项核对证据和遗留问题
+  desc: 验证证据总审与台账对账
   task:
-  - 对照 FG / FC / CK 复核本轮实际比较、覆盖和逐例 CASE，说明哪些结论有证据支持、哪些必验项仍有缺口。可选 RCA 只作联合排查线索。
+  - 对照 FG / FC / CK 与板块 7 台账复核本轮实际比较、覆盖、不变量与逐例 CASE，明确哪些结论有证据支撑、哪些必验项仍有缺口；可选 RCA 仅作联合排查线索。
   - 对当前工件依次调用 UTProject(action="audit", phase="groups")、UTProject(action="audit", phase="checkpoints") 和 UTProject(action="audit", phase="refine")，有输入文档时再核对 line_map，修复后期增删要求造成的引用遗漏，不把早期通过当作当前关系仍正确。
   - 按全量范围对账需求、场景矩阵、实际比较、静态候选、功能覆盖目标和已启用的原生覆盖审阅，用当前全量运行重查功能覆盖是否达标，未受影响且证据仍有效的条目直接引用，未确认依据、观察限制、必验 gap 或设施自检失败必须持续披露，登记残余不等于完成硬件验收。
   - 对本次任务启用的随机策略，复用合批后的实际节点和种子证据运行 UTProject(action="audit", phase="random")，只改审阅或更新引用时使用已发布回执。
@@ -878,11 +879,11 @@ stage:
       project: '{OUT}'
       dut: '{DUT}'
 - name: record_and_report_bugs
-  desc: 交付验证总结和每个失败用例的报告
+  desc: 验证报告交付与缺陷归档
   task:
   - 让设计人员从总报告找到每个失败用例，看到如何触发、预期是什么、实际错在哪里。让需求方看清已测范围和影响验收的遗留问题。
   - 调用 UTProject(action="scaffold") 更新工作区根 README.md 的导航和 {OUT}/docs/Report.md 的模板骨架，核对工程、规格、用例和结果路径。已有用户 README.md 时沿用原文。
-  - 当前有效完整运行的失败节点（含设施自检）逐例与 open 报告一一对账，核对 BUG 和 CASE 编号、首错及复验条件。旧轮记录保留历史原义。调用 UTProject(action="summary") 更新 {OUT}/docs/Report.md 与机器摘要，核对 CK 主表的比较进度、失败与缺口，不手写统计。
+  - 当前有效完整运行的失败节点（含设施自检）逐例与 open 报告一一对账，核对 BUG 和 CASE 编号（不同子模块/操作/失效模式保持独立 BUG 号，不粗归并）、首错及复验条件。旧轮记录保留历史原义。调用 UTProject(action="summary") 更新 {OUT}/docs/Report.md 与机器摘要，核对 CK 主表的比较进度、失败与缺口，不手写统计。
   - 《缺陷报告》写 UT 本次查到的事实，给出对应的 RTL 文件、行号和本例波形时刻；只在日志里看到的值要注明来自日志。 依据不足时，写还要查什么，并分类为 unconfirmed。第 10 节只有在有依据时才给修改建议，并注明未应用、未复验； 第 11 节分别列出修复后的预期和实测结果。
   - 对 rtl 首错，用 WaveInfo 选定本例信号、触发前后窗口和 at_time，按 guide_doc/ut_waveform.md 提交 observation_id 和 analysis，发布时自动生成波形定位链接。
   - 按 docs/bugs/issue_template.md 的题录、七行问题摘要和十三个编号章节撰写每份 CASE。首次用 UTProject(action="export_case", report="docs/bugs/open/<CASE 目录名>/report.md", markdown=...) 发布全文及 kind 为 issue，不先创建目录；已发布的只传 report 核验。核对报告从实际引脚、受验 RTL 到首错输出可追溯； 没有内部可见性时，注明证据边界。
@@ -907,7 +908,7 @@ stage:
   - '{OUT}/docs/Report.md'
   - '{OUT}/docs/delivery-summary.json'
 - name: follow_up_failed_cases
-  desc: 跟进选定的失败用例
+  desc: 失败用例复现与试修跟进
   skip: true
   task:
   - 按本次授权复现问题，需要试修时再验证候选改动。每个结论都回到原用例，便于负责人判断下一步该改设计、改测试还是补证据。

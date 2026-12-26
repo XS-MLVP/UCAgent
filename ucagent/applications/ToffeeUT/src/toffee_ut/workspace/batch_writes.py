@@ -24,11 +24,14 @@ from ..simulation.pytest_runner import configured_seed, current_run
 # Only author-maintained sections are writable; receipts, counters and CASE
 # publication remain exclusively behind their existing tools.
 COLLECTIONS = {
-    'design': {'requirements': ('id',), 'behavior_groups': ('id',), 'checkpoints': ('id',)},
-    'verification': {'scenarios': ('id',), 'behavior_matrix': ('id',)},
+    'design': {'requirements': ('id',), 'behavior_groups': ('id',), 'checkpoints': ('id',),
+               'channels': ('id',), 'objects_state': ('id',), 'operations': ('id',),
+               'hazards': ('id',), 'events': ('id',)},
+    'verification': {'checkpoints': ('id',), 'scenarios': ('id',), 'behavior_matrix': ('id',)},
     'line_map': {'sources': ('path',)},
     'static_review': {'sources': ('path',), 'candidates': ('id',)},
-    'stage_evidence': {'reviews.random.strategies': ('scenario',)},
+    'stage_evidence': {'reviews.random.strategies': ('__selector__',)},
+    'spec_ledger': {'entries': ('id',)},
     'handoff_inventory': {'items': ('id',)},
 }
 REVIEW_SECTIONS = {'reviews.' + name for name in (
@@ -95,7 +98,7 @@ class BatchWriteArgs(BaseModel):
 
     model_config = ConfigDict(extra='forbid')
     action: Literal['preview', 'apply'] = Field(default='preview', description='Preview counts and a revision token without writing, or atomically apply the same batch.')
-    kind: Literal['design', 'verification', 'line_map', 'static_review', 'stage_evidence', 'handoff_inventory'] = Field(description='Canonical artifact kind; the registered project determines its destination.')
+    kind: Literal['design', 'verification', 'line_map', 'static_review', 'stage_evidence', 'spec_ledger', 'handoff_inventory'] = Field(description='Canonical artifact kind; the registered project determines its destination.')
     updates: list[SectionUpdate] = Field(default_factory=list, description='Supported list/mapping sections to update in this document.')
     coverage: CoverageWrite | None = Field(default=None, description='For stage_evidence only: expand actual current full-run zeros and apply analyzed dispositions.')
     expected_sha256: str | None = Field(default=None, pattern=r'^(missing|[0-9a-f]{64})$', description='Required for apply: current_sha256 returned by preview, or missing for a new document.')
@@ -132,8 +135,15 @@ def _read_document(raw, kind, dut):
 
 
 def _identity(row, keys):
-    """Use canonical nonempty string identities, never list position or fuzzy names."""
-    if not isinstance(row, dict) or any(not isinstance(row.get(key), str) or not row[key].strip() for key in keys):
+    """Use canonical nonempty string identities, supporting polymorphic random strategy selectors."""
+    if not isinstance(row, dict):
+        raise ValueError(f'Each record needs nonempty identity fields: {", ".join(keys)}')
+    if keys == ('__selector__',):
+        present = [key for key in ('scenario', 'operation', 'hazard', 'tier') if key in row]
+        if len(present) != 1 or not isinstance(row[present[0]], str) or not row[present[0]].strip():
+            raise ValueError('Each random strategy needs exactly one nonempty selector: scenario, operation, hazard or tier')
+        return (present[0], row[present[0]])
+    if any(not isinstance(row.get(key), str) or not row[key].strip() for key in keys):
         raise ValueError(f'Each record needs nonempty identity fields: {", ".join(keys)}')
     return tuple(row[key] for key in keys)
 
@@ -368,6 +378,7 @@ def write_batch(workspace, project, dut, request, cfg, *, authorize):
                 'line_map': f'docs/spec/verification/{dut}-line-map.md',
                 'static_review': f'docs/reviews/{dut}-static-review.md',
                 'stage_evidence': f'docs/reviews/{dut}-stage-evidence.md',
+                'spec_ledger': f'docs/reviews/{dut}-spec-ledger.md',
                 'handoff_inventory': f'docs/reviews/{dut}-handoff-inventory.md'}[args.kind]
     path = direct_path(local_path(root, relative))
     if not path.is_relative_to(root / 'docs/spec') and not path.is_relative_to(root / 'docs/reviews'):

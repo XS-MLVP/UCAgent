@@ -12,7 +12,10 @@ from ..simulation.build_receipts import matches_native_build, native_build_recor
 from ..simulation.pytest_runner import archived_run, current_case_runs, current_run
 from ..workspace.layout import project_layout
 from ..workspace.paths import file_revision, local_path
-from ..workspace.specifications import compared_cells, contracts, coverage_targets, matrix_cells, read_spec, verification_plan
+from ..workspace.specifications import (
+    HAZARD_EXCLUDED_STATUSES, checked_contracts, compared_cells, contract_check_targets, contracts, coverage_targets,
+    epistemic_ledger, matrix_cells, read_spec, read_spec_ledger, resolve_checkpoints, verification_plan,
+)
 from ..workspace.testbench_analysis import checkpoint_links, non_verifying_cases
 from .rendering import (SUMMARY_JSON, machine_summary, render_report_template, render_summary,
                         summary_block_slice, validate_report)
@@ -134,6 +137,8 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
     if unknown_tags:
         raise ValueError(f"已执行用例引用了验证规格中未声明的场景：{unknown_tags[:12]}；请先补全场景或修正用例标签。")
     unproved = [key for key, row in requirements.items() if row["basis"] != "confirmed"]
+    allowed_freedom = [key for key, row in requirements.items()
+                       if row["basis"] == "confirmed" and row.get("epistemic") == "allowed-freedom"]
     excluded = [key for key, row in scenarios.items() if row["status"] != "active"]
     conflicts = targeted_conflicts(workspace, dut, project, checked)
     static_file = root / f"docs/reviews/{dut}-static-review.md"
@@ -160,25 +165,43 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
     if native_missing or not functional:
         problems.append("missing_per_case_native_registration")
     design = read_spec(root / layout['design_spec'], 'design', dut)
-    matrix = matrix_cells(root, dut, scenarios, design)
+    plan = read_spec(root / layout['verification_spec'], 'verification', dut)
+    checkpoint_rows, _ = resolve_checkpoints(design, plan)
+    matrix = matrix_cells(root, dut, scenarios, design, plan=plan)
+    hazard_defs = design.get("hazards") if isinstance(design.get("hazards"), list) else []
+    hazard_ids = {row["id"] for row in hazard_defs
+                  if isinstance(row, dict) and isinstance(row.get("id"), str)
+                  and row.get("status") not in HAZARD_EXCLUDED_STATUSES}
     checkpoints = {point['id']: {'requirement': point['requirement'], 'comparison': point['comparison'],
-                                 'cells': [], 'coverage': []} for point in design['checkpoints']}
+                                 'cells': [], 'coverage': []} for point in checkpoint_rows}
     for row in matrix.values():
         row['comparisons'] = {}
         point = checkpoints[row['checkpoint']]
         point['group'] = row['group']
         point['cells'].append(row['id'])
+    contract_targets = contract_check_targets(design, requirements=requirements, matrix=matrix)
+    contract_results = {key: {'kind': meta['kind'], 'required': meta['required'], 'results': {}}
+                        for key, meta in contract_targets.items()}
     unmapped = {}
     for node in functional.keys() - set(native_missing) - set(vacuous):
         case = functional[node]
         comparisons = compared_cells(matrix, case)
         for key, result in comparisons.items():
             matrix[key]['comparisons'][node] = 'UNCERTAIN' if case['status'] == 'UNCERTAIN' else result
+        for key, result in checked_contracts(contract_targets, case).items():
+            contract_results[key]['results'][node] = 'UNCERTAIN' if case['status'] == 'UNCERTAIN' else result
         # A failed assertion outside ut_check warrants review, not a fabricated cell failure.
         if (case['status'] == 'FAIL' and case['phases'].get('call', {}).get('outcome') == 'failed'
                 and 'FAIL' not in comparisons.values()):
             for scenario in case['scenarios']:
                 unmapped.setdefault(scenario, set()).add(node)
+    contract_check_gaps = []
+    for key, entry in sorted(contract_results.items()):
+        values = entry['results'].values()
+        verdict = next((v for v in ('FAIL', 'UNCERTAIN', 'PASS') if v in values), 'MISSING')
+        entry['status'] = verdict
+        if verdict == 'FAIL' or (entry['required'] and verdict == 'MISSING'):
+            contract_check_gaps.append({'id': key, 'kind': entry['kind'], 'status': verdict})
     matrix_gaps = []
     for row in matrix.values():
         if (row['status'] == 'gap' and scenarios[row['scenario']]['status'] == 'active') or (
@@ -234,6 +257,8 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
                         continue
                     item = stats[definition['name']]
                     for key, bucket in checkpoint_links(definition.get('description', '')):
+                        if key in hazard_ids:
+                            continue
                         if key not in checkpoints:
                             unknown.add(key)
                             continue
@@ -310,9 +335,9 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
                 'percent': round(100 * compared / count, 2) if count else None}
     classified = {node for issue in issues if issue["state"] == "open" for node in issue["nodeids"]}
     unclassified = sorted(set(failures) - classified)
-    if failures:
+    if failures or any(gap['status'] == 'FAIL' for gap in contract_check_gaps):
         status = "FAIL"
-    elif (problems or missing or unproved or excluded or matrix_gaps or conflicts or issue_problems
+    elif (problems or missing or unproved or excluded or matrix_gaps or contract_check_gaps or conflicts or issue_problems
           or not functional_coverage["covered"]
           or any(outcomes[key] for key in ("UNCERTAIN", "SKIP", "XFAIL"))):
         status = "INCOMPLETE"
@@ -345,9 +370,49 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
                   "native_builds": provenance_builds,
                    "raw_artifacts": sorted({f"{record['run']}/{name}" for name in
                        {*record.get("files", {}), *record.get("attachments", ()), "receipt.json", "manifest.json", "cases.json"}})}
+    external_ledger = read_spec_ledger(root, dut)
+    ledger = epistemic_ledger(requirements)
+    tier_summary = {}
+    for scenario_id, row in scenarios.items():
+        tier = row.get("tier")
+        if tier:
+            entry = tier_summary.setdefault(tier, {"scenarios": 0, "cells": 0, "PASS": 0, "FAIL": 0, "MISSING": 0})
+            entry["scenarios"] += 1
+    for cell in matrix.values():
+        tier = scenarios[cell["scenario"]].get("tier")
+        if tier and cell["status"] == "planned":
+            values = cell["comparisons"].values()
+            result = next((v for v in ("FAIL", "UNCERTAIN", "PASS") if v in values), "MISSING")
+            tier_summary[tier]["cells"] += 1
+            if result in ("PASS", "FAIL", "MISSING"):
+                tier_summary[tier][result] += 1
+    operation_summary = []
+    if isinstance(design.get("operations"), list) and design["operations"]:
+        for op in design["operations"]:
+            if not isinstance(op, dict) or not isinstance(op.get("id"), str):
+                continue
+            op_id = op["id"]
+            linked_cells = [cid for cid, crow in matrix.items() if op_id in (crow.get("operations") or ())]
+            operation_summary.append({"id": op_id, "api": op.get("api"), "cells": len(linked_cells)})
+    hazard_summary = []
+    if hazard_defs:
+        for hz in hazard_defs:
+            if not isinstance(hz, dict) or not isinstance(hz.get("id"), str):
+                continue
+            hz_id = hz["id"]
+            linked_cells = [cid for cid, crow in matrix.items() if hz_id in (crow.get("hazards") or ())]
+            hazard_summary.append({"id": hz_id, "status": hz.get("status", "active"), "cells": len(linked_cells)})
     return {"status": status, "run": checked["record"]["run"], "tests": dict(outcomes),
             "full_selection": checked["record"]["full_selection"], "problems": problems,
             "missing_scenarios": missing, "unconfirmed_requirements": unproved,
+            "allowed_freedom_requirements": allowed_freedom,
+            "epistemic_ledger": ledger,
+            "spec_ledger": external_ledger,
+            "tier_summary": tier_summary,
+            "operation_summary": operation_summary,
+            "hazard_summary": hazard_summary,
+            "contract_checks": contract_results,
+            "contract_check_gaps": contract_check_gaps,
              "scope_exclusions": excluded, "static_candidates": static_candidates, "unregistered_cases": native_missing,
              "unclassified_failures": unclassified, "failing_nodes": failures, "issues": issues,
              "matrix": matrix, "checkpoints": checkpoints, "progress": progress,
