@@ -25,6 +25,7 @@ class StartupCommands:
     def release(self):
         """Signal that a display is ready; no startup work runs on the calling UI thread."""
         self._ready.set()
+        self.host._wake.set()
 
     def start(self, commands, session, *, wait_for_display=False, interactive=False, default_model=False):
         """Submit initialization once; interactive model loops may coexist with later queries."""

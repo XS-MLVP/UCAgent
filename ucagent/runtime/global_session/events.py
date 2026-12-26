@@ -25,7 +25,7 @@ class GlobalInbox:
     RETAINED_TURNS = 20
     MAX_PENDING = 1000
 
-    def __init__(self, host, root, *, delivering=None):
+    def __init__(self, host, root, *, delivering=None, report_saved=None):
         """Restore delivery state without replaying tool actions from interrupted turns."""
         self.host, self.events = host, host.events
         self.events.identity.update(session_id=Path(root).name, agent_role="global")
@@ -44,6 +44,9 @@ class GlobalInbox:
             if item["state"] == "running":
                 item.update(state="interrupted", operation_id=None,
                             error="Controller exited during delivery; inspect task facts before continuing")
+            elif (report_saved and item["state"] == "queued" and item["event_id"] is not None
+                  and report_saved(item["event_id"], item["text"])):
+                item["state"] = "delivered"
         self.lock = threading.RLock()
         self.active = None
         self._reply = {}
@@ -91,8 +94,10 @@ class GlobalInbox:
         self._reply["text"] = joined[:2000]
         self._reply["truncated"] |= len(joined) > 2000 or row.get("truncated", False)
 
-    def submit(self, text, *, request_id=None, event_id=None, session_id=None, once=False):
-        """Append one durable request or return its existing notification delivery."""
+    def submit(self, text, *, request_id=None, event_id=None, session_id=None, once=False, report_only=False):
+        """Persist a turn or a system-only historical notice before advancing Master's cursor."""
+        if report_only and (not event_id or not event_id.startswith("notice:") or once):
+            raise ValueError("Only historical notices can be delivered directly")
         if not text.strip(): raise ValueError("Message cannot be empty")
         if len(text) > 64000: raise ValueError("Message exceeds 64000 characters")
         with self.lock:
@@ -104,13 +109,16 @@ class GlobalInbox:
                 if index.exists():
                     message_id = json.loads(index.read_text())["id"]
                     return json.loads((self.path.parent / "inbox_history/messages" / (message_id + ".json")).read_text())
-            if sum(item["state"] in {"queued", "running"} for item in self.items) >= self.MAX_PENDING:
+            pending = [item for item in self.items if item["state"] in {"queued", "running"}]
+            # A full automatic backlog must still admit one foreground request.
+            if not report_only and len(pending) >= self.MAX_PENDING and (
+                    event_id is not None or any(item["event_id"] is None for item in pending)):
                 raise InboxFull("Global inbox is full; wait for pending turns to finish")
             self.sequence += 1
             number = self.sequence
             atomic_json(self.sequence_path, {"last": number})
             item = dict(id=f"message-{number:06d}", request_id=request_id or f"request-{number:06d}", text=text,
-                        event_id=event_id, state="queued", operation_id=None, deliveries=0)
+                        event_id=event_id, state="delivered" if report_only else "queued", operation_id=None, deliveries=0)
             if session_id:
                 item["session_id"] = session_id
             if once:
@@ -132,8 +140,8 @@ class GlobalInbox:
             self.host._wake.set()
             return copy.deepcopy(item)
 
-    def tick(self):
-        """Reconcile the owned operation before submitting the next queued turn."""
+    def tick(self, *, allow_notifications=True):
+        """Finish the active operation, then prefer the oldest user turn at this boundary."""
         with self.lock:
             if self.active is not None:
                 row = self.host.operations.get(self.active["operation_id"])
@@ -157,7 +165,9 @@ class GlobalInbox:
                     return
             if self.host.snapshot()["instance"] != "ready": return
             if not self.host.startup._ready.is_set(): return
-            item = next((x for x in self.items if x["state"] == "queued"), None)
+            item = next((x for x in self.items if x["state"] == "queued" and x["event_id"] is None), None)
+            if item is None and allow_notifications:
+                item = next((x for x in self.items if x["state"] == "queued"), None)
             if item is None: return
             def action(context):
                 """Restore bounded conversation context without replaying previous tool calls."""
@@ -165,7 +175,10 @@ class GlobalInbox:
                 token = CURRENT_REQUEST.set(item["request_id"])
                 try:
                     with self.lock:
-                        earlier = copy.deepcopy(self.items[:self.items.index(item)][-self.RETAINED_TURNS:])
+                        # A user turn can overtake notifications. Never present pending work as
+                        # history or expose a later user instruction under an older request ID.
+                        earlier = [row for row in self.items[:self.items.index(item)]
+                                   if row["state"] != "queued" and row["deliveries"]][-self.RETAINED_TURNS:]
                     previous = [{"request_id": row["request_id"], "text": row["text"][:2000], "state": row["state"],
                                  "source": "notification" if row["event_id"] is not None else "user"}
                                 for row in earlier]

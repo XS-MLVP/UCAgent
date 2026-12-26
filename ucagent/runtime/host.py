@@ -416,6 +416,16 @@ class RuntimeHost:
                         self.request_shutdown("notification_storage_failure", exit_code=2)
                     else:
                         self._review_notice = request_id
+            # Input admission and operation completion both wake this supervisor. User
+            # turns need no Master poll, even while a status request is blocked.
+            sessions = getattr(self, "agent_sessions", None)
+            if getattr(sessions, "inbox", None) is not None and not self._close_requested:
+                try:
+                    sessions.dispatch_inbox()
+                except Exception as error:
+                    if not self._close_requested:
+                        self.events.append(str(error), view="system", source="global", kind="error", level="ERROR")
+                        self.request_shutdown("global_delivery_failed", exit_code=1)
             if waiting and not has_control and self.mode == "once":
                 self.task_outcome = "blocked"
                 self.request_shutdown("human_review_unavailable", exit_code=2)
