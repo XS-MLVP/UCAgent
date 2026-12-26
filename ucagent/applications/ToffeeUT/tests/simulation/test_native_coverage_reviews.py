@@ -101,7 +101,7 @@ def handoff(native_review, publish_full):
     results = project / "results"
     run = project / data["record"]["run"]
     node, = data["cases"]["cases"]
-    cases = {**data["cases"], "collection": [node], "errors": [], "collect_only": False,
+    cases = {**data["cases"], "rootdir": str(project), "collection": [node], "errors": [], "collect_only": False,
              "exitstatus": 0, "counts": {"PASS": 1}, "deselected": [], "requested_seed": data['record']['seed']}
     manifest = {**data["manifest"], "state": "committed", "coverage_complete": True,
                 "tests": cases["counts"], "pytest_exitstatus": 0}
@@ -182,13 +182,12 @@ def test_aggregate_only_vcs_gap_needs_assignment(handoff, monkeypatch, threshold
     assert decision[0] is None and '缺少当前外部依赖证据' in decision[1]
 
 
-def test_reenabled_coverage_requires_a_new_full_at_check_and_handoff(handoff, monkeypatch):
+def test_reenabled_coverage_requires_a_new_full_at_check_and_handoff(handoff, monkeypatch, publish_full):
     """Incidental counters from an optional run cannot meet a required collection policy."""
     from toffee_ut.simulation.pytest_runner import current_run
 
     monkeypatch.setattr('toffee_ut.checkers.rules.line_coverage.current_run', current_run)
-    receipt = handoff.results.parent / handoff.receipt['run'] / 'receipt.json'
-    write_json(receipt, {**handoff.receipt, 'line_coverage_required': False})
+    publish_full({**handoff.receipt, 'line_coverage_required': False})
     ok, detail = handoff.manager.stages[0].checker[0].do_check()
     assert not ok and detail['issue_kind'] == 'run_required', detail
     assert 'RunToffee()' in handoff.decision()[1]

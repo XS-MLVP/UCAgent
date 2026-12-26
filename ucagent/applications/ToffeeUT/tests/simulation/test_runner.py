@@ -544,3 +544,214 @@ def test_run_timeout_keeps_logs_but_no_current_receipt(project):
     assert (project / "ut_project" / result["run"] / "stdout.log").exists()
     assert not (project / "ut_project" / result["run"] / "_workers").exists()
     assert read_run_state(project, "ut_project", "Block")["full"] is None
+
+
+@pytest.mark.parametrize("full,missing", [(True, "cases.json"), (False, "manifest.json"), (False, "receipt.json")])
+def test_unreadable_published_nodes_keep_their_role_until_replaced(project, full, missing):
+    """Loss of an archive cannot erase an API failure or promote a selftest to API evidence."""
+    root = project / "ut_project"
+    path = root / "testbenches/block/tests/test_contract.py"
+    path.write_text('''import pytest
+@pytest.mark.api
+@pytest.mark.parametrize("payload", [1, 2])
+def test_api(payload):
+    assert payload == 1
+
+@pytest.mark.api
+@pytest.mark.selftest
+def test_other():
+    assert int("1") == 2
+''')
+    first, second, other = (path.relative_to(root).as_posix() + "::" + name
+                            for name in ("test_api[1]", "test_api[2]", "test_other"))
+    bad = run_tests(project, "Block", targets=[] if full else [second, other], seed=17)
+    assert bad["tests"]["FAIL"] == 2
+    assert run_tests(project, "Block", targets=[first], seed=17)["tests"] == {"PASS": 1}
+    artifact = root / bad["run"] / missing
+    original = artifact.read_bytes()
+    artifact.unlink()
+
+    def unresolved(seed):
+        failed = []
+        selected = [node for _, rows in current_case_runs(project, "ut_project", "Block",
+                    seed=seed, unresolved=failed) for node in rows]
+        return selected, failed
+
+    selected, failed = unresolved(17)
+    assert selected == [first]
+    assert {(r["nodeid"], r["selftest"], r["result"]) for r in failed} == {
+        (second, False, "FAIL"), (other, True, "FAIL")}
+    assert unresolved(19) == ([], [])
+    problem = audit_project(project, "Block", phase="api_tests", seed=17)
+    assert problem["error_code"] == "UT_API_EVIDENCE_UNAVAILABLE"
+    assert second in problem["error"] and other not in problem["error"]
+    artifact.write_bytes(original)
+    assert not unresolved(17)[1]
+    artifact.write_text("{}")
+    assert run_tests(project, "Block", targets=[second], seed=17)["tests"] == {"FAIL": 1}
+    assert [r["nodeid"] for r in unresolved(17)[1]] == [other]
+    assert audit_project(project, "Block", phase="api_tests", seed=17)["error_code"] == "UT_API_TESTS_INVALID"
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_api_call_receipts_track_real_signal_access_and_comparisons(project, workers, monkeypatch):
+    """Exercise the pytest adapter with XData pins, independently of native build acceptance."""
+    test = project / "ut_project/testbenches/block/tests/test_contract.py"
+    # Select the adapter fixture explicitly. The real gate also checks the native build manifest.
+    monkeypatch.setattr("toffee_ut.simulation.pytest_runner.selected_wrapper",
+                        lambda layout: {"class": "Pins", "source": str(test)})
+    test.write_text('''import pytest
+import xspcomm as xsp
+
+pytestmark = pytest.mark.api
+
+class Pins:
+    def __init__(self):
+        self.request = xsp.XData(8, xsp.XData.In)
+        self.response = xsp.XData(8, xsp.XData.Out)
+
+    def transact(self):
+        self.request.Set(1)
+        return self.response.U()
+
+    def GetCovMetrics(self):
+        return []
+
+    def GetXClock(self):
+        return None
+
+    def SetCoverage(self, path):
+        raise AssertionError("No native build in this adapter test")
+
+    def Finish(self):
+        pass
+
+@pytest.fixture
+def pins():
+    return Pins()
+
+def verify(value):
+    assert value == 0
+
+def test_helper(pins):
+    verify(pins.transact())
+
+def test_native(pins):
+    actual = pins.transact()
+    assert actual == 0
+
+def test_bad_expected(pins):
+    assert pins.transact() == 1
+
+def test_scoreboard(pins, ut_check):
+    actual = pins.transact()
+    ut_check("M1", expected=(1, 0), actual=(1, actual))
+
+def test_registered_only(pins, ut_check):
+    ut_check("M1", expected=0, actual=int("0"))
+
+def test_discarded(pins):
+    pins.transact()
+    assert int("0") == 0
+
+def test_constant(pins, ut_check):
+    pins.transact()
+    ut_check("M1", expected=0, actual=0)
+
+def test_same(pins):
+    actual = pins.transact()
+    assert actual == actual
+
+def test_ignored_result(pins):
+    def fake_response():
+        pins.transact()
+        return 0
+    assert fake_response() == 0
+
+@pytest.mark.asyncio
+async def test_async(pins, ut_check):
+    async def receive():
+        return pins.transact()
+    value = await receive()
+    ut_check("M1", expected=0, actual=value)
+
+def test_overwritten(pins):
+    actual = pins.transact()
+    actual = int("0")
+    assert actual == 0
+
+def test_derived_expected(pins):
+    actual = pins.transact()
+    expected = actual
+    assert actual == expected
+
+def test_argument(pins):
+    actual = pins.transact()
+    verify(actual)
+
+def test_sample_only(pins):
+    assert pins.response.value == 0
+
+@pytest.fixture
+def other():
+    return Pins()
+
+def test_different_instances(pins, other):
+    pins.request.Set(1)
+    assert other.response.U() == 0
+
+class Auxiliary(Pins):
+    pass
+
+@pytest.fixture
+def auxiliary():
+    return Auxiliary()
+
+def test_auxiliary(auxiliary, pins):
+    assert auxiliary.transact() == 0
+
+@pytest.mark.selftest
+def test_selftest(pins):
+    assert pins.transact() == 0
+''')
+    result = run_tests(project, "Block", workers=workers)
+    assert result["ok"], result
+    cases = current_run(project, "ut_project")["cases"]["cases"]
+    assert result["tests"] == {"PASS": 16, "FAIL": 1}
+    observed = {}
+    for node, case in cases.items():
+        evidence = case["phases"]["call"].get("native_comparison")
+        if evidence:
+            assert evidence["instance"] == case["native_duts"][0]["instance"]
+            assert evidence["drive"] < evidence["sample"] < evidence["compare"]
+            assert (evidence["input"], evidence["output"]) == ("request", "response")
+            observed[node.split("::")[-1]] = evidence["method"]
+    assert observed == {"test_native": "assert", "test_helper": "assert", "test_argument": "assert",
+                        "test_bad_expected": "assert", "test_scoreboard": "scoreboard", "test_async": "scoreboard"}
+
+
+def test_unavailable_environment_selftest_blocks_only_current_role(project):
+    """A different role and an edited test file each release the corresponding obligation."""
+    root = project / "ut_project"
+    folder = root / "testbenches/block/tests"
+    source = '''import pytest
+@pytest.mark.selftest
+@pytest.mark.{role}
+def test_setup():
+    assert int("1") == {expected}
+'''
+    for name, role, expected in (("test_good", "envcheck", 1), ("test_bad", "envcheck", 2),
+                                 ("test_other", "modelcheck", 2)):
+        path = folder / (name + ".py")
+        path.write_text(source.format(role=role, expected=expected))
+    for name in ("test_good", "test_other", "test_bad"):
+        path = folder / (name + ".py")
+        result = run_tests(project, "Block", targets=[path.relative_to(root).as_posix()], seed=17)
+        assert result["ok"]
+        if name != "test_good":
+            (root / result["run"] / "manifest.json").unlink()
+        audit = audit_project(project, "Block", phase="env_selftest", seed=17)
+        assert audit["ok"] == (name != "test_bad"), audit
+    assert "test_bad.py::test_setup" in audit["error"]
+    path.write_text(source.format(role="envcheck", expected=1))
+    assert audit_project(project, "Block", phase="env_selftest", seed=17)["ok"]

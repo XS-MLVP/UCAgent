@@ -38,7 +38,8 @@ def targeted_conflicts(workspace, dut, project, checked):
     if not full_builds or not full.get('source_after'):
         return []
     conflicts = []
-    for targeted, nodes in current_case_runs(workspace, project, dut, seed=full['seed']):
+    unresolved = []
+    for targeted, nodes in current_case_runs(workspace, project, dut, seed=full['seed'], unresolved=unresolved):
         record = targeted["record"]
         if record["run"] == full["run"] or record.get("seed") != full.get("seed"):
             continue
@@ -63,6 +64,12 @@ def targeted_conflicts(workspace, dut, project, checked):
                                   "status": case["status"], "full_run": full["run"],
                                   "full_order": full["order"], "full_status": full_case["status"],
                                   "seed": record["seed"]})
+    for row in unresolved:
+        if (row["run"] != full["run"] and cases.get(row["nodeid"], {}).get("status") == "PASS"
+                and row["result"] in (None, "FAIL", "ERROR", "XPASS", "INCOMPLETE")
+                and row["published"] > full["order"]):
+            raise ValueError(f"{row['run']} 的 {row['nodeid']} 有未核实的定向结果 {row['result']}，"
+                             "请恢复原始工件或用同一 seed 重新运行。")
     return sorted(conflicts, key=lambda row: (row["nodeid"], row["run"]))
 
 

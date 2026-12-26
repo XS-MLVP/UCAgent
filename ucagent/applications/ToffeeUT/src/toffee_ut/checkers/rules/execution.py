@@ -20,10 +20,12 @@ _RESULTS_GUIDE = "guide_doc/ut_results.md"
 _API_GUIDE = "guide_doc/ut_basic_api.md"
 
 
-def _matching_cases(ctx, *, role, selftest, exclusions=None):
+def _matching_cases(ctx, *, role, selftest, exclusions=None, unavailable=None):
     """Match both role and population, keeping excluded cases out of acceptance."""
     matched = []
-    for checked, cases in current_case_runs(ctx.workspace, ctx.project, ctx.dut, seed=ctx.seed, exclusions=exclusions):
+    unresolved = []
+    for checked, cases in current_case_runs(ctx.workspace, ctx.project, ctx.dut, seed=ctx.seed,
+                                            exclusions=exclusions, unresolved=unresolved):
         for node, case in cases.items():
             tagged = role in (case.get("roles") or ())
             if case.get("selftest") is selftest and tagged:
@@ -34,6 +36,11 @@ def _matching_cases(ctx, *, role, selftest, exclusions=None):
                 else:
                     reason = "selftest" if case["selftest"] else f"no_{role}_marker"
                 exclusions.setdefault(reason, {"run": checked["record"]["run"], "nodeid": node})
+    for entry in unresolved:
+        if "roles" not in entry or (entry["selftest"] is selftest and role in entry["roles"]):
+            if unavailable is None:
+                raise ValueError(f"{entry['run']} 的 {role} 节点 {entry['nodeid']} 无法核验，请恢复原件或定向复跑。")
+            unavailable.append({key: entry[key] for key in ("nodeid", "run", "seed", "result")})
     return matched
 
 
@@ -407,12 +414,37 @@ def _missing_api_evidence(ctx, reasons):
     )
 
 
+def _native_comparison(checked, case, wrapper):
+    """Require ordered call-phase activity bound to this case's verified DUT instance."""
+    evidence = case["phases"]["call"].get("native_comparison")
+    if not isinstance(evidence, dict) or set(evidence) != {"instance", "drive", "input", "sample", "output", "compare", "method"}:
+        return False
+    if (not all(isinstance(evidence[k], str) and evidence[k].strip() for k in ("instance", "input", "output"))
+            or not all(type(evidence[k]) is int for k in ("drive", "sample", "compare"))
+            or not 0 < evidence["drive"] < evidence["sample"] < evidence["compare"]
+            or evidence["method"] not in ("assert", "scoreboard")):
+        return False
+    return identities_match_run([identity for identity in case["native_duts"]
+                                 if isinstance(identity, dict) and identity.get("instance") == evidence["instance"]], checked, wrapper)
+
+
 def api_tests(ctx):
     """Accept API PASS, or an RTL FAIL with the established strict attribution evidence."""
     exclusions = {}
-    matched = _matching_cases(ctx, role="api", selftest=False, exclusions=exclusions)
+    unavailable = []
+    matched = _matching_cases(ctx, role="api", selftest=False, exclusions=exclusions, unavailable=unavailable)
     if not matched:
         return _missing_api_evidence(ctx, exclusions)
+    if unavailable:
+        first = unavailable[0]
+        return ctx.failure(
+            "UT_API_EVIDENCE_UNAVAILABLE",
+            f"有 {len(unavailable)} 个当前 API 节点的执行证据无法核验，首个为 "
+            f"{first['run']} 的 {first['nodeid']}（记录结果 {first['result']}）。",
+            "保留运行目录，恢复原始工件或用同一 seed 调用 RunToffee(targets=[...]) 定向复跑受影响节点。"
+            "无法确定全量节点时重新运行 RunToffee(refresh=true)，然后 Check。",
+            observed={"unavailable": unavailable[:12], "total": len(unavailable)},
+        )
     wrapper = selected_wrapper(ctx.layout)
     problems = []
     for checked, node, case in matched:
@@ -465,6 +497,13 @@ def api_tests(ctx):
             observed={"vacuous_nodes": vacuous[:12], "vacuous_total": len(vacuous)},
             expected={"body": "已执行事务与独立比较"},
         )
+    if not any(ctx.scenarios[tag]["status"] == "active" for _, _, case in matched for tag in case["scenarios"]):
+        return ctx.failure(
+            "UT_API_ACTIVE_SCENARIO_MISSING",
+            "当前 API 用例只关联了暂缓或范围外的场景，尚未验证 active 场景。",
+            f"按 {_API_GUIDE} 选择一个 active 场景，执行真实事务并用 RunToffee 定向复验后 Check。",
+            observed={"scenarios": sorted({tag for _, _, case in matched for tag in case["scenarios"]})[:12]},
+        )
     cases_by_run = {}
     for checked, node, case in matched:
         _, cases = cases_by_run.setdefault(checked['record']['run'], (checked, {}))
@@ -479,4 +518,13 @@ def api_tests(ctx):
                 observed=run_observation(checked, cases),
                 expected={"failure": "当前已归因的 RTL 失败，或无失败信用的 PASS"},
             )
+    missing = [{"nodeid": node, "run": checked["record"]["run"]} for checked, node, case in matched
+               if not _native_comparison(checked, case, wrapper)]
+    if missing:
+        return ctx.failure(
+            "UT_API_TRANSACTION_MISSING",
+            f"{missing[0]['run']} 的 {missing[0]['nodeid']} 缺少同一 DUT 在测试正文中的驱动、采样和比较证据。",
+            f"按 {_API_GUIDE} 驱动真实输入，采样响应并与独立预期比较，完成后用 RunToffee 定向复跑并 Check。",
+            observed={"nodes": missing[:12], "total": len(missing)},
+        )
     return ctx.success(cases=len(matched))

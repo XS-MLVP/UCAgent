@@ -55,10 +55,10 @@ def publish_run(workspace, run, values, *, full, build="native", seed=7, pass_=T
     rc = int(not pass_)
     phases = {n: {"outcome": "failed" if not pass_ and n == "call" else "passed", "wasxfail": None}
               for n in ("setup", "call", "teardown")}
-    cases = {node: {"status": status, "phases": phases, "selftest": False,
+    cases = {node: {"status": status, "phases": phases, "selftest": False, "roles": [],
                     "native_duts": [{"class": "DUTBlock"}]} for node in nodes}
     counts = dict(Counter(row["status"] for row in cases.values()))
-    write_json(path / "cases.json", {"cases": cases, "collection": list(nodes), "errors": [], "collect_only": False,
+    write_json(path / "cases.json", {"rootdir": str(root), "cases": cases, "collection": list(nodes), "errors": [], "collect_only": False,
                                     "deselected": [], "counts": counts, "exitstatus": rc, "requested_seed": seed})
     artifacts = [{"kind": "native", "path": str(native), "sha256": digest(native),
                   "build": {"name": "DUTBlock", "build_id": build, 'files': {str(wrapper): digest(wrapper)}}}]
@@ -75,7 +75,7 @@ def publish_run(workspace, run, values, *, full, build="native", seed=7, pass_=T
               "returncode": rc, "waveforms": {}, "extra_inputs": ["inputs/interface.md"],
               "source_after": sources,
               "files": {n: digest(path / n) for n in ("cases.json", "manifest.json")}}
-    finish_run(workspace, "ut_project", "Block", run, order, seed, dict.fromkeys(nodes, status), full=full, receipt=record)
+    finish_run(workspace, "ut_project", "Block", run, order, seed, cases, full=full, receipt=record)
     return record
 
 
@@ -672,7 +672,7 @@ def test_explicit_backend_change_does_not_reuse_different_native_build(project, 
     assert new['ok'] and new['run'] != OLD and len(calls) == 1, new
 
 
-def test_coverage_index_requires_every_selected_vcs_build(project, launch_gate):
+def test_coverage_index_requires_every_selected_vcs_build(project, launch_gate, publish_full):
     """An index-only selected VCS build remains missing even when another build is covered."""
     from toffee.coverage.rtl import from_vcs_json
     from toffee_ut.simulation.native_coverage import coverage_data
@@ -701,7 +701,7 @@ def test_coverage_index_requires_every_selected_vcs_build(project, launch_gate):
                                'files': {**first['build']['files'], str(second_input): digest(second_input)}}]
     write_json(manifest_path, manifest)
     run['files']['manifest.json'] = digest(manifest_path)
-    write_json(root / OLD / 'receipt.json', run)
+    publish_full(run)
     checked = current_run(project, 'ut_project', 'Block')
     data = coverage_data(project, 'ut_project', 'Block', checked)
     assert data['builds'] == 2 and data['line']['missing_builds'] == ['unmeasured']
@@ -711,7 +711,7 @@ def test_coverage_index_requires_every_selected_vcs_build(project, launch_gate):
 
 
 @pytest.mark.parametrize("change", ["missing", "changed", "second_dut", "untraced_gsim", 'untraced_vcs', 'same_class'])
-def test_requested_waveform_absence_and_corruption_are_distinct(project, launch_gate, native_execution, change):
+def test_requested_waveform_absence_and_corruption_are_distinct(project, launch_gate, native_execution, change, publish_full):
     """Missing requested recordings can be acquired; modified recordings remain explicit errors."""
     tool, calls, _, _, _ = launch_gate
     record = publish_run(project, OLD, {}, full=True, line_counts={10: 1})
@@ -730,7 +730,7 @@ def test_requested_waveform_absence_and_corruption_are_distinct(project, launch_
     write_json(cases, data)
     record["files"]["cases.json"] = digest(cases)
     record["waveforms"] = {relative: list(file_revision(wave))}
-    write_json(root / OLD / "receipt.json", record)
+    publish_full(record)
     if change.startswith('untraced'):
         assert tool.invoke({})['reused'] and not calls
     elif change in {'missing', 'second_dut', 'same_class'}:
@@ -742,3 +742,67 @@ def test_requested_waveform_absence_and_corruption_are_distinct(project, launch_
         wave.write_text("Modified waveform bytes.\n")
         result = tool.invoke({})
         assert not result["ok"] and "录制后被改动" in result["error"] and not calls, result
+
+
+def test_missing_targeted_failure_cannot_confirm_full_pass(project):
+    """An unreadable conflicting publication stays unresolved until a verified rerun."""
+    from toffee_ut.verification_report.summary import targeted_conflicts
+
+    publish_run(project, OLD, {"request": 1}, full=True)
+    checked = current_run(project, "ut_project", "Block", full=True)
+    publish_run(project, NEW, {"request": 1}, full=False, pass_=False)
+    (project / "ut_project" / NEW / "cases.json").unlink()
+    with pytest.raises(ValueError, match="FAIL"):
+        targeted_conflicts(project, "Block", "ut_project", checked)
+    publish_run(project, "results/retry", {"request": 1}, full=False)
+    assert targeted_conflicts(project, "Block", "ut_project", checked) == []
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_published_receipt_is_bound_to_run_index(project, full):
+    """A changed receipt with intact case files cannot serve a current selection."""
+    publish_run(project, OLD, {}, full=full)
+    path = project / "ut_project" / OLD / "receipt.json"
+    path.write_bytes(path.read_bytes() + b"\n")
+    with pytest.raises(ValueError, match="differs from the published run"):
+        current_run(project, "ut_project", "Block", full=full)
+
+
+@pytest.mark.parametrize("field", ["rootdir", "population", "receipt_digest"])
+def test_required_publication_fields(project, field):
+    """Read current data only with an explicit project identity and complete publication."""
+    from toffee_ut.simulation.pytest_runner import validate_run
+
+    record = publish_run(project, OLD, {}, full=True)
+    root = project / "ut_project"
+    if field == "rootdir":
+        path = root / OLD / "cases.json"
+        cases = json.loads(path.read_text())
+        del cases[field]
+        write_json(path, cases)
+        record["files"]["cases.json"] = digest(path)
+        with pytest.raises(ValueError, match="rootdir"):
+            validate_run(project, "ut_project", record)
+    else:
+        path = root / "results/Block-runs.json"
+        state = json.loads(path.read_text())
+        del state["full"][field]
+        write_json(path, state)
+        with pytest.raises(ValueError, match="Invalid case publication"):
+            current_run(project, "ut_project", "Block", full=True)
+
+
+@pytest.mark.parametrize("field", ["receipt_digest", "roles", "selftest"])
+def test_each_delta_requires_complete_publication(project, field):
+    """A subsequent row cannot hide incomplete or conflicting evidence for the same run."""
+    publish_run(project, OLD, {}, full=False, nodes=(NODE, NODE + "[other]"))
+    path = project / "ut_project/results/Block-runs.json"
+    state = json.loads(path.read_text())
+    row = state["delta"][f"7:{NODE}"]
+    if field == "receipt_digest":
+        row[field] = "0" * 64
+    else:
+        del row[field]
+    write_json(path, state)
+    with pytest.raises(ValueError, match="case publication"):
+        current_run(project, "ut_project", "Block", nodeid=NODE + "[other]")

@@ -55,6 +55,8 @@ Check figures, formulas and layout manually. Image-only scans require OCR. If ex
 
 The workspace-root `README.md` lists the project, specifications, tests, issue reports and run artifacts. If the root README was supplied as input, scaffolding preserves it and does not insert generated navigation into source material. The project's `docs/Report.md` is the delivery entry point, and `docs/delivery-summary.json` stores its machine-readable summary. Projects often contain many runs. Follow the current run link in `docs/Report.md` or the `run` field in `docs/delivery-summary.json`; for intermediate results, use the run ID returned by `RunToffee` rather than guessing from file timestamps.
 
+`results/<DUT>-runs.json` tracks the current full and targeted results. Each successful publication binds the receipt digest and case information. If the index is damaged, preserve the original results. Ask the operator to restore the matching index or rerun in a fresh workspace.
+
 | What to verify | Where to look in the project |
 | --- | --- |
 | Inputs, specifications, and build | `results/input_inventory.json`, `docs/spec/`, and recipes/logs under `results/build-*/` |

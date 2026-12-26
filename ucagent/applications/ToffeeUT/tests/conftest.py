@@ -1,5 +1,6 @@
 """Temporary, pure-Python contract fixtures; these tests make no hardware PASS claim."""
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -101,14 +102,17 @@ def checked_evidence(project, monkeypatch):
     phases = {phase: {"outcome": "passed", "duration": 0.01, "wasxfail": None}
                for phase in ("setup", "call", "teardown")}
     phases['call']['comparisons'] = {'M1': 'PASS'}
+    phases['call']['native_comparison'] = {"instance": "unit/dut-0", "drive": 1, "input": "request",
+                                           "sample": 2, "output": "response", "compare": 3, "method": "scoreboard"}
     native = root / "results/unit-audit-only/native/coverage.dat"
     native.parent.mkdir(parents=True, exist_ok=True)
     native.write_bytes(b"# SystemC::Coverage-3\nC '\x01f\x02inputs/Block.sv\x01l\x021\x01page\x02v_line' 1\n")
     data = {"record": {"dut": "Block", "run": "results/unit-audit-only", "full_selection": True,
                         "seed": 17, "runtime": runtime_info(), "schema_version": 3, "line_coverage_required": False,
                         "files": {}},
-            "cases": {"cases": {node: {"phases": phases, "scenarios": ["S1"], "selftest": False,
-                                       "native_duts": [{"class": "DUTBlock", "source": str(source)}], "status": "PASS"}}},
+            "cases": {"cases": {node: {"phases": phases, "scenarios": ["S1"], "selftest": False, "roles": [],
+                                       "native_duts": [{"class": "DUTBlock", "source": str(source),
+                                                        "instance": "unit/dut-0"}], "status": "PASS"}}},
              "manifest": {"functional_groups": 1, "artifacts": [{"kind": "native", "path": str(native), "sha256": digest(native),
                                          "build": {"name": "DUTBlock", "build_id": "unit-only", "files": {str(source): "unit-only"}}},
                                          {"kind": "functional", "path": str(coverage), "sha256": digest(coverage)}]}}
@@ -129,7 +133,8 @@ def publish_full(project):
             state['sequence'] += 1
             record['order'] = state['sequence']
             state['latest'] = {'run': run, 'order': record['order'], 'status': 'running'}
-        finish_run(project, 'ut_project', dut, run, record['order'], record['seed'], {}, full=True, receipt=record)
+        cases = json.loads((project / "ut_project" / run / "cases.json").read_text())["cases"]
+        finish_run(project, 'ut_project', dut, run, record['order'], record['seed'], cases, full=True, receipt=record)
 
     return publish
 

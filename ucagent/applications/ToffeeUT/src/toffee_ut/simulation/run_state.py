@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import shutil
 
-from ..workspace.paths import direct_path, local_path, write_json
+from ..workspace.paths import digest, direct_path, local_path, write_json
 
 
 _RUN_ID = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}")
@@ -28,6 +28,38 @@ def _valid_entry(row, sequence):
             and re.fullmatch(r'results/[a-zA-Z0-9][a-zA-Z0-9_.-]*', row['run']) is not None
             and isinstance(row.get('status'), str) and bool(row['status'])
             and type(row.get('order')) is int and 0 < row['order'] <= sequence)
+
+
+def case_publication(case):
+    """Retain population and verdict for obligations, never as proof of a passing test."""
+    row = {"roles": case["roles"], "selftest": case["selftest"], "result": case["status"]}
+    if not _valid_population(row):
+        raise ValueError("Invalid case population or verdict in the published run")
+    return row
+
+
+def _valid_population(row):
+    return (isinstance(row, dict) and type(row.get("selftest")) is bool
+            and isinstance(row.get("roles"), list)
+            and all(isinstance(role, str) and role for role in row["roles"])
+            and row.get("result") in ("PASS", "FAIL", "ERROR", "XPASS", "XFAIL", "SKIP", "UNCERTAIN"))
+
+
+def _valid_receipt(entry):
+    value = entry.get("receipt_digest")
+    return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) is not None
+
+
+def _valid_publication(entry, *, full):
+    """Require a complete inventory and receipt for every published selection."""
+    if entry["status"] != "complete" or not _valid_receipt(entry):
+        return False
+    if not full:
+        return _valid_population(entry)
+    population = entry.get("population")
+    return (type(entry.get("seed")) is int and isinstance(population, dict) and bool(population)
+            and all(isinstance(node, str) and node and _valid_population(case)
+                    for node, case in population.items()))
 
 
 def read_run_state(workspace, project, dut):
@@ -56,6 +88,31 @@ def read_run_state(workspace, project, dut):
                 for key, row in state[slot].items()) for slot in ('delta', 'case_attempts'))):
         raise ValueError(f"Invalid DUT run index {path}: preserve the results and ask the operator to restore "
                          "the matching index or start a fresh run in a new workspace.")
+    latest = state["latest"]
+    if ((latest and latest["status"] == "complete" and not _valid_receipt(latest))
+            or (state["full"] is not None and not _valid_publication(state["full"], full=True))
+            or any(not _valid_publication(row, full=False) for row in state["delta"].values())):
+        raise ValueError(f"Invalid case publication in {path}. Restore the matching run index.")
+    # Overlapping runs can supersede individual nodes, but all remaining
+    # nodes of a selection must still identify the same publication.
+    deltas = {}
+    for row in state["delta"].values():
+        run = row["run"]
+        identity = tuple(row[key] for key in ("order", "published", "seed", "receipt_digest"))
+        if ((state["full"] and run == state["full"]["run"])
+                or deltas.setdefault(run, identity) != identity):
+            raise ValueError(f"Conflicting case publications for {run} in {path}. Restore the matching run index.")
+    if latest and latest["status"] == "complete":
+        full = state["full"]
+        if full and full["run"] == latest["run"]:
+            published = full["order"], full["receipt_digest"]
+        elif latest["run"] in deltas:
+            order, _, _, receipt = deltas[latest["run"]]
+            published = order, receipt
+        else:
+            raise ValueError(f"Missing latest publication in {path}. Restore the matching run index.")
+        if published != (latest["order"], latest["receipt_digest"]):
+            raise ValueError(f"Conflicting latest publication in {path}. Restore the matching run index.")
     return state
 
 
@@ -75,6 +132,8 @@ def edit_run_state(workspace, project, dut):
 def finish_run(workspace, project, dut, run, order, seed, cases, *, full=False, error=None, receipt=None,
                coverage_baseline=None):
     """Publish one completed selection or mark the exact failed delta requests."""
+    if error is None and (not cases or receipt is None):
+        raise ValueError("A completed selection needs case evidence and its receipt")
     with edit_run_state(workspace, project, dut) as state:
         previous_full = state["full"]
         if coverage_baseline is not None and (previous_full is None or previous_full["run"] != coverage_baseline):
@@ -86,7 +145,9 @@ def finish_run(workspace, project, dut, run, order, seed, cases, *, full=False, 
         attempts = state["case_attempts"]
         if receipt is not None:
             root = local_path(workspace, project, allow_root=True)
-            write_json(local_path(root, run) / "receipt.json", receipt)
+            path = local_path(root, run) / "receipt.json"
+            write_json(path, receipt)
+            entry["receipt_digest"] = digest(path)
         elif error is not None:
             root = local_path(workspace, project, allow_root=True)
             folder = direct_path(local_path(root, run))
@@ -97,18 +158,21 @@ def finish_run(workspace, project, dut, run, order, seed, cases, *, full=False, 
             state["latest"] = entry
         if full and error is None:
             if state["full"] is None or order > state["full"]["order"]:
-                state["previous_full"] = previous_full
-                state["full"] = entry
+                state["previous_full"] = (None if previous_full is None else
+                                          {k: previous_full[k] for k in ("run", "status", "order")})
+                state["full"] = {**entry, "seed": seed, "population": {
+                    node: case_publication(case) for node, case in cases.items()}}
                 for key in ("delta", "case_attempts"):
                     state[key] = {identity: row for identity, row in state[key].items()
                                   if row["seed"] != seed or row["published"] >= order}
         elif not full:
-            for node, status in cases.items():
+            for node, case in cases.items():
                 # A targeted PASS for another seed must not overwrite a current failure.
                 key = f'{seed}:{node}'
                 previous = state["delta"].get(key)
                 attempt = attempts.get(key)
-                row = {**entry, "nodeid": node, "result": status, "seed": seed, "published": state["sequence"]}
+                population = case_publication(case) if error is None else {"result": None}
+                row = {**entry, "nodeid": node, **population, "seed": seed, "published": state["sequence"]}
                 if error is None:
                     if previous is None or order >= previous["order"]:
                         state["delta"][key] = row

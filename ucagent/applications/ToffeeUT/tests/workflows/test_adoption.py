@@ -1,6 +1,7 @@
 """Task adoption and explicit stage selection without constructing or running a DUT."""
 
 from copy import deepcopy
+import json
 from pathlib import Path
 import re
 
@@ -146,6 +147,12 @@ def test_selected_task_progress_follows_scope_and_only_pins_consumed_runs(projec
         return prepare(project, monkeypatch, **{**options, **overrides}).cfg.get_value('vmanager.progress_file')
 
     (project / 'ut_project/results').mkdir(exist_ok=True)
+    for name in ('first', 'second'):
+        folder = project / 'ut_project/results' / name
+        folder.mkdir()
+        (folder / 'cases.json').write_text(json.dumps({'cases': {
+            node: {'status': 'FAIL', 'roles': [], 'selftest': False}
+            for node in options['runtime_options.ut_followup_cases']}}))
     publish_full({'dut': 'Block', 'run': 'results/first', 'seed': 37})
     first = progress()
     assert progress(**{'runtime_options.ut_followup_cases': list(reversed(options['runtime_options.ut_followup_cases']))}) == first

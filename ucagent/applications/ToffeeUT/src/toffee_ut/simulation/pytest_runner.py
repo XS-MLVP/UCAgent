@@ -2,6 +2,7 @@
 
 from collections import Counter
 from datetime import datetime, timezone
+from hashlib import sha256
 from importlib import metadata
 import json
 import os
@@ -137,9 +138,10 @@ def validate_run(workspace, project, record, *, current=True, historical=False):
     # In a historical read, interpret paths from the recorded case collection as
     # identities, not as authority to access a former checkout. This does not
     # validate the current native package or grant permission to rerun it.
-    origin = Path(cases.get('rootdir', str(root)))
-    if not origin.is_absolute() or '..' in origin.parts:
+    origin = cases.get("rootdir")
+    if not isinstance(origin, str) or not Path(origin).is_absolute() or ".." in Path(origin).parts:
         raise ValueError('运行没有记录有效的项目根目录（cases.json 的 rootdir 必须是绝对路径且不含 ..）；请重新运行。')
+    origin = Path(origin)
     builds = native_build_records(manifest)
     if not historical:
         if origin != root:
@@ -191,7 +193,13 @@ def current_run(workspace, project, dut=None, *, full=False, nodeid=None, seed=N
     if entry["status"] != "complete":
         raise ValueError(f"{entry['run']} 的状态是 {entry['status']}，不是 complete；"
                          "请先查看该次尝试的日志，处理失败后再重试。")
-    checked = archived_run(workspace, project, entry["run"])
+    record = _run_record(workspace, project, entry["run"], entry["receipt_digest"])
+    checked = validate_run(workspace, project, record)
+    if full:
+        from .run_state import case_publication
+        population = {node: case_publication(case) for node, case in checked["cases"]["cases"].items()}
+        if record["seed"] != entry["seed"] or population != entry["population"]:
+            raise ValueError(f"{entry['run']}: case population differs from published selection")
     if checked['record'].get('order') != entry['order']:
         raise ValueError(f"{entry['run']}: receipt order differs from the published DUT index; preserve it and rerun.")
     if checked["record"]["dut"] != dut or (full and not checked["record"]["full_selection"]):
@@ -207,6 +215,14 @@ def current_run(workspace, project, dut=None, *, full=False, nodeid=None, seed=N
 
 def archived_run(workspace, project, run, *, current=True, historical=False):
     """Read an explicit recorded run, requiring current sources unless used as a baseline."""
+    if historical and current:
+        raise ValueError('历史读取（historical=True）不能同时校验当前输入和构建路径；请二选一。')
+    record = _run_record(workspace, project, run)
+    return validate_run(workspace, project, record, current=current, historical=historical)
+
+
+def _run_record(workspace, project, run, expected_digest=None):
+    """Read the published input snapshot independently of the result documents."""
     if not isinstance(run, str) or not re.fullmatch(r"results/[a-zA-Z0-9][a-zA-Z0-9_.-]*", run):
         raise ValueError(f"请选择一个项目内相对路径的运行目录 results/<run-id>；收到的 run={run!r} 不合规。")
     root = local_path(workspace, project, allow_root=True).resolve()
@@ -214,22 +230,24 @@ def archived_run(workspace, project, run, *, current=True, historical=False):
     receipt = local_path(folder, "receipt.json")
     if folder.resolve() != folder or receipt.is_symlink():
         raise ValueError("请通过原始路径选择运行目录和 receipt.json，不要经由符号链接访问。")
-    record = json.loads(receipt.read_text())
+    data = receipt.read_bytes()
+    if expected_digest is not None and sha256(data).hexdigest() != expected_digest:
+        raise ValueError(f"{run}/receipt.json differs from the published run")
+    record = json.loads(data)
     if not isinstance(record, dict) or record.get("run") != run:
         raise ValueError(f"运行目录 {run} 与 receipt.json 中记录的 run 不一致；"
                          "请选择匹配的目录。")
-    if historical and current:
-        raise ValueError('历史读取（historical=True）不能同时校验当前输入和构建路径；请二选一。')
-    return validate_run(workspace, project, record, current=current, historical=historical)
+    return record
 
 
 def current_case_runs(workspace, project, dut, *, nodeid=None, seed=None, state=None, sources=None, runtime=None,
-                      exclusions=None):
-    """Yield applicable cases, optionally recording one excluded example per reason.
+                      exclusions=None, unresolved=None):
+    """Yield verified cases and separately account for unreadable current publications.
 
-    Exclusions describe the selected DUT's run index, without assuming roles for unreadable cases.
+    Exclusions are bounded examples for diagnostics. Unresolved entries retain
+    every affected node, including its original role, until superseded.
     """
-    from .run_state import read_run_state
+    from .run_state import case_publication, read_run_state
 
     if state is None:
         state = read_run_state(workspace, project, dut)
@@ -252,17 +270,28 @@ def current_case_runs(workspace, project, dut, *, nodeid=None, seed=None, state=
             if exclusions is not None:
                 exclusions.setdefault("seed_mismatch", {"run": entry["run"], "seed": entry["seed"], "nodeid": node})
             continue
-        selections.setdefault(entry["run"], set()).add(node)
-        publications[entry['run']] = entry['published']
+        selections.setdefault(entry["run"], {})[node] = entry
+        publications[entry["run"]] = entry
     baseline = state["full"]
     if baseline is not None:
-        selections[baseline["run"]] = None
+        selections[baseline["run"]] = baseline["population"]
+        publications[baseline["run"]] = baseline
     credited = set()
     test_files = None
-    for run, nodes in selections.items():
+    for run, population in selections.items():
+        entry = publications[run]
+        nodes = population.keys() - credited
+        if nodeid is not None:
+            nodes &= {nodeid}
+        if seed is not None and entry["seed"] != seed:
+            if exclusions is not None:
+                exclusions.setdefault("seed_mismatch", {"run": run, "seed": entry["seed"]})
+            continue
+        affected = set()
         try:
-            checked = archived_run(workspace, project, run, current=False)
-            record = checked["record"]
+            record = _run_record(workspace, project, run, entry["receipt_digest"])
+            if record["order"] != entry["order"] or record["seed"] != entry["seed"]:
+                raise ValueError(f"{run}: receipt differs from published selection")
             if record["dut"] != dut:
                 if exclusions is not None:
                     exclusions.setdefault("dut_mismatch", {"run": run, "dut": record["dut"]})
@@ -281,39 +310,54 @@ def current_case_runs(workspace, project, dut, *, nodeid=None, seed=None, state=
                 if extra not in snapshots:
                     snapshots[extra] = source_identity(root, workspace, extra)
                 current = snapshots[extra]
-            affected = set()
             if current != record["source_after"]:
                 if test_files is None:
                     defaults = default_targets(root, project_layout(workspace, dut, project))
                     test_files = {path.relative_to(root).as_posix() for path in collect_test_files(root, defaults)
                                   if path.name not in {"conftest.py", "__init__.py"}}
-                collected_files = {node.partition("::")[0] for node in checked["cases"]["collection"]}
+                collected_files = {node.partition("::")[0] for node in population}
                 removed = collected_files - current.keys()
                 affected = case_input_changes(root, workspace, record["source_after"], current, test_files | removed)
                 if affected is None and exclusions is None:
                     continue
+            checked = validate_run(workspace, project, record, current=False)
+            cases = checked["cases"]["cases"]
+            if ((entry is baseline and cases.keys() != population.keys()) or any(
+                    node not in cases or any(population[node][k] != v
+                                             for k, v in case_publication(cases[node]).items())
+                    for node in nodes)):
+                # A conflicting index cannot prove a role exclusion or an empty selection.
+                if entry is baseline:
+                    nodes |= cases.keys() - credited
+                    if nodeid is not None:
+                        nodes &= {nodeid}
+                population = None
+                raise ValueError(f"{run}: case population differs from published selection")
         except (OSError, ValueError, KeyError, TypeError) as error:
             # An unreadable completed delta cannot be replaced with an older verdict silently.
             if exclusions is not None:
                 reason = "build_changed" if isinstance(error, RunBuildStale) else "invalid_receipt"
                 exclusions.setdefault(reason, {"run": run, "detail": str(error)[:300]})
-            if nodes is not None:
-                credited.update(nodes)
+            if affected is None or isinstance(error, RunBuildStale):
+                continue
+            for node in sorted(nodes):
+                if node.partition("::")[0] in affected:
+                    continue
+                credited.add(node)
+                if unresolved is not None:
+                    info = population[node] if population is not None else {"result": None, "published": entry.get("published")}
+                    unresolved.append({**info, "nodeid": node, "run": run, "seed": entry["seed"]})
             continue
-        cases = checked["cases"]["cases"]
-        if nodes is None and nodeid is not None:
-            nodes = {nodeid}
-        candidates = cases.keys() - credited if nodes is None else (cases.keys() & nodes) - credited
-        selected = {node for node in candidates if affected is not None and node.partition("::")[0] not in affected}
-        if exclusions is not None and "source_changed" not in exclusions and candidates != selected:
+        selected = {node for node in nodes if affected is not None and node.partition("::")[0] not in affected}
+        if exclusions is not None and "source_changed" not in exclusions and nodes != selected:
             previous = record["source_after"]
             changed = sorted(name for name in previous.keys() | current.keys() if previous.get(name) != current.get(name))
-            exclusions["source_changed"] = {"run": run, "nodeid": min(candidates - selected), "changed": changed[:6]}
+            exclusions["source_changed"] = {"run": run, "nodeid": min(nodes - selected), "changed": changed[:6]}
         if selected:
             credited.update(selected)
-            if run in publications:
+            if entry is not baseline:
                 # The selection may have started before a concurrent full, but finished after it.
-                checked['published'] = publications[run]
+                checked['published'] = entry["published"]
             yield checked, {node: cases[node] for node in sorted(selected)}
 
 
@@ -577,8 +621,7 @@ def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="",
         cases = checked["cases"]["cases"]
         if check_run_build(workspace, layout, build_options) != build:
             raise RunBuildMismatch("构建回执在运行期间发生变化，请核对当前 DUT 包后重新运行。")
-        outcomes = {node: row["status"] for node, row in cases.items()}
-        state = finish_run(workspace, project, dut, run, order, seed, outcomes, full=record["full_selection"],
+        state = finish_run(workspace, project, dut, run, order, seed, cases, full=record["full_selection"],
                            receipt=record, coverage_baseline=coverage_batch.baseline if coverage_batch is not None else None)
     except (ValueError, KeyError, TypeError, OSError, RuntimeError, ImportError) as error:
         if isinstance(error, RunBuildMismatch):

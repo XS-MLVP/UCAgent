@@ -12,10 +12,12 @@ from toffee import Scoreboard, ScoreboardMismatch
 from toffee.outcomes import case_status, phase_record
 
 from .workspace.paths import write_json
+from .simulation.native_comparison import NativeComparison
 from .simulation.vendor_coverage import vcs_arguments
 
 
 _COMPARISONS = pytest.StashKey[dict[str, str]]()
+_NATIVE_COMPARISON = pytest.StashKey[dict]()
 
 
 @pytest.fixture
@@ -139,6 +141,7 @@ class CaseEvidence:
         self.vendor_duts = {}
         self.case_instances = {}
         self.shared_instances = {}
+        self.comparison = None
 
     def _instance_ref(self, dut):
         """Hold wrappers without weakref support only until the owning fixture is released."""
@@ -230,6 +233,8 @@ class CaseEvidence:
                     previous = (self._instance_ref(value), identity, path, error_message)
                     self.waveforms[id(value)] = previous
                 _, identity, path, error_message = previous
+                if self.comparison is not None:
+                    self.comparison.register(value, identity)
                 pair = ('toffee_ut_native_dut', identity)
                 if pair not in item.user_properties:
                     item.user_properties.append(pair)
@@ -265,9 +270,12 @@ class CaseEvidence:
     def pytest_runtest_protocol(self, item):
         """Keep explicit factory registration attached to the currently executing case."""
         self.active_item = item
+        if item.get_closest_marker("api") and not item.get_closest_marker("selftest"):
+            self.comparison = NativeComparison(self.config.rootpath, self.config.option.toffee_ut_simulator)
         try:
             yield
         finally:
+            self.comparison = None
             self.active_item = None
             self.case_instances.clear()
 
@@ -285,11 +293,19 @@ class CaseEvidence:
             if item.get_closest_marker("selftest") is not None:
                 item.add_marker(pytest.mark.toffee_functional_coverage(False), append=False)
 
+    @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_call(self, item):
-        """Inspect actual fixture resources for existing suites that register automatically."""
+        """Observe API transactions only during this node's call, including factory registrations."""
         item.stash[_COMPARISONS] = {}
         for name, value in item.funcargs.items():
             self.observe_native(item, value, fixture=name, definition=_definition_for(item, name))
+        if self.comparison is None:
+            yield
+        else:
+            with self.comparison:
+                yield
+            if self.comparison.evidence:
+                item.stash[_NATIVE_COMPARISON] = self.comparison.evidence
 
     @pytest.hookimpl(hookwrapper=True, tryfirst=True)
     def pytest_runtest_teardown(self, item, nextitem):
@@ -357,6 +373,9 @@ class CaseEvidence:
         if call.when == 'call' and _COMPARISONS in item.stash:
             report.toffee_ut_comparisons = item.stash[_COMPARISONS]
             del item.stash[_COMPARISONS]
+            if _NATIVE_COMPARISON in item.stash:
+                report.toffee_ut_native_comparison = item.stash[_NATIVE_COMPARISON]
+                del item.stash[_NATIVE_COMPARISON]
         scenario_ids = []
         for marker in item.iter_markers("scenario"):
             if marker.kwargs or not marker.args or any(not isinstance(value, str) or not value for value in marker.args):
@@ -380,6 +399,8 @@ class CaseEvidence:
         phase = phase_record(report)
         if report.when == 'call' and getattr(report, 'toffee_ut_comparisons', None):
             phase['comparisons'] = report.toffee_ut_comparisons
+        if report.when == "call" and getattr(report, "toffee_ut_native_comparison", None):
+            phase["native_comparison"] = report.toffee_ut_native_comparison
         capture = {"unit": "unicode_characters", "retention": "head",
                    "limits": {"section_chars": 6000, "phase_chars": 12000, "sections": 12},
                    "sections": [], "omitted_sections": 0, "omitted_chars": 0}

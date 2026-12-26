@@ -556,3 +556,25 @@ def test_stage_context_dispatches_execution_rules(project, checked_evidence, mon
     assert result["ok"] and result["phase"] == "api_tests"
     batch = make_context(project, monkeypatch, "case_batch", [checked_evidence])
     assert execution.case_batch_items(batch) == (["S1"], ["S1"])
+
+
+def test_api_requires_active_scenario_and_observed_native_comparison(
+        project, checked_evidence, run_case, monkeypatch, contract_writer):
+    path = project / "ut_project/docs/spec/verification/Block.md"
+    plan = read_spec(path, "verification", "Block")
+    for tag, status in (("S2", "deferred"), ("S3", "out-of-domain")):
+        plan["scenarios"].append({**plan["scenarios"][0], "id": tag, "status": status, "reason": "Not scheduled"})
+    contract_writer(path, plan)
+    case, = run_case(roles=["api"], selftest=False, status="PASS").values()
+    context = make_context(project, monkeypatch, "api_tests", [checked_evidence])
+    for tags in (["S2"], ["S3"], ["S2", "S3"]):
+        case["scenarios"] = tags
+        assert context.check()["error_code"] == "UT_API_ACTIVE_SCENARIO_MISSING"
+    case["scenarios"] = ["S1", "S2"]
+    assert context.check()["ok"]
+    call = case["phases"]["call"]
+    evidence = call.pop("native_comparison")
+    assert context.check()["error_code"] == "UT_API_TRANSACTION_MISSING"
+    for override in ({"instance": "another"}, {"output": ""}, {"drive": 0}, {"sample": 1}, {"compare": 2}):
+        call["native_comparison"] = {**evidence, **override}
+        assert context.check()["error_code"] == "UT_API_TRANSACTION_MISSING"

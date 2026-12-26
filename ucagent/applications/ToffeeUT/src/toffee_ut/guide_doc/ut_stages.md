@@ -60,7 +60,7 @@ API 功能与随机阶段可接受 PASS，或保留经核验的原始 call 阶�
 manifest 构建身份；仅写 rtl 分类或登记其他 native DUT 不足以通过。角色、随机场景
 和 seed 也要逐项核对。ERROR、INCOMPLETE、未确认或缺证据的 FAIL
 不能使用此接受路径，已知设施错误须先修复；环境、模型和 Mock 自检仍须整体 PASS。
-一笔代表事务即可开始验收。所有当前有效的非自检 API 节点均须合格，不能用单个 PASS 掩盖其他失败。不要求先完成其他模板、全量回归或覆盖目标。
+一笔关联 active 场景的代表事务即可开始验收。按 `guide_doc/ut_basic_api.md` 在测试正文中驱动、采样并比较同一 DUT 的响应。所有当前有效的非自检 API 节点均须合格，不能用单个 PASS 掩盖其他失败。不要求先完成其他模板、全量回归或覆盖目标。
 
 条目较多时可按 `guide_doc/ut_batch_writing.md` 使用 `UTBatchWrite` 批量维护结构化记录；
 覆盖零点可直接从当前证据展开。Skill 不启用时也可使用，写入不替代分析和 Check。

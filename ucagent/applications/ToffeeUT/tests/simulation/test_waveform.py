@@ -523,7 +523,7 @@ def test_waveinfo_runtime_unavailable(project, waveform_input, monkeypatch):
 
 
 @pytest.mark.parametrize("waveform_input", ["vcd", "fst"], indirect=True)
-def test_repeated_local_queries_on_read_only_workspace(project, waveform_input, monkeypatch):
+def test_repeated_local_queries_on_read_only_workspace(project, waveform_input, monkeypatch, publish_full):
     """Catalog and half-open timeline stay deterministic without any writable directory."""
     checked, sample = waveform_input
     cfg = Config({"write_dirs": [], "un_write_dirs": ["ut_project"]})
@@ -541,7 +541,7 @@ def test_repeated_local_queries_on_read_only_workspace(project, waveform_input, 
             path = root / relative
             path.chmod(modes[path] & ~0o222)
             record['waveforms'][relative] = list(file_revision(path))
-        write_json(root / record['run'] / 'receipt.json', record)
+        publish_full(record)
         for p, mode in modes.items():
             if p.stat().st_mode & 0o222:
                 p.chmod(mode & ~0o222)

@@ -122,11 +122,13 @@ class UTProject(UCTool):
                 return StageCheckContext.from_config(self.workspace, self.project, self.dut, args.phase, self.cfg).check()
             if args.action == "runs":
                 state = read_run_state(self.workspace, self.project, self.dut)
+                latest = state["latest"]
                 rows = sorted(state['delta'].values(), key=lambda row: (-row['order'], row['nodeid']))
                 attempts = sorted(state['case_attempts'].values(), key=lambda row: (-row['order'], row['nodeid']))
                 return {"ok": True, "full_run": state["full"]["run"] if state["full"] else None,
                          "comparison_run": state["previous_full"]["run"] if state.get("previous_full") else None,
-                         "latest_attempt": state["latest"], "delta_count": len(rows),
+                         "latest_attempt": {k: latest[k] for k in ("run", "order", "status")} if latest else None,
+                         "delta_count": len(rows),
                          "delta": [{key: row[key] for key in ("nodeid", "run", "status", "result", "seed")}
                                    for row in rows[:30]],
                          "case_attempts": [{key: row[key] for key in ("nodeid", "run", "status", "seed")}

@@ -671,7 +671,7 @@ stage:
   desc: 在真实 DUT 上跑通一笔基本事务
   task:
   - 只选 {VERIFICATION_SPEC} 中一个 active 场景，优先复用事务 API 阶段交接的最小合法事务。其余场景、边界和矩阵补测留到分批实现。本阶段不要求全量回归或覆盖达标。
-  - 复用已有用例或只新增一个节点。按 guide_doc/ut_basic_api.md 标记 @pytest.mark.api 和 @pytest.mark.scenario，使用已登记的真实 DUT，核对接受、首个合同响应、独立预期与有界收尾。
+  - 复用已有用例或只新增一个节点。按 guide_doc/ut_basic_api.md 标记 @pytest.mark.api 和 @pytest.mark.scenario，在测试正文中驱动已登记的真实 DUT，采样同一实例的首个合同响应并与独立预期比较，核对实际接受与有界收尾。
   - 已有当前有效证据可直接核对。否则先用 RunToffee(targets=["项目相对路径::用例名"]) 定向执行，核对结果后再 Check。所有当前 API 节点都须合格，不能删标记、改成自检、放宽预期或跳过失败。
   - 输入、时序、fixture、API 或判据错误先修正，定向复验受影响节点。设施错误无法修复或证据不足时报告阻塞。验收接受 PASS 或严格归因的 RTL FAIL。
   - 正确用例稳定暴露设计违约时保留原始 FAIL。按 guide_doc/ut_stages.md 和 guide_doc/ut_results.md 用 WaveInfo 逐节点核实原波形，调用 UTProject(action="export_case", report=..., markdown=...) 发布当前 run 和 nodeid 的 CASE。

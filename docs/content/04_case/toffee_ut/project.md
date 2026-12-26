@@ -55,6 +55,8 @@ workspace/task-1@Adder@toffee-ut@ut/             # 任务工作区
 
 工作区根 `README.md` 列出工程、规格、用例、问题报告和运行结果的关键路径。若启动输入已经提供根级 README，脚手架会保留其原文，不会把生成的导航说明写进来源资料。工程内的 `docs/Report.md` 是交付入口，`docs/delivery-summary.json` 保存机器摘要。同一个工程里通常会跑很多轮测试，先从 `docs/Report.md` 的本轮运行链接或机器摘要中的 `run` 找到对应的运行目录；查中间结果则用 `RunToffee` 返回的运行 ID，不要靠文件修改时间去猜。
 
+`results/<DUT>-runs.json` 记录当前发布的全量和定向结果。每次成功发布都绑定运行回执摘要和用例信息。索引损坏时请保留原始结果，由操作员恢复匹配的索引，或在新工作区重新运行。
+
 | 想核对什么 | 在工程内查看 |
 | --- | --- |
 | 输入、规格和构建 | `results/input_inventory.json`、`docs/spec/`、`results/build-*/` 下的配方和日志 |
