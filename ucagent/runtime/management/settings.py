@@ -109,12 +109,10 @@ def submission_settings(workspace, cfg, req, workflow):
     if req["agent_role"] == "super":
         from ucagent.core.multi_agent.super_agent.contracts import load_settings
         load_settings(resolved, workspace)
-        from ucagent.runtime.management.resume import snapshot
+        from ucagent.runtime.management.resume import snapshot, validate_resume_settings
         state = snapshot(resolved, req)
         if req.get("resume_patch") is not None:
-            base = req["resume_state"]
-            if state["protected"] != base["protected"] or state["plan"] != base["plan"]:
-                raise ValueError("Business configuration changed. Restore the original inputs, stage plan and protected settings.")
+            validate_resume_settings(req["resume_state"], state)
         req["resume_state"] = state
     validate_backend_services(resolved, requested, mcp, environment=environment if client else None)
     from ucagent.core.agent.stages import validate_stage_selection
@@ -150,12 +148,12 @@ def child_launch_context(req, *, result_path=None):
             patch.update({"single.execution.loop": True, "single.execution.exit_on_completion": True})
         context["overrides"].insert(0, patch)
     if req.get("resume_patch") is not None:
-        from ucagent.runtime.management.resume import ALLOWED
-        context["clear"] = sorted(ALLOWED - req["resume_patch"].keys())
+        from ucagent.runtime.management.resume import resume_projection
+        context["clear"], inherited = resume_projection(req["resume_state"], req["resume_patch"])
         context["overrides"].extend(deepcopy(req["resume_fixed"]))
         # Config overrides reserve '@'. These values are already decoded.
         context["overrides"].append({key: value.replace("@", "@@") if isinstance(value, str) else value
-                                     for key, value in req["resume_patch"].items()})
+                                     for key, value in inherited.items()})
         context["overrides"].append({"multi.super.execution.loop_msg": None})
     identity = {"runtime_options.agent_mode": mode}
     if mode == "multi":
@@ -286,7 +284,11 @@ def _resolve_child_settings(workspace, providers, entry, req, environment):
         resolved = resolve_agent_config(cfg, req["agent_role"])
         if req.get("launch_mode") in {"docker", "docker_swarm", "k8s"}:
             req["config_mounts"] = sorted(map(str, external_configs))
-        req["settings_digest"] = renderer.input_digest()
+        pinned = None
+        if req.get("resume_patch") is not None:
+            from ucagent.runtime.management.resume import pinned_execution_settings
+            pinned = pinned_execution_settings(resolved)
+        req["settings_digest"] = renderer.input_digest(pinned=pinned)
     except (AssertionError, TypeError, ValueError, OSError, yaml.YAMLError) as error:
         raise ValueError(failure_message(error)) from error
     if entry and entry.workflow.validate_launch_settings and "workflow" in req:

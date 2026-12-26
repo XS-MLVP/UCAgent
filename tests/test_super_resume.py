@@ -75,6 +75,42 @@ def test_cli_web_effective_restart(offline_project):
     assert json.loads(path.read_text())["multi_agent"]["previous_result"]["max_parallel_subs"] == 3
 
 
+def test_cli_resume_after_master_environment_change(offline_project, monkeypatch):
+    """Reopen the persisted task and check the real offline backend's command line."""
+    root, plugin, config = offline_project
+    cfg = yaml.safe_load(config.read_text())
+    argv = cfg["common"]["agent"]["backend"]["fixture_multi"]["args"]["argv"]
+    probe = root.parent / "probe.py"
+    probe.write_text(
+        "from pathlib import Path\n"
+        "import runpy, sys\n"
+        "with Path(__file__).with_suffix('.log').open('a') as stream:\n"
+        "    print('--original' in sys.argv, '--replacement' in sys.argv, file=stream)\n"
+        "sys.argv.pop(0)\n"
+        "runpy.run_path(sys.argv[0], run_name='__main__')\n"
+    )
+    argv.insert(1, str(probe))
+    config.write_text(yaml.safe_dump(cfg))
+    monkeypatch.setenv("UC_ENV_CMD_BACKEND_EX_ARGS", "--original")
+    invoke(command(root, plugin, config, "multi"))
+    client = MasterTaskClient.discover(root)
+    [first] = client.tasks()
+    client.local("stop")
+    deadline = time.monotonic() + 20
+    while MasterTaskClient.discover(root):
+        assert time.monotonic() < deadline
+        time.sleep(.2)
+    log = probe.with_suffix(".log")
+    assert set(log.read_text().splitlines()) == {"True False"}
+    log.write_text("")
+    monkeypatch.setenv("UC_ENV_CMD_BACKEND_EX_ARGS", "--replacement")
+    invoke(command(root, plugin, config, "multi", resume=Path(first["workspace_dir"])))
+    [second] = MasterTaskClient.discover(root).tasks()
+    assert second["task_id"] == first["task_id"] and second["client_id"] != first["client_id"]
+    assert second["evidence_status"] == "accepted"
+    assert set(log.read_text().splitlines()) == {"True False"}
+
+
 def test_restart_stage_bounds_and_invalid_progress(tmp_path):
     from ucagent.runtime.management.resume import stage_choices
     path = tmp_path / ".ucagent/ucagent_info.json"
@@ -187,6 +223,121 @@ def test_resume_frozen_scope_and_full_configuration(managed, tmp_path):
         copy.write_text(invalid)
         with pytest.raises(ValueError, match="重启失败"):
             preview(config=str(copy))
+
+
+@pytest.mark.parametrize("initial", ["", "-m original@local"])
+def test_resume_inherits_private_execution_settings(managed, monkeypatch, initial):
+    """A different Master environment cannot change an existing Super or its Subs."""
+    from test_master_managed import prepare, complete
+    from ucagent.core.agent.settings import resolve_agent_config
+    from ucagent.runtime.management.settings import child_launch_context
+    from ucagent.util.config import LAUNCH_CONFIG, get_config
+
+    server, request = managed
+    monkeypatch.setenv("UC_ENV_CMD_BACKEND_EX_ARGS", initial)
+    monkeypatch.setenv("UC_ENV_CMD_BACKEND_EX_ARGS_N", "--new-only")
+    monkeypatch.setenv("UC_ENV_CMD_BACKEND_EX_ARGS_C", "--resume-only")
+    monkeypatch.setenv("OPENAI_CONTEXT_SIZE", "8192")
+    task = prepare(server, request)
+    complete(server, task)
+    body = dict(task_id=task["task_id"], expected_client_id=task["client_id"], force_stage_index=0)
+    monkeypatch.setenv("UC_ENV_CMD_BACKEND_EX_ARGS", "-m changed")
+    monkeypatch.delenv("UC_ENV_CMD_BACKEND_EX_ARGS_N")
+    monkeypatch.setenv("UC_ENV_CMD_BACKEND_EX_ARGS_C", "--changed")
+    monkeypatch.setenv("OPENAI_CONTEXT_SIZE", "16384")
+    preview = server._run_relaunch({**body, "max_subs": 3}, preview=True)
+    assert preview["max_subs"] == 3 and "--new-only" not in json.dumps(preview)
+    with pytest.raises(ValueError, match="not adjustable"):
+        server._run_relaunch({**body, "override": {"common.agent.cli_backend.extra_args": "--inject"}})
+    monkeypatch.setattr(server.management, "capacity", lambda req: False)
+    queued = server._run_relaunch({**body, "max_subs": 3})
+    assert queued["task_id"] == body["task_id"] and queued["client_id"] != body["expected_client_id"]
+    req = queued["waiting_request"]
+    token = LAUNCH_CONFIG.set(child_launch_context(req))
+    try:
+        cfg = get_config(req["config"], auto_config=False)
+    finally:
+        LAUNCH_CONFIG.reset(token)
+    for scope in ("super", "sub"):
+        agent = resolve_agent_config(cfg, scope).agent
+        assert agent.cli_backend.extra_args == initial
+        assert agent.cli_backend.extra_new_args == "--new-only"
+        assert agent.cli_backend.extra_resume_args == "--resume-only"
+        assert agent.cli_backend.context_size == agent.conversation_summary.model_context_size == 8192
+
+
+def test_resume_verifies_recorded_defaults(managed, monkeypatch):
+    """A saved digest can prove an omitted default, never an unknown argument."""
+    from test_master_managed import prepare, complete
+
+    server, request = managed
+    key = "common.agent.cli_backend.extra_args"
+    monkeypatch.setenv("UC_ENV_CMD_BACKEND_EX_ARGS", "")
+    task = prepare(server, request)
+    complete(server, task)
+    state = task["cli_args_structured"]["resume_state"]
+    state["values"].pop(key, None)
+    body = dict(task_id=task["task_id"], expected_client_id=task["client_id"], force_stage_index=0)
+    monkeypatch.setenv("UC_ENV_CMD_BACKEND_EX_ARGS", "-m changed")
+    assert server._run_relaunch(body, preview=True)["task_id"] == task["task_id"]
+    state["unchanged"][key] = "0" * 64
+    with pytest.raises(ValueError, match="cli_backend.extra_args"):
+        server._run_relaunch(body, preview=True)
+
+
+def test_resume_keeps_role_arguments_and_rejects_explicit_replacement(managed, monkeypatch):
+    """File edits cannot inject new role arguments or change fixed ones on reload."""
+    from test_master_managed import prepare, complete
+
+    server, request = managed
+    path = Path(request["config"])
+    cfg = yaml.safe_load(path.read_text())
+    cfg["multi"] = {
+        "super": {"agent": {"cli_backend": {"extra_args": ""}}},
+        "sub": {"agent": {"cli_backend": {"extra_args": "-m sub"}}},
+    }
+    path.write_text(yaml.safe_dump(cfg))
+    task = prepare(server, request)
+    complete(server, task)
+    body = dict(task_id=task["task_id"], expected_client_id=task["client_id"], force_stage_index=0)
+    assert server._run_relaunch({**body, "reload_config": True}, preview=True)["task_id"] == task["task_id"]
+    cfg["multi"]["super"]["agent"]["cli_backend"] = {"extra_args": "-m new", "extra_new_args": "--new"}
+    cfg["multi"]["sub"]["agent"] = {"rate_limiter": {"enabled": True}}
+    path.write_text(yaml.safe_dump(cfg))
+    for option in ({"reload_config": True}, {"config": str(path)}):
+        with pytest.raises(ValueError, match="not adjustable"):
+            server._run_relaunch({**body, **option}, preview=True)
+    monkeypatch.setattr(server.management, "capacity", lambda req: False)
+    queued = server._run_relaunch(body)
+    saved = queued["waiting_request"]["resume_state"]["values"]
+    assert saved["multi.super.agent.cli_backend.extra_args"] == ""
+    assert saved["multi.sub.agent.cli_backend.extra_args"] == "-m sub"
+    assert "multi.super.agent.cli_backend.extra_new_args" not in saved
+    assert "multi.sub.agent.rate_limiter.enabled" not in saved
+
+
+def test_resume_pins_verified_settings_through_dispatch(managed, monkeypatch):
+    """A value confirmed by its saved digest at admission must reach the worker."""
+    from test_master_managed import prepare, complete
+    from ucagent.runtime.management.settings import check_execution_settings, child_launch_context
+
+    server, request = managed
+    monkeypatch.setenv("UC_ENV_CMD_BACKEND_EX_ARGS", "-m original")
+    task = prepare(server, request)
+    complete(server, task)
+    key = "common.agent.cli_backend.extra_args"
+    task["cli_args_structured"]["resume_state"]["values"].pop(key)
+    monkeypatch.setattr(server.management, "capacity", lambda req: False)
+    queued = server._run_relaunch(dict(task_id=task["task_id"], expected_client_id=task["client_id"], force_stage_index=0))
+    req = queued["waiting_request"]
+    monkeypatch.setenv("UC_ENV_CMD_BACKEND_EX_ARGS", "-m changed")
+    check_execution_settings(queued["workspace_dir"], server.cfg, req, dispatch=True)
+    assert any(layer.get(key) == "-m original" for layer in child_launch_context(req)["overrides"])
+    # The same change in a non-inherited YAML input must still block dispatch.
+    with Path(request["config"]).open("a") as stream:
+        stream.write('logging: {enabled: true}\n')
+    with pytest.raises(ValueError, match="changed while queued"):
+        check_execution_settings(queued["workspace_dir"], server.cfg, req, dispatch=True)
 
 
 def test_restart_retry_cannot_add_an_override(managed, monkeypatch):

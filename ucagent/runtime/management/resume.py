@@ -12,7 +12,7 @@ from pydantic import Field
 
 import yaml
 
-from ucagent.core.agent.settings import launch_settings, resolve_agent_config, scope_declarations
+from ucagent.core.agent.settings import AgentSettings, launch_settings, resolve_agent_config, scope_declarations
 from ucagent.core.agent.stages import stage_plan_digest
 from ucagent.core.task.contracts import StageReceipt, StrictContract
 from ucagent.core.task.result import validate_accepted_stages
@@ -36,10 +36,56 @@ _AGENT_FIELDS = {"backend.key_name", "model_type", "connection.model_name", "cal
                  "loop_settings.retry_delay_start", "loop_settings.retry_delay_end", "loop_settings.loop_alive_time"}
 _AGENT_FIELDS.update(f"{provider}.{field}" for provider in ("openai", "anthropic", "google_genai")
                      for field in ("model_name", "temperature", "max_tokens", "top_p"))
+_SCOPES = ("common.agent", "multi.super.agent", "multi.sub.agent")
 ALLOWED = set(FIELDS.values()) | {
-    f"{scope}.agent.{field}" for scope in ("common", "multi.super", "multi.sub") for field in _AGENT_FIELDS
-    if scope != "multi.sub" or not field.startswith("loop_settings.")
+    f"{scope}.{field}" for scope in _SCOPES for field in _AGENT_FIELDS
+    if scope != "multi.sub.agent" or not field.startswith("loop_settings.")
 }
+
+# Inheritance and edit permission are independent. Keep fixed execution values in
+# private launch material and in the protected digest. Never replay credentials,
+# endpoint definitions or arbitrary backend/plugin configuration as overrides.
+_DEFAULTS = flatten_config_values(AgentSettings().model_dump(include={
+    "cli_backend", "session", "conversation_summary", "rate_limiter",
+    "tool_block_log_count", "tool_block_log_min_interval", "tool_block_log_max_interval",
+}))
+_FIXED = {f"{scope}.{field}" for scope in _SCOPES for field in (
+    *_DEFAULTS, "openai.api_mode", "openai.reasoning_effort", "openai.responses_probe_timeout"
+)} - ALLOWED
+_INHERITED = ALLOWED | _FIXED
+
+
+def _fingerprinted(key):
+    return not any(part in key.lower() for part in ("api_key", "password", "secret", "token", "credential"))
+
+
+def resume_projection(state, patch):
+    """Replay the verified snapshot on admission, dispatch and worker startup."""
+    inherited = {**state["values"], **patch}
+    # A field may only have a digest. Use the schema default if proven, otherwise
+    # validate the resolved input and pin it in the new snapshot before queueing.
+    for scope in _SCOPES:
+        for field, default in _DEFAULTS.items():
+            key = f"{scope}.{field}"
+            if key not in inherited and state["unchanged"].get(key) == _digest(default):
+                inherited[key] = default
+    # A newly declared role override must not shadow the original common value.
+    absent = {key for key in _FIXED if _fingerprinted(key) and key not in state["unchanged"]}
+    return sorted((ALLOWED - inherited.keys()) | absent), inherited
+
+
+def pinned_execution_settings(cfg):
+    """Compare queued restarts using the execution values that the worker will inherit."""
+    return {key: cfg.get_value(key) for key in _INHERITED}
+
+
+def validate_resume_settings(base, current):
+    """Reject drift before replacing an execution, without exposing private arguments."""
+    changed = sorted(key for key in _FIXED if base["unchanged"].get(key) != current["unchanged"].get(key))
+    if changed:
+        raise ValueError("Restore the original execution settings before resuming: " + ", ".join(changed))
+    if current["protected"] != base["protected"] or current["plan"] != base["plan"]:
+        raise ValueError("Business configuration changed. Restore the original inputs, stage plan and protected settings.")
 
 
 def _digest(data):
@@ -48,7 +94,8 @@ def _digest(data):
 
 def _merge_settings(patch, layer):
     """A new connection model supersedes older native names in that scope only."""
-    for scope in ("common.agent.", "multi.super.agent.", "multi.sub.agent."):
+    for path in _SCOPES:
+        scope = path + "."
         model = layer.get(scope + "connection.model_name")
         if model:
             for provider in ("openai", layer.get(scope + "model_type", patch.get(scope + "model_type"))):
@@ -61,8 +108,8 @@ def _merge_settings(patch, layer):
 def snapshot(cfg, req):
     """Pin reusable execution settings, keeping credentials and generated execution data out."""
     values = flatten_config_values(cfg.as_dict())
-    patch = {}
-    for scope in ("common.agent", "multi.super.agent", "multi.sub.agent"):
+    patch = {key: value for key, value in values.items() if key in _FIXED}
+    for scope in _SCOPES:
         for layer in scope_declarations(cfg, scope):
             fields = flatten_config_values(layer["values"], scope)
             _merge_settings(patch, {k: v for k, v in fields.items() if k in ALLOWED})
@@ -78,11 +125,10 @@ def snapshot(cfg, req):
                  "stage.", "mission.prompt.")
     locked = {k: v for k, v in values.items() if k not in ALLOWED and not k.startswith(transient)
               and k not in {"stage", "include", "seed", "runtime_options.agent_model_enabled"}
-              and not (v == {} and any(field.startswith(k + ".") for field in ALLOWED))}
-    # Compare repeated declarations without persisting their plaintext (credentials included).
+              and not (v == {} and any(field.startswith(k + ".") for field in _INHERITED))}
+    # Compare repeated declarations without publishing private values or fingerprinting secrets.
     unchanged = {k: _digest(v) for k, v in values.items() if k not in ALLOWED and not k.startswith(
-        ("agent.", "agent_run.", "_temp_cfg.")) and not any(
-            part in k.lower() for part in ("api_key", "password", "secret", "token", "credential"))}
+        ("agent.", "agent_run.", "_temp_cfg.")) and _fingerprinted(k)}
     output = req.get("client_launch", {}).get("task_options", {}).get("output") or req.get("output")
     public = {name: patch[path] for name, path in FIELDS.items() if path in patch}
     client = req.get("client_launch", {})
@@ -126,7 +172,9 @@ def public_settings(state):
     values = snapshot.values
     permission = "runtime_options.agent_model_enabled"
     public = snapshot.public.model_dump()
-    if (values.keys() - ALLOWED - {permission} or type(values.get(permission)) is not bool
+    if (values.keys() - _INHERITED - {permission} or type(values.get(permission)) is not bool
+            or any(_fingerprinted(key) and snapshot.unchanged.get(key) != _digest(values[key])
+                   for key in values.keys() & _FIXED)
             or any(path not in values or type(values[path]) is not type(public[name])
                    or values[path] != public[name]
                    for name, path in FIELDS.items() if name in {"max_subs", "loop", "exit_on_completion", "embed_tools"})):
@@ -213,7 +261,12 @@ def _validate_changes(changes):
 
 def _changed(fields, state):
     """Accept redundant declarations of the same immutable value without applying them."""
-    return {k: v for k, v in fields.items() if k in ALLOWED or state["unchanged"].get(k) != _digest(v)}
+    def recorded(key):
+        if key in _FIXED and key in state["values"]:
+            return _digest(state["values"][key])
+        return state["unchanged"].get(key)
+
+    return {k: v for k, v in fields.items() if k in ALLOWED or recorded(k) != _digest(v)}
 
 
 def prepare_resume(body, original, workspace, environment):
@@ -278,7 +331,7 @@ def prepare_resume(body, original, workspace, environment):
     config = body.pop("config", None)
     if errors:
         raise ValueError(" / ".join(sorted(errors)))
-    patch = deepcopy(state["values"])
+    patch = {k: v for k, v in state["values"].items() if k in ALLOWED}
     source = saved.get("resume_config") or saved.get("config")
     if config or reload:
         source = config or source
@@ -296,10 +349,11 @@ def prepare_resume(body, original, workspace, environment):
             raise ValueError("Invalid configuration file. Check its YAML and references.") from exc
         supplied = flatten_config_values(overlay.as_dict())
         # Re-reading the original source is also checked against the resolved protected digest.
-        if source != saved.get("config"):
-            invalid = sorted(_changed(supplied, state).keys() - ALLOWED)
-            if invalid:
-                raise ValueError("Configuration fields are not adjustable: " + ", ".join(invalid))
+        invalid = _changed(supplied, state).keys() - ALLOWED
+        if source == saved.get("config"):
+            invalid &= _FIXED
+        if invalid:
+            raise ValueError("Configuration fields are not adjustable: " + ", ".join(sorted(invalid)))
         supplied = {k: v for k, v in supplied.items() if k in ALLOWED and v != patch.get(k)}
         if errors := _validate_changes(supplied):
             raise ValueError(" / ".join(sorted(errors)))
