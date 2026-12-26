@@ -154,7 +154,7 @@ When a child is selected via `sub_workspace`, file operations stay confined to t
 
 Viewing stage artifacts, historical files, and diffs is read-only and does not sync history, create commits, or run Checkers:
 
-- Explicit `sync_history=true` is only allowed for the live current stage, not when inspecting a saved snapshot of a child workspace (a snapshot only reflects the state when it was captured, and the child Agent may still be running).
+- Read the current file with `GET /api/stage/{index}/file_current?file_path=…`. Use `POST /api/stage/{index}/file_current/sync?file_path=…` to sync history for the live current stage. Saved child workspace snapshots are read-only.
 - Deleting a file from the working directory leaves its existing stage commits readable; if history is unavailable, the endpoint reports that explicitly.
 
 ## 5. Recovery Scope

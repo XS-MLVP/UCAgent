@@ -278,9 +278,10 @@ for (const saved of [null, '[0,1,2,3]', '[]']) {
 
 test('Super and Sub navigation stays within workflow dashboards', () => {
   const tree=fs.readFileSync(path.join(server,'static/share/agents.js'),'utf8');
-  assert.match(tree,/api\/local-actors\//);
+  assert.ok(tree.includes("base+'api/local-actors/'+[data.client_id,row.sub_id,row.sub_attempt].map(encodeURIComponent)"));
+  assert.ok(tree.includes("link(label,'/task/history/?'+new URLSearchParams("));
   assert.match(tree,/runtime\/guide-sub/);
-  assert.doesNotMatch(tree+masterHtml,/api\/session\/actors|api\/global|open-global/);
+  assert.ok(tree.includes("new URLSearchParams({expected_client_id:owner,guide_sub:child,attempt})"));
 });
 
 test('Sub guidance keeps Tab navigation and cannot enter runtime chat mode', () => {

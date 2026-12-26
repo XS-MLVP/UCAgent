@@ -432,9 +432,14 @@ def test_real_process_pause_recovery_keeps_super_alive(process_fixture):
                     operator.request("GET", mount.replace(run["client_id"], "stale") + "api/files")
             finally:
                 assert web.stop()[0]
-            for path in ("/", "/complete/", "/api/session/history/", "/api/session/actors/child/run/-/0/"):
+            # Global serves session data, while each Super owns its workflow and Sub dashboards.
+            for path in ("/", "/complete/"):
                 with pytest.raises(ValueError, match="404"):
                     project.transport.request("GET", path)
+            with pytest.raises(RequestError, match="409"):
+                project.transport.request("GET", f"/api/local-actors/{run['client_id']}/child/1/")
+            with pytest.raises(RequestError, match="409"):
+                project.request("session/actor", task_id=run["task_id"], client_id="stale")
             assert project.initial_snapshot(run["task_id"])["client_id"] == run["client_id"]
             snapshot = view.snapshot()
             issue = snapshot["recovery"]["issue"]

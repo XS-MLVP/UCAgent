@@ -28,6 +28,27 @@ def api(tmp_path):
     assert host.wait(3)["instance"] == "closed"
 
 
+def test_stage_file_read_and_explicit_sync(api, monkeypatch):
+    client, host, _ = api
+    calls = []
+
+    def sync(path, index, sync_history=False):
+        calls.append((path, index, sync_history))
+        return {"content": "saved"}
+
+    monkeypatch.setattr(host.controller, "stage_cfile_content", sync)
+    path = "/api/stage/0/file_current"
+    params = {"file_path": "out/example.txt"}
+    assert client.get(path, params=params).status_code == 200
+    for method, target in ((client.get, path), (client.post, path + "/sync")):
+        assert method(target, params={**params, "unexpected": "1"}).status_code == 400
+        assert method(target, params={"file_path": ["a", "b"]}).status_code == 400
+    assert calls == [("out/example.txt", 0, False)]
+    calls.clear()
+    assert client.post(path + "/sync", params=params).json()["data"] == {"content": "saved"}
+    assert calls == [("out/example.txt", 0, True)]
+
+
 def test_submission_status_and_cancellation_follow_real_operation(api):
     """Acceptance has an ID; cancellation completes only through the worker."""
     client, host, runtime = api

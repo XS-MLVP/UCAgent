@@ -67,6 +67,13 @@ def register_stage_routes(app, control, views, _request_workspace, _strip_ansi, 
         data = views.stage_file(_request_workspace(request), index, file_path, current=False)
         return {"status": "ok", "data": data}
 
+    def validate_file_query(request: Request):
+        """Reject ambiguous file reads and writes before selecting the workspace."""
+        allowed = {"file_path", "sub_workspace", "expected_client_id", "actor", "attempt"}
+        for name in request.query_params:
+            if name not in allowed or len(request.query_params.getlist(name)) != 1:
+                raise HTTPException(400, f"Unknown or repeated stage file parameter: {name}")
+
     @app.get("/api/stage/{index}/file_current", summary="Get file content from a stage")
     def get_stage_file_current(
         request: Request,
@@ -74,8 +81,7 @@ def register_stage_routes(app, control, views, _request_workspace, _strip_ansi, 
         file_path: str = Query(..., description="Path to the file in the stage"),
     ):
         """Read the selected stage without creating a history checkpoint."""
-        if "sync_history" in request.query_params:
-            raise HTTPException(400, "Use POST file_current/sync to synchronize stage history")
+        validate_file_query(request)
         data = views.stage_file(_request_workspace(request), index, file_path, current=True)
         return {"status": "ok", "data": data}
 
@@ -114,6 +120,7 @@ def register_stage_routes(app, control, views, _request_workspace, _strip_ansi, 
     @app.post("/api/stage/{index}/file_current/sync", summary="Synchronize stage history and read the diff")
     def sync_stage_file(request: Request, index: int, file_path: str):
         """Synchronize only the operator-selected workspace on an explicit write."""
+        validate_file_query(request)
         target = _request_workspace(request)
         if target.is_sub:
             data = control.workspace_queries.stage_file(

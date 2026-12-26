@@ -108,14 +108,28 @@ def test_master_uses_only_its_management_root(web_master, tmp_path, monkeypatch)
     write_workspace_identity(root, "global")
     server._discover_singles()
     assert not server._tasks and not server._workspaces
-    assert client.get("/projects/").status_code == 404
-    assert client.get("/api/projects").status_code == 404
-    assert client.post("/api/projects", json={"workspace": str(foreign)}).status_code == 404
-    assert client.post("/api/projects/any/start", json={}).status_code == 404
-    assert "Projects" not in client.get("/").text
+    assert 'href="/launch/"' in client.get("/").text
+    assert client.get("/api/workspaces").json()["workspaces"] == []
     with pytest.raises(ValueError):
         server._resolve_relaunch_target(sub_workspace=foreign.name)
     assert not server._workspaces
+
+
+def test_registration_validates_current_heartbeat_before_updating(web_master):
+    server, client = web_master
+    payload = {"id": "child", "client_exit": False, "terminal_api": {"port": 8123},
+               "web_console": {"enabled": False, "port": 8124}}
+    assert client.post("/api/register", json=payload).is_success
+    for invalid in ({"unknown": True}, {"client_exit": 1}, {"force": "false"},
+                    {"terminal_api": []}, {"web_console": {"enabled": 1}}, {"meta": []},
+                    {"current_stage_index": "bad"}, {"total_stage_count": False},
+                    {"exited_at": "bad"}, {"is_mission_complete": "false"}):
+        assert client.post("/api/register", json={**payload, **invalid}).status_code == 400
+    assert client.post("/api/register", json={"id": "child"}).is_success
+    agent = server._agents["child"]
+    assert agent["client_exit"] is False
+    assert agent["web_console"]["enabled"] is False
+    assert agent["terminal_api"]["port"] == 8123 and agent["terminal_api"]["enabled"] is True
 
 
 def stopped_cli_single(root):

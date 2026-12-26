@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ucagent.core.locales import RESUME_FAILURE
+from ucagent.core.task.contracts import StrictContract
 from ucagent.core.configuration.resolver import web_options
 from ucagent.runtime.task_queue import WAITING_TASK_STATUS
 from ucagent.runtime.task_contracts import StaleExecution, TaskNotFound, TaskUnavailable, task_controls
@@ -23,6 +24,7 @@ import tempfile
 from typing import Any, Dict, Literal, Optional
 from urllib.parse import quote, urlencode
 from fastapi import WebSocketException
+from pydantic import Field, FiniteFloat, ValidationError
 from ucagent.util.log import warning
 from ucagent.util.timing import slow
 from ucagent.util.workspace_archive import WorkspaceArchiveError
@@ -57,6 +59,36 @@ from ucagent.interfaces.server.api_master.common import (
     _sync_reported_service_tcp_url,
     _task_logs_for_display,
 )
+
+
+class _Registration(StrictContract):
+    """Validate the heartbeat envelope before updating the managed agent."""
+
+    id: str
+    host: str = ""
+    version: str = ""
+    force: bool = False
+    client_exit: bool = False
+    exited_at: FiniteFloat | None = None
+    exit_reason: str = ""
+    cmd_api_tcp: str = ""
+    cmd_api_sock: str = ""
+    cmd_api_password: str | None = None
+    web_console: dict = Field(default_factory=dict)
+    terminal_api: dict = Field(default_factory=dict)
+    task_list: dict | None = None
+    current_stage_index: int = Field(default=-1, ge=-1)
+    total_stage_count: int = Field(default=0, ge=0)
+    is_mission_complete: bool = False
+    current_stage_name: str = ""
+    mcp_running: bool = False
+    is_break: bool = False
+    last_cmd: str = ""
+    run_time: str = ""
+    meta: dict = Field(default_factory=dict)
+    extra: dict = Field(default_factory=dict)
+    display_snapshot: dict | None = None
+    sub_updates: dict | None = None
 
 
 class RoutesMixin:
@@ -298,11 +330,15 @@ class RoutesMixin:
                     pwd.encode("utf-8"), password.encode("utf-8"))):
                 raise WebSocketException(code=1008, reason="Authentication required")
 
-        def _fix_tcp_url(url: str, client_ip: str) -> str:
-            return _fix_reported_tcp_url(url, client_ip)
-
-        def _sync_service_tcp_url(service: Dict[str, Any], client_ip: str) -> Dict[str, Any]:
-            return _sync_reported_service_tcp_url(service, client_ip)
+        def reported_service(name, body, existing, client_ip):
+            if name not in body:
+                return _copy_jsonable(existing.get(name, {}))
+            service = _sync_reported_service_tcp_url(body[name], client_ip)
+            service.setdefault("enabled", bool(service.get("tcp_url") or service.get("base_url_internal")
+                                               or service.get("port")))
+            if type(service["enabled"]) is not bool:
+                raise HTTPException(400, f"{name}.enabled must be a boolean")
+            return service
 
         class StopTaskBody(BaseModel):
             force: bool = False
@@ -401,38 +437,12 @@ class RoutesMixin:
             record_type = raw_record_type.strip()
             data_key = raw_data_key.strip()
             payload = body["payload"]
-            launch_order = []
-            if (
-                record_type.lower() == "launch"
-                and isinstance(payload, dict)
-                and isinstance(payload.get("task_list"), list)
-            ):
-                task_list = payload["task_list"]
-                item_count = len(task_list)
-                for index, task in enumerate(task_list):
-                    if isinstance(task, dict):
-                        task_label = (
-                            task.get("task_name")
-                            or task.get("dut_name")
-                            or f"task-{index + 1}"
-                        )
-                    else:
-                        task_label = task
-                    launch_order.append(str(task_label))
-            elif isinstance(payload, (list, dict)):
-                item_count = len(payload)
-            else:
-                item_count = 0 if payload is None else 1
+            item_count = len(payload) if isinstance(payload, (list, dict)) else int(payload is not None)
             stage_name = str(source.get("stage_name") or "").strip()
-            launch_summary = (
-                f" launch_order={json.dumps(launch_order, ensure_ascii=False)}"
-                if launch_order
-                else ""
-            )
             _master_log(
                 f"Record report received agent='{agent_id}' type='{record_type}' "
                 f"data_key='{data_key or '-'}' stage='{stage_name or '-'}' items={item_count} "
-                f"schema_version={schema_version}{launch_summary}"
+                f"schema_version={schema_version}"
             )
             return {
                 "status": "ok",
@@ -521,13 +531,18 @@ class RoutesMixin:
 
         @app.post("/api/register", summary="Register or heartbeat", dependencies=[Depends(_check_access_key)])
         def register(body: Dict[str, Any] = Body(default_factory=dict), request: Request = None):
-            agent_id = str(body.get("id") or "").strip()
+            try:
+                heartbeat = _Registration.model_validate(body)
+            except ValidationError as error:
+                # A heartbeat can contain credentials. Report field names only.
+                fields = sorted({str(issue["loc"][0]) for issue in error.errors(include_input=False)})
+                raise HTTPException(400, "Invalid registration fields: " + ", ".join(fields)) from None
+            agent_id = heartbeat.id.strip()
             if not agent_id:
                 raise HTTPException(status_code=400, detail="'id' must not be empty")
-
             client_ip = request.client.host if request.client else ""
-            is_force = bool(body.get("force"))
-            is_client_exit = bool(body.get("client_exit") or body.get("exit"))
+            is_force = heartbeat.force
+            is_client_exit = heartbeat.client_exit
             now = _now()
             with self._agents_lock, self.store.db.lock:
                 if not is_force and agent_id in self._removed:
@@ -535,11 +550,8 @@ class RoutesMixin:
 
                 existing = self._agents.get(agent_id, {})
                 is_new = not existing
-                try:
-                    reported_exited_at = float(body.get("exited_at")) if body.get("exited_at") not in (None, "") else now
-                except (TypeError, ValueError):
-                    reported_exited_at = now
-                exit_reason = str(body.get("exit_reason") or ("quit" if is_client_exit else "")).strip()
+                reported_exited_at = now if heartbeat.exited_at is None else heartbeat.exited_at
+                exit_reason = (heartbeat.exit_reason or ("quit" if is_client_exit else "")).strip()
                 client_exit = True if is_client_exit else (False if is_force else bool(existing.get("client_exit")))
                 exited_at = (
                     reported_exited_at
@@ -551,87 +563,31 @@ class RoutesMixin:
                     if is_client_exit
                     else ("" if not client_exit else existing.get("exit_reason", ""))
                 )
-                tcp_url = _fix_tcp_url(str(body.get("cmd_api_tcp") or ""), client_ip)
-                current_stage_index = int(body["current_stage_index"]) if body.get("current_stage_index") is not None else -1
-                total_stage_count = int(body.get("total_stage_count", 0) or 0)
-                raw_meta = body.get("meta")
-                meta = _copy_jsonable(raw_meta) if isinstance(raw_meta, dict) else _copy_jsonable(existing.get("meta", {}))
-
-                # Normalize web_console field
-                raw_web_console = body.get("web_console")
-                web_console = {}
-                if isinstance(raw_web_console, str) and raw_web_console.strip():
-                    # If web_console is a string (address), convert to object
-                    fixed_web_console_url = _fix_tcp_url(raw_web_console.strip(), client_ip)
-                    web_console = {
-                        "enabled": True,
-                        "tcp_url": fixed_web_console_url,
-                        "host": fixed_web_console_url.strip().split(":")[0] if ":" in fixed_web_console_url else fixed_web_console_url.strip(),
-                        "port": int(fixed_web_console_url.strip().split(":")[1]) if ":" in fixed_web_console_url else 8000
-                    }
-                elif isinstance(raw_web_console, dict):
-                    web_console = _sync_service_tcp_url(raw_web_console, client_ip)
-                    # Ensure enabled field exists
-                    if "enabled" not in web_console:
-                        web_console["enabled"] = bool(web_console.get("tcp_url") or web_console.get("base_url_internal") or web_console.get("port"))
-                    # Ensure at least one address field exists
-                    if web_console.get("host") and web_console.get("port") and not web_console.get("tcp_url"):
-                        web_console["tcp_url"] = f"{web_console['host']}:{web_console['port']}"
-                else:
-                    # Use existing if no new data
-                    web_console = _copy_jsonable(existing.get("web_console", {}))
-
-                # Normalize terminal_api field
-                raw_terminal_api = body.get("terminal_api")
-                terminal_api = {}
-                if isinstance(raw_terminal_api, str) and raw_terminal_api.strip():
-                    # If terminal_api is a string (address), convert to object
-                    fixed_terminal_url = _fix_tcp_url(raw_terminal_api.strip(), client_ip)
-                    terminal_api = {
-                        "enabled": True,
-                        "tcp_url": fixed_terminal_url,
-                        "host": fixed_terminal_url.strip().split(":")[0] if ":" in fixed_terminal_url else fixed_terminal_url.strip(),
-                        "port": int(fixed_terminal_url.strip().split(":")[1]) if ":" in fixed_terminal_url else 8818
-                    }
-                elif isinstance(raw_terminal_api, dict):
-                    terminal_api = _sync_service_tcp_url(raw_terminal_api, client_ip)
-                    # Ensure enabled field exists
-                    if "enabled" not in terminal_api:
-                        terminal_api["enabled"] = bool(terminal_api.get("tcp_url") or terminal_api.get("base_url_internal") or terminal_api.get("port"))
-                    # Ensure at least one address field exists
-                    if terminal_api.get("host") and terminal_api.get("port") and not terminal_api.get("tcp_url"):
-                        terminal_api["tcp_url"] = f"{terminal_api['host']}:{terminal_api['port']}"
-                else:
-                    # Use existing if no new data
-                    terminal_api = _copy_jsonable(existing.get("terminal_api", {}))
+                tcp_url = _fix_reported_tcp_url(heartbeat.cmd_api_tcp, client_ip)
+                current_stage_index = heartbeat.current_stage_index
+                total_stage_count = heartbeat.total_stage_count
 
                 registration = {
                     "id": agent_id,
-                    "host": str(body.get("host") or "") or existing.get("host", ""),
-                    "version": str(body.get("version") or "") or existing.get("version", ""),
+                    "host": heartbeat.host or existing.get("host", ""),
+                    "version": heartbeat.version or existing.get("version", ""),
                     "cmd_api_tcp": tcp_url or existing.get("cmd_api_tcp", ""),
-                    "cmd_api_sock": str(body.get("cmd_api_sock") or "") or existing.get("cmd_api_sock", ""),
-                    "cmd_api_password": str(body.get("cmd_api_password") or ""),
-                    "web_console": web_console,
-                    "terminal_api": terminal_api,
-                    "task_list": body.get("task_list") if body.get("task_list") is not None else existing.get("task_list"),
+                    "cmd_api_sock": heartbeat.cmd_api_sock or existing.get("cmd_api_sock", ""),
+                    "cmd_api_password": heartbeat.cmd_api_password or "",
+                    "web_console": reported_service("web_console", body, existing, client_ip),
+                    "terminal_api": reported_service("terminal_api", body, existing, client_ip),
+                    "task_list": heartbeat.task_list if heartbeat.task_list is not None else existing.get("task_list"),
                     "current_stage_index": current_stage_index if current_stage_index >= 0 else existing.get("current_stage_index", -1),
                     "total_stage_count": total_stage_count if total_stage_count > 0 else existing.get("total_stage_count", 0),
-                    "is_mission_complete": bool(body.get("is_mission_complete")),
-                    "current_stage_name": str(body.get("current_stage_name") or "") or existing.get("current_stage_name", ""),
-                    "mcp_running": bool(body.get("mcp_running")),
-                    "is_break": bool(body.get("is_break")),
-                    "last_cmd": str(body.get("last_cmd") or "") or existing.get("last_cmd", ""),
-                    "run_time": str(body.get("run_time") or "") or existing.get("run_time", ""),
-                    "meta": meta,
-                    "extra": body.get("extra") or existing.get("extra", {}),
-                    "last_launch_task_id": str(
-                        body.get("launch_task_id")
-                        or body.get("task_id")
-                        or existing.get("last_launch_task_id")
-                        or existing.get("launch_task_id")
-                        or ""
-                    ).strip(),
+                    "is_mission_complete": heartbeat.is_mission_complete,
+                    "current_stage_name": heartbeat.current_stage_name or existing.get("current_stage_name", ""),
+                    "mcp_running": heartbeat.mcp_running,
+                    "is_break": heartbeat.is_break,
+                    "last_cmd": heartbeat.last_cmd or existing.get("last_cmd", ""),
+                    "run_time": heartbeat.run_time or existing.get("run_time", ""),
+                    "meta": _copy_jsonable(body.get("meta", existing.get("meta", {}))),
+                    "extra": body.get("extra", existing.get("extra", {})),
+                    "last_launch_task_id": existing.get("last_launch_task_id", ""),
                     "client_exit": client_exit,
                     "exited_at": exited_at,
                     "exit_reason": exit_reason_value,
@@ -640,7 +596,7 @@ class RoutesMixin:
                 }
                 try:
                     display_revision, sub_cursor, confirm = self.management.register_agent(
-                        registration, body.get("display_snapshot"), body.get("sub_updates"),
+                        registration, heartbeat.display_snapshot, heartbeat.sub_updates,
                         managed=request.state.managed_client == agent_id, ready=bool(tcp_url and not client_exit))
                 except StaleExecution as error:
                     raise HTTPException(409, str(error)) from error

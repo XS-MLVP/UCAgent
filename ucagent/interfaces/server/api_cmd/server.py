@@ -45,6 +45,7 @@ class ControlApiServer:
     GET  /api/stage/{index}/task       - Get task detail from a stage
     GET  /api/stage/{index}/file       - Get file content from a stage  (?file_path=...)
     GET  /api/stage/{index}/file_current - Get current stage file content (?file_path=...)
+    POST /api/stage/{index}/file_current/sync - Sync live stage history and read the diff (?file_path=...)
     GET  /api/workspace_git_status     - Workspace Git modified/untracked files (?sub_workspace=...)
     GET  /api/workspace_git_file       - Workspace Git file content and diff (?file_path=...)
     GET  /api/events                   - Message and Console output with independent incremental cursors
