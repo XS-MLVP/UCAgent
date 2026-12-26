@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -16,7 +17,8 @@ from typing import Any
 
 import yaml
 
-from ucagent import Checker, runtime_progress_path
+from ucagent import Checker
+from ..workflow_child_supervisor.core import observed_progress
 from uuid import uuid4
 
 from ..runtime_contract import (MAIN_SPEC, completed_progress, concrete_file, input_types, registered_specs, registrations,
@@ -664,7 +666,7 @@ class WorkflowMinimalInitChecker(WorkflowBuildConfigChecker):
                 result["message"] = "minimal workflow smoke run failed"
                 return False, result
             try:
-                state = json.loads(Path(runtime_progress_path(root)).read_text(encoding="utf-8"))
+                state = observed_progress(root, observer)
             except (OSError, ValueError) as exc:
                 return False, {"error": f"Smoke run evidence unavailable: {exc}"}
             if (not isinstance(state, dict) or state.get("observer_id") != observer
@@ -2352,23 +2354,42 @@ def validate_runtime_contract(root: Path) -> tuple[bool, dict[str, Any]]:
     missing_overview = missing_guide_sections(root, "guide_doc/overview.md", allow_scaffold=True)
     missing_makefile = []
     for line in [
-        "check_target:", "prepare_input:", "prepare_runtime:", "check_input:",
+        "check_target:", "prepare_input:", "check_input:",
         "check_example:", "run:", "tmux:", "SMOKE_TARGET ?=",
-        "make run TARGET=$(TARGET)", "GENERATED_TOOLS_CMD", "--ex-tools", "RUNTIME_DUT :=", "WORKFLOW_WORKSPACE ?=",
+        "make run TARGET=$(TARGET)", "GENERATED_TOOLS_CMD", "--ex-tools", "WORKFLOW_WORKSPACE ?=",
     ]:
         if line not in makefile:
             missing_makefile.append(line)
     runtime_input_errors = [
         marker
         for marker in (
-            'runtime="$(RUNTIME_DUT)"',
-            'touch "$$runtime/__init__.py"',
-            '"$(WORKFLOW_WORKSPACE)" $(TARGET)',
             'ucagent.interfaces.cli.automatic',
             '--output $(OUT)',
         )
         if marker not in makefile
     ]
+    for target in ("run", "run_inc", "run_tui", "run_inc_tui", "smoke"):
+        recipe = re.search(rf"^{target}:[ \t]*prepare_input[ \t]*\n(?:\t[^\n]*\n?)+", makefile.replace("\\\n", " "), re.M | re.S)
+        try:
+            if not recipe:
+                raise ValueError("missing recipe")
+            invocation = recipe.group().split("$(UCAGENT) ", 1)[1].split(";", 1)[0]
+            args = shlex.split(invocation)
+            automatic = target in {"run", "run_inc", "smoke"}
+            if automatic:
+                if "ucagent.interfaces.cli.automatic" not in recipe.group() or args[:1] != ["--"]:
+                    raise ValueError("expected the automatic supervisor and command separator")
+                args = args[1:]
+            config = "./config/inc.yaml" if target.startswith("run_inc") else "./config.yaml"
+            if (args[:2] != ["run", "$(WORKFLOW_WORKSPACE)"]
+                    or args[args.index("--config") + 1] != config
+                    or (not automatic and args[args.index("--ui") + 1] != "tui")
+                    or args[args.index("--root") + 1] != "$(WORKFLOW_WORKSPACE)"
+                    or args[args.index("--dut") + 1] != "$(TARGET)"
+                    or json.loads(args[args.index("--prepare") + 1]) != {"project_layout": True}):
+                raise ValueError("expected the managed project, TARGET and project layout")
+        except (IndexError, ValueError) as error:
+            runtime_input_errors.append(f"{target}: {error}")
     test_tools_recipe = ""
     if "test_tools:" in makefile:
         test_tools_recipe = makefile.split("test_tools:", 1)[1].split("\n\n", 1)[0]

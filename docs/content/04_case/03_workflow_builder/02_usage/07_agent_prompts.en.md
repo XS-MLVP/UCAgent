@@ -112,7 +112,7 @@ Expand into tmux intervention strategy:
 1. Check variables and existing processes.
 2. `make check` must pass first.
 3. Create a tmux session and run any user-supplied environment commands.
-4. Use a manual target with no auto-loop. Template targets `run_tui` and `run_inc_tui` start from scratch with `--no-history`. Use a launch that keeps progress if you need to take over a saved stage.
+4. Start make run_tui TARGET=<TARGET> for a new task. Record the task ID and directory reported by Master.
 5. Confirm that MCP is listening. The template supplies only the port option; start the listener separately in the TUI (see section 8.3).
 6. Connect to the actual MCP port. Call `RoleInfo` first, then use `Status` and `CurrentTips` for the current status and task.
 7. The external Agent executes stage tasks directly instead of letting the internal Agent auto-loop.
@@ -193,7 +193,7 @@ Any forced command returning non-zero means the conclusion must be failure.
 
 ### 3.14 `No Historical Rerun`
 
-Restart with the most recent explicit strategy, but ensure the final UCAgent command includes `--no-history`. It does not mean deleting business output; do not execute `rm -rf` without authorization. If there is no explicit strategy recently, default to supervision strategy, but explain this choice before startup.
+Keep the task directory and execution ID with the report. Attach to a live task before deciding to restart it.
 
 ### 3.15 `Check Artifacts`
 
@@ -277,7 +277,7 @@ Read specifically when encountering concrete issues:
 In this phase, read UCAgent only, do not modify source code, and do not start the child workflow.
 
 Read in order:
-1. Definitions and passing locations of --loop, --loop-msg, --ui tui, --no-history, --mcp full,
+1. Definitions and passing locations of --loop, --loop-msg, --ui tui, --root, --mcp full,
    --mcp-port, --config, --output, --guide-doc-path in ucagent/interfaces/cli/arguments.py.
 2. Config loading and template_overwrite in ucagent/core/agent/configuration.py; tool registration,
    stage manager assembly, and progress loading in ucagent/core/agent/construction.py.
@@ -293,7 +293,7 @@ Produce a framework understanding summary, answering:
 - How are reference_files marked as read?
 - Does output_files check only existence or also content?
 - What Checker return value increases fail_count?
-- What problem does --no-history solve, and what cannot it solve?
+- How does run differ from resume when allocating a task and reading progress?
 - Who drives the Agent in --loop mode versus no-loop mode?
 - Is write_dirs/un_write_dirs a general file tool restriction or a system sandbox for all Python code?
 - What can MCP RoleInfo obtain, and why must it be called before intervention?
@@ -306,7 +306,7 @@ Do not provide generic summaries; provide source code paths and key class/functi
 1. Do not treat `reference_files` as ordinary prompt text. UCAgent tracks whether they are read via the read file tool.
 2. Do not equate the existence of `output_files` with correct artifacts; business semantics are still guaranteed by Checkers or specialized tests.
 3. Do not consider `write_dirs` as an OS-level security boundary; it primarily constrains UCAgent's general file tools.
-4. Do not assume `--no-history` clears business output; it only affects UCAgent history recovery.
+4. Creating a task preserves previous task outputs. Never assume that the source has been cleaned.
 5. Do not judge path equivalence by string appearance. Confirm whether UCAgent normalizes paths at the corresponding location.
 6. Do not equate TUI exit with all stages passing; still check the progress file selected by `progress_file` in `.ucagent/runtime_config.json` and actual command return codes.
 
@@ -480,7 +480,7 @@ After stopping:
 - Read the corresponding tool, Checker, spec, configuration, fixture, and UCAgent framework related source code.
 - If the user requests a repair, fix the root cause in CHILD_WORKFLOW and add positive and negative unit tests.
 - Run make check and the affected unit tests; the commands must return 0.
-- Restart only if the user asks to rerun. Use --no-history for a fresh run.
+- Rerun only when requested. Preserve the previous task directory for comparison.
 
 After the process ends, do not rely solely on TUI. Verify the progress file selected by `progress_file` in `.ucagent/runtime_config.json`, formal output, Checker results, and Make command return codes.
 ```
@@ -527,7 +527,7 @@ This time, the tmux intervention strategy is adopted. The target is the sub-work
 3. Use the environment setup defined by the child Makefile and any user-supplied ENV_COMMANDS.
 4. Use the TUI/MCP entry without --loop and --loop-msg according to the sub-workflow Makefile.
    Common targets are make run_tui TARGET=<TARGET>, but the Makefile must be read first to confirm.
-5. Check whether to keep saved progress. The template's run_tui starts with --no-history.
+5. For a running task use ucagent attach TASK --root DIR. For a stopped one check ucagent resume TASK --root DIR --preview.
 6. Start the MCP listener and confirm the actual port as shown below.
 7. After MCP access, call RoleInfo first to obtain the role and system prompt.
 8. Then call Status and CurrentTips to confirm the current stage, reference_files, output_files, Checker, and fail_count.
@@ -683,7 +683,7 @@ Verify:
 - Controlled environment blocks do not overwrite user manual content.
 - The workflow Makefile sources its own ucagent_setup.sh and calls its ucagent_env and proxy_on functions.
 - UCAGENT_HOME, virtual environment, PYTHONPATH, TARGET, OUT, and workspace are passed correctly.
-- The template's run and run_inc are non-TUI auto-loop targets; run_tui and run_inc_tui are manual TUI targets with --no-history.
+- Verify run and run_inc use a noninteractive loop. Check run_tui and run_inc_tui open a TUI for a new numbered task.
 - A port option does not start an MCP listener. Before taking over, check the actual address and available tools.
 - Commands using tee truly propagate underlying exit codes.
 - clean only removes allowed temporary areas; it does not delete input, output, res, or evaluation records.

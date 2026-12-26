@@ -9,6 +9,8 @@ from typing import Any
 
 import yaml
 
+from ..runtime_contract import TASK_DIRECTORY
+
 
 PARTIAL_FORBIDDEN_PREFIXES = (
     "tools",
@@ -114,6 +116,8 @@ def is_release_runtime_artifact(
 ) -> bool:
     """Return whether a package file violates the shared release-cleanliness policy."""
     rel = Path(relative_path).as_posix()
+    if TASK_DIRECTORY.match(rel):
+        return True
     if rel == ".workflow/local/environment.yaml" or rel.startswith(".workflow/local/"):
         return True
     parts = Path(rel).parts

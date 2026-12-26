@@ -43,7 +43,7 @@
 
 ## 文件权限
 
-Builder 的 `run` 会在运行和退出时恢复 `.ucagent/history/` 的用户写权限；增量入口则会在启动和退出时恢复 `workflow/` 的用户写权限。增量部署器会先备份旧内容，再原子替换正式文件。流程运行期间不要用其他编辑器去改这些文件。
+Master 为每个任务单独保存历史。增量部署器会先备份旧内容，再原子替换获批的文件。运行期间避免并发修改这些文件。
 
 ## 公开与内部文件
 
@@ -61,4 +61,4 @@ Builder 的 `run` 会在运行和退出时恢复 `.ucagent/history/` 的用户�
 | `eval/incremental_report.json` | 增量工作流 | 阅读修复状态 |
 | `eval/applied_changes.json` | 部署器 | 阅读和版本操作 |
 
-手动编辑这些文件很容易破坏 revision、文件指纹和审计记录。先停止 Builder 和子任务。在 Builder 目录下执行 `make clean` 时，命令会用 `flock` 检查构建工作区是否被占用，拒绝通过符号链接清理工作区或 `tmp/`。清理会删掉构建工作区的 `.ucagent/`、生成的 `workflow/` 及其他临时目录，保留 `input/`、`wfgen/`、`eval/`、`res/`、`tmp/inc_runs/`——它和生成工作流自带的 `make clean` 不是一回事。
+手动编辑可能破坏 revision、文件指纹和审计记录。Builder 的 `make clean` 仅清理未受管的准备目录，保留 `input/`、`wfgen/`、`eval/`、`res/` 和 `tmp/inc_runs/`。它拒绝正在使用的目录、符号链接、编号任务及包含 Master 数据库的目录。删除受管任务前先核对编号和历史，使用 `ucagent delete TASK --root DIR`。

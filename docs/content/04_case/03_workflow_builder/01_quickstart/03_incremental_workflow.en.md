@@ -1,22 +1,24 @@
 
 # Start Incremental Workflow
 
+The examples use task-1 for the build and task-2 for incremental work. Substitute the directories printed by Master. Select the stopped build task for evaluation.
+
 Incremental maintenance handles findings and suggestions with a current, explicit approval. Run the following commands from `examples/workflow_builder/`. Approve any new suggestion before it can enter a repair run.
 
 ## 1. Approve or Add Suggestions
 
 ```bash
-make WS="$HOME/work/ucagent_tasks/docx/workspace" eval-list
-make WS="$HOME/work/ucagent_tasks/docx/workspace" eval-suggest \
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" eval-list
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" eval-suggest \
   TITLE='Supplement DOCX font fallback explanation' \
   DESCRIPTION='User documentation should explain alternative strategies when the Linux environment lacks specified fonts'
-make WS="$HOME/work/ucagent_tasks/docx/workspace" eval-list
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" eval-list
 ```
 
 Copy the item's full `review_id` from `eval-list` and substitute it below. Findings have a report prefix such as `flow/` or `tools/`; user suggestions have the `user/` prefix:
 
 ```bash
-make WS="$HOME/work/ucagent_tasks/docx/workspace" eval-approve \
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" eval-approve \
   ID='user/<suggestion-id>' \
   REASON='Allow adding font fallback instructions to the generated workflow documentation and running documentation checks'
 ```
@@ -26,11 +28,11 @@ The approval reason should state what may be modified and how the change will be
 ## 2. Start Incremental Process
 
 ```bash
-make WS="$HOME/work/ucagent_tasks/docx/workspace" run_inc \
-  RUN_EXTRA='--no-history --override vmanager.progress_file=incremental.json'
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" run_inc \
+  RUN_EXTRA='--override vmanager.progress_file=incremental.json'
 ```
 
-Each `run_inc` invocation assigns a new run ID and saves the manifest, candidates, evidence and status under `tmp/inc_runs/<run-id>/`. A new ID does not reset UCAgent stage progress. The command above uses `--no-history` to start at the first stage and writes progress to `.ucagent/incremental.json`, keeping it separate from the default progress file. Running the command again starts a new repair run.
+Incremental execution copies the selected baseline into a new numbered task. Verify workflow/ and eval/ under that new directory.
 
 ![Incremental Workflow Running Interface](../resource/incremental_workflow_running.png)
 
@@ -41,7 +43,7 @@ The incremental workflow maps the generated workflow, then stages and edits cand
 To check the generated workflow yourself, run:
 
 ```bash
-cd ~/work/ucagent_tasks/docx/workspace/workflow
+cd ~/work/ucagent_tasks/docx/workspace/task-2@workflow_inc@ucagent@yaml/workflow
 make check
 make check_example
 ```

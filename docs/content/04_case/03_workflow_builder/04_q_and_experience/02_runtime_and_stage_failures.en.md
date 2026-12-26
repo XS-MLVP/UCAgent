@@ -10,7 +10,7 @@
 
 ## Restored Old Phases
 
-Parent `make run` resumes progress from `.ucagent/` by default, whereas parent `run_cli` and generated `run_tui`/`run_inc_tui` pass `--no-history`. Because parent evaluation targets recreate `.ucagent/`, never run them in the same workspace alongside an active build. When resuming a build, keep `WS`, `OUT`, and `run` consistent and verify the restored stage first; keep evaluation inputs and candidates in a separate workspace when preserving build progress.
+Use `run` to create a numbered task. To continue saved work, use `ucagent resume TASK --root DIR`. Progress and output belong to the numbered task directory.
 
 ## First Phase Fails Multiple Times
 

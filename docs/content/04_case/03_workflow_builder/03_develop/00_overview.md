@@ -55,7 +55,7 @@
 
 ## 从命令到源码的入口地图
 
-根 Makefile 的 `run`、`run_eval_*` 和 `run_inc` 都在业务构建工作区中启动 UCAgent，分别加载 Workflow Builder 根目录的 `config.yaml`、评估配置和 `inc.yaml`。这些 YAML 将 `applications` 设为空列表 `applications: []`，通过 `ex_tools` 注册本例工具。Makefile 负责准备工作区、复制公共输入、设置 `PYTHONPATH` 并传递 TUI/loop 参数；主 `run` 还会启动历史权限守护。母工作流默认用 `OUT=wfgen` 保存中间规格快照，避免把包含历史目录的工作区根直接当作快照来源。构建、评估和增量入口都在工作区根下使用初次构建创建的 `workflow/`。
+根 Makefile 的 `run` 将输入交给 Master，在编号任务中使用 `config.yaml` 启动构建。默认 `OUT=wfgen`，生成项目位于该任务的 `workflow/`。将 `WS` 指向构建任务后，`run_eval_*` 使用评估 YAML 在隔离副本中运行，`run_inc` 使用 `inc.yaml` 启动同一管理根下的新任务。各配置通过 `applications: []` 声明自定义阶段，通过 `ex_tools` 注册工具。
 
 关键入口可以按下表定位：
 

@@ -22,7 +22,7 @@ If it keeps happening right after reading a specific file, that file is usually 
 
 ## `config.yaml` and `Makefile` appearing locked
 
-Run `stat` on both the target file and its parent directory, and check if another process is writing to the workspace. Parent `make run` guards permissions under `.ucagent/history`, while `make run_inc`/`run_inc_cli` restore owner write permission on `workflow/` on entry and exit. Because deployment replaces targets via a same-directory temp file, the parent directory still needs to be writable. Capture the exact failing path and command error before assuming permissions are broken.
+Run `stat` on the target file and its parent in the numbered task directory. Check for concurrent writers. Atomic replacement requires a writable parent directory. Record the exact path and error for the operator.
 
 ## Browser profile lock warning
 

@@ -32,7 +32,7 @@ docx/                       # 本例的业务根目录
 
 ## 四步阅读顺序
 
-1. [启动 run 构建工作流](01_build_workflow.md)：准备 DOCX 需求并生成 `workspace/workflow/`。
+1. [启动 run 构建工作流](01_build_workflow.md)：准备 DOCX 需求并生成 `workspace/task-1@workflow@ucagent@yaml/workflow/`。
 2. [启动评估工作流](02_evaluate_workflow.md)：分别审查工具、Checker、流程和环境。
 3. [启动增量工作流](03_incremental_workflow.md)：只处理已批准问题和用户建议。
 4. [使用构建与评估控制台](04_console.md)：阅读报告、批量审批、查看构建设计和版本。
@@ -64,7 +64,7 @@ Builder 的 `setup.py` 把本机配置保存到 `.workflow_builder/local.mk`，�
 
 走完这组文档后，可以核对以下几项：
 
-- `~/work/ucagent_tasks/docx/workspace/workflow/` 已生成，里面包含配置、工具、Checker、GuideDoc、用户文档和环境脚本。
+- `~/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml/workflow/` 已生成，里面包含配置、工具、Checker、GuideDoc、用户文档和环境脚本。
 - 构建过程由实际 Agent 跑通并经过 Checker 验证，不是靠人工手写业务产物凑出来的。
 - `eval/` 中保存了按评估类型分类的结构化报告，关键问题可以在控制台里审批。
 - 增量流程有独立的 run id、候选目录和历史版本，修复后确定性检查能够通过。
@@ -87,14 +87,14 @@ LibreOffice、字体等业务依赖在运行业务工作流前按生成工作流
 
 ## 本案例的两层输入
 
-以下路径都以业务根目录 `~/work/ucagent_tasks/docx/` 为起点。第一层输入是给 Workflow Builder 看的构建需求，放在 `input/`；第二层是生成后的工作流将来要处理的业务目标，放在 `workspace/workflow/input/<TARGET>/`。构建样例会被转成生成工作流的 `input/example/`，构建前不要手动去建整个 `workflow/`。
+以下路径都以业务根目录 `~/work/ucagent_tasks/docx/` 为起点。第一层输入是给 Workflow Builder 看的构建需求，放在 `input/`；第二层是生成后的工作流将来要处理的业务目标，放在 `workspace/task-1@workflow@ucagent@yaml/workflow/input/<TARGET>/`。构建样例会被转成生成工作流的 `input/example/`，构建前不要手动去建整个 `workflow/`。
 
 | 时刻 | 用户准备 | Agent 生成 |
 | --- | --- | --- |
 | 构建前 | `input/guide.md`、`input/test_input/` | 无 |
-| 构建中 | 审查需求和 TUI | `workspace/wfgen/`、`workspace/workflow/` |
-| 业务运行前 | 配置生成工作流；使用 `example`，或创建 `workspace/workflow/input/<TARGET>/` | 无 |
-| 业务运行后 | 审查结果 | `workspace/workflow/output/<TARGET>/`（默认输出根目录） |
+| 构建中 | 审查需求和 TUI | `workspace/task-1@workflow@ucagent@yaml/wfgen/`、`workspace/task-1@workflow@ucagent@yaml/workflow/` |
+| 业务运行前 | 配置生成工作流；使用 `example`，或创建 `workspace/task-1@workflow@ucagent@yaml/workflow/input/<TARGET>/` | 无 |
+| 业务运行后 | 审查结果 | `workspace/task-1@workflow@ucagent@yaml/workflow/task-N@<TARGET>@ucagent@yaml/output/<TARGET>/`（默认输出根目录） |
 
 ## 建议保留的运行记录
 
@@ -102,4 +102,4 @@ LibreOffice、字体等业务依赖在运行业务工作流前按生成工作流
 
 ## 快速启动不代表跳过验收
 
-进入 `~/work/ucagent_tasks/docx/workspace/workflow`，首次使用时先运行 `make configure`。生成工作流的 `.workflow/local/environment.yaml` 与 Builder 的 `.workflow_builder/local.mk` 分开保存。接着按[构建后的检查](01_build_workflow.md#6-构建结束后的检查)依次执行 `make configure-check`、`make check` 和 `make check_example`。真跑完整业务时，Checker 还会重新打开生成的 DOCX，校验文档结构和报告。
+进入 `~/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml/workflow`，首次使用时先运行 `make configure`。生成工作流的 `.workflow/local/environment.yaml` 与 Builder 的 `.workflow_builder/local.mk` 分开保存。接着按[构建后的检查](01_build_workflow.md#6-构建结束后的检查)依次执行 `make configure-check`、`make check` 和 `make check_example`。真跑完整业务时，Checker 还会重新打开生成的 DOCX，校验文档结构和报告。

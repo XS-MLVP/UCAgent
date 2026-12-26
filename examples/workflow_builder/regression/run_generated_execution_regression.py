@@ -9,6 +9,8 @@ from tempfile import TemporaryDirectory
 import yaml
 
 from examples.workflow_builder.tools.workflow_builder.core import build_workflow
+from examples.workflow_builder.tools.workflow_evaluation_control.incremental_runs import workflow_fingerprint
+from examples.workflow_builder.tools.workflow_evaluation_control.isolated import _copy
 from examples.workflow_builder.tools.workflow_tool_generator.core import generate_tools
 
 
@@ -42,8 +44,26 @@ def main():
         assert "run_command_tool." not in direct.stdout
         assert write_target.read_text() == "hello workflow tool\n"
         write_target.unlink()
+        fixture = root / "input/example/task-notes.txt"
+        fixture.parent.mkdir(parents=True, exist_ok=True)
+        before = workflow_fingerprint(root)
+        fixture.write_text("test data")
+        baseline = workflow_fingerprint(root)
+        assert before != baseline
         subprocess.run([*make, "test_mcp"], check=True, **cmd)
-        assert write_target.read_text() == "hello workflow tool\n"
+        task, = root.glob("task-*@tool_tests@ucagent@yaml")
+        assert not write_target.exists()
+        assert (task / write_target.relative_to(root)).read_text() == "hello workflow tool\n"
+        assert workflow_fingerprint(root) == baseline
+        snapshot = home / "evaluation"
+        _copy(root, snapshot, workflow=True)
+        assert not (snapshot / task.name).exists()
+        assert (snapshot / fixture.relative_to(root)).read_text() == "test data"
+        subprocess.run([sys.executable, "install.py", "--prepare", "both", "--check"], check=True, **cmd)
+        for mode in ("full", "partial"):
+            package = root / ".install/packages" / mode
+            assert (package / "config.yaml").is_file()
+            assert not (package / task.name).exists()
         lines = (root / "output/mcp_test_result.log").read_text().splitlines()
         assert [line for line in lines if line.startswith("[PASS] MCP call ")] == [
             "[PASS] MCP call read_text_file_tool", "[PASS] MCP call write_text_file_tool"]

@@ -11,17 +11,22 @@ import sys
 import tempfile
 from uuid import uuid4
 
+from ..runtime_contract import TASK_DIRECTORY
 from .json_store import (load_document, mutate_document, update_run_request,
                          validate_workspace)
 
 
-def _copy(source, target):
+def _copy(source, target, *, workflow=False):
     """Copy real files into the private evaluation tree without following links."""
     if source.is_symlink() or not source.is_dir():
         raise ValueError(f"Expected an evaluation directory: {source}")
     def excluded(directory, names):
         """Exclude private state before descending into directories or inspecting files."""
         ignored = set(names) & {".ucagent", ".git", "__pycache__"}
+        if workflow and Path(directory) == source:
+            ignored.update(name for name in names if TASK_DIRECTORY.match(name))
+        if workflow and Path(directory) == source / ".workflow":
+            ignored.add("logs")
         for name in set(names) - ignored:
             entry = Path(directory) / name
             if entry.is_symlink() or not (entry.is_file() or entry.is_dir()):
@@ -69,7 +74,7 @@ def evaluate(args, command, extra):
             if root.is_relative_to(workspace):
                 raise ValueError("Evaluation temporary directory must be outside the main workspace")
             for directory in ("workflow", "wfgen", "input", "eval", "res"):
-                _copy(workspace / directory, root / directory)
+                _copy(workspace / directory, root / directory, workflow=directory == "workflow")
             _copy(Path(args.guides).resolve(strict=True), root / "guide_doc")
             validate_workspace(root)
             if name == "run":
@@ -82,15 +87,21 @@ def evaluate(args, command, extra):
             launch = [sys.executable, "-m", "ucagent.interfaces.cli.automatic"]
             if args.cli:
                 launch += ["--log", str(log)]
-            launch += [*command, "--", "run", "--standalone", str(root), "--dut", f"{args.target}_eval_{args.mode}",
+            destination = root / ".ucagent/result-directory"
+            destination.parent.mkdir(exist_ok=True)
+            launch += ["--result-dir-file", str(destination), *command, "--", "run", str(root), "--root", str(root),
+                       "--prepare", '{"project_layout":true}', "--dut", f"{args.target}_eval_{args.mode}",
                        "--config", str(config), "--output", str(output.relative_to(root)),
                        "--guide-doc-path", str(root / "guide_doc"), "--mcp-port", "-1",
                        "--loop", "--loop-msg", args.message, "--stream", "--embed-tools", "off",
-                       "--no-history", "--exit-on-completion"]
+                       "--exit-on-completion"]
             if not args.cli:
                 launch.extend(["--mcp", "full", "--ui", "tui"])
             subprocess.run(launch + extra, cwd=root, check=True)
-            current = load_document(root, relative)
+            task = Path(destination.read_text())
+            if task.parent != root or task.is_symlink():
+                raise ValueError("Expected the accepted task inside the isolated management root")
+            current = load_document(task, relative)
             if (len(current["runs"]) != len(previous["runs"]) + 1
                     or current["runs"][:-1] != previous["runs"]
                     or current["runs"][-1]["run_id"] != current["latest_run_id"]):
@@ -98,7 +109,7 @@ def evaluate(args, command, extra):
             run = current["runs"][-1]
             from .uc_checkers import EvaluationJsonReportChecker
             checker = EvaluationJsonReportChecker(report_path=relative, expected_report_type=name)
-            checker.workspace = str(root)
+            checker.workspace = str(task)
             ok, details = checker.do_check()
             if not ok:
                 raise ValueError(f"Evaluation report is incomplete: {details}")
@@ -106,7 +117,7 @@ def evaluate(args, command, extra):
             archive.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(dir=archive.parent) as staging:
                 evidence = Path(staging) / "evidence"
-                _copy(root / "tmp", evidence)
+                _copy(task / "tmp", evidence)
                 if archive.exists():
                     raise FileExistsError(archive)
                 evidence.rename(archive)

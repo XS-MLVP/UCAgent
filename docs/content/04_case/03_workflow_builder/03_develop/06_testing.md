@@ -91,7 +91,7 @@ contract:
 
 ## 写入边界与评估拆分回归
 
-`run_write_boundary_regression.py` 验证工作区初始化、history 权限恢复、`tmp/` 清理以及越界写入拦截。扩充清理逻辑时，验证它不会误删 `eval/`、`res/`、`input/`、当前 inc run 或 change history。
+`run_write_boundary_regression.py` 验证工作区初始化、编号任务隔离、`tmp/` 清理以及越界写入拦截。扩充清理逻辑时，验证它不会误删 `eval/`、`res/`、`input/`、当前 inc run 或 change history。
 
 `run_evaluation_split_regression.py` 覆盖 tools/checkers/flow/env 职责拆分、JSON store、审批、增量 run、候选部署与报告聚合。它不启动高成本的模型流程，而是用固定工作区和直接工具调用验证控制逻辑。
 
@@ -188,7 +188,7 @@ config 测试覆盖未知 placeholder、双花括号、循环覆盖、父流程�
 | `run_living_plan_regression.py` | `workflow_implementation_plan.md` 阶段 marker、必需章节、追加幂等与前序不覆盖 | 新阶段或计划章节要有正常追加、同阶段重试、缺 marker、重复 marker 和覆盖前序负例。 |
 | `run_requirement_template_contract_regression.py` | requirements manifest/输入 guide 模板对 Tool、Checker、环境、文档、模板和需求追踪的表达能力 | 新需求类别增加正向最小映射与单字段缺失负例，不把某业务名当通用必需项。 |
 | `run_review_ui_regression.py` | 控制台 HTTP API、报告筛选/审批/建议/删除、构建设计阅读编辑、工作流树、进度、历史恢复/删除和路径安全 | 前端变化不能只测 DOM；请求 API 后重新读 JSON/YAML/目标文件，同时覆盖 revision 冲突和越界路径 400。 |
-| `run_write_boundary_regression.py` | 母 Agent、评估、增量、history 权限守护和 `tmp/` 清理的可写范围 | 新工具可写根或清理规则增加允许正例和 `..`/绝对路径/符号链接/无关目录不受影响负例。 |
+| `run_write_boundary_regression.py` | 母 Agent、评估、增量、编号任务隔离和 `tmp/` 清理的可写范围 | 新工具可写根或清理规则增加允许正例和 `..`/绝对路径/符号链接/无关目录不受影响负例。 |
 
 ## 当前 regression Makefile 与显式运行
 

@@ -1,6 +1,8 @@
 
 # 启动评估工作流
 
+下文假设构建任务编号为 task-1，增量任务编号为 task-2。请替换为 Master 实际输出的目录。评估时选择已停止的构建任务。
+
 评估流程用来独立审查已经生成的业务工作流。静态评估只读取 `workflow/` 并运行白名单里的确定性检查；如果想真正跑通整套子工作流，再单独选择运行评估。
 
 ## 评估前提
@@ -13,20 +15,20 @@ export UCAGENT_VENV="${UCAGENT_VENV:-$UCAGENT_HOME/.venv}"
 source "$UCAGENT_VENV/bin/activate" || exit 1
 cd "$UCAGENT_HOME/examples/workflow_builder" || exit 1
 make configure-check
-make -C "$HOME/work/ucagent_tasks/docx/workspace/workflow" configure-check
+make -C "$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml/workflow" configure-check
 ```
 
 先确认 Builder 本身的检查通过。如果生成工程配置失败，把日志和退出码留下来，后面环境评估用得上。静态评估只跑白名单里的检查目标，运行评估则会按模式启动生成工程的 `run_tui` 或 `run_inc_tui`。
 
-评估入口会在工作区里初始化 `eval/`、`res/` 和 `tmp/`，业务相关的专业知识可以提前放进 `res/`。由于评估目标会重建构建工作区的 `.ucagent/`，启动前请先停掉同一工作区里的构建或增量任务，并备份还要保留的运行状态或日志。
+评估使用隔离副本。通过校验后，评估记录追加到选定任务目录。
 
 ## 分项运行
 
 ```bash
-make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval_tools
-make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval_checkers
-make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval_flow
-make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval_env
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" run_eval_tools
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" run_eval_checkers
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" run_eval_flow
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" run_eval_env
 ```
 
 四项职责分别是：
@@ -39,7 +41,7 @@ make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval_env
 也可以顺序运行并聚合：
 
 ```bash
-make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" run_eval
 ```
 
 ## 运行评估
@@ -47,7 +49,7 @@ make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval
 只有静态检查无法回答“实际流程是否卡住或产物是否可用”时，才选择：
 
 ```bash
-make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval_runtime_default
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" run_eval_runtime_default
 ```
 
 增量运行模式使用 `run_eval_runtime_inc`。两者分别以 `default` 或 `inc` 模式跑一遍生成工作流中的 `input/example/`，结果写进同一个 `eval/run_report.json`。注意，运行评估会让生成工作流实际执行目标并产生运行状态和业务输出，它和用来修复生成工作流本身的 `run_inc` 不是同一个入口。
@@ -57,8 +59,8 @@ make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval_runtime_default
 报告位于构建工作区的 `eval/`，聚合命令为：
 
 ```bash
-make WS="$HOME/work/ucagent_tasks/docx/workspace" aggregate_eval
-make WS="$HOME/work/ucagent_tasks/docx/workspace" eval-list
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" aggregate_eval
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" eval-list
 ```
 
 一条有效的 finding 包含稳定 ID、严重程度、涉及对象、证据、影响和修复建议，保存在对应的评估 run 里。会导致 UCAgent 无法启动、流程卡死、错误部署或破坏正式文件的问题优先级最高；需求没满足却报成成功，同样属于高风险。

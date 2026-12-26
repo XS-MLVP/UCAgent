@@ -48,4 +48,4 @@
 
 ## 历史和失败退出
 
-Builder 的 `make clean` 保留 `tmp/inc_runs/`。如报告为 `failed` 或 `blocked`，先检查本轮 `run_id`、目标文件、真实返回码和部署记录，再根据阻塞原因处理新批准、外部依赖或历史恢复。
+Builder 的 `make clean` 仅用于未受管的准备目录，保留 `tmp/inc_runs/`。如报告为 `failed` 或 `blocked`，先检查本轮 `run_id`、目标文件、真实返回码和部署记录，再根据阻塞原因处理新批准、外部依赖或历史恢复。

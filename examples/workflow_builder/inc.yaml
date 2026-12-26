@@ -12,6 +12,7 @@ ex_tools:
   - "examples.workflow_builder.tools.workflow_evaluation_control.uc_tools.EvaluationCommandRunner"
   - "examples.workflow_builder.tools.workflow_evaluation_control.uc_tools.StaticEvaluationAudit"
 template_overwrite:
+  INC_RUN_ID: "$(UCAGENT_INC_RUN_ID:)"
   TEST_WORKFLOW_ROOT: "workflow"
 un_write_dirs: ["eval/", "res/", "config.yaml", "inc.yaml", "Makefile", "wfgen/"]
 write_dirs: ["tmp"]

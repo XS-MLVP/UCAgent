@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
 """Guard the main workflow's generated-workflow write boundary."""
 
-import stat
-import tempfile
 from pathlib import Path
 
 import yaml
 from ucagent.util.file_policy import is_file_writeable
-from examples.workflow_builder.tools.workflow_builder.history_permissions import restore_owner_write
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,10 +28,11 @@ def main() -> int:
     assert 'RUN_LOOP_ARGS ?= --loop --loop-msg "$(RUN_LOOP_MSG)"' in makefile
     assert "--ui tui $(RUN_LOOP_ARGS) $(RUN_EXTRA)" in makefile
     assert "make run RUN_LOOP_ARGS=" in makefile
-    assert 'chmod -R u+w "$(WFB_WORKSPACE)/.ucagent/history"' in makefile
-    assert 'rm -rf "$(WFB_WORKSPACE)/.ucagent/history"' not in makefile
-    assert "examples.workflow_builder.tools.workflow_builder.history_permissions" in makefile
-    assert "history_guard_pid" in makefile
+    # Each launch gets its own history. No recursive permission changes on
+    # another task or the initial source are allowed.
+    assert makefile.count('--root "$(BUILDER_ROOT)"') == 4
+    assert "$(WFB_WORKSPACE)/.ucagent/history" not in makefile
+    assert makefile.count("""--prepare '{"project_layout":true}'""") == 4
     assert "GUIDE_DOC_SOURCE_DIR ?= $(WORKFLOW_BUILDER_HOME)/guide_doc" in makefile
     assert 'cp -a "$(GUIDE_DOC_SOURCE_DIR)/." "$(WORKSPACE_GUIDE_DOC_DIR)/"' in makefile
     write_dirs = config.get("write_dirs") or []
@@ -51,16 +49,6 @@ def main() -> int:
             write_dirs=resolved_write_dirs,
         )
         assert allowed, f"{equivalent_path} must be writable: {message}"
-
-    with tempfile.TemporaryDirectory(prefix="history_permissions_") as temp:
-        history = Path(temp) / ".ucagent/history"
-        snapshot = history / "workflow/config.yaml"
-        snapshot.parent.mkdir(parents=True)
-        snapshot.write_text("stage: []\n", encoding="utf-8")
-        snapshot.chmod(snapshot.stat().st_mode & ~stat.S_IWUSR)
-        assert not snapshot.stat().st_mode & stat.S_IWUSR
-        assert restore_owner_write(history) == 1
-        assert snapshot.stat().st_mode & stat.S_IWUSR
 
     stages = {stage["name"]: stage for stage in config.get("stage") or []}
     required_outputs = {

@@ -217,7 +217,7 @@ def _mcp_baseline(data: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, 
         issues.append(_issue("missing_evidence", "mcp_result", "缺少 MCP 注册或调用结果"))
         mcp_result = {}
     if not isinstance(lifecycle, dict):
-        issues.append(_issue("missing_evidence", "service_lifecycle", "缺少子服务退出与权限恢复证据"))
+        issues.append(_issue("missing_evidence", "service_lifecycle", "缺少子任务停止与端口释放证据"))
         lifecycle = {}
     if not isinstance(static_check, dict):
         issues.append(_issue("missing_evidence", "post_mcp_static_check", "缺少 MCP 后静态检查结果"))
