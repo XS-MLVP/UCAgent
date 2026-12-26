@@ -302,6 +302,7 @@ class GlobalConnection(TerminalState):
         self.prompt = "(Global) "
         self.cursor, self.generation = 0, None
         self.next_poll = 0.0
+        self.poll_failures = 0
 
     def snapshot(self):
         """Keep the console responsive between remote reads."""
@@ -315,9 +316,14 @@ class GlobalConnection(TerminalState):
         try:
             self.client.state = self.client.snapshot()
             page = self.client.views.conversation(self.cursor, self.generation)
-        except (TaskUnavailable, ValueError) as error:
+        except TaskUnavailable as error:
+            self.poll_failures += 1
+            self.next_poll = time.monotonic() + min(30, 2 ** min(self.poll_failures - 1, 5))
+            return f"Global temporarily unavailable. Retrying. {error}\n" if self.poll_failures == 1 else ""
+        except ValueError as error:
             self.client.state = {**self.client.state, "instance": "closed"}
             return f"Global connection closed. {error}\n"
+        self.poll_failures = 0
         self.cursor, self.generation = page["cursor"], page["generation"]
         return "".join(row["text"] for row in page["data"])
 

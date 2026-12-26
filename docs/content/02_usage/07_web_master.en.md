@@ -400,6 +400,10 @@ Click **CMD** in the task row or **Connect to execution** in its details to open
 
 Management records live in `.ucagent/master_db/management.sqlite3`. See [Task Workspaces](15_workspaces.md) for choosing and reusing a management root.
 
+### 5.4 Diagnosing slow requests
+
+Master logs lock waits and hold times separately. Compare `master.launch.wait` and `records.writer.wait` with `SQLite transaction` fields `sql_ms` and `commit_ms`. The latter measures the commit call, including any SQLite work it triggers. Use `Master HTTP` for the affected route and `Master event loop` for listener delays. Repeated warnings are rate limited. Correlate these readings with host storage metrics over the same interval before attributing a timeout to disk load.
+
 ---
 
 ## 6. Advanced Operations on Agent Page

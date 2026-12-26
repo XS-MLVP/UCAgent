@@ -89,6 +89,11 @@ class Client(MasterTaskClient):
         return {"changes": [{"task_id": key, "task": task_summary(row), "deleted": False} for key,row in self.rows.items()],
                 "cursor": after + 1, "has_more": False}
 
+    def status_batch(self, task_ids):
+        """Match the bounded notification query without invoking per-task HTTP."""
+        assert 0 < len(task_ids) <= 100
+        return {key: copy.deepcopy(self.rows[key]) for key in task_ids if key in self.rows}
+
     def task(self, task_id):
         """Read a stable task identity."""
         from ucagent.runtime.task_contracts import TaskNotFound

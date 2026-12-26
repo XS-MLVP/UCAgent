@@ -8,12 +8,14 @@ import re
 import shutil
 import sqlite3
 import tempfile
+import time
 from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 
 from ucagent.core.task.profiles import WorkflowLaunchProfile
 from ucagent.util.persistence import atomic_json, directory_scope
 from ucagent.util.record_store import RecordDatabase
+from ucagent.util.timing import slow
 from ucagent.util.workspace_identity import IDENTITY_VERSION, validate_management_root
 from ucagent.runtime.agent_view import DISPLAY_FIELDS, label_sub_agents, project_sub_status
 from ucagent.runtime.task_contracts import TaskNotFound
@@ -114,7 +116,7 @@ class TaskStore:
         """Validate record integrity before opening the writer."""
         self.root = Path(root)
         self.validate_directory(self.root)
-        self.db = RecordDatabase(self.root / "management.sqlite3")
+        self.db = RecordDatabase(self.root / "management.sqlite3", concurrent=True)
         self.db.connection.execute("CREATE INDEX IF NOT EXISTS launch_refs ON records(json_extract(data,'$.launch_material'))")
         self.db.connection.execute("CREATE INDEX IF NOT EXISTS record_workspace_dir ON records(collection,json_extract(data,'$.workspace_dir'))")
         self.db.connection.execute("CREATE INDEX IF NOT EXISTS workspace_task_name ON records(collection,json_extract(data,'$.task_name'))")
@@ -158,7 +160,7 @@ class TaskStore:
     def agent_is_managed(self, agent_id):
         """Exclude current and historical task registrations from client-only cleanup."""
         with self.db.lock:
-            return self.db.connection.execute(
+            return self.db.reader.execute(
                 "SELECT 1 FROM records WHERE collection IN ('tasks','history') "
                 "AND (client=? OR json_extract(data,'$.registered_agent_id')=?) LIMIT 1",
                 (agent_id, agent_id)).fetchone() is not None
@@ -166,7 +168,7 @@ class TaskStore:
     def dependent_task(self, task_id, root):
         """Protect source directories and upstream evidence until consumers have copied their inputs."""
         with self.db.lock:
-            rows = self.db.connection.execute(
+            rows = self.db.reader.execute(
                 """SELECT t.key, t.source, json_extract(w.data,'$.workflow_preparation.status')
                    FROM records t LEFT JOIN records w ON w.collection='workspaces' AND w.key=t.workspace
                    WHERE t.collection='tasks' AND t.key!=?""", (task_id,))
@@ -187,7 +189,7 @@ class TaskStore:
             clients.update(filter(None, (row.get("client_id"), row.get("registered_agent_id"))))
             for collection in (self.history, self.displays, self.display_children, self.subs, self.notices):
                 # Slash-delimited keys distinguish task-1 from task-10 and task-11.
-                keys = self.db.connection.execute(
+                keys = self.db.reader.execute(
                     "SELECT key FROM records WHERE collection=? AND key>=? AND key<?",
                     (collection.name, task_id + "/", task_id + "0")).fetchall()
                 for (key,) in keys:
@@ -200,13 +202,13 @@ class TaskStore:
             for client in clients - {"self"}:
                 self.agents.pop(client, None)
                 self.removed.pop(client, None)
-            self.flush()
+        self.flush()
 
     def workspace_name_in_use(self, name):
         """Check active reservations and resumable workspaces for a custom task name."""
         self.flush()
         with self.db.lock:
-            return self.db.connection.execute(
+            return self.db.reader.execute(
                 # Only a current task can reserve a name during incomplete preparation.
                 """SELECT 1 FROM records w WHERE w.collection='workspaces' AND json_extract(w.data,'$.task_name')=?
                    AND (coalesce(json_extract(w.data,'$.workflow_preparation.status'),'ready')
@@ -246,7 +248,7 @@ class TaskStore:
                 ("json_extract(data,'$.workspace_dir')=?", root),
                 ("workspace=?", os.path.dirname(root))])
         with self.db.lock:
-            keys = {key for clause, value in queries for (key,) in self.db.connection.execute(
+            keys = {key for clause, value in queries for (key,) in self.db.reader.execute(
                 "SELECT key FROM records WHERE collection='workspaces' AND " + clause, (value,))}
             keys.update(key for key, row in self.workspaces.dirty.items() if row is not None)
             return [self.workspaces[key] for key in sorted(keys) if key in self.workspaces]
@@ -341,24 +343,45 @@ class TaskStore:
         for item in notices:
             self._notice(task, item.public())
 
+    def _pending_notices(self, task_id, client_id):
+        """Collect the final outbox outside the shared record lock."""
+        from ucagent.core.task.notices import WorkflowOutbox
+
+        history_root = self.root / "task_history"
+        directory = history_root / task_id / client_id
+        if (directory.resolve() != directory.absolute() or directory.parent.parent != history_root
+                or directory.name != client_id or directory.parent.name != task_id):
+            raise ValueError("Invalid execution history directory")
+        outbox = WorkflowOutbox(directory, client_id)
+        return outbox, outbox.pending(limit=None)
+
+    def _snapshot(self):
+        """Fence collected outboxes to the executions actually included in this commit."""
+        pending = {}
+        while True:
+            with self.db.lock:
+                ended = {(task["task_id"], task["client_id"]): task for task in self.tasks.dirty.values()
+                         if task and task.get("process_status") in {"failed", "stopped"}
+                         and task.get("owner_session_id") and task.get("request_id")}
+                required = {key for key, task in ended.items() if task.get("launch_mode") == "process"}
+                missing = required - pending.keys()
+                if not missing:
+                    retirements = []
+                    for key, task in ended.items():
+                        if key in required:
+                            outbox, page = pending[key]
+                            if page:
+                                items = list(page.values())
+                                for offset in range(0, len(items), 20):
+                                    self.receive_notices(task, items[offset:offset + 20])
+                                retirements.append((outbox, page))
+                        self._record_outcome(task)
+                    return self.db.snapshot_pending(), retirements
+            for key in missing:
+                pending[key] = self._pending_notices(*key)
+
     def _record_outcome(self, task):
         """Commit process termination and acceptance independently of worker telemetry."""
-        if not task or task.get("process_status") not in {"failed", "stopped"} or not task.get("owner_session_id"):
-            return
-        retirement = None
-        if task.get("launch_mode") == "process":
-            from ucagent.core.task.notices import WorkflowOutbox
-            history_root = self.root / "task_history"
-            directory = history_root / task["task_id"] / task["client_id"]
-            if (directory.resolve() != directory.absolute() or directory.parent.parent != history_root
-                    or directory.name != task["client_id"] or directory.parent.name != task["task_id"]):
-                raise ValueError("Invalid execution history directory")
-            outbox = WorkflowOutbox(directory, task["client_id"])
-            if page := outbox.pending(limit=None):
-                items = list(page.values())
-                for offset in range(0, len(items), 20):
-                    self.receive_notices(task, items[offset:offset + 20])
-                retirement = outbox, page
         self._notice(task, {"event": "exited", "source_id": task["process_status"],
                             "process_status": task["process_status"]})
         if task.get("evidence_status") in {"accepted", "rejected", "missing"}:
@@ -366,14 +389,12 @@ class TaskStore:
                                 + "-" + task["evidence_status"], "evidence_status": task["evidence_status"],
                                 "task_outcome": task.get("task_outcome")})
 
-        return retirement
-
     def notice_page(self, after, owner):
         """Read immutable facts through private management access, never the public task feed."""
         if type(after) is not int or after < 0 or not isinstance(owner, str) or not owner:
             raise ValueError("Invalid notice owner or cursor")
         with self.db.lock:
-            rows = self.db.connection.execute("""
+            rows = self.db.reader.execute("""
                 SELECT c.seq,r.data FROM changes c JOIN records r
                 ON r.collection=c.collection AND r.key=c.key
                 WHERE c.collection='notices' AND c.deleted=0 AND c.seq>? AND r.owner=?
@@ -382,18 +403,22 @@ class TaskStore:
                     "cursor": rows[-1][0] if rows else after, "has_more": len(rows) == 50}
 
     def flush(self):
-        """Publish pending management mutations in one SQLite transaction."""
-        with self.db.lock:
-            retirements = [item for task in self.tasks.dirty.values() if (item := self._record_outcome(task))]
+        """Publish outcomes with task changes. Acknowledge external facts only after COMMIT."""
+        started = time.monotonic()
+        with self.db.commit_lock:
+            acquired = time.monotonic()
+            batch, retirements = self._snapshot()
+            prepared = time.monotonic()
             candidates = set(self._pending_material)
-            for collection in (self.tasks, self.history):
-                for key in collection.dirty:
+            for collection, key, _, _ in batch:
+                if collection is self.tasks or collection is self.history:
                     old = self.db.connection.execute(
                         "SELECT json_extract(data,'$.launch_material') FROM records WHERE collection=? AND key=?",
                         (collection.name, key)).fetchone()
                     if old and old[0]:
                         candidates.add(old[0])
-            self.db.flush()
+            self.db.commit_snapshot(batch)
+            published = time.monotonic()
             for outbox, page in retirements:
                 outbox.acknowledge(page)
             candidates.update(self._pending_material)
@@ -401,8 +426,28 @@ class TaskStore:
                 used = self.db.connection.execute(
                     "SELECT 1 FROM records WHERE json_extract(data,'$.launch_material')=? LIMIT 1", (reference,)).fetchone()
                 if not used:
-                    (self.root / "private_launch" / (reference + ".json")).unlink(missing_ok=True)
+                    with self.db.lock:
+                        (self.root / "private_launch" / (reference + ".json")).unlink(missing_ok=True)
             self._pending_material.clear()
+        slow("Master flush", time.monotonic() - started, records=len(batch),
+             wait_ms=round((acquired-started)*1000, 1), snapshot_ms=round((prepared-acquired)*1000, 1),
+             cleanup_ms=round((time.monotonic()-published)*1000, 1))
+
+    @staticmethod
+    def validate_reported_sub(row):
+        """Check all fields used to merge a heartbeat before changing any display or history."""
+        if (not isinstance(row, dict) or not isinstance(row.get("sub_id"), str)
+                or not re.fullmatch(r"[A-Za-z0-9_.-]+", row["sub_id"])):
+            raise ValueError("Invalid display sub identities")
+        if (type(row.get("sub_attempt", 0)) is not int
+                or type(row.get("captured_at", 0)) not in (int, float)
+                or not isinstance(row.get("state", row.get("status", "unknown")), str)):
+            raise ValueError("Invalid sub attempt, timestamp or state")
+        mission = row.get("mission", {})
+        if (not isinstance(mission, dict) or not isinstance(mission.get("stages", []), list)
+                or any(not isinstance(stage, dict) for stage in mission.get("stages", []))
+                or not isinstance(row.get("display_name") or "", str)):
+            raise ValueError("Invalid sub display")
 
     def save_display(self, task, display):
         """Fence presentation updates to an execution and retain final facts against stale arrivals."""
@@ -414,9 +459,11 @@ class TaskStore:
                 or not isinstance(display["mission"].get("stages"), list)):
             raise ValueError("Invalid display fields or revision")
         children = display.get("children", [])
-        if (not isinstance(children, list) or any(not isinstance(child, dict)
-                or not re.fullmatch(r"[A-Za-z0-9_.-]+", str(child.get("sub_id", "")))
-                or child.get("client_id", task["client_id"]) != task["client_id"] for child in children)
+        if not isinstance(children, list):
+            raise ValueError("Invalid display children")
+        for child in children:
+            self.validate_reported_sub(child)
+        if (any(child.get("client_id", task["client_id"]) != task["client_id"] for child in children)
                 or len({child["sub_id"] for child in children}) != len(children)):
             raise ValueError("Invalid display sub identities")
         key = task["task_id"] + "/" + task["client_id"]
@@ -497,20 +544,21 @@ class TaskStore:
         if client_id:
             filters += " AND client=?"
             args.append(client_id)
-        self.flush()
+        if self.subs.dirty:
+            self.flush()
         ordering = ",".join(self._sub_order)
         with self.db.lock:
             boundary = before or after
             values = None
             if boundary:
-                values = self.db.connection.execute("SELECT " + ordering + " FROM records WHERE "
+                values = self.db.reader.execute("SELECT " + ordering + " FROM records WHERE "
                     + filters + " AND key=?", (*args, boundary)).fetchone()
                 if values is None:
                     raise ValueError("Unknown sub cursor; return to the first Sub page")
             comparison, direction = ("<", " DESC") if before else (">", " ASC")
             where = filters + (" AND (" + ordering + ")" + comparison + "(?,?,?,?,?)" if values else "")
             order = ",".join(expression + direction for expression in self._sub_order)
-            selected = self.db.connection.execute("SELECT key FROM records WHERE " + where
+            selected = self.db.reader.execute("SELECT key FROM records WHERE " + where
                 + " ORDER BY " + order + " LIMIT ?", (*args, *(values or ()), limit)).fetchall()
             keys = [row[0] for row in selected]
             if before:
@@ -518,9 +566,9 @@ class TaskStore:
             first, last = (keys[0], keys[-1]) if keys else (boundary, boundary)
             availability = []
             for cursor, comparison in ((first, "<"), (last, ">")):
-                edge = self.db.connection.execute("SELECT " + ordering
+                edge = self.db.reader.execute("SELECT " + ordering
                     + " FROM records WHERE collection='subs' AND key=?", (cursor,)).fetchone() if cursor else None
-                availability.append(bool(edge and self.db.connection.execute("SELECT 1 FROM records WHERE "
+                availability.append(bool(edge and self.db.reader.execute("SELECT 1 FROM records WHERE "
                     + filters + " AND (" + ordering + ")" + comparison + "(?,?,?,?,?) LIMIT 1",
                     (*args, *edge)).fetchone()))
         if summary:
@@ -533,7 +581,7 @@ class TaskStore:
                         row = self.subs[key]
                         rows.append({field: copy.deepcopy(row.get(field)) for field in fields})
                     else:
-                        values = self.db.connection.execute("SELECT " + ",".join(
+                        values = self.db.reader.execute("SELECT " + ",".join(
                             "json_extract(data,'$." + field + "')" for field in fields)
                             + " FROM records WHERE collection='subs' AND key=?", (key,)).fetchone()
                         row = dict(zip(fields, values))
@@ -569,10 +617,11 @@ class TaskStore:
     def executions(self, task_id, *, after="", before="", limit=50):
         """Read a bounded execution page using its task/client primary-key prefix."""
         prefix = task_id + "/"
-        self.flush()
+        if self.history.dirty:
+            self.flush()
         with self.db.lock:
             comparison, order = ("<", "DESC") if before else (">", "ASC")
-            rows = self.db.connection.execute(
+            rows = self.db.reader.execute(
                 "SELECT key FROM records WHERE collection='history' AND key>=? AND key<? AND key" + comparison
                 + "? ORDER BY key " + order + " LIMIT ?", (prefix, task_id + "0", before or after, limit)).fetchall()
             if before:
@@ -602,8 +651,8 @@ class TaskStore:
                 raise ValueError("Workflow failure budget exhausted; an operator must explicitly extend it")
             entry["submissions"].append(submission)
             entry["failure_counts"][submission] = failures
-            self.flush()
-            return failures
+        self.flush()
+        return failures
 
     def dashboard_page(self, *, page, page_size, sort_by, descending, include_self, include_offline,
                        scope, client_status, cutoff, query):
@@ -664,12 +713,12 @@ class TaskStore:
             "current_stage_index": "coalesce(json_extract(a.data,'$.current_stage_index'),json_extract(t.data,'$.runtime_snapshot.stage_index'))",
         }[sort_by]
         with self.db.lock:
-            total, online, registered = self.db.connection.execute(
+            total, online, registered = self.db.reader.execute(
                 "SELECT count(*),count(*) FILTER (WHERE connection='online'),count(agent_id) FROM (" + source + ")",
                 params).fetchone()
             pages = (total + page_size - 1) // page_size
             page = min(page, pages or 1)
-            keys = self.db.connection.execute(
+            keys = self.db.reader.execute(
                 source + " ORDER BY " + order + (" DESC" if descending else " ASC")
                 + ",items.task_id,items.client_id LIMIT :size OFFSET :offset",
                 {**params, "size": page_size, "offset": (page - 1) * page_size}).fetchall()
@@ -696,16 +745,16 @@ class TaskStore:
             args.append(cutoff)
         with self.db.lock:
             if query:
-                total, live = self.db.connection.execute(
+                total, live = self.db.reader.execute(
                     "SELECT count(*),coalesce(sum(" + online + "),0) FROM records WHERE " + where,
                     (cutoff, *args)).fetchone()
             else:
-                live = self.db.connection.execute("SELECT count(*) FROM records WHERE collection='agents' AND " + online
+                live = self.db.reader.execute("SELECT count(*) FROM records WHERE collection='agents' AND " + online
                     + (" AND key!='self'" if not include_self else ""), (cutoff,)).fetchone()[0]
                 total = self.count("agents") - int(not include_self and "self" in self.agents) if include_offline else live
             pages = (total + page_size - 1) // page_size
             page = min(page, pages) if pages else 1
-            rows = self.db.connection.execute("SELECT key FROM records WHERE " + where + " ORDER BY " + order
+            rows = self.db.reader.execute("SELECT key FROM records WHERE " + where + " ORDER BY " + order
                 + (" DESC" if descending else " ASC") + ",key LIMIT ? OFFSET ?",
                 (*args, *((cutoff,) if sort_by == "status" else ()), page_size, (page - 1) * page_size)).fetchall()
             return {"keys": [row[0] for row in rows], "count": total, "online_count": live,
@@ -717,13 +766,13 @@ class TaskStore:
             raise ValueError("Use either after or before")
         boundary = before if before is not None else after
         with self.db.lock:
-            keys = self.db.connection.execute(
+            keys = self.db.reader.execute(
                 "SELECT key FROM records WHERE collection='tasks' AND status='waiting'"
                 + ((" AND (queue,key)<(?,?)" if before is not None else " AND (queue,key)>(?,?)")
                    if boundary is not None else "")
                 + (" ORDER BY queue DESC,key DESC LIMIT ?" if before is not None else " ORDER BY queue,key LIMIT ?"),
                 (*boundary, limit) if boundary is not None else (limit,)).fetchall()
-            return [self.tasks[key] for (key,) in keys]
+            return [row for (key,) in keys if (row := self.tasks.get(key)) and row.get("process_status") == "waiting"]
 
     def reorder_window(self, task_ids):
         """Reorder one complete contiguous queue window without touching other pages."""
@@ -735,7 +784,7 @@ class TaskStore:
             raise ValueError("Queue changed; refresh this page before reordering")
         positions = sorted((row["queue_seq"], row["task_id"]) for row in rows)
         with self.db.lock:
-            count = self.db.connection.execute(
+            count = self.db.reader.execute(
                 "SELECT count(*) FROM records WHERE collection='tasks' AND status='waiting' AND (queue,key)>=(?,?) AND (queue,key)<=(?,?)",
                 (*positions[0], *positions[-1])).fetchone()[0]
         if count != len(rows) or len({position for position, _ in positions}) != len(rows):
@@ -747,14 +796,14 @@ class TaskStore:
     def queue_position(self, task):
         """Count preceding indexed queue entries without hydrating their launch payloads."""
         with self.db.lock:
-            return self.db.connection.execute(
+            return self.db.reader.execute(
                 "SELECT count(*) FROM records WHERE collection='tasks' AND status='waiting' AND (queue,key)<=(?,?)",
                 (task["queue_seq"], task["task_id"])).fetchone()[0]
 
     def queue_sequence(self):
         """Reserve positions after the greatest stored value without hydrating task records."""
         with self.db.lock:
-            return self.db.connection.execute(
+            return self.db.reader.execute(
                 "SELECT coalesce(max(queue),0) FROM records WHERE collection='tasks'").fetchone()[0]
 
     def active_counts(self, roots, workflows):
@@ -778,7 +827,7 @@ class TaskStore:
                        + f" OR ({role}='single' AND substr({single_path},1,?)=? AND instr(substr({single_path},?),'/')=0))")
         parameters.extend((len(prefix), prefix, len(prefix) + 1))
         with self.db.lock:
-            row = self.db.connection.execute("SELECT count(*), coalesce(sum(CASE WHEN "
+            row = self.db.reader.execute("SELECT count(*), coalesce(sum(CASE WHEN "
                 "coalesce(json_extract(data,'$.runtime_snapshot.execution'), "
                 "json_extract(data,'$.execution'))='waiting_human' THEN 1 ELSE 0 END),0) "
                 "FROM records WHERE " + " AND ".join(clauses), parameters).fetchone()
@@ -790,20 +839,45 @@ class TaskStore:
             raise ValueError("Unsupported count filter")
         if not filters or set(filters) == {"status"}:
             with self.db.lock:
-                row = self.db.connection.execute("SELECT count FROM record_counts WHERE collection=? AND status=?",
+                row = self.db.reader.execute("SELECT count FROM record_counts WHERE collection=? AND status=?",
                                                  (collection, filters.get("status", "*"))).fetchone()
                 return row[0] if row else 0
         clauses = ["collection=?"] + [key + "=?" for key in filters]
         with self.db.lock:
-            return self.db.connection.execute("SELECT count(*) FROM records WHERE " + " AND ".join(clauses),
+            return self.db.reader.execute("SELECT count(*) FROM records WHERE " + " AND ".join(clauses),
                                              (collection, *filters.values())).fetchone()[0]
+
+    @contextmanager
+    def published(self):
+        """Pin one committed WAL snapshot while reading a page and its watermark."""
+        with self.db.lock, self.db.reader:
+            self.db.reader.execute("BEGIN")
+            yield
+
+    def published_task(self, key):
+        """Read the committed record even when a newer execution is being prepared."""
+        row = self.db.reader.execute("SELECT data FROM records WHERE collection='tasks' AND key=?",
+                                     (key,)).fetchone()
+        if row is None:
+            return None
+        task = json.loads(row[0])
+        # Public status needs only the effective model switch from the launch
+        # material. Prefer the identity cache for an unchanged committed row.
+        if "launch_material" in task:
+            current = self.tasks.identities.get(key) if key not in self.tasks.dirty else None
+            if current is None:
+                current = self.restore_launch(task)
+            effective = current.get("cli_args_structured", {}).get("effective_settings", {})
+            if "agent_model_enabled" in effective:
+                task.setdefault("agent_model_enabled", effective["agent_model_enabled"])
+        return task
 
     def changes(self, after, *, limit=100):
         """Return a bounded change page; state reads and its watermark share one lock."""
         if type(after) is not int or after < 0 or not 1 <= limit <= 100:
             raise ValueError("Invalid task change cursor or limit")
         with self.db.lock:
-            rows = self.db.connection.execute(
+            rows = self.db.reader.execute(
                 "SELECT seq,key,deleted FROM changes WHERE collection='tasks' AND seq>? ORDER BY seq LIMIT ?",
                 (after, limit)).fetchall()
             return {"changes": [{"sequence": seq, "task_id": key, "deleted": bool(deleted)} for seq,key,deleted in rows],
@@ -812,7 +886,7 @@ class TaskStore:
     def watermark(self):
         """Capture a baseline cursor before a paginated initial snapshot."""
         with self.db.lock:
-            return self.db.connection.execute("SELECT coalesce(max(seq),0) FROM changes").fetchone()[0]
+            return self.db.reader.execute("SELECT coalesce(max(seq),0) FROM changes").fetchone()[0]
 
 
 def repair_displays(directory):
@@ -828,7 +902,6 @@ def repair_displays(directory):
             import sqlite3
             backup_path = root / "management.before-display-repair.sqlite3"
             if not backup_path.exists():
-                import tempfile
                 descriptor, temporary = tempfile.mkstemp(prefix=".display-backup-", dir=root)
                 os.close(descriptor)
                 try:

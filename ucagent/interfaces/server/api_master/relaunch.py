@@ -18,7 +18,7 @@ class RelaunchMixin:
             return None
         with self._tasks_lock, self.store.db.lock:
             matched = {task["task_id"]: task for task in self._tasks.select(client=agent_id)}
-            keys = self.store.db.connection.execute(
+            keys = self.store.db.reader.execute(
                 "SELECT key FROM records WHERE collection='tasks' AND json_extract(data,'$.registered_agent_id')=?",
                 (agent_id,)).fetchall()
             for (key,) in keys:
@@ -192,7 +192,7 @@ class RelaunchMixin:
         return self.management._load_relaunch_ucagent_info(ws)
 
     def _clear_relaunch_ucagent_info(self, **selectors):
-        with self._launch_lock:
+        with self.management.admission_lock:
             return self.management._clear_relaunch_ucagent_info(
                 refresh=self._refresh_task_states, agent_status=self._agent_status, **selectors)
 

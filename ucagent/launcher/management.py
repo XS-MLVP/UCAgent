@@ -115,10 +115,19 @@ def run_management(request):
         disconnected = []
 
         def keep_alive():
-            while not host.stopping.wait(2):
+            delay = 2
+            while not host.stopping.wait(delay):
                 try:
                     client.local("ping")
-                except (RequestError, TaskUnavailable) as error:
+                    if delay > 2:
+                        host.output.emit("Management connection restored.\n")
+                    delay = 2
+                except TaskUnavailable:
+                    if delay == 2:
+                        host.output.emit("Management connection interrupted. Retrying the same owner.\n")
+                    delay = min(delay * 2, 30)
+                    continue
+                except RequestError as error:
                     disconnected.append(error)
                     host.shutdown()
                     return

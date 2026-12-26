@@ -50,8 +50,14 @@ def test_concurrent_start_reuse_and_private_public_lifetimes(tmp_path, monkeypat
     finally:
         assert client.local("stop")["stopping"]
         wait_for_exit(root)
+    from ucagent.runtime.task_contracts import TaskUnavailable
+    with pytest.raises(TaskUnavailable):
+        client.refresh_endpoint(reconnect=True)
     next_client = ensure_master(root, idle_seconds=1)
     assert next_client.generation != client.generation
+    assert client.refresh_endpoint(reconnect=True)
+    assert client.generation == next_client.generation
+    assert client.local("ping") == {"ready": True}
     wait_for_exit(root)
 
 

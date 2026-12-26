@@ -8,6 +8,8 @@ from ucagent.core.orchestration import policy
 import hashlib
 import json
 from pathlib import Path
+import logging
+import random
 import threading
 import time
 from uuid import uuid4
@@ -42,6 +44,11 @@ class GlobalSession:
         self.lock = threading.RLock()
         self.stop = threading.Event()
         self.thread, self.closed = None, False
+        self.connection_state = "connected"
+        self.last_synced = None
+        self.retry_at = 0.0
+        self._calibrate_at = 0.0
+        self._retry_tasks = set()
         self.archived_agents = []
         self.current_tasks = set()
         path = self.root / "session.json"
@@ -167,26 +174,43 @@ class GlobalSession:
             self.thread.start()
 
     def _loop(self):
-        """Surface failures instead of replacing unavailable Master facts with empty results."""
-        failures = 0
-        while not self.stop.wait(1):
+        """Retry transport failures without turning unknown task state into a shutdown decision."""
+        failures, delay = 0, 1.0
+        logger = logging.getLogger(__name__)
+        while not self.stop.wait(delay):
+            started = time.monotonic()
             try:
+                if failures:
+                    self.connection_state = "recovering"
+                if self.client.refresh_endpoint(reconnect=bool(failures)) or failures:
+                    with self.lock:
+                        self._calibrate_at = 0.0
+                        self.progress["active_after"] = ""
                 self.tick()
-                failures = 0
             except TaskUnavailable as error:
                 failures += 1
-                if self.host:
-                    self.host.events.append(f"Master unavailable ({failures}/3): {error}", view="system", source="global", kind="error", level="ERROR")
-                if failures < 3:
-                    continue
-                if self.host:
-                    self.host.request_shutdown("global_reconciliation_failed", exit_code=1)
-                return
+                self.connection_state = "degraded" if failures < 3 else "disconnected"
+                delay = min(30.0, (2 ** min(failures - 1, 5)) * random.uniform(.8, 1.2))
+                self.retry_at = time.monotonic() + delay
+                if failures == 1 or failures == 3 or failures % 10 == 0:
+                    logger.warning("Global Master unavailable failures=%d elapsed_ms=%.1f retry_s=%.1f cause=%s",
+                                   failures, (time.monotonic() - started) * 1000, delay, type(error).__name__)
+                    if self.host:
+                        self.host.events.append(f"Master unavailable ({failures} attempts). Retrying: {error}",
+                            view="system", source="global", kind="error", level="WARNING")
+                continue
             except Exception as error:
                 if self.host:
                     self.host.events.append(str(error), view="system", source="global", kind="error", level="ERROR")
                     self.host.request_shutdown("global_reconciliation_failed", exit_code=1)
                 return
+            self.connection_state = "connected"
+            self.retry_at = 0.0
+            self.last_synced = time.monotonic()
+            if failures and self.host:
+                self.host.events.append(f"Master reconnected after {failures} failed attempts.",
+                                        view="system", source="global", kind="state")
+            failures, delay = 0, 1.0
 
     def submit_input(self, text, *, session_id=None, once=False):
         """Queue a durable user request in the existing single model-operation owner."""
@@ -579,6 +603,7 @@ class GlobalSession:
             return self._session_status(row)
         continuation = self.controls[self.references[task_id]["continuation_id"]]
         previous = dict(continuation)
+        sending = False
         try:
             if row["client_id"] != continuation["client_id"]:
                 continuation["error_code"] = "STALE_EXECUTION"
@@ -614,7 +639,9 @@ class GlobalSession:
                                    execution_policy=self.settings.execution_policy(),
                                    config=config,
                                    profile=profile.model_dump(exclude_unset=True))
+                sending = True
                 task = self.client.relaunch(payload)
+                sending = False
                 continuation.update(client_id=task["client_id"], relaunched=True, action="starting")
                 row = self._session_status(project_task_status(task))
                 if row["agent_role"] == "super" and not payload["retry_preparation"]:
@@ -629,7 +656,12 @@ class GlobalSession:
                 operation_id = continuation.get("operation_id")
                 result = None
                 if operation_id:
-                    operation = self.client.operation(task_id, operation_id)
+                    try:
+                        operation = self.client.operation(task_id, operation_id)
+                    except TaskUnavailable:
+                        # The accepted operation belongs to this child. Keep its ID pending
+                        # without delaying reconciliation for healthy siblings.
+                        return self._session_status(row)
                     if operation["state"] in {"failed", "cancelled"}:
                         raise ValueError(f"Continuation command {operation['state']}: {operation.get('error')}")
                     if operation["state"] == "succeeded":
@@ -641,6 +673,7 @@ class GlobalSession:
                         return self._session_status(row)
                 else:
                     issue = row.get("recovery", {}).get("issue") or {}
+                    sending = True
                     message = continuation["message"]
                     if not continuation["auto_loop"]:
                         continuation["action"] = "started"
@@ -675,7 +708,16 @@ class GlobalSession:
                 if continuation["action"] == "resuming":
                     continuation["action"] = "resumed"
                 continuation.update(status="succeeded", next_action="Continuation applied. Report the current task state; further status arrives automatically.")
+                sending = False
                 row = self.agent_status(task_id)
+        except TaskUnavailable:
+            if sending or (options and not continuation["relaunched"]):
+                # The remote side may have accepted the command. Never submit it twice or
+                # retry an explicit resume with missing, intentionally unpersisted options.
+                continuation.update(status="blocked", error_code="CONTROL_UNCONFIRMED",
+                    next_action="Inspect AgentStatus before giving a new instruction. Do not replay this command.")
+            else:
+                raise
         except (ValueError, RuntimeError) as error:
             continuation.update(status="blocked", next_action=str(error)[:2000])
             if continuation["intent"] == "resume" and not continuation["relaunched"]:
@@ -772,11 +814,21 @@ class GlobalSession:
                 f"{issue.get('id')}:{advisories}:{reference['request_id']}:"
                 f"{continuation.get('control_id')}:{continuation.get('status')}")
 
+    def _notification_rows(self, keys):
+        """Bound HTTP fan-out even during a full reconciliation or a backlog of changes."""
+        rows = {}
+        keys = sorted(keys)
+        for offset in range(0, len(keys), 100):
+            batch = self.client.status_batch(keys[offset:offset + 100])
+            rows.update((key, self._session_status(project_task_status(row))) for key, row in batch.items())
+        return rows
+
     def _receive_notices(self, rows):
         """Reconcile original facts with current decisions before advancing the durable cursor."""
-        from ucagent.runtime.task_contracts import TaskNotFound
-
         page = self.client.notices(self.progress.get("notice_cursor", 0), str(self.root))
+        rows.update(self._notification_rows({item["task_id"] for item in page["items"]
+            if item["task_id"] not in rows and item["task_id"] in self.references
+            and item["owner_session_id"] == str(self.root) and self._visible(item)}))
         for item in page["items"]:
             task_id = item["task_id"]
             reference = self.references.get(task_id)
@@ -784,10 +836,7 @@ class GlobalSession:
                     or not self._visible(item)):
                 continue
             if task_id not in rows:
-                try:
-                    rows[task_id] = self.agent_status(task_id, live=False)
-                except TaskNotFound:
-                    continue
+                continue
             current = rows[task_id]
             if not self._visible(current):
                 continue
@@ -828,17 +877,18 @@ class GlobalSession:
         page = self.client.changes(self.progress["change_cursor"])
         changed_ids = {entry["task_id"] for entry in page["changes"] if entry["task_id"] in self.references}
         with self.lock:
-            active = list(self.references.keys_where(status="active", after=self.progress.get("active_after", ""), limit=100))
+            calibrate = time.monotonic() >= self._calibrate_at
+            active = list(self.references.keys_where(status="active",
+                after=self.progress.get("active_after", ""), limit=100)) if calibrate else []
             active_after = active[-1] if len(active) == 100 else ""
-            selected = set(active) | changed_ids
-            references = [(key, copy.deepcopy(self.references[key])) for key in sorted(selected)]
-        rows = {}
-        from ucagent.runtime.task_contracts import TaskNotFound
-        for task_id, reference in references:
-            try:
-                rows[task_id] = self._session_status(project_task_status(self.client.task(task_id)))
-            except TaskNotFound:
-                pass
+            pending = {entry["task_id"] for entry in self.controls.select(status="pending")
+                       if self.references.get(entry["task_id"], {}).get("continuation_id")
+                       and not self.references[entry["task_id"]].get("deleted")}
+            selected = set(active) | changed_ids | pending | self._retry_tasks
+            references = [(key, copy.deepcopy(self.references[key])) for key in sorted(selected)
+                          if key in self.references]
+        rows = self._notification_rows(key for key, _ in references)
+        retry_tasks = set()
         settled = True
         delivery_blocked = False
         changed = False
@@ -882,6 +932,7 @@ class GlobalSession:
                 row = self.agent_status(task_id)
                 rows[task_id] = row
                 if row.get("connection_error"):
+                    retry_tasks.add(task_id)
                     continue
             issue = row.get("recovery", {}).get("issue") or {}
             continuation = row.get("continuation", {})
@@ -943,7 +994,11 @@ class GlobalSession:
                 self.save()
         if not delivery_blocked:
             self.progress["change_cursor"] = page["cursor"]
-            self.progress["active_after"] = active_after
+            self._retry_tasks = retry_tasks
+            if calibrate:
+                self.progress["active_after"] = active_after
+                if not active_after:
+                    self._calibrate_at = time.monotonic() + 30
         if self.inbox and not delivery_blocked and not self._receive_notices(rows):
             settled = False
         self.session_db.flush()

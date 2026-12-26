@@ -171,7 +171,7 @@ class GlobalApp(SessionApp):
         self.query_one("#global-input", Input).focus()
         if self.readonly:
             self.query_one("#global-input", Input).placeholder = "Read-only history · /open TASK_ID · /quit"
-        self.global_timer = self.set_interval(1.0, self.refresh_global)
+        self.global_timer = self.set_interval(1.0, self._poll_global)
         self.call_after_refresh(self.refresh_global)
         if self.host:
             self.host.startup.release()
@@ -214,6 +214,19 @@ class GlobalApp(SessionApp):
             self.screen.action_split_right()
         else:
             self.tree_width -= 2
+
+    async def _poll_global(self):
+        """Coalesce timer reads while preserving explicit post-command refreshes."""
+        if self._refresh_lock.locked():
+            return
+        state = getattr(self.runtime, "connection_state", "connected")
+        if self.host and state != "connected" and self.host.snapshot()["instance"] == "ready":
+            last = self.runtime.last_synced
+            age = f"Last sync {int(time.monotonic() - last)}s ago." if last else "Waiting for first sync."
+            retry = max(0, int(self.runtime.retry_at - time.monotonic()))
+            self.attention_panel.update(Text(f"Master {state} · {age} Retrying in {retry}s."))
+            return
+        await self.refresh_global()
 
     async def refresh_global(self):
         """Refresh the visible tree without depending on a live Master during shutdown."""
