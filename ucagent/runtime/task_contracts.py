@@ -208,8 +208,16 @@ class TaskClient(Protocol):
         """Read one authorized page of durable workflow facts."""
         ...
 
+    def refresh_endpoint(self, *, reconnect=False):
+        """Verify the same management authority before following a new endpoint."""
+        ...
+
     def changes(self, after):
         """Read task changes after the supplied management cursor."""
+        ...
+
+    def status_batch(self, task_ids):
+        """Return notification facts by task ID. Omit only explicitly confirmed missing tasks."""
         ...
 
     def task(self, task_id):

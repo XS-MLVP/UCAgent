@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from concurrent.futures import ThreadPoolExecutor
 import base64
 import json
 import os
@@ -18,6 +19,7 @@ import time
 from ucagent.core.configuration.resolver import web_options
 from ucagent.runtime.services import lifecycle_timeout, start_http_listeners, stop_http_listeners
 import uuid
+from ucagent.util.timing import slow
 from ucagent.util.persistence import atomic_json
 from ucagent.util.redaction import redact_config, secret_field
 from typing import Any, Dict, List, Optional, Tuple
@@ -299,8 +301,9 @@ class MasterApiServer(
         if not agent_id:
             raise ValueError("'agent_id' is required")
         with self._agents_lock:
-            agents = list(self._agents.select(status="online"))
-            agent = next((item for item in agents if str(item.get("id") or "").strip() == agent_id), None)
+            agent = self._agents.get(agent_id)
+            if agent and (agent.get("client_exit") or agent.get("monitor_offline")):
+                agent = None
         associated = self._launched_task_for_agent_id(agent_id)
         with self._tasks_lock:
             tasks = [associated] if associated is not None else list(self._live_tasks())
@@ -575,6 +578,7 @@ class MasterApiServer(
             return False
         import requests
 
+        started = time.monotonic()
         try:
             kwargs: Dict[str, Any] = {"timeout": 1.5}
             if svc.get("password"):
@@ -585,7 +589,9 @@ class MasterApiServer(
             url = base.rstrip("/") + "/api/status"
             resp = requests.get(url, **kwargs)
             return resp.ok
-        except Exception:
+        except requests.RequestException as error:
+            slow("Master child probe", time.monotonic() - started, threshold=.5,
+                 reason=type(error).__name__)
             return False
 
     def _task_swarm_service_base_url(self, task: Dict[str, Any], svc: Dict[str, Any]) -> str:
@@ -712,14 +718,25 @@ class MasterApiServer(
         if agent and self._merge_task_agent_runtime_info(task, agent):
             self._mark_dirty()
 
+    def _probe_execution(self, target):
+        """Run blocking network and cluster checks on detached service descriptions."""
+        cluster = self._cluster_alive_status(target) if target["launch_mode"] in _CONTAINER_LAUNCH_MODES else None
+        services = {}
+        for name in ("cmd_api", "terminal_api", "web_console"):
+            service = target[name]
+            if name != "web_console" or (service.get("enabled") and service.get("port")):
+                services[name] = self._probe_child_service(service, target)
+        return cluster, services
+
     def _refresh_task_states(self) -> None:
-        now = _now()
+        """Merge registrations, probe without locks, then discard results from replaced executions."""
         agents = self._snapshot_agents()
         remembered_launch_agents: List[Tuple[str, str]] = []
+        targets = []
         with self._tasks_lock:
             for task in list(self._live_tasks()):
                 task_id = task["task_id"]
-                if str(task.get("process_status") or "") in {WAITING_TASK_STATUS, "preparing"}:
+                if task_id in self.management._slots or task.get("process_status") in {WAITING_TASK_STATUS, "preparing"}:
                     # Waiting tasks have no process, agent, or services to probe;
                     # the dispatch loop starts them when a slot frees up.
                     continue
@@ -757,12 +774,36 @@ class MasterApiServer(
                 ):
                     continue
 
+                if task.get("process_status") not in {"starting", "running", "stopping", "unknown"}:
+                    continue
+                target = {key: copy.deepcopy(task.get(key, {})) for key in
+                          ("task_id", "client_id", "pid", "process_status", "cluster", "cmd_api", "terminal_api", "web_console")}
+                target.update(launch_mode=launch_mode, pid=pid)
+                targets.append((task, target, runtime, matched_agent_online, matched_agent_exited))
+
+        if targets:
+            with ThreadPoolExecutor(max_workers=8, thread_name_prefix="master-probe") as pool:
+                observations = list(pool.map(self._probe_execution, (item[1] for item in targets)))
+        else:
+            observations = []
+        now = _now()
+        for item, (cluster, services) in zip(targets, observations):
+            task, target, runtime, matched_agent_online, matched_agent_exited = item
+            task_id = target["task_id"]
+            # Termination, log draining and port forwarding can block. Fence this
+            # execution only, then discard probes whose target changed in flight.
+            with self.management.execution_lock(task_id):
+                defaults = {"launch_mode": "process", "pid": None}
+                if (self._tasks.get(task_id) is not task or self._task_runtime.get(task_id) is not runtime
+                        or any(task.get(key, defaults.get(key, {})) != value for key, value in target.items())):
+                    continue
+                launch_mode, pid = target["launch_mode"], target["pid"]
                 alive = False
                 runtime_exit_detected = False
                 cluster_state_unknown = False
                 exit_code = task.get("exit_code")
                 if launch_mode in _CONTAINER_LAUNCH_MODES:
-                    alive, cluster_exit_code, _cluster_detail = self._cluster_alive_status(task)
+                    alive, cluster_exit_code, _cluster_detail = cluster
                     if cluster_exit_code is not None:
                         exit_code = cluster_exit_code
                     cluster_state_unknown = not alive and cluster_exit_code is None
@@ -783,8 +824,8 @@ class MasterApiServer(
                     alive, runtime_exit_detected = True, False
 
                 if task["process_status"] in {"starting", "running", "stopping", "unknown"}:
-                    cmd_ok = self._probe_child_service(task["cmd_api"], task)
-                    term_ok = self._probe_child_service(task["terminal_api"], task)
+                    cmd_ok = services["cmd_api"]
+                    term_ok = services["terminal_api"]
                     term_enabled = bool((task.get("terminal_api") or {}).get("enabled"))
                     if cluster_state_unknown:
                         started_at = float(task.get("started_at") or task.get("created_at") or 0)
@@ -827,7 +868,7 @@ class MasterApiServer(
                             self._mark_dirty()
                         console = task.get("web_console")
                         if console and console.get("enabled") and console.get("port"):
-                            status = "running" if self._probe_child_service(console, task) else "unavailable"
+                            status = "running" if services["web_console"] else "unavailable"
                             if console.get("status") != status:
                                 console["status"] = status
                                 self._mark_dirty()
@@ -849,17 +890,19 @@ class MasterApiServer(
         ``waiting`` task and started automatically in submission order once a
         slot frees up.
         """
-        with self._launch_lock:
-            req = self._normalized_launch_request(req)
-            if req.get("agent_role") in {"single", "super"} and not req.get("workspace_id"):
-                return self.management.submit(req)
+        req = self._normalized_launch_request(req)
+        if req.get("agent_role") in {"single", "super"} and not req.get("workspace_id"):
+            return self.management.submit(req)
+        with self.management.admission_lock:
             ws, prepared = self._validated_launch_context(req)
-            if (
-                not self._owns_management or self._waiting_tasks()
-                or self._active_task_count() >= self._max_task_count() or not self.management.capacity(req)
-            ):
-                return self._enqueue_waiting_task(req, ws, prepared)
-            return self._launch_validated_task(req, ws, prepared)
+            task_id = ws.get("task_id") or ws["workspace_id"]
+            with self.management.execution_lock(task_id):
+                if not self._owns_management or self._waiting_tasks():
+                    return self._enqueue_waiting_task(req, ws, prepared)
+                with self.management.reserve_slot(task_id, req) as reserved:
+                    if not reserved:
+                        return self._enqueue_waiting_task(req, ws, prepared)
+                    return self._launch_validated_task(req, ws, prepared)
 
     def _normalized_launch_request(self, req: Dict[str, Any]) -> Dict[str, Any]:
         """Merge launch defaults and validate explicit settings without probing compilation tools."""

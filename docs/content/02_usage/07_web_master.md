@@ -398,6 +398,10 @@ with httpx.Client(base_url="http://127.0.0.1:8800", timeout=30, trust_env=False)
 
 管理记录保存在 `.ucagent/master_db/management.sqlite3`。管理根的选择与复用见[任务工作区](15_workspaces.md)。
 
+### 5.4 慢请求排查
+
+Master 分别记录等锁时间和持锁时间。对照 `master.launch.wait`、`records.writer.wait` 与 `SQLite transaction` 中的 `sql_ms` 和 `commit_ms`，可以区分调度等待、写入排队、SQL 执行和提交调用耗时。提交耗时包括 SQLite 在提交时触发的其他工作。通过 `Master HTTP` 定位慢请求路由，查看 `Master event loop` 判断监听线程是否延迟。重复告警会限频，判断磁盘负载是否导致超时还需对照同一时段的主机存储指标。
+
 ---
 
 ## 6. Agent 页面高级操作

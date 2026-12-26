@@ -162,7 +162,7 @@ class ManualLaunchMixin:
             self.management.release_upload(token, str(source), "incomplete upload")
             raise
         root = {"id": "upload-" + uuid.uuid4().hex, "name": token, "path": str(source)}
-        with self._launch_lock:
+        with self.management.admission_lock:
             self._launch_uploads[root["id"]] = root
         return {"root": root, "files": [{"name": name, "path": name, "size": (source / name).stat().st_size}
                                          for name in sorted(names)], "upload_id": token}
@@ -418,7 +418,7 @@ class ManualLaunchMixin:
         # Compare the original form before resolving any transient file handles.
         submission = "web-" + key
         digest = hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
-        with self.management.launch_lock:
+        with self.management.admission_lock:
             previous = self.management.task_for_submission(submission, {"form_digest": digest}, exact_execution=True)
             if previous is not None:
                 return previous

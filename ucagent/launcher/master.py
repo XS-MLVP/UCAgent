@@ -183,7 +183,7 @@ class LocalMaster:
 
     def control(self, action, body):
         """Only the private local channel may create or release a public listener."""
-        with self.server.management.launch_lock:
+        with self.server.management.admission_lock:
             if self.stop.is_set():
                 raise RuntimeError("Master is draining")
             self.last_use = time.monotonic()
@@ -221,15 +221,15 @@ class LocalMaster:
                 if not self.web or body.get("lease") != self.web_lease:
                     raise ValueError("Web listener identity changed")
                 web = self.web
-            elif action == "stop-tasks":
-                return self.server.stop_verification_tasks(body.get("task_id"))
-            else:
+            elif action != "stop-tasks":
                 raise ValueError("Unknown management action")
+        if action == "stop-tasks":
+            return self.server.stop_verification_tasks(body.get("task_id"))
         # A listener may be draining a request which needs the launch lock.
         ok, message = web.stop()
         if not ok:
             raise RuntimeError(message)
-        with self.server.management.launch_lock:
+        with self.server.management.admission_lock:
             if self.web is web:
                 self.web = self.web_lease = self.web_owner = None
         return {"closed": True}
@@ -243,7 +243,7 @@ class LocalMaster:
             raise RuntimeError(message)
         try:
             while not self.stop.wait(.25):
-                with server.management.launch_lock:
+                with server.management.admission_lock:
                     owner, lease = self.web_owner, self.web_lease
                 try:
                     departed = owner and process_identity(owner["pid"]) != owner
@@ -255,7 +255,7 @@ class LocalMaster:
                         self.control("web-close", {"lease": lease})
                     except ValueError:
                         pass  # The lease has already been released or replaced.
-                with server.management.launch_lock:
+                with server.management.admission_lock:
                     if self._busy():
                         self.last_use = time.monotonic()
                     elif time.monotonic() - self.last_use >= self.idle_seconds:

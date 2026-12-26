@@ -24,6 +24,7 @@ from typing import Any, Dict, Literal, Optional
 from urllib.parse import quote, urlencode
 from fastapi import WebSocketException
 from ucagent.util.log import warning
+from ucagent.util.timing import slow
 from ucagent.util.workspace_archive import WorkspaceArchiveError
 from ucagent.util.workspace_identity import IDENTITY_VERSION, is_numbered_task_id
 
@@ -132,12 +133,21 @@ class RoutesMixin:
         import aiohttp
         import secrets as _secrets
 
+        async def watch_loop():
+            while True:
+                start = time.monotonic()
+                await asyncio.sleep(1)
+                slow("Master event loop", time.monotonic() - start - 1)
+
         @asynccontextmanager
         async def lifespan(app):
             """Close this listener's proxy session on its own event loop after draining."""
+            monitor = asyncio.create_task(watch_loop())
             try:
                 yield
             finally:
+                monitor.cancel()
+                await asyncio.gather(monitor, return_exceptions=True)
                 session = self._proxy_sessions.pop(asyncio.get_running_loop(), None)
                 if session is not None:
                     await session.close()
@@ -148,6 +158,16 @@ class RoutesMixin:
             description="Aggregates heartbeats and manages launched UCAgent tasks.",
             version="2.0.0",
         )
+
+        @app.middleware("http")
+        async def measure_request(request, call_next):
+            start = time.monotonic()
+            try:
+                return await call_next(request)
+            finally:
+                route = getattr(request.scope.get("route"), "path", "unmatched")
+                slow("Master HTTP", time.monotonic() - start, threshold=.5, severe=5.,
+                     method=request.method, route=route)
 
         access_key = self.access_key
         password = self.password
@@ -218,18 +238,17 @@ class RoutesMixin:
             if access_key and _secrets.compare_digest(x_access_key, access_key):
                 return
             if x_access_key:
-                task = next((row for row in self._live_tasks() if row.get("child_access_key")
-                             and _secrets.compare_digest(row["child_access_key"], x_access_key)), None)
-                if task:
+                client_id = await asyncio.to_thread(self.management.managed_client, x_access_key)
+                if client_id:
                     allowed = {"/api/workflow-notices", "/api/register", "/api/records", "/api/workspace-sync/status",
                                "/api/workspace-sync/back", "/api/execution/reserve", "/api/execution/claim"}
                     if request.url.path not in allowed:
                         raise HTTPException(403, "Child credential cannot access this operation")
-                    request.state.managed_client = task["client_id"]
+                    request.state.managed_client = client_id
                     if request.url.path in {"/api/register", "/api/records", "/api/execution/reserve"}:
                         payload = await request.json()
                         supplied = payload.get("id") if request.url.path == "/api/register" else payload.get("agent_id")
-                        if supplied != task["client_id"]:
+                        if supplied != client_id:
                             raise HTTPException(403, "Child credential identity mismatch")
                     return
             if access_key or x_access_key:
@@ -462,14 +481,17 @@ class RoutesMixin:
                         if not chunk:
                             break
                         size += len(chunk)
-                        fh.write(chunk)
+                        await asyncio.to_thread(fh.write, chunk)
                 if size <= 0:
                     raise HTTPException(status_code=400, detail="Uploaded workspace archive is empty")
-                with self._launch_lock:
-                    if request.state.managed_client and not any(
-                            row.get("client_id") == agent_id for row in self._tasks.select(client=agent_id)):
-                        raise HTTPException(409, "Stale workspace sync client")
-                    sync_info = self._sync_workspace_archive_back(agent_id, archive_path, archive_size=size)
+                def restore_archive():
+                    with self.management.admission_lock:
+                        if request.state.managed_client and not any(
+                                row.get("client_id") == agent_id for row in self._tasks.select(client=agent_id)):
+                            raise HTTPException(409, "Stale workspace sync client")
+                        return self._sync_workspace_archive_back(agent_id, archive_path, archive_size=size)
+
+                sync_info = await asyncio.to_thread(restore_archive)
                 return {"status": "ok", "sync": sync_info}
             except HTTPException:
                 raise
@@ -478,7 +500,7 @@ class RoutesMixin:
             except (WorkspaceArchiveError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             finally:
-                shutil.rmtree(temp_dir, ignore_errors=True)
+                await asyncio.to_thread(shutil.rmtree, temp_dir, ignore_errors=True)
 
         @app.post("/api/workflow-notices", dependencies=[Depends(_check_access_key)])
         def workflow_notices(body: Dict[str, Any], request: Request):
@@ -486,7 +508,7 @@ class RoutesMixin:
             client_id = request.state.managed_client
             if not client_id or body.get("id") != client_id or set(body) != {"id", "items"}:
                 raise HTTPException(403, "Workflow reporter identity mismatch")
-            with self._launch_lock:
+            with self.store.db.lock:
                 task = next(self._tasks.select(client=client_id, limit=1), None)
                 if not task or task.get("process_status") in {"failed", "stopped"}:
                     raise HTTPException(409, "Workflow execution ended or changed")
@@ -494,8 +516,8 @@ class RoutesMixin:
                     self.store.receive_notices(task, body["items"])
                 except ValueError as error:
                     raise HTTPException(400, "Invalid workflow notice page") from error
-                self.store.flush()
-                return {"received": len(body["items"])}
+            self.store.flush()
+            return {"received": len(body["items"])}
 
         @app.post("/api/register", summary="Register or heartbeat", dependencies=[Depends(_check_access_key)])
         def register(body: Dict[str, Any] = Body(default_factory=dict), request: Request = None):
@@ -506,52 +528,11 @@ class RoutesMixin:
             client_ip = request.client.host if request.client else ""
             is_force = bool(body.get("force"))
             is_client_exit = bool(body.get("client_exit") or body.get("exit"))
-            if agent_id in self._removed:
-                if is_force:
-                    self._removed.pop(agent_id, None)
-                else:
+            now = _now()
+            with self._agents_lock, self.store.db.lock:
+                if not is_force and agent_id in self._removed:
                     return {"status": "removed", "message": "This agent has been removed from the master."}
 
-            display = body.get("display_snapshot")
-            display_revision = None
-            if display is not None:
-                with self._launch_lock:
-                    task = next(self._tasks.select(client=agent_id, limit=1), None)
-                    if task is None:
-                        raise HTTPException(409, "Display belongs to a stale execution")
-                    if (not isinstance(display, dict) or type(display.get("revision")) is not int
-                            or type(display.get("final")) is not bool or not isinstance(display.get("mission"), dict)):
-                        raise HTTPException(400, "Invalid display snapshot")
-                    try:
-                        display_revision = self.store.save_display(task, display)
-                    except ValueError as error:
-                        raise HTTPException(409, str(error)) from error
-                    self._save_db()
-            sub_cursor = None
-            updates = body.get("sub_updates")
-            if updates is not None:
-                with self._launch_lock:
-                    task = next(self._tasks.select(client=agent_id, limit=1), None)
-                    if task is None:
-                        raise HTTPException(409, "Sub history belongs to a stale execution")
-                    if (not isinstance(updates, dict) or type(updates.get("cursor")) is not int
-                            or updates["cursor"] < 0 or not isinstance(updates.get("subs"), list)
-                            or len(updates["subs"]) > 20):
-                        raise HTTPException(400, "Invalid sub update page")
-                    for row in updates["subs"]:
-                        if not isinstance(row, dict) or not re.fullmatch(r"[A-Za-z0-9_.-]+", str(row.get("sub_id", ""))):
-                            raise HTTPException(400, "Invalid sub identity")
-                        origin = row.get("client_id")
-                        if origin != agent_id and self.store.execution(task["task_id"], origin or "") is None:
-                            raise HTTPException(409, "Sub history belongs to an unknown execution")
-                    for row in updates["subs"]:
-                        self.store.save_sub(task["task_id"], row["client_id"], row)
-                    marker = self.store.metadata.setdefault("subs/" + agent_id, {"cursor": 0})
-                    marker["cursor"] = max(marker["cursor"], updates["cursor"])
-                    self._save_db()
-                    sub_cursor = marker["cursor"]
-            now = _now()
-            with self._agents_lock:
                 existing = self._agents.get(agent_id, {})
                 is_new = not existing
                 try:
@@ -624,7 +605,7 @@ class RoutesMixin:
                     # Use existing if no new data
                     terminal_api = _copy_jsonable(existing.get("terminal_api", {}))
 
-                self._agents[agent_id] = {
+                registration = {
                     "id": agent_id,
                     "host": str(body.get("host") or "") or existing.get("host", ""),
                     "version": str(body.get("version") or "") or existing.get("version", ""),
@@ -657,18 +638,21 @@ class RoutesMixin:
                     "first_seen": existing.get("first_seen", now),
                     "last_seen": now,
                 }
-            if tcp_url and not client_exit and request.state.managed_client == agent_id:
-                # Record readiness at registration. A fast worker can exit between
-                # two monitor ticks, and an old client cannot promote its replacement.
-                with self._launch_lock:
-                    task = next(self._tasks.select(client=agent_id, limit=1), None)
-                    if task and task.get("agent_role") == "super" and not task.get("resume_ready"):
-                        task["resume_ready"] = True
-                        self._save_db()
+                try:
+                    display_revision, sub_cursor, confirm = self.management.register_agent(
+                        registration, body.get("display_snapshot"), body.get("sub_updates"),
+                        managed=request.state.managed_client == agent_id, ready=bool(tcp_url and not client_exit))
+                except StaleExecution as error:
+                    raise HTTPException(409, str(error)) from error
+                except (TypeError, ValueError) as error:
+                    raise HTTPException(400, str(error)) from error
+                if is_force:
+                    self._removed.pop(agent_id, None)
+            if confirm or is_client_exit:
+                self._save_db()
             self._mark_dirty()
             if is_client_exit:
                 _master_log(f"Agent '{agent_id}' exited ({exit_reason_value or 'exit'})")
-                self._save_db()
             elif is_new or is_force:
                 action = "rejoined" if is_force else "joined"
                 _master_log(f"Agent '{agent_id}' {action} host={str(body.get('host') or '?')}")
@@ -732,8 +716,8 @@ class RoutesMixin:
             client_status: Literal["all", "online", "offline"] = "all", q: str = "",
         ):
             """Publish a single page without registering discovered tasks or modifying client records."""
-            with self._launch_lock, self._agents_lock:
-                self._save_db()
+            self._save_db()
+            with self._agents_lock:
                 result = self.views.dashboard(scope=scope, page=page, page_size=page_size, sort_by=sort_by, sort_desc=sort_desc,
                     include_self=include_self, include_offline=include_offline, client_status=client_status,
                     cutoff=_now() - self.offline_timeout, q=q.strip(), registered_agent=registered_agent)
@@ -785,8 +769,8 @@ class RoutesMixin:
 
         @app.delete("/api/agent/{agent_id}", summary="Remove an agent", dependencies=[Depends(_check_password)])
         def delete_agent(agent_id: str, block_rejoin: bool = True):
-            with self._launch_lock, self._agents_lock:
-                self._save_db()
+            self._save_db()
+            with self._agents_lock:
                 if agent_id == "self" or self.store.agent_is_managed(agent_id):
                     raise HTTPException(409, "Only independent clients can be unregistered")
                 if agent_id not in self._agents:
@@ -796,7 +780,7 @@ class RoutesMixin:
                     self._removed[agent_id] = {}
                 else:
                     self._removed.pop(agent_id, None)
-                self._save_db()
+            self._save_db()
             action = "unregistered" if block_rejoin else "removed"
             _master_log(f"Agent '{agent_id}' {action} by operator")
             return {"status": "ok", "message": f"Agent '{agent_id}' {action}.", "block_rejoin": block_rejoin}
@@ -861,9 +845,9 @@ class RoutesMixin:
                 task = await asyncio.to_thread(self._start_manual_launch, fields)
             except (KeyError, ValueError, OSError, RuntimeError) as error:
                 raise HTTPException(status_code=400, detail=str(error)) from error
-            self._save_db()
+            await asyncio.to_thread(self._save_db)
             status = "failed" if task.get("process_status") == "failed" else "ok"
-            return {"status": status, "task": self._task_public(task, include_logs=True)}
+            return {"status": status, "task": await asyncio.to_thread(self._task_public, task, include_logs=True)}
 
         @app.get("/api/launch/config", summary="Get launch default configuration", dependencies=[Depends(_check_password)])
         def launch_config():
@@ -1116,7 +1100,7 @@ class RoutesMixin:
         @app.post("/api/execution/claim", dependencies=[Depends(_check_access_key)])
         def claim_worker(request: Request, body: Dict[str, Any]):
             """Only the scheduled child may consume a single-use dispatch identity."""
-            with self._launch_lock:
+            with self.management.execution_lock(body.get("task_id")):
                 task = self._tasks.get(body.get("task_id"))
                 if (not task or not request.state.managed_client or task.get("worker_claimed")
                         or task["client_id"] != request.state.managed_client
@@ -1126,13 +1110,13 @@ class RoutesMixin:
                         or task["agent_role"] != body.get("agent_role")):
                     raise HTTPException(409, "Worker scheduling identity is stale or already claimed")
                 task["worker_claimed"] = True
-                self._save_db()
-                return {"accepted": True}
+            self._save_db()
+            return {"accepted": True}
 
         @app.post("/api/execution/reserve", dependencies=[Depends(_check_access_key)])
         def reserve_execution(body: Dict[str, Any] = Body(default_factory=dict)):
             """Reserve resumed execution atomically across every Web/Multi control path."""
-            with self._launch_lock:
+            with self.management.execution_lock(body["task_id"]), self._launch_lock:
                 task = self._get_task(body["task_id"])
                 if task["client_id"] != body.get("agent_id"):
                     raise HTTPException(409, "Stale execution client")
@@ -1145,8 +1129,8 @@ class RoutesMixin:
                     raise HTTPException(400, "A reservation token is required")
                 task.update(execution_reserved=True, execution="running", subs_drained=False,
                             execution_reservation=reservation)
-                self._save_db()
-                return {"accepted": True, "task_id": task["task_id"], "client_id": task["client_id"]}
+            self._save_db()
+            return {"accepted": True, "task_id": task["task_id"], "client_id": task["client_id"]}
 
         @app.get("/api/management", dependencies=[Depends(_check_password)])
         def management_identity():
@@ -1176,7 +1160,7 @@ class RoutesMixin:
                 raise HTTPException(400, "Local management options must be a mapping")
             try:
                 if action in {"submit", "preview", "relaunch"}:
-                    with self._launch_lock:
+                    with self.management.admission_lock:
                         if self.local_host and self.local_host.stop.is_set():
                             raise HTTPException(503, "Master is draining")
                         if self.local_host:
@@ -1223,7 +1207,7 @@ class RoutesMixin:
         def list_workspaces(source_workspace: str = "", workspace_id: str = "", after: str = "",
                             limit: int = Query(default=50, ge=1, le=100)):
             """Filter indexed workspaces without importing arbitrary source directories."""
-            with self._launch_lock:
+            with self.management.admission_lock:
                 if workspace_id:
                     row = self._workspaces.get(workspace_id)
                     rows = [row] if row is not None else []
@@ -1317,7 +1301,6 @@ class RoutesMixin:
                        limit: int = Query(default=50, ge=1, le=100), workflow: str = "",
                        source: str = "", business: str = "", owner: str = "", client: str = ""):
             """Select a bounded indexed page before constructing public display rows."""
-            self._save_db()
             try:
                 page = self.views.tasks(status=status, dut=dut, q=q, after=after, before=before, limit=limit,
                                         workflow=workflow, source=source, business=business, owner=owner, client=client)
@@ -1329,15 +1312,25 @@ class RoutesMixin:
                     "management_root": os.path.realpath(self.workspace)}
 
         @app.get("/api/task-counts", dependencies=[Depends(_check_password)])
-        def task_counts(roots: list[str] = Query(default=[]), workflows: list[str] = Query(default=[])):
+        async def task_counts(roots: list[str] = Query(default=[]), workflows: list[str] = Query(default=[])):
             """Return scoped live counts independent of the selected task page."""
-            return self.store.active_counts(roots, workflows)
+            return await asyncio.to_thread(self.store.active_counts, roots, workflows)
 
         @app.get("/api/task-changes", dependencies=[Depends(_check_password)])
-        def task_changes(after: int = Query(default=0, ge=0), limit: int = Query(default=100, ge=1, le=100)):
+        async def task_changes(after: int = Query(default=0, ge=0), limit: int = Query(default=100, ge=1, le=100)):
             """Publish one ordered change page with bounded task summaries."""
-            with self._launch_lock:
-                return self.views.changes(after, limit=limit)
+            return await asyncio.to_thread(self.views.changes, after, limit=limit)
+
+        @app.post("/api/tasks/status-batch", dependencies=[Depends(_check_password)])
+        async def status_batch(body: Dict[str, Any] = Body(...)):
+            """Read notification facts for up to 100 distinct task identities."""
+            from ucagent.core.task.contracts import ID_PATTERN
+            keys = body.get("task_ids")
+            if (set(body) != {"task_ids"} or not isinstance(keys, list) or not 1 <= len(keys) <= 100
+                    or any(not isinstance(key, str) or not re.fullmatch(ID_PATTERN, key) for key in keys)
+                    or len(set(keys)) != len(keys)):
+                raise HTTPException(400, "Expected task_ids with 1..100 distinct valid task IDs")
+            return await asyncio.to_thread(self.views.status_batch, keys)
 
         @app.post("/api/tasks/waiting/order", summary="Reorder the waiting launch queue", dependencies=[Depends(_check_password)])
         def reorder_waiting_tasks(body: Dict[str, Any] = Body(default_factory=dict)):
@@ -1349,10 +1342,7 @@ class RoutesMixin:
                 )
             try:
                 if body.get("window"):
-                    with self._launch_lock:
-                        self._save_db()
-                        order = self.store.reorder_window(task_ids)
-                        self._save_db()
+                    order = self.management.reorder_window(task_ids)
                 else:
                     order = self.management.reorder(task_ids)
             except ValueError as exc:
@@ -1467,13 +1457,22 @@ class RoutesMixin:
                 raise HTTPException(400, str(error)) from error
             return {"status": "ok", "deleted": task_id}
 
+        def proxy_task(task_id):
+            task = self._get_task(task_id)
+            with self.store.db.lock:
+                return copy.deepcopy(task)
+
+        def proxy_agent(agent_id):
+            with self._agents_lock, self.store.db.lock:
+                return copy.deepcopy(self._agents[agent_id])
+
         @app.api_route("/task/{task_id}/cmd", methods=_PROXY_METHODS, dependencies=[Depends(_check_password)], include_in_schema=False)
         @app.api_route("/task/{task_id}/cmd/{subpath:path}", methods=_PROXY_METHODS, dependencies=[Depends(_check_password)], include_in_schema=False)
         @app.api_route("/task/{task_id}/execution/{client_id}/cmd/{subpath:path}", methods=_PROXY_METHODS,
                        dependencies=[Depends(_check_password)], include_in_schema=False)
         async def proxy_cmd(task_id: str, request: Request, subpath: str = "", client_id: str = ""):
             try:
-                task = self._get_task(task_id)
+                task = await asyncio.to_thread(proxy_task, task_id)
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             if any(value and value != task["client_id"] for value in
@@ -1498,10 +1497,7 @@ class RoutesMixin:
         @app.api_route("/agent/{agent_id}/cmd/{subpath:path}", methods=_PROXY_METHODS, dependencies=[Depends(_check_password)], include_in_schema=False)
         async def proxy_agent_cmd(agent_id: str, request: Request, subpath: str = ""):
             try:
-                with self._agents_lock:
-                    agent = self._agents.get(agent_id)
-                    if not agent:
-                        raise KeyError(f"Agent '{agent_id}' not found")
+                agent = await asyncio.to_thread(proxy_agent, agent_id)
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -1536,7 +1532,7 @@ class RoutesMixin:
             if subpath == "ws":
                 raise HTTPException(status_code=400, detail="Use WebSocket endpoint")
             try:
-                task = self._get_task(task_id)
+                task = await asyncio.to_thread(proxy_task, task_id)
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             if any(value and value != task["client_id"] for value in
@@ -1558,10 +1554,7 @@ class RoutesMixin:
             if subpath == "ws":
                 raise HTTPException(status_code=400, detail="Use WebSocket endpoint")
             try:
-                with self._agents_lock:
-                    agent = self._agents.get(agent_id)
-                    if not agent:
-                        raise KeyError(f"Agent '{agent_id}' not found")
+                agent = await asyncio.to_thread(proxy_agent, agent_id)
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -1613,7 +1606,7 @@ class RoutesMixin:
             if subpath == "ws":
                 raise HTTPException(status_code=400, detail="Use WebSocket endpoint")
             try:
-                task = self._get_task(task_id)
+                task = await asyncio.to_thread(proxy_task, task_id)
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             if any(value and value != task["client_id"] for value in
@@ -1636,10 +1629,7 @@ class RoutesMixin:
             if subpath == "ws":
                 raise HTTPException(status_code=400, detail="Use WebSocket endpoint")
             try:
-                with self._agents_lock:
-                    agent = self._agents.get(agent_id)
-                    if not agent:
-                        raise KeyError(f"Agent '{agent_id}' not found")
+                agent = await asyncio.to_thread(proxy_agent, agent_id)
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -1687,7 +1677,7 @@ class RoutesMixin:
         @app.websocket("/task/{task_id}/execution/{client_id}/terminal/ws", dependencies=[Depends(_check_ws_password)])
         async def proxy_terminal_ws(websocket: WebSocket, task_id: str, client_id: str = ""):
             try:
-                task = self._get_task(task_id)
+                task = await asyncio.to_thread(proxy_task, task_id)
             except KeyError:
                 await websocket.close(code=4404)
                 return
@@ -1789,10 +1779,7 @@ class RoutesMixin:
         @app.websocket("/agent/{agent_id}/web-console/ws", dependencies=[Depends(_check_ws_password)])
         async def proxy_agent_web_console_ws(websocket: WebSocket, agent_id: str):
             try:
-                with self._agents_lock:
-                    agent = self._agents.get(agent_id)
-                    if not agent:
-                        raise KeyError(f"Agent '{agent_id}' not found")
+                agent = await asyncio.to_thread(proxy_agent, agent_id)
             except KeyError:
                 await websocket.close(code=4404)
                 return
@@ -1902,10 +1889,7 @@ class RoutesMixin:
         @app.websocket("/agent/{agent_id}/terminal/ws", dependencies=[Depends(_check_ws_password)])
         async def proxy_agent_terminal_ws(websocket: WebSocket, agent_id: str):
             try:
-                with self._agents_lock:
-                    agent = self._agents.get(agent_id)
-                    if not agent:
-                        raise KeyError(f"Agent '{agent_id}' not found")
+                agent = await asyncio.to_thread(proxy_agent, agent_id)
             except KeyError:
                 await websocket.close(code=4404)
                 return
@@ -2017,7 +2001,7 @@ class RoutesMixin:
         @app.websocket("/task/{task_id}/execution/{client_id}/web-console/ws", dependencies=[Depends(_check_ws_password)])
         async def proxy_web_console_ws(websocket: WebSocket, task_id: str, client_id: str = ""):
             try:
-                task = self._get_task(task_id)
+                task = await asyncio.to_thread(proxy_task, task_id)
             except KeyError:
                 await websocket.close(code=4404)
                 return

@@ -147,13 +147,39 @@ class ManagementViews:
 
     def changes(self, after, *, limit=100):
         """Project the ordered change feed at the caller's publication boundary."""
-        page = self.store.changes(after, limit=limit)
-        for change in page["changes"]:
-            task = self.store.tasks.get(change["task_id"])
-            change["deleted"] = task is None
-            if task is not None:
-                change["task"] = self._summary(task)
-        return page
+        with self.store.published():
+            page = self.store.changes(after, limit=limit)
+            summaries = {}
+            for change in page["changes"]:
+                key = change["task_id"]
+                if key not in summaries:
+                    task = self.store.published_task(key)
+                    summaries[key] = self._summary(task) if task else None
+                change["deleted"] = summaries[key] is None
+                if not change["deleted"]:
+                    change["task"] = summaries[key]
+            return page
+
+    def status_batch(self, task_ids):
+        """Project only notification facts, without launch inputs, secrets, logs or Sub histories."""
+        from ucagent.runtime.agent_view import project_task_status
+
+        with self.store.published():
+            tasks = [(key, self.store.published_task(key)) for key in task_ids]
+            watermark = self.store.watermark()
+        # Projection and redaction can be expensive. The JSON rows above are detached.
+        rows, missing = [], []
+        for key, task in tasks:
+            if task is None:
+                missing.append(key)
+                continue
+            row = task_summary(task)
+            projected = project_task_status(task)
+            for name in ("artifacts", "stage_issues", "recovery", "warnings"):
+                if name in projected:
+                    row[name] = redact_config(projected[name])
+            rows.append(row)
+        return {"tasks": rows, "missing": missing, "watermark": watermark}
 
     def history(self, task_id, *, after="", before="", limit=50):
         """Page over execution summaries without expanding their presentation data."""

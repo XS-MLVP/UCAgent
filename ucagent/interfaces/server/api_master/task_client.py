@@ -1,11 +1,13 @@
 """Authenticated HTTP access to the existing Master and its CMD task proxies."""
 from __future__ import annotations
 
+import copy
 import json
+import os
 from pathlib import Path
 import shlex
 import socket
-import os
+
 from ucagent.interfaces.server.api_client import ApiClient, RequestError
 from ucagent.runtime.task_contracts import TaskNotFound, TaskUnavailable
 from ucagent.runtime.agent_view import project_task_status
@@ -22,9 +24,13 @@ class MasterTaskClient(ApiClient):
         path = root / ".ucagent/master_db/connection.json"
         if not path.exists():
             return None
-        if path.is_symlink() or path.stat().st_mode & 0o077 or path.stat().st_uid != os.getuid():
+        stat = path.stat()
+        if path.is_symlink() or stat.st_mode & 0o077 or stat.st_uid != os.getuid():
             raise ValueError("Master discovery requires a private connection file owned by this user")
         data = json.loads(path.read_text())
+        published = path.stat()
+        if (stat.st_ino, stat.st_mtime_ns) != (published.st_ino, published.st_mtime_ns):
+            return None
         if data.get("protocol") != 1 or not data.get("generation"):
             raise ValueError("Master discovery requires protocol 1 and a generation identifier.")
         if data.get("machine") != socket.gethostname():
@@ -39,11 +45,15 @@ class MasterTaskClient(ApiClient):
             return None
         if identity.get("workspace") != str(root):
             raise ValueError("Master endpoint identity does not match its management root")
+        if identity.get("ready") is False:
+            return None
         if (identity.get("generation") != data["generation"] or identity.get("protocol") != 1
-                or not identity.get("ready") or "workflow" not in identity.get("capabilities", [])):
+                or identity.get("ready") is not True or "workflow" not in identity.get("capabilities", [])):
             raise ValueError("Master generation, protocol or readiness mismatch. Check the running management service.")
         if identity.get("workspace_identity_version") != IDENTITY_VERSION:
             raise ValueError("Incompatible Master workspace identity. Use the matching version and a new workspace.")
+        client._discovery_path = path
+        client._manifest_identity = (stat.st_ino, stat.st_mtime_ns)
         client.allowed_workflows = identity["allowed_workflows"]
         client.workspace_roots = identity["workspace_roots"]
         client.timeout = 30
@@ -53,10 +63,38 @@ class MasterTaskClient(ApiClient):
         client.source_roots = tuple(Path(path) for path in identity["source_roots"])
         return client
 
+    def refresh_endpoint(self, *, reconnect=False):
+        """Follow only a verified replacement for the same root with unchanged authority."""
+        path = getattr(self, "_discovery_path", None)
+        if path is None:
+            return False
+        try:
+            stat = path.stat()
+            if not reconnect and (stat.st_ino, stat.st_mtime_ns) == self._manifest_identity:
+                return False
+            fresh = type(self).discover(path.parents[2])
+        except FileNotFoundError as error:
+            raise TaskUnavailable("Master has not published its endpoint yet") from error
+        if fresh is None:
+            raise TaskUnavailable("Waiting for Master to become available")
+        if any(getattr(self, key) != getattr(fresh, key)
+               for key in ("allowed_workflows", "source_roots", "workspace_roots", "automatic")):
+            raise ValueError("Master scope changed. Reopen Global to verify the new management policy.")
+        changed = fresh.generation != self.generation
+        # Views and the session share this client. Publish the verified transport together.
+        self.__dict__ = {**vars(self), **vars(fresh)}
+        return changed
+
+    def request(self, method, path, *, body=None, params=None):
+        """Pin transport credentials to the endpoint selected at the start of the request."""
+        endpoint = copy.copy(self) if hasattr(self, "_discovery_path") else self
+        return ApiClient.request(endpoint, method, path, body=body, params=params)
+
     def local(self, action, body=None):
         """Authorize same-host operations independently from operator and child credentials."""
-        return self.request("POST", "/api/management/local", body={
-            "action": action, "generation": self.generation, "key": self.local_key, "options": body or {}})
+        endpoint = copy.copy(self)
+        return endpoint.request("POST", "/api/management/local", body={
+            "action": action, "generation": endpoint.generation, "key": endpoint.local_key, "options": body or {}})
 
     def task_page(self, *, after="", limit=50, **filters):
         """Read one bounded summary page; cursor and watermark remain explicit."""
@@ -106,6 +144,22 @@ class MasterTaskClient(ApiClient):
     def changes(self, after):
         """Read one batch of task changes after a persistent management cursor."""
         return self.request("GET", "/api/task-changes", params={"after": after})
+
+    def status_batch(self, task_ids):
+        """Validate complete coverage before interpreting an omission as a confirmed deletion."""
+        page = self.request("POST", "/api/tasks/status-batch", body={"task_ids": task_ids})
+        if (not isinstance(page, dict) or not isinstance(page.get("tasks"), list)
+                or not isinstance(page.get("missing"), list)
+                or any(not isinstance(row, dict) or not isinstance(row.get("task_id"), str)
+                       or not row.get("client_id") or not row.get("process_status") for row in page["tasks"])
+                or any(not isinstance(key, str) for key in page["missing"])):
+            raise ValueError("Invalid Master status batch")
+        rows = {row["task_id"]: row for row in page["tasks"]}
+        missing = page["missing"]
+        if (len(rows) != len(page["tasks"]) or len(rows) + len(missing) != len(task_ids)
+                or set(rows).union(missing) != set(task_ids)):
+            raise ValueError("Master returned an incomplete or inconsistent status batch")
+        return rows
 
     def task(self, task_id):
         """Read authoritative task state by stable business identity."""

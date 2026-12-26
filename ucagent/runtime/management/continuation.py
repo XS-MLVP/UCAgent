@@ -156,7 +156,7 @@ class TaskContinuation:
                 or identity.get("agent_mode") != "single" or identity.get("prepared") is not True):
             raise ValueError("Select a prepared Single task under the management root")
         task_id = identity["task_id"]
-        with self.launch_lock, self.workspaces_lock:
+        with self.admission_lock, self.workspaces_lock:
             ws = self._workspaces.get(task_id)
             if ws:
                 if ws["workspace_dir"] != str(root) or ws.get("agent_role") != "single":
@@ -206,7 +206,7 @@ class TaskContinuation:
             if current["client_id"] == client:
                 # Recover an exit missed while Master was offline without replacing its launch record.
                 if not live and not current.get("runtime_snapshot") and current.get("started_at"):
-                    with self.launch_lock:
+                    with self.admission_lock:
                         current = self._tasks.get(task_id)
                         if (current and current["client_id"] == client and self._task_is_finished(current)
                                 and current.get("workspace_dir") == str(root) and not current.get("runtime_snapshot")
@@ -229,7 +229,7 @@ class TaskContinuation:
             ) if field in state}
         else:
             snapshot = saved
-        with self.launch_lock:
+        with self.admission_lock:
             # A request can finish after a different CLI run has acquired the lease.
             if execution_owner(root) != owner:
                 return
@@ -604,7 +604,7 @@ class TaskContinuation:
             "task": target["task"],
         }
 
-    def _drop_finished_task_record_for_relaunch(self, task_id: str, remember_agent) -> None:
+    def _archive_for_relaunch(self, task_id: str, remember_agent) -> None:
         task_id = str(task_id or "").strip()
         if not task_id:
             return
@@ -616,8 +616,10 @@ class TaskContinuation:
             if not self._task_is_finished(task):
                 raise ValueError(f"Task '{task_id}' is still running and cannot be relaunched")
             task_snapshot = dict(task)
-            self.archive_task(task)
-            self._tasks.pop(task_id, None)
+        self.archive_task(task)
+        with self.tasks_lock:
+            if self._tasks.get(task_id) is not task:
+                raise StaleExecution("Task changed during archival")
         if remember_agent:
             remember_agent(task_snapshot)
         self.close_task_runtime(task_id)
@@ -642,7 +644,8 @@ class TaskContinuation:
     def relaunch(self, body, *, preview=False, require_client=True, local_source=False, normalize=None, validate=None, launch=None,
                  probe=None, refresh=None, remember_agent=None, agent_status=None):
         """Validate and archive before replacing one execution, with idempotent client fencing."""
-        with self.launch_lock:
+        from contextlib import ExitStack
+        with self.admission_lock, ExitStack() as guards:
             if self._closing:
                 raise RuntimeError("Master is shutting down")
             body = dict(body)
@@ -653,6 +656,7 @@ class TaskContinuation:
                 target = self._resolve_relaunch_target(task_id=task_id, workspace_id=body.get("workspace_id", ""),
                                                        sub_workspace=body.get("sub_workspace", ""), persist=False)
                 task_id = target["task_id"]
+            guards.enter_context(self.execution_lock(task_id))
             current = self._tasks.get(task_id)
             validate_relaunch_fields(body, (current or {}).get("agent_role"), local_source=local_source)
             if not preview and current and current.get("observed"):
@@ -720,7 +724,10 @@ class TaskContinuation:
             req["switch_config"] = req.get("agent_role") != "super" and "config" in body
             if req.get("agent_role") == "super" or req.get("owner_session_id"):
                 self.charge(req, previous=current)
-            self._drop_finished_task_record_for_relaunch(status["task_id"], remember_agent)
+            self._archive_for_relaunch(status["task_id"], remember_agent)
+            # Keep the prior execution visible until its replacement is installed.
+            # An intervening flush must never publish a spurious task deletion.
+            self.dispatching.add(task_id)
             try:
                 task = (launch(req) if launch else self.enqueue(
                     req, ws, {"workspace_dir": str(path), "dut_name": req["dut_name"]}))
@@ -729,11 +736,7 @@ class TaskContinuation:
                     # Its settings may have been inherited from an earlier ready execution.
                     previous = current if current["agent_role"] == "super" else original
                     task["resume_client_id"] = previous["client_id"]
-            except Exception:
-                if current and task_id not in self._tasks:
-                    self._tasks[task_id] = current
-                    current = self._tasks[task_id]
-                    self.flush()
-                raise
+            finally:
+                self.dispatching.discard(task_id)
             self.flush()
             return task

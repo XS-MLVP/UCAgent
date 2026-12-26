@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import copy
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import logging
 import os
+import secrets
 from pathlib import Path
 import shutil
 import threading
@@ -28,7 +29,7 @@ from ucagent.runtime.task_contracts import (
     StaleExecution, TaskNotFound, WorkflowSelection, safe_task_name, task_controls, validate_launch_fields,
     validate_relaunch_fields, workflow_mode,
 )
-from ucagent.runtime.task_queue import TaskQueue, WAITING_TASK_STATUS
+from ucagent.runtime.task_queue import ACTIVE_TASK_STATUSES, TaskQueue, WAITING_TASK_STATUS
 from ucagent.runtime.task_store import TaskStore
 from ucagent.runtime.views.management import ManagementViews
 from ucagent.runtime.agent_view import task_summary
@@ -36,6 +37,7 @@ from ucagent.runtime.workflow_evidence import WorkflowEvidence
 from ucagent.runtime.transcript import record_failure
 from ucagent.runtime.workspace_preparation import preparation_options, resolve_task_workflow
 from ucagent.util.functions import get_abs_path_cwd_ucagent
+from ucagent.util.timing import TimedLock
 from ucagent.util.log import warning
 from ucagent.util.persistence import DirectoryLease
 from ucagent.util.redaction import redact_config
@@ -203,14 +205,21 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
         self.task_runtime = {}
         self._process_factory = process_factory
         self.dispatching = set()
-        self.launch_lock = threading.RLock()
+        self.launch_lock = TimedLock("master.launch", reentrant=True)
+        # Namespace operations fence upload consumption, submission keys, deletion and idle shutdown.
+        # Only the short slot/queue decision needs launch_lock. Never wait for a task while holding it.
+        self.admission_lock = TimedLock("master.admission", reentrant=True)
+        self._execution_locks = weakref.WeakValueDictionary()
+        self._slots = {}
+        self._reporters = {}
         self.agents_lock = threading.Lock()
-        self.tasks_lock = threading.Lock()
+        self.tasks_lock = TimedLock("master.tasks")
         self.workspaces_lock = threading.Lock()
         self._dirty = False
         self._closing = False
         self._publisher = None
         self._queue_scan_after = None
+        self._order_revision = 0
         self._lifecycle_lock = threading.Lock()
         self.monitor = ManagementMonitor()
         self.db_dir = get_abs_path_cwd_ucagent(self.workspace, "master_db")
@@ -262,7 +271,7 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
             self._closing = True
         if not self.monitor.stop(timeout):
             return False
-        with self.launch_lock:
+        with self.admission_lock:
             if self.closed:
                 return True
             for job in self.preparation_jobs.values():
@@ -293,9 +302,37 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
                 raise RuntimeError("Master is shutting down")
             self.monitor.start(interval, (*probes, self.refresh, dispatch))
 
+    def execution_lock(self, task_id):
+        """Serialize launch, claim, cancellation and replacement for just one task."""
+        with self.launch_lock:
+            return self._execution_locks.setdefault(task_id, threading.RLock())
+
+    @contextmanager
+    def reserve_slot(self, task_id, req):
+        """Count a launch immediately, even before its process record exists."""
+        with self.launch_lock:
+            available = (task_id not in self._slots and self.active_task_count() < self.max_task_count()
+                         and self.capacity(req))
+            if available:
+                self._slots[task_id] = {**req, "task_id": task_id, "process_status": "pending"}
+        try:
+            yield available
+        finally:
+            if available:
+                with self.launch_lock:
+                    del self._slots[task_id]
+
+    def _slot_tasks(self):
+        """Use a reservation until a real active record takes over its slot."""
+        pending = dict(self._slots)
+        for task in self.live_tasks():
+            pending.pop(task["task_id"], None)
+            yield task
+        yield from pending.values()
+
     def submit(self, request, *, local_source=False):
         """Admit one resolved workflow once, even if multiple clients submit concurrently."""
-        with self.launch_lock:
+        with self.admission_lock:
             if self._closing:
                 raise RuntimeError("Master is shutting down")
             mode = workflow_mode(request.get("agent_role"), requested=request.get("agent_mode"))
@@ -352,13 +389,76 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
 
     def flush(self) -> None:
         """Commit changed records; historical records are never copied for a save."""
-        with self.launch_lock:
-            self.store.flush()
-            self._dirty = False
+        self.store.flush()
+        with self.store.db.lock:
+            self._dirty = any(c.dirty for c in self.store.db.collections.values())
+
+    def managed_client(self, access_key):
+        """Resolve a current execution credential off the listener thread."""
+        # A hint only. Always recheck the credential and live execution before authorizing.
+        with self.store.db.lock:
+            task_id = self._reporters.get(access_key)
+            if task_id:
+                task = self._tasks.get(task_id)
+                if (task and task.get("process_status") in ACTIVE_TASK_STATUSES and not task.get("observed")
+                        and secrets.compare_digest(task.get("child_access_key") or "", access_key)):
+                    return task["client_id"]
+                self._reporters.pop(access_key)
+            for task in self.live_tasks():
+                if task.get("child_access_key") and secrets.compare_digest(task["child_access_key"], access_key):
+                    if len(self._reporters) >= self.max_task_count():
+                        self._reporters.pop(next(iter(self._reporters)))
+                    self._reporters[access_key] = task["task_id"]
+                    return task["client_id"]
+        return None
+
+    def register_agent(self, registration, display, updates, *, managed, ready):
+        """Stage one heartbeat under agents_lock and the record lock. Confirm only after flush."""
+        agent_id = registration["id"]
+        task = None
+        if managed or display is not None or updates is not None:
+            task = next(self._tasks.select(client=agent_id, limit=1), None)
+            if task is None:
+                raise StaleExecution("Registration belongs to a stale execution")
+        if updates is not None:
+            if (not isinstance(updates, dict) or type(updates.get("cursor")) is not int
+                    or updates["cursor"] < 0 or not isinstance(updates.get("subs"), list)
+                    or len(updates["subs"]) > 20):
+                raise ValueError("Invalid sub update page")
+            for row in updates["subs"]:
+                self.store.validate_reported_sub(row)
+                origin = row.get("client_id")
+                if not isinstance(origin, str) or not origin:
+                    raise ValueError("Invalid sub execution identity")
+                if origin != agent_id and self.store.execution(task["task_id"], origin or "") is None:
+                    raise StaleExecution("Sub history belongs to an unknown execution")
+        revision = cursor = None
+        confirm = False
+        if display is not None:
+            if (not isinstance(display, dict) or type(display.get("revision")) is not int
+                    or type(display.get("final")) is not bool or not isinstance(display.get("mission"), dict)):
+                raise ValueError("Invalid display snapshot")
+            try:
+                revision = self.store.save_display(task, display)
+            except ValueError as error:
+                raise StaleExecution(str(error)) from error
+            confirm = task["task_id"] + "/" + agent_id in self.store.displays.dirty
+        if updates is not None:
+            for row in updates["subs"]:
+                self.store.save_sub(task["task_id"], row["client_id"], row)
+            key = "subs/" + agent_id
+            marker = self.store.metadata.setdefault(key, {"cursor": 0})
+            marker["cursor"] = cursor = max(marker["cursor"], updates["cursor"])
+            confirm |= bool(updates["subs"]) or key in self.store.metadata.dirty
+        if managed and ready and task.get("agent_role") == "super":
+            task["resume_ready"] = True
+            confirm |= task["task_id"] in self._tasks.dirty
+        self._agents[agent_id] = registration
+        return revision, cursor, confirm
 
     def live_tasks(self):
         """Select executors still needing process supervision or final evidence."""
-        for task in self._tasks.select(status=("preparing", "unknown", "pending", "starting", "running", "stopping")):
+        for task in self._tasks.select(status=ACTIVE_TASK_STATUSES):
             if not task.get("observed"):
                 yield task
         for task_id in tuple(self.task_runtime):
@@ -385,6 +485,14 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
 
     def reserve_workspace(self, *, spec, agent_role) -> Dict[str, Any]:
         """Reserve a task identity in the shared management-root sequence."""
+        workspace = self._allocate_workspace(spec, agent_role)
+        with self.workspaces_lock:
+            key = workspace["workspace_id"]
+            self._workspaces[key] = workspace
+            return self._workspaces[key]
+
+    def _allocate_workspace(self, spec, agent_role):
+        """Build a detached workspace so admission can publish it together with its task."""
         while True:
             task_id, task_path = allocate_task_workspace(
                 self.workspace, spec.dut_name, spec.workflow, spec.task_name)
@@ -408,10 +516,7 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
             "task_name": spec.task_name,
         }
         workspace["agent_role"] = agent_role
-        with self.workspaces_lock:
-            self._workspaces[workspace_id] = workspace
-        # The caller commits the reservation together with the waiting task.
-        return self._workspaces[workspace_id]
+        return workspace
 
     def mark_workspace_launched(self, workspace_id: str, task_id: str) -> None:
         workspace = self._workspaces.get(workspace_id)
@@ -480,7 +585,7 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
             Path(stdout_log).touch()
             Path(stderr_log).touch()
             Path(web_console_log).touch()
-        with self.tasks_lock:
+        with self.launch_lock, self.tasks_lock, self.store.db.lock:
             if task_id in self._tasks and task_id not in self.dispatching:
                 if requested_task_id:
                     raise ValueError(f"Task '{task_id}' already exists")
@@ -490,6 +595,11 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
                 for key in ("preparation_log_path", "preparation_progress", "preparation_failure"):
                     if key in previous:
                         task[key] = copy.deepcopy(previous[key])
+            if "waiting_request" in data:
+                self.queue.enqueue(task)
+                task["waiting_request"] = data["waiting_request"]
+            if data.get("new_workspace") is not None:
+                self._workspaces[task["workspace_id"]] = data["new_workspace"]
             self._tasks[task_id] = task
             task = self._tasks[task_id]
         if task["workspace_id"]:
@@ -543,8 +653,8 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
 
     def capacity(self, req, *, exclude=None):
         """Apply session execution and named resource limits in the shared launch queue."""
-        with self.tasks_lock:
-            return self.queue.capacity(self.live_tasks(), req, exclude=exclude)
+        with self.launch_lock, self.tasks_lock, self.store.db.lock:
+            return self.queue.capacity(self._slot_tasks(), req, exclude=exclude)
 
     def charge(self, req, *, previous=None):
         """Durably charge only real submissions, never attaches or uncertain duplicate requests."""
@@ -582,13 +692,15 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
             raise ValueError("Workflow launch requires a submission_key")
         previous = self.task_for_submission(key, req)
         if previous is not None:
+            # A duplicate may follow a lost acknowledgement or failed commit.
+            self.flush()
             return previous
         req["submission_request"] = copy.deepcopy({name: value for name, value in req.items() if name != "submission_request"})
         workflow, spec, source = self.resolve_submission(req, local_source=local_source)
         if not req.get("client_id"):
             req["client_id"] = uuid.uuid4().hex
         upload_root = req.pop("upload_root", None)
-        ws = self.reserve_workspace(spec=spec, agent_role=req["agent_role"])
+        ws = self._allocate_workspace(spec, req["agent_role"])
         req.update(workspace_id=ws["workspace_id"], task_id=ws["task_id"], use_zip_workspace=False)
         req["task_name"] = spec.task_name
         ws["workflow_preparation"] = {"status": "pending", "workflow": req["workflow"],
@@ -596,14 +708,10 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
         if upload_root:
             ws["manual_upload"] = source.name
         ws["launch_status"] = "launched"
-        try:
-            task = self.enqueue(req, ws, {"workspace_dir": ws["workspace_dir"], "dut_name": req["dut_name"]})
-        except Exception:
-            self._tasks.pop(ws["task_id"], None)
-            self._workspaces.pop(ws["workspace_id"])
+        with self.execution_lock(ws["task_id"]):
+            task = self.enqueue(req, ws, {"workspace_dir": ws["workspace_dir"], "dut_name": req["dut_name"]},
+                                new_workspace=True)
             self.flush()
-            raise
-        self.flush()
         if upload_root:
             # Publish ownership with the queued task before consuming its browser handle.
             del self.uploads[upload_root]
@@ -636,7 +744,7 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
         body = dict(submitted)
         task_id = body["task_id"]
         key = body.get("submission_key")
-        with self.launch_lock:
+        with self.admission_lock, self.execution_lock(task_id):
             if self._closing:
                 raise RuntimeError("Master is shutting down")
             current = self.task(task_id)
@@ -731,14 +839,14 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
             source_config=req.get("source_config"),
             excluded_paths=excluded, source_manifest=req.get("source_manifest"),
             selected_paths=req.get("source_files"), source_categories=req.get("source_categories"), log_path=log_path)
-        task["preparation_log_path"] = str(job.log_path)
+        with self.store.db.lock:
+            task.update(preparation_log_path=str(job.log_path), process_status="preparing")
+            ws["workflow_preparation"]["status"] = "preparing"
         self.preparation_jobs[task["task_id"]] = job
-        task["process_status"] = "preparing"
-        ws["workflow_preparation"]["status"] = "preparing"
-        self.flush()
         try:
+            self.flush()
             job.thread.start()
-        except RuntimeError:
+        except Exception:
             self.preparation_jobs.pop(task["task_id"])
             raise
 
@@ -746,6 +854,15 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
         """Commit one completed attempt before releasing its job and any temporary source."""
         task = self._tasks[task_id]
         ws = self.workspace_record(task["workspace_id"])
+        with self.store.db.lock:
+            self._apply_preparation(task, ws, job)
+        self.flush()
+        self.preparation_jobs.pop(task_id)
+        if ws["workflow_preparation"]["status"] == "ready":
+            self.cleanup_upload(ws)
+
+    def _apply_preparation(self, task, ws, job):
+        """Publish workspace readiness and queue eligibility in the same batch."""
         if job.error:
             task.update(process_status="stopped" if job.cancelled.is_set() else "failed",
                         task_outcome="cancelled" if job.cancelled.is_set() else "failed",
@@ -774,28 +891,27 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
                 task["process_status"] = "waiting"
         if task["process_status"] in {"failed", "stopped"}:
             self.retire_services(task)
-        self.flush()
-        self.preparation_jobs.pop(task_id)
-        if ws["workflow_preparation"]["status"] == "ready":
-            self.cleanup_upload(ws)
 
     def refresh(self):
         """Publish drained preparation and verified exit results before dispatching more work."""
-        with self.launch_lock:
-            with self.tasks_lock:
-                for task_id in tuple(self.task_runtime):
-                    task = self._tasks.get(task_id)
-                    if task and task.get("launch_mode") == "process":
-                        self._drain_process(task)
-            for task_id, job in list(self.preparation_jobs.items()):
-                if not job.done.is_set():
+        for task_id in tuple(self.task_runtime):
+            with self.execution_lock(task_id):
+                task = self._tasks.get(task_id)
+                if task and task.get("launch_mode") == "process":
+                    self._drain_process(task)
+        for task_id, job in list(self.preparation_jobs.items()):
+            if not job.done.is_set():
+                continue
+            with self.execution_lock(task_id):
+                if self.preparation_jobs.get(task_id) is not job:
                     continue
                 try:
                     self._publish_preparation(task_id, job)
                 except Exception:
                     logging.getLogger(__name__).exception("Cannot publish preparation for %s", task_id)
-            for task in list(self._tasks.select(evidence="pending")):
-                if task.get("process_status") not in {"stopped", "failed"}:
+        for task in list(self._tasks.select(evidence="pending")):
+            with self.execution_lock(task["task_id"]):
+                if self._tasks.get(task["task_id"]) is not task or task.get("process_status") not in {"stopped", "failed"}:
                     continue
                 if task.get("evidence_status") in {"accepted", "rejected", "missing"}:
                     continue
@@ -815,22 +931,35 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
 
     def active_task_count(self) -> int:
         """Number of tasks currently occupying an execution slot."""
-        with self.tasks_lock:
-            return self.queue.active_count(self.live_tasks())
+        with self.launch_lock, self.tasks_lock, self.store.db.lock:
+            return self.queue.active_count(self._slot_tasks())
 
     def waiting_tasks(self) -> List[Dict[str, Any]]:
         """Read the runtime queue's ordering from the canonical task records."""
-        with self.launch_lock:
-            self.flush()
-            return self.store.waiting()
+        self.flush()
+        return self.store.waiting()
 
     def reorder(self, task_ids: List[Any]) -> List[str]:
         """Serialize validated ordering changes with dispatch and concurrent enqueue."""
         with self.launch_lock:
-            with self.tasks_lock:
+            if any(isinstance(key, str) and key in self._slots for key in task_ids):
+                raise ValueError("Queue changed during dispatch. Refresh before reordering.")
+            with self.tasks_lock, self.store.db.lock:
                 normalized = self.queue.reorder(self._tasks.select(status="waiting"), task_ids)
+                self._order_revision += 1
             self.mark_dirty()
         return normalized
+
+    def reorder_window(self, task_ids):
+        """Reject changes to a queue window whose executor has already been reserved."""
+        self.flush()
+        with self.launch_lock, self.store.db.lock:
+            if any(isinstance(key, str) and key in self._slots for key in task_ids):
+                raise ValueError("Queue changed during dispatch. Refresh before reordering.")
+            order = self.store.reorder_window(task_ids)
+            self._order_revision += 1
+        self.flush()
+        return order
 
     def waiting_queue_positions(self) -> Dict[str, int]:
         """Map each waiting task id to its 1-based position in the launch queue."""
@@ -845,7 +974,7 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
         return {name: req.get(name) for name in ("export_cmd_api", "web_terminal", "web_console")}
 
     def enqueue(
-        self, req: Dict[str, Any], ws: Dict[str, Any], prepared: Dict[str, Any]
+        self, req: Dict[str, Any], ws: Dict[str, Any], prepared: Dict[str, Any], *, new_workspace=False
     ) -> Dict[str, Any]:
         """Store a validated launch request as a waiting task record."""
         req["service_requests"] = self.service_requests(req)
@@ -864,9 +993,9 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
             "cmd_api": {"enabled": False, "status": WAITING_TASK_STATUS},
             "terminal_api": {"enabled": False, "status": WAITING_TASK_STATUS},
             "web_console": {"enabled": False, "status": WAITING_TASK_STATUS},
+            "waiting_request": dict(req),
+            "new_workspace": ws if new_workspace else None,
         })
-        self.queue.enqueue(task)
-        task["waiting_request"] = dict(req)
         self.append_task_log(
             task["stderr_log_path"],
             f"Task queued: "
@@ -885,10 +1014,16 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
         """Start waiting tasks in submission order while execution slots are free."""
         while True:
             with self.launch_lock:
+                revision = self._order_revision
+            self.flush()
+            # Hydrate private launch files without the scheduling lock. Bind the
+            # selection to its current position before reserving the executor.
+            waiting = self.store.waiting(after=self._queue_scan_after)
+            with self.launch_lock:
                 if self._closing:
                     return
-                self.flush()
-                waiting = self.store.waiting(after=self._queue_scan_after)
+                if revision != self._order_revision:
+                    continue
                 if not waiting:
                     self._queue_scan_after = None
                     return
@@ -900,47 +1035,59 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
                     return
                 self._queue_scan_after = None
                 task_id = str(first.get("task_id") or "")
+                position = self.queue.order(first)
+            with self.execution_lock(task_id):
+                if self._tasks.get(task_id) is not first or first.get("process_status") != WAITING_TASK_STATUS:
+                    continue
                 req = dict(first.get("waiting_request") or {})
-                ws = self._workspaces.get(req.get("workspace_id"), {})
-                if ws.get("workflow_preparation", {}).get("status") == "pending":
-                    try:
-                        self._prepare_workflow_task(first, req)
-                    except Exception as error:
-                        logging.getLogger(__name__).exception("Cannot start preparation for %s", task_id)
-                        record_failure(first, "preparation", error, "Correct the inputs and retry preparation.")
-                        first.update(process_status="failed", task_outcome="failed", finished_at=time.time(),
-                                     preparation_failure={"phase": "startup", "next_action": "Correct the input and retry preparation."})
-                        ws["workflow_preparation"]["status"] = "failed"
-                        self.flush()
-                    continue
-                with self.tasks_lock:
-                    current = self._tasks.get(task_id)
-                    if current is None or current.get("process_status") != WAITING_TASK_STATUS:
+                with self.reserve_slot(task_id, req) as reserved:
+                    if not reserved or self._closing:
+                        return
+                    if self.queue.order(first) != position:
                         continue
-                    # Keep the queued record visible until its replacement is installed.
-                    self.dispatching.add(task_id)
-                self.mark_dirty()
-                if not req:
-                    self._record_dispatch_failure(
-                        task_id, {}, ValueError("Waiting task record has no launch request")
-                    )
-                    self.dispatching.discard(task_id)
-                    continue
-                try:
-                    # Bypass the saturation check: this slot was reserved by the
-                    # check above while holding the launch lock.
-                    if req.get("workflow"):
-                        path = self.prepared_workspace(req, ws)
-                        from ucagent.runtime.management.settings import check_execution_settings
-                        check_execution_settings(path, self.cfg, req, dispatch=True)
-                    launch(req)
-                    record = self._tasks.get(task_id)
-                    if record is None or record.get("process_status") == WAITING_TASK_STATUS:
-                        raise RuntimeError("Launcher did not transition the waiting task to an execution")
-                except Exception as exc:
-                    self._record_dispatch_failure(task_id, req, exc)
-                finally:
-                    self.dispatching.discard(task_id)
+                    self._dispatch_reserved(first, req, launch)
+
+    def _dispatch_reserved(self, first, req, launch):
+        """Perform executor I/O under the selected task's fence only."""
+        task_id = first["task_id"]
+        ws = self._workspaces.get(req.get("workspace_id"), {})
+        if ws.get("workflow_preparation", {}).get("status") == "pending":
+            try:
+                self._prepare_workflow_task(first, req)
+            except Exception as error:
+                logging.getLogger(__name__).exception("Cannot start preparation for %s", task_id)
+                record_failure(first, "preparation", error, "Correct the inputs and retry preparation.")
+                first.update(process_status="failed", task_outcome="failed", finished_at=time.time(),
+                             preparation_failure={"phase": "startup", "next_action": "Correct the input and retry preparation."})
+                ws["workflow_preparation"]["status"] = "failed"
+                self.flush()
+            return
+        with self.tasks_lock:
+            current = self._tasks.get(task_id)
+            if current is None or current.get("process_status") != WAITING_TASK_STATUS:
+                return
+            # Keep the queued record visible until its replacement is installed.
+            self.dispatching.add(task_id)
+        self.mark_dirty()
+        if not req:
+            self._record_dispatch_failure(
+                task_id, {}, ValueError("Waiting task record has no launch request")
+            )
+            self.dispatching.discard(task_id)
+            return
+        try:
+            if req.get("workflow"):
+                path = self.prepared_workspace(req, ws)
+                from ucagent.runtime.management.settings import check_execution_settings
+                check_execution_settings(path, self.cfg, req, dispatch=True)
+            launch(req)
+            record = self._tasks.get(task_id)
+            if record is None or record.get("process_status") == WAITING_TASK_STATUS:
+                raise RuntimeError("Launcher did not transition the waiting task to an execution")
+        except Exception as exc:
+            self._record_dispatch_failure(task_id, req, exc)
+        finally:
+            self.dispatching.discard(task_id)
 
     def _record_dispatch_failure(self, task_id: str, req: Dict[str, Any], exc: Exception) -> None:
         """Keep a failed task record when a dequeued waiting task cannot start."""
@@ -970,8 +1117,8 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
         logging.getLogger(__name__).error("Waiting task %s failed to start: %s", task_id, detail)
 
     def stop_task(self, task_id, *, expected_client_id, shutdown, terminate, force=False):
-        """Fence cancellation and termination against the observed execution under the launch lock."""
-        with self.launch_lock:
+        """Fence cancellation and termination against the observed execution under the task lock."""
+        with self.execution_lock(task_id):
             task = self.task(task_id)
             if expected_client_id is not None and task["client_id"] != expected_client_id:
                 raise StaleExecution("Stale client_id; inspect the current task before stopping")
@@ -981,7 +1128,7 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
                 shutdown(task)
                 return task, "Shutdown requested"
             task["stop_requested"] = True
-            if task["process_status"] == "preparing":
+            if task_id in self.preparation_jobs:
                 self.preparation_jobs[task_id].cancelled.set()
                 return task, "Preparation is draining"
             if task["process_status"] == WAITING_TASK_STATUS:
@@ -1017,10 +1164,10 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
 
     def start_local_process(self, task, env):
         """Start at most one local process for the currently reserved execution."""
-        with self.launch_lock:
+        task_id = task["task_id"]
+        with self.execution_lock(task_id):
             if self._closing:
                 raise RuntimeError("Master is shutting down")
-            task_id = task["task_id"]
             if self.task(task_id)["client_id"] != task["client_id"]:
                 raise StaleExecution("Task execution changed before dispatch")
             if task_id in self.task_runtime:
@@ -1069,7 +1216,7 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
 
     def drain_execution(self, task):
         """A late log request must never drain a newer client of the same task."""
-        with self.launch_lock, self.tasks_lock:
+        with self.execution_lock(task["task_id"]):
             current = self._tasks.get(task["task_id"])
             if current and current.get("client_id") == task["client_id"]:
                 self._drain_process(current)
@@ -1082,7 +1229,7 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
 
     def cancel_task(self, task_id, *, expected_client_id):
         """Withdraw only a queued submission. A queued resume returns to the preceding execution."""
-        with self.launch_lock:
+        with self.execution_lock(task_id):
             current = self._tasks.get(task_id)
             if current is None:
                 raise TaskNotFound(f"Task '{task_id}' not found")
@@ -1117,7 +1264,7 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
         """Permanently remove a drained task under the same fence that admits a new execution."""
         if not is_numbered_task_id(task_id):
             raise ValueError("Expected a numbered task")
-        with self.launch_lock, ExitStack() as guards:
+        with self.admission_lock, self.execution_lock(task_id), ExitStack() as guards:
             task = self._tasks.get(task_id)
             if task is None:
                 raise TaskNotFound(f"Task '{task_id}' not found")
@@ -1193,7 +1340,7 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
     def report_result(self, agent_id, payload):
         """Durably accept one exact, current-client receipt; verification follows actual exit."""
         result = WorkflowRunResult.model_validate(payload)
-        with self.launch_lock:
+        with self.execution_lock(result.task_id):
             task = self.task(result.task_id)
             self.evidence.report(task, agent_id, result.model_dump(), registered=agent_id in self._agents)
             if task.get("evidence_status") in {"accepted", "rejected", "missing"}:

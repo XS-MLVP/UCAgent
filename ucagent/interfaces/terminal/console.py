@@ -47,7 +47,10 @@ class Console:
                 return None
             if line == "/agents":
                 from ucagent.core.orchestration.display import session_summary
-                return CommandResult("agents", session_summary(sessions.views.tasks()))
+                try:
+                    return CommandResult("agents", session_summary(sessions.views.tasks()))
+                except (TaskUnavailable, ValueError) as error:
+                    raise ControlError("global", str(error)) from error
             if line.removeprefix("/").partition(" ")[0] == "loop":
                 raise ControlError("unsupported_mode", "Open a Single or Super task to run loop. Enter a message for Global.")
             if line.removeprefix("/").partition(" ")[0] == "stop":

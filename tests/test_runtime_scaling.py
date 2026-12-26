@@ -31,11 +31,11 @@ def test_history_scales_on_disk_with_bounded_polling_and_incremental_writes(tmp_
             assert len(store.tasks.cache) <= store.tasks.CACHE_RECORDS
             assert sum(store.tasks.sizes.values()) <= store.tasks.CACHE_BYTES
             steps = []
-            store.db.connection.set_progress_handler(lambda: steps.append(1) or 0, 100)
+            store.db.reader.set_progress_handler(lambda: steps.append(1) or 0, 100)
             assert list(store.tasks.keys_where(status="running", limit=50)) == ["live"]
             assert store.count("tasks") == count + 1
             assert len(steps) < 10  # Historical rows must not enter either polling query.
-            store.db.connection.set_progress_handler(None, 0)
+            store.db.reader.set_progress_handler(None, 0)
         assert memory[-1] - memory[0] < 3 * 1024 * 1024
         cursor = store.watermark()
         statements = []
@@ -86,10 +86,10 @@ def test_owned_live_queries_and_queue_windows_skip_history(tmp_path):
         if number % 50 == 49:
             store.flush()
     steps = []
-    store.db.connection.set_progress_handler(lambda: steps.append(1) or 0, 100)
+    store.db.reader.set_progress_handler(lambda: steps.append(1) or 0, 100)
     assert list(store.tasks.keys_where(owner='session', status='running', limit=1)) == []
     assert len(steps) < 5
-    store.db.connection.set_progress_handler(None, 0)
+    store.db.reader.set_progress_handler(None, 0)
     first = store.waiting()
     second = store.waiting(after=(first[-1]['queue_seq'], first[-1]['task_id']))
     assert len(first) == len(second) == 100
@@ -113,10 +113,10 @@ def test_dashboard_workspace_associations_do_not_scan_unrelated_history(tmp_path
         if number % 50 == 49:
             store.flush()
     steps = []
-    store.db.connection.set_progress_handler(lambda: steps.append(1) or 0, 100)
+    store.db.reader.set_progress_handler(lambda: steps.append(1) or 0, 100)
     assert [row['workspace_id'] for row in store.workspaces_for_agent('client-500')] == ['ws-000500']
     assert len(steps) < 5
-    store.db.connection.set_progress_handler(None, 0)
+    store.db.reader.set_progress_handler(None, 0)
     store.workspaces['ws-000500']['last_sync_back'] = {'agent_id': 'pending-client'}
     assert [row['workspace_id'] for row in store.workspaces_for_agent('pending-client')] == ['ws-000500']
     store.db.close()
