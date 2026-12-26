@@ -18,7 +18,7 @@ make help
 
 - 外层工作区默认为本目录下的 `workspace/`，可通过 `WS` 选择其他工作区。
 - Make 默认从与工作区同级的 `input/` 目录复制 `guide.md` 和 `test_input/` 到工作区的 `input/`；可用 `INPUT_DIR` 指定原始输入目录。
-- 母工作流默认以 `OUT=wfgen` 保存中间规格的历史快照。构建、评估和增量入口共用工作区根下的 `workflow/` 候选目录。
+- 母工作流默认以 `OUT=wfgen` 保存中间规格的历史快照。构建通过 Master 生成编号任务。进入该目录查看 workflow/ 和 wfgen/。评估、审批和增量命令的 WS 选择已停止的构建任务目录，例如 WS=workspace/task-1@workflow@ucagent@yaml。增量结果在新的同级任务目录中。
 
 ## 环境变量
 
@@ -47,10 +47,12 @@ make help
 make configure-check
 make run
 make run_cli
-make run_eval
-make run_eval_runtime_default
-make run_eval_runtime_inc
-make run_inc
+# 以下任务编号以实际输出为准
+BUILD_TASK="$PWD/workspace/task-1@workflow@ucagent@yaml"
+make WS="$BUILD_TASK" run_eval
+make WS="$BUILD_TASK" run_eval_runtime_default
+make WS="$BUILD_TASK" run_eval_runtime_inc
+make WS="$BUILD_TASK" run_inc
 make session
 make regression
 ```

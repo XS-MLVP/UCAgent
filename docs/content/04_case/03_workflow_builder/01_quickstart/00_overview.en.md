@@ -32,7 +32,7 @@ docx/                       # Business root directory for this example
 
 ## Four-Step Reading Order
 
-1. [Start the build workflow](01_build_workflow.md): Prepare DOCX requirements and generate `workspace/workflow/`.
+1. [Start the build workflow](01_build_workflow.md): Prepare DOCX requirements and generate `workspace/task-1@workflow@ucagent@yaml/workflow/`.
 2. [Start the evaluation workflow](02_evaluate_workflow.md): Review tools, Checkers, pipeline config, and environment separately.
 3. [Start the incremental workflow](03_incremental_workflow.md): Handle only approved issues and user suggestions.
 4. [Use the build and evaluation console](04_console.md): Read reports, batch-approve findings, and inspect build designs and versions.
@@ -64,7 +64,7 @@ If your model connection requires a proxy, append `--set WORKFLOW_BUILDER_PROXY_
 
 Once you finish this walkthrough, verify that:
 
-- `~/work/ucagent_tasks/docx/workspace/workflow/` exists and contains the config, tools, Checkers, GuideDoc, user docs, and environment scripts.
+- `~/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml/workflow/` exists and contains the config, tools, Checkers, GuideDoc, user docs, and environment scripts.
 - Each stage ran through the actual Agent and passed its Checker rather than using hand-written business files.
 - `eval/` stores structured reports by evaluation type, and key issues can be approved in the console.
 - The incremental run has its own run id, candidate directory, and version backups, and deterministic checks pass after the fix.
@@ -87,14 +87,14 @@ Install business dependencies such as LibreOffice and fonts according to the gen
 
 ## Two Layers of Input for This Case
 
-Paths below start from `~/work/ucagent_tasks/docx/`. The first input layer is the build spec for Workflow Builder under `input/`; the second is the runtime target processed by the generated workflow under `workspace/workflow/input/<TARGET>/`. The Builder turns your sample into `input/example/` inside the generated workflow—do not create `workflow/` by hand before running the build.
+Paths below start from `~/work/ucagent_tasks/docx/`. The first input layer is the build spec for Workflow Builder under `input/`; the second is the runtime target processed by the generated workflow under `workspace/task-1@workflow@ucagent@yaml/workflow/input/<TARGET>/`. The Builder turns your sample into `input/example/` inside the generated workflow—do not create `workflow/` by hand before running the build.
 
 | Moment | User Preparation | Agent Generation |
 | --- | --- | --- |
 | Before Build | `input/guide.md`, `input/test_input/` | None |
-| During build | Review requirements and observe the TUI | `workspace/wfgen/`, `workspace/workflow/` |
-| Before a business run | Configure the generated workflow; use `example` or create `workspace/workflow/input/<TARGET>/` | None |
-| After a business run | Review results | `workspace/workflow/output/<TARGET>/` (default output root) |
+| During build | Review requirements and observe the TUI | `workspace/task-1@workflow@ucagent@yaml/wfgen/`, `workspace/task-1@workflow@ucagent@yaml/workflow/` |
+| Before a business run | Configure the generated workflow; use `example` or create `workspace/task-1@workflow@ucagent@yaml/workflow/input/<TARGET>/` | None |
+| After a business run | Review results | `workspace/task-1@workflow@ucagent@yaml/workflow/task-N@<TARGET>@ucagent@yaml/output/<TARGET>/` (default output root) |
 
 ## Suggested Retained Run Records
 
@@ -102,4 +102,4 @@ On your first run with a new task, jot down the build start time, workspace, tmu
 
 ## Quick Start Does Not Skip Acceptance
 
-Change to `~/work/ucagent_tasks/docx/workspace/workflow` and run `make configure` on first use. The generated workflow saves `.workflow/local/environment.yaml` separately from the Builder's `.workflow_builder/local.mk`. Run the [post-build checks](01_build_workflow.md#6-post-build-verification) in order: `make configure-check`, `make check`, then `make check_example`. During a full business run, the Checker also reopens the generated DOCX to verify its structure and reports.
+Change to `~/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml/workflow` and run `make configure` on first use. The generated workflow saves `.workflow/local/environment.yaml` separately from the Builder's `.workflow_builder/local.mk`. Run the [post-build checks](01_build_workflow.md#6-post-build-verification) in order: `make configure-check`, `make check`, then `make check_example`. During a full business run, the Checker also reopens the generated DOCX to verify its structure and reports.

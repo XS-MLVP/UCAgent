@@ -11,14 +11,14 @@ it for the requested default or incremental run.
 - `status`: returns current child stage, elapsed time, failure count, and session state.
 - `capture`: returns recent terminal output from the child Agent window (`capture_lines`, default 120).
 - `list`: lists recorded child runs.
-- `stop`: requests cancellation, exits the TUI, closes the tmux session, and restores owner write permissions. Check the returned status and confirm whether the child session ended.
+- `stop`: requests a stop through Master and checks the task state before closing the tmux session. Check the returned status and confirm whether the child session ended.
 
 Pass the same `workflow_root` and returned `run_id` to `status`, `capture`, and `stop`.
 
 Each session has three windows:
 
 - `agent`: the child UCAgent command, with TUI when requested.
-- `status`: a two-second status display based on `.ucagent/ucagent_info.json`.
+- `status`: a two-second status display using the progress file selected by the numbered task’s runtime snapshot. The observation ID, task ID and DUT must match this run.
 - `logs`: live terminal log output.
 
 Run records are stored in the outer evaluation workspace, never in the generated

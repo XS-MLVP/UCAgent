@@ -1,6 +1,8 @@
 
 # Start the run build workflow
 
+The examples use task-1 for the build and task-2 for incremental work. Substitute the directories printed by Master. Select the stopped build task for evaluation.
+
 This section prepares a DOCX case input from scratch and runs the Workflow Builder in supervised mode. The following commands assume the UCAgent repository is located at `~/work/UCAgent` and the business root directory is `~/work/ucagent_tasks/docx`.
 
 ## 1. Prepare Business Requirements
@@ -105,13 +107,13 @@ The `run` target defaults to `--loop`, so the Agent picks up and advances tasks 
 
 ## 5. Observe Progress
 
-The first stage writes `requirements_manifest.yaml`, `input_example_manifest.yaml`, and `workflow_implementation_plan.md` under `workspace/wfgen/`. The second stage produces `workflow_build.yaml`. The Builder then creates a scaffold at `workspace/workflow/` and fills it out. Each stage appends its own plan record and preserves earlier records.
+The first stage writes `requirements_manifest.yaml`, `input_example_manifest.yaml`, and `workflow_implementation_plan.md` under `workspace/task-1@workflow@ucagent@yaml/wfgen/`. The second stage produces `workflow_build.yaml`. The Builder then creates a scaffold at `workspace/task-1@workflow@ucagent@yaml/workflow/` and fills it out. Each stage appends its own plan record and preserves earlier records.
 
 Check periodically:
 
 ```bash
-find ~/work/ucagent_tasks/docx/workspace/wfgen -maxdepth 1 -type f -print
-find ~/work/ucagent_tasks/docx/workspace/workflow -maxdepth 2 -type f | head
+find ~/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml/wfgen -maxdepth 1 -type f -print
+find ~/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml/workflow -maxdepth 2 -type f | head
 ```
 
 Do not abort just because a single model call takes a long time. Look for real failure signals instead: consecutive failures, repeated checks with unchanged file timestamps, continuous context compaction, or explicit stack traces.
@@ -124,7 +126,7 @@ Switch to the generated project. Check its README for system dependencies, such 
 export UCAGENT_HOME="${UCAGENT_HOME:-$HOME/work/UCAgent}"
 export UCAGENT_VENV="${UCAGENT_VENV:-$UCAGENT_HOME/.venv}"
 source "$UCAGENT_VENV/bin/activate" || exit 1
-cd ~/work/ucagent_tasks/docx/workspace/workflow || exit 1
+cd ~/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml/workflow || exit 1
 python -m pip install -r requirements.txt
 python3 setup.py --non-interactive --set ucagent_home="$UCAGENT_HOME" \
   --set ucagent_venv="$VIRTUAL_ENV" --set python="$VIRTUAL_ENV/bin/python"
@@ -148,13 +150,13 @@ common:
 
 In the generated project, run `python -m ucagent config explain agent.backend.key_name --role single --config ./config.yaml`. Confirm that `agent.backend.key_name` is `langchain`, then rerun `make check`. Replace `example` below with the actual sample name.
 
-Check the sample name in the generated README. If the directory is `input/example/`, run `make run TARGET=example` here or use [runtime evaluation](02_evaluate_workflow.md#running-evaluation). For the requirements in this example, open `output/example/document.docx` and compare the table, images and fonts with `generation_report.json` and `validation_report.json`. Keep the exit code and logs on failure.
+Check the sample name in the generated README. If the directory is `input/example/`, run `make run TARGET=example` here or use [runtime evaluation](02_evaluate_workflow.md#running-evaluation). Run `ucagent tasks --root .` in the generated project to find the task ID. In the corresponding `task-N@example@ucagent@yaml/` directory, open `output/example/document.docx` and compare the table, images and fonts with `generation_report.json` and `validation_report.json`. Keep the exit code and logs on failure.
 
 ## Common Failures
 
 - `missing guide file`: `WS` should point to the `workspace/` directory under the business root, not the business root itself.
 - TUI did not start automatically: Confirm you used the Builder's `run` target and did not clear `RUN_LOOP_ARGS`.
-- Resuming old stages: `.ucagent` keeps prior state by default; clear history when you want a fresh run instead of resuming.
+- `make run` creates a numbered task. From the generated project root, restart a stopped task with `ucagent resume TASK --root .`. Packaging and incremental evaluation exclude numbered task directories.
 - Missing referenced file: Check whether the workflow build spec mistakenly points to a future output file as an existing reference.
 - Repeated stage failures: First examine the Checker's accurate description in the TUI, then check the "Issues and Fixes" section of `workflow_implementation_plan.md`.
 
@@ -198,7 +200,7 @@ make WS="$HOME/work/ucagent_tasks/docx/workspace" run
 tmux attach -t ucagent_workflow_builder -r
 ```
 
-A read-only attach will not forward keystrokes to the TUI. To stop the run, switch to the writable session, type `stop` in UCAgent, and wait for the process to exit. `Ctrl+C` only cancels foreground work, and `q` in the TUI only detaches the view—don't kill the tmux session directly and leave child processes or permission daemons behind.
+A read-only attach will not forward keystrokes to the TUI. To stop the run, switch to the writable session, type `stop` in UCAgent, and wait for the process to exit. `Ctrl+C` only cancels foreground work, and `q` in the TUI only detaches the view—don't kill the tmux session directly and leave tasks running in the background.
 
 ## Stage Observation Table
 

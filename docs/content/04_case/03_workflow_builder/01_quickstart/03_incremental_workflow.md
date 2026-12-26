@@ -1,22 +1,24 @@
 
 # 启动增量工作流
 
+下文假设构建任务编号为 task-1，增量任务编号为 task-2。请替换为 Master 实际输出的目录。评估时选择已停止的构建任务。
+
 增量流程只处理你明确批准且尚未失效的 finding 和 suggestion。以下命令在 `examples/workflow_builder/` 执行；新提的建议也必须经过批准，才会进入本轮修复范围。
 
 ## 1. 审批或新增建议
 
 ```bash
-make WS="$HOME/work/ucagent_tasks/docx/workspace" eval-list
-make WS="$HOME/work/ucagent_tasks/docx/workspace" eval-suggest \
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" eval-list
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" eval-suggest \
   TITLE='补充 DOCX 字体回退说明' \
   DESCRIPTION='用户文档应解释 Linux 环境缺少指定字体时的替代策略'
-make WS="$HOME/work/ucagent_tasks/docx/workspace" eval-list
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" eval-list
 ```
 
 从 `eval-list` 输出中复制要处理条目的完整 `review_id`，替换下方 `ID` 的值。评估发现的问题以 `flow/`、`tools/` 等开头，用户新增的建议以 `user/` 开头。下面批准的是刚刚新增的建议：
 
 ```bash
-make WS="$HOME/work/ucagent_tasks/docx/workspace" eval-approve \
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" eval-approve \
   ID='user/<suggestion-id>' \
   REASON='允许补充生成工作流用户文档中的字体回退说明，并运行文档检查'
 ```
@@ -26,11 +28,11 @@ make WS="$HOME/work/ucagent_tasks/docx/workspace" eval-approve \
 ## 2. 启动增量流程
 
 ```bash
-make WS="$HOME/work/ucagent_tasks/docx/workspace" run_inc \
-  RUN_EXTRA='--no-history --override vmanager.progress_file=incremental.json'
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" run_inc \
+  RUN_EXTRA='--override vmanager.progress_file=incremental.json'
 ```
 
-每次 `run_inc` 都会分配新的增量 run ID，在 `tmp/inc_runs/<run-id>/` 下保存本轮清单、候选文件、证据和状态。这个 ID 不会重置 UCAgent 的阶段进度。上面的命令用 `--no-history` 从第一阶段开始，将新进度写到 `.ucagent/incremental.json`，避免沿用或覆盖默认进度。再次执行会发起新一轮修复。
+增量运行将所选基线复制到新编号任务。请在新任务目录下核对 workflow/ 和 eval/。
 
 ![增量工作流运行界面](../resource/incremental_workflow_running.png)
 
@@ -41,7 +43,7 @@ make WS="$HOME/work/ucagent_tasks/docx/workspace" run_inc \
 如需在终端复核生成工作流，可执行：
 
 ```bash
-cd ~/work/ucagent_tasks/docx/workspace/workflow
+cd ~/work/ucagent_tasks/docx/workspace/task-2@workflow_inc@ucagent@yaml/workflow
 make check
 make check_example
 ```

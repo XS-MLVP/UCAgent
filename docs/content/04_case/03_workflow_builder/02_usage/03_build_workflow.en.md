@@ -37,7 +37,7 @@ The intervener still has to follow the stage tasks and pass the Checkers—do no
 
 ## History and Resume
 
-Use `run` with the same workspace to resume from `.ucagent/`. `run_cli` passes `--no-history`, skipping saved progress but still writing new progress. Evaluation runs in an isolated copy and preserves the main checkpoint. Each completed evaluation publishes a new report entry and archives evidence under `tmp/eval_evidence/`. Automatic targets require a matching completion receipt and exit code zero.  `make clean` deletes both `.ucagent/` and the generated `workflow/`. Back up those directories first if you need to keep the build state.
+Each make run creates a numbered task. Use ucagent tasks --root "$WS" to identify it. Use the reported task directory for review and evaluation.
 
 If the requirements or central spec change incompatibly, earlier stage progress may no longer apply. Preserve the reports and plan in the existing workspace, and rebuild in a fresh workspace.
 
@@ -86,4 +86,4 @@ Before intervening, save the last TUI output and task details. Call `RoleInfo` f
 
 Verify that the implementation plan adds concrete detail beyond user requirements, the workflow build spec is self-consistent, developer docs cite real business source files, and config placeholders and self-references have been checked. Speed alone proves nothing.
 
-To stop an instance, enter `stop` in the Console or TUI and wait for cleanup and process exit. SIGINT only requests a pause or cancellation, and exiting the TUI does not stop the task. If model streaming errors auto-retry, keep observing; after the process exits, keep `.ucagent` for a restart. During recovery, check the saved stage index first rather than blindly adding `--no-history`.
+Check the stage and evidence for the selected execution. Preview a restart with ucagent resume TASK --root "$WS" --preview.

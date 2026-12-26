@@ -37,7 +37,7 @@ Short commands only carry a stable meaning once the protocol is loaded and envir
 
 ## Switching Between Supervision and Intervention
 
-Supervision uses the generated Makefile's auto-loop target, `run` or `run_inc` in the template. To take over the current stage, pause the loop, wait for active work to end, and connect to the same instance. To switch to a new manual process, stop the existing one with `stop` and confirm it exited first. The template's manual targets, `run_tui` and `run_inc_tui`, use `--no-history` and are suitable for fresh runs. See the [intervention example](07_agent_prompts.md#83-intervention-startup-example) for enabling MCP.
+Attach to the running task before taking over. Pause the loop with pause and check the MCP listener. Avoid starting a second task for the same intervention.
 
 ## Boundaries of Prompt Usage
 

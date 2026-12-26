@@ -48,4 +48,4 @@ Static preflight on candidates and regression checks on the deployed workflow pr
 
 ## History and Failure Exit
 
-The Builder's `make clean` preserves `tmp/inc_runs/`. If the report is `failed` or `blocked`, check the `run_id`, target file, actual exit code, and deployment records. The blocker determines whether to obtain a new approval, resolve a dependency, or restore a historical version.
+The Builder's `make clean` applies only to unmanaged staging directories and preserves `tmp/inc_runs/`. If the report is `failed` or `blocked`, check the `run_id`, target file, actual exit code, and deployment records. The blocker determines whether to obtain a new approval, resolve a dependency, or restore a historical version.

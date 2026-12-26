@@ -14,7 +14,7 @@ import yaml
 
 from ucagent import runtime_progress_path
 
-from ..runtime_contract import completed_progress
+from ..runtime_contract import TASK_DIRECTORY, completed_progress
 
 from .json_store import JsonStoreError
 from .wfgen_artifacts import artifact_kind, build_artifact_view
@@ -116,7 +116,7 @@ def workflow_tree(workspace: Path) -> dict[str, Any]:
                 "name": path.name,
                 "parent": Path(relative).parent.as_posix() if "/" in relative else "",
                 "depth": len(Path(relative).parts) - 1,
-                "runtime": Path(relative).parts[0] in RUNTIME_DIRECTORIES,
+                "runtime": Path(relative).parts[0] in RUNTIME_DIRECTORIES or bool(TASK_DIRECTORY.match(relative)),
             })
             nodes.append(node)
             if node["kind"] == "directory":

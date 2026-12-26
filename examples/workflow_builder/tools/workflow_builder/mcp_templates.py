@@ -135,7 +135,6 @@ import importlib
 import json
 import os
 import socket
-import stat
 import subprocess
 import sys
 import time
@@ -176,21 +175,12 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def _restore_writable() -> None:
-    for path in [ROOT, *ROOT.rglob("*")]:
-        try:
-            if not path.is_symlink():
-                path.chmod(path.stat().st_mode | stat.S_IWUSR)
-        except FileNotFoundError:
-            pass
-
-
 def _ucagent_command(port: int) -> list[str]:
     config_path = "./config.yaml"
     return [
         sys.executable,
         "-m", "ucagent", "run",
-        "--standalone", "./",
+        "./", "--root", "./", "--prepare", json.dumps(dict(project_layout=True)),
         "--dut", "tool_tests",
         "--config",
         config_path,
@@ -217,7 +207,6 @@ def _ucagent_command(port: int) -> list[str]:
         ".",
         "--stream", "--ui", "console",
         "--embed-tools", "off",
-        "--no-history",
     ]
 
 
@@ -323,7 +312,9 @@ def main() -> int:
         os.environ.pop(key, None)
     port = _free_port()
     command = _ucagent_command(port)
-    with LOG_PATH.open("w", encoding="utf-8") as log:
+    import tempfile
+    (ROOT / ".ucagent").mkdir(exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=ROOT / ".ucagent", delete=False, encoding="utf-8") as log:
         process = subprocess.Popen(
             command,
             cwd=ROOT,
@@ -337,7 +328,7 @@ def main() -> int:
         finally:
             try:
                 if process.poll() is None and process.stdin is not None:
-                    process.stdin.write("q\n")
+                    process.stdin.write("stop\n")
                     process.stdin.flush()
                     process.wait(timeout=15)
             except (BrokenPipeError, subprocess.TimeoutExpired):
@@ -348,7 +339,8 @@ def main() -> int:
                     process.kill()
                     process.wait(timeout=5)
             finally:
-                _restore_writable()
+                log.flush()
+                os.replace(log.name, LOG_PATH)
         if process.returncode != 0:
             raise RuntimeError(f"MCP test worker exited with status {process.returncode}")
     return 0

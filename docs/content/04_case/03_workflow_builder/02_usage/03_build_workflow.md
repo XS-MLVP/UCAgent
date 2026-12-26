@@ -37,7 +37,7 @@ make WS="$WS" run RUN_LOOP_ARGS=
 
 ## 历史与续跑
 
-用相同工作区执行 `run`，从 `.ucagent/` 续跑。`run_cli` 传入 `--no-history`，跳过旧进度但仍会写入新进度。评估在隔离副本中运行，保留主任务进度。每次完成评估后追加本次报告，证据归档到 `tmp/eval_evidence/`。自动目标要求本次完成回执和零退出码。`make clean` 会删除 `.ucagent/` 和生成的 `workflow/`。如需保留构建进度，先备份这些目录。
+每次 make run 都会创建编号任务。用 ucagent tasks --root "$WS" 查看编号，审查和评估时指定本次任务目录。
 
 如果需求或中心 spec 已发生不兼容变化，旧阶段进度可能不再适用。保留原工作区的报告和计划，另用干净的工作区重建。
 
@@ -86,4 +86,4 @@ make LOCAL_CONFIG=/dev/null UCAGENT_HOME="$HOME/work/UCAgent" \
 
 验收时重点看实现计划是不是比用户需求更具体、workflow build spec 是否闭合、开发者文档有没有引用真实业务源码，以及 config 是否做完了 placeholder 和引用自审。跑得快不代表质量过关。
 
-停止实例时在 Console/TUI 输入 `stop`，等待清理和进程退出；SIGINT 只请求暂停或取消，退出 TUI 也不会停掉后台任务。模型流异常如果会自动 retry，可以继续观察；进程退出后保留 `.ucagent` 供重启使用。恢复时先核对 saved stage index，不要盲目加上 `--no-history`。
+核对本次执行的阶段和证据。续跑前用 ucagent resume TASK --root "$WS" --preview 查看实际配置。

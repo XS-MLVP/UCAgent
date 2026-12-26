@@ -12,10 +12,7 @@
 ───────────                ────────────────             ────────────────
 input/<TARGET>/            TARGET  (纯目标名)    →     {DUT}  (目标名)
                            OUT  (输出根目录)     →     {OUT}  (输出根)
-                           WORKFLOW_WORKSPACE    →     UCAgent workspace
-
-output/.runtime_targets/   RUNTIME_DUT           →     prepare_runtime
-  <TARGET>/__init__.py     (隐藏 Python 包路径)         (创建 __init__.py)
+                           WORKFLOW_WORKSPACE    →     SOURCE 和 Master 管理根目录
 ```
 
 ### 2.1 关键变量说明
@@ -24,30 +21,20 @@ output/.runtime_targets/   RUNTIME_DUT           →     prepare_runtime
 |------|--------|------|
 | `TARGET` | (空，必须显式传入) | 纯目标名，例如 `example`。也是 UCAgent 的 `{DUT}` 值 |
 | `OUT` | `output` | 输出根目录，对应 UCAgent 的 `{OUT}` |
-| `WORKFLOW_WORKSPACE` | `$(CURDIR)` | 子工作流根目录，作为 UCAgent 的 workspace 参数；从子工作流根目录运行 Make |
-| `RUNTIME_DUT` | `$(OUT)/.runtime_targets/$(TARGET)` | 隐藏的运行时 Python 包路径，仅 `prepare_runtime` 使用 |
+| `WORKFLOW_WORKSPACE` | `$(CURDIR)` | 从子工作流根目录运行 Make，该目录同时用作输入项目和管理根目录 |
 | `SMOKE_TARGET` | `example` | smoke 测试专用目标名 |
 | `MCP_SERVER_PORT` | `-1` | 仅配置端口；启用 MCP 后，`-1` 表示自动分配 |
 
-### 2.2 运行目标和运行包路径
+### 2.2 编号任务和产物
 
-```text
-WORKFLOW_WORKSPACE = /path/to/workflow       (传入 UCAgent workspace)
-TARGET = example
-DUT = example                            (传入 UCAgent)
-{OUT}/{DUT} = output/example             ← 正确！
-RUNTIME_DUT = output/.runtime_targets/example  (仅供 __init__.py)
-```
-
-**原则**：UCAgent 的第一个参数必须是显式工作区 `$(WORKFLOW_WORKSPACE)`，第二个参数才是纯目标名 `$(TARGET)`。所有输出路径通过 config 中的 `{OUT}/{DUT}` 自然解析为 `output/<TARGET>/`。隐藏的 `__init__.py` 由 `prepare_runtime` 独立管理，不污染 DUT 语义。
+例如在生成的项目中执行 `make run TARGET=example`。Master 将项目输入复制到新分配的编号任务目录。用 `ucagent tasks --root .` 确认编号。假设分配到 `task-1`，默认产物目录为 `task-1@example@ucagent@yaml/output/example/`，对应任务内的 `{OUT}/{DUT}`。再次执行 Make 会提交新任务。续跑同一任务时使用 `ucagent resume task-1 --root .`。
 
 ## 3. 目标依赖链
 
 ```
-make run / run_tui / smoke / run_inc
-  └── prepare_runtime
-        └── prepare_input
-              └── check_target   ← 校验 TARGET 合法（仅含字母数字下划线）
+make run / run_tui / smoke / run_inc / run_inc_tui
+  └── prepare_input
+        └── check_target
 ```
 
 ### 3.1 check_target
@@ -72,17 +59,7 @@ prepare_input: check_target
 
 校验 `input/<TARGET>/` 下的必需文件存在且格式正确。必需文件列表由 `runtime_contract.required_input` 定义。
 
-### 3.3 prepare_runtime
-
-```makefile
-prepare_runtime: prepare_input
-	@runtime="$(RUNTIME_DUT)"; \
-	mkdir -p "$$runtime" && touch "$$runtime/__init__.py"
-```
-
-在 `output/.runtime_targets/<TARGET>/` 下创建隐藏的 `__init__.py`。该目录不在用户可见的输出路径上，仅用于满足 Python 包导入需求。
-
-### 3.4 运行目标对比
+### 3.3 运行目标对比
 
 | 目标 | 模式 | config | 说明 |
 |------|------|--------|------|
@@ -92,7 +69,7 @@ prepare_runtime: prepare_input
 | `run_inc_tui` | TUI（交互） | `config/inc.yaml` | 增量工作流，手动操作 |
 | `smoke` | loop（非交互） | `config.yaml` | smoke 测试，TARGET 自动设为 `$(SMOKE_TARGET)` |
 
-### 3.5 检查目标
+### 3.4 检查目标
 
 ```makefile
 check: check_config check_inc_config check_layout check_docs check_tool_specs check_tools \
@@ -114,7 +91,7 @@ make check                  # 全量检查
 ```
 Makefile                    UCAgent 命令行                    Config 模板
 ────────                    ──────────────                    ──────────
-TARGET=example      →       $(WORKFLOW_WORKSPACE) $(TARGET) → {DUT} = example
+TARGET=example      →       --dut $(TARGET)               → {DUT} = example
 OUT=output          →       --output $(OUT)           →       {OUT} = output
 
 Config 中使用:
@@ -149,7 +126,7 @@ GENERATED_TOOLS_CMD = $(PYTHON) -c \
 
 - `make test_mcp` 启动子 UCAgent 后，通过 MCP `call_tool` 调用生成工具。
 - `run`、`run_tui` 和 `smoke` 读取 `config.yaml`，增量入口读取 `config/inc.yaml`。按 `tools.GeneratedTools` 的登记顺序通过 `--ex-tools` 注册启用的工具，逐项核对名称、规格和实现。
-- 主流程、增量和 smoke 的进度文件按模式和 `TARGET` 分开。用 `runtime_progress_path(workspace)` 读取最近一次运行选定的文件。
+- 主流程、增量和 smoke 的进度文件按模式和 `TARGET` 分开。用 `runtime_progress_path(task_directory)` 定位对应编号任务的进度文件。
 
 因此 adapter 必须遵守 UCAgent/LangGraph 工具返回协议：动态类只实现 `_run()`，不要覆盖 `BaseTool.run()`，也不要在动态类字典中注册 `"run": run`。`_run()` 可以返回 `json.dumps(result, ensure_ascii=False, sort_keys=True)`；直接运行时 `BaseTool.run()` 会自动把它包装成 `ToolMessage`，MCP 测试再从 ToolMessage 的文本内容解析 JSON。若覆盖 `run()` 并直接返回字符串，生成工作流会在真实运行时报 `Tool <name> returned unexpected type: <class 'str'>`。
 
@@ -173,21 +150,15 @@ Python、代理、tmux 以及工作流声明的额外系统工具。`make config
 
 ### 5.3 修改 UCAgent 启动参数
 
-运行目标使用 `run --standalone "$(WFB_WORKSPACE)" --dut $(TARGET)`，按目标传入 `--config`、`--output` 和 `--guide-doc-path`。`--stream` 启用流式输出。`--mcp full` 开放完整工具，`--mcp restricted` 排除文件工具，`--mcp-port` 设置端口。交互目标使用 `--ui tui`，非交互目标通过 `--loop` 和 `--exit-on-completion` 控制执行。
+运行目标使用 `run "$(WORKFLOW_WORKSPACE)" --root "$(WORKFLOW_WORKSPACE)" --prepare '{"project_layout":true}' --dut $(TARGET)`，按目标传入 `--config`、`--output` 和 `--guide-doc-path`。`--stream` 启用流式输出。`--mcp full` 开放完整工具，`--mcp restricted` 排除文件工具，`--mcp-port` 设置端口。交互目标使用 `--ui tui`，非交互目标通过 `--loop` 和 `--exit-on-completion` 控制执行。
 
-`run_cli` 通过 `"$(PYTHON)" -m ucagent.interfaces.cli.automatic $(UCAGENT) -- run --standalone "$(WFB_WORKSPACE)" --dut $(TARGET)` 启动。只有本次任务完成、正常清理并以零状态退出时，自动目标才能成功。
-
-需要调整时（例如添加额外的 Python path、修改 loop 行为），直接编辑对应目标的 recipe，但必须保持 `"$(WORKFLOW_WORKSPACE)" $(TARGET)` 这个参数顺序。
+`run` 和 `run_inc` 通过 `"$(PYTHON)" -m ucagent.interfaces.cli.automatic $(UCAGENT) -- run "$(WORKFLOW_WORKSPACE)" --root "$(WORKFLOW_WORKSPACE)" --prepare '{"project_layout":true}' --dut $(TARGET)` 启动。只有本次任务完成、正常清理并以零状态退出时，自动目标才能成功。
 
 ## 6. 常见问题
 
 ### 6.1 产物输出路径错误
 
-**症状**：产物出现在 `output/output/...`（双重嵌套）或 `.runtime_targets/` 下。
-
-**原因**：Makefile 传入的 workspace 或 DUT 不符合契约。常见错误包括把 workspace 写成 `./`，或者把包含 `output/` 前缀的路径作为 DUT。
-
-**修复**：确保 `run`/`smoke`/`run_tui` 中 UCAgent 的 workspace 参数为 `$(WORKFLOW_WORKSPACE)`，DUT 参数为 `$(TARGET)`（纯目标名），而非 `./` 或 `$(RUNTIME_DUT)`。同时检查 config 中的 `OUTPUT_ROOT` 使用 `{OUT}/{DUT}`。
+检查本次运行打印的编号任务目录，再确认 `--output $(OUT)` 指定输出根、`--dut $(TARGET)` 指定目标名，配置中的 `OUTPUT_ROOT` 使用 `{OUT}/{DUT}`。
 
 ### 6.2 make check 在 clean 后失败
 
@@ -230,18 +201,6 @@ write_dirs:
 ```
 
 这样即使 Agent 想写脚本，也只能放在 `output/example/` 内，不会污染 `output/` 根目录。
-
-### 6.6 产物路径出现 output/output/ 双重嵌套
-
-**症状**：产物出现在 `output/output/.runtime_targets/example/` 或类似的嵌套路径下。
-
-**原因**：两重因素叠加：
-1. Makefile 的 `RUNTIME_DUT`（=`output/.runtime_targets/$(TARGET)`）被作为 DUT 传给 UCAgent
-2. Config 中使用 `{OUT}/{DUT}`，而 `{DUT}` 已经是含 `output/` 前缀的完整路径
-
-结果为 `output/output/.runtime_targets/example/`。
-
-**修复**：按 `guide_doc/makefile_architecture_guide.md` 的「运行目标和运行包路径」传递纯目标名 `$(TARGET)`。
 
 ## 7. write_dirs 约束原理
 

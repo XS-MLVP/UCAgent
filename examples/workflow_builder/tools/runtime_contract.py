@@ -1,10 +1,14 @@
 """Data-only contracts shared by Builder and the generated standalone validators."""
 
 from pathlib import Path
+import re
 from typing import Any
 
 import yaml
 
+
+# Master owns these top-level directories. A portable installer has no framework dependency.
+TASK_DIRECTORY = re.compile(r"task-[1-9][0-9]*@")
 
 MAIN_SPEC = ".workflow/config_specs/main.yaml"
 RUNTIME_FIELDS = frozenset({"applications", "template_overwrite", "common", "tools", "template",
@@ -158,13 +162,13 @@ def stage_order(stages, planned):
 
 
 def runtime_shape(data):
-    """Verify the standalone workflow envelope before inspecting its artifacts."""
+    """Verify the generated YAML workflow before inspecting its artifacts."""
     fields(data, RUNTIME_FIELDS, "runtime configuration")
     missing = [key for key in REQUIRED_FIELDS if key not in data]
     if missing:
         raise ValueError(f"Missing required runtime fields: {', '.join(missing)}")
     if data["applications"] != []:
-        raise ValueError("An independent workflow requires applications: []")
+        raise ValueError("Generated YAML tasks declare their stages directly and require applications: []")
     for key in ("template_overwrite", "common", "mission"):
         if not isinstance(data[key], dict):
             raise ValueError(f"{key} must be a mapping")

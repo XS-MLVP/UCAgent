@@ -91,7 +91,7 @@ The script also checks that the initial task uses real tools such as `PathList` 
 
 ## Write Boundary and Evaluation Split Regression
 
-`run_write_boundary_regression.py` checks workspace setup, history permission restoration, `tmp/` cleanup, and out-of-bounds write guards. Any new cleanup rule must leave `eval/`, `res/`, `input/`, active incremental runs, and change history untouched.
+`run_write_boundary_regression.py` checks workspace setup, numbered task isolation, `tmp/` cleanup, and out-of-bounds write guards. Any new cleanup rule must leave `eval/`, `res/`, `input/`, active incremental runs, and change history untouched.
 
 `run_evaluation_split_regression.py` covers the five evaluation domains, JSON store, approval freshness, incremental run isolation, staging, deployment, backup/restore, and report aggregation. It verifies control logic directly against fixed workspaces and tool calls without invoking expensive LLM runs.
 
@@ -188,7 +188,7 @@ The table below reflects the actual `regression/run_*regression.py` files. Put f
 | `run_living_plan_regression.py` | `workflow_implementation_plan.md` stage markers, required sections, appending idempotency, and non-overlapping predecessors | Cover normal appends, same-stage retries, missing markers, duplicate markers, and predecessor-overwrite negative cases for new stages or sections. |
 | `run_requirement_template_contract_regression.py` | Requirements manifest/input guide templates' expressiveness for Tool, Checker, environment, documentation, templates, and requirement tracking | Add minimal positive mappings and single-field missing negative cases for new requirement categories without hardcoding business-specific names. |
 | `run_review_ui_regression.py` | Console HTTP API, report filtering/approval/suggestions/deletion, design reading/editing, workflow tree, progress, history recovery/deletion, and path safety | Don't stop at DOM tests for frontend changes; re-read JSON/YAML/target files after API calls and test revision conflicts plus HTTP 400 path escapes. |
-| `run_write_boundary_regression.py` | Parent Agent, evaluation, incremental, history permission guardianship, and `tmp/` cleanup writable scope | Add positive cases and negative cases covering `..`, absolute paths, symlinks, and unrelated directories for any new writable root or cleanup rule. |
+| `run_write_boundary_regression.py` | Parent Agent, evaluation, incremental, numbered task isolation, and `tmp/` cleanup writable scope | Add positive cases and negative cases covering `..`, absolute paths, symlinks, and unrelated directories for any new writable root or cleanup rule. |
 
 ## Current Regression Makefile and Explicit Execution
 

@@ -1,6 +1,8 @@
 
 # Start Evaluation Workflow
 
+The examples use task-1 for the build and task-2 for incremental work. Substitute the directories printed by Master. Select the stopped build task for evaluation.
+
 Evaluation independently reviews a generated business workflow. Static evaluations read `workflow/` and can run allowlisted deterministic checks. To launch the full generated workflow, explicitly select a runtime evaluation.
 
 ## Evaluation Prerequisites
@@ -13,20 +15,20 @@ export UCAGENT_VENV="${UCAGENT_VENV:-$UCAGENT_HOME/.venv}"
 source "$UCAGENT_VENV/bin/activate" || exit 1
 cd "$UCAGENT_HOME/examples/workflow_builder" || exit 1
 make configure-check
-make -C "$HOME/work/ucagent_tasks/docx/workspace/workflow" configure-check
+make -C "$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml/workflow" configure-check
 ```
 
 Make sure the Builder check passes first. If generated project setup fails, retain its log and exit code for environment evaluation. Static evaluation runs only allowlisted checks; runtime evaluation starts the generated project's `run_tui` or `run_inc_tui` target according to the selected mode.
 
-Evaluation targets initialize `eval/`, `res/`, and `tmp/` in the workspace. Supply any domain knowledge in `res/` yourself. They recreate the Builder workspace's `.ucagent/`, so finish any build or incremental run in that workspace first and back up any runtime state or logs you need to keep.
+Evaluation uses an isolated copy. It appends validated reports in the selected task.
 
 ## Component Execution
 
 ```bash
-make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval_tools
-make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval_checkers
-make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval_flow
-make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval_env
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" run_eval_tools
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" run_eval_checkers
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" run_eval_flow
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" run_eval_env
 ```
 
 The four responsibilities are:
@@ -39,7 +41,7 @@ The four responsibilities are:
 Alternatively, run them sequentially and aggregate:
 
 ```bash
-make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" run_eval
 ```
 
 ## Running Evaluation
@@ -47,7 +49,7 @@ make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval
 Run this only when static checks cannot tell you whether the live pipeline hangs or produces usable output:
 
 ```bash
-make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval_runtime_default
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" run_eval_runtime_default
 ```
 
 Use `run_eval_runtime_inc` for incremental runtime evaluation. These targets use `input/example/` in the generated workflow and select `default` or `inc`, respectively. Both append to `eval/run_report.json`. They execute the selected workflow and may write runtime state and business outputs there. Use the Builder's `run_inc` target to repair the generated workflow itself.
@@ -57,8 +59,8 @@ Use `run_eval_runtime_inc` for incremental runtime evaluation. These targets use
 Reports are located in the `eval/` directory of the build workspace. Aggregation commands are:
 
 ```bash
-make WS="$HOME/work/ucagent_tasks/docx/workspace" aggregate_eval
-make WS="$HOME/work/ucagent_tasks/docx/workspace" eval-list
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" aggregate_eval
+make WS="$HOME/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml" eval-list
 ```
 
 A valid finding has a stable ID, severity, affected component, evidence, impact, and recommendation, and is stored under its evaluation run. Prioritize problems that prevent startup, hang the workflow, cause a bad deployment, or damage live files. Reporting unmet requirements as successful is also a serious problem.

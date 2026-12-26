@@ -1,6 +1,8 @@
 
 # 启动 run 构建工作流
 
+下文假设构建任务编号为 task-1，增量任务编号为 task-2。请替换为 Master 实际输出的目录。评估时选择已停止的构建任务。
+
 本节从零准备 DOCX 案例输入，并用监督模式运行 Workflow Builder。以下命令假设 UCAgent 仓库位于 `~/work/UCAgent`，业务根目录为 `~/work/ucagent_tasks/docx`。
 
 ## 1. 准备业务需求
@@ -105,13 +107,13 @@ make WS="$HOME/work/ucagent_tasks/docx/workspace" run
 
 ## 5. 观察进度
 
-第一个阶段在 `workspace/wfgen/` 中生成 `requirements_manifest.yaml`、`input_example_manifest.yaml` 和 `workflow_implementation_plan.md`。第二个阶段生成 `workflow_build.yaml`，随后在 `workspace/workflow/` 生成工程骨架并逐步补齐。计划中的阶段记录只追加本阶段内容，保留前序记录。
+第一个阶段在 `workspace/task-1@workflow@ucagent@yaml/wfgen/` 中生成 `requirements_manifest.yaml`、`input_example_manifest.yaml` 和 `workflow_implementation_plan.md`。第二个阶段生成 `workflow_build.yaml`，随后在 `workspace/task-1@workflow@ucagent@yaml/workflow/` 生成工程骨架并逐步补齐。计划中的阶段记录只追加本阶段内容，保留前序记录。
 
 每隔一段时间检查：
 
 ```bash
-find ~/work/ucagent_tasks/docx/workspace/wfgen -maxdepth 1 -type f -print
-find ~/work/ucagent_tasks/docx/workspace/workflow -maxdepth 2 -type f | head
+find ~/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml/wfgen -maxdepth 1 -type f -print
+find ~/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml/workflow -maxdepth 2 -type f | head
 ```
 
 单次模型调用耗时长不用急着中断。真正需要排查的信号是：连续多次失败、同一项检查反复跑但文件时间戳毫无变化、上下文连续被压缩，或者直接抛出了异常堆栈。
@@ -124,7 +126,7 @@ find ~/work/ucagent_tasks/docx/workspace/workflow -maxdepth 2 -type f | head
 export UCAGENT_HOME="${UCAGENT_HOME:-$HOME/work/UCAgent}"
 export UCAGENT_VENV="${UCAGENT_VENV:-$UCAGENT_HOME/.venv}"
 source "$UCAGENT_VENV/bin/activate" || exit 1
-cd ~/work/ucagent_tasks/docx/workspace/workflow || exit 1
+cd ~/work/ucagent_tasks/docx/workspace/task-1@workflow@ucagent@yaml/workflow || exit 1
 python -m pip install -r requirements.txt
 python3 setup.py --non-interactive --set ucagent_home="$UCAGENT_HOME" \
   --set ucagent_venv="$VIRTUAL_ENV" --set python="$VIRTUAL_ENV/bin/python"
@@ -148,13 +150,13 @@ common:
 
 在生成项目目录执行 `python -m ucagent config explain agent.backend.key_name --role single --config ./config.yaml`，确认 `agent.backend.key_name` 的值为 `langchain`，再运行 `make check`。下文的 `example` 换成生成项目的实际示例名。
 
-在当前目录按生成的 README 确认示例名。若目录是 `input/example/`，执行 `make run TARGET=example`，也可以按[运行评估](02_evaluate_workflow.md#运行评估)验证。按本例需求，打开 `output/example/document.docx`，对照 `generation_report.json` 和 `validation_report.json` 核对表格、图片和字体。失败时保留返回码和日志。
+在当前目录按生成的 README 确认示例名。若目录是 `input/example/`，执行 `make run TARGET=example`，也可以按[运行评估](02_evaluate_workflow.md#运行评估)验证。在生成项目中执行 `ucagent tasks --root .` 查找本次任务编号。进入相应的 `task-N@example@ucagent@yaml/` 目录，打开 `output/example/document.docx`，对照 `generation_report.json` 和 `validation_report.json` 核对表格、图片和字体。失败时保留返回码和日志。
 
 ## 常见失败
 
 - `missing guide file`：`WS` 应指向业务根目录下的 `workspace/`，而不是业务根目录。
 - TUI 没有自动开始：确认启动的是 Builder 的 `run`，且没有清空 `RUN_LOOP_ARGS`。
-- 恢复到旧阶段：这是 `.ucagent` 保留历史状态的机制，不打算接着上次跑时清掉历史即可。
+- `make run` 会新建编号任务。在生成项目的根目录使用 `ucagent resume TASK --root .` 续跑已停止的任务。打包和增量评估均排除编号任务目录。
 - 引用文件不存在：看看 workflow build spec 是不是把后续阶段才生成的文件提前写成了当前引用。
 - 阶段反复失败：先看 TUI 中 Checker 的准确描述，再查 `workflow_implementation_plan.md` 的“问题与处理”。
 
@@ -198,7 +200,7 @@ make WS="$HOME/work/ucagent_tasks/docx/workspace" run
 tmux attach -t ucagent_workflow_builder -r
 ```
 
-只读 attach 不会把按键传给 TUI。要停掉运行，切回可写会话，在 UCAgent 里输入 `stop` 并等进程彻底退出；`Ctrl+C` 只会取消前台操作，TUI 里按 `q` 也只是退出界面。别直接删掉 tmux session，以免把子进程和权限守护进程留在后台。
+只读 attach 不会把按键传给 TUI。要停掉运行，切回可写会话，在 UCAgent 里输入 `stop` 并等进程彻底退出；`Ctrl+C` 只会取消前台操作，TUI 里按 `q` 也只是退出界面。别直接删掉 tmux session，以免任务继续在后台运行。
 
 ## 阶段观察表
 

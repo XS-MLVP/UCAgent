@@ -28,7 +28,9 @@ OUT ?= wfgen
 NORMALIZED_OUT := $(patsubst %/,%,$(OUT))
 # Keep each isolated workspace paired with its sibling input directory:
 #   <workspace-root>/input + <workspace-root>/workspace
-INPUT_DIR ?= $(abspath $(WS)/../input)
+# GNU Make's abspath splits paths containing spaces into several words.
+absolute_path = $(shell realpath -ms -- '$(subst ','"'"',$(1))')
+INPUT_DIR ?= $(call absolute_path,$(WS)/../input)
 GUIDE_FILE ?= $(INPUT_DIR)/guide.md
 WFGEN_SOURCE_DIR ?= $(WORKFLOW_BUILDER_HOME)/wfgen
 GUIDE_DOC_SOURCE_DIR ?= $(WORKFLOW_BUILDER_HOME)/guide_doc
@@ -40,7 +42,6 @@ DESCRIPTION ?=
 PRIORITY ?= medium
 RUN_LOOP_MSG ?= Continue the workflow_builder workflow through all stages. Build and statically validate the generated workflow candidate. Do not run generated default or incremental workflows inside the main flow.
 RUN_LOOP_ARGS ?= --loop --loop-msg "$(RUN_LOOP_MSG)"
-HISTORY_GUARD_INTERVAL ?= 0.2
 INC_LOOP_MSG ?= Apply only explicitly approved eval findings or user suggestions. Keep candidates in tmp, run affected deterministic checks, and leave fixes pending re-evaluation.
 EVAL_LOOP_MSG ?= Evaluate only the selected responsibility, preserve report history through StructuredJsonStore, and never modify the generated workflow.
 MCP_SERVER_HOST ?= 127.0.0.1
@@ -50,7 +51,12 @@ EVAL_UI_PORT ?= 8765
 
 PYTHON ?= $(UCAGENT_VENV)/bin/python
 
-WFB_WORKSPACE ?= $(WS)
+WFB_WORKSPACE ?= $(call absolute_path,$(WS))
+# Evaluation reads a selected Builder task. Incremental work uses it as a
+# baseline and receives a new sibling task from the same Master.
+BUILDER_SOURCE := $(call absolute_path,$(WFB_WORKSPACE))
+BUILDER_TASK := $(shell test -f '$(subst ','"'"',$(BUILDER_SOURCE))/.ucagent/workspace.json' && echo yes)
+BUILDER_ROOT := $(if $(BUILDER_TASK),$(call absolute_path,$(BUILDER_SOURCE)/..),$(BUILDER_SOURCE))
 WORKSPACE_INPUT_DIR ?= $(WFB_WORKSPACE)/input
 WORKSPACE_WFGEN_DIR ?= $(WFB_WORKSPACE)/wfgen
 WORKSPACE_GUIDE_DOC_DIR ?= $(WFB_WORKSPACE)/guide_doc
@@ -130,10 +136,6 @@ prepare_input:
 
 prepare_workspace_state:
 	@mkdir -p "$(WFB_WORKSPACE)" "$(WFB_WORKSPACE)/eval" "$(WFB_WORKSPACE)/res" "$(WFB_WORKSPACE)/tmp"
-	@if [ -d "$(WFB_WORKSPACE)/.ucagent/history" ]; then \
-		chmod -R u+w "$(WFB_WORKSPACE)/.ucagent/history"; \
-		echo "[PASS] restored writable UCAgent history snapshots"; \
-	fi
 	@cd "$(WFB_WORKSPACE)" && PYTHONPATH="$(WORKFLOW_PYTHONPATH)" \
 		$(PYTHON) -m examples.workflow_builder.tools.workflow_evaluation_control.cli \
 		--workspace "$(WFB_WORKSPACE)" initialize
@@ -149,61 +151,44 @@ prepare_inc_workspace: prepare_workspace_state
 
 run: prepare_input prepare_workspace_state
 	@mkdir -p "$(WFB_WORKSPACE)/$(NORMALIZED_OUT)" "$(WFB_WORKSPACE)/.ucagent"
-	cd "$(WFB_WORKSPACE)" && { \
-		PYTHONPATH="$(WORKFLOW_PYTHONPATH)" $(PYTHON) -m \
-			examples.workflow_builder.tools.workflow_builder.history_permissions \
-			--path "$(WFB_WORKSPACE)/.ucagent/history" \
-			--interval "$(HISTORY_GUARD_INTERVAL)" & \
-		history_guard_pid=$$!; \
-		trap 'kill "$$history_guard_pid" 2>/dev/null || true; wait "$$history_guard_pid" 2>/dev/null || true; chmod -R u+w "$(WFB_WORKSPACE)/.ucagent/history" 2>/dev/null || true' EXIT INT TERM; \
-		PYTHONPATH="$(WORKFLOW_PYTHONPATH)" $(UCAGENT) run --standalone "$(WFB_WORKSPACE)" --dut $(TARGET) \
+	cd "$(WFB_WORKSPACE)" && \
+		PYTHONPATH="$(WORKFLOW_PYTHONPATH)" $(UCAGENT) run "$(BUILDER_SOURCE)" --root "$(BUILDER_ROOT)" --prepare '{"project_layout":true}' --dut $(TARGET) \
 			--config "$(CONFIG_FILE)" \
 			--output "$(NORMALIZED_OUT)" \
 			--guide-doc-path "$(GUIDE_DOC_PATH)" \
 			--mcp full \
 			--mcp-host $(MCP_SERVER_HOST) \
 			--mcp-port $(MCP_SERVER_PORT) \
-			--stream --embed-tools off --ui tui $(RUN_LOOP_ARGS) $(RUN_EXTRA); \
-		run_status=$$?; \
-		kill "$$history_guard_pid" 2>/dev/null || true; \
-		wait "$$history_guard_pid" 2>/dev/null || true; \
-		trap - EXIT INT TERM; \
-		chmod -R u+w "$(WFB_WORKSPACE)/.ucagent/history" 2>/dev/null || true; \
-		exit $$run_status; \
-	}
+			--stream --embed-tools off --ui tui $(RUN_LOOP_ARGS) $(RUN_EXTRA)
 
 run_cli: prepare_input prepare_workspace_state
 	@mkdir -p "$(WFB_WORKSPACE)/$(NORMALIZED_OUT)" "$(WFB_WORKSPACE)/.ucagent"
 	cd "$(WFB_WORKSPACE)" && \
-	PYTHONPATH="$(WORKFLOW_PYTHONPATH)" $(AUTOMATIC) --log .ucagent/run_cli.log $(UCAGENT) -- run --standalone "$(WFB_WORKSPACE)" --dut $(TARGET) \
+	PYTHONPATH="$(WORKFLOW_PYTHONPATH)" $(AUTOMATIC) --log .ucagent/run_cli.log $(UCAGENT) -- run "$(BUILDER_SOURCE)" --root "$(BUILDER_ROOT)" --prepare '{"project_layout":true}' --dut $(TARGET) \
 		--config "$(CONFIG_FILE)" \
 		--output "$(NORMALIZED_OUT)" \
 		--guide-doc-path "$(GUIDE_DOC_PATH)" \
 		--mcp-port -1 \
-		--stream --loop --loop-msg "$(RUN_LOOP_MSG)" --embed-tools off --no-history --exit-on-completion $(RUN_EXTRA)
+		--stream --loop --loop-msg "$(RUN_LOOP_MSG)" --embed-tools off --exit-on-completion $(RUN_EXTRA)
 
-run_inc: prepare_input prepare_inc_workspace
+run_inc: $(if $(BUILDER_TASK),,prepare_input) prepare_inc_workspace
 	@mkdir -p "$(WFB_WORKSPACE)/$(NORMALIZED_OUT)" "$(WFB_WORKSPACE)/.ucagent"
-	@chmod -R u+w "$(WFB_WORKSPACE)/workflow" 2>/dev/null || true
 	cd "$(WFB_WORKSPACE)" && \
 	INC_RUN_ID="$$(PYTHONPATH="$(WORKFLOW_PYTHONPATH)" $(PYTHON) -m examples.workflow_builder.tools.workflow_evaluation_control.cli --workspace "$(WFB_WORKSPACE)" current-inc-run --plain)" && test -n "$$INC_RUN_ID" || exit 1; \
-	trap 'chmod -R u+w "$(WFB_WORKSPACE)/workflow" 2>/dev/null || true' EXIT; \
-	PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_INC_RUN_ID="$$INC_RUN_ID" $(UCAGENT) run --standalone "$(WFB_WORKSPACE)" --dut $(TARGET)_inc \
+	PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_INC_RUN_ID="$$INC_RUN_ID" $(UCAGENT) run "$(BUILDER_SOURCE)" --root "$(BUILDER_ROOT)" --prepare '{"project_layout":true}' --dut $(TARGET)_inc \
 		--config "$(INC_CONFIG_FILE)" --output "$(NORMALIZED_OUT)" --guide-doc-path "$(GUIDE_DOC_PATH)" \
 		--mcp full --mcp-port -1 \
 		--loop --loop-msg "$(INC_LOOP_MSG)" \
 		--stream --embed-tools off --ui tui $(RUN_EXTRA)
 
-run_inc_cli: prepare_input prepare_inc_workspace
+run_inc_cli: $(if $(BUILDER_TASK),,prepare_input) prepare_inc_workspace
 	@mkdir -p "$(WFB_WORKSPACE)/$(NORMALIZED_OUT)" "$(WFB_WORKSPACE)/.ucagent"
-	@chmod -R u+w "$(WFB_WORKSPACE)/workflow" 2>/dev/null || true
 	cd "$(WFB_WORKSPACE)" && \
 	INC_RUN_ID="$$(PYTHONPATH="$(WORKFLOW_PYTHONPATH)" $(PYTHON) -m examples.workflow_builder.tools.workflow_evaluation_control.cli --workspace "$(WFB_WORKSPACE)" current-inc-run --plain)" && test -n "$$INC_RUN_ID" || exit 1; \
-	trap 'chmod -R u+w "$(WFB_WORKSPACE)/workflow" 2>/dev/null || true' EXIT; \
-	PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_INC_RUN_ID="$$INC_RUN_ID" $(AUTOMATIC) --log .ucagent/run_inc_cli.log $(UCAGENT) -- run --standalone "$(WFB_WORKSPACE)" --dut $(TARGET)_inc \
+	PYTHONPATH="$(WORKFLOW_PYTHONPATH)" UCAGENT_INC_RUN_ID="$$INC_RUN_ID" $(AUTOMATIC) --log .ucagent/run_inc_cli.log $(UCAGENT) -- run "$(BUILDER_SOURCE)" --root "$(BUILDER_ROOT)" --prepare '{"project_layout":true}' --dut $(TARGET)_inc \
 		--config "$(INC_CONFIG_FILE)" --output "$(NORMALIZED_OUT)" --guide-doc-path "$(GUIDE_DOC_PATH)" \
 		--mcp-port -1 --stream --loop --loop-msg "$(INC_LOOP_MSG)" \
-		--embed-tools off --no-history --exit-on-completion $(RUN_EXTRA)
+		--embed-tools off --exit-on-completion $(RUN_EXTRA)
 
 define EVAL_TARGETS
 run_eval_$(1) run_eval_$(1)_cli:
@@ -281,7 +266,7 @@ session session_cli session_inc session_eval: prepare_workspace_state
 	@tmux has-session -t '=$(session_name)' 2>/dev/null && tmux kill-session -t '=$(session_name)' || true
 	@tmux new-session -d -s '$(session_name)' -c "$(WFB_WORKSPACE)" bash
 	@tmux send-keys -t '=$(session_name):' 'export TERM=xterm-256color COLORTERM=truecolor FORCE_COLOR=1' C-m
-	@tmux send-keys -t '=$(session_name):' 'make -f "$(WORKFLOW_BUILDER_HOME)/Makefile" $(subst session,run,$@) WS="$(abspath $(WS))" WFB_WORKSPACE="$(abspath $(WFB_WORKSPACE))" INPUT_DIR="$(abspath $(INPUT_DIR))" OUT="$(OUT)" MCP_SERVER_HOST="$(MCP_SERVER_HOST)" MCP_SERVER_PORT="$(MCP_SERVER_PORT)"' C-m
+	@tmux send-keys -t '=$(session_name):' 'make -f "$(WORKFLOW_BUILDER_HOME)/Makefile" $(subst session,run,$@) WS="$(call absolute_path,$(WS))" WFB_WORKSPACE="$(BUILDER_SOURCE)" INPUT_DIR="$(abspath $(INPUT_DIR))" OUT="$(OUT)" MCP_SERVER_HOST="$(MCP_SERVER_HOST)" MCP_SERVER_PORT="$(MCP_SERVER_PORT)"' C-m
 	@echo "Observe: tmux attach -t $(session_name) -r"
 
 regression:
@@ -297,6 +282,9 @@ clean:
 	if [ ! -e "$$root" ]; then echo "Builder workspace already absent: $$root"; exit 0; fi; \
 	cd "$$root"; \
 	exec 9<.; flock -n 9 || { echo "Builder workspace in use: $$root" >&2; exit 1; }; \
+	if [ -e .ucagent/workspace.json ] || [ -e .ucagent/master_db ] || [ -e workflow/.ucagent/master_db ]; then \
+		echo "Builder cleanup cannot remove managed state. Manage numbered tasks with ucagent delete: $$root" >&2; exit 1; \
+	fi; \
 	mkdir -p tmp; \
 	rm -rf .ucagent workflow; \
 	find tmp -mindepth 1 -maxdepth 1 ! -name inc_runs -exec rm -rf -- {} +; \
