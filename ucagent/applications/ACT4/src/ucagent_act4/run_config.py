@@ -244,7 +244,7 @@ def main(argv=None) -> int:
 
         def announce(task):
             """Keep previews free of allocation side effects and report the actual directory on launch."""
-            command = ["ucagent", "run", "--standalone", str(task), "--dut", settings["suite"], "--app", f"act4:{settings['workflow']}",
+            command = ["ucagent", "resume", "--path", str(task), "--dut", settings["suite"], "--app", f"act4:{settings['workflow']}",
                        "--config", str(task / ".ucagent/act4-run.yaml"), "--output", settings["output"], "--backend", "codex",
                        "--mcp", "restricted", "--mcp-port", str(settings["runtime"]["mcp_port"]), "--loop", "--exit-on-completion"]
             print(json.dumps({"configuration": {**settings, "workspace": str(task)}, "command": command,

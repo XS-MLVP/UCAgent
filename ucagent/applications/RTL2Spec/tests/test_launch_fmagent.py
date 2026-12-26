@@ -48,9 +48,10 @@ def test_exec_routing_never_probes_environment(tmp_path, monkeypatch, profile, e
     assert main(["--config", str(target)]) == 0
     assert commands == [build_command(target)]
     command = commands[0]
-    assert command[4:6] == [str(tmp_path / data["rtl2spec"]["workspace"]), data["rtl2spec"]["module"]]
+    workspace = str(tmp_path / data["rtl2spec"]["workspace"])
+    assert command[4:8] == ["run", workspace, "--root", workspace]
     assert command[command.index("--app") + 1] == f"rtl2spec:{profile}-design-document" + ("-fmagent" if enabled else "")
-    assert "--no-history" in command
+    assert command[command.index("--dut") + 1] == data["rtl2spec"]["module"]
 
 
 @pytest.mark.parametrize("settings", [{"enabled": "true"}, {"root": "/old"}, {"mode": "reuse", "resume": True}])

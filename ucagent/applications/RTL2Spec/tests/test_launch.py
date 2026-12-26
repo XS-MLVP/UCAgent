@@ -47,7 +47,7 @@ def test_bundled_config_resolves_with_the_real_cli(tmp_path, monkeypatch, profil
     assert not args.plugin
     assert args.config == str(config_file)
     assert args.output == "outputs"
-    assert args.history is None and args.mcp == "full"
+    assert args.mcp == "full"
     assert not Path(args.workspace).exists()
     from ucagent.core.agent.configuration import resolve_task_configuration
     cfg = resolve_task_configuration(args.workspace, args.dut, config_file=args.config,
@@ -223,7 +223,7 @@ def test_yaml_launch_initializes_a_real_agent(workspace, tmp_path, monkeypatch, 
     args = get_args(build_command(config_file)[4:])
     agent = VerifyAgent(
         workspace=args.workspace, dut_name=args.dut, output=args.output, config_file=args.config,
-        no_embed_tools=True, no_history=args.history is False, applications=args.applications,
+        no_embed_tools=True, no_history=False, applications=args.applications,
     )
     try:
         assert agent.cfg.agent.backend.key_name == "langchain"
@@ -378,7 +378,7 @@ def test_numbered_generic_resume_preserves_verified_evidence(tmp_path, monkeypat
     cfg.write_text(yaml.safe_dump(data))
     execution, ref, resume = generation_command(cfg, prepare=True)
     assert execution == task and ref == info["workflow_ref"]
-    assert "--standalone" in resume and "--no-history" not in resume
+    assert resume[4:7] == ["resume", "--path", str(task)]
     assert resolve(resume) == task
     assert not list(task.glob("task-*"))
     data["rtl2spec"]["output"] = "another"
@@ -448,8 +448,8 @@ def test_generic_resume_with_implicit_output(tmp_path, monkeypatch):
     shutil.copytree(Path(__file__).resolve().parents[1] / "examples/GenericBlock", source / "inputs/GenericBlock")
     root = tmp_path / "tasks"
     for launch in (True, False):
-        target = [str(source), "--root", str(root)] if launch else ["--standalone", str(root)]
-        args = ["run", *target, "--dut", "GenericBlock", "--app", ref, "--backend", "langchain"]
+        target = ["run", str(source), "--root", str(root)] if launch else ["resume", "--path", str(root)]
+        args = [*target, "--dut", "GenericBlock", "--app", ref, "--backend", "langchain"]
         request = LaunchRequest(**parse_launch_options(prepared_arguments(args)))
         with ExitStack() as cleanup:
             prepared, _, _ = prepare_launch(request, cleanup=cleanup)

@@ -81,9 +81,9 @@ def generation_command(config_file: Path, *, prepare: bool) -> tuple[Path, str, 
         workspace = prepare_new_task(workspace_root=workspace, source=workspace, dut=settings.module,
                                      workflow_ref=selected, workflow=descriptor)
         print(f"RTL2Spec task: {workspace}", flush=True)
-    target = ["--standalone", str(workspace)] if reuse else [str(workspace), "--root", str(workspace)]
+    target = ["resume", "--path", str(workspace)] if reuse else ["run", str(workspace), "--root", str(workspace)]
     command = [
-        sys.executable, "-P", "-m", "ucagent", "run", *target, "--dut", settings.module,
+        sys.executable, "-P", "-m", "ucagent", *target, "--dut", settings.module,
         "--app", selected, "--config", str(config_file), "--output", settings.output,
         "--mcp", "full",
     ]
@@ -91,7 +91,7 @@ def generation_command(config_file: Path, *, prepare: bool) -> tuple[Path, str, 
 
 
 def build_command(config_file: Path) -> list[str]:
-    """Let a standalone UCAgent command allocate its own task when no handoff needs the path."""
+    """Let Master allocate the task when no handoff needs the path."""
     return generation_command(config_file, prepare=False)[2]
 
 

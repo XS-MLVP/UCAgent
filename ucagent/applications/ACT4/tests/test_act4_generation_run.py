@@ -104,7 +104,8 @@ def test_native_workdir_is_checkout_local_and_tracked_changes_remain_visible(tmp
     for name in tracked:
         (upstream / name).write_text('tracked\n')
     git_text(upstream, 'add', '--', *tracked)
-    git_text(upstream, 'commit', '-m', 'Track inputs in build directory')
+    git_text(upstream, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.org',
+             'commit', '-m', 'Track inputs in build directory')
     passed, result = harness.import_sources()
     assert passed, result
     working = harness.root / 'riscv-arch-test'

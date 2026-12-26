@@ -15,6 +15,16 @@ from rtl2spec.launch import main, read_settings
 from rtl2spec.verification_prepare import generation_inputs, handoff_documents, prepare_hardware
 
 
+def generation_task(command):
+    """Check that the launcher submits the prepared, numbered workspace to Master."""
+    from ucagent.interfaces.cli.arguments import get_args
+
+    assert command[:6] == [sys.executable, "-P", "-m", "ucagent", "resume", "--path"]
+    args = get_args(command[4:])
+    assert args.source is None and args.dut == "Block"
+    return Path(args.workspace)
+
+
 def documents(root, module="Block", specs=True):
     """Create byte-sensitive documents without ancillary handoff inputs."""
     root.mkdir(parents=True, exist_ok=True)
@@ -292,7 +302,7 @@ def test_two_missions_keep_the_explicit_toffee_workflow_isolated(tmp_path, monke
         assert command[command.index("--mcp-port") + 1] == "-1"
         assert kwargs == {"check": False}
         assert os.environ["CONTINUATION_SENTINEL"] == "unchanged"
-        assert Path(command[4]) == execution
+        assert generation_task(command) == execution
         assert (execution / "inputs/Block/Block.sv").is_file()
         documents(source)
         info = execution / ".ucagent/ucagent_info.json"
@@ -318,7 +328,8 @@ def test_two_missions_keep_the_explicit_toffee_workflow_isolated(tmp_path, monke
         assert command[:4] == [sys.executable, "-P", "-m", "ucagent"]
         args = get_args(command[4:])
         assert not args.plugin and args.applications == ["toffee-ut:ut"]
-        assert args.mcp_server and not args.mcp_server_no_file_tools
+        assert args.mcp == "full"
+        assert args.source == args.workspace == str(workspace / "verification")
         assert command[command.index("--mcp-port") + 1] == "-1"
         selected_config = Path(command[command.index("--config") + 1])
         data = yaml.safe_load(selected_config.read_text())
@@ -675,7 +686,7 @@ def test_xiangshan_fresh_chain_never_regenerates_downstream(tmp_path, monkeypatc
         """Publish one actual-shaped generation result, then let preparation consume it."""
         if "ucagent" in command:
             upstream_generations.append(command)
-            task = Path(command[4])
+            task = generation_task(command)
             assert task.parent == workspace and (task / "third_party/XiangShan/.git").is_dir()
             split = task / ".cache/current/split"
             split.mkdir(parents=True)
@@ -717,7 +728,7 @@ def test_export_and_verification_switch_matrix(tmp_path, monkeypatch, mode, expo
     def run(command, **kwargs):
         """Publish a current native completion without running a workflow."""
         events.append("upstream")
-        task = Path(command[4])
+        task = generation_task(command)
         assert task.parent == workspace
         documents(task / "outputs")
         info = task / ".ucagent/ucagent_info.json"

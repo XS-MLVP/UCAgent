@@ -30,7 +30,7 @@ class RTL2SpecFMAgentPrepareChecker(Checker):
                 or manager.stage_index != 0 or manager.force_stage_index != 0
                 or 0 in (manager.stage_skip_list or [])
                 or manager.ucagent_info.get("stage_index", 0) != 0):
-            raise ValueError("prepare_fmagent cannot be bypassed; start a new task with --no-history and no stage skip/force")
+            raise ValueError("prepare_fmagent cannot be bypassed. Start a new task without skipping or forcing a stage.")
         names = tuple(stage.name for stage in manager.stages[1:])
         expected = (("inspect_and_capture_evidence" if self.kind == "generic" else "inspect_and_generate_evidence"), *CONSUMER_STAGES[1:])
         if names != expected:

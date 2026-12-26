@@ -81,14 +81,14 @@ def test_launcher_dry_run_and_immutable_configuration(tmp_path, monkeypatch, cap
     command = banner["command"]
     assert banner["input_file"] == str(source) and len(banner["configuration"]["assets"]) == 9
     assert not (tmp_path / "run").exists()
-    assert command[command.index("--standalone") + 1] == str(tmp_path / "run/<task-directory>")
+    assert command[command.index("--path") + 1] == str(tmp_path / "run/<task-directory>")
     calls = []
     def child(argv, **kwargs):
         """The full public configuration is visible before starting or resuming the child."""
         output = capsys.readouterr().out
         launched = json.loads(output)
         assert "must-not-appear-in-banner" not in output
-        task = Path(argv[argv.index("--standalone") + 1])
+        task = Path(argv[argv.index("--path") + 1])
         assert task == tmp_path / f"run/task-1@Sstc@act4@{workflow}"
         assert argv == launched["command"] == [part.replace("<task-directory>", task.name) for part in command]
         assert launched["configuration"] == {**banner["configuration"], "workspace": str(task)}
@@ -102,7 +102,7 @@ def test_launcher_dry_run_and_immutable_configuration(tmp_path, monkeypatch, cap
 
     monkeypatch.setattr(run_config.subprocess, "call", child)
     assert run_config.main([str(source)]) == 0
-    task = Path(calls[0][calls[0].index("--standalone") + 1])
+    task = Path(calls[0][calls[0].index("--path") + 1])
     snapshot = yaml.safe_load((task / ".ucagent/act4-run.yaml").read_text())
     assert snapshot["act4_run"]["workspace"] == str(task)
     assert snapshot["act4_run"]["assets"]["tests"]["mode"] == "improve"

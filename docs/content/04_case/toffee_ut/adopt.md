@@ -5,12 +5,12 @@
 
 ## 1. 保留原任务进度
 
-本流程仅适用于已准备的 Single UT 编号任务目录。开始前先停掉原有的任务实例，把 `/abs/workspace`、`MyDUT` 和 `ut_project` 分别换成实际任务目录、DUT 名称和工程路径。注意，完整 `ut` 和 `adopt` 默认共用 `.ucagent/ucagent_info.json`，但两套流程的进度不能互读；如果工作区里已经有 `ut` 的进度，直接切换会报错 `Workspace progress belongs to`。因此首次接入时请指定一个未用过的进度文件名，例如 `adopt.json`。
+本流程仅适用于已准备的 Single UT 编号任务目录。开始前先停掉原有的任务实例，把 `/abs/workspace/task-1@MyDUT@toffee-ut@ut`、`MyDUT` 和 `ut_project` 分别换成实际任务目录、DUT 名称和工程路径。注意，完整 `ut` 和 `adopt` 默认共用 `.ucagent/ucagent_info.json`，但两套流程的进度不能互读；如果工作区里已经有 `ut` 的进度，直接切换会报错 `Workspace progress belongs to`。因此首次接入时请指定一个未用过的进度文件名，例如 `adopt.json`。
 
 ## 2. 在原工作区盘点
 
 ```bash
-ucagent run --standalone /abs/workspace --dut MyDUT --output ut_project \
+ucagent resume --path /abs/workspace/task-1@MyDUT@toffee-ut@ut --dut MyDUT --output ut_project \
   --app toffee-ut:adopt --override vmanager.progress_file=adopt.json \
   --single --backend opencode --ui tui --loop
 ```

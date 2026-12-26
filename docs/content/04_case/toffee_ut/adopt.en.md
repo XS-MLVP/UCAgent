@@ -5,12 +5,12 @@ Use `toffee-ut:adopt` when you inherit a [Toffee project](project.md) and need t
 
 ## 1. Preserve progress
 
-This workflow runs in the numbered directory of a prepared Single UT task. Stop the previous instance first, and replace `/abs/workspace`, `MyDUT`, and `ut_project` with your task directory, DUT name, and project directory. Full `ut` and `adopt` default to the same progress file, `.ucagent/ucagent_info.json`, and cannot resume each other's state—switching directly over saved `ut` progress raises `Workspace progress belongs to`. Pick an unused filename such as `adopt.json` for the initial handoff.
+This workflow runs in the numbered directory of a prepared Single UT task. Stop the previous instance first, and replace `/abs/workspace/task-1@MyDUT@toffee-ut@ut`, `MyDUT`, and `ut_project` with your task directory, DUT name, and project directory. Full `ut` and `adopt` default to the same progress file, `.ucagent/ucagent_info.json`, and cannot resume each other's state—switching directly over saved `ut` progress raises `Workspace progress belongs to`. Pick an unused filename such as `adopt.json` for the initial handoff.
 
 ## 2. Inventory the existing workspace
 
 ```bash
-ucagent run --standalone /abs/workspace --dut MyDUT --output ut_project \
+ucagent resume --path /abs/workspace/task-1@MyDUT@toffee-ut@ut --dut MyDUT --output ut_project \
   --app toffee-ut:adopt --override vmanager.progress_file=adopt.json \
   --single --backend opencode --ui tui --loop
 ```

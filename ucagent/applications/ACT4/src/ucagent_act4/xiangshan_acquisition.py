@@ -182,7 +182,7 @@ class XiangShanAcquisition:
             "workspace": str(attempt), "output": "act4_assets", "target_context": json.dumps(request, ensure_ascii=False),
             "upstream": {"act4_root": str(self.roots["upstream"]), "act4_ref": "HEAD", "manual_root": str(manual)}}, attempt.parent)
         with generation_run(settings, request=request) as (task, configuration, _):
-            argv = [sys.executable, "-m", "ucagent", "run", "--standalone", str(task), "--dut", job["suite"],
+            argv = [sys.executable, "-m", "ucagent", "resume", "--path", str(task), "--dut", job["suite"],
                     "--app", f"act4:{workflow_name}",
                     "--config", str(configuration),
                     "--output", "act4_assets", "--backend", backend, "--loop", "--exit-on-completion",

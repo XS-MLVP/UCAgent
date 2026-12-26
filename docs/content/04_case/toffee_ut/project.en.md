@@ -35,7 +35,7 @@ To resume an unfinished task, keep `.ucagent/` and the original `--output` flag 
 
 To resume an existing, stopped Adder task, substitute its actual task directory in this command.
 
-`ucagent run --standalone workspace/task-1@Adder@toffee-ut@ut --dut Adder --output ut_project`
+`ucagent resume --path workspace/task-1@Adder@toffee-ut@ut --dut Adder --output ut_project`
 
 | Where the path appears | Relative to | Example |
 | --- | --- | --- |

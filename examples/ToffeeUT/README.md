@@ -40,7 +40,7 @@ From the repository root, use the printed numbered directory and an exact node I
 ```bash
 task=output/toffee-smoke-Mux/task-1@Mux@toffee-ut@ut
 python -m examples.ToffeeUT.run Mux --workspace "$task" --replay 'tests/test_mux.py::test_select[0]'
-ucagent run --standalone "$task" --dut Mux --no-loop --override runtime_options.agent_model_enabled=False --embed-tools off --ui console
+ucagent resume --path "$task" --dut Mux --no-loop --override runtime_options.agent_model_enabled=False --embed-tools off --ui console
 ```
 
 In the Console, enter `tool_invoke RunToffee '{"targets":["tests/test_mux.py::test_select[0]"]}'`. This node should pass. Select `tests/test_mux.py::test_select[3]` to reproduce the known failure. Keep the project and its build evidence in the original directory. Close the running instance before using the local replay command again. Use `make test_Adder` after [configuring a model backend](../../docs/content/02_usage/01_direct.en.md) for a separate verification task.
