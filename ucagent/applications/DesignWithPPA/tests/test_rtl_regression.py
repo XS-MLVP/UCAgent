@@ -699,3 +699,16 @@ def test_pytest_died_before_summary_detects_silent_termination() -> None:
     assert pytest_died_before_summary(passing) is False
     empty = subprocess.CompletedProcess([], 1, "", "")
     assert pytest_died_before_summary(empty) is False
+
+
+def test_custom_test_naming_rules_validate_the_declared_fields():
+    from design_with_ppa.checkers.test_contracts import SharedTestChecker
+
+    rule = {"file_pattern": "tests/test_*.py", "prefixes": ["test_unit_"]}
+    assert SharedTestChecker(test_func_rules=[rule]).test_func_rules == [rule]
+    for invalid in ({**rule, "unexpected": True}, {"prefixes": "test_"}, {"file_pattern": "*.py"}):
+        with pytest.raises(ValueError, match="test_func_rules"):
+            SharedTestChecker(test_func_rules=[invalid])
+    for field in ("ignored_prefixes", "forbidden_prefixes"):
+        with pytest.raises(TypeError, match=field):
+            SharedTestChecker(test_func_rules=[{**rule, field: [123]}])

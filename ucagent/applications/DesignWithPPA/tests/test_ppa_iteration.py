@@ -107,6 +107,20 @@ def _base_phase_checker(
 
 
 
+@pytest.mark.parametrize("field", ["best_iteration", "best_report_id", "best_snapshot", "best_rtl_sha256"])
+def test_iteration_requires_explicit_best_state(tmp_path, field):
+    """Missing selection evidence must be reported before any new iteration."""
+    from design_with_ppa.checkers.ppa_iteration import _load_bound_ledger
+
+    checker, _ = _prepare_iteration_workspace(tmp_path, iterations=1)
+    path = tmp_path / ".ucagent/design_with_ppa/state.json"
+    state = json.loads(path.read_text())
+    _load_bound_ledger(tmp_path, state, checker.ledger_file)
+    del state[field]
+    with pytest.raises(ValueError, match=field):
+        _load_bound_ledger(tmp_path, state, checker.ledger_file)
+
+
 @pytest.mark.parametrize("artifact", ["base_report", "snapshot_source"])
 def test_base_phase_revalidates_immutable_artifacts(
     tmp_path: Path,

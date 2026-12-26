@@ -52,6 +52,7 @@ from .evidence import (
 )
 from .ppa_iteration import (
     _PPA_SCORE_ID,
+    _accepted_snapshot_key,
     _embed_dashboard_snapshot,
     _load_bound_ledger,
     _load_cached_ppa,
@@ -103,9 +104,7 @@ class PPABestVersionChecker(Checker):
                 raise ValueError("optimization state schema_version is invalid")
             if state.get("status") != "complete":
                 raise ValueError("candidate optimization has not reached a terminal state")
-            records = ledger.get("records")
-            if not isinstance(records, list) or not records:
-                raise ValueError("optimization ledger contains no evaluated versions")
+            records = ledger["records"]
             tolerance = ledger.get("tolerance")
             if not isinstance(tolerance, dict):
                 raise ValueError("optimization ledger tolerance is invalid")
@@ -119,18 +118,11 @@ class PPABestVersionChecker(Checker):
                 ),
                 categories=no_regression_metric_categories(self.cfg),
             )
-            if (
-                state.get("best_iteration") != best.get("iteration")
-                or state.get("best_report_id") != best.get("ppa_report_id")
-                or ledger.get("best_iteration") != best.get("iteration")
-                or ledger.get("best_report_id") != best.get("ppa_report_id")
-            ):
+            if best is not records[state["best_iteration"]]:
                 raise ValueError(
                     "persisted best-version identity differs from Pareto selection"
                 )
-            snapshot_value = best.get("accepted_snapshot") or best.get("snapshot")
-            if not isinstance(snapshot_value, str) or not snapshot_value:
-                raise ValueError("best accepted version has no immutable RTL snapshot")
+            snapshot_value = state["best_snapshot"]
             snapshot = resolve_workspace_path(
                 workspace, snapshot_value, must_exist=True
             )
@@ -861,19 +853,12 @@ class DesignFinalDeliveryChecker(Checker):
                 "max_iterations_reached",
             }:
                 raise ValueError("optimization ledger stop_reason is invalid")
-            records = ledger.get("records")
-            if not isinstance(records, list) or not records:
-                raise ValueError("optimization ledger records are empty")
+            records = ledger["records"]
             candidates = [record for record in records if record.get("kind") == "candidate"]
             if len(candidates) > configured_maximum:
                 raise ValueError("optimization ledger exceeds the configured maximum iteration bound")
             if len(candidates) < configured_minimum and state.get("stop_reason") != "base_only":
                 raise ValueError("optimization stopped before the configured minimum iteration bound")
-            expected_versions = list(range(len(records)))
-            if [record.get("iteration") for record in records] != expected_versions:
-                raise ValueError("optimization ledger iteration sequence is not contiguous")
-            if [record.get("version") for record in records] != expected_versions:
-                raise ValueError("optimization ledger version sequence is not contiguous")
             history_has_commit = getattr(self.stage, "hist_has_commit", None)
             if not callable(history_has_commit):
                 raise ValueError("internal history verification is unavailable")
@@ -901,26 +886,9 @@ class DesignFinalDeliveryChecker(Checker):
                 abs_tol=ledger["tolerance"]["absolute"],
                 categories=no_regression_metric_categories(self.cfg),
             )
-            best_iteration = state.get("best_iteration")
-            best = next(
-                (record for record in accepted if record.get("iteration") == best_iteration),
-                None,
-            )
-            if best is None:
-                raise ValueError("private state best_iteration is not an accepted record")
+            best = records[state["best_iteration"]]
             if best is not selected_best:
                 raise ValueError("private state does not select the best accepted record")
-            if state.get("best_report_id") != best.get("ppa_report_id"):
-                raise ValueError("private state best_report_id is stale")
-            if state.get("best_rtl_sha256") != best.get("rtl_sha256"):
-                raise ValueError("private state best_rtl_sha256 is stale")
-            best_snapshot_value = best.get("accepted_snapshot") or best.get("snapshot")
-            if state.get("best_snapshot") != best_snapshot_value:
-                raise ValueError("private state best_snapshot is stale")
-            if ledger.get("best_iteration") != best.get("iteration"):
-                raise ValueError("optimization ledger best_iteration is stale")
-            if ledger.get("best_report_id") != best.get("ppa_report_id"):
-                raise ValueError("optimization ledger best_report_id is stale")
             if (
                 state.get("finalized_iteration") != best.get("iteration")
                 or state.get("finalized_report_id") != best.get("ppa_report_id")
@@ -1096,22 +1064,11 @@ class DesignFinalDeliveryChecker(Checker):
             omitted_iterations = []
             for record in records:
                 iteration = record.get("iteration")
-                version = record.get("version", iteration)
-                if version != iteration:
-                    raise ValueError(
-                        f"iteration/version mismatch at iteration {iteration}"
-                    )
+                version = record["version"]
                 accepted_version = record.get("accepted") is True
-                if accepted_version:
-                    snapshot_value = record.get("accepted_snapshot") or record.get(
-                        "snapshot"
-                    )
-                    expected_snapshot_hash = record.get(
-                        "accepted_snapshot_sha256"
-                    ) or record.get("snapshot_sha256")
-                else:
-                    snapshot_value = record.get("candidate_snapshot")
-                    expected_snapshot_hash = record.get("candidate_snapshot_sha256")
+                snapshot_key = _accepted_snapshot_key(record) if accepted_version else "candidate_snapshot"
+                snapshot_value = record.get(snapshot_key)
+                expected_snapshot_hash = record.get(f"{snapshot_key}_sha256")
                 if not isinstance(snapshot_value, str) or not snapshot_value:
                     raise ValueError(
                         f"iteration {iteration} has no immutable RTL snapshot"

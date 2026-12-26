@@ -787,6 +787,21 @@ class SharedTestChecker(Checker):
             raise TypeError(
                 "test_func_rules must be 'standard' or a list/tuple of mappings."
             )
+        if isinstance(test_func_rules, (list, tuple)):
+            allowed = {"file_pattern", "prefixes", "ignored_prefixes", "forbidden_prefixes", "contract"}
+            for rule in test_func_rules:
+                if not isinstance(rule, dict):
+                    raise TypeError("test_func_rules entries must be mappings.")
+                if unknown := rule.keys() - allowed:
+                    raise ValueError(f"Unknown test_func_rules fields: {sorted(unknown, key=str)}")
+                if not isinstance(rule.get("file_pattern"), str) or not rule["file_pattern"].strip():
+                    raise ValueError("test_func_rules entries require a non-empty file_pattern.")
+                if "contract" in rule and (not isinstance(rule["contract"], str) or not rule["contract"].strip()):
+                    raise ValueError("test_func_rules contract must be non-empty text.")
+                prefixes = {key: _normalize_test_prefixes(rule.get(key), field_name=key)
+                            for key in ("prefixes", "ignored_prefixes", "forbidden_prefixes")}
+                if not prefixes["prefixes"] and not prefixes["forbidden_prefixes"]:
+                    raise ValueError("test_func_rules entries require prefixes or forbidden_prefixes.")
         self.test_func_rules = test_func_rules
         self.forbidden_test_func_prefix = forbidden_test_func_prefix
 
@@ -831,20 +846,13 @@ class SharedTestChecker(Checker):
             issues = []
             configured_files = set(test_files)
             for rule in rules:
-                if not isinstance(rule, dict):
-                    raise TypeError("test_func_rules entries must be mappings.")
-                pattern = rule.get("file_pattern", rule.get("pattern"))
-                if not isinstance(pattern, str) or not pattern.strip():
-                    raise ValueError(
-                        "test_func_rules entries require a non-empty file_pattern."
-                    )
-                rule_files = set(fc.find_files_by_glob(self.workspace, pattern))
+                rule_files = set(fc.find_files_by_glob(self.workspace, rule["file_pattern"]))
                 for test_file in sorted(configured_files & rule_files):
                     issues.extend(
                         _test_function_name_issues_for_files(
                             self.workspace,
                             [test_file],
-                            rule.get("prefixes", rule.get("test_func_prefix", "")),
+                            rule.get("prefixes", ""),
                             ignored_prefixes=rule.get("ignored_prefixes", ""),
                             forbidden_prefixes=rule.get("forbidden_prefixes", ""),
                             contract_name=rule.get("contract"),
@@ -913,12 +921,7 @@ class SharedTestChecker(Checker):
         if rules is None and self.test_func_rules == "standard":
             return []
         if rules:
-            patterns = []
-            for rule in rules:
-                if isinstance(rule, dict):
-                    pattern = rule.get("file_pattern", rule.get("pattern"))
-                    if pattern:
-                        patterns.append(pattern)
+            patterns = [rule["file_pattern"] for rule in rules]
             return fc.find_files_by_glob(self.workspace, patterns)
         if self.test_func_file:
             return fc.find_files_by_pattern(self.workspace, self.test_func_file)
