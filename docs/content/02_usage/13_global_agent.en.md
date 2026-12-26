@@ -261,7 +261,7 @@ Each live channel retains up to 10,000 chunks and roughly 1 MiB of text. `GET /a
 
 Master `GET /api/task/{task_id}/logs?client_id=...&channel=messages` reads the message tail; `channel=system` selects system logs. Use `sub_id` and `sub_attempt` for a Sub, `backup=0..5` for a rotation, and `download=true` to download it. Task logs default to the Super's two text files and its separate preparation log. Before an execution produces a transcript, Console displays available workspace preparation diagnostics.
 
-Managed process capture keeps bounded startup diagnostics. Multi CLI execution consumes pipes without another permanent stdout/stderr transcript. Temporary Web Console capture is bounded and removed on exit. Preparation/compilation logs and external CLI-owned history retain their own policies. Existing logs and old event files are not automatically deleted.
+Managed process capture keeps bounded startup diagnostics. Multi CLI execution consumes pipes without another permanent stdout/stderr transcript. Web Console keeps its default diagnostic tail in memory. An explicit capture path receives the full output as it arrives. Preparation/compilation logs and external CLI-owned history retain their own policies. Existing logs and old event files are not automatically deleted.
 
 ## Pending Tasks and Interface Recovery
 

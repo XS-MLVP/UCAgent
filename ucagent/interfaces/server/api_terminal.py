@@ -37,7 +37,6 @@ import select
 import struct
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import shlex
@@ -122,7 +121,11 @@ def _print_web_console_abnormal_exit_output(
     browser is useful, replay the captured tail so command-line users still see
     the exception and traceback.
     """
-    output = _read_web_console_capture(capture_path)
+    return _replay_output(exit_code, _read_web_console_capture(capture_path))
+
+
+def _replay_output(exit_code: int | None, output: str) -> bool:
+    """Apply the same abnormal-exit policy to a file or an in-memory PTY tail."""
     if not output:
         return False
 
@@ -163,40 +166,22 @@ def _serve_web_console(arguments: List[str], *, application: str | None,
             arguments[0], f"--web-console-session-host={bound_host}", f"--web-console-session-port={bound_port}",
             *arguments[1:],
         ])
-    cleanup_capture = False
-    if requested_capture_path:
-        capture_path = os.path.abspath(requested_capture_path)
+    capture_path = os.path.abspath(requested_capture_path) if requested_capture_path else None
+    if capture_path:
         os.makedirs(os.path.dirname(capture_path), exist_ok=True)
         open(capture_path, "ab").close()
-    else:
-        capture = tempfile.NamedTemporaryFile(
-            prefix="ucagent_web_console_", suffix=".log", delete=False
-        )
-        capture_path = capture.name
-        capture.close()
-        cleanup_capture = True
-    exit_code: Optional[int] = None
-    replayed_abnormal = False
-    try:
-        server = WebTerminalServer(
-            command,
-            host=host,
-            port=port,
-            password=password,
-            title="UCAgent Terminal",
-            env=worker_env,
-            process_output_capture_path=capture_path,
-            process_output_capture_limit=1024 * 1024 if cleanup_capture else None,
-        )
-        server.start_blocking()
-        exit_code = _get_web_console_exit_code(server)
+    server = WebTerminalServer(
+        command, host=host, port=port, password=password, title="UCAgent Terminal", env=worker_env,
+        process_output_capture_path=capture_path,
+        process_output_capture_limit=None if capture_path else 1024 * 1024,
+    )
+    server.start_blocking()
+    exit_code = _get_web_console_exit_code(server)
+    if capture_path:
         replayed_abnormal = _print_web_console_abnormal_exit_output(exit_code, capture_path)
-    finally:
-        if cleanup_capture:
-            try:
-                os.unlink(capture_path)
-            except OSError:
-                pass
+    else:
+        output = server._capture_tail.snapshot(256 * 1024).decode("utf-8", "replace")
+        replayed_abnormal = _replay_output(exit_code, output)
     if exit_code not in (None, 0):
         sys.exit(exit_code if exit_code > 0 else 1)
     if replayed_abnormal:
@@ -208,6 +193,41 @@ def _serve_web_console(arguments: List[str], *, application: str | None,
 # ---------------------------------------------------------------------------
 
 _DEFAULT_SCROLLBACK = 5000  # chunks kept in memory
+
+
+class _OutputTail:
+    """Fixed byte budget for diagnostics, independent of browser scrollback."""
+
+    def __init__(self, capacity: int):
+        if type(capacity) is not int or capacity < 1:
+            raise ValueError("Process output capture limit must be positive")
+        self.capacity = capacity
+        self._buffer = bytearray(capacity)
+        self._position = self._size = 0
+        self._lock = threading.Lock()
+
+    def clear(self):
+        with self._lock:
+            self._position = self._size = 0
+
+    def append(self, data: bytes):
+        capacity = self.capacity
+        view = memoryview(data)[-capacity:]
+        with self._lock:
+            first = min(len(view), capacity - self._position)
+            self._buffer[self._position:self._position + first] = view[:first]
+            self._buffer[:len(view) - first] = view[first:]
+            self._position = (self._position + len(view)) % capacity
+            self._size = min(capacity, self._size + len(view))
+
+    def snapshot(self, max_bytes: int | None = None) -> bytes:
+        """Copy just the requested suffix in chronological order, including after wraparound."""
+        with self._lock:
+            size = self._size if max_bytes is None else min(self._size, max_bytes)
+            start = (self._position - size) % len(self._buffer)
+            view = memoryview(self._buffer)
+            first = view[start:start + size]
+            return b"".join((first, view[:size - len(first)]))
 
 
 class _OutputRing:
@@ -559,9 +579,8 @@ class WebTerminalServer:
         self._output_ring = _OutputRing()
         self._reader_task: Optional[asyncio.Task] = None
         self._process_output_capture_path = process_output_capture_path
-        if process_output_capture_limit is not None and process_output_capture_limit < 1:
-            raise ValueError("Process output capture limit must be positive")
-        self._process_output_capture_limit = process_output_capture_limit
+        self._capture_tail = (_OutputTail(process_output_capture_limit)
+                              if process_output_capture_limit is not None else None)
         self._process_exit_code: Optional[int] = None
 
         # Console mode state
@@ -1103,6 +1122,8 @@ class WebTerminalServer:
             return
         assert self.command is not None
         self._output_ring.clear()
+        if self._capture_tail is not None:
+            self._capture_tail.clear()
         cols, rows = self._terminal_cols, self._terminal_rows
         if cols <= 0 or rows <= 0:
             try:
@@ -1118,19 +1139,14 @@ class WebTerminalServer:
 
     def _capture_output(self, stream, data):
         """Keep a bounded diagnostic tail and report capture failures without stopping live output."""
+        if self._capture_tail is not None:
+            self._capture_tail.append(data)
+            return stream
         if stream is None:
             return None
         try:
             stream.write(data)
             stream.flush()
-            limit = self._process_output_capture_limit
-            if limit is not None and stream.tell() > limit:
-                stream.seek(-limit, os.SEEK_END)
-                tail = stream.read(limit)
-                stream.seek(0)
-                stream.truncate()
-                stream.write(tail)
-                stream.flush()
             return stream
         except OSError as error:
             log.error("Web Console output capture failed: %s", error)
@@ -1146,7 +1162,16 @@ class WebTerminalServer:
         if self._process_output_capture_path:
             try:
                 capture_file = open(self._process_output_capture_path, "a+b")
+                if self._capture_tail is not None:
+                    # A programmatic caller can request a bounded file. Seed it
+                    # once and publish the final tail once after the PTY drains.
+                    size = min(capture_file.tell(), self._capture_tail.capacity)
+                    capture_file.seek(-size, os.SEEK_END)
+                    self._capture_tail.append(capture_file.read(size))
             except OSError as error:
+                if capture_file is not None:
+                    capture_file.close()
+                    capture_file = None
                 log.error("Cannot open Web Console output capture: %s", error)
 
         try:
@@ -1171,9 +1196,13 @@ class WebTerminalServer:
         finally:
             if capture_file is not None:
                 try:
-                    capture_file.close()
-                except OSError:
-                    pass
+                    with capture_file:
+                        if self._capture_tail is not None:
+                            capture_file.seek(0)
+                            capture_file.truncate()
+                            capture_file.write(self._capture_tail.snapshot())
+                except OSError as error:
+                    log.error("Cannot finalize Web Console output capture: %s", error)
 
         # Process ended
         exit_code = self._process.poll()

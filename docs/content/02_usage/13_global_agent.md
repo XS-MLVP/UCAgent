@@ -259,7 +259,7 @@ task-1@Adder@toffee-ut@ut@Adder/log/<run_id>/<client_id>/
 
 使用 Master `GET /api/task/{task_id}/logs?client_id=...&channel=messages` 查看消息文本尾部，`channel=system` 查看系统日志；可指定 `sub_id`、`sub_attempt` 选择 Sub，`backup=0..5` 选择当前或备份文件，`download=true` 下载该文件。Task 日志默认展示对应 Super 的两类文本日志及独立的准备日志。准备阶段尚无执行记录时，Console 展示可用的准备日志。
 
-受管子进程仅保留有限启动诊断；CLI 通过管道读取输出，不生成额外 stdout/stderr 全量文件。临时 Web Console 捕获有大小限制并在退出时清理。准备/编译日志及外部 CLI 自己管理的历史不受这三个参数统一控制。已有日志和旧事件文件不会自动删除。
+受管子进程仅保留有限启动诊断；CLI 通过管道读取输出，不生成额外 stdout/stderr 全量文件。Web Console 默认在内存保留诊断尾部，显式指定捕获路径时实时追加完整输出。准备/编译日志及外部 CLI 自己管理的历史不受这三个参数统一控制。已有日志和旧事件文件不会自动删除。
 
 ## 待处理任务与界面恢复
 

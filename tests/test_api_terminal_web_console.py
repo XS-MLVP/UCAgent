@@ -154,24 +154,26 @@ def test_web_console_temporary_capture_is_bounded(tmp_path):
     assert path.read_bytes().endswith(b"FINAL DIAGNOSTIC\r\n")
 
 
-def test_web_console_default_capture_is_removed_after_exit(monkeypatch):
-    """Managed multi's empty capture path selects a bounded temporary file, then unlinks it."""
-    paths = []
+def test_web_console_default_capture_never_creates_a_file(monkeypatch):
+    """An empty Super capture path keeps bounded diagnostics without a temporary log."""
+    def forbidden(*args, **kwargs):
+        pytest.fail("Unexpected temporary log")
+
     class Server:
-        """Observe capture ownership without launching a second console."""
         _process_exit_code = 0
+
         def __init__(self, command, **kwargs):
-            """Require the default bounded capture and preserve its path for cleanup assertions."""
+            assert kwargs["process_output_capture_path"] is None
             assert kwargs["process_output_capture_limit"] == 1024 * 1024
-            paths.append(kwargs["process_output_capture_path"])
+            self._capture_tail = api_terminal._OutputTail(kwargs["process_output_capture_limit"])
+
         def start_blocking(self):
-            """Simulate normal completion with a diagnostic suffix."""
-            with open(paths[-1], "wb") as stream:
-                stream.write(b"normal completion")
+            self._capture_tail.append(b"normal completion")
+
+    monkeypatch.setattr(tempfile, "NamedTemporaryFile", forbidden)
     monkeypatch.setattr(api_terminal, "WebTerminalServer", Server)
     api_terminal._serve_web_console(["run", "DUT", "--ui", "web", "--web-listen", "localhost:8443"], application=None,
                                     spec="localhost:8443", capture_path="")
-    assert paths and all(not os.path.exists(path) for path in paths)
 
 
 def test_automatic_web_console_command_uses_bound_port(tmp_path):
@@ -214,3 +216,75 @@ def test_private_startup_failure_reaches_parent_without_replay(tmp_path, console
         diagnostic.seek(0)
         assert diagnostic.read() == b"Invalid private launch configuration; resubmit this task through Master"
         assert b"private-value" not in child.stdout + child.stderr
+
+
+@pytest.mark.parametrize("capacity", [1, 7, 1024, 4097])
+def test_diagnostic_tail_wrap_and_reset(capacity):
+    """Compare arbitrary chunk boundaries with a contiguous byte stream."""
+    import random
+    rng = random.Random(42)
+    ring = api_terminal._OutputTail(capacity)
+    expected = b""
+    for n in [0, capacity, 1, capacity + 3, *[rng.randrange(200) for _ in range(100)]]:
+        chunk = rng.randbytes(n)
+        ring.append(chunk)
+        expected = (expected + chunk)[-capacity:]
+        assert ring.snapshot() == expected
+        assert ring.snapshot(5) == expected[-5:]
+    ring.clear()
+    assert not ring.snapshot()
+
+
+def test_diagnostic_tail_small_chunks_no_file_writes(monkeypatch):
+    """Once full, each additional KiB should cost just one KiB of copying."""
+    server = WebTerminalServer("true", process_output_capture_limit=1024**2)
+    server._capture_output(None, b"x" * 1024**2)
+    def forbidden(*args, **kwargs):
+        pytest.fail("No file access or full snapshots during PTY output")
+    with monkeypatch.context() as mp:
+        mp.setattr("builtins.open", forbidden)
+        mp.setattr(server._capture_tail, "snapshot", forbidden)
+        for i in range(1024):
+            server._capture_output(None, bytes([i % 256]) * 1024)
+    assert server._capture_tail.snapshot() == b"".join(bytes([i % 256]) * 1024 for i in range(1024))
+    assert WebTerminalServer("true")._capture_tail is None
+    with pytest.raises(ValueError):
+        WebTerminalServer("true", process_output_capture_limit=0)
+
+
+@pytest.mark.parametrize("code,marker", [(7, "bad exit"), (0, "AssertionError")])
+def test_memory_capture_replays_drained_pty(monkeypatch, capsys, code, marker):
+    """Include the last PTY bytes even if the process has already exited."""
+    command = shlex.join([sys.executable, "-c",
+        f"print('x' * 1100000); print('最后 {marker}'); raise SystemExit({code})"])
+    monkeypatch.setattr(api_terminal, "_build_web_console_command", lambda args: command)
+    with pytest.raises(SystemExit) as caught:
+        api_terminal._serve_web_console(["run"], application=None, spec="127.0.0.1:0", capture_path=None)
+    assert caught.value.code == (code or 1)
+    assert f"最后 {marker}" in capsys.readouterr().err
+
+
+def test_explicit_capture_preserves_existing_output(tmp_path, monkeypatch):
+    path = tmp_path / "persistent.log"
+    path.write_bytes(b"original\n")
+    command = shlex.join([sys.executable, "-c", "print('y' * 1100000); print('finished')"])
+    monkeypatch.setattr(api_terminal, "_build_web_console_command", lambda args: command)
+    api_terminal._serve_web_console(["run"], application=None, spec="127.0.0.1:0", capture_path=str(path))
+    assert path.read_bytes() == b"original\n" + b"y" * 1100000 + b"\r\nfinished\r\n"
+
+
+def test_capped_file_publishes_one_tail_after_drain(tmp_path, monkeypatch):
+    """The optional capped-file API seeds once and never rewrites history per chunk."""
+    from unittest.mock import Mock
+    limit = 1024 * 1024
+    path = tmp_path / "bounded.log"
+    path.write_bytes(b"a" * limit)
+    server = WebTerminalServer(shlex.join([sys.executable, "-c", "print('b' * 40960, end='')"]),
+                               host="127.0.0.1", port=0, process_output_capture_path=str(path),
+                               process_output_capture_limit=limit)
+    snapshot = Mock(wraps=server._capture_tail.snapshot)
+    monkeypatch.setattr(server._capture_tail, "snapshot", snapshot)
+    server.start_blocking()
+    assert _get_web_console_exit_code(server) == 0
+    snapshot.assert_called_once_with()
+    assert path.read_bytes() == b"a" * (limit - 40960) + b"b" * 40960
