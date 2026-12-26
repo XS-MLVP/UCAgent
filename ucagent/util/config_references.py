@@ -175,9 +175,22 @@ class ConfigFileRender:
         self._raw[path], self.environment_sources[path] = self._cache[path]
         return self._raw[path]
 
-    def input_digest(self):
-        """Compare rendered YAML inputs in read order, independent of staging directory names."""
-        contents = json.dumps(list(self._raw.values()), default=str, ensure_ascii=False)
+    def input_digest(self, *, pinned=None):
+        """Compare YAML inputs in read order, using pinned values for overridden environment defaults."""
+        def project(data, sources, prefix=""):
+            result = {}
+            for key, value in data.items():
+                path = f"{prefix}.{key}" if prefix else key
+                if path in sources and path in pinned:
+                    value = pinned[path]
+                elif isinstance(value, dict):
+                    value = project(value, sources, path)
+                result[key] = value
+            return result
+
+        inputs = [project(data, self.environment_sources[path]) if pinned and self.environment_sources[path] else data
+                  for path, data in self._raw.items()]
+        contents = json.dumps(inputs, default=str, ensure_ascii=False)
         return hashlib.sha256(contents.encode()).hexdigest()
 
     def resolve_layer(self, data):
