@@ -57,7 +57,7 @@ Global lists discovered workflows by default. Configure policy only when you nee
 management:
   workspace_roots: []
   resources: {simulator: 1}
-  max_parallel_supers: 5
+  max_parallel_supers: 10
   max_runs_per_request: 30
   catalog:
     application_selectors: []
@@ -87,7 +87,7 @@ global:
 - Operators define `management.profiles`. Global selects a profile name rather than supplying arbitrary shell commands, argv, or configuration overrides. Catalog queries do not return secret profile values.
 - Global selects the first declared task file from `management.target_configs[workflow]`, the profile's `config`, `management.task_config` and the bound project file. With `--start SOURCE`, `--output`, `--skills`, `--no-skills` and `--skill-path` apply to that initial task.
 - With `super.execution.embed_tools: auto`, the backend determines whether to enable embedding tools. Set `"off"` to disable them. MCP uses a dynamically allocated local port when required.
-- `max_parallel_supers` limits Supers preparing or executing concurrently. A profile's `super.delegation.max_parallel_subs` limits Subs for that Super.
+- By default, each Global session can prepare or run up to 10 Supers at once. Set `management.max_parallel_supers` to adjust this limit. A profile's `super.delegation.max_parallel_subs` limits Subs for that Super.
 - Profile `resources` consume capacity of the same name. For example, a simulator capacity of 1 serializes Single and Multi tasks requesting it.
 - `max_runs_per_request` limits launches for one user request and subsequent launches triggered by its results; retries also consume this budget. `max_attempts` permits the initial execution plus retries up to that total in a failure sequence. Operator cancellation and reconnecting do not count as failures. Reconnecting does not consume launch budget; relaunch does not erase previous failure consumption.
 - The management root defaults to `workspace/` under the launch directory. Use `--root DIR` on the CLI or `WORKSPACE` with Make. It stores runtime state separately from DUT sources. Source discovery searches the management root and the initial launch directory. A nonempty `management.workspace_roots` replaces the additional roots. Relative paths resolve against the management root.

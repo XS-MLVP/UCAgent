@@ -46,7 +46,7 @@ def test_enabled_and_disabled_settings():
     assert load_global_settings(Config({"runtime_options": {"agent_mode": "single"}})) is None
     assert load_global_settings(Config({'runtime_options': {'agent_mode': 'multi'}})) is None
     cfg = Config({'runtime_options': {'agent_mode': 'multi'}, 'agent_run': {'agent_role': 'global'}, 'management': {'profiles': {'standard': {}}}})
-    assert load_global_settings(cfg).management.max_parallel_supers == 2
+    assert load_global_settings(cfg).management.max_parallel_supers == 10
     with pytest.raises(ValueError):
         load_global_settings(Config({"runtime_options": {"agent_mode": "invalid"}}))
 
