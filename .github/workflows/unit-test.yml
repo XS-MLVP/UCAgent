@@ -65,6 +65,9 @@ jobs:
         if: matrix.python-version == '3.12'
         run: |
           python -m pip install playwright
+          # Workflow tests isolate HOME, so install browsers outside the user cache.
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/ms-playwright"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH" >> "$GITHUB_ENV"
           python -m playwright install --with-deps webkit chromium
           echo 'UCAGENT_RUN_MASTER_DASHBOARD_BROWSER_TESTS=1' >> "$GITHUB_ENV"
           echo 'UCAGENT_RUN_FILE_PREVIEW_BROWSER_TESTS=1' >> "$GITHUB_ENV"
