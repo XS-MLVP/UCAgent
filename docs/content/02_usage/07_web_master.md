@@ -402,6 +402,8 @@ with httpx.Client(base_url="http://127.0.0.1:8800", timeout=30, trust_env=False)
 
 Master 分别记录等锁时间和持锁时间。对照 `master.launch.wait`、`records.writer.wait` 与 `SQLite transaction` 中的 `sql_ms` 和 `commit_ms`，可以区分调度等待、写入排队、SQL 执行和提交调用耗时。提交耗时包括 SQLite 在提交时触发的其他工作。通过 `Master HTTP` 定位慢请求路由，查看 `Master event loop` 判断监听线程是否延迟。重复告警会限频，判断磁盘负载是否导致超时还需对照同一时段的主机存储指标。
 
+Web Console 默认在内存保留最近 1 MiB 终端原始字节。异常退出时从最后 256 KiB 中回放最多 100 行，父进程退出后缓冲区释放。显式指定捕获路径时实时追加完整输出，保留文件原有内容。运行时消息与控制台历史各自遵循独立的留存策略。
+
 ---
 
 ## 6. Agent 页面高级操作

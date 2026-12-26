@@ -404,6 +404,8 @@ Management records live in `.ucagent/master_db/management.sqlite3`. See [Task Wo
 
 Master logs lock waits and hold times separately. Compare `master.launch.wait` and `records.writer.wait` with `SQLite transaction` fields `sql_ms` and `commit_ms`. The latter measures the commit call, including any SQLite work it triggers. Use `Master HTTP` for the affected route and `Master event loop` for listener delays. Repeated warnings are rate limited. Correlate these readings with host storage metrics over the same interval before attributing a timeout to disk load.
 
+Web Console keeps the latest 1 MiB of raw terminal bytes in memory by default. On abnormal exit it examines up to the last 256 KiB and replays up to 100 lines. The buffer disappears when the parent process exits. An explicit capture path keeps appending the full stream, including output from earlier runs already in the file. Runtime message and console history have separate retention policies.
+
 ---
 
 ## 6. Advanced Operations on Agent Page
