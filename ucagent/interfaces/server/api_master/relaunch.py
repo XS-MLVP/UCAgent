@@ -33,16 +33,9 @@ class RelaunchMixin:
     def _agent_cached_launch_task_id(self, agent: Dict[str, Any]) -> str:
         if not agent:
             return ""
-        for key in ("launch_task_id", "last_launch_task_id", "managed_task_id"):
-            value = str(agent.get(key) or "").strip()
-            if value:
-                return value
+        if task_id := agent.get("last_launch_task_id"):
+            return task_id
         extra = agent.get("extra") or {}
-        if isinstance(extra, dict):
-            for key in ("launch_task_id", "task_id", "ucagent_task_id"):
-                value = str(extra.get(key) or "").strip()
-                if value:
-                    return value
         agent_id = str(agent.get("id") or "").strip()
         if not agent_id:
             return ""

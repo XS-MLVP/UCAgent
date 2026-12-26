@@ -116,6 +116,8 @@ When no registration key is configured:
 ucagent run Adder --app toffee-ut --ui tui --connect-master 127.0.0.1:8800
 ```
 
+Custom heartbeat clients send a JSON object with a nonempty string `id` to `POST /api/register`. Use booleans for `client_exit` and `force`, and objects for `web_console` and `terminal_api`. Master determines the launch task ID from its task binding. Omit services you are not reporting. Unknown top-level fields invalidate the registration.
+
 ### 2.3 Single-host container startup
 
 These commands publish the management port only on localhost. They persist tasks, execution records and waveform signing keys separately. The `--cmd-api` flag enables **Saved Workspaces**.

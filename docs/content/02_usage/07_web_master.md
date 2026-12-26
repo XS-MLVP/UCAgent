@@ -114,6 +114,8 @@ ucagent run Adder --app toffee-ut --ui tui --connect-master 127.0.0.1:8800 --con
 ucagent run Adder --app toffee-ut --ui tui --connect-master 127.0.0.1:8800
 ```
 
+自行实现心跳客户端时，向 `POST /api/register` 提交带非空字符串 `id` 的 JSON 对象。`client_exit` 和 `force` 使用布尔值，`web_console` 和 `terminal_api` 使用服务对象。Master 根据任务绑定确定启动任务编号。请省略未上报的服务，未知顶层字段会导致整次注册失败。
+
 ### 2.3 单机容器启动
 
 以下命令仅向本机发布管理端口。请分别持久化任务、执行记录和波形签名密钥。`--cmd-api` 开启 **Saved Workspaces**。
