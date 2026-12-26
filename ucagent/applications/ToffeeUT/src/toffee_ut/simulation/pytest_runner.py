@@ -58,6 +58,10 @@ class RunNotApplicable(ValueError):
     """A recorded run needs replacement for the current execution conditions."""
 
 
+class RunBuildStale(RunNotApplicable):
+    """A native build file referenced by a recorded run changed or disappeared."""
+
+
 class RunSourceStale(RunNotApplicable):
     """The recorded run describes a previous set of test inputs."""
 
@@ -147,8 +151,8 @@ def validate_run(workspace, project, record, *, current=True, historical=False):
                 if not path.resolve().is_relative_to(Path(workspace).resolve()):
                     raise ValueError(f"原生构建输入 {filename} 不在工作区内，无法核对；请使用工作区内的构建文件重新运行。")
                 if not path.is_file() or cached_digest(path) != expected:
-                    raise RunNotApplicable(f"原生构建输入 {filename} 已改动，旧运行不能作为当前全量证据；"
-                                           "请调用 RunToffee() 获取新的全量。")
+                    raise RunBuildStale(f"原生构建输入 {filename} 已改动，旧运行不能作为当前全量证据；"
+                                        "请调用 RunToffee() 获取新的全量。")
     if not isinstance(record["full_selection"], bool) or record["full_selection"] and cases.get("deselected"):
         raise ValueError("运行选择漏掉了已收集的用例（full_selection 为真但 cases.json 记录了 deselected）；"
                          "请重新获取完整选择。")
@@ -219,12 +223,22 @@ def archived_run(workspace, project, run, *, current=True, historical=False):
     return validate_run(workspace, project, record, current=current, historical=historical)
 
 
-def current_case_runs(workspace, project, dut, *, nodeid=None, seed=None, state=None, sources=None, runtime=None):
-    """Yield current runs with their applicable nodes for targeted stage checks."""
+def current_case_runs(workspace, project, dut, *, nodeid=None, seed=None, state=None, sources=None, runtime=None,
+                      exclusions=None):
+    """Yield applicable cases, optionally recording one excluded example per reason.
+
+    Exclusions describe the selected DUT's run index, without assuming roles for unreadable cases.
+    """
     from .run_state import read_run_state
 
     if state is None:
         state = read_run_state(workspace, project, dut)
+    if exclusions is not None:
+        latest = state.get("latest")
+        if latest and latest["status"] != "complete":
+            exclusions["incomplete"] = {"run": latest["run"], "status": latest["status"]}
+        elif not latest and not state["delta"] and not state["full"]:
+            exclusions["no_run"] = {}
     root = local_path(workspace, project, allow_root=True)
     runtime = runtime_info() if runtime is None else runtime
     snapshots = {}
@@ -232,10 +246,14 @@ def current_case_runs(workspace, project, dut, *, nodeid=None, seed=None, state=
     publications = {}
     for entry in sorted(state['delta'].values(), key=lambda row: -row['order']):
         node = entry['nodeid']
-        if (entry["status"] == "complete" and (nodeid is None or node == nodeid)
-                and (seed is None or entry["seed"] == seed)):
-            selections.setdefault(entry["run"], set()).add(node)
-            publications[entry['run']] = entry['published']
+        if entry["status"] != "complete" or (nodeid is not None and node != nodeid):
+            continue
+        if seed is not None and entry["seed"] != seed:
+            if exclusions is not None:
+                exclusions.setdefault("seed_mismatch", {"run": entry["run"], "seed": entry["seed"], "nodeid": node})
+            continue
+        selections.setdefault(entry["run"], set()).add(node)
+        publications[entry['run']] = entry['published']
     baseline = state["full"]
     if baseline is not None:
         selections[baseline["run"]] = None
@@ -245,8 +263,17 @@ def current_case_runs(workspace, project, dut, *, nodeid=None, seed=None, state=
         try:
             checked = archived_run(workspace, project, run, current=False)
             record = checked["record"]
-            if (record["dut"] != dut or (seed is not None and record["seed"] != seed)
-                    or (runtime is not None and record.get("runtime") != runtime)):
+            if record["dut"] != dut:
+                if exclusions is not None:
+                    exclusions.setdefault("dut_mismatch", {"run": run, "dut": record["dut"]})
+                continue
+            if seed is not None and record["seed"] != seed:
+                if exclusions is not None:
+                    exclusions.setdefault("seed_mismatch", {"run": run, "seed": record["seed"]})
+                continue
+            if runtime is not None and record.get("runtime") != runtime:
+                if exclusions is not None:
+                    exclusions.setdefault("runtime_changed", {"run": run})
                 continue
             current = sources
             if current is None:
@@ -263,18 +290,25 @@ def current_case_runs(workspace, project, dut, *, nodeid=None, seed=None, state=
                 collected_files = {node.partition("::")[0] for node in checked["cases"]["collection"]}
                 removed = collected_files - current.keys()
                 affected = case_input_changes(root, workspace, record["source_after"], current, test_files | removed)
-                if affected is None:
+                if affected is None and exclusions is None:
                     continue
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError) as error:
             # An unreadable completed delta cannot be replaced with an older verdict silently.
+            if exclusions is not None:
+                reason = "build_changed" if isinstance(error, RunBuildStale) else "invalid_receipt"
+                exclusions.setdefault(reason, {"run": run, "detail": str(error)[:300]})
             if nodes is not None:
                 credited.update(nodes)
             continue
         cases = checked["cases"]["cases"]
         if nodes is None and nodeid is not None:
             nodes = {nodeid}
-        selected = cases.keys() - credited if nodes is None else (cases.keys() & nodes) - credited
-        selected = {node for node in selected if node.partition("::")[0] not in affected}
+        candidates = cases.keys() - credited if nodes is None else (cases.keys() & nodes) - credited
+        selected = {node for node in candidates if affected is not None and node.partition("::")[0] not in affected}
+        if exclusions is not None and "source_changed" not in exclusions and candidates != selected:
+            previous = record["source_after"]
+            changed = sorted(name for name in previous.keys() | current.keys() if previous.get(name) != current.get(name))
+            exclusions["source_changed"] = {"run": run, "nodeid": min(candidates - selected), "changed": changed[:6]}
         if selected:
             credited.update(selected)
             if run in publications:

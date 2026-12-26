@@ -181,7 +181,15 @@ class RunToffee(ManagerTool):
                                    progress=lambda message: self.stream_queue.put(message))
                 if result.get("vendor_coverage_error"):
                     result["next_action"] += " After repairing optional coverage reporting, call RunToffee(refresh=true)."
-                if not full and result["ok"] and line_required:
+                if full or not result["ok"]:
+                    return result
+                stage = self.manager.get_current_stage()
+                if stage is not None and stage.name == "basic_api_functional_test":
+                    result["next_action"] = (
+                        "按 guide_doc/ut_basic_api.md 核对本轮 nodeid、call 判定和原生构建。"
+                        "设施错误修复后定向复验，真实 RTL FAIL 保留原判并逐节点补齐 CASE 证据。"
+                        "证据齐备后调用 Check，无需补覆盖或全量回归。")
+                elif line_required:
                     if simulator == "vcs":
                         result["next_action"] = ("Check the targeted outcomes, then use RunToffee() for new full coverage. "
                                                  "Review the cumulative metrics and located misses with CoverageInfo.")

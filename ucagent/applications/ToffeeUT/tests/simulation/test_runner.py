@@ -2,10 +2,12 @@
 
 import json
 from pathlib import Path
+import re
 
 import pytest
 
 from toffee_ut.verification_report.summary import delivery_data
+from toffee_ut.checkers.project_audit import audit_project
 from toffee_ut.simulation.run_state import prune_runs, read_run_state
 from toffee_ut.simulation.pytest_runner import current_case_runs, current_run, run_tests, runtime_info, validate_run
 from toffee_ut.tools import UTProject
@@ -76,6 +78,96 @@ def test_error(bad_cleanup):
             assert case['phases']['call']['comparisons'] == expected
     error = next(row for node, row in checked["cases"]["cases"].items() if "test_error" in node)
     assert error["status"] == "ERROR" and error["phases"]["call"]["uncertain"]
+
+
+def test_api_smoke_guide_runs_one_node_and_rejects_a_bad_response(project):
+    """Run the documented test with a controlled adapter, which cannot supply DUT credit."""
+    guide = Path(__file__).parents[2] / "src/toffee_ut/guide_doc/ut_basic_api.md"
+    code, = re.findall(r"^```python\n(.*?)^```$", guide.read_text(), re.M | re.S)
+    test = project / "ut_project/testbenches/block/tests/test_basic_api.py"
+    test.write_text(code)
+    fixture = project / "ut_project/conftest.py"
+    fixture.write_text('''from types import SimpleNamespace
+import pytest
+
+MASK = 0
+
+@pytest.fixture
+def env():
+    class Queue:
+        async def reset(self):
+            self.accepted = []
+
+        async def offer(self, uid, payload, timeout_cycles):
+            assert timeout_cycles > 0 and not self.accepted
+            self.accepted.append((uid, payload))
+
+        async def receive(self, timeout_cycles):
+            assert timeout_cycles > 0
+            uid, payload = self.accepted.pop()
+            return SimpleNamespace(uid=uid, payload=payload ^ MASK)
+
+        async def finish(self, timeout_cycles, observe_cycles):
+            assert timeout_cycles > 0 and observe_cycles > 0 and not self.accepted
+            self.finished = True
+
+    queue = Queue()
+    yield queue
+    if not MASK:
+        assert queue.finished
+''')
+    node = "testbenches/block/tests/test_basic_api.py::test_basic_api"
+    assert "tests/test_basic_api.py::test_basic_api" in guide.read_text()
+    result = run_tests(project, "Block", targets=[node])
+    assert result["ok"] and not result["full_selection"] and result["tests"] == {"PASS": 1}
+    case = current_run(project, "ut_project")["cases"]["cases"][node]
+    assert case["roles"] == ["api"] and not case["selftest"] and case["scenarios"] == ["S1"]
+    assert case["phases"]["call"]["comparisons"] == {"M1": "PASS"}
+    rejected = audit_project(project, "Block", phase="api_tests")
+    assert rejected["observed"]["problems"][0]["problem"] == "native_build"
+    assert "toffee_register_dut" in rejected["next_action"]
+    fixture.write_text(fixture.read_text().replace("MASK = 0", "MASK = 1"))
+    failed = run_tests(project, "Block", targets=[node])
+    assert failed["tests"] == {"FAIL": 1}
+    assert current_run(project, "ut_project")["cases"]["cases"][node]["phases"]["call"]["comparisons"] == {"M1": "FAIL"}
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_api_diagnosis_uses_actual_run_filters(project, monkeypatch, full):
+    """Explain rejected receipts without re-execution, across full and targeted selections."""
+    from toffee_ut.simulation import pytest_runner
+
+    node = "testbenches/block/tests/test_contract.py::test_value"
+    test = project / "ut_project" / node.split("::")[0]
+
+    def missing(reason, seed=17):
+        """The compact Check message should also locate the unavailable evidence."""
+        result = audit_project(project, "Block", phase="api_tests", seed=seed)
+        assert not result["ok"] and result["error_code"] == "UT_API_TESTS_MISSING"
+        assert "RunToffee(targets=" in result["next_action"]
+        example = result["observed"]["reasons"][reason]
+        if "run" in example:
+            assert example["run"] in result["error"]
+        return example
+
+    missing("no_run")
+    targets = [] if full else [node]
+    first = run_tests(project, "Block", targets=targets, seed=17)
+    assert missing("no_api_marker")["nodeid"] == node
+    test.write_text(test.read_text().replace("def test_value", "@pytest.mark.api\ndef test_value"))
+    stale = missing("source_changed")
+    assert stale["run"] == first["run"] and stale["changed"] == [node.split("::")[0]]
+    second = run_tests(project, "Block", targets=targets, seed=17)
+    assert missing("seed_mismatch", seed=34)["seed"] == 17
+    with monkeypatch.context() as patch:
+        patch.setattr(pytest_runner, "runtime_info", lambda: {"python": "different"})
+        assert missing("runtime_changed")["run"] == second["run"]
+    assert audit_project(project, "Block", phase="api_tests", seed=17)["error_code"] == "UT_API_TESTS_INVALID"
+    (project / "ut_project" / second["run"] / "cases.json").write_text("{}")
+    assert missing("invalid_receipt")["run"] == second["run"]
+    interrupted = run_tests(project, "Block", targets=[node], seed=17, cancelled=lambda: True)
+    assert interrupted["error_code"] == "CANCELLED"
+    assert missing("incomplete")["status"] == "CANCELLED"
 
 
 def test_exit_zero_uncertain_is_not_a_pass_or_a_native_dut_run(project):

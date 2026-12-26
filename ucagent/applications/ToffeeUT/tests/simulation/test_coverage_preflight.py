@@ -105,6 +105,30 @@ def launch_gate(project, monkeypatch, request):
     return tool, calls, stage, source, batch
 
 
+def test_api_smoke_target_preserves_coverage_stage_guidance(launch_gate):
+    """The same targeted execution should only suggest coverage work in the coverage stage."""
+    tool, calls, stage, _, _ = launch_gate
+    stage.name = "basic_api_functional_test"
+    smoke = tool.invoke({"targets": [NODE]})
+    assert smoke["ok"] and not smoke["full_selection"] and len(calls) == 1
+    assert "ut_basic_api.md" in smoke["next_action"] and "Check" in smoke["next_action"]
+    assert "CoverageInfo" not in smoke["next_action"] and "RunToffee()" not in smoke["next_action"]
+    stage.name = "line_coverage_analysis_and_improvement"
+    coverage = tool.invoke({"targets": [NODE]})
+    assert coverage["ok"] and "CoverageInfo" in coverage["next_action"]
+
+
+def test_api_smoke_diagnoses_changed_native_input(project, launch_gate):
+    """A changed package is distinguishable from a missing API marker."""
+    from toffee_ut.checkers.project_audit import audit_project
+
+    wrapper = project / "ut_project/dut/Block/__init__.py"
+    wrapper.write_text("# changed after execution\n")
+    result = audit_project(project, "Block", phase="api_tests")
+    assert not result["ok"] and result["error_code"] == "UT_API_TESTS_MISSING"
+    assert result["observed"]["reasons"]["build_changed"]["run"] == OLD
+
+
 @pytest.fixture
 def native_execution(project, launch_gate, monkeypatch):
     """Attach synthetic native counters to real pytest output; never claim hardware execution."""

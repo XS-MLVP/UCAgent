@@ -3,13 +3,15 @@
 
 ## 使用真实结果
 
+基础 API 阶段按 `guide_doc/ut_basic_api.md` 定向核对一笔事务。修复后只复验受影响节点，完整选择回归留给全面验证阶段。
+
 `RunToffee()` 执行当前 DUT 的声明测试及 shared 自检。传精确 `targets`、`keyword` 或
 `markers` 做定向测试，`delta` 按完整 `nodeid` 和 `seed` 分别保留结果。不同种子的 PASS 不能替代原种子的失败。用 `UTProject(action="runs")` 查看已发布的
 `full_run`（已发布全量）、`latest_attempt` 和最近的定向结果。交付报告使用当前有效的全量。改动稳定后或进入全量阶段需要新证据时，
 调用 `RunToffee()` 取得完整证据；适用的已有全量会返回 `reused: true`。覆盖补测可按
 `guide_doc/ut_coverage.md` 的“原生覆盖补测与全量执行”可选提交批次声明。有缺口也可执行全量。引用实际 `run` 和完整 `nodeid`；中断时查看最新尝试和日志，不把中断当成已发布的全量。
 
-`error_code: UT_RUN_ERROR` 不带新 `run`。先读 `error`，按提示核对工程、输入和测试选择；运行环境不可用时请操作者修复后重试。复用全量时，若 `error` 以 `RUN_EVIDENCE_MISMATCH` 开头，核对原全量的 `receipt.json`、`cases.json` 和 `manifest.json`。新执行因证据冲突、收集失败或输入变化等返回 `RUN_INCOMPLETE` 时，按返回的 `run` 查看 `attempt.json` 和实际生成的日志，该次尝试没有已发布回执。保留原件；查清冲突后用 `RunToffee(refresh=true)` 重新取全量，不传筛选条件或 `coverage_batch`。
+`error_code: UT_RUN_ERROR` 不带新 `run`。先读 `error`，按提示核对工程、输入和测试选择；运行环境不可用时请操作者修复后重试。复用全量时，若 `error` 以 `RUN_EVIDENCE_MISMATCH` 开头，核对原全量的 `receipt.json`、`cases.json` 和 `manifest.json`。新执行因证据冲突、收集失败或输入变化等返回 `RUN_INCOMPLETE` 时，按返回的 `run` 查看 `attempt.json` 和实际生成的日志，该次尝试没有已发布回执。保留原件，查清冲突后定向任务重跑受影响节点。需要重新取全量时用 `RunToffee(refresh=true)`，不传筛选条件或 `coverage_batch`。
 
 每次实际执行的结果保存在新的 `results/<run-id>/`：cases.json 保留精确 nodeid 和 setup/call/
 teardown，manifest.json 列真实覆盖产物。总日志、JUnit 和覆盖网页供排查，验收使用

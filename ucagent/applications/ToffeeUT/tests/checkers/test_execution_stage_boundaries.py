@@ -129,6 +129,24 @@ def test_model_fixture_cannot_hide_one_failing_self_test(project, checked_eviden
     assert not result["ok"] and result["error_code"] == "UT_MODELCHECK_SELFTEST_MISSING"
 
 
+def test_api_smoke_accepts_one_scenario_but_checks_all_current_api_nodes(
+        two_scenarios, checked_evidence, run_case, monkeypatch):
+    """One targeted result is sufficient. A second invalid API result still blocks."""
+    checked_evidence["record"]["full_selection"] = False
+    cases = run_case(roles=["api"], selftest=False, status="PASS", scenarios=["S1"])
+    context = make_context(two_scenarios, monkeypatch, "api_tests", [checked_evidence])
+    assert context.check()["cases"] == 1
+    node, case = next(iter(cases.items()))
+    other = node + "[other]"
+    cases[other] = {**case, "scenarios": ["unknown"]}
+    result = context.check()
+    assert not result["ok"] and result["error_code"] == "UT_API_TESTS_INVALID"
+    assert result["observed"]["problems"][0]["nodeid"] == other
+    assert "scenario" in result["next_action"]
+    cases[other]["scenarios"] = ["S2"]
+    assert context.check()["cases"] == 2
+
+
 @pytest.mark.parametrize("variant", ["pass", "fail"])
 def test_api_tests_require_native_scenario_links_and_reject_unattributed_fail(project, checked_evidence, monkeypatch, variant):
     """Both API verdicts need this DUT's scenario identity and a manifest build, including native_builds."""

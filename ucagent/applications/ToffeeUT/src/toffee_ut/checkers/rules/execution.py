@@ -17,14 +17,24 @@ from ..results import CONTRACT_ERRORS
 
 _ENVIRONMENT_GUIDE = "guide_doc/ut_environment.md"
 _RESULTS_GUIDE = "guide_doc/ut_results.md"
+_API_GUIDE = "guide_doc/ut_basic_api.md"
 
 
-def _matching_cases(ctx, *, role, selftest):
-    """Yield current cases that declare one execution role and the expected test population."""
-    return [(checked, node, case)
-            for checked, cases in current_case_runs(ctx.workspace, ctx.project, ctx.dut, seed=ctx.seed)
-            for node, case in cases.items()
-            if case.get("selftest") is selftest and role in (case.get("roles") or ())]
+def _matching_cases(ctx, *, role, selftest, exclusions=None):
+    """Match both role and population, keeping excluded cases out of acceptance."""
+    matched = []
+    for checked, cases in current_case_runs(ctx.workspace, ctx.project, ctx.dut, seed=ctx.seed, exclusions=exclusions):
+        for node, case in cases.items():
+            tagged = role in (case.get("roles") or ())
+            if case.get("selftest") is selftest and tagged:
+                matched.append((checked, node, case))
+            elif exclusions is not None:
+                if type(case.get("selftest")) is not bool:
+                    reason = "invalid_receipt"
+                else:
+                    reason = "selftest" if case["selftest"] else f"no_{role}_marker"
+                exclusions.setdefault(reason, {"run": checked["record"]["run"], "nodeid": node})
+    return matched
 
 
 def _recorded_cases(ctx):
@@ -363,19 +373,46 @@ def run_observation(checked, cases):
                        'native': bool(case.get('native_duts'))} for node, case in islice(cases.items(), 12)]}
 
 
+def _missing_api_evidence(ctx, reasons):
+    """Report observed exclusions without claiming an unrelated run was an API attempt."""
+    guidance = {
+        "no_run": "还没有发布运行记录",
+        "incomplete": "最近一次执行未完成，先核对该次运行日志",
+        "seed_mismatch": f"有运行的 seed 与任务 seed={ctx.seed} 不符",
+        "dut_mismatch": "有回执属于其他 DUT",
+        "runtime_changed": "Python 或 Toffee 运行环境已变化",
+        "source_changed": "测试或依赖已变化",
+        "build_changed": "原生构建文件已变化，先核对当前 DUT 包和构建配方",
+        "invalid_receipt": "运行证据无法核验，保留原件并核对回执与用例记录",
+        "selftest": "自检不能替代真实 DUT 事务",
+        "no_api_marker": "有功能节点未标记 @pytest.mark.api，仅给真实基础事务添加该标记",
+    }
+    # The compact Check view may omit nested maps. Include locations in the message too.
+    details = []
+    for key, example in reasons.items():
+        location = [example.get("run"), example.get("nodeid"), example.get("status")]
+        if key == "source_changed":
+            location.extend(example["changed"][:2])
+        elif key == "seed_mismatch":
+            location.append(f"seed={example['seed']}")
+        where = " ".join(filter(None, location))
+        details.append(guidance[key] + (f"（{where[:240]}）" if where else ""))
+    return ctx.failure(
+        "UT_API_TESTS_MISSING",
+        "没有可验收的当前 API 用例。" + "。".join(details),
+        f"按 {_API_GUIDE} 核对一个真实事务的 api 和 scenario 标记，"
+        "用任务 seed 调用 RunToffee(targets=[\"项目相对路径::用例名\"]) 定向执行后再 Check。",
+        observed={"matching_cases": 0, "seed": ctx.seed, "reasons": reasons},
+        expected={"role": "api", "selftest": False, "status": "PASS 或严格归因的 FAIL"},
+    )
+
+
 def api_tests(ctx):
     """Accept API PASS, or an RTL FAIL with the established strict attribution evidence."""
-    matched = _matching_cases(ctx, role="api", selftest=False)
+    exclusions = {}
+    matched = _matching_cases(ctx, role="api", selftest=False, exclusions=exclusions)
     if not matched:
-        return ctx.failure(
-            "UT_API_TESTS_MISSING",
-            "没有为本 DUT 标记的当前功能 API 用例；仅有场景声明、selftest 或其他角色标记都不能替代 API 执行，"
-            "因此不满足本阶段的功能证据目标。",
-            "为定向 DUT 场景添加 @pytest.mark.api，用 RunToffee(targets=[...]) 执行受影响节点后 Check；"
-            f"阅读 {_RESULTS_GUIDE}。",
-            observed={"matching_cases": 0, "seed": ctx.seed},
-            expected={"role": "api", "selftest": False, "status": "PASS 或严格归因的 FAIL"},
-        )
+        return _missing_api_evidence(ctx, exclusions)
     wrapper = selected_wrapper(ctx.layout)
     problems = []
     for checked, node, case in matched:
@@ -399,12 +436,20 @@ def api_tests(ctx):
                                           if isinstance(identity, dict)][:12],
                              "expected": wrapper})
     if problems:
+        repairs = {
+            "status": "核对 setup、call 和 teardown 的首错，修复设施错误或未执行的节点。",
+            "call_not_executed": "确认 fixture 正常交出环境并实际执行测试正文。",
+            "scenario_link": "用 @pytest.mark.scenario 关联验证规格中已声明的场景 ID。",
+            "native_build": "核对根 fixture 在复位前用 toffee_register_dut 登记的类、包路径和仿真后端与本轮构建一致。",
+        }
+        kinds = {item["problem"] for item in problems}
+        repair = "".join(action for kind, action in repairs.items() if kind in kinds)
         return ctx.failure(
             "UT_API_TESTS_INVALID",
-            f"以下 API 用例不满足“已执行结果 + 已声明场景 + 本 DUT（{wrapper['source']}）的 native build 身份”的组合要求："
-            "缺少任一项都无法证明它是在当前 build 上验证本 DUT 的真实 API 行为。",
-            "修复列出的 API 用例，在当前 build 上重跑受影响节点，并保留登记 manifest 身份后 Check；"
-            f"阅读 {_RESULTS_GUIDE}。",
+            f"有 {len(problems)} 个 API 节点不符合执行状态、场景或原生构建要求。"
+            f"本 DUT 的包入口为 {wrapper['source']}。"
+            f"首个问题为 {problems[0]['nodeid']} 的 {problems[0]['problem']}。",
+            repair + f"按 {_API_GUIDE} 用 RunToffee(targets=[...]) 定向复验受影响节点后 Check。",
             observed={"problems": problems[:12], "problem_total": len(problems),
                       "seed": ctx.seed},
             expected={"case": "当前已执行且关联已声明场景与本 DUT build 的 API 用例"},

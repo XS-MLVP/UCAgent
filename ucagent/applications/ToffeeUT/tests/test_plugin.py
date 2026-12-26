@@ -195,6 +195,13 @@ def test_document_route_and_skill_toggle_render_one_common_workflow(tmp_path, mo
     assert result.cfg.runtime_options.ut_line_coverage is True
     assert configured_thresholds(result.cfg) == "default"
     assert not stages["line_coverage_analysis_and_improvement"].skip
+    smoke = stages["basic_api_functional_test"]
+    assert smoke.reference_files == ["guide_doc/ut_basic_api.md"]
+    assert not smoke.force_use_skill
+    guidance = " ".join(smoke.task)
+    assert "一个 active 场景" in guidance and "分批实现" in guidance
+    assert "RunToffee(targets=" in guidance and "不要求全量回归" in guidance
+    assert "export_case" in guidance and "WaveInfo" in guidance
     prompt = result.cfg.mission.prompt.system
     assert "新增、删除、修改及受影响依赖" in prompt
     assert "预期变化、不得退化项和仍未知的范围" in prompt
@@ -321,6 +328,10 @@ def test_model_free_agent_requires_real_stage_artifacts_with_or_without_skills(
         no_embed_tools=True, no_history=True)
     try:
         stages = {stage.name: stage for stage in agent.stage_manager.stages}
+        smoke = stages["basic_api_functional_test"]
+        assert "ut_project/docs/spec/verification/Block.md" in " ".join(smoke.task())
+        guide = "guide_doc/ut_basic_api.md"
+        assert (project / guide).read_bytes() == (ROOT / "src/toffee_ut" / guide).read_bytes()
         coverage_tasks = "\n".join(stages["line_coverage_analysis_and_improvement"].task_info()["description"])
         assert "同类缺口合批" in coverage_tasks
         assert "划定涉及的构建和 RTL 行范围" in coverage_tasks

@@ -85,6 +85,8 @@ fixture 阶段的 `Check` 核对根 `conftest.py` 的注册、公开名称（含
 
 ## 完整用例示例
 
+基础 API 阶段只需按 `guide_doc/ut_basic_api.md` 验证一笔事务。以下背压示例用于后续场景实现和比较器自检。
+
 以下是已经完成的场景文件形状；env 的方法和 Response 字段必须由本次真实合同
 定义，不是插件预设的 DUT API。将其替换为当前 DUT 的事务，不另建演示设计。
 
@@ -150,5 +152,5 @@ API 用例 `@pytest.mark.api`，约束随机场景 `@pytest.mark.random` 并保�
 辅助覆盖组显式 `capture=False`，这样自检期间仍能做局部采样和断言。通过 `report()` 检查
 局部命中，通过同次 `RunToffee` 的功能覆盖 JSON 核对自动汇总的组。
 
-删除初始占位 `assert False, "Not implemented"`。先定向 `RunToffee(targets=[...])`，
-再用 `RunToffee()` 完整选择回归；编译、目录或静态审计通过不代替真实仿真和比较。
+实现用例时删除该节点的初始占位 `assert False, "Not implemented"`。先定向 `RunToffee(targets=[...])`，
+到全面验证阶段再按需用 `RunToffee()` 完整选择回归。编译、目录或静态审计通过不代替真实仿真和比较。
