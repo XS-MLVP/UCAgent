@@ -173,7 +173,7 @@ def _editor_schema(relative: str) -> dict[str, Any]:
                 "required_configs": {"path": ""},
                 "required_make_targets": "",
                 "required_deliverables": {"path": ""},
-                "required_python_dependencies": {"package": "", "version": ""},
+                "required_python_dependencies": {"package": ""},
                 "required_system_dependencies": {"name": "", "install": ""},
             },
             "fixed_items": {key: sorted(value) for key, value in FIXED_REQUIREMENT_ITEMS.items()},

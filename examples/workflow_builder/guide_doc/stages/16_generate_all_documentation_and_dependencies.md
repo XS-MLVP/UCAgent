@@ -20,7 +20,7 @@
 2. 可并行读取、分析不同组件；对同一文件的写入串行。每批从 spec 核对组件标题、路径、class_name、method、源码围栏和正文长度，再进入下一批。
 3. 所有组件必须完成真实源码证据：每个章节正文以至少 500 个有效中文字符为目标并满足 300 个有效正文字符硬下限；必须分析实现文件、入口、关键代码、调用路径、字段、分支、异常、扩展点和测试。代码围栏只能逐字复制真实实现中连续 2-6 行非注释有效源码，不能使用伪代码、省略号、跨段拼接或 spec 推测。
 4. 所有 spec 完成并核对后，只调用一次 `WorkflowGuideDocGenerator`，指定 `workflow_root='{TEST_WORKFLOW_ROOT}'`、全部待生成 spec 的子工作流相对路径 `spec_paths`、`update_config=true`。
-5. 调用生成器前，先核查 spec 的固定格式、契约标记和有效正文；同时按清单准备 `requirements.txt`，系统依赖用注释说明安装方式。
+5. 调用生成器前，先核查 spec 的固定格式、契约标记和有效正文；同时按清单准备 `requirements.txt`，逐条写入 `required_python_dependencies` 的 `package`，用注释写明 `required_system_dependencies` 的 `name` 和 `install`。每条依赖可附非空字符串 `version` 和 `purpose`。
 6. 生成后核对 `GENERATED-FROM`、`SPEC-SHA256`、实际 Markdown 和注册结果。用 `WorkflowCommandRunner` 执行 `make check_docs`，将结果写入规划再调用 `Check`。失败时只修相关 spec 并重新生成、验证，不直接编辑生成的 Markdown。
 
 ## 关键文件的最小可通过版本

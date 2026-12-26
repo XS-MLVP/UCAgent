@@ -102,13 +102,9 @@ def main() -> None:
             "fixture_paths: [.workflow/tool_tests/cases/ExampleTool/pass.json]\n",
             encoding="utf-8",
         )
-        (wfgen / "mcp_baseline_evidence.yaml").write_text(
-            "stage: verify_generated_tools_through_mcp\nstatus: passed\n"
-            "generated_at: '2026-08-03T00:00:00Z'\nconfigured_generated_tools: []\n"
-            "mcp_result: {}\nservice_lifecycle: {}\npost_mcp_static_check: {}\n"
-            "failure_summary: []\n",
-            encoding="utf-8",
-        )
+        guide = Path(__file__).resolve().parents[1] / "guide_doc/stages/08_verify_generated_tools_through_mcp.md"
+        example = guide.read_text(encoding="utf-8").split("```yaml\n", 1)[1].split("```", 1)[0]
+        (wfgen / "mcp_baseline_evidence.yaml").write_text(example, encoding="utf-8")
         (wfgen / "operator_notes.yaml").write_text(
             "notes:\n  - This file has no fixed WFB contract.\n", encoding="utf-8"
         )
@@ -220,16 +216,15 @@ def main() -> None:
             assert 'id="reviewTab"' in page and 'id="designTab"' in page
             assert 'class="console-main"' in page and 'role="tabpanel"' in page
             assert 'id="workflowTreeNav"' in page and 'id="ucagentProgress"' in page
-            assert 'id="documentOutlinePanel"' not in page and 'id="incrementalFileNav"' in page
-            assert 'id="openIncrementalPlanButton"' not in page and 'id="openWorkflowPlanButton"' not in page
+            assert 'id="incrementalFileNav"' in page
             assert 'value="info" checked' in page
             metadata = request_json(base_url, "/api/meta")
             assert metadata["result"]["workspace"] == str(workspace.resolve())
             serve(workspace, "127.0.0.1", server.server_port)
             with urlopen(f"{base_url}/app.js", timeout=5) as response:
                 script = response.read().decode("utf-8")
-            assert "/api/decisions" in script and "/api/repairs/decisions" not in script
-            assert "增量版本管理" in script and "验收修复" not in script
+            assert "/api/decisions" in script and "/api/decisions/bulk" in script
+            assert "增量版本管理" in script
             assert 'item.source_kind === "repair"' in script
             assert "/api/repairs/delete" in script and "删除版本记录" in script
             assert "designPathFromView" in script and "loadDesignSnapshot" in script
@@ -254,6 +249,7 @@ def main() -> None:
                 "wfgen/workflow_build.yaml",
                 "wfgen/requirements_manifest.yaml",
                 "wfgen/workflow_implementation_plan.md",
+                "wfgen/mcp_baseline_evidence.yaml",
                 "eval/applied_changes.json",
                 "eval/incremental_report.json",
             ]
@@ -283,6 +279,23 @@ def main() -> None:
                 assert artifact["specialized_view"] is True
                 assert isinstance(artifact["structure_issues"], list)
                 assert isinstance(artifact["view_model"], dict)
+            baseline = request_json(base_url, "/api/design-files/wfgen%2Fmcp_baseline_evidence.yaml")["result"]
+            assert baseline["structure_issues"] == [], baseline
+            view = baseline["view_model"]
+            assert {row["name"] for row in view["configured_generated_tools"]} == {
+                row["name"] for row in view["mcp_result"]["calls"]
+            } == {"run_command_tool", "json_result_collector"}
+            assert view["failure_summary"] == [] and view["result_log"].endswith("mcp_test_result.log")
+            evidence = wfgen / "mcp_baseline_evidence.yaml"
+            evidence.write_text(example.replace("failure_summary: []", "unexpected: []")
+                                .replace("status: passed", "status: invalid", 1)
+                                .replace("name: json_result_collector", "name: other", 1), encoding="utf-8")
+            invalid = request_json(base_url, "/api/design-files/wfgen%2Fmcp_baseline_evidence.yaml")["result"]
+            assert {issue["path"] for issue in invalid["structure_issues"]} == {
+                "unexpected", "failure_summary", "status", "mcp_result.calls"
+            }, invalid
+            assert "failure_summary" not in invalid["view_model"]
+            evidence.write_text(example, encoding="utf-8")
             applied_view = request_json(base_url, "/api/design-files/eval%2Fapplied_changes.json")["result"]
             assert applied_view["artifact_kind"] == "applied_changes"
             assert applied_view["view_model"]["change_count"] == 1

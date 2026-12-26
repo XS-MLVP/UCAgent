@@ -123,9 +123,17 @@ def main() -> None:
         assert result["fixed_contract_errors"]["required_configs"]["missing"] == ["config.yaml"], result
         assert result["understated_minimums"], result
 
+        _write_yaml(manifest_path, {
+            **manifest,
+            "required_python_dependencies": [{"package": "PyYAML", "version": ">=6"}],
+            "required_system_dependencies": [{"name": "graphviz", "install": "apt install graphviz"}],
+        })
+        passed, result = manifest_checker.do_check()
+        assert passed, result
+
         stdlib_manifest = copy.deepcopy(manifest)
         stdlib_manifest["required_python_dependencies"] = [
-            {"name": "json", "version": "stdlib"}
+            {"package": "json", "version": "stdlib"}
         ]
         _write_yaml(manifest_path, stdlib_manifest)
         passed, result = manifest_checker.do_check()
@@ -134,6 +142,13 @@ def main() -> None:
             "standard-library" in error
             for error in result["dependency_errors"]
         ), result
+
+        for key, item in (("required_python_dependencies", {"package": ""}),
+                          ("required_python_dependencies", {"package": "PyYAML", "typo": True}),
+                          ("required_system_dependencies", {"name": "graphviz"})):
+            _write_yaml(manifest_path, {**manifest, key: [item]})
+            passed, result = manifest_checker.do_check()
+            assert not passed and any(key in error for error in result["dependency_errors"]), result
 
         missing_stage_config = copy.deepcopy(manifest)
         del missing_stage_config["required_stages"][0]["config"]

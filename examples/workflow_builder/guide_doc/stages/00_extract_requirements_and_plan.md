@@ -60,6 +60,8 @@ required_templates: []
 required_configs:
   - {path: config.yaml}
   - {path: config/inc.yaml}
+# 仅列实际依赖。Python 项填写 package，系统项填写 name 和 install。
+# 两类条目均可附非空文本 version 和 purpose。
 required_python_dependencies: []
 required_system_dependencies: []
 required_make_targets:

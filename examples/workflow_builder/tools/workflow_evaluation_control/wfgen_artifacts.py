@@ -57,18 +57,13 @@ def _name(item: Any) -> str:
     return ""
 
 
-def _status(value: Any) -> str:
-    normalized = str(value or "unknown").strip().lower()
-    return {"pass": "passed", "all_pass": "passed", "fail": "failed"}.get(normalized, normalized)
-
-
 def _require_fields(data: dict[str, Any], fields: dict[str, type], prefix: str = "") -> list[dict[str, str]]:
     issues = []
     for field, expected in fields.items():
         path = f"{prefix}.{field}" if prefix else field
         if field not in data:
             issues.append(_issue("missing_field", path, "缺少固定格式字段"))
-        elif not isinstance(data[field], expected):
+        elif not isinstance(data[field], expected) or (expected is int and isinstance(data[field], bool)):
             issues.append(_issue("invalid_type", path, f"应为 {expected.__name__}"))
     return issues
 
@@ -204,62 +199,61 @@ def _smoke_tool_selection(data: dict[str, Any]) -> tuple[dict[str, Any], list[di
 
 
 def _mcp_baseline(data: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]:
-    issues = _require_fields(data, {"stage": str, "status": str, "generated_at": str})
-    tools = data.get("configured_generated_tools")
-    lifecycle = data.get("service_lifecycle")
-    static_check = data.get("post_mcp_static_check")
-    logs = _mapping(data.get("logs"))
-    mcp_result = data.get("mcp_result")
-    if not isinstance(tools, list):
-        issues.append(_issue("missing_evidence", "configured_generated_tools", "缺少已验证工具列表"))
-        tools = []
-    if not isinstance(mcp_result, dict):
-        issues.append(_issue("missing_evidence", "mcp_result", "缺少 MCP 注册或调用结果"))
-        mcp_result = {}
-    if not isinstance(lifecycle, dict):
-        issues.append(_issue("missing_evidence", "service_lifecycle", "缺少子任务停止与端口释放证据"))
-        lifecycle = {}
-    if not isinstance(static_check, dict):
-        issues.append(_issue("missing_evidence", "post_mcp_static_check", "缺少 MCP 后静态检查结果"))
-        static_check = {}
-    failure_summary = data.get("failure_summary", [])
-    summary_note = ""
-    if isinstance(failure_summary, str):
-        summary_note = failure_summary.strip()
-        failure_summary = [] if not summary_note or summary_note.startswith("无失败") else [summary_note]
-    elif not isinstance(failure_summary, list):
-        issues.append(_issue("invalid_type", "failure_summary", "应为列表或兼容的摘要文本"))
-        failure_summary = []
-    normalized_tools = []
-    for tool in tools:
-        if not isinstance(tool, dict):
-            normalized_tools.append({"name": str(tool), "direct_result": {"status": "unknown"}})
-            continue
-        normalized = dict(tool)
-        direct_result = tool.get("direct_result")
-        if isinstance(direct_result, dict):
-            normalized["direct_result"] = {**direct_result, "status": _status(direct_result.get("status"))}
-        else:
-            normalized["direct_result"] = {"status": _status(direct_result)}
-        normalized_tools.append(normalized)
-    normalized_mcp = dict(mcp_result)
-    normalized_mcp["status"] = _status(mcp_result.get("status"))
-    normalized_mcp["calls"] = [
-        {**call, "status": _status(call.get("status"))}
-        for call in _list(mcp_result.get("calls")) if isinstance(call, dict)
-    ]
-    return {
-        "stage": data.get("stage", ""), "status": _status(data.get("status")),
-        "generated_at": data.get("generated_at", ""),
-        "tools": normalized_tools,
-        "mcp_result": normalized_mcp,
-        "service_lifecycle": lifecycle,
-        "post_mcp_static_check": static_check,
-        "failure_summary": failure_summary,
-        "summary_note": summary_note,
-        "result_log": data.get("result_log", logs.get("mcp_result_log", "")),
-        "service_log": data.get("service_log", logs.get("child_ucagent_log", "")),
-    }, issues
+    """Show only the declared MCP evidence fields and flag incomplete documents."""
+    fields = {
+        "stage": str, "status": str, "generated_at": str, "direct_log": str,
+        "result_log": str, "service_log": str, "configured_generated_tools": list,
+        "mcp_result": dict, "service_lifecycle": dict, "post_mcp_static_check": dict,
+        "failure_summary": list,
+    }
+    issues = []
+
+    def checked(item, required, path=""):
+        if not isinstance(item, dict):
+            issues.append(_issue("invalid_type", path, "每项必须为对象"))
+            return {}
+        issues.extend(_require_fields(item, required, path))
+        prefix = path + "." if path else ""
+        for key in item.keys() - required.keys():
+            issues.append(_issue("unknown_field", prefix + str(key), "未知的 MCP 证据字段"))
+        result = {key: (list(item[key]) if kind is list else item[key])
+                  for key, kind in required.items() if type(item.get(key)) is kind}
+        for key, value in result.items():
+            if isinstance(value, str) and not value.strip():
+                issues.append(_issue("empty_field", prefix + key, "请填写非空文本"))
+        if "status" in result and result["status"] not in ("passed", "failed"):
+            issues.append(_issue("invalid_status", prefix + "status", "状态应为 passed 或 failed"))
+        return result
+
+    view = checked(data, fields)
+    mcp = view["mcp_result"] = checked(view.get("mcp_result", {}), {"status": str, "calls": list}, "mcp_result")
+    view["service_lifecycle"] = checked(view.get("service_lifecycle", {}),
+                                        {"stopped": bool, "port_released": bool}, "service_lifecycle")
+    view["post_mcp_static_check"] = checked(view.get("post_mcp_static_check", {}),
+                                            {"command": str, "returncode": int}, "post_mcp_static_check")
+    names = set()
+    for index, item in enumerate(view.get("configured_generated_tools", [])):
+        path = f"configured_generated_tools[{index}]"
+        row = checked(item, {"name": str, "direct_result": dict}, path)
+        row["direct_result"] = checked(row.get("direct_result", {}), {"status": str}, path + ".direct_result")
+        if row.get("name") in names:
+            issues.append(_issue("duplicate_tool", path, "工具名重复"))
+        names.add(row.get("name"))
+        view["configured_generated_tools"][index] = row
+    calls = set()
+    for index, item in enumerate(mcp.get("calls", [])):
+        path = f"mcp_result.calls[{index}]"
+        row = checked(item, {"name": str, "status": str}, path)
+        if row.get("name") in calls:
+            issues.append(_issue("duplicate_tool", path, "工具名重复"))
+        calls.add(row.get("name"))
+        mcp["calls"][index] = row
+    if not names or names != calls:
+        issues.append(_issue("tool_mismatch", "mcp_result.calls", "请逐一记录所有已配置工具的直接测试和 MCP 调用"))
+    for index, failure in enumerate(view.get("failure_summary", [])):
+        if not isinstance(failure, str) or not failure.strip():
+            issues.append(_issue("invalid_type", f"failure_summary[{index}]", "失败原因必须为非空文本"))
+    return view, issues
 
 
 def _guidedoc_schema(data: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]:

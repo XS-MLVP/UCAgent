@@ -33,22 +33,28 @@
 以下是 `{WFGEN_DIR}/mcp_baseline_evidence.yaml` 的记录示例。仅填写本轮真实工具、检查结果、日志和时间：
 
 ```yaml
+stage: verify_generated_tools_through_mcp
+status: passed
 generated_at: "2026-01-15T09:30:00+00:00"
-logs:
-  direct: workflow/.workflow/logs/tool_direct_run.log
-  mcp: workflow/output/mcp_test_result.log
-  mcp_server: workflow/.workflow/logs/tool_mcp_run.log
-tools:
+direct_log: workflow/.workflow/logs/tool_direct_run.log
+result_log: workflow/output/mcp_test_result.log
+service_log: workflow/.workflow/logs/tool_mcp_run.log
+configured_generated_tools:
   - name: run_command_tool
-    direct: passed
-    mcp: passed
+    direct_result: {status: passed}
   - name: json_result_collector
-    direct: passed
-    mcp: passed
-failures: []
+    direct_result: {status: passed}
+mcp_result:
+  status: passed
+  calls:
+    - {name: run_command_tool, status: passed}
+    - {name: json_result_collector, status: passed}
+service_lifecycle: {stopped: true, port_released: true}
+post_mcp_static_check: {command: make check, returncode: 0}
+failure_summary: []
 ```
 
-至少覆盖 `tools.GeneratedTools` 的全部启用项；测试范围见 `guide_doc/tool_generation_guide.md` 的「配置注册」。
+状态使用 `passed` 或 `failed`。每个工具在直接测试与 MCP 调用中各记录一次，失败原因逐条写入 `failure_summary` 列表。示例中的结果不能替代真实日志。至少覆盖 `tools.GeneratedTools` 的全部启用项；测试范围见 `guide_doc/tool_generation_guide.md` 的「配置注册」。
 
 ## 常见示例
 

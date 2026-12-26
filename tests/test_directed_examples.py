@@ -262,7 +262,9 @@ def test_builder_starts_and_creates_a_sibling_candidate(tmp_path, isolated_make,
         assert not (tmp_path / 'workflow').exists()
         stages = {stage.name: stage for stage in agent.stage_manager.stages}
         assert "base_dir='.'" in str(stages['build_initial_template'].task())
-        assert 'wfgen/workflow/' not in str(stages['design_complete_runtime_configs'].task())
+        design_stage = stages['design_complete_runtime_configs']
+        spec_path = 'workflow/.workflow/workflow_spec.yaml'
+        assert spec_path in design_stage.reference_file_patterns
         spec = yaml.safe_load((example / 'tools/workflow_builder/test_data/workflow_build.yaml').read_text())
         spec['root'] = {'path': 'workflow', 'overwrite': False}
         (tmp_path / 'wfgen/workflow_build.yaml').write_text(yaml.safe_dump(spec, allow_unicode=True))
@@ -270,6 +272,8 @@ def test_builder_starts_and_creates_a_sibling_candidate(tmp_path, isolated_make,
         args = {'build_config_path': 'wfgen/workflow_build.yaml'}
         assert 'WorkflowBuilder completed' in tool.invoke(args)
         assert (tmp_path / 'workflow/config.yaml').is_file()
+        design_stage.refresh_reference_files()
+        assert spec_path in design_stage.reference_files
         from examples.workflow_builder.tools.workflow_builder.uc_checkers import validate_runtime_contract
 
         candidate = tmp_path / 'workflow'
