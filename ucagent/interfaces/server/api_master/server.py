@@ -1312,7 +1312,8 @@ class MasterApiServer(
         public = {key: value for key, value in task.items()
                   if key not in {"cli_args_structured", "waiting_request", "child_access_key", "display_snapshot"}}
         if task.get("agent_role") == "single" and "runtime_snapshot" in task:
-            fields = DISPLAY_FIELDS | {"instance", "execution", "stage_index", "stage_count", "recovery",
+            fields = DISPLAY_FIELDS | {"instance", "execution", "stop_reason", "pause_operation_id",
+                                       "stage_index", "stage_count", "recovery",
                                        "workflow", "stages", "status", "readonly", "historical", "connected"}
             public["runtime_snapshot"] = redact_config({
                 key: value for key, value in task.get("runtime_snapshot", {}).items() if key in fields})

@@ -223,6 +223,7 @@ class ServiceManager:
         self.last_command = last_command or (lambda: "")
         self.terminal_prepare = terminal_prepare
         self._lock = threading.RLock()
+        self._display_lock = threading.Lock()
         self._records = {}
         self._clients = {}
         self._self_master_url = None
@@ -577,7 +578,8 @@ class ServiceManager:
         runtime = getattr(self.agent, "runtime_host", None)
         if runtime is None or not self.agent.cfg.get_value("agent_run.task_id", None):
             return None
-        with self._lock:
+        # Serialize display writers through final capture without holding the service registry.
+        with self._display_lock:
             previous = getattr(self, "_display_snapshot", None)
             if previous and previous["final"]:
                 return copy.deepcopy(previous)

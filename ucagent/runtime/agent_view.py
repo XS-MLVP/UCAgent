@@ -252,7 +252,8 @@ def task_summary(task) -> TaskSummary:
     effective = task.get("cli_args_structured", {}).get("effective_settings", {})
     if "agent_model_enabled" in effective:
         row["agent_model_enabled"] = effective["agent_model_enabled"]
-    for key in ("instance", "execution", "stage_index", "agent_model_enabled", "subs_drained", "warnings", "awaiting_finalization"):
+    for key in ("instance", "execution", "stop_reason", "pause_operation_id", "stage_index", "agent_model_enabled",
+                "subs_drained", "warnings", "awaiting_finalization"):
         value = snapshot.get(key, task.get(key))
         if value is not None:
             row[key] = value

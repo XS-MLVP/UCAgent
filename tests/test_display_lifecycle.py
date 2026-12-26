@@ -1,6 +1,8 @@
 """Presentation survives execution teardown without loading unrelated task history."""
 import copy
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
@@ -177,7 +179,6 @@ def test_reverse_sub_pages_do_not_need_a_navigation_stack(tmp_path):
 def test_capture_display_is_local_durable_and_freezes_final_values(tmp_path):
     """Final capture happens while counters are available and survives later backend teardown."""
     from ucagent.runtime.services import ServiceManager
-    import threading
     task = {'mission_name': 'Mission', 'task_index': 1, 'task_list': {'stage_list': [
         {'index': 0, 'title': 'Finished stage', 'fail_count': 3, 'time_cost': '05s', 'is_completed': True}]}}
     controller = SimpleNamespace(task_status=lambda: task, status=lambda: {'LLM': 'fixture', 'Tool Calls': 8},
@@ -186,9 +187,23 @@ def test_capture_display_is_local_durable_and_freezes_final_values(tmp_path):
     agent = SimpleNamespace(workspace=str(tmp_path), cfg=Config({'agent_run': {'task_id': 'task', 'client_id': 'run'},
         'agent': {'backend': {'key_name': 'fixture'}}, 'skill': {'enabled': False}}))
     agent.runtime_host = SimpleNamespace(agent=agent, controller=controller)
-    service = object.__new__(ServiceManager)
-    service.agent, service.controller, service._lock = agent, controller, threading.RLock()
-    initial = service.capture_display(task=task)
+    service = ServiceManager(agent, controller=controller)
+    entered, release = threading.Event(), threading.Event()
+
+    def blocked_task():
+        entered.set()
+        assert release.wait(5)
+        return task
+
+    controller.task_status = blocked_task
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        capture = pool.submit(service.capture_display)
+        try:
+            assert entered.wait(2)
+            assert pool.submit(service.status, "cmd").result(timeout=2)["state"] == "stopped"
+        finally:
+            release.set()
+        initial = capture.result(timeout=2)
     assert service.capture_display(task=task)['revision'] == initial['revision']
     final = service.capture_display(final=True, task=task)
     assert final['final'] and final['revision'] > initial['revision']
@@ -445,7 +460,6 @@ def test_final_sub_beats_delayed_active_snapshot_and_attempts_stay_separate(tmp_
 
 def test_live_capture_contains_scoped_sub_details_before_completion(tmp_path):
     """Periodic parent captures include the sub's own telemetry, never the Super's counters."""
-    import threading
     task = {'mission_name': 'Super', 'task_index': 0, 'task_list': {'stage_list': []}}
     sub = {'mission': {'mission_name': 'Sub', 'stages': [{'index': 1, 'title': 'Build'}]},
               'statistics': {'Tool Calls': 3}, 'tools': [{'name': 'ReadTextFile', 'call_count': 3}],

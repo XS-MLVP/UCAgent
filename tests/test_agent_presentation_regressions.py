@@ -125,7 +125,6 @@ def test_parallel_subs_remain_visibly_distinguishable():
 def test_unchanged_files_age_does_not_force_display_rewrite(tmp_path, monkeypatch):
     """A derived file age alone cannot create another durable presentation revision."""
     import json
-    import threading
     from unittest.mock import Mock
     from ucagent.runtime.services import ServiceManager
     from ucagent.util.config import Config
@@ -143,8 +142,7 @@ def test_unchanged_files_age_does_not_force_display_rewrite(tmp_path, monkeypatc
         'agent': {'backend': {'key_name': 'fixture'}}}))
     record_warning = Mock()
     agent.runtime_host = SimpleNamespace(agent=agent, controller=controller, record_warning=record_warning)
-    service = object.__new__(ServiceManager)
-    service.agent, service.controller, service._lock = agent, controller, threading.RLock()
+    service = ServiceManager(agent, controller=controller)
     first = service.capture_display(task=task)
     age[0] = 6
     second = service.capture_display(task=task)

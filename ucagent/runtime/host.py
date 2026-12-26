@@ -47,6 +47,7 @@ class RuntimeHost:
         self.instance_state = "starting"
         self.execution_state = "idle"
         self.stop_reason = None
+        self.pause_operation_id = None
         self.task_outcome = None
         self.close_reason = None
         self.exit_code = 0
@@ -221,6 +222,7 @@ class RuntimeHost:
                                     and self.task_outcome == "completed" and not self.exit_on_completion
                                     and self.mode != "once"),
                                 "stop_reason": self.stop_reason,
+                                "pause_operation_id": self.pause_operation_id if self.execution_state == "paused" else None,
                                 "task_outcome": self.task_outcome, "close_reason": self.close_reason,
                                 "exit_code": self.exit_code, "errors": self.errors, "warnings": self.warnings,
                                 "controls": sorted(self._controls),
@@ -237,7 +239,10 @@ class RuntimeHost:
                 return self.snapshot()
         active = self.operations.request_pause()
         with self._lock:
+            if not active and self.execution_state == "paused":
+                return self.snapshot()
             self.execution_state = "pausing" if active else "paused"
+            self.pause_operation_id = None
             self.stop_reason = None
         self._wake.set()
         return self.snapshot()
@@ -373,6 +378,7 @@ class RuntimeHost:
                         self.execution_state = ("failed" if record["state"] == "failed" else
                                                 "paused" if record["state"] == "cancelled" else
                                                 {"round_complete": "idle", "completed": "completed"}.get(reason, reason or "idle"))
+                        self.pause_operation_id = record["id"] if self.execution_state == "paused" else None
                         self.stop_reason = (record["result"].get("stop_reason")
                                             if isinstance(record["result"], dict) else None)
                         if self.execution_state == "failed":
@@ -401,9 +407,12 @@ class RuntimeHost:
                     if self.task_outcome != "completed":
                         self.execution_state = "pausing" if self.agent.is_break() else "running"
                         self.stop_reason = None
+            # A heartbeat may be reading Super while Super saves a host snapshot.
+            # Never enter the service registry with the host lock held.
+            cmd_ready = self.services.status("cmd")["state"] == "ready"
             with self._lock:
                 waiting = self.execution_state == "waiting_human"
-                has_control = bool(self._controls) or self.services.status("cmd")["state"] == "ready"
+                has_control = bool(self._controls) or cmd_ready
                 if (self.notice_outbox and service is None and waiting and self._review_notice is None
                         and self.agent._need_human):
                     from uuid import uuid4
