@@ -224,10 +224,8 @@ class TestTemplateChecker(SharedTestChecker):
             Tuple[bool, str]: A tuple where the first element is a boolean indicating success or failure,
                               and the second element is a message string.
         """
-        pytest_ex_env={"UC_IS_IMP_TEMPLATE":"true"}
         kw["return_test_details"] = True
         report, str_out, str_err = super().do_check(
-            pytest_ex_env=pytest_ex_env,
             timeout=timeout,
             **kw,
         )
