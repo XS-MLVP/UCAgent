@@ -54,8 +54,8 @@ ucagent resume --root ./project task-1 --from-stage 0 --config ./run.yaml --no-l
 
 - 未完成时默认恢复保存的进度。显式选择当前阶段或之前已通过且未跳过的阶段，会重置该阶段及后续进度。完成后必须指定阶段，编号从 0 开始。重跑保留历史和已消耗的预算。
 - 默认继承上一次成功初始化并可控制的运行设置。排队取消、初始化失败的参数不会成为下一次默认值。保留原任务目标，`--message` 只补充本次指导。
-- 公共、Super 和 Sub 各自继承原执行的 CLI 附加参数（`extra_args`、`extra_new_args`、`extra_resume_args`），包括显式空值。重启 Global 或 Master 后，新的 `UC_ENV_CMD_BACKEND_EX_ARGS`、`_N`、`_C` 环境设置不会替换这些参数。恢复时不能用覆盖项或重载配置来改写它们。若历史记录只有摘要，系统会核对默认值或当前输入；无法确认原值时，按报错字段恢复原设置后重试。
-- 需要读文件时，用 `--reload-config` 重读上次选择的文件，或用 `--config FILE` 叠加另一个文件。文件中可调项覆盖继承值，本次显式选项优先。原工作流、业务配置及其依赖仍须可用并通过一致性校验。
+- 公共、Super 和 Sub 各自继承原执行的 CLI 附加参数（`extra_args`、`extra_new_args`、`extra_resume_args`），包括显式空值。重启 Global 或 Master 后，新的 `UC_ENV_CMD_BACKEND_EX_ARGS`、`_N`、`_C` 环境设置不会替换这些参数。恢复时不能用覆盖项或重载配置来改写它们。
+- 需要读文件时，用 `--reload-config` 重读上次选择的文件，或用 `--config FILE` 叠加另一个文件。文件中可调项覆盖继承值，本次显式选项优先。即使与继承值相等，文件中的值也必须符合字段类型，例如 `max_parallel_subs` 必须是整数。默认重启保留各角色原有的对话摘要上限及其继承关系。原工作流、业务配置及其依赖仍须可用并通过一致性校验。
 - 可调整 `--backend`、`--model`、`--sub-backend`、`--sub-model`、`--max-subs`（1 到 128）、`--[no-]loop`、`--[no-]log`、`--[no-]exit-on-completion` 和 `--embed-tools {auto,on,off}`。用 `--override multi.super.agent.cmd_timeout=600` 等设置允许调整的超时、重试与模型参数。用 `ucagent resume --help` 查看选项。
 - 更改 DUT、工作流、阶段定义、输出路径或权限等受保护项，或传入未知、无效参数，整次请求会报“重启失败”。校验失败保留原执行和预算。
 

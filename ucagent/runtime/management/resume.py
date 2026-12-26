@@ -45,33 +45,26 @@ ALLOWED = set(FIELDS.values()) | {
 # Inheritance and edit permission are independent. Keep fixed execution values in
 # private launch material and in the protected digest. Never replay credentials,
 # endpoint definitions or arbitrary backend/plugin configuration as overrides.
-_DEFAULTS = flatten_config_values(AgentSettings().model_dump(include={
+_FIXED_FIELDS = flatten_config_values(AgentSettings().model_dump(include={
     "cli_backend", "session", "conversation_summary", "rate_limiter",
     "tool_block_log_count", "tool_block_log_min_interval", "tool_block_log_max_interval",
 }))
 _FIXED = {f"{scope}.{field}" for scope in _SCOPES for field in (
-    *_DEFAULTS, "openai.api_mode", "openai.reasoning_effort", "openai.responses_probe_timeout"
+    *_FIXED_FIELDS, "openai.api_mode", "openai.reasoning_effort", "openai.responses_probe_timeout"
 )} - ALLOWED
 _INHERITED = ALLOWED | _FIXED
 
 
 def _fingerprinted(key):
-    return not any(part in key.lower() for part in ("api_key", "password", "secret", "token", "credential"))
+    # Fixed fields are explicitly non-secret, including numeric token limits.
+    return key in _FIXED or not any(part in key.lower() for part in ("api_key", "password", "secret", "token", "credential"))
 
 
 def resume_projection(state, patch):
     """Replay the verified snapshot on admission, dispatch and worker startup."""
     inherited = {**state["values"], **patch}
-    # A field may only have a digest. Use the schema default if proven, otherwise
-    # validate the resolved input and pin it in the new snapshot before queueing.
-    for scope in _SCOPES:
-        for field, default in _DEFAULTS.items():
-            key = f"{scope}.{field}"
-            if key not in inherited and state["unchanged"].get(key) == _digest(default):
-                inherited[key] = default
-    # A newly declared role override must not shadow the original common value.
-    absent = {key for key in _FIXED if _fingerprinted(key) and key not in state["unchanged"]}
-    return sorted((ALLOWED - inherited.keys()) | absent), inherited
+    # Clear undeclared role overrides so they cannot shadow inherited values.
+    return sorted(_INHERITED - inherited.keys()), inherited
 
 
 def pinned_execution_settings(cfg):
@@ -173,8 +166,8 @@ def public_settings(state):
     permission = "runtime_options.agent_model_enabled"
     public = snapshot.public.model_dump()
     if (values.keys() - _INHERITED - {permission} or type(values.get(permission)) is not bool
-            or any(_fingerprinted(key) and snapshot.unchanged.get(key) != _digest(values[key])
-                   for key in values.keys() & _FIXED)
+            or {key: _digest(values[key]) for key in values.keys() & _FIXED}
+            != {key: snapshot.unchanged[key] for key in snapshot.unchanged.keys() & _FIXED}
             or any(path not in values or type(values[path]) is not type(public[name])
                    or values[path] != public[name]
                    for name, path in FIELDS.items() if name in {"max_subs", "loop", "exit_on_completion", "embed_tools"})):
@@ -261,12 +254,7 @@ def _validate_changes(changes):
 
 def _changed(fields, state):
     """Accept redundant declarations of the same immutable value without applying them."""
-    def recorded(key):
-        if key in _FIXED and key in state["values"]:
-            return _digest(state["values"][key])
-        return state["unchanged"].get(key)
-
-    return {k: v for k, v in fields.items() if k in ALLOWED or recorded(k) != _digest(v)}
+    return {k: v for k, v in fields.items() if k in ALLOWED or state["unchanged"].get(k) != _digest(v)}
 
 
 def prepare_resume(body, original, workspace, environment):
@@ -354,10 +342,11 @@ def prepare_resume(body, original, workspace, environment):
             invalid &= _FIXED
         if invalid:
             raise ValueError("Configuration fields are not adjustable: " + ", ".join(sorted(invalid)))
-        supplied = {k: v for k, v in supplied.items() if k in ALLOWED and v != patch.get(k)}
+        supplied = {k: v for k, v in supplied.items() if k in ALLOWED}
         if errors := _validate_changes(supplied):
             raise ValueError(" / ".join(sorted(errors)))
-        _merge_settings(patch, supplied)
+        # Elide redundant names only after validating the supplied types.
+        _merge_settings(patch, {k: v for k, v in supplied.items() if k not in patch or v != patch[k]})
     _merge_settings(patch, changes)
     patch[permission] = enabled
     if log:

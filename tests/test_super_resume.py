@@ -266,22 +266,24 @@ def test_resume_inherits_private_execution_settings(managed, monkeypatch, initia
         assert agent.cli_backend.context_size == agent.conversation_summary.model_context_size == 8192
 
 
-def test_resume_verifies_recorded_defaults(managed, monkeypatch):
-    """A saved digest can prove an omitted default, never an unknown argument."""
+@pytest.mark.parametrize("damage", ["value", "digest", "missing"])
+def test_resume_requires_consistent_fixed_settings(managed, damage):
+    """A damaged private snapshot cannot be used even when the file still matches."""
     from test_master_managed import prepare, complete
 
     server, request = managed
-    key = "common.agent.cli_backend.extra_args"
-    monkeypatch.setenv("UC_ENV_CMD_BACKEND_EX_ARGS", "")
     task = prepare(server, request)
     complete(server, task)
     state = task["cli_args_structured"]["resume_state"]
-    state["values"].pop(key, None)
+    key = "common.agent.cli_backend.extra_args"
+    if damage == "value":
+        state["values"][key] += " changed"
+    elif damage == "digest":
+        state["unchanged"][key] = "0" * 64
+    else:
+        del state["values"][key]
     body = dict(task_id=task["task_id"], expected_client_id=task["client_id"], force_stage_index=0)
-    monkeypatch.setenv("UC_ENV_CMD_BACKEND_EX_ARGS", "-m changed")
-    assert server._run_relaunch(body, preview=True)["task_id"] == task["task_id"]
-    state["unchanged"][key] = "0" * 64
-    with pytest.raises(ValueError, match="cli_backend.extra_args"):
+    with pytest.raises(ValueError, match="Invalid effective Super settings"):
         server._run_relaunch(body, preview=True)
 
 
@@ -317,7 +319,7 @@ def test_resume_keeps_role_arguments_and_rejects_explicit_replacement(managed, m
 
 
 def test_resume_pins_verified_settings_through_dispatch(managed, monkeypatch):
-    """A value confirmed by its saved digest at admission must reach the worker."""
+    """The original private execution settings must reach the worker unchanged."""
     from test_master_managed import prepare, complete
     from ucagent.runtime.management.settings import check_execution_settings, child_launch_context
 
@@ -326,7 +328,7 @@ def test_resume_pins_verified_settings_through_dispatch(managed, monkeypatch):
     task = prepare(server, request)
     complete(server, task)
     key = "common.agent.cli_backend.extra_args"
-    task["cli_args_structured"]["resume_state"]["values"].pop(key)
+    assert task["cli_args_structured"]["resume_state"]["values"][key] == "-m original"
     monkeypatch.setattr(server.management, "capacity", lambda req: False)
     queued = server._run_relaunch(dict(task_id=task["task_id"], expected_client_id=task["client_id"], force_stage_index=0))
     req = queued["waiting_request"]
@@ -463,3 +465,83 @@ def test_queue_cancel_restores_previous_attempt_but_inherits_last_ready_settings
     assert server._get_task(first["task_id"])["client_id"] == failed["client_id"]
     assert server._run_relaunch(retry, preview=True)["max_subs"] == 5
     assert server.store.execution(first["task_id"], queued["client_id"])["task_outcome"] == "cancelled"
+
+
+def test_overlay_validates_types_before_eliding_equal_values(managed, tmp_path):
+    from test_master_managed import prepare, complete
+    server, request = managed
+    path = Path(request["config"])
+    cfg = yaml.safe_load(path.read_text())
+    cfg.setdefault("multi", {}).setdefault("super", {})["delegation"] = {"max_parallel_subs": 1}
+    path.write_text(yaml.safe_dump(cfg))
+    task = prepare(server, request)
+    complete(server, task)
+    overlay = tmp_path / "overlay.yaml"
+    body = dict(task_id=task["task_id"], expected_client_id=task["client_id"], force_stage_index=0)
+    loop = server._run_relaunch(body, preview=True)["loop"]
+    for layer, field in [
+        ({"super": {"delegation": {"max_parallel_subs": True}}}, "max_subs"),
+        ({"super": {"delegation": {"max_parallel_subs": 1.0}}}, "max_subs"),
+        ({"super": {"execution": {"loop": int(loop)}}}, "boolean"),
+        ({"sub": {"agent": {"call_time_out": None}}}, "call_time_out"),
+    ]:
+        overlay.write_text(yaml.safe_dump({"multi": layer}))
+        with pytest.raises(ValueError, match=field):
+            server._run_relaunch({**body, "config": str(overlay)}, preview=True)
+    overlay.write_text("multi: {super: {delegation: {max_parallel_subs: 1}}}")
+    assert server._run_relaunch({**body, "config": str(overlay)}, preview=True)["max_subs"] == 1
+
+
+def test_new_role_summary_limits_cannot_shadow_inherited_limits(managed, monkeypatch):
+    from test_master_managed import prepare, complete
+    server, request = managed
+    path = Path(request["config"])
+    cfg = yaml.safe_load(path.read_text())
+    task = prepare(server, request)
+    complete(server, task)
+    body = dict(task_id=task["task_id"], expected_client_id=task["client_id"], force_stage_index=0)
+    limits = {"max_tokens": 4321, "max_summary_tokens": 1000, "max_keep_msgs": 30}
+    for role in ("super", "sub"):
+        cfg.setdefault("multi", {}).setdefault(role, {}).setdefault("agent", {})["conversation_summary"] = limits
+    path.write_text(yaml.safe_dump(cfg))
+    with pytest.raises(ValueError, match="not adjustable"):
+        server._run_relaunch({**body, "reload_config": True}, preview=True)
+    monkeypatch.setattr(server.management, "capacity", lambda req: False)
+    queued = server._run_relaunch(body)
+    values = queued["waiting_request"]["resume_state"]["values"]
+    for role in ("super", "sub"):
+        for name in limits:
+            assert f"multi.{role}.agent.conversation_summary.{name}" not in values
+
+
+@pytest.mark.parametrize("original", [None, 4096])
+def test_resume_preserves_declared_summary_limits_and_detects_corruption(managed, original):
+    from test_master_managed import prepare, complete
+    from ucagent.runtime.management.resume import resume_projection
+
+    server, request = managed
+    path = Path(request["config"])
+    cfg = yaml.safe_load(path.read_text())
+    limits = {"max_tokens": original, "max_summary_tokens": 2048}
+    scopes = ("common.agent", "multi.super.agent", "multi.sub.agent")
+    for scope in scopes:
+        group = cfg
+        for part in scope.split("."):
+            group = group.setdefault(part, {})
+        group["conversation_summary"] = limits.copy()
+    path.write_text(yaml.safe_dump(cfg))
+    task = prepare(server, request)
+    complete(server, task)
+    state = task["cli_args_structured"]["resume_state"]
+    body = dict(task_id=task["task_id"], expected_client_id=task["client_id"], force_stage_index=0)
+    clear, replay = resume_projection(state, {})
+    for scope in scopes:
+        for name, value in limits.items():
+            key = f"{scope}.conversation_summary.{name}"
+            assert key not in clear and replay[key] == value
+    cfg["multi"]["sub"]["agent"]["conversation_summary"]["max_summary_tokens"] = 1024
+    path.write_text(yaml.safe_dump(cfg))
+    assert server._run_relaunch(body, preview=True)["task_id"] == task["task_id"]
+    del state["values"]["multi.sub.agent.conversation_summary.max_tokens"]
+    with pytest.raises(ValueError, match="Invalid effective Super settings"):
+        server._run_relaunch(body, preview=True)
