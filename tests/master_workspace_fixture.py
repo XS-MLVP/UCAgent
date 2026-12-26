@@ -39,12 +39,34 @@ def allocated_launch(request):
         selectors = configured_application_selectors(cfg, skip_default=cfg.get_value("workflow_config_file") is not None)
     _, selected = resolve_application_selection(selectors, search_paths=configured_plugin_search_paths(cfg))
     if not selected:
-        return request
-    owner, workflow = selected
+        from ucagent.core.task.contracts import YAML_WORKFLOW
+        from ucagent.runtime.workspace_preparation import resolve_task_workflow
+        ref = YAML_WORKFLOW
+        workflow = resolve_task_workflow({"workflow": ref, "client_launch": {"task_options": options},
+                                          "config": options["config_file"], "applications": []})
+    else:
+        owner, workflow = selected
+        ref = f"{owner.plugin.name}:{workflow.name}"
     dut = options["dut_name"]
     source = request.source or root / dut
     path = prepare_new_task(workspace_root=root, source=source, dut=dut,
-        workflow_ref=f"{owner.plugin.name}:{workflow.name}", workflow=workflow,
+        workflow_ref=ref, workflow=workflow,
         task_name=request.task_name, options=request.preparation)
     return replace(request, task_options={**options, "workspace": str(path)}, source=None,
                    preparation=None)
+
+
+def yaml_worker_workspace(root, dut="DUT", *, mode="single"):
+    """Reserve a numbered task for unit tests that call worker assembly directly."""
+    from ucagent.util.workspace_identity import allocate_task_workspace
+    from ucagent.core.task.contracts import YAML_WORKFLOW
+    task, directory = allocate_task_workspace(root, dut, YAML_WORKFLOW)
+    write_workspace_identity(directory, mode, dut, task_id=task, workflow=YAML_WORKFLOW, prepared=True,
+                             launch={"applications": []})
+    return directory
+
+
+def yaml_worker_args(root, dut="DUT", *, mode="single"):
+    """Return CLI arguments for a prepared YAML task."""
+    directory = yaml_worker_workspace(root, dut, mode=mode)
+    return ["resume", "--path", str(directory), "--dut", dut]

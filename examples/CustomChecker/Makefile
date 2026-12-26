@@ -17,6 +17,6 @@ clean:
 
 mcp_joke:
 	mkdir -p output
-	$(CMD) run --standalone output/ --dut $(DUT) --config ./joke.yaml --no-loop --override runtime_options.agent_model_enabled=False --ui tui --mcp full --mcp-port -1 --embed-tools off --append-py-path "$(CURDIR)"
+	$(CMD) run . --root output --dut $(DUT) --config ./joke.yaml --no-loop --override runtime_options.agent_model_enabled=False --ui tui --mcp full --mcp-port -1 --embed-tools off --append-py-path "$(CURDIR)"
 
 .PHONY: mcp_joke clean

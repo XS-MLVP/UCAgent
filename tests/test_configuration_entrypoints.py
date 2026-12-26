@@ -42,7 +42,7 @@ def test_init_and_read_only_inspection(tmp_path, capsys):
 @pytest.mark.parametrize("flag, expected", [(None, False), ("--skills", True), ("--no-skills", False)])
 def test_literal_paths_and_inherited_booleans(tmp_path, flag, expected):
     Path("config.yaml").write_text("applications: []\nskill: {enabled: false}\n")
-    argv = ["run", "--standalone", "work", "--dut", "Example", "--log-file", "task-1@dut@flow/log",
+    argv = ["run", "DUT", "--root", "work", "--dut", "Example", "--log-file", "task-1@dut@flow/log",
             "--loop-msg", "check a@b", "--override", "logging.message_file=@@delete"]
     args = get_args(argv + ([flag] if flag else []))
     opts = parse_launch_options(args)["task_options"]
@@ -61,7 +61,6 @@ def test_literal_paths_and_inherited_booleans(tmp_path, flag, expected):
     ("context-tools", "tools.context_management"),
     ("force-todo", "single.direct.force_todo"),
     ("todo-tools", "single.direct.use_todo_tools"),
-    ("history", "history.enabled"),
     ("cmd-api", "services.cmd.enabled"),
     ("web-terminal", "services.web_terminal.enabled"),
     ("log", "logging.enabled"),
@@ -78,7 +77,7 @@ def test_run_preference_inherits_or_overrides_project(name, field, inherited):
         node = node.setdefault(parent, {})
     node[key] = inherited
     Path("config.yaml").write_text(json.dumps(config))
-    argv = ["run", "--standalone", "work", "--dut", "Adder", "--ui", "console"]
+    argv = ["run", "DUT", "--root", "work", "--dut", "Adder", "--ui", "console"]
     for flags, expected in [([], inherited), ([f"--{name}"], True), ([f"--no-{name}"], False)]:
         launch = parse_launch_options(get_args([*argv, *flags]))
         task = launch["task_options"]
@@ -87,7 +86,6 @@ def test_run_preference_inherits_or_overrides_project(name, field, inherited):
         startup = {
             "log": launch["log"],
             "stream": task["stream_output"],
-            "history": not task["no_history"],
             "cmd-api": "http" in launch["services"],
             "web-terminal": "terminal" in launch["services"],
         }
@@ -258,7 +256,7 @@ def test_explain_argument_precedence_without_printing_values(tmp_path, monkeypat
 
 
 def test_extraction_base_is_specific_to_archived_workspaces():
-    for argv in (["run", "src"], ["run", "--standalone", "work", "--dut", "DUT"],
+    for argv in (["run", "src"], ["run", "DUT", "--root", "work", "--dut", "DUT"],
                  ["global", "--start", "src"]):
         with pytest.raises(SystemExit):
             get_args([*argv, "--extract-dir", "base"])
@@ -268,7 +266,7 @@ def test_extraction_base_is_specific_to_archived_workspaces():
         with pytest.raises(SystemExit):
             get_args(["run", path])
         args = get_args(["run", path, "--dut", "DUT", "--extract-dir", "base"])
-        assert args.workspace == path and args.source is None and args.workspace_base == "base"
+        assert args.source == path and args.workspace == "workspace" and args.workspace_base == "base"
 
 
 def test_stage_edits_use_executable_indices_before_admission(tmp_path):

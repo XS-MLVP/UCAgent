@@ -1,5 +1,6 @@
 """Validate CLI option dependencies and service startup ordering."""
 
+from master_workspace_fixture import yaml_worker_args
 from ucagent.launcher.plan import LaunchRequest
 import os
 import sys
@@ -42,9 +43,9 @@ def _parse_args(*arguments):
 
 
 def test_skill_support_uses_config_default_and_accepts_explicit_overrides():
-    default_args = _parse_args("run", "--standalone", "workspace", "--dut", "dut")
-    enabled_args = _parse_args("run", "--standalone", "workspace", "--dut", "dut", "--skills")
-    disabled_args = _parse_args("run", "--standalone", "workspace", "--dut", "dut", "--no-skills")
+    default_args = _parse_args("run", "DUT", "--root", "workspace", "--dut", "dut")
+    enabled_args = _parse_args("run", "DUT", "--root", "workspace", "--dut", "dut", "--skills")
+    disabled_args = _parse_args("run", "DUT", "--root", "workspace", "--dut", "dut", "--no-skills")
 
     assert default_args.use_skill is None
     assert enabled_args.use_skill is True
@@ -62,7 +63,7 @@ def test_skill_support_uses_config_default_and_accepts_explicit_overrides():
 def test_skill_cli_only_overrides_config_when_explicit(
     tmp_path, arguments, expected_overrides
 ):
-    with mock.patch("sys.argv", ["ucagent", "run", "--standalone", str(tmp_path), "--dut", "dut", *arguments]), \
+    with mock.patch("sys.argv", ["ucagent", "run", str(tmp_path / "dut"), "--root", str(tmp_path), "--dut", "dut", *arguments]), \
             mock.patch("ucagent.core.agent.execution.VerifyAgent") as verify_agent:
         run()
 
@@ -77,7 +78,7 @@ def test_extra_skill_path_preserves_inherited_skill_support(tmp_path):
         "sys.argv",
         [
             "ucagent",
-            "run", "--standalone", str(tmp_path), "--dut", "dut",
+            "run", str(tmp_path / "dut"), "--root", str(tmp_path), "--dut", "dut",
             "--skill-path",
             str(skill_path),
         ],
@@ -95,7 +96,7 @@ def test_extra_skill_path_rejects_explicitly_disabled_skills(tmp_path):
         "sys.argv",
         [
             "ucagent",
-            "run", "--standalone", str(tmp_path), "--dut", "dut",
+            "run", str(tmp_path / "dut"), "--root", str(tmp_path), "--dut", "dut",
             "--no-skills",
             "--skill-path",
             str(tmp_path / "extra-skills"),
@@ -107,7 +108,7 @@ def test_extra_skill_path_rejects_explicitly_disabled_skills(tmp_path):
 
 
 def test_langchain_backend_does_not_require_mcp_server():
-    args = _parse_args("run", "--standalone", "workspace", "--dut", "dut", "--backend", "langchain")
+    args = _parse_args("run", "DUT", "--root", "workspace", "--dut", "dut", "--backend", "langchain")
 
     assert args.backend == "langchain"
 
@@ -118,7 +119,7 @@ def test_command_backend_uses_private_mcp_after_final_config(tmp_path):
     from ucagent.interfaces.cli.options import parse_launch_options
     config = tmp_path / "launch.yaml"
     config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: claude\n')
-    args = _parse_args("run", "--standalone", str(tmp_path), "--dut", "DUT", "--config", str(config))
+    args = _parse_args(*yaml_worker_args(tmp_path), "--config", str(config))
     _, plan, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     assert plan.backend == "claude" and plan.model_requested and "mcp" not in plan.services
 
@@ -155,7 +156,7 @@ def test_cli_starts_mcp_before_headless_backend_run(tmp_path, cli_runtime):
         "sys.argv",
         [
             "ucagent",
-            "run", "--standalone", str(tmp_path), "--dut", "dut",
+            "run", str(tmp_path / "dut"), "--root", str(tmp_path), "--dut", "dut",
             "--backend",
             "opencode",
             "--mcp", "restricted",
@@ -193,7 +194,7 @@ def test_cli_aborts_before_backend_run_when_mcp_start_fails(tmp_path, cli_runtim
         "sys.argv",
         [
             "ucagent",
-            "run", "--standalone", str(tmp_path), "--dut", "dut",
+            "run", str(tmp_path / "dut"), "--root", str(tmp_path), "--dut", "dut",
             "--backend",
             "opencode",
             "--mcp", "restricted",

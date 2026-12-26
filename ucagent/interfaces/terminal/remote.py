@@ -269,43 +269,6 @@ def attach_terminal(client, task, interface, *, sub=None, attempt=None, follow_r
     return TerminalExit.DETACHED
 
 
-def connect_workspace(client, interface, *, process=None):
-    """Detach independently of the workspace lease, waiting only for actual worker completion."""
-    import shlex
-    import subprocess
-    from ucagent.runtime.agent_view import terminal_status
-
-    with closing(RemoteTerminal(client.transport.request, client.client_id)) as terminal:
-        failure = run_terminal(terminal, interface)
-    task = client.task_id
-    if process and (failure or terminal.stop_requested or terminal.snapshot()["instance"] != "ready"):
-        try:
-            code = process.wait(timeout=8)
-        except subprocess.TimeoutExpired:
-            if failure:
-                raise TaskUnavailable(f"Cannot confirm {task} status. {failure}") from None
-        else:
-            print(f"{task} is stopped.", file=sys.stderr)
-            return code
-    try:
-        row = client.snapshot()
-        status = terminal_status({**row, "process_status": "running"})
-    except (TaskUnavailable, ValueError):
-        from ucagent.runtime.executions import execution_owner, saved_snapshot
-        owner = execution_owner(client.workspace)
-        status = "unknown"
-        if owner and owner["client_id"] == client.client_id and "pid" not in owner:
-            saved = saved_snapshot(client.workspace, client.client_id)
-            if saved.get("final") and saved.get("process_status") == "stopped":
-                status = "stopped"
-                failure = None
-    suffix = " in the background" if status in {"idle", "running"} else ""
-    print(f"{task} is {status}{suffix}.", file=sys.stderr)
-    if status not in {"stopping", "stopped", "unknown"}:
-        print("Reattach with " + shlex.join(["ucagent", "attach", "--path", str(client.workspace)]), file=sys.stderr)
-    return int(bool(failure))
-
-
 def run_browser_terminal(workspace, task_id, client_id, interface):
     """Connect a local PTY to an existing worker once its first heartbeat publishes the CMD endpoint."""
     from ucagent.interfaces.server.api_master.task_client import MasterTaskClient

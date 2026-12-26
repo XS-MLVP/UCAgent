@@ -129,7 +129,7 @@ cd examples/MiniWorkflow
 mkdir quickstart_workspace
 cp -r Calculator quickstart_workspace/
 cd quickstart_workspace
-PYTHONPATH=.. python3 ../../../ucagent.py run --standalone . --dut Calculator \
+PYTHONPATH=.. python3 ../../../ucagent.py run ./Calculator --root . \
   --config ../quickstart.yaml \
   --guide-doc-path ../guide_doc/ \
   --backend opencode --ui tui

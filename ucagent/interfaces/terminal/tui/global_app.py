@@ -136,7 +136,7 @@ class GlobalApp(SessionApp):
         self.counts_at = 0.0
         self.history = []
         self.history_index = 0
-        self.refreshing = False
+        self._refresh_lock = asyncio.Lock()
         self.capture = None
         self.global_timer = None
         self.session_output = ""
@@ -217,14 +217,19 @@ class GlobalApp(SessionApp):
 
     async def refresh_global(self):
         """Refresh the visible tree without depending on a live Master during shutdown."""
-        if self.refreshing or not self.is_mounted or not self.screen_stack:
+        # A caller awaiting a command refresh must see changes made after an
+        # earlier snapshot started. Serialize reads instead of losing that request.
+        async with self._refresh_lock:
+            await self._refresh_tree()
+
+    async def _refresh_tree(self):
+        if not self.is_mounted or not self.screen_stack:
             return
         if self.host and self.host.snapshot()["instance"] in {"closed", "failed"}:
             self.exit()
             return
         if isinstance(self.screen, AgentScreen):
             return
-        self.refreshing = True
         generation = self.page_generation
         try:
             if not self.host and not self.readonly:
@@ -404,8 +409,6 @@ class GlobalApp(SessionApp):
         except (TaskUnavailable, ValueError) as error:
             if generation == self.page_generation and self.attention_panel.is_attached:
                 self.attention_panel.update(Text(f"Task refresh failed: {error}"))
-        finally:
-            self.refreshing = False
 
     async def on_input_submitted(self, event: Input.Submitted):
         if event.input.id != "global-input": return

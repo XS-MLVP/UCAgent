@@ -1,4 +1,4 @@
-"""End-to-end standalone acceptance and failure propagation without a model."""
+"""End-to-end managed acceptance and failure propagation without a model."""
 
 import json
 import os
@@ -25,7 +25,8 @@ def _workflow(workspace):
         "vmanager": {"progress_file": "current.json"}, "mission": {"name": "Local"},
         "stage": [{"name": "inspect", "desc": "Inspect", "task": ["Read the inputs"]}],
     }))
-    return ["run", "--standalone", str(workspace), "--dut", "Sample", "--config", str(config)]
+    (workspace / "Sample").mkdir(exist_ok=True)
+    return ["run", str(workspace / "Sample"), "--root", str(workspace / "tasks"), "--dut", "Sample", "--config", str(config)]
 
 
 def test_real_completion_and_stale_progress(tmp_path, monkeypatch):
@@ -34,25 +35,60 @@ def test_real_completion_and_stale_progress(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("PYTHONPATH", str(ROOT))
     args = _workflow(tmp_path)
+    monkeypatch.setenv("UCAGENT_OBSERVER_ID", "builder_run_1")
     runtime = tmp_path / ".ucagent"
     runtime.mkdir()
     misleading = runtime / "ucagent_info.json"
     misleading.write_text('{"all_completed":false}')
     command = [sys.executable, "-m", "ucagent"]
-    launch = [*args, "--embed-tools", "off", "--no-history", "--exit-on-completion",
+    launch = [*args, "--embed-tools", "off", "--exit-on-completion",
               "--cmd-api", "--cmd-listen", "127.0.0.1:0",
               "--icmd", 'tool_invoke SetCurrentStageJournal {"journal":"Inspected the provided case"}',
               "--icmd", "tool_invoke Complete {}"]
-    assert run(command, launch, tmp_path / "startup.log") == 0
+    destination = tmp_path / "accepted-directory"
+    assert run(command, launch, tmp_path / "startup.log", result_dir=destination) == 0
+    [task] = (tmp_path / "tasks").glob("task-1@Sample@ucagent@yaml")
+    assert Path(destination.read_text()) == task
+    from ucagent.runtime.automatic import accepted_worker
+    [worker] = (tmp_path / "tasks/.ucagent/master_db/task_history/task-1").glob("*/completed_worker.json")
+    receipt = json.loads(worker.read_text())
+    replay = dict(task_dir=str(task), task_id="task-1", client_id=worker.parent.name,
+                  identity={"workspace": str(task.parent), "dut": "Sample"}, nonce="other-invocation")
+    with pytest.raises(RuntimeError, match="does not match"):
+        accepted_worker(replay)
+    proof = accepted_worker({**replay, "nonce": receipt["nonce"]})
+    assert proof["generation"] == receipt["generation"]
+    runtime = task / ".ucagent"
     info = json.loads((runtime / "current.json").read_text())
+    assert info["client_id"] == worker.parent.name
     assert info["generation"] and info["all_completed"] is True
+    assert info["observer_id"] == "builder_run_1" and info["task_id"] == "task-1"
+    from examples.workflow_builder.tools.workflow_child_supervisor.core import observed_progress
+    assert observed_progress(task.parent, "builder_run_1", "Sample") == info
+    assert not observed_progress(task.parent, "other_run")
+    assert not observed_progress(task.parent, "builder_run_1", "Another")
+    from examples.workflow_builder.tools.workflow_child_supervisor import core as supervisor
+    run_dir = supervisor._run_dir(tmp_path, "builder_run_1")
+    metadata = dict(run_id="builder_run_1", session="sample", target="Sample", workflow_root=str(task.parent),
+                    make_target="run", status_file=str(run_dir / "status.json"))
+    supervisor._write_json(run_dir / "metadata.json", metadata)
+    (run_dir / "make.exit").write_text("0")
+    with monkeypatch.context() as patch:
+        patch.setattr(supervisor, "_session_exists", lambda _: False)
+        stopped = supervisor.stop_child_workflow(tmp_path, "tasks", "builder_run_1")
+        assert stopped["state"] == "stopped"
     assert info["stages_info"]["0"]["is_completed"] is True
     checkpoint = runtime / "current.json"
-    resume = [*args, "--exit-on-completion", "--embed-tools", "off", "--cmd-api", "--cmd-listen", "127.0.0.1:0"]
+    resume = ["resume", "--path", str(task), "--config", args[-1], "--exit-on-completion", "--embed-tools", "off", "--cmd-api", "--cmd-listen", "127.0.0.1:0"]
+    monkeypatch.delenv("UCAGENT_OBSERVER_ID")
     assert run(command, resume, tmp_path / "resume.log") == 0
     restored = json.loads(checkpoint.read_text())
     assert restored["stages_info"]["0"]["check_pass"] is True
     assert restored["generation"] != info["generation"]
+    assert restored["client_id"] != info["client_id"]
+    assert not observed_progress(task.parent, "builder_run_1")
+    with pytest.raises(supervisor.ChildWorkflowError, match="Cannot confirm the child execution"):
+        supervisor.stop_child_workflow(tmp_path, "tasks", "builder_run_1")
     original = checkpoint.read_bytes()
     path = Path(args[-1])
     config = yaml.safe_load(path.read_text())
@@ -148,20 +184,21 @@ def test_builder_make_requires_current_success(tmp_path, target, status):
 
 
 @pytest.mark.parametrize("fault", ["generation", "pid", "plan", "business", "nonce", "duplicate", "truncated", "cleanup"])
-def test_private_result_is_bound_to_one_clean_invocation(tmp_path, fault):
+def test_private_result_is_bound_to_one_clean_invocation(tmp_path, fault, monkeypatch):
     """Only one matching, well-formed result and a successful process exit can be accepted."""
     worker = tmp_path / "worker.py"
+    proof = {"generation": "a" * 32, "plan": "b" * 64, "business": "c" * 64}
+    monkeypatch.setattr("ucagent.runtime.automatic.accepted_worker", lambda started: proof)
     worker.write_text("""import json, os, sys
-from ucagent.runtime.executions import workspace_key
 from ucagent.runtime.automatic import COMPLETION_FD
 fault = sys.argv[1]
 with os.fdopen(int(os.environ[COMPLETION_FD]), "r+b") as stream:
     identity = json.loads(stream.readline())
-    run = dict(identity, workspace_key=workspace_key(sys.argv[2]), pid=os.getpid(),
-               generation="a" * 32, plan="b" * 64, business="c" * 64)
+    run = dict(identity, pid=os.getpid(), task_dir="task", task_id="task-1", client_id="a" * 32)
     def emit(name):
         stream.write(json.dumps(dict(event=name, run=run)).encode() + b"\\n")
     emit("started")
+    run.update(generation="a" * 32, plan="b" * 64, business="c" * 64)
     if fault in run:
         run[fault] = 1 if fault == "pid" else "e" * len(run[fault])
     if fault == "truncated":

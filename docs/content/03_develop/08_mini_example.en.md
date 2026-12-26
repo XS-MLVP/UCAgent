@@ -17,11 +17,11 @@ examples/MiniWorkflow/
 └── Makefile
 ```
 
-In `mini.yaml`, `applications: []` uses the framework on its own, and `output: documents` sets the artifact directory. The Makefile uses `output/` as the workspace, so artifacts go to `examples/MiniWorkflow/output/documents/` by default. Add `--output <name>` to `ARGS` to change the artifact directory.
+In `mini.yaml`, `applications: []` uses the framework on its own, and `output: documents` sets the artifact directory. The Makefile uses `output/` as the management root. On the first run, artifacts go to `examples/MiniWorkflow/output/task-1@Calculator@ucagent@yaml/documents/` by default. Add `--output <name>` to `ARGS` to change the artifact directory.
 
 ## 2. Running
 
-Complete the [source installation](../01_start/00_installation.md#path-b-source-installation), activate the virtual environment and reuse the OpenCode setup from the [developer quick start](01_quick_start.md). Run the commands below from the repository root. `make test` uses pytest to check stage assembly and Markdown formatting. `make run` preserves `output/` and saved progress. It copies the inputs only when `output/Calculator/` is absent.
+Complete the [source installation](../01_start/00_installation.md#path-b-source-installation), activate the virtual environment and reuse the OpenCode setup from the [developer quick start](01_quick_start.md). Run the commands below from the repository root. `make test` uses pytest to check stage assembly and Markdown formatting. `make run` creates a numbered task. Use `ucagent resume task-1 --root output` to resume it.
 
 ```bash
 python -m pip install pytest
@@ -33,12 +33,10 @@ make run ARGS="--backend opencode --loop"
 For [direct API access with LangChain](../02_usage/01_direct.md#1-configure-the-model), replace `--backend opencode` with `--backend langchain`. The Makefile copies the Calculator materials, sets the Python import path and starts UCAgent. To do the same manually instead of `make run`, start with an empty workspace in `examples/MiniWorkflow/`:
 
 ```bash
-mkdir -p output/Calculator
-cp Calculator/README.md output/Calculator/
-PYTHONPATH=. python3 ../../ucagent.py run --standalone ./output/ --dut Calculator \
+PYTHONPATH=. python3 ../../ucagent.py run ./Calculator --root ./output \
   --config ./mini.yaml \
   --guide-doc-path ./guide_doc/ \
-  -s -hm --ui tui --backend opencode --loop
+  --stream --ui tui --backend opencode --loop
 ```
 
 Omit `--loop` if you want to enter `loop` manually in the TUI. `PYTHONPATH=.` makes `my_tools` and `my_checkers` importable from the current directory; the Makefile adds this path automatically.
@@ -49,7 +47,7 @@ To connect Codex manually from a separate terminal, use:
 make run ARGS="--mcp full --backend=codex"
 ```
 
-This starts UCAgent and waits for a client. In another terminal, change into `examples/MiniWorkflow/output/` and follow the [manual MCP instructions](../01_start/03_mcp_mode.md#33-manual-dual-terminal-integration-using-codex-as-an-example) to configure and start Codex. The example uses `EditTextFile`, so it enables the full MCP file tool group.
+This starts UCAgent and waits for a client. In another terminal, change into the numbered task directory printed at startup and follow the [manual MCP instructions](../01_start/03_mcp_mode.md#33-manual-dual-terminal-integration-using-codex-as-an-example) to configure and start Codex. The example uses `EditTextFile`, so it enables the full MCP file tool group.
 
 You can also copy the whole `MiniWorkflow/` directory. If the Makefile cannot find the repository's `ucagent.py`, `make run` uses the installed `ucagent` and `make test` only checks a subset of tool and Checker imports. Even if the copy can still find the repository, pytest exercises the original directory. To verify your changes, run `make run` in the copy and check both stages and their outputs below.
 
@@ -74,8 +72,8 @@ Read references with `ReadTextFile` and write artifacts with `EditTextFile`. Too
 ## 4. Viewing Results
 
 ```bash
-cat output/documents/Calculator_analysis.md
-cat output/documents/Calculator_documentation.md
+cat output/task-1@Calculator@ucagent@yaml/documents/Calculator_analysis.md
+cat output/task-1@Calculator@ucagent@yaml/documents/Calculator_documentation.md
 ```
 
 The example counts Chinese characters and English words together. Checker arguments in `mini.yaml` set the valid range for each stage.

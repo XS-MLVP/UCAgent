@@ -93,7 +93,8 @@ async def test_eviction_preserves_following_new_output(global_session, follow):
             assert app.screen.messages_panel.auto_scroll
             if task == tasks[0] and not follow:
                 app.screen.messages_panel._enter_manual_scroll()
-            app.screen.action_back()
+            # Escape exits manual scrolling first. Close the page with its scroll state intact.
+            app.close_agent_page()
             await pilot.pause(.05)
             await app.release_hidden_pages()
         assert tasks[0] not in app.pages
@@ -330,8 +331,8 @@ async def test_global_retries_late_children_until_confirmed(global_session):
 @pytest.mark.asyncio
 async def test_global_refresh_stops_when_screen_stack_is_removed():
     """A timer firing during teardown must not access the already removed active screen."""
-    app = SimpleNamespace(refreshing=False, is_mounted=True, screen_stack=[])
-    await GlobalApp.refresh_global(app)
+    app = SimpleNamespace(is_mounted=True, screen_stack=[])
+    await GlobalApp._refresh_tree(app)
 
 
 @pytest.mark.asyncio
@@ -342,11 +343,8 @@ async def test_scope_exit_removes_tree_row_before_failed_reload(global_session, 
     saved_output(runtime, task)
     app = GlobalApp(frontend)
     async with app.run_test(size=(120, 38)) as pilot:
-        # The first asynchronous page may still be loading when Textual becomes idle.
         app.global_timer.pause()
-        async with asyncio.timeout(5):
-            while app.refreshing or task not in app.agent_rows or task not in app.child_pages:
-                await pilot.pause(.02)
+        await asyncio.wait_for(app.refresh_global(), timeout=5)
         assert task in app.agent_rows and task in app.child_pages
         runtime.client.rows[task]["source_workspace"] = "/outside"
 

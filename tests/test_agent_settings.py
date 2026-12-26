@@ -1,5 +1,6 @@
 """Exercise scope inheritance, sparse transport and explicit launch configuration."""
 
+from master_workspace_fixture import yaml_worker_args
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -216,7 +217,7 @@ def test_cli_false_values_override_yaml_and_final_plan(tmp_path, monkeypatch):
     config = tmp_path / "launch.yaml"
     config.write_text("applications: []\nsingle:\n  execution:\n    loop: true\n    exit_on_completion: true\n"
                       "  direct:\n    force_todo: true\n    use_todo_tools: true\n")
-    request = LaunchRequest(**parse_launch_options(get_args(["run", "--standalone", str(tmp_path), "--dut", "DUT", "--config", str(config),
+    request = LaunchRequest(**parse_launch_options(get_args([*yaml_worker_args(tmp_path), "--config", str(config),
         "--no-loop", "--no-exit-on-completion", "--no-force-todo", "--no-todo-tools"])))
     prepared, plan, _ = prepare_launch(request)
     assert not any(cmd.startswith("loop") for cmd in plan.commands)

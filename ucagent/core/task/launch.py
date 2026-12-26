@@ -95,10 +95,8 @@ class ManagedLaunchOptions(TaskLaunchOptions, total=False):
     use_zip_workspace: bool
     workspace_base: str | dict[LaunchMode | Literal["*"], str]
     template_dir: str
-    template_overwrite: bool
     force_stage_index: Annotated[int, Field(ge=0)] | None
     icmd: list[str]
-    no_history: bool
     meta: dict[str, Any] | list[str]
     export_cmd_api: str
     web_console_capture_path: str

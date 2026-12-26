@@ -1828,6 +1828,7 @@ class StageManager(object):
                 "observer_id": getattr(self.agent, "observer_id", None),
                 "dut_name": getattr(self.agent, "dut_name", ""),
                 "task_id": self.agent.cfg.get_value("agent_run.task_id") if self.agent.cfg.has_attr("agent_run") else None,
+                "client_id": self.agent.cfg.get_value("agent_run.client_id", None),
                 "workspace_id": self.agent.cfg.get_value("agent_run.workspace_id") if self.agent.cfg.has_attr("agent_run") else None,
                 "DUT": getattr(self.agent, "dut_name", ""),
                 "stage_index": self.stage_index,

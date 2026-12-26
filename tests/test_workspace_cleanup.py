@@ -833,7 +833,9 @@ def test_example_launch_preserves_existing_output(repository, name, target):
     assert result.returncode == 0, result.stdout + result.stderr
     assert (output / '.hidden').is_file() and (output / 'old').is_file() and (output / '.ucagent').is_dir()
     if target == 'run':
-        assert (output / 'Calculator/source').is_file()
+        assert (example / 'Calculator/source').is_file()
+        assert not (output / 'Calculator').exists()
+        assert 'run "./Calculator" --root ./output' in result.stdout
 
 
 def test_gencov_preparation_owns_only_local_output(repository):
@@ -863,7 +865,8 @@ def test_gencov_preparation_owns_only_local_output(repository):
     assert (output / 'IFU/gencov/check_tp_consistency.py').is_file()
     for target in ('gencov_IFU', 'gencov_mcp_IFU'):
         result = run_cleanup(example, target, '-n')
-        assert result.returncode == 0 and 'output/ --dut IFU --config' in result.stdout
+        assert result.returncode == 0
+        assert 'run "output/IFU" --root output --dut IFU --config' in result.stdout
 
 
 @pytest.mark.parametrize('target,root', [('api_mul', 'api'), ('mcp_mul', 'mcp')])
@@ -917,6 +920,22 @@ def test_builder_cleanup_preserves_incremental_history(repository):
     (workspace / 'workflow').mkdir()
     assert run_cleanup(builder, 'clean', 'LOCAL_CONFIG=/dev/null', f'WS={link}').returncode != 0
     assert (workspace / 'workflow').is_dir()
+
+
+@pytest.mark.parametrize("state", [".ucagent/workspace.json", ".ucagent/master_db", "workflow/.ucagent/master_db"])
+def test_builder_cleanup_protects_managed_state(repository, state):
+    """Builder must not remove numbered task history or a Master database."""
+    builder = copy_makefile(repository, 'examples/workflow_builder')
+    workspace = repository / "managed project"
+    marker = workspace / state
+    marker.parent.mkdir(parents=True)
+    if marker.suffix:
+        marker.touch()
+    else:
+        marker.mkdir()
+    result = run_cleanup(builder, 'clean', 'LOCAL_CONFIG=/dev/null', f'WS={workspace}')
+    assert result.returncode != 0 and 'managed state' in result.stderr
+    assert marker.exists()
 
 
 def test_builder_cleanup_rejects_redirected_tmp(repository):

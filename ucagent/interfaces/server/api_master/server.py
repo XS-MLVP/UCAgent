@@ -897,7 +897,8 @@ class MasterApiServer(
         validate_launch_fields(req, internal=True)
         validate_task_arguments(req.get("extra_args", []))
         if "workflow" in req and not req.get("applications"):
-            raise ValueError("Select the task with applications: [application-ID:workflow-name].")
+            from ucagent.runtime.workspace_preparation import resolve_task_workflow
+            resolve_task_workflow(req)
         if "applications" in req:
             from ucagent.core.plugins import configured_plugin_search_paths, load_plugin, resolve_application_selection
             application_cfg = self.cfg

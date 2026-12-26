@@ -15,7 +15,7 @@ from ucagent.interfaces.server.api_cmd import ControlApiServer
 def api(tmp_path):
     """Serve the actual control routes against a host with real stages and execution."""
     host, runtime = make_host(tmp_path)
-    runtime.agent.cfg.set_value("cmd_api", {"xpra": {}, "waveform_viewers": {}})
+    runtime.agent.cfg.set_value("services.cmd", {"xpra": {}, "waveform_viewers": {}})
     server = ControlApiServer(host.controller, registry=host.registry, operations=host.operations,
                               services=host.services, host_control=host, sock="", password="control-secret")
     client = TestClient(server._app)

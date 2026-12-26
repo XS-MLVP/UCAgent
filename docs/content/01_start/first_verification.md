@@ -54,7 +54,7 @@ ucagent global --backend opencode --ui tui --log
 
 > 对 Adder 进行 ToffeeUT 验证，检查最高位和进位。
 
-![Global 初始界面：右侧为 Agents 树，底部为按回车提交前的 Adder 请求](global-adder.png)
+用 `/agents` 查看任务列表，用 `/stop TASK_ID` 停止指定任务。
 
 如果被问到源码位置，指定启动目录下的 `Adder/`，顶层为 `Adder`，需求在 `Adder/README.md`。Global 会把输入复制到 `workspace/` 下的独立任务目录，原始文件仍在 `Adder/`。
 
@@ -62,9 +62,9 @@ ucagent global --backend opencode --ui tui --log
 
 在右侧 **Agents** 树中选中负责验证 Adder 的 Super。也可以输入 `/agents` 查看列表，再用 `/open task-1` 打开任务。把 `task-1` 换成实际任务编号，也就是目录名中第一个 `@` 前的部分。
 
-下图左上角的 **Mission** 显示 `Super · task-1@Adder@toffee-ut@ut`。在磁盘上，这个任务的目录是 `workspace/task-1@Adder@toffee-ut@ut/`。当前阶段是「盘点输入并约定验证范围」。右侧 **Message** 显示任务要求，下方 **Console** 显示运行日志。
+页面左上角的 **Mission** 显示 `Super · task-1@Adder@toffee-ut@ut`。在磁盘上，这个任务的目录是 `workspace/task-1@Adder@toffee-ut@ut/`。当前阶段是「盘点输入并约定验证范围」。右侧 **Message** 显示任务要求，下方 **Console** 显示运行日志。
 
-![Adder 的 Super 任务页：Mission 显示完整目录名和当前阶段，右侧是 Message，下方是 Console](global-super-adder.png)
+在 Super 页用 `pause` 暂停。Ctrl+C 取消当前会话的前台操作。
 
 按 **Esc** 回到 Global，**等待任务结果通知**（顶部的 `Idle` 只是表示 Global 空闲、可以继续发消息）。如果遇到以下情况：
 

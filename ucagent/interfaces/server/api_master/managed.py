@@ -60,7 +60,7 @@ class ManagedWorkflowMixin:
             req["launch_config"]["overrides"].append({"multi.super.execution.loop": False})
         profile = WorkflowLaunchProfile.model_validate(req["profile"])
         # The child resolves its selected workflow before choosing its backend and launch policy.
-        req.update(loop_msg=None if req.get("resume_parent") else req["instruction"], use_zip_workspace=False, no_history=False)
+        req.update(loop_msg=None if req.get("resume_parent") else req["instruction"], use_zip_workspace=False)
         for key in ("agent_mode", "backend", "embed_tools", "exit_on_completion", "loop"):
             req.pop(key, None)
         # The workflow and explicit task overrides decide Skill; host form defaults do not.

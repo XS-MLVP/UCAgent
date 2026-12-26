@@ -42,7 +42,7 @@ ucagent config test task.yaml
 将任务资料放入 `workspace/DUT/`，并使用已配置的模型启动任务。以下命令使用 LangChain。
 
 ```bash
-ucagent run --standalone workspace/ --dut DUT --config task.yaml --backend langchain --ui tui --loop
+ucagent run workspace/DUT --root workspace/ --config task.yaml --backend langchain --ui tui --loop
 ```
 
 该命令使用 `workspace/` 作为执行目录，产物在 `workspace/docs/`，状态在 `workspace/.ucagent/`，加 `--log` 后日志在 `workspace/log/`。续跑使用原路径与 DUT。编号任务和 Web Master 的目录布局见[任务工作区](../docs/content/02_usage/15_workspaces.md)。

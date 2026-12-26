@@ -7,7 +7,7 @@ from ucagent.util.config_references import ConfigFileRender
 
 _RUNTIME_SETTINGS = {
     "common", "global", "management", "single", "multi", "agent", "agent_run", "tui", "deployment",
-    "services", "ui", "logging", "history",
+    "services", "ui", "logging",
 }
 
 

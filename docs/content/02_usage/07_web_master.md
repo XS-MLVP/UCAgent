@@ -1,6 +1,8 @@
 
 # Web Master 使用指南
 
+在 Global Console 中用 `/agents` 列出任务。Shell 命令 `ucagent tasks --root DIR` 只列出基础操作。要确认能否续跑，执行 `ucagent resume TASK --root DIR --preview`。
+
 CLI 和 Web 共用的目录规则见[任务工作区](15_workspaces.md)。
 
 本文给出 UCAgent Web Master 的完整操作流：
@@ -45,7 +47,7 @@ make as_master WORKSPACE=workspace_B
 ucagent master
 ```
 
-启动后，终端会显示 UCAgent 标志和版本、工作区路径、已开启的服务地址和启动时间。用 `master ready at` 对应的地址打开 Web 页面。输入 `tui` 查看实时任务列表，按 `Esc` 返回控制台。
+启动后，终端会显示 UCAgent 标志和版本、工作区路径、已开启的服务地址和启动时间。用 `master ready at` 对应的地址打开 Web 页面。输入 `tui` 查看实时任务列表，输入 `q` 或按 Ctrl+Q 返回控制台。
 
 默认访问地址：
 

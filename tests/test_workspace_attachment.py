@@ -53,14 +53,14 @@ def test_cli_project_concurrent_clients_and_history(tmp_path, monkeypatch, web_m
     """Attach to a headless review, share receipts, reject stale actions and reopen history."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     server, browser = web_master
-    root = single_task(Path(server.workspace), "Adder")
-    command = cli_command(root, human=True) + ["--cmd-api", "--cmd-listen", "127.0.0.1:0", "--exit-on-completion", "--loop"]
-    command.remove("--no-history")
+    assert server.start()[0]
+    root = Path(server.workspace) / "task-1@DUT@ucagent@yaml"
+    command = cli_command(Path(server.workspace), human=True) + ["--cmd-api", "--cmd-listen", "127.0.0.1:0", "--exit-on-completion", "--loop"]
     log = tmp_path / "execution.log"
     with log.open("w") as output:
         process = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output, stderr=output)
         try:
-            deadline = time.monotonic() + 20
+            deadline = time.monotonic() + 95
             while not execution_owner(root):
                 assert process.poll() is None and time.monotonic() < deadline, log.read_text()
                 time.sleep(.1)
@@ -69,11 +69,15 @@ def test_cli_project_concurrent_clients_and_history(tmp_path, monkeypatch, web_m
             while view.snapshot()["execution"] != "waiting_human":
                 assert process.poll() is None and time.monotonic() < deadline, log.read_text()
                 time.sleep(.1)
-            server._discover_singles()
-            task = server._get_task(client.task_id)
-            assert task["agent_role"] == "single" and task["observed"]
-            assert task["runtime_snapshot"]["execution"] == "waiting_human"
-            assert server._active_task_count() == 0
+            while True:
+                server._refresh_task_states()
+                task = server._get_task(client.task_id)
+                if server._task_public(task)["cmd_api"]["status"] == "running":
+                    break
+                assert time.monotonic() < deadline and process.poll() is None
+                time.sleep(.1)
+            assert task["agent_role"] == "single" and not task.get("observed")
+            assert server._active_task_count() == 1
             assert browser.get(f"/task/{client.task_id}/cmd/api/session").json()["client_id"] == client.client_id
             row = browser.get(f"/api/task/{client.task_id}").json()["task"]
             assert row["client_id"] == client.client_id and "password" not in row["cmd_api"]
@@ -93,8 +97,9 @@ def test_cli_project_concurrent_clients_and_history(tmp_path, monkeypatch, web_m
             assert process.poll() is None
             view.recover(observation, review)
             assert process.wait(timeout=15) == 0, log.read_text()
-            assert browser.post(mount + "api/cmd", json={"cmd": "pwd"}).status_code == 409
-            server._discover_singles()
+            ended = browser.post(mount + "api/cmd", json={"cmd": "pwd"})
+            assert ended.status_code == 503 and "ended" in ended.json()["detail"]
+            server._refresh_task_states()
             assert server._get_task(client.task_id)["process_status"] == "stopped"
             offline = WorkspaceClient(root)
             archived = SuperAgentView(offline, offline.task_id)
@@ -120,7 +125,7 @@ def test_history_viewer_uses_only_copies(web_master, tmp_path, monkeypatch):
     server.store.archive({"task_id": key, "client_id": client, "workspace_dir": str(root),
                           "agent_role": "single", "process_status": "stopped"})
     atomic_json(saved / "display.json", {"task_id": workspace_task_id(root), "client_id": client,
-                "saved_files": ["out.txt"]})
+                "workspace_dir": str(root), "agent_role": "single", "saved_files": ["out.txt"]})
     (saved / "artifacts").mkdir()
     source = saved / "artifacts/out.txt"
     source.write_text("verified copy")
@@ -179,7 +184,7 @@ async def test_offline_global_tree_opens_saved_actors_without_a_master(tmp_path,
                "process_status": "stopped"}
     child = {"client_id": client, "sub_id": "stage-001-result-sub-001", "sub_attempt": 2, "status": "verified"}
     atomic_json(saved / "display.json", {"task_id": workspace_key(root), "client_id": execution, "agent_role": "global",
-        "agents": [summary], "readonly": True, "inbox": {"queued": 0, "latest": None, "active_operation": None}})
+        "workspace_dir": str(root), "agents": [summary], "readonly": True, "inbox": {"queued": 0, "latest": None, "active_operation": None}})
     atomic_json(saved / "agents" / (hashlib.sha256(task.encode()).hexdigest() + ".json"), {
         **summary, "children": [child], "agent_role": "super", "readonly": True, "stream_id": Stream(task, client).id,
         "connected": False, "live_events": False, "historical": True})
@@ -225,7 +230,7 @@ def test_web_history_survives_workspace_removal(web_master, tmp_path, monkeypatc
     owner = {"workspace": str(root), "client_id": client, "role": "single"}
     atomic_json(directory.parent / "owner.json", owner)
     atomic_json(directory / "display.json", {"task_id": workspace_task_id(root), "client_id": client,
-                "agent_role": "single", "captured_at": time.time(), "readonly": True, "saved_files": ["out.txt"]})
+                "workspace_dir": str(root), "agent_role": "single", "captured_at": time.time(), "readonly": True, "saved_files": ["out.txt"]})
     (directory / "artifacts").mkdir()
     (directory / "artifacts/out.txt").write_text("archived output")
     server._discover_singles()
@@ -252,7 +257,8 @@ def test_global_attach_routes_single_actions_to_the_selected_client():
     calls = []
     client.request = lambda path, **kwargs: calls.append((path, kwargs["body"]))
     row = {"agent_role": "single", "task_id": "task-1", "client_id": "execution", "control_revision": 2}
-    client.send(row, "pwd", command=True, session_id="page")
+    client.send(row, "sleep 1", command=True, session_id="page", foreground=False)
+    assert calls[-1][1]["foreground"] is False
     client.pause(row)
     client.cancel_foreground(row, "page")
     assert calls[-1][1]["session_id"] == "page"

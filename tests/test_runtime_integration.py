@@ -23,7 +23,7 @@ from ucagent.interfaces.server.api_cmd import ControlApiServer
 def test_console_and_http_share_model_slot_and_keep_queries_responsive(tmp_path):
     """A model waiting in Console rejects HTTP competitors while status and cancellation work."""
     host, runtime = make_host(tmp_path)
-    runtime.agent.cfg.set_value("cmd_api", {"xpra": {}, "waveform_viewers": {}})
+    runtime.agent.cfg.set_value("services.cmd", {"xpra": {}, "waveform_viewers": {}})
     console = RuntimeSession(host, result_formatter=format_result, operation_formatter=format_operation)
     server = ControlApiServer(host.controller, registry=host.registry, operations=host.operations,
                               services=host.services, host_control=host, sock="")
@@ -256,7 +256,7 @@ def test_remote_client_can_query_and_cancel_a_real_http_operation(tmp_path):
     """The shipped client and real control listener use the same operation protocol."""
     import sys
     host, runtime = make_host(tmp_path)
-    runtime.agent.cfg.set_value("cmd_api", {"xpra": {}, "waveform_viewers": {}})
+    runtime.agent.cfg.set_value("services.cmd", {"xpra": {}, "waveform_viewers": {}})
     server = ControlApiServer(host.controller, registry=host.registry, operations=host.operations,
                              services=host.services, host_control=host, host="127.0.0.1", port=0, sock="")
     assert host.services.start("cmd", lambda: server)["ok"]

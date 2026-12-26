@@ -8,7 +8,7 @@ from ucagent.core.task.contracts import StrictContract
 
 _PROTECTED_SECTIONS = frozenset({
     "applications", "workflow_config_file", "plugin", "agent_run", "global", "management",
-    "services", "deployment", "ui", "logging", "history",
+    "services", "deployment", "ui", "logging",
 })
 
 

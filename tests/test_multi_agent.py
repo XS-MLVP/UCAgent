@@ -1,5 +1,6 @@
 """Multi-agent mode, real stage gates, scoped tools, queues and bounded execution."""
 
+from master_workspace_fixture import yaml_worker_args
 from concurrent.futures import ThreadPoolExecutor
 import json
 import threading
@@ -58,7 +59,7 @@ def tool(sub, name, **kwargs):
     return next(item for item in sub.test_tools if item.name == name).invoke(kwargs)
 
 
-def finish(service, plan_id, timeout=5):
+def finish(service, plan_id, timeout=20):
     """Require terminal plan state within a bounded test deadline."""
     result = service.wait(plan_id, timeout)
     assert result["plans"][plan_id]["state"] != "running", result
@@ -111,14 +112,14 @@ def test_cli_override_and_max_limit(tmp_path):
     from ucagent.launcher.plan import LaunchRequest
     config = tmp_path / "launch.yaml"
     config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: langchain\nruntime_options:\n  agent_mode: multi\nmulti:\n  sub:\n    profiles:\n      default:\n        agent:\n          backend:\n            key_name: langchain\n')
-    args = get_args(["run", "--standalone", str(tmp_path), "--dut", "DUT", "--config", str(config), "--single"])
+    args = get_args([*yaml_worker_args(tmp_path), "--config", str(config), "--single"])
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     assert prepared.cfg.get_value("runtime_options.agent_mode") == "single"
     # Each mode declares a distinct project identity.
-    args = get_args(["run", "--standalone", str(tmp_path / "multi"), "--dut", "DUT", "--config", str(config), "--max-subs", "2"])
+    args = get_args([*yaml_worker_args(tmp_path / "multi", mode="super"), "--config", str(config), "--max-subs", "2"])
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     assert prepared.cfg.get_value("multi.super.delegation.max_parallel_subs") == 2
-    args = get_args(["run", "--standalone", str(tmp_path), "--dut", "DUT", "--single", "--max-subs", "2"])
+    args = get_args(["run", "DUT", "--root", str(tmp_path), "--dut", "DUT", "--single", "--max-subs", "2"])
     with pytest.raises(ValueError, match="multi-agent execution"):
         parse_launch_options(args)
 

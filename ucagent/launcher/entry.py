@@ -27,8 +27,8 @@ def info(*k, **w):
     print(*k, **w)
 
 
-def run(argv=None, *, cli=False, standalone_ready=None) -> bool | int | dict[str, Any] | None:
-    """Dispatch requests in process unless the shell owns a detachable terminal."""
+def run(argv=None) -> bool | int | dict[str, Any] | None:
+    """Submit tasks to Master and claim scheduled workers before execution."""
     args = get_args(argv)
     subcommand = getattr(args, "subcommand", None)
     if subcommand == "resume":
@@ -125,7 +125,6 @@ def run(argv=None, *, cli=False, standalone_ready=None) -> bool | int | dict[str
         context_token = LAUNCH_CONFIG.set(context)
 
     from ucagent.launcher.launch import run_application
-    from ucagent.launcher.standalone import launch_terminal
     from ucagent.launcher.submission import claim_worker, submit_cli, worker_launch
     try:
         worker_fd = os.environ.pop("UCAGENT_WORKER_FD", None)
@@ -138,6 +137,7 @@ def run(argv=None, *, cli=False, standalone_ready=None) -> bool | int | dict[str
                 worker = json.loads(cluster_worker)
                 if worker.get("launch") or worker.get("agent_role") != "single":
                     raise ValueError("Cluster execution requires a scheduled Single task")
+            args.workspace, args.source = args.source, None
             claim_worker(worker, args)
             if cluster_worker and worker.get("launch_config"):
                 context = worker["launch_config"]
@@ -158,13 +158,9 @@ def run(argv=None, *, cli=False, standalone_ready=None) -> bool | int | dict[str
         else:
             if args.internal_super or args.internal_switch_config:
                 raise ValueError("Internal launch requires a grant from the scheduling Master")
-            result = submit_cli(request, args)
-            if result is not None:
-                return result
-            if (not request.global_session and not request.emulate_config and request.interface != "none"
-                    and cli and standalone_ready is None):
-                return launch_terminal(sys.argv[1:] if argv is None else argv, request.interface)
-        return run_application(request, standalone_ready=standalone_ready)
+            if not request.global_session and not request.emulate_config:
+                return submit_cli(request, args)
+        return run_application(request)
     except ApplicationWorkspaceArchiveError:
         raise
     except Exception as exc:
@@ -212,7 +208,7 @@ def main() -> None:
         os.set_inheritable(diagnostic.fileno(), False)
     try:
         with completion_channel():
-            result = run(cli=True)
+            result = run()
         if result is True:
             return
         if type(result) is int:
@@ -233,7 +229,6 @@ def main() -> None:
         if diagnostic is not None:
             os.environ.pop("UCAGENT_FAILURE_FD", None)
             diagnostic.close()
-    info("UCAgent is exited.")
 
 
 if __name__ == "__main__":

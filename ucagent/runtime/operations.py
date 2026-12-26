@@ -460,7 +460,7 @@ class OperationExecutor:
                 self._finish_record(record)
             self.on_change()
 
-    def record_result(self, command, result, *, error=None, session_id=None, input_line=None):
+    def record_result(self, command, result, *, error=None, session_id=None, input_line=None, foreground=True):
         """Give an already completed synchronous command the same queryable result contract."""
         with self._lock:
             if self._history_failed:
@@ -471,7 +471,7 @@ class OperationExecutor:
                 error = {"code": "command_failed", "message": "Command reported a failure.", "details": {}}
             record = OperationRecord(uuid4().hex, command, False, state="failed" if error else "succeeded",
                                      result=public_data(result), error=public_data(error), finished_at=time.time(),
-                                     session_id=session_id, input_line=input_line)
+                                     session_id=session_id, input_line=input_line, foreground=foreground)
             self._records[record.id] = record
             self._finish_record(record)
             return self._snapshot(record)

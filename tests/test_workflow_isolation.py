@@ -139,7 +139,7 @@ def test_role_cannot_be_forged_by_a_file_or_cli_override(tmp_path):
     file.write_text("agent_run:\n  agent_role: global\n")
     for flags in (["--config", str(file)], ["--override", "agent_run.agent_role=global"]):
         with pytest.raises(ValueError, match="agent_run"):
-            parse_launch_options(get_args(["run", "--standalone", str(tmp_path), "--dut", "DUT", *flags]))
+            parse_launch_options(get_args(["run", "DUT", "--root", str(tmp_path), "--dut", "DUT", *flags]))
 
 
 def test_workspace_identities_and_controller_locks_are_independent(tmp_path):

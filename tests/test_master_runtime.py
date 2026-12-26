@@ -26,7 +26,7 @@ def test_management_root_and_separator(tmp_path):
     """A single positional root is allowed, while task argument data stays opaque."""
     with pytest.raises(SystemExit):
         get_args(["master", str(tmp_path), str(tmp_path / "other")])
-    assert get_args(["run", "--standalone=--example", "--dut", "DUT"]).workspace == "--example"
+    assert get_args(["run", "DUT", "--root=--example"]).workspace == "--example"
     assert get_args(["run", "DUT", "--override", "note=--example"]).dut == "DUT"
 
 

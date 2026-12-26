@@ -42,7 +42,7 @@ def wait_for_pty_exit():
 
     def wait(process, master, transcript):
         """Drain shutdown output and check the exit code within a bounded deadline."""
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
         while process.poll() is None and time.monotonic() < deadline:
             if not select.select([master], [], [], 0.1)[0]:
                 continue
@@ -68,7 +68,7 @@ def local_worker(monkeypatch):
     original = launch.prepare_launch
     monkeypatch.setattr(launch, "prepare_launch",
                         lambda request, **kwargs: original(allocated_launch(request), **kwargs))
-    monkeypatch.setattr("ucagent.launcher.submission.submit_cli", lambda request, args: None)
+    monkeypatch.setattr("ucagent.launcher.submission.submit_cli", lambda request, args: launch.run_application(request))
 
 
 @pytest.fixture

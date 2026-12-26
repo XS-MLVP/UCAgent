@@ -106,6 +106,12 @@ def test_relaunch_recovers_saved_application_composition(tmp_path, monkeypatch, 
     if explicit is not None:
         request["applications"] = explicit
     try:
+        if not expected:
+            # Empty applications cannot silently change an allocated plugin workflow to YAML.
+            with pytest.raises(ValueError, match="Select the task|workflow identity"):
+                server._run_relaunch(request)
+            assert not captured
+            return
         server._run_relaunch(request)
         assert captured[0]["applications"] == expected
         command, _ = server._build_ucagent_command(captured[0],
@@ -113,10 +119,7 @@ def test_relaunch_recovers_saved_application_composition(tmp_path, monkeypatch, 
             {"host": "127.0.0.1", "port": 8765, "password": ""})
         from ucagent.interfaces.cli.arguments import get_args
         args = get_args(command[2:])
-        if expected:
-            assert args.applications == expected
-        else:
-            assert "applications=[]" in command
+        assert args.applications == expected
     finally:
         server.stop()
 
@@ -199,7 +202,7 @@ def test_cluster_worker_grant_stays_out_of_commands_and_diagnostics(tmp_path, mo
         log = tmp_path / "diagnostic.txt"
         task = {"task_id": "task-1", "cli_args_structured": {"worker": grant},
                 "stdout_log_path": str(log), "resolved_command": [
-                    "python", "ucagent.py", "run", "--standalone", str(workspace), "--dut", "DUT",
+                    "python", "ucagent.py", "run", str(workspace), "--dut", "DUT",
                     "--connect-master", "observer:8765", "--override", "agent.api_key=fixture-observer"]}
         context = server._cluster_launch_context(task, {}, {"workspace_dir": str(workspace)}, mode)
         assert json.loads(context["env"]["UCAGENT_CLUSTER_WORKER"]) == grant

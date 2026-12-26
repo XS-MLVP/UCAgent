@@ -43,6 +43,7 @@ class LaunchRequest:
     initial_agent_mode: str | None = None
     managed_interface: str | None = None
     workflow_owner_url: str | None = None
+    completion_nonce: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)

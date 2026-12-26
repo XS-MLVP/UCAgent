@@ -1,5 +1,6 @@
 """Verify YAML references through both the configuration loader and the launcher."""
 
+from master_workspace_fixture import yaml_worker_args
 import json
 
 import pytest
@@ -59,7 +60,7 @@ stage:
     settings = tmp_path / "config.yaml"
     settings.write_text('stage[1].output_files[0]: "{OUT}/override.md"\n')
     (tmp_path / "Adder").mkdir()
-    args = get_args(["run", "--standalone", str(tmp_path), "--dut", "Adder", "--config", str(settings), "--output", "results",
+    args = get_args([*yaml_worker_args(tmp_path, "Adder"), "--config", str(settings), "--output", "results",
                      "--override", "workflow_config_file=" + str(workflow), "--override", "stage[2].task[0].cc=7"])
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     first, second, third = prepared.cfg.stage

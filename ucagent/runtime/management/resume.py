@@ -238,8 +238,6 @@ def prepare_resume(body, original, workspace, environment):
             errors.append("applications are not adjustable")
         if client.get("plugin_selectors") is not None and list(client["plugin_selectors"]) != saved.get("plugin", []):
             errors.append("plugins are not adjustable")
-        if body.get("no_history") or body.get("template_overwrite"):
-            errors.append("no_history/template_overwrite are not allowed")
         if opts.get("output") is not None and opts["output"] != saved["effective_settings"]["output"]:
             errors.append("output is not adjustable")
         for key in ("stage_skip_list", "stage_unskip_list", "template_dir", "template_cfg", "reference_files",

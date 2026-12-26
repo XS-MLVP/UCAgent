@@ -14,7 +14,7 @@ from test_runtime_host import make_host
 def view(tmp_path):
     """Expose an existing runtime through the standard authenticated command API."""
     host, _ = make_host(tmp_path / "workspace", mode="console")
-    host.agent.cfg.set_value("cmd_api", {"xpra": {}})
+    host.agent.cfg.set_value("services.cmd", {"xpra": {}})
     host.agent.cfg.set_value("agent.backend", {"key_name": "langchain"})
     host.agent.cfg.set_value("agent_run", {"task_id": "task-1", "client_id": "client-1"})
     host.events.identity = {"task_id": "task-1", "client_id": "client-1"}

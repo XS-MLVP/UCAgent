@@ -17,7 +17,7 @@ from ucagent.util.config import Config
 def console_servers(tmp_path, monkeypatch):
     """Run isolated authenticated listeners without starting a model or managed task process."""
     host, runtime = make_host(tmp_path / "agent")
-    runtime.agent.cfg.set_value("cmd_api", {"xpra": {}, "waveform_viewers": {}})
+    runtime.agent.cfg.set_value("services.cmd", {"xpra": {}, "waveform_viewers": {}})
     host.start()
     cmd = ControlApiServer(host.controller, registry=host.registry, operations=host.operations,
                            services=host.services, host_control=host, host="127.0.0.1", port=0,

@@ -431,7 +431,7 @@ def test_docker_container_master_uses_configured_network_alias_for_task():
         )
 
         assert _env["UCAGENT_PARENT_ENDPOINT"].split()[0] == "ucagent_master:8800"
-        assert argv[argv.index("--standalone") + 1] == "http://ucagent_master:8800/api/workspace/ws1.tar.gz"
+        assert argv[argv.index("run") + 1] == "http://ucagent_master:8800/api/workspace/ws1.tar.gz"
         assert server._published_ports(
             {"enabled": True, "port": 8765},
             {"enabled": True, "port": 8818},
@@ -852,9 +852,8 @@ def test_super_survives_disconnected_master_diagnostic_pipes():
         import sys
         from ucagent.launcher import entry
 
-        def run(*, cli):
+        def run():
             "Emit diagnostic echoes after the parent has closed both read ends."
-            assert cli is True
             for stream in (sys.stdout, sys.stderr):
                 print('command', file=stream, flush=True)
                 print('stop', file=stream, flush=True)
@@ -1101,7 +1100,7 @@ def test_container_management_settings_are_a_read_only_file(tmp_path, monkeypatc
     project = tmp_path / "project.yaml"
     project.write_text("seed: 1")
     task = {"task_id": prepared["task_id"], "cli_args_structured": {"config_mounts": [str(project)]},
-            "resolved_command": ["python", "ucagent.py", "run", "--standalone", "/task", "--dut", "Adder"],
+            "resolved_command": ["python", "ucagent.py", "run", "/task", "--dut", "Adder"],
             "stdout_log_path": "", "stderr_log_path": ""}
     mounts = server._cluster_mounts(prepared)
     assert (target, target) in mounts

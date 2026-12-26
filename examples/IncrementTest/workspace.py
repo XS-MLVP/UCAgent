@@ -56,7 +56,7 @@ def main(action):
             if (target.is_symlink() or target.parent.is_symlink() or not target.is_file()
                     or target.read_bytes() != source.read_bytes()):
                 raise SystemExit(f"Expected unchanged prepared input {target}. Check the selected revision and path.")
-        return subprocess.call([*command, "run", "--standalone", str(workspace), *flags])
+        return subprocess.call([*command, "resume", "--path", str(workspace), *flags])
 
     if workspace is not None:
         raise SystemExit(f"Task {workspace} already exists. Run make resume_baseline or choose a new name.")

@@ -268,15 +268,16 @@ async def test_mcp_control_result_uses_original_projection_in_messages():
 
 
 @pytest.mark.asyncio
-async def test_explicit_command_keeps_inline_result_format():
+@pytest.mark.parametrize("daemon", [False, True])
+async def test_explicit_command_keeps_inline_result_format(daemon):
     """Operator command responses use the existing console renderer without a modal."""
     from ucagent.interfaces.terminal.presentation import format_data
     from ucagent.interfaces.terminal.tui.widgets.console_input import ConsoleInput
     result = {"status": "ready", "details": ["first line", "second line"]}
     view = View(EventBuffer())
-    def submit_input(line, *, command):
+    def submit_input(line, *, command, foreground):
         """Publish the shared receipt separately from the HTTP acknowledgement."""
-        assert command and line == "status"
+        assert command and line == "status" and foreground is (not daemon)
         view.events.command("status", "/" + line, result)
         return {"status": "accepted"}
 
@@ -285,7 +286,7 @@ async def test_explicit_command_keeps_inline_result_format():
     async with app.run_test(size=(140, 46)) as pilot:
         await pilot.pause(.2)
         page = app.screen
-        await page.on_console_input_command_submitted(ConsoleInput.CommandSubmitted("/status"))
+        await page.on_console_input_command_submitted(ConsoleInput.CommandSubmitted("/status", daemon=daemon))
         console = page.query_one(ConsoleWidget)
         deadline = asyncio.get_running_loop().time() + 2
         while not console._output_log().lines:

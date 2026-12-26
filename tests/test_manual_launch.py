@@ -846,7 +846,7 @@ def test_web_multi_digest_uses_child_default_config(manual, tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize("invalid", [{"task_name": "task-1"}, {"dut_name": "Invalid DUT"},
-                                    {"backend": "missing_backend"}, {"launch_options": '{"no_history":true}'},
+                                    {"backend": "missing_backend"}, {"launch_options": '{"unknown_option":true}'},
                                     {"launch_options": '{"extra_args":"--loop"}'},
                                     {"launch_options": '{"extra_args":["--override","global.agent.cmd_timeout=1"]}'},
                                     {"launch_options": '{"extra_args":["--multi"]}'},
@@ -1649,7 +1649,7 @@ def test_web_skill_directory_in_worker_settings(manual, mode, nested):
 
     for invalid in (settings(folder.parent.parent, True), settings(folder, False),
                     {"launch_options": {"extra_args": ["--skill-path", str(folder)]}},
-                    {"workflow_settings": {"history": {"enabled": False}}}):
+                    {"workflow_settings": {"unknown_section": {"enabled": False}}}):
         response = client.post("/api/launch/preview", json={**fields, **invalid})
         assert response.status_code == 400, response.text
     req = server._manual_launch_request({**fields, **settings(folder, True)})

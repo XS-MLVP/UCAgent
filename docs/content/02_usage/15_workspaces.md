@@ -3,6 +3,8 @@
 
 用 `ucagent run SOURCE` 创建 Single 或 Multi 任务，用 `ucagent resume TASK` 重启已停止的任务。两者均可用 `--root` 指定管理根。管理根还可容纳 Global 会话。命令行相对路径按启动目录解析。
 
+Single 和 Super 任务统一由 Master 管理。自定义 YAML 可以声明 `applications: []` 并直接定义阶段。运行 `ucagent run ./Calculator --config mini.yaml --root output`，首次创建的任务把输入放入 `output/task-1@Calculator@ucagent@yaml/Calculator/`。按项目根目录组织输入的工作流可用 `--prepare '{"project_layout":true}'` 将来源目录内容放在任务根目录。每次 run 新建任务，使用 `ucagent resume task-1 --root output` 保留任务编号并启动新执行。
+
 ```text
 workspace/
   .ucagent/master_db/
@@ -36,14 +38,14 @@ make test_multi_Adder WORKSPACE=workspace TASK_NAME=Adder
 
 续跑示例为 `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--ui tui --loop'`。按实际输出替换完整任务路径。省略模式、应用和配置文件时按任务记录解析。作为输入复制的 `config.yaml` 仍是数据。用 `--config` 显式指定的相对路径按启动目录解析。只有主动指定 `CFG` 或 `APPLICATION` 才会通过 Make 传入相应选择。Single 按需重传后端、输出选项、交互界面、循环、服务和临时覆盖。Super 继承上次有效运行设置，按需指定本次界面和可调参数。已完成的 Super 须在 `ARGS` 中指定起始阶段，例如 `--from-stage 0`。回退指令只对本次执行生效。
 
-新建前运行 `ucagent plan examples/Adder --app toffee-ut:ut --multi`，检查后端、输出目录、Skill 开关、来源摘要、准备参数和配额。续跑前运行 `ucagent plan --standalone workspace/task-1@Adder@toffee-ut@ut --dut Adder --ui tui --no-loop`，核对任务、模式和本次选项。预览不分配编号、不启动服务。`ucagent config explain` 只显示配置和来源。提交时会检查启动条件，派发前会复核输入与配置。
+新建前运行 `ucagent plan examples/Adder --app toffee-ut:ut --multi`，检查后端、输出目录、Skill 开关、来源摘要、准备参数和配额。续跑前运行 `ucagent plan --path workspace/task-1@Adder@toffee-ut@ut --dut Adder --ui tui --no-loop`，核对任务、模式和本次选项。预览不分配编号、不启动服务。`ucagent config explain` 只显示配置和来源。提交时会检查启动条件，派发前会复核输入与配置。
 
-新建任务时，位置参数 `SOURCE` 指定 DUT 来源。也可用 `--standalone PATH --dut NAME` 直接打开已有任务目录，启动时会校验任务身份。
+新建任务时，位置参数 `SOURCE` 指定 DUT 来源。也可用 `resume --path TASK_DIR` 直接打开已有任务目录，启动时会校验任务身份。
 
 ```bash
 ucagent run examples/Adder --app toffee-ut:ut --name smoke --ui tui --mcp full
 ucagent run examples/Adder --app toffee-ut:ut --multi --ui tui
-ucagent run --standalone workspace/task-1@Adder@toffee-ut@ut@smoke --dut Adder --app toffee-ut:ut --ui tui --mcp full
+ucagent resume --path workspace/task-1@Adder@toffee-ut@ut@smoke --dut Adder --app toffee-ut:ut --ui tui --mcp full
 ```
 
 Master 分配任务编号，调用工作流的准备钩子。准备成功后，任务以同一个执行编号自动排队运行。CLI、Web 和 Global 可查询同一记录。重试准备和续跑都保留任务编号，分配新的执行编号。Super 管理 Sub 的工作目录。
@@ -94,7 +96,7 @@ CLI 恢复时默认继承原工作流。Single UT 任务可显式选择 `toffee-
 | `make clean_task-2` | 永久删除编号为 `task-2` 的 Single 或 Super 任务、目录和执行历史。 |
 | `make clean_task-2@AAA@toffee-ut@ut@CCC` | 仅在完整目录名匹配时删除。 |
 | `make clean_cache` | 仅清理仓库开发缓存和构建产物。 |
-| `ucagent clean-workspace --workspace <目录>` | 仅删除指定的已停止工作区。可在仓库外运行，默认目标为当前目录下的 `workspace/`。 |
+| `ucagent clean-workspace PATH` | 删除指定的已停止工作区，必须提供路径。 |
 
 `make clean` 无需确认，会删除管理根内的 Master 数据、Global、全部任务、输入和日志。请先停止所有控制器。工作区被占用时默认拒绝清理。在 Make 命令行显式传入 `FORCE=1` 会跳过整根清理的锁检查，可能导致运行中任务丢失数据。工作区删除失败时不会清理缓存。
 

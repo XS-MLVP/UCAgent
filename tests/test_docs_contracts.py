@@ -26,7 +26,7 @@ def test_documented_shell_commands_parse_with_the_public_cli(tmp_path, monkeypat
     monkeypatch.setenv("HOME", str(tmp_path))
     pages = [*ROOT.glob("README*.md"), *CONTENT.rglob("*.md"), *ROOT.glob("examples/*/README.md"),
              *ROOT.glob("ucagent/applications/*/README.md"), *ROOT.glob("ucagent/applications/*/docs/*.md")]
-    invocation = re.compile(r"\s*(?:\$ )?(?:ucagent|\S+/ucagent|python3? (?:-m ucagent|\S*ucagent\.py)) (.+)")
+    invocation = re.compile(r"\s*(?:\$ )?(?:\w+=\S+\s+)*(?:ucagent|\S+/ucagent|python3? (?:-m ucagent|\S*ucagent\.py)) (.+)")
     commands = set()
     for page in pages:
         source = page.read_text(encoding="utf-8")
@@ -75,7 +75,11 @@ def test_toffeeut_guides_launch_the_workflows_offered_in_the_overview(locale):
         assert f"]({workflow.name}.md)" in overview
         page = (guides / f"{workflow.name}{locale}.md").read_text(encoding="utf-8")
         commands = re.findall(r"^(?:python -m )?ucagent (.+)$", page.replace("\\\n", " "), re.MULTILINE)
-        selections = [get_args(shlex.split(line)).applications for line in commands if "--single" in line or "--multi" in line]
+        launches = [get_args(shlex.split(line)) for line in commands if "--single" in line or "--multi" in line]
+        for launch in launches:
+            if workflow.in_place_for:
+                assert launch.task_path and launch.source is None
+        selections = [launch.applications for launch in launches]
         assert selections, workflow.name
         for selection in selections:
             if selection == [app.name]:

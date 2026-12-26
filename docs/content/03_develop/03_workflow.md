@@ -92,7 +92,7 @@ stage:
 | `skill`、`tools`、`runtime_options` | 工作流能力与运行期开关 |
 | `management` | 工作流目录、任务默认值、启动预设、容量与 Web 启动偏好 |
 | `deployment` | 执行方式、集群、工作区传输与环境变量 |
-| `services`、`ui`、`logging`、`history` | 服务监听、界面、日志和工作区历史 |
+| `services`、`ui`、`logging` | 服务监听、界面和日志 |
 
 `applications` 是启动期应用选择列表，详见[应用选择与组合](09_plugins.md#application-selection)。发行默认值为 `[toffee-ut]`。纯框架运行时，可省略`--app`，在工作区配置或 `--config` 文件中设置 `applications: []`，或传 `--override 'applications=[]'`；通过 CLI 显式指定的应用列表会替换配置文件中的列表。
 
@@ -212,7 +212,7 @@ stage:
 要临时改一个参数，可用 `--override` 指定配置路径。例如，在 `examples/MiniWorkflow/` 中，给[两阶段示例](08_mini_example.md)的第一阶段加上人工审核，启动前先准备好 `output/Calculator/README.md`：
 
 ```bash
-PYTHONPATH=. python3 ../../ucagent.py run --standalone ./output --dut Calculator \
+PYTHONPATH=. python3 ../../ucagent.py run ./Calculator --root ./output \
   --config ./mini.yaml --guide-doc-path ./guide_doc \
   --override 'stage[0].need_human_check=True' --ui tui --loop
 ```

@@ -190,7 +190,7 @@ connect_master_to 127.0.0.1 --id my-agent # 指定 Agent ID
 命令行参数形式（启动 UCAgent 时自动连接）：
 
 ```bash
-ucagent run --standalone output/webapi_Adder/task-1@Adder@toffee-ut@ut --dut Adder --app toffee-ut --ui console --no-loop --override runtime_options.agent_model_enabled=False \
+ucagent resume --path output/webapi_Adder/task-1@Adder@toffee-ut@ut --dut Adder --app toffee-ut --ui console --no-loop --override runtime_options.agent_model_enabled=False \
   --connect-master 192.168.1.10:8800
 ```
 
@@ -227,7 +227,7 @@ Master 服务端会在终端打印带时间戳的运行日志：
 
 ```bash
 # 启动 Agent 并自动开启 CMD API
-ucagent run --standalone output/webapi_Adder/task-1@Adder@toffee-ut@ut --dut Adder --app toffee-ut --ui console --no-loop --override runtime_options.agent_model_enabled=False --cmd-api
+ucagent resume --path output/webapi_Adder/task-1@Adder@toffee-ut@ut --dut Adder --app toffee-ut --ui console --no-loop --override runtime_options.agent_model_enabled=False --cmd-api
 
 # 另一个终端：查询 Mission 进度
 curl http://127.0.0.1:8765/api/mission
@@ -247,7 +247,7 @@ curl -X POST http://127.0.0.1:8765/api/cmd \
 ucagent master --listen 0.0.0.0:8800 --password-file ./master.password --key-file ./registration.key
 
 # 每台验证机用各自准备好的工作区连接 Master；替换地址为机器 A 的实际地址
-ucagent run --standalone output/webapi_Adder/task-1@Adder@toffee-ut@ut --dut Adder --app toffee-ut --ui console --no-loop --override runtime_options.agent_model_enabled=False \
+ucagent resume --path output/webapi_Adder/task-1@Adder@toffee-ut@ut --dut Adder --app toffee-ut --ui console --no-loop --override runtime_options.agent_model_enabled=False \
   --cmd-api --cmd-listen 0.0.0.0:8765 --cmd-password-file ./cmd.password \
   --connect-master 192.168.1.10:8800 --connect-key-file ./registration.key
 
@@ -259,7 +259,7 @@ ucagent run --standalone output/webapi_Adder/task-1@Adder@toffee-ut@ut --dut Add
 
 ```bash
 # 在独立框架实例中自行管理服务
-ucagent run --standalone output/webapi_standalone --dut Adder --override applications=[] --ui console --no-loop --override runtime_options.agent_model_enabled=False \
+ucagent run examples/Adder --root output/webapi_Adder --app toffee-ut:ut --ui console --no-loop --override runtime_options.agent_model_enabled=False \
   --icmd "master_api_start" --icmd "connect_master_to 127.0.0.1"
 
 # 或分两步在 UCAgent 终端输入

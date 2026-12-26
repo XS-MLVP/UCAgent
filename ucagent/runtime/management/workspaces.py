@@ -13,8 +13,6 @@ def prepared_workspace(root, req, ws, *, live_tasks, workspaces):
     preparation = ws.get("workflow_preparation")
     if preparation and (preparation.get("status") != "ready" or preparation.get("workflow") != req.get("workflow")):
         raise ValueError("Workflow workspace preparation is not ready or does not match")
-    if req.get("no_history") or req.get("template_overwrite"):
-        raise ValueError("Original workspace continuation cannot disable history or overwrite templates")
     path = Path(ws["workspace_dir"])
     if path.is_symlink() or path.parent != Path(root) or not path.is_dir():
         raise ValueError("Prepared workflow workspace is missing or relocated")

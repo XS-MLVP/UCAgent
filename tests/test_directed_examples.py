@@ -1,5 +1,6 @@
 """Exercise the example configurations through their real framework entry points."""
 
+import json
 import os
 from pathlib import Path
 import shlex
@@ -269,6 +270,18 @@ def test_builder_starts_and_creates_a_sibling_candidate(tmp_path, isolated_make,
         args = {'build_config_path': 'wfgen/workflow_build.yaml'}
         assert 'WorkflowBuilder completed' in tool.invoke(args)
         assert (tmp_path / 'workflow/config.yaml').is_file()
+        from examples.workflow_builder.tools.workflow_builder.uc_checkers import validate_runtime_contract
+
+        candidate = tmp_path / 'workflow'
+        passed, report = validate_runtime_contract(candidate)
+        assert not passed  # The initial skeleton still lacks the incremental workflow.
+        assert not (candidate / 'config/inc.yaml').exists()
+        assert report['runtime_input_errors'] == []
+        makefile = candidate / 'Makefile'
+        makefile.write_text(makefile.read_text().replace('--root "$(WORKFLOW_WORKSPACE)"', '--root elsewhere', 1))
+        passed, report = validate_runtime_contract(candidate)
+        assert not passed
+        assert [error.split(':')[0] for error in report['runtime_input_errors']] == ['run']
         assert 'PATH-004' in tool.invoke({**args, 'base_dir': '.'})
     finally:
         agent._startup_cleanup.close()
@@ -320,7 +333,9 @@ def test_generated_workflow_launches(tmp_path, isolated_make, monkeypatch, custo
         argv = shlex.split(launch.split(';', 1)[0].split('2>&1', 1)[0])
         if target in ("run", "run_inc", "smoke"):
             assert "ucagent.interfaces.cli.automatic" in result.stdout and argv.pop(0) == "--"
-        assert argv[:5] == ['run', '--standalone', str(workspace), '--dut', 'task']
+        assert argv[:4] == ['run', str(workspace), '--root', str(workspace)]
+        assert argv[argv.index('--dut') + 1] == 'task'
+        assert json.loads(argv[argv.index('--prepare') + 1]) == {'project_layout': True}
         args = get_args(argv)
         assert args.stream_output and args.mcp in (None, "off")
         assert args.mcp_server_port == (5012 if custom else -1)

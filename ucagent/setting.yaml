@@ -14,8 +14,6 @@ ui:
   stream: false
 logging:
   enabled: false
-history:
-  enabled: true
 
 services:
   mcp:

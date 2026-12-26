@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from ucagent.core.plugins import (check_task_workflow, configured_plugin_search_paths,
                                   resolve_application_selection, task_application_selectors)
+from ucagent.core.task.contracts import YAML_WORKFLOW
 from ucagent.launcher.master import ensure_master, management_settings
 from ucagent.launcher.plan import LaunchRequest
 from ucagent.runtime.task_contracts import TaskUnavailable, WorkflowSelection, workflow_mode
@@ -30,13 +31,11 @@ def _local_request(request, args):
     if not request.global_session and any(
             key == "agent_run" or key.startswith("agent_run.") for item in overrides for key in item):
         raise ValueError("agent_run is assigned by Master. Select the workflow with --single or --multi.")
-    if request.emulate_config or request.global_session or request.temporary_prefix:
-        return None
-    if is_workspace_archive_source(opts["workspace"]):
-        return None
     root = workspace_path(opts["workspace"])
     identity = read_workspace_identity(root)
     existing = identity if identity and identity["kind"] == "workflow" else None
+    if existing and request.source:
+        raise ValueError("Select a management root outside the numbered task directory")
     discovery = get_config(opts.get("config_file"), discovery_overrides(opts.get("cfg_override")),
                            str(root), discovery=True)
     discovery.update_template({"WORKSPACE": str(root), "DUT": opts["dut_name"], "OUT": opts.get("output") or ""})
@@ -44,12 +43,23 @@ def _local_request(request, args):
                                            config_file=opts.get("config_file"))
     paths = configured_plugin_search_paths(discovery)
     applications, selected = resolve_application_selection(selectors, search_paths=paths)
-    if selected is None:
-        if request.source is not None or request.preparation is not None:
-            raise ValueError("SOURCE or --prepare requires an application workflow")
-        return None
-    owner, workflow = selected
-    ref = f"{owner.plugin.name}:{workflow.name}"
+    pointer = discovery.get_value("workflow_config_file")
+    if pointer is not None and not selected:
+        applications = list(applications)
+        from ucagent.core.plugins import load_pointer_workflow_plugin
+        from ucagent.util.config import resolve_workflow_pointer_path
+        selected = load_pointer_workflow_plugin(resolve_workflow_pointer_path(pointer), applications)
+        if selected and selected[0] not in applications:
+            applications.append(selected[0])
+    if selected:
+        owner, workflow = selected
+        ref = f"{owner.plugin.name}:{workflow.name}"
+    else:
+        ref = YAML_WORKFLOW
+        if existing and existing["workflow"] != ref:
+            raise ValueError("Selected workflow does not match the task directory")
+        if not discovery._user_config_file:
+            raise ValueError("Supply a workflow YAML file with --config or select an application")
     mode = discovery.get_value("runtime_options.agent_mode", "single")
     selection = WorkflowSelection(mode)
     if existing:
@@ -61,11 +71,18 @@ def _local_request(request, args):
         if request.task_name and request.task_name != existing.get("task_name"):
             raise ValueError("Task name must match the existing task directory")
     else:
-        source = Path(request.source) if request.source else root / opts["dut_name"]
+        if not request.source:
+            raise ValueError("Creating a workflow requires a DUT source directory")
+        if is_workspace_archive_source(request.source):
+            from ucagent.launcher.workspace import _prepare_workspace_archive_source
+            extracted = _prepare_workspace_archive_source(request.source, opts["dut_name"], request.workspace_base)
+            source = Path(extracted) / opts["dut_name"]
+        else:
+            source = Path(request.source)
         if not source.is_dir():
-            raise ValueError("Creating a workflow requires run DUT_DIRECTORY; resume by passing its task directory")
+            raise ValueError("Use run DUT_DIRECTORY or resume --path TASK_DIR for an existing task")
     from ucagent.core.configuration.sources import task_file
-    config = discovery._user_config_file if existing else task_file(discovery, ref, explicit=opts.get("config_file"))
+    config = discovery._user_config_file if existing or not selected else task_file(discovery, ref, explicit=opts.get("config_file"))
     opts["config_file"] = str(Path(config).resolve()) if config else None
     if paths:
         opts["cfg_override"] = [*opts.get("cfg_override", []), {"plugin.search_paths": [str(p) for p in paths]}]
@@ -75,7 +92,8 @@ def _local_request(request, args):
         opts["guide_doc_path"] = [str(Path(path).expanduser().resolve()) for path in opts["guide_doc_path"]]
     sources = [str(Path(item.source).resolve()) if item.python_import_root is not None else item.selector
                for item in applications]
-    selectors = [ref if item.plugin.name == owner.plugin.name else item.plugin.name for item in applications]
+    selectors = [ref if selected and item.plugin.name == owner.plugin.name else item.plugin.name
+                 for item in applications]
     opts.update(applications=selectors)
     launch = replace(request, task_options=opts, applications=selectors, source=None, preparation=None,
                      task_name=None, create_dut=False, create_workspace=False)
@@ -83,12 +101,17 @@ def _local_request(request, args):
     from ucagent.runtime.management.settings import MANAGED_OPTIONS
     # Follow the real include/ref/expand graph, including inherited configuration.
     # Missing variables must remove an unrelated value in a long-running Master.
-    used = {"PATH", "PYTHONPATH", "VIRTUAL_ENV"}
+    used = {"PATH", "PYTHONPATH", "VIRTUAL_ENV", "UCAGENT_OBSERVER_ID"}
     resolve_task_configuration(str(root), opts["dut_name"], opts.get("output"), opts["config_file"],
                                opts["cfg_override"], plugin_selectors=request.plugin_selectors,
                                applications=selectors, used_keys=used, validate_executor=False, dependencies_only=True)
     environment = {key: os.environ.get(key) for key in sorted(used)
                    if key not in {"GLOBAL_MODEL_NAME", "GLOBAL_API_BASE", "GLOBAL_API_KEY"}}
+    if args.append_py_path:
+        roots = [Path(p).expanduser().resolve() for p in args.append_py_path]
+        environment["PYTHONPATH"] = os.pathsep.join(dict.fromkeys([
+            *(str(p.parent if p.is_file() else p) for p in roots),
+            *filter(None, (environment.get("PYTHONPATH") or "").split(os.pathsep))]))
     client = asdict(launch)
     managed = {key: client["task_options"].pop(option, None) for key, option in MANAGED_OPTIONS.items()}
     payload = {**managed, "task_environment": environment, "submission_key": uuid4().hex,
@@ -116,7 +139,7 @@ def _local_request(request, args):
     payload.update(selection.task_fields(), workflow=ref, applications=selectors, application_sources=sources,
                    dut_name=opts["dut_name"], task_name=request.task_name, source_workspace=str(source.resolve()),
                    preparation=request.preparation or {},
-                   plugin=list(request.plugin_selectors or ()), instruction=args.loop_msg or workflow.purpose or ref)
+                   plugin=list(request.plugin_selectors or ()), instruction=args.loop_msg or (workflow.purpose if selected else None) or ref)
     if mode == "multi":
         payload["profile"] = {}
     return root, payload, None, management_settings(request, discovery)
@@ -195,7 +218,7 @@ def _forward_output(client, task, cursor, *, live):
     return cursor
 
 
-def follow(client, task, request):
+def follow(client, task, request, *, args=None):
     """Follow precisely the admitted execution. Losing a connection never submits again."""
     task_id, client_id = task["task_id"], task["client_id"]
     previous = None
@@ -234,6 +257,10 @@ def follow(client, task, request):
                 from ucagent.interfaces.terminal.presentation import task_exit_text
                 print(task_exit_text(task_id, client_id, task, Path(task["workspace_dir"]).parent),
                       file=sys.stderr, flush=True)
+            if (waiting_for_result and not request.completion_nonce and task.get("exit_code") == 0
+                    and task.get("task_outcome") == "cancelled"):
+                # A confirmed manual stop is successful control, never acceptance.
+                return 0
             if error := task.get("error") or task.get("launch_error"):
                 failure = task.get("failure") or {}
                 print(f"{task_id}/{client_id} {failure.get('phase', status)}: {error}", file=sys.stderr)
@@ -247,6 +274,9 @@ def follow(client, task, request):
                         task.get("task_outcome") != "succeeded" or task.get("evidence_status") != "accepted"):
                     print(f"{task_id} was not accepted ({task.get('evidence_status')})", file=sys.stderr)
                     return 1
+                if not code and request.completion_nonce:
+                    from ucagent.runtime.automatic import record_acceptance
+                    record_acceptance(task, args)
                 return 128 - code if code < 0 else code
             return 1
         if open_terminal and live:
@@ -277,8 +307,6 @@ def preview_cli(request, args):
     from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
     from ucagent.runtime.management.service import WorkflowAdmission
     resolved = _local_request(request, args)
-    if resolved is None:
-        raise ValueError("plan requires a direct workflow")
     root, payload, existing, settings = resolved
     current = MasterTaskClient.discover(root)
     if current:
@@ -317,8 +345,6 @@ def preview_cli(request, args):
 def admit_cli(request, args):
     """Return the actual owner and execution admitted for this CLI invocation."""
     resolved = _local_request(request, args)
-    if resolved is None:
-        return None
     root, payload, existing, settings = resolved
     client = ensure_master(root, settings=settings)
     if existing:
@@ -330,13 +356,13 @@ def admit_cli(request, args):
 
 
 def submit_cli(request, args):
-    """Follow an admitted workflow, leaving standalone invocations to the launcher."""
-    admission = admit_cli(request, args)
-    if admission is None:
-        return None
-    client, task = admission
+    """Follow the one execution admitted by Master."""
+    from ucagent.runtime.automatic import automatic_nonce, record_admission
+    request = replace(request, completion_nonce=automatic_nonce())
+    client, task = admit_cli(request, args)
+    record_admission(task, args)
     try:
-        return follow(client, task, request)
+        return follow(client, task, request, args=args)
     except KeyboardInterrupt:
         print(f"Detached. Reattach with ucagent attach --path {shlex.quote(task['workspace_dir'])}", file=sys.stderr)
         return 130

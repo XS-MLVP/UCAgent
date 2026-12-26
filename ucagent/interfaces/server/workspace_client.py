@@ -111,7 +111,7 @@ class WorkspaceClient:
             raise ValueError("Single execution changed. Reattach before sending commands.")
         return True
 
-    def send(self, row, text, *, command, session_id):
+    def send(self, row, text, *, command, session_id, foreground=True):
         """Keep page commands separate from guidance delivered through the Super."""
         if row.get("sub_id"):
             return self.control("guide", row["task_id"], row["client_id"], sub_id=row["sub_id"],
@@ -119,8 +119,8 @@ class WorkspaceClient:
         single = row["agent_role"] == "single"
         line = text if command else ("chat " if single else "workflow_message ") + shlex.quote(text)
         if self._direct_single(row):
-            return self.request("cmd", body={"cmd": line, "session_id": session_id})
-        return self.control("command", row["task_id"], row["client_id"], command=line, session_id=session_id)
+            return self.request("cmd", body={"cmd": line, "session_id": session_id, "foreground": foreground})
+        return self.control("command", row["task_id"], row["client_id"], command=line, session_id=session_id, foreground=foreground)
 
     def recover(self, row, request):
         """Preserve the issue and revision observed by the attached user."""

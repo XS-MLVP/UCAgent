@@ -219,7 +219,7 @@ class CommandRegistry:
             return self.resolve(command).describe()
         return [spec.describe() for spec in sorted(self._specs.values(), key=lambda item: item.name)]
 
-    def execute(self, line: str, session: CommandSession) -> CommandResult | None:
+    def execute(self, line: str, session: CommandSession, *, foreground: bool | None = None) -> CommandResult | None:
         """Parse and dispatch one input; an empty line repeats only by session policy."""
         line = line.strip()
         if not line:
@@ -240,7 +240,7 @@ class CommandRegistry:
                         "terminal_api_status", "connect_master_list", "pwd", "ls", "quit", "stop"}
             if spec.name not in readable:
                 raise ControlError("closing", "Runtime is closing; new mutations are unavailable.")
-        token = COMMAND_ORIGIN.set((session.id, line, session.foreground))
+        token = COMMAND_ORIGIN.set((session.id, line, session.foreground if foreground is None else foreground))
         try:
             if spec.handler is not None:
                 data = spec.handler(**arguments)
@@ -260,7 +260,7 @@ class CommandRegistry:
         session.last_command = line
         return result
 
-    def submit(self, line: str, session: CommandSession) -> CommandResult | None:
+    def submit(self, line: str, session: CommandSession, *, foreground: bool | None = None) -> CommandResult | None:
         """Apply the same nonblocking dispatch policy to every control frontend."""
         command = line.strip() or (session.last_command if session.repeat else "")
         if not command:
@@ -269,7 +269,7 @@ class CommandRegistry:
         spec = self.resolve(name)
         spec.parse(tail[0] if tail else "")
         if spec.owner not in {"services", "stages"} and not spec.blocking:
-            result = self.execute(command, session)
+            result = self.execute(command, session, foreground=foreground)
             host = getattr(self.controller, "host", None)
             if host and session.workspace == Path(host.agent.workspace).resolve() and spec.owner != "view":
                 data = result.data
@@ -277,7 +277,7 @@ class CommandRegistry:
                     host.events.command(spec.name, command, data, session_id=session.id)
             return result
         owner = self.controller._operation_owner()
-        request = replace(session)
+        request = replace(session, foreground=session.foreground if foreground is None else foreground)
         request.cwd = session.cwd
 
         def dispatch(context):
@@ -286,7 +286,7 @@ class CommandRegistry:
             result = self.execute(command, request)
             return result.data if result is not None else None
 
-        token = COMMAND_ORIGIN.set((session.id, command, session.foreground))
+        token = COMMAND_ORIGIN.set((session.id, command, request.foreground))
         try:
             record = owner.submit(spec.name, dispatch, result_kind="command")
         finally:
@@ -567,12 +567,37 @@ def validate_model_startup(cfg, commands, *, automatic, loop=False):
     return requested
 
 
-def validate_backend_services(cfg, model_requested, start_mcp):
+def _task_backend_services(path, environment):
+    """Import an external backend in its worker environment without changing the owner's module cache."""
+    import json
+    import subprocess
+    import sys
+    probe = (
+        "import json, sys\n"
+        "from ucagent.core.backends import resolve_backend_class\n"
+        "backend = resolve_backend_class(sys.argv[1])\n"
+        "print(json.dumps([backend.requires_mcp, backend.capabilities.managed_sessions]))"
+    )
+    try:
+        result = subprocess.run([sys.executable, "-P", "-c", probe, path], env=environment,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, check=True)
+        return json.loads(result.stdout.splitlines()[-1])
+    except (subprocess.SubprocessError, IndexError, ValueError) as error:
+        raise ValueError(f"Cannot load backend {path!r} in the task environment. Check --append-py-path and dependencies.") from error
+
+
+def validate_backend_services(cfg, model_requested, start_mcp, *, environment=None):
     """Check service requirements without opening a backend session or starting a listener."""
     from ucagent.core.backends import get_backend_class
-    backend_class = get_backend_class(cfg)
-    managed = backend_class.capabilities.managed_sessions
-    if model_requested and backend_class.requires_mcp and not start_mcp and not managed:
+    key = cfg.agent.backend.key_name
+    backend = cfg.agent.backend.get_value(key)
+    path = backend.get_value("clss") if backend else None
+    if environment is not None and path and not path.startswith("ucagent."):
+        requires_mcp, managed = _task_backend_services(path, environment)
+    else:
+        backend_class = get_backend_class(cfg)
+        requires_mcp, managed = backend_class.requires_mcp, backend_class.capabilities.managed_sessions
+    if model_requested and requires_mcp and not start_mcp and not managed:
         raise ValueError(f"backend={cfg.agent.backend.key_name!r} requires '--mcp full' or '--mcp restricted': "
                          "command-line backends communicate with UCAgent through MCP; "
                          "enable '--mcp full' for the full configured tool set. Use '--mcp restricted' "

@@ -92,7 +92,7 @@ Within each scope, later layers win. Then apply [role inheritance](../02_usage/1
 | `skill`, `tools`, `runtime_options` | Workflow capabilities and runtime switches |
 | `management` | Workflow catalog, task defaults, profiles, limits and Web launch preferences |
 | `deployment` | Execution modes, cluster settings, workspace transport and environment |
-| `services`, `ui`, `logging`, `history` | Listeners, interface, output logs and workspace history |
+| `services`, `ui`, `logging` | Listeners, interface and output logs |
 
 Later configuration layers replace each list as a whole, including `stage`, `checker`, and `reference_files`. Use `ref` and `expand` below to build a complete list from reusable stages.
 
@@ -212,7 +212,7 @@ Use `BatchTask` to track progress when a stage processes a collection of files o
 For a temporary change, pass a configuration path to `--override`. This example requires approval of the first stage in the [two-stage example](08_mini_example.md). Prepare `output/Calculator/README.md` and run this in `examples/MiniWorkflow/`:
 
 ```bash
-PYTHONPATH=. python3 ../../ucagent.py run --standalone ./output --dut Calculator \
+PYTHONPATH=. python3 ../../ucagent.py run ./Calculator --root ./output \
   --config ./mini.yaml --guide-doc-path ./guide_doc \
   --override 'stage[0].need_human_check=True' --ui tui --loop
 ```

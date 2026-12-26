@@ -225,7 +225,7 @@ def test_real_http_access_records_stay_with_their_runtime(tmp_path):
 
     first, runtime = make_host(tmp_path / "http")
     second, _ = make_host(tmp_path / "other")
-    runtime.agent.cfg.set_value("cmd_api", {"xpra": {}, "waveform_viewers": {}})
+    runtime.agent.cfg.set_value("services.cmd", {"xpra": {}, "waveform_viewers": {}})
     logger = logging.getLogger("uvicorn.access")
     previous_level = logger.level
     logger.setLevel(logging.INFO)

@@ -43,7 +43,8 @@ def _declared_outputs(agent) -> list[str]:
     from ucagent.core.plugins import resolve_workflow_ref
 
     selector = getattr(agent, "workflow_ref", "") or None
-    if not selector:
+    from ucagent.core.task.contracts import YAML_WORKFLOW
+    if not selector or selector == YAML_WORKFLOW:
         return []
     selected = resolve_workflow_ref(getattr(agent, "plugins", ()) or (), selector)
     if selected is None:

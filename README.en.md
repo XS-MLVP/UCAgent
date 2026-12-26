@@ -171,7 +171,7 @@ Single-task and Super/Sub execution views contain:
 - **Messages (right):** The selected Agent's model responses, tool calls, and results.
 - **Console (bottom):** Runtime logs, command output, and a command input field.
 
-Stage colors: the default text color means pending, 🔴 red marks the current stage, 🟢 green means completed, and 🟡 yellow means skipped. A `*` marks an extra check: 🔵 blue for LLM suggestions after failures, 🟢 green for LLM review after passing, and 🔴 red for human review.
+Stage colors: the default text color means pending, 🔴 red marks the current stage, 🟢 green marks earlier stages that were not skipped (check `task_status` for completion and `evidence_status` for acceptance), and 🟡 yellow means skipped. A `*` marks an extra check: 🔵 blue for LLM suggestions after failures, 🟢 green for LLM review after passing, and 🔴 red for human review.
 
 ### Common shortcuts
 

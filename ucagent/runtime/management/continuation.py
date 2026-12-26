@@ -9,6 +9,7 @@ import time
 from typing import Any, Dict, List, Optional
 import uuid
 
+from ucagent.core.task.contracts import YAML_WORKFLOW
 from ucagent.core.task.profiles import WorkflowLaunchProfile
 from ucagent.core.plugins import load_plugin, pinned_application_sources
 from ucagent.runtime.executions import execution_owner, run_directory, saved_snapshot
@@ -27,6 +28,24 @@ def _pid_alive(pid):
     except PermissionError:
         return True
     return True
+
+
+def _yaml_continuation(saved, body):
+    """Retain the task's tools and configuration without replaying a terminal session."""
+    from ucagent.runtime.management.settings import single_overrides
+    launch = copy.deepcopy(saved["client_launch"])
+    # The private control endpoint remains available for an interactive task.
+    # No submitting terminal exists to acknowledge a TUI on a restart by ID.
+    interactive = launch["interface"] != "none"
+    launch.update(interface="console" if interactive else "none", completion_nonce=None,
+                  commands=[], service_commands=[], web_console_session=None)
+    launch["services"] = [s for s in launch["services"] if s in {"mcp", "http"}]
+    options = launch["task_options"]
+    if saved["agent_role"] == "single":
+        changes = single_overrides({**body, "agent_role": "single"})
+        if changes:
+            options["cfg_override"] = [*(options.get("cfg_override") or ()), changes]
+    return launch
 
 
 def continuation_request(admission, body, status, current, original, normalize=None):
@@ -77,6 +96,9 @@ def continuation_request(admission, body, status, current, original, normalize=N
             req.pop("source_config", None)
             req.pop("source_config_files", None)
             req.pop("config_root", None)
+    if not body.get("client_launch") and saved.get("client_launch") and saved.get("workflow") == YAML_WORKFLOW:
+        environment = {**saved.get("task_environment", {}), "UCAGENT_OBSERVER_ID": None}
+        req.update(client_launch=_yaml_continuation(saved, body), task_environment=environment)
     req.update(copy.deepcopy(body))
     if req.get("workflow"):
         admission.check_catalog(req, local_source=bool(req.get("client_launch")))
@@ -91,8 +113,7 @@ def continuation_request(admission, body, status, current, original, normalize=N
     if current is None:
         req = {**identity.get("launch", {}), **req}
         req.setdefault("applications", [identity["workflow"]])
-        if req["applications"]:
-            req.setdefault("workflow", identity["workflow"])
+        req.setdefault("workflow", identity["workflow"])
     req.setdefault("agent_role", workspace_role(identity))
     req.setdefault("task_name", identity.get("task_name"))
     req.setdefault("dut_name", identity.get("dut", "mission"))
@@ -612,7 +633,7 @@ class TaskContinuation:
             load_plugin(selector, check_dependencies=False)
             for selector in [*sources.values(), *req.get("application_sources", [])])}
         return business_configuration_digest(
-            config, override, workspace, workflow.config_file, agent_mode=workflow_mode(req["agent_role"]),
+            config, override, workspace, workflow.config_file if req["applications"] else None, agent_mode=workflow_mode(req["agent_role"]),
             dut_name=req["dut_name"], config_cwd=config_cwd,
             template_context_factory=workflow.template_context_factory, config_applications=providers.values(),
             applications=req["applications"], plugin_selectors=req.get("plugin", []),

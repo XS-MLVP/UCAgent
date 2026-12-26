@@ -27,7 +27,7 @@ UCAgent 内置了常用的 Checker，但在真实项目中往往需要额外的�
 
     ```bash
     workspace=$(mktemp -d)
-    ucagent run --standalone "$workspace" --dut fish --config ./joke.yaml --append-py-path "$PWD" \
+    ucagent run . --root "$workspace" --dut fish --config ./joke.yaml --append-py-path "$PWD" \
       --no-loop --override runtime_options.agent_model_enabled=False --embed-tools off --ui tui --mcp full --mcp-port -1
     ```
 

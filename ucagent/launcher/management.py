@@ -7,6 +7,7 @@ import signal
 import stat
 import sys
 import threading
+import time
 
 from ucagent.core.agent.settings import validate_scopes
 from ucagent.launcher.master import WebPublication, ensure_master, management_root, management_settings
@@ -43,6 +44,8 @@ def management_request(args):
     cfg = get_config(args.config, overrides, str(root), discovery=True)
     cfg.update_template({"WORKSPACE": str(root)})
     validate_scopes(cfg)
+    if cfg.get_value("ui.mode") not in (None, "none", "console", "tui"):
+        raise ValueError("Master ui.mode must be none, console or tui")
     settings = management_settings({"config_file": args.config, "cfg_override": overrides}, cfg, management=True)
     listeners = {}
     for name, key, address, defaults in (("master", "master", args.listen, ("127.0.0.1", 8800)),
@@ -148,6 +151,29 @@ def run_management(request):
     return 0
 
 
+def stop_task_execution(root, task_id, client_id):
+    """Stop one observed execution and wait for Master to confirm process termination."""
+    from ucagent.util.workspace_identity import is_numbered_task_id
+
+    root = Path(root).expanduser().absolute()
+    if not root.is_dir() or root.resolve() != management_root(root):
+        raise ValueError(f"Select an existing management root: {root}")
+    if not is_numbered_task_id(task_id) or not isinstance(client_id, str) or not client_id:
+        raise ValueError("Select a numbered task and its execution ID")
+    client = ensure_master(root)
+    task = client.control_task("stop", task_id, expected_client_id=client_id)
+    deadline = time.monotonic() + 45
+    while True:
+        if task["task_id"] != task_id or task["client_id"] != client_id:
+            raise RuntimeError(f"{task_id} changed execution during shutdown. Inspect its history.")
+        if task["process_status"] in {"stopped", "failed"}:
+            return
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"Master has not confirmed shutdown of {task_id}/{client_id}")
+        time.sleep(.25)
+        task = client.task(task_id)
+
+
 def manage_task(action, root, selector="", *, confirmed=False):
     """Resolve the same management owner for shell, Make and interactive terminal controls."""
     import json
@@ -167,7 +193,7 @@ def manage_task(action, root, selector="", *, confirmed=False):
     if action == "tasks":
         for task in client.tasks():
             print(task["task_id"], task["client_id"], task["status"], task.get("dut_name", ""),
-                  task.get("workflow", ""), ",".join(task["actions"]))
+                  task.get("workflow", ""), "basic_actions=" + ",".join(task["actions"]))
         return 0
     task = client.task(task_id)
     if "@" in selector and Path(task["workspace_dir"]).name != selector:

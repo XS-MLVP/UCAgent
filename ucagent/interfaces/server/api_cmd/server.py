@@ -251,6 +251,7 @@ class ControlApiServer:
         # ── request bodies ─────────────────────────────────────────────
         class CmdBody(BaseModel):
             cmd: str
+            foreground: bool = Field(True, strict=True)
             session_id: str = Field(default_factory=lambda: uuid4().hex)
             cwd: Optional[str] = None
             confirmed: bool = False
@@ -319,7 +320,7 @@ class ControlApiServer:
             from ucagent.interfaces.server.api_cmd.terminal_session import register_terminal_session
             register_terminal_session(app, self, _request_workspace)
 
-        def submit_command(line, session, is_sub):
+        def submit_command(line, session, is_sub, foreground=True):
             """Record synchronous results and return existing IDs for real background operations."""
             from ucagent.runtime.control.controller import ControlError
 
@@ -328,7 +329,7 @@ class ControlApiServer:
                 raise ControlError("unavailable", "Display commands require a local view.")
             if is_sub and spec.name not in {"ls", "cd", "chcwd", "pwd", "help"}:
                 raise HTTPException(403, "This command cannot control the parent from a sub-workspace")
-            result = self.registry.submit(line, session)
+            result = self.registry.submit(line, session, foreground=foreground)
             data = result.data
             if isinstance(data, dict) and isinstance(data.get("id"), str) and "state" in data:
                 try:
@@ -338,7 +339,7 @@ class ControlApiServer:
                         raise
                 # Guidance and other business records can also have id/state fields.
                 # Only an executor-owned record may be advertised as an operation.
-            operation = self.operations.record_result(result.command, data, session_id=session.id, input_line=line)
+            operation = self.operations.record_result(result.command, data, session_id=session.id, input_line=line, foreground=foreground)
             return operation
 
 
@@ -615,7 +616,7 @@ class ControlApiServer:
             if "guide_sub" in request.query_params:
                 live_target(self, {**request.query_params, "actor": request.query_params["guide_sub"]})
             session, is_sub = command_session(request, body.session_id, body.cwd, body.confirmed)
-            operation = submit_command(body.cmd.strip(), session, is_sub)
+            operation = submit_command(body.cmd.strip(), session, is_sub, body.foreground)
             return {"status": "accepted", "operation_id": operation["id"], "session_id": body.session_id, "data": operation}
 
         @app.post("/api/cmds/batch", summary="Submit ordered commands")
@@ -636,18 +637,18 @@ class ControlApiServer:
                 for line in commands:
                     context.checkpoint()
                     try:
-                        child = submit_command(line, session, is_sub)
+                        child = submit_command(line, session, is_sub, body.foreground)
                         child = self.operations.wait_tree(context, child["id"])
                         results.append({"cmd": line, "operation_id": child["id"], "state": child["state"], "error": child["error"]})
                     except (ControlError, HTTPException) as error:
                         detail = error.as_dict() if isinstance(error, ControlError) else {"code": "forbidden", "message": str(error.detail), "details": {}}
-                        child = self.operations.record_result(line, None, error=detail, session_id=session.id)
+                        child = self.operations.record_result(line, None, error=detail, session_id=session.id, foreground=body.foreground)
                         results.append({"cmd": line, "operation_id": child["id"], "state": "failed", "error": detail})
                 if any(row["state"] != "succeeded" for row in results):
                     raise OperationFailure("batch_failed", "One or more commands failed or were cancelled.", results)
                 return results
 
-            token = COMMAND_ORIGIN.set((session.id, "batch", session.foreground))
+            token = COMMAND_ORIGIN.set((session.id, "batch", body.foreground))
             try:
                 operation = self.operations.submit("batch", batch)
             finally:

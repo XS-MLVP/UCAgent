@@ -61,7 +61,7 @@ global_help: ## Show Global launch options
 		'  GLOBAL_APPLICATION    optional application source path or ID' \
 		'  GLOBAL_WORKFLOW       restrict the catalog to one workflow' \
 		'  MAX_PARALLEL_SUBS / GLOBAL_MAX_PARALLEL / GLOBAL_MAX_RUNS  execution limits' \
-		'  GLOBAL_UI             --ui tui (default), --ui console, or empty for headless' \
+		'  GLOBAL_UI             --ui tui (default), --ui console, or --ui none for headless (empty inherits settings)' \
 		'  GLOBAL_OVERRIDES      additional --override arguments' \
 		'  GLOBAL_ARGS           additional UCAgent flags' \
 		'  GLOBAL_MCP_SERVER     optional MCP flags; CLI backends enable MCP automatically' \

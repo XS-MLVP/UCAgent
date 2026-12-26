@@ -40,9 +40,9 @@ output/%/gencov/check_tp_consistency.py: %
 
 .PRECIOUS: output/%/gencov/check_tp_consistency.py
 gencov_%: output/%/gencov/check_tp_consistency.py
-	$(CMD) run --standalone output/ --dut $* --config ./GenCov/gencov.yaml --ui tui --stream --embed-tools off --loop \
+	$(CMD) run "output/$*" --root output --dut $* --config ./GenCov/gencov.yaml --ui tui --stream --embed-tools off --loop \
 	$(ARGS)
 
 gencov_mcp_%: output/%/gencov/check_tp_consistency.py
-	$(CMD) run --standalone output/ --dut $* --config ./GenCov/gencov.yaml --ui tui --mcp restricted --embed-tools off \
+	$(CMD) run "output/$*" --root output --dut $* --config ./GenCov/gencov.yaml --ui tui --mcp restricted --embed-tools off \
 	$(ARGS)

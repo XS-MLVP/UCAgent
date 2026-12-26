@@ -50,15 +50,17 @@ def test_closed_launch_logs_do_not_duplicate_console_warnings(tmp_path, monkeypa
     monkeypatch.setattr(log_util, "__log_logger__", None)
     monkeypatch.setattr(log_util, "__msg_logger__", None)
     monkeypatch.setattr(log_util, "get_log_time_str", lambda: "2026-12-10 12:00:00")
-    request = LaunchRequest(task_options={"workspace": str(tmp_path), "dut_name": "DUT",
+    from master_workspace_fixture import yaml_worker_workspace
+    workspace = yaml_worker_workspace(tmp_path)
+    request = LaunchRequest(task_options={"workspace": str(workspace), "dut_name": "DUT",
         "config_file": str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
         "applications": [], "cfg_override": [{"single.execution.embed_tools": "off"}]}, log=True)
     with ExitStack() as cleanup:
         prepare_launch(request, cleanup=cleanup)
         log_util.warning("before cleanup")
         log_util.msg_msg("saved message")
-    system_path = tmp_path / "log/ucagent-log.log"
-    message_path = tmp_path / "log/ucagent-msg.log"
+    system_path = workspace / "log/ucagent-log.log"
+    message_path = workspace / "log/ucagent-msg.log"
     system_before = system_path.read_text()
     messages_before = message_path.read_text()
     assert "before cleanup" in system_before and "saved message" in messages_before

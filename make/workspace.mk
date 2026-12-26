@@ -10,7 +10,7 @@ OUTPUT ?=
 SRC ?= examples
 LOOP ?= --loop
 # Keep stem-dependent values recursive for each DUT target.
-WORKSPACE_ARGS = run --standalone "$(CWD)/" --dut "$(or $(DUT),$*)" $(if $(filter command line environment override,$(origin CFG)),--config "$(CFG)") $(if $(filter command line environment override,$(origin APPLICATION)),--app "$(APPLICATION)") $(if $(OUTPUT),--output "$(OUTPUT)") $(if $(BACKEND),--backend "$(BACKEND)")
+WORKSPACE_ARGS = resume --path "$(CWD)/" --dut "$(or $(DUT),$*)" $(if $(filter command line environment override,$(origin CFG)),--config "$(CFG)") $(if $(filter command line environment override,$(origin APPLICATION)),--app "$(APPLICATION)") $(if $(OUTPUT),--output "$(OUTPUT)") $(if $(BACKEND),--backend "$(BACKEND)")
 TASK_ARGS = run "$(SRC)/$*" --root "$(WORKSPACE)" --dut "$(or $(DUT),$*)" $(if $(filter command line environment override,$(origin CFG)),--config "$(CFG)") --app "$(APPLICATION)" $(if $(TASK_NAME),--name "$(TASK_NAME)") --prepare '$(subst ','"'"',$(PREPARE_OPTIONS))' $(if $(OUTPUT),--output "$(OUTPUT)") $(if $(BACKEND),--backend "$(BACKEND)")
 TASK_CMD = $(CMD) $(TASK_ARGS)
 

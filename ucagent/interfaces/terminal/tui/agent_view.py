@@ -77,15 +77,15 @@ class SuperAgentView(AgentView):
             self.sub_cursor, self.sub_before = page["cursor"], ""
         self.history = None
 
-    def submit_input(self, text, *, command=False):
+    def submit_input(self, text, *, command=False, foreground=True):
         """Send either an explicit command or operator guidance."""
         row = self.last_snapshot or self.initial_snapshot()
         if row.get("readonly"):
             raise ValueError("This execution is read-only")
         if self.terminal:
             import shlex
-            return self.terminal.execute_line(text if command else "workflow_message " + shlex.quote(text))
-        return self.views.send(row, text, command=command, session_id=self.session_id)
+            return self.terminal.execute_line(text if command else "workflow_message " + shlex.quote(text), foreground=foreground)
+        return self.views.send(row, text, command=command, session_id=self.session_id, foreground=foreground)
 
     def recover(self, snapshot, request):
         """Submit only for the execution observed when the operator opened the form."""
