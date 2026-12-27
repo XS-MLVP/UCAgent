@@ -17,7 +17,8 @@
    所有断言（`ut_check`、`ut_contract_check`、`assert`）都应锚定独立预期或事件前基准值 `pre`、
    同时核验样本集非空/下界并保证激励可区分正误，避免 `len(set(window)) == 1`、`all([])`
    空集合假通过、`assert (cond, "msg")` 元组永真、裸生成器断言、自比较、恒真
-   `ut_contract_check(condition=...)` 与共享可变对象。
+   `ut_contract_check(condition=...)` 与共享可变对象。`condition` 接受 Python `bool` 或 NumPy 布尔标量，不接受数组、容器或计数。
+   用 `obs == expected` 检查独立预期，不能用 `obs == obs`。`0 <= len(samples) <= 4` 能检查上界；要求至少采样一次时，下界应为 1。
 6. 按身份分别记录 offered、accepted、completed、cancelled 和 outstanding。同拍
    先抓取所有相关通道快照，再更新状态；不能因等待一路响应而漏掉其他 fire。
 

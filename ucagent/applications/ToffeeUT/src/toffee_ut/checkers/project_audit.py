@@ -139,9 +139,11 @@ class StageCheckContext:
         if self.phase not in PHASE_MODULE:
             return self.failure("UT_ARTIFACT_INVALID", f"没有名为 {self.phase!r} 的项目检查。",
                                 "从 UTProject(action='audit') 列出的阶段中选择 phase。")
-        # inputs and requirements check the recipe first so omitted build files retain their diagnostics.
+        # Source gates validate selection with the same inventory they use to resolve mappings.
+        # Inputs and requirements check the recipe first so omitted build files retain their diagnostics.
         if self.phase in {"design", "plan", "final"} or (
-                self.phase != "requirements" and PHASE_MODULE[self.phase] in {"specification", "static_rtl"}):
+                self.phase not in {"requirements", "line_map", "specification_review"}
+                and PHASE_MODULE[self.phase] in {"specification", "static_rtl"}):
             if failure := self.selection_failure():
                 return failure
         rule = stage_rule(self.phase)

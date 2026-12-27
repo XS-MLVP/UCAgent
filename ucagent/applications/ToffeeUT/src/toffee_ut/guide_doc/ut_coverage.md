@@ -68,6 +68,8 @@ env 进入这个 `Execution` 后，通过真实事务推进并独立比较输出
 从当前全量 `RunToffee` 结果取 `coverage_reports.functional`，或优先用 `CoverageInfo(metric="functional", view="groups" | "points" | "bins")`（支持 `group`、`item`、`only_unmet`、`offset`/`limit`，默认剥离大体积 `provenance`）分页查看未达目标的覆盖组、覆盖点/交叉与未命中 bin，避免直接用 `ReadTextFile` 整份读取 `functional-coverage.json`。
 默认目标是 100%；任务另有约定时按各组和覆盖项的 `goal` 核对。缺少报告或覆盖组、未达目标、
 报告采集不完整或有非法命中，都不能完成「按功能点补充测试」。综合复核和最终交付按届时最新的有效全量重查。
+`groups` 和 `points` 默认筛选未达标项；`bins` 仍可查看已达标项中未命中的 bin。达到自定义目标不等于每个 bin 都已命中。
+按 `missing_hazards` 中的 ID 核对必测交互的显式关联及实际命中；同一场景的 CK 命中不能代替 Hazard 命中。
 核对 `manifest.json` 的 `functional_groups` 和报告组数。每个有独立确认依据且有 `planned` 单元的 CK 至少需要一项正式关联命中；待确认、仅有缺口或出域的 CK 保留其原有范围，不造命中。正式点或交叉需有普通 bin 达到 `at_least`，指定 bin 时只认该项。`weight=0`、仅有忽略值、默认值、未匹配值或仅设置 `goal=0` 都不能提供命中。汇总命中不能证明某个矩阵单元做过比较。
 若 `artifacts` 没有 `kind: functional`、报告为空或缺组，检查正式组的登记、实际采样和 `capture` 设置。
 若返回 `invalid_collection`，逐组检查 `collection_complete=false` 的采集中断和 `has_illegal=true` 的非法命中。即使百分比是 100%，也要回到原记录区分采集问题、激励越界和真实设计行为。

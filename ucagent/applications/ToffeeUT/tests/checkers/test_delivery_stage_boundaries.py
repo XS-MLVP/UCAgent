@@ -278,6 +278,123 @@ def test_scoped_delivery_still_discloses_absent_static_review(project, checked_e
         assert not replace(ctx, enabled_stages=None).check()['ok']
 
 
+@pytest.mark.parametrize('label, target, code', [
+    ('[设计要求]', 'C1', None),
+    ('[实现事实-待确认]', 'C1', 'UT_SPECIFICATION_BASIS_ESCALATION'),
+    ('[冲突/未知]', 'R1', 'UT_SPECIFICATION_BASIS_ESCALATION'),
+    ('[未知]', 'IGNORE', 'UT_SPECIFICATION_REVIEW_CHECKPOINT_UNLINKED'),
+    ('[设计要求]', None, 'UT_LINE_MAP_INCOMPLETE'),
+    ('[设计要求]', 'stale', 'UT_LINE_MAP_INCOMPLETE'),
+])
+def test_source_verdict_across_entry_points(project, checked_evidence, contract_writer, label, target, code):
+    """An otherwise clean run needs the same independent source through every delivery entry point."""
+    import json
+    from ucagent import Config
+    from toffee_ut.tools import UTProject
+    from toffee_ut.workspace.paths import write_json
+    from toffee_ut.workspace.project_setup import inspect_inputs, scaffold
+    from toffee_ut.workspace.source_review import source_review
+    from toffee_ut.workspace.spec_sources import capture_source_documents, record_source_documents
+
+    root = project / 'ut_project'
+    (project / 'inputs/interface.md').write_text(f'{label} Identity is preserved.\n')
+    inventory = inspect_inputs(project, 'Block', documents=['inputs/interface.md'],
+                               rtl_dirs=['inputs/Block.sv'], mode='provided')
+    write_json(root / 'results/input_inventory.json', inventory)
+    record_source_documents(project, 'Block', 'ut_project',
+                            capture_source_documents(project, 'Block', 'ut_project', inventory=inventory))
+    scaffold(project, 'Block')
+    ctx = StageCheckContext(str(project), 'ut_project', 'Block', 'specification_review',
+                            seed=17, line_coverage_required=False)
+    line_map = root / 'docs/spec/verification/Block-line-map.md'
+    if target is None:
+        line_map.unlink()
+    else:
+        line = {'start': 1, 'end': 1, 'checkpoint': 'C1' if target == 'stale' else target}
+        if target == 'IGNORE':
+            line['reason'] = 'Informative only'
+        contract_writer(line_map, {
+            'kind': 'line_map', 'dut': 'Block', 'sources': [{'path': 'inputs/interface.md', 'lines': [line]}]})
+        if target != 'stale':
+            assert source_review(project, ctx.layout, 'Block', 'line_map', record=True,
+                                 reviewed_sources=['inputs/interface.md'])['completed']
+    contract_writer(root / 'docs/reviews/Block-stage-evidence.md', {
+        'kind': 'stage_evidence', 'dut': 'Block', 'reviews': {'review': {
+            'run': checked_evidence['record']['run'], 'source': 'inputs/interface.md',
+            'observation': 'Identity sampled.', 'next_action': 'Verify the source.'}}})
+    assert ctx.check().get('error_code') == code
+    tool = UTProject(workspace=str(project), project='ut_project', dut='Block', cfg=Config({'write_dirs': ['ut_project']}))
+    result = tool.invoke({'action': 'summary'})
+    data = json.loads((root / SUMMARY_JSON).read_text())
+    assert result['status'] == data['status'] == ('INCOMPLETE' if code else 'PASS')
+    assert data['checkpoints']['C1']['status'] == data['status']
+    if code:
+        assert result['specification_issues'][0]['error_code'] == code
+        assert 'inputs/interface.md' in next(line for line in (root / 'docs/Report.md').read_text().splitlines()
+                                             if line.startswith('- 规格来源：'))
+    for phase, enabled in [('review', {'verification_review_and_summary'}), ('final', {'record_and_report_bugs'})]:
+        gate = replace(ctx, phase=phase, enabled_stages=frozenset(enabled)).check()
+        assert gate.get('error_code') == code, gate
+        assert gate['ok'] == (code is None)
+    assert replace(ctx, phase='final').check()['ok'] == (code is None)
+    if code:
+        case, = checked_evidence['cases']['cases'].values()
+        case['status'] = 'FAIL'
+        case['phases']['call'].update(outcome='failed', comparisons={'M1': 'FAIL'})
+        failed = audit.delivery_data(project, 'Block', 'ut_project')
+        assert failed['status'] == failed['checkpoints']['C1']['status'] == 'FAIL'
+        assert failed['specification_issues'][0]['error_code'] == code
+
+
+def test_all_mapped_sources_and_selected_files_participate_in_delivery(project, checked_evidence, contract_writer):
+    """A second mapped source cannot be hidden by citing only the first or dropping inventory entries."""
+    from ucagent import Config
+    from toffee_ut.tools import UTProject
+    from toffee_ut.workspace.paths import write_json
+    from toffee_ut.workspace.project_setup import inspect_inputs
+    from toffee_ut.workspace.source_review import source_review
+    from toffee_ut.workspace.spec_sources import capture_source_documents, record_source_documents
+
+    root = project / 'ut_project'
+    other = 'inputs/extra.md'
+    (project / other).write_text('[设计要求] Inputs\n[未知] Output identity\n')
+    documents = ['inputs/interface.md', other]
+    inventory = inspect_inputs(project, 'Block', documents=documents, rtl_dirs=['inputs/Block.sv'], mode='provided')
+    path = root / 'results/input_inventory.json'
+    write_json(path, inventory)
+    record_source_documents(project, 'Block', 'ut_project',
+                            capture_source_documents(project, 'Block', 'ut_project', inventory=inventory))
+    contract_writer(root / 'docs/spec/verification/Block-line-map.md', {
+        'kind': 'line_map', 'dut': 'Block', 'sources': [
+            {'path': 'inputs/interface.md', 'lines': [{'start': 1, 'end': 4, 'checkpoint': 'R1'}]},
+            {'path': other, 'lines': [{'start': 1, 'end': 1, 'checkpoint': 'C1'},
+                                      {'start': 2, 'end': 2, 'checkpoint': 'C1'}]}]})
+    ctx = StageCheckContext(str(project), 'ut_project', 'Block', 'specification_review')
+    assert set(source_review(project, ctx.layout, 'Block', 'line_map', record=True)['completed']) == set(documents)
+    tool = UTProject(workspace=str(project), project='ut_project', dut='Block', cfg=Config({
+        'write_dirs': ['ut_project'], 'runtime_options': {'ut_documents': documents}}))
+    result = tool.invoke({'action': 'summary'})
+    assert result['status'] == 'INCOMPLETE'
+    issue, = result['specification_issues']
+    assert issue['error_code'] == ctx.check()['error_code'] == 'UT_SPECIFICATION_BASIS_ESCALATION'
+    assert issue['observed'] == {'source': other, 'line': 2, 'marker': '[未知]', 'target': 'C1', 'requirement': 'R1'}
+    (root / 'docs/spec/verification/Block-line-map.md').write_text('```yaml\nkind: line_map\nsources: [\n```\n')
+    malformed = tool.invoke({'action': 'summary'})
+    assert malformed['status'] == 'INCOMPLETE' and 'UT_LINE_MAP_INCOMPLETE' in malformed['problems']
+    inventory['documents'].clear()
+    write_json(path, inventory)
+    assert ctx.check()['error_code'] == 'UT_INPUT_SELECTION_CHANGED'
+    assert audit.delivery_data(project, 'Block', 'ut_project')['status'] == 'INCOMPLETE'
+    inventory.update(document_paths=[], document_mode='derive')
+    write_json(path, inventory)
+    result = tool.invoke({'action': 'summary'})
+    assert result['status'] == 'INCOMPLETE' and 'UT_INPUT_SELECTION_CHANGED' in result['problems']
+    # A direct caller without configured selectors must still disclose the orphaned confirmed source.
+    data = audit.delivery_data(project, 'Block', 'ut_project')
+    assert data['status'] == data['checkpoints']['C1']['status'] == 'INCOMPLETE'
+    assert data['specification_issues'][0]['observed']['unmapped_confirmed_sources'][0]['requirement'] == 'R1'
+
+
 def test_summary_tool_reports_the_same_gap_and_coverage_policy_as_final(project, checked_evidence, contract_writer):
     """Direct project tools with no override use the recorded run policy and explain INCOMPLETE."""
     from ucagent import Config

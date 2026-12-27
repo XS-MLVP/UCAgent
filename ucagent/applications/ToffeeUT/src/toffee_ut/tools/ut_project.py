@@ -161,11 +161,18 @@ class UTProject(UCTool):
                 return {"ok": True, **data}
             with reader_scope(configured_readers(self.cfg)):
                 data = summarize(self.workspace, self.dut, self.project,
+                                 documents=self.cfg.get_value('runtime_options.ut_documents', None),
+                                 rtl_dirs=self.cfg.get_value('runtime_options.ut_rtl_dirs', None),
+                                 document_mode=self.cfg.get_value('runtime_options.ut_document_mode', None),
                                  line_coverage_required=self.cfg.get_value("runtime_options.ut_line_coverage", None),
                                  thresholds=configured_thresholds(self.cfg), seed=configured_seed(self.cfg))
             return {"ok": True, "status": data["status"], "run": data["run"], "tests": data["tests"],
                     "report": f"{self.project}/docs/Report.md", "machine_report": f"{self.project}/{SUMMARY_JSON}",
                     "problems": data["problems"],
+                    "specification_issues": data["specification_issues"][:12],
+                    "tier_summary": data['tier_summary'],
+                    "missing_hazards": data['functional_coverage']['missing_hazards'][:12],
+                    "missing_hazards_total": len(data['functional_coverage']['missing_hazards']),
                     "issue_problems": data["issue_problems"][:12],
                     "case_counts": data['case_counts'], "progress": data['progress'], "rca_warnings": data['rca_warnings'][:12],
                     "checkpoints_for_review": data['checkpoints_for_review'][:12],

@@ -743,7 +743,7 @@ def _placeholder_lines(tree, patterns):
 _PURE_EXPR_NODES = (
     ast.Name, ast.Attribute, ast.Constant, ast.Subscript, ast.Slice,
     ast.Tuple, ast.List, ast.Set, ast.Dict, ast.UnaryOp, ast.BinOp,
-    ast.Load, ast.unaryop, ast.operator,
+    ast.Load, ast.unaryop, ast.operator, ast.Compare, ast.cmpop, ast.BoolOp, ast.boolop,
 )
 _ASSERT_EXC_NAMES = {"AssertionError", "ScoreboardMismatch", "Exception", "BaseException"}
 _COLLECTION_METHODS = {"append", "extend", "add", "update", "setdefault"}
@@ -876,75 +876,113 @@ def _eval_pure_literal(node):
     return False, None
 
 
-def _is_pure_literal(node):
-    """True when an expression is composed solely of literal values."""
-    ok, _ = _eval_pure_literal(node)
-    return ok
-
-
-def _is_always_truthy(node):
-    """True when an expression statically evaluates to truthy regardless of runtime state."""
-    if isinstance(node, ast.GeneratorExp):
-        return True
-    if isinstance(node, ast.Tuple) and node.elts:
-        return True
-    ok, val = _eval_pure_literal(node)
-    return ok and bool(val)
-
-
-def _is_truthy_non_bool_literal(node):
-    """True for non-bool literals/containers/generators that pass `if not condition` trivially."""
-    if isinstance(node, ast.GeneratorExp):
-        return True
-    if isinstance(node, ast.Tuple) and node.elts:
-        return True
-    ok, val = _eval_pure_literal(node)
-    return ok and type(val) is not bool and bool(val)
-
-
-def _is_or_tautology(node):
-    """True for `a or True`, `a or (b, 'msg')`, or pure `x or not x`."""
-    if not isinstance(node, ast.BoolOp) or not isinstance(node.op, ast.Or):
-        return False
-    positive, negated = set(), set()
-    for part in node.values:
-        if _is_always_truthy(part):
-            return True
-        if isinstance(part, ast.UnaryOp) and isinstance(part.op, ast.Not) and _is_pure_expr(part.operand):
-            negated.add(ast.dump(part.operand, include_attributes=False))
-        elif _is_pure_expr(part):
-            positive.add(ast.dump(part, include_attributes=False))
-    return bool(positive & negated)
-
-
 def _is_len_call(node):
+    """Recognize a direct single-argument length call."""
     return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "len" and len(node.args) == 1
 
 
 def _literal_int(node):
+    """Return an integer literal without treating a boolean as a length bound."""
     ok, val = _eval_pure_literal(node)
     return val if ok and type(val) is int else None
 
 
-def _is_trivial_len_cmp(node):
-    """True for mathematically vacuous length bounds such as len(x) >= 0 or len(x) > -1."""
-    if not isinstance(node, ast.Compare):
-        return False
-    left = node.left
-    for op, right in zip(node.ops, node.comparators):
-        lv, rv = _literal_int(left), _literal_int(right)
-        if _is_len_call(left) and (
-            (isinstance(op, ast.GtE) and rv is not None and rv <= 0)
-            or (isinstance(op, ast.Gt) and rv is not None and rv < 0)
-        ):
-            return True
-        if _is_len_call(right) and (
-            (isinstance(op, ast.LtE) and lv is not None and lv <= 0)
-            or (isinstance(op, ast.Lt) and lv is not None and lv < 0)
-        ):
-            return True
-        left = right
-    return False
+def _boolean_expression(node):
+    """Distinguish a predicate's boolean value from arbitrary truthy/falsy Python operands."""
+    if isinstance(node, ast.BoolOp):
+        return all(_boolean_expression(part) for part in node.values)
+    if isinstance(node, ast.IfExp):
+        return _boolean_expression(node.body) and _boolean_expression(node.orelse)
+    return (isinstance(node, ast.Compare) or isinstance(node, ast.Constant) and type(node.value) is bool
+            or isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not)
+            or isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'bool')
+
+
+def _comparison_truth(left, op, right):
+    """Classify one link of a comparison; None means its result depends on runtime values."""
+    known, value = _eval_pure_literal(ast.Compare(left=left, ops=[op], comparators=[right]))
+    if known:
+        return value, 'always_truthy_constant'
+    if (isinstance(op, (ast.Eq, ast.Is, ast.IsNot, ast.LtE, ast.GtE)) and _is_pure_expr(left)
+            and ast.dump(left) == ast.dump(right)):
+        if not isinstance(op, (ast.Is, ast.IsNot)) or isinstance(left, (ast.Name, ast.Attribute, ast.Subscript)):
+            return not isinstance(op, ast.IsNot), 'self_comparison_assert'
+    if isinstance(op, (ast.Eq, ast.NotEq)) and _boolean_expression(left) and _boolean_expression(right):
+        a, b = _predicate_truth(left)[0], _predicate_truth(right)[0]
+        if a is not None and b is not None:
+            return (a == b) if isinstance(op, ast.Eq) else (a != b), 'always_truthy_constant'
+    if _is_len_call(right):
+        left, right = right, left
+        op = {ast.Lt: ast.Gt, ast.LtE: ast.GtE, ast.Gt: ast.Lt, ast.GtE: ast.LtE}.get(type(op), type(op))()
+    if _is_len_call(left) and (bound := _literal_int(right)) is not None:
+        if bound < 0 or (bound == 0 and isinstance(op, (ast.GtE, ast.Lt))):
+            if isinstance(op, (ast.GtE, ast.Gt, ast.NotEq)):
+                return True, 'trivial_len_assert'
+            if isinstance(op, (ast.Lt, ast.LtE, ast.Eq)):
+                return False, 'trivial_len_assert'
+    return None, None
+
+
+def _predicate_truth(node):
+    """Infer the truth of a whole predicate, preserving unknowns and never executing user code."""
+    if isinstance(node, ast.Call) and _boolean_expression(node) and len(node.args) == 1 and not node.keywords:
+        return _predicate_truth(node.args[0])
+    if isinstance(node, ast.IfExp):
+        condition, _ = _predicate_truth(node.test)
+        if condition is not None:
+            return _predicate_truth(node.body if condition else node.orelse)
+        yes, no = _predicate_truth(node.body)[0], _predicate_truth(node.orelse)[0]
+        return (yes, 'always_truthy_constant') if yes is not None and yes == no else (None, None)
+    if isinstance(node, ast.Compare):
+        # A chain is a conjunction: one redundant bound cannot invalidate a useful upper bound.
+        left, reason = node.left, 'always_truthy_constant'
+        for op, right in zip(node.ops, node.comparators):
+            truth, kind = _comparison_truth(left, op, right)
+            if truth is False:
+                return False, kind
+            if truth is None:
+                reason = None
+            elif reason == 'always_truthy_constant':
+                reason = kind
+            left = right
+        return (True, reason) if reason else (None, None)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        truth, _ = _predicate_truth(node.operand)
+        return (not truth, 'always_truthy_constant') if truth is not None else (None, None)
+    if isinstance(node, ast.BoolOp):
+        decisive = isinstance(node.op, ast.Or)
+        reason = 'bool_or_tautology' if decisive else 'always_truthy_constant'
+        positive, negative = set(), set()
+        unknown = False
+        for part in node.values:
+            truth, _ = _predicate_truth(part)
+            if truth is decisive:
+                return decisive, reason
+            if truth is None:
+                unknown = True
+                negated = isinstance(part, ast.UnaryOp) and isinstance(part.op, ast.Not)
+                operand = part.operand if negated else part
+                if _is_pure_expr(operand):
+                    (negative if negated else positive).add(ast.dump(operand))
+        if positive & negative:
+            return decisive, reason
+        return (None, None) if unknown else (not decisive, reason)
+    if isinstance(node, ast.GeneratorExp):
+        return True, 'generator_assert'
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)) and any(not isinstance(x, ast.Starred) for x in node.elts):
+        return True, 'tuple_assert' if isinstance(node, ast.Tuple) else 'always_truthy_constant'
+    known, value = _eval_pure_literal(node)
+    return (bool(value), 'always_truthy_constant') if known else (None, None)
+
+
+_TAUTOLOGY_MESSAGES = {
+    'tuple_assert': 'assert (cond, msg) 元组在 Python 中恒为 True；去掉外层括号改为 assert cond, msg。',
+    'generator_assert': '生成器对象恒为 True；改为检查样本非空及逐项结果。',
+    'always_truthy_constant': '恒真断言无法验证 DUT 行为；改为比较独立 expected 与实际观察值。',
+    'bool_or_tautology': '整个 or 表达式恒为 True；移除恒真分支。',
+    'trivial_len_assert': '长度条件恒为 True；改为检查具体期望长度或非空下界。',
+    'self_comparison_assert': '断言是自比较；请与独立 expected 或事件前基准值 pre 比较，NaN 检查请用 math.isnan。',
+}
 
 
 def _is_set_expr(node, set_vars):
@@ -1144,6 +1182,7 @@ def _scan_function_assertions(qname, func_node):
                 set_vars.update(t.id for t in targets if isinstance(t, ast.Name))
 
     def add(line, kind, blocking, message, *, functional_only=False):
+        """Record the original location and whether a self-test may use the pattern."""
         issues.append({
             "test": qname,
             "line": line,
@@ -1154,6 +1193,7 @@ def _scan_function_assertions(qname, func_node):
         })
 
     def check_all_in_expr(expr, inherited_guards):
+        """Warn when all() can succeed without sampling an element."""
         local_guards = inherited_guards | _nonempty_guard_dumps(expr)
         if isinstance(expr, ast.BoolOp) and isinstance(expr.op, ast.And):
             for part in expr.values:
@@ -1176,28 +1216,12 @@ def _scan_function_assertions(qname, func_node):
                 check_all_in_expr(child, local_guards)
 
     def walk_stmt(stmt, loop_depth, if_guards):
+        """Inspect assertions and calls in their guarding and exception-handling context."""
         if isinstance(stmt, ast.Assert):
             test = stmt.test
-            if isinstance(test, ast.Tuple) and test.elts:
-                add(stmt.lineno, "tuple_assert", True, "assert (cond, msg) 元组在 Python 中恒为 True；去掉外层括号改为 assert cond, msg。")
-            elif isinstance(test, ast.GeneratorExp):
-                add(stmt.lineno, "generator_assert", True, "assert (x for x in xs) 生成器对象恒为 True；改为 assert bool(xs) and all(...)。")
-            elif _is_always_truthy(test):
-                add(stmt.lineno, "always_truthy_constant", True, "恒真常量断言无法验证 DUT 行为；改为比较独立 expected 与实际观察值。")
-            elif _is_or_tautology(test):
-                add(stmt.lineno, "bool_or_tautology", True, "assert ... or True（或 x or not x）构成永真式；移除恒真分支。")
-            elif _is_trivial_len_cmp(test):
-                add(stmt.lineno, "trivial_len_assert", True, "len(x) >= 0 / > -1 恒为 True；改为检查具体期望长度或非空下界。")
-            elif isinstance(test, ast.Compare):
-                left = test.left
-                for op, right in zip(test.ops, test.comparators):
-                    if (isinstance(op, (ast.Eq, ast.Is, ast.LtE, ast.GtE))
-                            and _is_pure_expr(left) and _is_pure_expr(right)
-                            and ast.dump(left, include_attributes=False) == ast.dump(right, include_attributes=False)):
-                        add(stmt.lineno, "self_comparison_assert", True,
-                            "断言左右为完全相同的纯表达式（自比较）；改为与独立 expected 或事件前基准值 pre 比较（非 NaN 检查请用 math.isnan）。")
-                        break
-                    left = right
+            truth, kind = _predicate_truth(test)
+            if truth is True:
+                add(stmt.lineno, kind, True, _TAUTOLOGY_MESSAGES[kind])
             check_all_in_expr(test, if_guards)
         elif isinstance(stmt, ast.If):
             branch_guards = if_guards | _nonempty_guard_dumps(stmt.test)
@@ -1248,13 +1272,16 @@ def _scan_function_assertions(qname, func_node):
                     exp, act = kw.get("expected"), kw.get("actual")
                     if exp is not None and act is not None:
                         same = ast.dump(exp, include_attributes=False) == ast.dump(act, include_attributes=False)
-                        if _is_pure_literal(exp) and _is_pure_literal(act):
+                        if _eval_pure_literal(exp)[0] and _eval_pure_literal(act)[0]:
                             add(node.lineno, "ut_check_literal_pair", True,
                                 "ut_check 的 expected 与 actual 均为常量字面量，未比较任何 DUT 观察值。",
                                 functional_only=True)
                         elif same and _is_pure_expr(exp):
                             add(node.lineno, "ut_check_self_compare", True,
                                 "ut_check 的 expected 与 actual 为完全相同的纯表达式（自比较）；expected 必须来自独立模型或规格。")
+                        elif _comparison_truth(exp, ast.Eq(), act)[0] is True:
+                            add(node.lineno, 'ut_check_constant_predicate', True,
+                                'ut_check 比较的是恒等的条件；请用独立预期检查实际观察值。', functional_only=True)
                         elif same:
                             add(node.lineno, "ut_check_identical_expr", False,
                                 "ut_check 的 expected 与 actual 表达式相同；请确认不是同源/自比较。")
@@ -1264,12 +1291,15 @@ def _scan_function_assertions(qname, func_node):
                     kw = {k.arg: k.value for k in node.keywords if k.arg}
                     cond = kw.get("condition")
                     if cond is not None:
-                        if _is_truthy_non_bool_literal(cond):
-                            add(node.lineno, "ut_contract_check_truthy_non_bool", True,
-                                "ut_contract_check 的 condition 是恒真的非布尔字面量/容器/元组/生成器，无法发现契约违约；请传入布尔表达式。")
-                        elif _is_always_truthy(cond) or _is_or_tautology(cond) or _is_trivial_len_cmp(cond):
+                        known, value = _eval_pure_literal(cond)
+                        if ((known and type(value) is not bool) or isinstance(cond, (
+                                ast.List, ast.Tuple, ast.Dict, ast.Set, ast.GeneratorExp, ast.ListComp, ast.SetComp,
+                                ast.DictComp, ast.Lambda, ast.JoinedStr))):
+                            kind = 'ut_contract_check_truthy_non_bool' if not known or value else 'ut_contract_check_non_bool'
+                            add(node.lineno, kind, True, 'ut_contract_check 的 condition 必须是布尔值，不能传入容器、生成器或非布尔字面量。')
+                        elif _predicate_truth(cond)[0] is True:
                             add(node.lineno, "ut_contract_check_constant_condition", True,
-                                "ut_contract_check 的 condition 是恒真常量或永真式，未检查真实 DUT 状态。",
+                                "ut_contract_check 的 condition 恒真或自比较；请与独立预期或事件前基准值比较。",
                                 functional_only=True)
                         else:
                             check_all_in_expr(cond, if_guards)

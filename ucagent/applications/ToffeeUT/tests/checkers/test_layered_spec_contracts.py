@@ -34,6 +34,16 @@ def _write_separated_specs(project, contract_writer, design, plan):
     contract_writer(project / "ut_project/docs/spec/verification/Block.md", plan)
 
 
+def _review_push_source(project, contract_writer):
+    """Give the synthetic push contract an actual, accepted source mapping before delivery."""
+    end = len((project / 'inputs/interface.md').read_text().splitlines())
+    contract_writer(project / 'ut_project/docs/spec/verification/Block-line-map.md', {
+        'kind': 'line_map', 'dut': 'Block', 'sources': [{'path': 'inputs/interface.md', 'lines': [
+            {'start': 1, 'end': end, 'checkpoint': 'OP-PUSH'}]}]})
+    layout = StageCheckContext(str(project), 'ut_project', 'Block', 'line_map').layout
+    assert source_review(project, layout, 'Block', 'line_map', record=True)['completed'] == ['inputs/interface.md']
+
+
 def _complete_op(op_id="OP-PUSH", req="R1", **extra):
     """Build a valid 7-element Design Spec operation card."""
     return {
@@ -287,7 +297,7 @@ def test_static_events_api_alignment_and_hazard_coverage_checks(project, contrac
     ok_api = _check(project, "api")
     assert ok_api["ok"] and ok_api["operations_declared"] == 1
 
-    # Hazard coverage: CK-PUSH covered satisfies HZ-RW; direct [HZ-RW] tag also recognized.
+    # The same point may explicitly cover both the CK and its Hazard.
     cov_file = root / "testbenches/block/coverage.py"
     cov_file.write_text(
         'from toffee import Bin, CoverGroupDef, CoverPointDef\n'
@@ -303,6 +313,7 @@ def test_static_events_api_alignment_and_hazard_coverage_checks(project, contrac
     )
     bad_cov = _check(project, "coverage_points")
     assert not bad_cov["ok"] and bad_cov["error_code"] == "UT_COVERAGE_CHECKPOINTS_MISSING"
+    assert bad_cov['observed']['missing_hazards'] == ['HZ-RW']
 
 
 def test_allowed_freedom_non_blocking_and_spec_ledger_does_not_stale_source_after(project, contract_writer):
@@ -314,6 +325,7 @@ def test_allowed_freedom_non_blocking_and_spec_ledger_does_not_stale_source_afte
     write_json(root / "results/input_inventory.json",
                inspect_inputs(project, "Block", documents=["inputs/interface.md"],
                               rtl_dirs=["inputs/Block.sv"], mode="provided"))
+    _review_push_source(project, contract_writer)
     contract_writer(root / "docs/reviews/Block-static-review.md", {
         "kind": "static_review", "dut": "Block", "candidates": [],
         "sources": [{"path": "inputs/Block.sv", "review": "No defect in fixture"}]})
@@ -388,6 +400,7 @@ def test_contract_checks_block_missing_invariant_or_guarantee_but_not_missing_as
     write_json(root / "results/input_inventory.json",
                inspect_inputs(project, "Block", documents=["inputs/interface.md"],
                               rtl_dirs=["inputs/Block.sv"], mode="provided"))
+    _review_push_source(project, contract_writer)
     contract_writer(root / "docs/reviews/Block-static-review.md", {
         "kind": "static_review", "dut": "Block", "candidates": [],
         "sources": [{"path": "inputs/Block.sv", "review": "No defect"}]})
@@ -1080,6 +1093,7 @@ def test_uncertain_required_contract_check_blocks_delivery(project, contract_wri
     write_json(root / "results/input_inventory.json",
                inspect_inputs(project, "Block", documents=["inputs/interface.md"],
                               rtl_dirs=["inputs/Block.sv"], mode="provided"))
+    _review_push_source(project, contract_writer)
     contract_writer(root / "docs/reviews/Block-static-review.md", {
         "kind": "static_review", "dut": "Block", "candidates": [],
         "sources": [{"path": "inputs/Block.sv", "review": "No defect"}]})
@@ -1185,6 +1199,7 @@ def test_unified_hazard_resolution_and_stale_interactions_when_candidates_empty(
     write_json(root / "results/input_inventory.json",
                inspect_inputs(project, "Block", documents=["inputs/interface.md"],
                               rtl_dirs=["inputs/Block.sv"], mode="provided"))
+    _review_push_source(project, contract_writer)
     contract_writer(root / "docs/reviews/Block-static-review.md", {
         "kind": "static_review", "dut": "Block", "candidates": [],
         "sources": [{"path": "inputs/Block.sv", "review": "No defect"}]})
@@ -1210,3 +1225,15 @@ def test_unified_hazard_resolution_and_stale_interactions_when_candidates_empty(
     assert data["functional_coverage"]["covered"] is False
     assert data["hazard_summary"] == [{"id": "HZ-RW", "status": "active", "cells": 1}]
     assert data["status"] == "INCOMPLETE"
+    assert not data['specification_issues'] and not data['functional_coverage']['missing_checkpoints']
+    for phase in ('refine_tests', 'review', 'final'):
+        problem = coverage_model.functional_coverage_blocker(data, 'ut_project', phase)
+        assert problem['error_code'] == 'UT_FUNCTIONAL_COVERAGE_INCOMPLETE'
+        assert problem['observed']['missing_hazards'] == ['HZ-RW'] and 'HZ-RW' in problem['error']
+        assert problem['observed']['missing_hazards_total'] == 1
+    assert '未命中的必测 Hazard: HZ-RW' in render_summary(data)
+    from toffee_ut.tools import UTProject
+
+    tool = UTProject(workspace=str(project), project='ut_project', dut='Block', cfg=Config({'write_dirs': ['ut_project']}))
+    result = tool.invoke({'action': 'summary'})
+    assert result['missing_hazards'] == ['HZ-RW'] and result['missing_hazards_total'] == 1

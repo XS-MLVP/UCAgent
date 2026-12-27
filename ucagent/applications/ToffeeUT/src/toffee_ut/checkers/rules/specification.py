@@ -4,12 +4,6 @@ Checks of maintained contracts can establish traceability. They do not establish
 the requirements cover every behavior or that a scenario ran on the DUT.
 """
 
-from io import StringIO
-import json
-from pathlib import Path
-
-from ...workspace.paths import local_path
-from ...workspace.pdf_documents import validate_pdfs
 from ...workspace.project_setup import line_map_documents, original_documents
 from ...workspace.specifications import (
     CHANNEL_CONTRACT_FIELDS,
@@ -27,21 +21,7 @@ from ...workspace.specifications import (
     resolve_checkpoints,
     validate_design_extensions,
 )
-from ...workspace.source_review import source_review
-
-
-_PENDING_TEXT_MARKERS = ("[实现事实-待确认]", "[冲突/未知]", "[冲突]", "[未知]")
-_AUTHORITATIVE_TEXT_MARKERS = ("[设计要求]", "[明确允许的自由]")
-
-
-def _pending_label_on_line(line):
-    """Flag lines that explicitly mark unconfirmed/conflicting facts unless they are taxonomy legend lines."""
-    if all(marker in line for marker in _AUTHORITATIVE_TEXT_MARKERS):
-        return None
-    for marker in _PENDING_TEXT_MARKERS:
-        if marker in line:
-            return marker
-    return None
+from ...workspace.source_review import reviewed_line_map, specification_inventory, specification_sources
 
 
 def _group_failure(ctx, requirements):
@@ -134,144 +114,6 @@ def _checkpoint_failure(ctx):
             f"在 {spec_path} 中为每条剩余要求设计一个检查点，再重新检查。",
             observed={"uncovered_requirements": missing[:12]})
     return points, owner, None
-
-
-def _inventory(ctx):
-    """Return the current input inventory or the failure that prevents source review."""
-    rel = "results/input_inventory.json"
-    path = ctx.root / rel
-    if not path.is_file():
-        return None, ctx.failure(
-            "UT_INPUT_INVENTORY_MISSING",
-            f"缺少输入清单 {rel}；没有清单就无法确认哪些文件属于本任务，来源审阅可能引用本任务之外的文件。",
-            "先调用 UTProject(action='inspect') 盘点输入，再检查来源关联。",
-            artifact=rel)
-    value = json.loads(path.read_text())
-    if not isinstance(value, dict) or (value.get("dut"), value.get("project")) != (ctx.dut, ctx.project):
-        return None, ctx.failure(
-            "UT_INPUT_INVENTORY_MISMATCH",
-            f"输入清单 {rel} 记录的 DUT 或工程与当前检查不一致（当前为 {ctx.dut}/{ctx.project}）；继续使用会把"
-            "他人的文件当成本任务的来源，审阅结论无法归到本设计。",
-            f"对 DUT {ctx.dut} 调用 UTProject(action='inspect') 重新生成清单。",
-            artifact=rel)
-    if not isinstance(value.get("documents"), dict) or not isinstance(value.get("rtl"), dict):
-        return None, ctx.failure(
-            "UT_INPUT_INVENTORY_INVALID",
-            f"输入清单 {rel} 没有以对象形式记录 documents 和 rtl 路径，无法确定来源审阅的范围。",
-            "重新调用 UTProject(action='inspect')，生成同时包含 documents 和 rtl 的清单。",
-            artifact=rel)
-    validate_pdfs(ctx.workspace, value)
-    return value, None
-
-
-def _mapping(ctx, checkpoints):
-    """Return the current line-map review and a failure when it is incomplete."""
-    review = source_review(ctx.workspace, ctx.layout, ctx.dut, "line_map", checkpoints=checkpoints)
-    missing = sorted(set(review["paths"]) - set(review["completed"]))
-    if missing:
-        issue = next(iter(review["issues"].values()), "")
-        return review, ctx.failure(
-            "UT_LINE_MAP_INCOMPLETE",
-            f"行映射阶段还没有这些来源的当前 Check 记录：{missing[:12]}。{issue}".rstrip(),
-            "用 Status 确认 functional_line_mapping_gap_analysis 的索引；若已进入后续阶段，用 GoToStage 返回行映射阶段。"
-            f"按 guide_doc/ut_stages.md 在 docs/spec/verification/{ctx.dut}-line-map.md 为非空行标注检查点或附理由的 IGNORE。"
-            "在行映射阶段调用 Check，来源变更时重审后按提示提交 reviewed_sources。",
-            artifact=f"docs/spec/verification/{ctx.dut}-line-map.md",
-            observed={"unmapped_sources": missing[:12]},
-            expected="A current, nonoverlapping mapping for every inventoried text source")
-    return review, None
-
-
-def _associations(ctx, documents, inventory, review, points):
-    """Return verifiable source/anchor associations, anti-escalation checks and residual scope."""
-    mapped, ignored = {}, []
-    if review is not None:
-        for row in review["document"].get("sources", []):
-            path = row.get("path")
-            # Match the same physical input as the confirmed-source check, even through an alias.
-            links = mapped.setdefault(local_path(ctx.workspace, path).resolve(), [])
-            for segment in row.get("lines", []):
-                if segment.get("checkpoint") == "IGNORE":
-                    ignored.append({"source": path, "start": segment.get("start"),
-                                    "end": segment.get("end"), "reason": segment.get("reason")})
-                else:
-                    links.append((segment.get("checkpoint"), path, segment.get("start"), segment.get("end")))
-    if review is not None:
-        for pdf, entry in inventory.get("pdf_text", {}).items():
-            text_key = local_path(ctx.workspace, entry["text"]).resolve()
-            if text_key in mapped:
-                mapped[local_path(ctx.workspace, pdf).resolve()] = mapped[text_key]
-    anchor_map = design_anchor_map(ctx.design)
-    line_cache = {}
-    pending_requirements, allowed_freedom_requirements, unmapped_confirmed = [], [], []
-    for identifier, requirement in ctx.requirements.items():
-        basis = requirement.get("basis")
-        source = str(requirement.get("source", "")).split("#", 1)[0]
-        if basis != "confirmed":
-            pending_requirements.append({"requirement": identifier, "basis": basis,
-                                         **({"epistemic": requirement["epistemic"]} if requirement.get("epistemic") else {}),
-                                         "next_action": requirement.get("next_action")})
-            continue
-        if requirement.get("epistemic") == "allowed-freedom":
-            allowed_freedom_requirements.append({
-                "requirement": identifier, "source": requirement.get("source"),
-                **({k: requirement[k] for k in ("allowed_set", "latency_window") if k in requirement}),
-            })
-        segments = mapped.get(local_path(ctx.workspace, source).resolve())
-        if segments is None:
-            unmapped_confirmed.append({"requirement": identifier, "source": requirement.get("source")})
-            continue
-        accepted = ({identifier}
-                    | {row["id"] for row in points if row["requirement"] == identifier}
-                    | {anchor for anchor, reqs in anchor_map.items() if identifier in reqs})
-        matched = [seg for seg in segments if seg[0] in accepted]
-        if not matched:
-            return None, ctx.failure(
-                "UT_SPECIFICATION_REVIEW_CHECKPOINT_UNLINKED",
-                f"已确认要求 {identifier} 在 {source} 中没有任何一行映射到它自身、其检查点或关联设计锚点。",
-                f"在 docs/spec/verification/{ctx.dut}-line-map.md 中把 {source} 的对应行映射到 {identifier}、"
-                "其检查点或关联设计锚点；格式见 guide_doc/ut_stages.md。",
-                artifact=f"docs/spec/verification/{ctx.dut}-line-map.md",
-                observed={"requirement": identifier, "source": source},
-                expected="A line-map segment linking the confirmed requirement, its checkpoint or anchor")
-        for target_id, mapped_path, start, end in matched:
-            if mapped_path not in line_cache:
-                raw = local_path(ctx.workspace, mapped_path).read_bytes()
-                line_cache[mapped_path] = StringIO(raw.decode("utf-8"), newline=None).readlines()
-            lines = line_cache[mapped_path]
-            for lineno in range(start, end + 1):
-                if marker := _pending_label_on_line(lines[lineno - 1]):
-                    return None, ctx.failure(
-                        "UT_SPECIFICATION_BASIS_ESCALATION",
-                        f"已确认要求 {identifier} 映射的原文行 {mapped_path}:{lineno}（目标 {target_id}）"
-                        f"含有未确认标签 {marker}，不得升格为 basis=confirmed。",
-                        f"对照 {mapped_path}:{lineno} 将 {identifier} 改为 basis=inferred/open 及对应 epistemic 标签并补充 next_action，"
-                        "或确认独立规范定稿后再更新来源。",
-                        artifact=ctx.layout["design_spec"],
-                        observed={"requirement": identifier, "source": mapped_path,
-                                  "line": lineno, "target": target_id, "marker": marker},
-                        expected="Confirmed requirements must not cite lines tagged pending/conflict/unknown")
-    pending_groups = []
-    for group in ctx.design["behavior_groups"]:
-        source = Path(group['source'].split('#', 1)[0]).as_posix()
-        if source in documents:
-            continue
-        pending_groups.append({"group": group["id"], "source": group.get("source"),
-                               "reason": "RTL source" if source in inventory["rtl"]
-                               else "Not an inventoried document"})
-    evidence = {
-        "pending_requirements": pending_requirements[:12],
-        "pending_requirement_count": len(pending_requirements),
-        "allowed_freedom_requirements": allowed_freedom_requirements[:12],
-        "allowed_freedom_requirement_count": len(allowed_freedom_requirements),
-        "pending_group_sources": pending_groups[:12],
-        "pending_group_source_count": len(pending_groups),
-        "ignored_line_map_segments": ignored[:12],
-        "ignored_line_map_segment_count": len(ignored),
-        "unmapped_confirmed_sources": unmapped_confirmed[:12],
-        "unmapped_confirmed_source_count": len(unmapped_confirmed),
-    }
-    return evidence, None
 
 
 def requirements(ctx):
@@ -382,9 +224,10 @@ def checkpoints(ctx):
 
 def line_map(ctx):
     """Check inventoried text sources, then design/checkpoint anchors and their physical mapping."""
-    inventory, failure = _inventory(ctx)
+    inventory, failure = specification_inventory(ctx.workspace, ctx.project, ctx.dut, documents=ctx.documents,
+                                               rtl_dirs=ctx.rtl_dirs, document_mode=ctx.document_mode)
     if failure:
-        return failure
+        return ctx.failure(**failure)
     documents = original_documents(ctx.workspace, ctx.layout, inventory["documents"])
     if not line_map_documents(documents, inventory):
         return ctx.failure(
@@ -397,20 +240,19 @@ def line_map(ctx):
     points, _, failure = _checkpoint_failure(ctx)
     if failure:
         return failure
-    review, failure = _mapping(ctx, line_map_targets(ctx.design, points))
+    review, failure = reviewed_line_map(ctx.workspace, ctx.layout, ctx.dut, inventory, line_map_targets(ctx.design, points))
     if failure:
-        return failure
+        return ctx.failure(**failure)
     return ctx.success(line_map=f"docs/spec/verification/{ctx.dut}-line-map.md",
                        sources=len(review["paths"]), mapped=len(review["completed"]))
 
 
 def specification_review(ctx):
     """Verify design structure, source associations and the applicable physical mapping."""
-    inventory, failure = _inventory(ctx)
+    inventory, failure = specification_inventory(ctx.workspace, ctx.project, ctx.dut, documents=ctx.documents,
+                                               rtl_dirs=ctx.rtl_dirs, document_mode=ctx.document_mode)
     if failure:
-        return failure
-    documents = original_documents(ctx.workspace, ctx.layout, inventory["documents"])
-    needs_mapping = bool(line_map_documents(documents, inventory))
+        return ctx.failure(**failure)
     if failure := _group_failure(ctx, ctx.requirements):
         return failure
     validate_design_extensions(ctx.design, ctx.requirements, strict_operations=True, strict_profile=True)
@@ -421,9 +263,7 @@ def specification_review(ctx):
                 "checkpoint_owner": owner,
                 "groups": len(ctx.design["behavior_groups"]),
                 "checkpoints": len(points),
-                "requirements": len(ctx.requirements),
-                "documents": bool(documents),
-                "mapping_reviewed": needs_mapping}
+                "requirements": len(ctx.requirements)}
     if isinstance(ctx.design.get("operations"), list):
         ops = ctx.design["operations"]
         linked_ops = {op for row in points for op in (row.get("operations") or ())}
@@ -457,17 +297,10 @@ def specification_review(ctx):
     recs = profile_recommendations(ctx.design)
     if recs:
         evidence["recommendations"] = recs
-    review = None
-    if needs_mapping:
-        review, failure = _mapping(ctx, line_map_targets(ctx.design, points))
-        if failure:
-            return failure
-    associations, failure = _associations(ctx, documents, inventory, review, points)
-    if failure:
-        return failure
-    if review is not None:
-        evidence.update(line_map=f"docs/spec/verification/{ctx.dut}-line-map.md",
-                        sources=len(review["paths"]), mapped_sources=len(review["completed"]))
+    associations, issues = specification_sources(ctx.workspace, ctx.layout, ctx.dut, inventory,
+                                                 ctx.design, ctx.requirements, points)
+    if issues:
+        return ctx.failure(**issues[0])
     return ctx.success(**evidence, **associations)
 
 

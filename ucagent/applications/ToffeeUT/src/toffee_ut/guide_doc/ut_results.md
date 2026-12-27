@@ -216,6 +216,8 @@ hypotheses:
 
 FG / FC / CK 主表每个 CK 一行，展开看场景、必验项及实际比较节点。`progress` 按本轮有原生比较的唯一矩阵 id 数除以 `planned` 总数；同一项重复执行只计一次，有 FAIL 就保留 FAIL。缺比较记为 `MISSING`；没有计划项时进度显示 `—`。Toffee 列链接同轮覆盖报告，`unhit` 表示该关联没有有效命中。
 
+每层的计划单元数等于 `PASS + FAIL + UNCERTAIN + MISSING`。同一单元有多个结果时，`FAIL` 优先于 `UNCERTAIN`，后者优先于 `PASS`。`UNCERTAIN` 计入已比较进度，不计为通过。若 `specification_issues` 列出依据升格或映射缺口，按 `guide_doc/ut_contracts.md` 复核；已有失败仍保留。
+
 只有 `na` 或 `out-of-domain` 的 CK 显示 `EXCLUDED`。其余 CK 中，实际比较失败优先；依据或比较未确认记 `UNCERTAIN`，缺比较、缺必需覆盖或仍有 `gap` 记 `INCOMPLETE`。若同一场景的原生功能用例在正文失败，却没有失败的矩阵单元，相关 CK 不能仅凭其他比较通过就判 PASS。按 `checkpoints_for_review` 查看表中链接和 `unmapped_failures`，核对逐笔判据及复现条件。场景关联只提示复核，不把该失败归给任一单元。
 
 核对失败清单：每个失败都能按 run/nodeid 找到问题正文，反向也能回到该节点的真实阶段

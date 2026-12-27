@@ -609,18 +609,23 @@ def matrix_cells(root, dut, scenarios, design, *, plan=None):
     return cells
 
 
-def coverage_targets(cells, requirements):
-    """Only planned behavior with an independent basis requires a measured coverage link."""
-    targets = set()
+def _confirmed_cells(cells, requirements):
+    """A confirmed FC on either side of a planned interaction requires coverage evidence."""
     for row in cells.values():
-        if row['status'] != 'planned':
-            continue
-        reqs = {row['requirement']}
-        if row.get('scenario_requirement'):
-            reqs.add(row['scenario_requirement'])
-        if any(requirements[req]['basis'] == 'confirmed' for req in reqs):
-            targets.add(row['checkpoint'])
-    return targets
+        if row['status'] == 'planned' and any(requirements[key]['basis'] == 'confirmed'
+                                               for key in (row['requirement'], row['scenario_requirement'])):
+            yield row
+
+
+def coverage_targets(cells, requirements):
+    """Return the CK links required at definition and runtime."""
+    return {row['checkpoint'] for row in _confirmed_cells(cells, requirements)}
+
+
+def hazard_coverage_targets(cells, requirements, scenarios, checkpoints, hazard_ids):
+    """Resolve the same independent hazard obligations for declarations and actual hits."""
+    return {key for row in _confirmed_cells(cells, requirements)
+            for key in cell_hazards(row, scenarios[row['scenario']], checkpoints[row['checkpoint']], hazard_ids)}
 
 
 def _contract_required(row, requirements, planned_reqs):

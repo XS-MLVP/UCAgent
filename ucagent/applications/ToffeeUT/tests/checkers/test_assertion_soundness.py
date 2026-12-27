@@ -70,6 +70,78 @@ def test_blocking_weak_assertions_detected_anywhere_in_body(tmp_path, body, expe
     assert any(item["kind"] == expected_kind for item in hits), hits
 
 
+@pytest.mark.parametrize('expr, blocked', [
+    ('obs == obs', True), ('obs.flags[0] <= obs.flags[0]', True),
+    ('obs is obs', True), ('0 <= len(samples)', True),
+    ('0 <= len(samples) <= 4', False), ('4 >= len(samples) >= 0', False),
+    ('0 <= len(samples) == expected', False), ('obs == obs == expected', False),
+    ('len(samples) >= 0 and obs == expected', False), ('obs == expected or len(samples) >= 0', True),
+    ('obs == obs and len(samples) >= 0', True), ('obs == expected or (obs == obs and True)', True),
+    ('obs == expected or not (obs == expected)', True), ('env.read() == 1 or not (env.read() == 1)', False),
+    ('bool(obs == obs)', True), ('(obs == obs) == True', True), ('not (obs is not obs)', True),
+    ('obs == obs if samples else True', True), ('obs == obs if samples else obs == expected', False),
+    ('not (len(samples) < 0)', True), ('not (obs == obs)', False), ('obs != obs', False),
+    ('not (expected and False)', True), ('not (expected or False)', False),
+    ('env.read() == env.read()', False), ('obs == expected', False),
+])
+def test_full_predicate_has_one_verdict_for_each_check(tmp_path, expr, blocked):
+    """A tautological clause is not enough to discard a meaningful conjunction or chain."""
+    path = tmp_path / 'test_condition.py'
+    for stmt in (f'assert {expr}', f'ut_contract_check("ST-1", condition={expr})',
+                 f'ut_check("M1", expected=True, actual={expr})'):
+        path.write_text('def test_value(env, obs, samples, expected, ut_check, ut_contract_check):\n'
+                        f'    {stmt}\n')
+        findings = weak_assertion_issues(path)
+        assert any(item['blocking'] for item in findings) is blocked, (stmt, findings)
+
+
+def test_matrix_checks_compare_values_instead_of_truthiness(tmp_path):
+    """Python or can return a non-boolean operand, so a truthy value need not equal True."""
+    path = tmp_path / 'test_value.py'
+    path.write_text('def test_value(env, ut_check):\n'
+                    '    ut_check("M1", expected=True, actual=env.count or True)\n'
+                    '    ut_check("M2", expected=False, actual=env.count and False)\n'
+                    '    ut_check("M3", expected=True, actual=[env.bit])\n')
+    assert not weak_assertion_issues(path)
+
+
+def test_self_comparison_cannot_supply_contract_or_matrix_credit(project, checked_evidence):
+    """Even a recorded native PASS cannot validate its own observation in a helper."""
+    path = project / 'ut_project/testbenches/block/tests/test_contract.py'
+    path.write_text('import pytest\n'
+                    'def verify(obs, ut_contract_check):\n'
+                    '    ut_contract_check("ST-1", condition=obs == obs)\n'
+                    '@pytest.mark.scenario("S1")\n'
+                    'def test_value(env, ut_check, ut_contract_check):\n'
+                    '    verify(env.read(), ut_contract_check)\n'
+                    '    ut_check("M1", expected=env.expected(), actual=env.read())\n')
+    assert audit_project(project, 'Block', phase='tests')['error_code'] == 'UT_TEST_WEAK_ASSERTION'
+    data = delivery_data(project, 'Block', 'ut_project')
+    assert data['status'] == 'INCOMPLETE' and 'weak_assertions' in data['problems']
+    assert data['progress']['cell_results'] == {'MISSING': 1}
+
+
+def test_contract_conditions_require_real_boolean_scalars(tmp_path):
+    """NumPy comparisons work across versions, but arrays and bool-like impostors cannot supply credit."""
+    from toffee_ut.pytest_plugin import _is_contract_bool
+
+    assert not _is_contract_bool(type('bool_', (), {'item': bool})())
+    np = pytest.importorskip('numpy')
+    assert _is_contract_bool(np.int64(1) == 1) and _is_contract_bool(np.bool_(False))
+    assert not any(_is_contract_bool(v) for v in (np.int64(1), np.array(True), np.array([False])))
+    cases_out = tmp_path / 'cases.json'
+    test = tmp_path / 'test_scalar.py'
+    test.write_text('import numpy as np\n'
+                    'def test_scalar(ut_contract_check):\n'
+                    '    ut_contract_check("ST-A", condition=np.int32(2) > 1)\n'
+                    '    ut_contract_check("ST-B", condition=np.int32(2) < 1)\n')
+    proc = subprocess.run([sys.executable, '-m', 'pytest', '-p', 'toffee_ut.pytest_plugin',
+                           f'--toffee-ut-cases={cases_out}', str(test)], capture_output=True, text=True)
+    assert proc.returncode == 1 and 'Contract/invariant violated: ST-B' in proc.stdout, proc.stdout + proc.stderr
+    case = json.loads(cases_out.read_text())['cases']['test_scalar.py::test_scalar']
+    assert case['phases']['call']['contract_checks'] == {'ST-A': 'PASS', 'ST-B': 'FAIL'}
+
+
 def test_warning_patterns_cover_singleton_set_unanchored_all_first_error_and_identical_call(tmp_path):
     """Heuristic weak assertions surface as non-blocking warnings with exact locations."""
     path = tmp_path / "test_warn.py"

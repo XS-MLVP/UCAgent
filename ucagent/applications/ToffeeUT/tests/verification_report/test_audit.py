@@ -566,6 +566,36 @@ def test_unproved_scope_never_becomes_a_pass(project, checked_evidence, contract
         assert data['checkpoints']['C1']['status'] == 'UNCERTAIN'
 
 
+def test_tier_results_reconcile_across_repeated_cells_and_unknowns(project, checked_evidence, contract_writer):
+    """Count planned outcomes once, retaining uncertainty and precedence in JSON, Markdown and tool results."""
+    root = project / 'ut_project'
+    path = root / 'docs/spec/verification/Block.md'
+    plan = read_spec(path, 'verification', 'Block')
+    plan['scenarios'][0]['tier'] = 'L0'
+    for number in range(2, 5):
+        plan['behavior_matrix'].append({**plan['behavior_matrix'][0], 'id': f'M{number}', 'outcome': f'case {number}'})
+    contract_writer(path, plan)
+    cases = checked_evidence['cases']['cases']
+    node, baseline = next(iter(cases.items()))
+    baseline['phases']['call']['comparisons'].update(M2='PASS', M3='PASS')
+    uncertain = cases[node + '[pending]'] = deepcopy(baseline)
+    uncertain['status'] = 'UNCERTAIN'
+    uncertain['phases']['call'].update(uncertain={'reason': 'Pending spec'}, comparisons={'M2': 'PASS', 'M3': 'PASS'})
+    failed = cases[node + '[failed]'] = deepcopy(baseline)
+    failed['status'] = 'FAIL'
+    failed['phases']['call'].update(outcome='failed', comparisons={'M3': 'FAIL'})
+    tool = UTProject(workspace=str(project), project='ut_project', dut='Block', cfg=Config({'write_dirs': ['ut_project']}))
+    result = tool.invoke({'action': 'summary'})
+    data = json.loads((root / 'docs/delivery-summary.json').read_text())
+    counts = {'PASS': 1, 'FAIL': 1, 'UNCERTAIN': 1, 'MISSING': 1}
+    assert data['progress']['cell_results'] == data['checkpoints']['C1']['results'] == counts
+    assert data['tier_summary']['L0'] == {'scenarios': 1, 'cells': 4, **counts}
+    assert result['tier_summary'] == data['tier_summary']
+    assert result['status'] == 'FAIL' and result['progress']['compared'] == 3
+    report = (root / 'docs/Report.md').read_text()
+    assert '| PASS | FAIL | UNCERTAIN | MISSING |' in report and '| L0 | 1 | 4 | 1 | 1 | 1 | 1 |' in report
+
+
 def test_excluded_checkpoint_is_distinct_from_an_open_gap(project, checked_evidence, contract_writer):
     """An out-of-scope boundary is not an unanswered DUT obligation, even with an open basis."""
     root = project / 'ut_project/docs/spec'
