@@ -738,3 +738,666 @@ def _placeholder_lines(tree, patterns):
         else:
             empty[name] = node.lineno
     return empty, explicit
+
+
+_PURE_EXPR_NODES = (
+    ast.Name, ast.Attribute, ast.Constant, ast.Subscript, ast.Slice,
+    ast.Tuple, ast.List, ast.Set, ast.Dict, ast.UnaryOp, ast.BinOp,
+    ast.Load, ast.unaryop, ast.operator,
+)
+_ASSERT_EXC_NAMES = {"AssertionError", "ScoreboardMismatch", "Exception", "BaseException"}
+_COLLECTION_METHODS = {"append", "extend", "add", "update", "setdefault"}
+
+
+def _is_pure_expr(node):
+    """True when an AST expression has no calls, comprehensions, awaits, yields or walrus ops."""
+    return all(isinstance(item, _PURE_EXPR_NODES) for item in ast.walk(node))
+
+
+def _eval_pure_literal(node):
+    """Safely evaluate literal-only AST expressions without executing code."""
+    if isinstance(node, ast.Constant):
+        return True, node.value
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        vals = []
+        for elt in node.elts:
+            ok, val = _eval_pure_literal(elt)
+            if not ok:
+                return False, None
+            vals.append(val)
+        if isinstance(node, ast.List):
+            return True, vals
+        if isinstance(node, ast.Tuple):
+            return True, tuple(vals)
+        try:
+            return True, set(vals)
+        except TypeError:
+            return False, None
+    if isinstance(node, ast.Dict):
+        out = {}
+        for k, v in zip(node.keys, node.values):
+            if k is None:
+                return False, None
+            ok_k, kv = _eval_pure_literal(k)
+            ok_v, vv = _eval_pure_literal(v)
+            if not (ok_k and ok_v):
+                return False, None
+            try:
+                out[kv] = vv
+            except TypeError:
+                return False, None
+        return True, out
+    if isinstance(node, ast.UnaryOp):
+        ok, val = _eval_pure_literal(node.operand)
+        if not ok:
+            return False, None
+        if isinstance(node.op, ast.Not):
+            return True, not val
+        if isinstance(node.op, ast.UAdd) and isinstance(val, (int, float)):
+            return True, +val
+        if isinstance(node.op, ast.USub) and isinstance(val, (int, float)):
+            return True, -val
+        if isinstance(node.op, ast.Invert) and type(val) is int:
+            return True, ~val
+        return False, None
+    if isinstance(node, ast.BinOp):
+        ok_l, left = _eval_pure_literal(node.left)
+        ok_r, right = _eval_pure_literal(node.right)
+        if not (ok_l and ok_r):
+            return False, None
+        try:
+            if isinstance(node.op, ast.Add):
+                return True, left + right
+            if isinstance(node.op, ast.Sub):
+                return True, left - right
+            if isinstance(node.op, ast.Mult) and not (
+                isinstance(left, (str, bytes, list, tuple)) and isinstance(right, int) and right > 64
+                or isinstance(right, (str, bytes, list, tuple)) and isinstance(left, int) and left > 64
+            ):
+                return True, left * right
+        except (TypeError, ValueError, OverflowError):
+            return False, None
+        return False, None
+    if isinstance(node, ast.BoolOp):
+        vals = []
+        for item in node.values:
+            ok, val = _eval_pure_literal(item)
+            if not ok:
+                return False, None
+            vals.append(val)
+        if isinstance(node.op, ast.And):
+            res = vals[0]
+            for v in vals[1:]:
+                res = res and v
+            return True, res
+        if isinstance(node.op, ast.Or):
+            res = vals[0]
+            for v in vals[1:]:
+                res = res or v
+            return True, res
+        return False, None
+    if isinstance(node, ast.Compare):
+        ok_l, left = _eval_pure_literal(node.left)
+        if not ok_l:
+            return False, None
+        for op, comp in zip(node.ops, node.comparators):
+            ok_r, right = _eval_pure_literal(comp)
+            if not ok_r:
+                return False, None
+            try:
+                if isinstance(op, ast.Eq):
+                    hit = left == right
+                elif isinstance(op, ast.NotEq):
+                    hit = left != right
+                elif isinstance(op, ast.Lt):
+                    hit = left < right
+                elif isinstance(op, ast.LtE):
+                    hit = left <= right
+                elif isinstance(op, ast.Gt):
+                    hit = left > right
+                elif isinstance(op, ast.GtE):
+                    hit = left >= right
+                elif isinstance(op, ast.In):
+                    hit = left in right
+                elif isinstance(op, ast.NotIn):
+                    hit = left not in right
+                elif isinstance(op, ast.Is) and (left is None or right is None or type(left) is bool or type(right) is bool):
+                    hit = left is right
+                elif isinstance(op, ast.IsNot) and (left is None or right is None or type(left) is bool or type(right) is bool):
+                    hit = left is not right
+                else:
+                    return False, None
+            except TypeError:
+                return False, None
+            if not hit:
+                return True, False
+            left = right
+        return True, True
+    return False, None
+
+
+def _is_pure_literal(node):
+    """True when an expression is composed solely of literal values."""
+    ok, _ = _eval_pure_literal(node)
+    return ok
+
+
+def _is_always_truthy(node):
+    """True when an expression statically evaluates to truthy regardless of runtime state."""
+    if isinstance(node, ast.GeneratorExp):
+        return True
+    if isinstance(node, ast.Tuple) and node.elts:
+        return True
+    ok, val = _eval_pure_literal(node)
+    return ok and bool(val)
+
+
+def _is_truthy_non_bool_literal(node):
+    """True for non-bool literals/containers/generators that pass `if not condition` trivially."""
+    if isinstance(node, ast.GeneratorExp):
+        return True
+    if isinstance(node, ast.Tuple) and node.elts:
+        return True
+    ok, val = _eval_pure_literal(node)
+    return ok and type(val) is not bool and bool(val)
+
+
+def _is_or_tautology(node):
+    """True for `a or True`, `a or (b, 'msg')`, or pure `x or not x`."""
+    if not isinstance(node, ast.BoolOp) or not isinstance(node.op, ast.Or):
+        return False
+    positive, negated = set(), set()
+    for part in node.values:
+        if _is_always_truthy(part):
+            return True
+        if isinstance(part, ast.UnaryOp) and isinstance(part.op, ast.Not) and _is_pure_expr(part.operand):
+            negated.add(ast.dump(part.operand, include_attributes=False))
+        elif _is_pure_expr(part):
+            positive.add(ast.dump(part, include_attributes=False))
+    return bool(positive & negated)
+
+
+def _is_len_call(node):
+    return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "len" and len(node.args) == 1
+
+
+def _literal_int(node):
+    ok, val = _eval_pure_literal(node)
+    return val if ok and type(val) is int else None
+
+
+def _is_trivial_len_cmp(node):
+    """True for mathematically vacuous length bounds such as len(x) >= 0 or len(x) > -1."""
+    if not isinstance(node, ast.Compare):
+        return False
+    left = node.left
+    for op, right in zip(node.ops, node.comparators):
+        lv, rv = _literal_int(left), _literal_int(right)
+        if _is_len_call(left) and (
+            (isinstance(op, ast.GtE) and rv is not None and rv <= 0)
+            or (isinstance(op, ast.Gt) and rv is not None and rv < 0)
+        ):
+            return True
+        if _is_len_call(right) and (
+            (isinstance(op, ast.LtE) and lv is not None and lv <= 0)
+            or (isinstance(op, ast.Lt) and lv is not None and lv < 0)
+        ):
+            return True
+        left = right
+    return False
+
+
+def _is_set_expr(node, set_vars):
+    """Recognize set comprehensions, set() calls, non-empty set literals and local aliases."""
+    if isinstance(node, ast.SetComp):
+        return True
+    if isinstance(node, ast.Set) and bool(node.elts):
+        return True
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "set":
+        return True
+    return isinstance(node, ast.Name) and node.id in set_vars
+
+
+def _is_singleton_set_cmp(node, set_vars):
+    """True for len(set_like) == 1 / <= 1 / < 2 checks lacking an external baseline."""
+    if not isinstance(node, ast.Compare) or len(node.ops) != 1:
+        return False
+    left, op, right = node.left, node.ops[0], node.comparators[0]
+    lv, rv = _literal_int(left), _literal_int(right)
+    if _is_len_call(left) and _is_set_expr(left.args[0], set_vars):
+        return (
+            (isinstance(op, ast.Eq) and rv == 1)
+            or (isinstance(op, ast.LtE) and rv == 1)
+            or (isinstance(op, ast.Lt) and rv == 2)
+        )
+    if _is_len_call(right) and _is_set_expr(right.args[0], set_vars):
+        return (
+            (isinstance(op, ast.Eq) and lv == 1)
+            or (isinstance(op, ast.GtE) and lv == 1)
+            or (isinstance(op, ast.Gt) and lv == 2)
+        )
+    return False
+
+
+def _nonempty_guard_dumps(expr):
+    """Extract normalized AST dumps of sequences explicitly guarded as non-empty in expr."""
+    guards = set()
+    if isinstance(expr, ast.BoolOp) and isinstance(expr.op, ast.And):
+        parts = expr.values
+    else:
+        parts = [expr]
+    for part in parts:
+        if isinstance(part, ast.Name):
+            guards.add(ast.dump(part, include_attributes=False))
+        elif (isinstance(part, ast.Call) and isinstance(part.func, ast.Name)
+              and part.func.id == "bool" and len(part.args) == 1):
+            guards.add(ast.dump(part.args[0], include_attributes=False))
+        elif isinstance(part, ast.Compare) and len(part.ops) == 1:
+            left, op, right = part.left, part.ops[0], part.comparators[0]
+            lv, rv = _literal_int(left), _literal_int(right)
+            if _is_len_call(left) and (
+                (isinstance(op, (ast.Gt, ast.NotEq)) and rv is not None and rv >= 0)
+                or (isinstance(op, (ast.GtE, ast.Eq)) and rv is not None and rv >= 1)
+            ):
+                guards.add(ast.dump(left.args[0], include_attributes=False))
+            elif _is_len_call(right) and (
+                (isinstance(op, (ast.Lt, ast.NotEq)) and lv is not None and lv >= 0)
+                or (isinstance(op, (ast.LtE, ast.Eq)) and lv is not None and lv >= 1)
+            ):
+                guards.add(ast.dump(right.args[0], include_attributes=False))
+            elif isinstance(op, ast.IsNot) and isinstance(right, ast.Constant) and right.value is None:
+                guards.add(ast.dump(left, include_attributes=False))
+        elif _is_len_call(part):
+            guards.add(ast.dump(part.args[0], include_attributes=False))
+    return guards
+
+
+def _is_known_nonempty_iterable(node):
+    """True when a comprehension/all iterable is statically guaranteed non-empty."""
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        return bool(node.elts)
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "range"):
+        ints = [_literal_int(arg) for arg in node.args]
+        if all(v is not None for v in ints):
+            try:
+                return len(range(*ints)) > 0
+            except ValueError:
+                return False
+    return False
+
+
+def _catches_assertion_or_broad(handler):
+    """True for bare except or handlers catching AssertionError/ScoreboardMismatch/(Base)Exception."""
+    if handler.type is None:
+        return True
+    items = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+    for item in items:
+        if isinstance(item, ast.Name) and item.id in _ASSERT_EXC_NAMES:
+            return True
+        if isinstance(item, ast.Attribute) and item.attr in _ASSERT_EXC_NAMES:
+            return True
+    return False
+
+
+def _body_has_check(stmts):
+    """True when a statement block contains an assert, ut_check or ut_contract_check."""
+    for stmt in stmts:
+        for node in ast.walk(stmt):
+            if isinstance(node, ast.Assert):
+                return True
+            if isinstance(node, ast.Call) and _reference_name(node.func) in {"ut_check", "ut_contract_check"}:
+                return True
+    return False
+
+
+def _handler_is_silent(handler):
+    """True when an except body only contains pass, continue or ellipsis."""
+    return bool(handler.body) and all(
+        isinstance(st, (ast.Pass, ast.Continue))
+        or (isinstance(st, ast.Expr) and isinstance(st.value, ast.Constant) and st.value.value is ...)
+        for st in handler.body
+    )
+
+
+def _handler_swallows_first_error(handler):
+    """True when a loop except handler records into a scalar without raising or collecting."""
+    has_raise = any(isinstance(node, ast.Raise) for st in handler.body for node in ast.walk(st))
+    if has_raise:
+        return False
+    has_collect = any(
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _COLLECTION_METHODS
+        for st in handler.body for node in ast.walk(st)
+    )
+    if has_collect:
+        return False
+    has_scalar_assign = any(
+        isinstance(st, (ast.Assign, ast.AnnAssign))
+        and any(isinstance(t, ast.Name) for t in (st.targets if isinstance(st, ast.Assign) else [st.target]))
+        for node in handler.body for st in ast.walk(node)
+    )
+    if not has_scalar_assign:
+        return False
+    # Narrow to clear first-error latching patterns to avoid noisy loop handlers.
+    return any(
+        isinstance(node, ast.Name) and any(tok in node.id.lower() for tok in ("first_err", "first_fail", "last_err", "saved_err"))
+        for st in handler.body for node in ast.walk(st)
+    ) or any(
+        isinstance(st, ast.If) and isinstance(st.test, ast.Compare)
+        and any(isinstance(op, ast.Is) for op in st.test.ops)
+        and any(isinstance(c, ast.Constant) and c.value is None for c in st.test.comparators)
+        for st in handler.body
+    )
+
+
+def _iter_func_defs(tree):
+    """Return top-level and class-level functions mapped by pytest-compatible qualified name."""
+    funcs = {}
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            funcs[stmt.name] = stmt
+        elif isinstance(stmt, ast.ClassDef):
+            for member in stmt.body:
+                if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    funcs[f"{stmt.name}::{member.name}"] = member
+    return funcs
+
+
+def _selftest_func_names(tree, patterns):
+    """Return qualified names of collected functions marked @pytest.mark.selftest."""
+    modules, _, _, aliases = _pytest_bindings(tree.body)
+    selftest = set()
+    for node, parents in _collected_tests(tree, patterns):
+        qname = "::".join((*[parent.name for parent in parents], node.name))
+        marked = False
+        for scope in (tree, *parents, node):
+            decorators = list(getattr(scope, "decorator_list", ()))
+            if not isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                value = _final_assignment(scope.body, "pytestmark")
+                if value is not None:
+                    decorators.extend(value.elts if isinstance(value, (ast.List, ast.Tuple)) else [value])
+            for decorator in decorators:
+                target = decorator.func if isinstance(decorator, ast.Call) else decorator
+                if not isinstance(target, ast.Attribute):
+                    continue
+                mark_alias = isinstance(target.value, ast.Name) and target.value.id in aliases[1]
+                pytest_mark = (isinstance(target.value, ast.Attribute) and target.value.attr == "mark"
+                               and isinstance(target.value.value, ast.Name) and target.value.value.id in modules)
+                if (mark_alias or pytest_mark) and target.attr == "selftest":
+                    marked = True
+        if marked:
+            selftest.add(qname)
+    return selftest
+
+
+def _scan_function_assertions(qname, func_node):
+    """Scan one function body for universally weak or tautological assertion patterns."""
+    issues = []
+    set_vars = set()
+    for node in ast.walk(func_node):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            if isinstance(node.value, (ast.SetComp, ast.Set)) or (
+                isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
+                and node.value.func.id == "set"
+            ):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                set_vars.update(t.id for t in targets if isinstance(t, ast.Name))
+
+    def add(line, kind, blocking, message, *, functional_only=False):
+        issues.append({
+            "test": qname,
+            "line": line,
+            "kind": kind,
+            "blocking": blocking,
+            "functional_only": functional_only,
+            "message": message,
+        })
+
+    def check_all_in_expr(expr, inherited_guards):
+        local_guards = inherited_guards | _nonempty_guard_dumps(expr)
+        if isinstance(expr, ast.BoolOp) and isinstance(expr.op, ast.And):
+            for part in expr.values:
+                check_all_in_expr(part, local_guards)
+            return
+        if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and expr.func.id == "all" and len(expr.args) == 1:
+            arg = expr.args[0]
+            target_iter = arg.generators[0].iter if isinstance(arg, (ast.GeneratorExp, ast.ListComp)) and arg.generators else arg
+            if _is_known_nonempty_iterable(target_iter):
+                return
+            has_filter = isinstance(arg, (ast.GeneratorExp, ast.ListComp)) and any(g.ifs for g in arg.generators)
+            if has_filter or ast.dump(target_iter, include_attributes=False) not in local_guards:
+                add(
+                    expr.lineno, "unanchored_all_check", False,
+                    "all(...) 在空集合/过滤为空时恒为 True；请同时校验样本集非空（如 bool(seq) 或 len(seq) >= N）。",
+                )
+            return
+        for child in ast.iter_child_nodes(expr):
+            if isinstance(child, ast.expr):
+                check_all_in_expr(child, local_guards)
+
+    def walk_stmt(stmt, loop_depth, if_guards):
+        if isinstance(stmt, ast.Assert):
+            test = stmt.test
+            if isinstance(test, ast.Tuple) and test.elts:
+                add(stmt.lineno, "tuple_assert", True, "assert (cond, msg) 元组在 Python 中恒为 True；去掉外层括号改为 assert cond, msg。")
+            elif isinstance(test, ast.GeneratorExp):
+                add(stmt.lineno, "generator_assert", True, "assert (x for x in xs) 生成器对象恒为 True；改为 assert bool(xs) and all(...)。")
+            elif _is_always_truthy(test):
+                add(stmt.lineno, "always_truthy_constant", True, "恒真常量断言无法验证 DUT 行为；改为比较独立 expected 与实际观察值。")
+            elif _is_or_tautology(test):
+                add(stmt.lineno, "bool_or_tautology", True, "assert ... or True（或 x or not x）构成永真式；移除恒真分支。")
+            elif _is_trivial_len_cmp(test):
+                add(stmt.lineno, "trivial_len_assert", True, "len(x) >= 0 / > -1 恒为 True；改为检查具体期望长度或非空下界。")
+            elif isinstance(test, ast.Compare):
+                left = test.left
+                for op, right in zip(test.ops, test.comparators):
+                    if (isinstance(op, (ast.Eq, ast.Is, ast.LtE, ast.GtE))
+                            and _is_pure_expr(left) and _is_pure_expr(right)
+                            and ast.dump(left, include_attributes=False) == ast.dump(right, include_attributes=False)):
+                        add(stmt.lineno, "self_comparison_assert", True,
+                            "断言左右为完全相同的纯表达式（自比较）；改为与独立 expected 或事件前基准值 pre 比较（非 NaN 检查请用 math.isnan）。")
+                        break
+                    left = right
+            check_all_in_expr(test, if_guards)
+        elif isinstance(stmt, ast.If):
+            branch_guards = if_guards | _nonempty_guard_dumps(stmt.test)
+            for child in stmt.body:
+                walk_stmt(child, loop_depth, branch_guards)
+            for child in stmt.orelse:
+                walk_stmt(child, loop_depth, if_guards)
+            return
+        elif isinstance(stmt, (ast.For, ast.AsyncFor, ast.While)):
+            for child in stmt.body:
+                walk_stmt(child, loop_depth + 1, if_guards)
+            for child in stmt.orelse:
+                walk_stmt(child, loop_depth, if_guards)
+            return
+        elif isinstance(stmt, ast.Try):
+            has_check = _body_has_check(stmt.body)
+            for handler in stmt.handlers:
+                if has_check and _catches_assertion_or_broad(handler):
+                    if _handler_is_silent(handler):
+                        add(handler.lineno, "swallowed_assert_exception", True,
+                            "except 静默吞掉了断言或比较异常（pass/continue/...）；不得吞错，应保留失败或拆分为独立节点。")
+                    elif loop_depth > 0 and _handler_swallows_first_error(handler):
+                        add(handler.lineno, "first_error_swallow", False,
+                            "循环内捕获断言/比较异常后只保存单个变量（类似 first_error），会遮盖后续独立缺陷；请拆分为参数化节点或收集全部失配。")
+            for child in (*stmt.body, *stmt.orelse, *stmt.finalbody):
+                walk_stmt(child, loop_depth, if_guards)
+            for handler in stmt.handlers:
+                for child in handler.body:
+                    walk_stmt(child, loop_depth, if_guards)
+            return
+        elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+            for child in stmt.body:
+                walk_stmt(child, loop_depth, if_guards)
+            return
+        elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for child in stmt.body:
+                walk_stmt(child, 0, set())
+            return
+
+        for node in ast.walk(stmt):
+            if isinstance(node, ast.Compare) and _is_singleton_set_cmp(node, set_vars):
+                add(node.lineno, "singleton_set_check", False,
+                    "窗口内自洽检查（如 len(set(window)) == 1）未锚定外部预期/前拍基准值 pre，在单拍窗口退化为永真式且会漏判跨沿跳变；请断言非空/最小长度并显式比较 expected 或 pre。")
+            elif isinstance(node, ast.Call):
+                cname = _reference_name(node.func)
+                if cname == "ut_check":
+                    kw = {k.arg: k.value for k in node.keywords if k.arg}
+                    exp, act = kw.get("expected"), kw.get("actual")
+                    if exp is not None and act is not None:
+                        same = ast.dump(exp, include_attributes=False) == ast.dump(act, include_attributes=False)
+                        if _is_pure_literal(exp) and _is_pure_literal(act):
+                            add(node.lineno, "ut_check_literal_pair", True,
+                                "ut_check 的 expected 与 actual 均为常量字面量，未比较任何 DUT 观察值。",
+                                functional_only=True)
+                        elif same and _is_pure_expr(exp):
+                            add(node.lineno, "ut_check_self_compare", True,
+                                "ut_check 的 expected 与 actual 为完全相同的纯表达式（自比较）；expected 必须来自独立模型或规格。")
+                        elif same:
+                            add(node.lineno, "ut_check_identical_expr", False,
+                                "ut_check 的 expected 与 actual 表达式相同；请确认不是同源/自比较。")
+                        else:
+                            check_all_in_expr(act, if_guards)
+                elif cname == "ut_contract_check":
+                    kw = {k.arg: k.value for k in node.keywords if k.arg}
+                    cond = kw.get("condition")
+                    if cond is not None:
+                        if _is_truthy_non_bool_literal(cond):
+                            add(node.lineno, "ut_contract_check_truthy_non_bool", True,
+                                "ut_contract_check 的 condition 是恒真的非布尔字面量/容器/元组/生成器，无法发现契约违约；请传入布尔表达式。")
+                        elif _is_always_truthy(cond) or _is_or_tautology(cond) or _is_trivial_len_cmp(cond):
+                            add(node.lineno, "ut_contract_check_constant_condition", True,
+                                "ut_contract_check 的 condition 是恒真常量或永真式，未检查真实 DUT 状态。",
+                                functional_only=True)
+                        else:
+                            check_all_in_expr(cond, if_guards)
+
+    for stmt in func_node.body:
+        walk_stmt(stmt, 0, set())
+    # Deduplicate identical (line, kind) findings produced by walking nested expressions.
+    seen, unique = set(), []
+    for item in issues:
+        key = (item["test"], item["line"], item["kind"])
+        if key not in seen:
+            seen.add(key)
+            unique.append(item)
+    return unique
+
+
+def _analyze_weak_assertions(path, *, project=None, tree=None):
+    """Analyze all functions in one test file plus their same-file call graph."""
+    if tree is None:
+        tree = ast.parse(Path(path).read_text(encoding="utf-8"), filename=str(path))
+    patterns = collection_patterns(project)
+    funcs = _iter_func_defs(tree)
+    selftest = _selftest_func_names(tree, patterns)
+    collected = {
+        "::".join((*[parent.name for parent in parents], node.name))
+        for node, parents in _collected_tests(tree, patterns)
+    }
+    direct = {qname: _scan_function_assertions(qname, node) for qname, node in funcs.items()}
+    calls = {}
+    for qname, node in funcs.items():
+        owner = qname.split("::", 1)[0] if "::" in qname else None
+        targets = set()
+        for sub in ast.walk(node):
+            if not isinstance(sub, ast.Call):
+                continue
+            if isinstance(sub.func, ast.Name) and sub.func.id in funcs:
+                targets.add(sub.func.id)
+            elif (owner and isinstance(sub.func, ast.Attribute) and isinstance(sub.func.value, ast.Name)
+                  and sub.func.value.id in {"self", "cls"} and f"{owner}::{sub.func.attr}" in funcs):
+                targets.add(f"{owner}::{sub.func.attr}")
+        calls[qname] = targets
+
+    def reachable(start):
+        seen, stack = {start}, [start]
+        while stack:
+            cur = stack.pop()
+            for nxt in calls.get(cur, ()):
+                if nxt not in seen:
+                    seen.add(nxt)
+                    stack.append(nxt)
+        return seen
+
+    func_only_reachable_from_selftest = set()
+    non_selftest_reach = set()
+    selftest_reach = set()
+    for name in collected:
+        reach = reachable(name)
+        if name in selftest:
+            selftest_reach |= reach
+        else:
+            non_selftest_reach |= reach
+    func_only_reachable_from_selftest = selftest_reach - non_selftest_reach
+    return direct, calls, selftest, func_only_reachable_from_selftest, reachable
+
+
+def weak_assertion_issues(path, *, project=None, tree=None, include_selftest=False):
+    """Return file-level weak/tautological assertion findings (blocking and warning)."""
+    direct, _, selftest, selftest_only, _ = _analyze_weak_assertions(path, project=project, tree=tree)
+    findings = []
+    for qname, items in direct.items():
+        is_selftest = qname in selftest or qname in selftest_only
+        for item in items:
+            if item["functional_only"] and is_selftest:
+                continue
+            if is_selftest and not include_selftest:
+                continue
+            findings.append({
+                "test": item["test"],
+                "line": item["line"],
+                "kind": item["kind"],
+                "blocking": item["blocking"],
+                "selftest": is_selftest,
+                "message": item["message"],
+            })
+    return findings
+
+
+def weak_assertion_cases(workspace, project, nodeids, *, blocking_only=True, include_selftest=False):
+    """Map pytest nodeids to weak-assertion findings across each node and its same-file helpers."""
+    root = local_path(workspace, project, allow_root=True)
+    cache = {}
+    matched = {}
+    for nodeid in nodeids:
+        filename, _, identity = nodeid.partition("::")
+        if filename not in cache:
+            path = local_path(workspace, (Path(project) / filename).as_posix())
+            if not path.is_file():
+                cache[filename] = None
+            else:
+                cache[filename] = _analyze_weak_assertions(path, project=root)
+        analyzed = cache[filename]
+        if analyzed is None:
+            continue
+        direct, _, selftest, _, reachable = analyzed
+        base_parts = [part.split("[", 1)[0] for part in identity.split("::") if part]
+        qname = "::".join(base_parts)
+        is_selftest = qname in selftest
+        if is_selftest and not include_selftest:
+            continue
+        hits = []
+        seen = set()
+        for target in sorted(reachable(qname)):
+            for item in direct.get(target, ()):
+                if blocking_only and not item["blocking"]:
+                    continue
+                if item["functional_only"] and is_selftest:
+                    continue
+                key = (item["test"], item["line"], item["kind"])
+                if key in seen:
+                    continue
+                seen.add(key)
+                hits.append({
+                    "source": f"{filename}:{item['line']}",
+                    "helper": target if target != qname else None,
+                    "kind": item["kind"],
+                    "blocking": item["blocking"],
+                    "message": item["message"],
+                })
+        if hits:
+            matched[nodeid] = hits
+    return matched
