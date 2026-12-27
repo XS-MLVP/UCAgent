@@ -326,6 +326,28 @@ def expected_interactions(design):
     return {"op_pairs": op_pairs, "op_states": op_states, "all": [*op_pairs, *op_states]}
 
 
+def active_hazard_ids(design):
+    """Return active (non-excluded) hazard IDs declared in Design Spec."""
+    hazards = design.get("hazards") if isinstance(design, dict) else None
+    if not isinstance(hazards, list):
+        return set()
+    return {
+        row["id"] for row in hazards
+        if isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"].strip()
+        and row.get("status") not in HAZARD_EXCLUDED_STATUSES
+    }
+
+
+def cell_hazards(cell, scenario_row=None, checkpoint_row=None, allowed=None):
+    """Return the unified set of hazard IDs linked via matrix cell, scenario and checkpoint."""
+    found = set(cell.get("hazards") or ()) if isinstance(cell, dict) else set()
+    if isinstance(scenario_row, dict):
+        found.update(scenario_row.get("hazards") or ())
+    if isinstance(checkpoint_row, dict):
+        found.update(checkpoint_row.get("hazards") or ())
+    return found if allowed is None else (found & allowed)
+
+
 def design_anchor_map(design):
     """Map each optional Design Spec anchor ID to the requirements it constrains."""
     anchors = {}
@@ -533,10 +555,7 @@ def matrix_cells(root, dut, scenarios, design, *, plan=None):
             groups[key] = group['id']
     checkpoint_rows, _ = resolve_checkpoints(design, plan)
     anchors = design_anchor_map(design)
-    active_hazard_ids = {
-        h["id"] for h in (design.get("hazards") if isinstance(design.get("hazards"), list) else ())
-        if isinstance(h, dict) and isinstance(h.get("id"), str) and h.get("status") not in HAZARD_EXCLUDED_STATUSES
-    }
+    active_hazards = active_hazard_ids(design)
     ck_by_id = {}
     for point in checkpoint_rows:
         if point['id'] in points or point['id'] in anchors or point['requirement'] not in groups:
@@ -561,7 +580,7 @@ def matrix_cells(root, dut, scenarios, design, *, plan=None):
             raise ValueError(f'{key}: {scenario} 与 {point} 必须已声明且属于同一 FC。')
         s_row, c_row = scenarios[scenario], ck_by_id[point]
         s_req, c_req = s_row['requirement'], points[point]
-        shared_hazards = (set(s_row.get('hazards') or ()) & set(c_row.get('hazards') or ())) & active_hazard_ids
+        shared_hazards = (set(s_row.get('hazards') or ()) & set(c_row.get('hazards') or ())) & active_hazards
         cross_linked = (
             s_req == c_req
             or s_req in (c_row.get('related_requirements') or ())
@@ -578,7 +597,7 @@ def matrix_cells(root, dut, scenarios, design, *, plan=None):
             raise ValueError(f'{key}: planned 仅用于 active 场景，其余处置为 gap / na / out-of-domain。')
         if status != 'planned' and not (isinstance(row.get('reason'), str) and row['reason'].strip()):
             raise ValueError(f'{key}: {status} 需要非空 reason。')
-        cells[key] = {**row, 'group': groups[c_req], 'requirement': c_req}
+        cells[key] = {**row, 'group': groups[c_req], 'requirement': c_req, 'scenario_requirement': s_req}
         seen.add(identity)
     missing = (set(scenarios) - {r['scenario'] for r in rows}) | (set(points) - {r['checkpoint'] for r in rows})
     if missing:
@@ -592,8 +611,16 @@ def matrix_cells(root, dut, scenarios, design, *, plan=None):
 
 def coverage_targets(cells, requirements):
     """Only planned behavior with an independent basis requires a measured coverage link."""
-    return {row['checkpoint'] for row in cells.values()
-            if row['status'] == 'planned' and requirements[row['requirement']]['basis'] == 'confirmed'}
+    targets = set()
+    for row in cells.values():
+        if row['status'] != 'planned':
+            continue
+        reqs = {row['requirement']}
+        if row.get('scenario_requirement'):
+            reqs.add(row['scenario_requirement'])
+        if any(requirements[req]['basis'] == 'confirmed' for req in reqs):
+            targets.add(row['checkpoint'])
+    return targets
 
 
 def _contract_required(row, requirements, planned_reqs):
@@ -610,24 +637,36 @@ def _contract_required(row, requirements, planned_reqs):
     return any(requirements.get(ref, {}).get("basis") == "confirmed" and ref in planned_reqs for ref in refs)
 
 
+def _register_contract_target(targets, key, entry):
+    """Insert a derived contract-check target while rejecting cross-section ID collisions."""
+    if key in targets:
+        raise ValueError(f"派生契约检查 ID 冲突：{key!r} 已被其他对象或通道占用；请修改 objects_state 或 channels 的 id。")
+    targets[key] = entry
+
+
 def contract_check_targets(design, *, requirements=None, matrix=None):
     """Derive standing invariant and channel Assume/Guarantee check IDs from Design Spec."""
     targets = {}
     if not isinstance(design, dict):
         return targets
-    planned_reqs = (
-        {row["requirement"] for row in matrix.values() if row.get("status") == "planned"}
-        if isinstance(matrix, dict) else None
-    )
+    planned_reqs = None
+    if isinstance(matrix, dict):
+        planned_reqs = set()
+        for row in matrix.values():
+            if row.get("status") != "planned":
+                continue
+            planned_reqs.add(row["requirement"])
+            if row.get("scenario_requirement"):
+                planned_reqs.add(row["scenario_requirement"])
     states = design.get("objects_state")
     if isinstance(states, list):
         for row in states:
             if isinstance(row, dict) and isinstance(row.get("id"), str) and _nonempty_value(row.get("invariant")):
-                targets[row["id"]] = {
+                _register_contract_target(targets, row["id"], {
                     "kind": "invariant",
                     "required": _contract_required(row, requirements, planned_reqs),
                     "text": str(row["invariant"]),
-                }
+                })
     channels = design.get("channels")
     if isinstance(channels, list):
         for row in channels:
@@ -635,13 +674,15 @@ def contract_check_targets(design, *, requirements=None, matrix=None):
                 continue
             cid = row["id"]
             if _nonempty_value(row.get("assume")):
-                targets[f"{cid}:assume"] = {"kind": "assume", "required": False, "text": str(row["assume"])}
+                _register_contract_target(targets, f"{cid}:assume", {
+                    "kind": "assume", "required": False, "text": str(row["assume"]),
+                })
             if _nonempty_value(row.get("guarantee")):
-                targets[f"{cid}:guarantee"] = {
+                _register_contract_target(targets, f"{cid}:guarantee", {
                     "kind": "guarantee",
                     "required": _contract_required(row, requirements, planned_reqs),
                     "text": str(row["guarantee"]),
-                }
+                })
     return targets
 
 

@@ -27,7 +27,7 @@ def _strategy_selector(row):
     return key, value
 
 
-def _group_scenarios(ctx, kind, value, *, matrix=None):
+def _group_scenarios(ctx, kind, value, *, matrix=None, ck_by_id=None):
     """Resolve one scenario/operation/hazard/tier selector to its declared scenarios."""
     if kind == "scenario":
         return {value} if value in ctx.scenarios else None
@@ -39,6 +39,17 @@ def _group_scenarios(ctx, kind, value, *, matrix=None):
     items = ctx.design.get(section)
     if not isinstance(items, list) or not any(isinstance(item, dict) and item.get("id") == value for item in items):
         return None
+    if section == "hazards":
+        from ...workspace.specifications import cell_hazards
+
+        matched = {name for name, row in ctx.scenarios.items() if value in cell_hazards(None, row)}
+        if matrix:
+            for row in matrix.values():
+                sc_name = row["scenario"]
+                ck_row = (ck_by_id or {}).get(row["checkpoint"])
+                if value in cell_hazards(row, ctx.scenarios.get(sc_name), ck_row):
+                    matched.add(sc_name)
+        return matched
     matched = {name for name, row in ctx.scenarios.items() if value in (row.get(section) or ())}
     if matrix:
         matched.update(row["scenario"] for row in matrix.values() if value in (row.get(section) or ()))
@@ -147,12 +158,16 @@ def random(ctx):
     explicit_covered = set()
     group_assignments = {}
     matrix = None
+    ck_by_id = None
     if any((sel := _strategy_selector(row)) and sel[0] in {"operation", "hazard"} for row in strategies):
-        from ...workspace.specifications import matrix_cells
+        from ...workspace.specifications import matrix_cells, resolve_checkpoints
 
         matrix = matrix_cells(ctx.root, ctx.dut, ctx.scenarios, ctx.design, plan=ctx.verification_optional)
+        ck_rows, _ = resolve_checkpoints(ctx.design, ctx.verification_optional)
+        ck_by_id = {row["id"]: row for row in ck_rows if isinstance(row, dict) and isinstance(row.get("id"), str)}
     recorded = current_case_nodes(ctx)
     cases_by_run = {}
+    tested_groups = []
     for row in strategies:
         selector = _strategy_selector(row)
         if selector is None:
@@ -172,7 +187,7 @@ def random(ctx):
                 artifact=artifact, observed={"selector": f"{kind}={value}"},
             )
         seen_selectors.add(selector)
-        matched = _group_scenarios(ctx, kind, value, matrix=matrix)
+        matched = _group_scenarios(ctx, kind, value, matrix=matrix, ck_by_id=ck_by_id)
         if not matched:
             return ctx.failure(
                 "UT_RANDOM_STRATEGY_INVALID",
@@ -245,6 +260,8 @@ def random(ctx):
         if kind == "scenario":
             explicit_covered.update(matched)
         else:
+            if status == "tested":
+                tested_groups.append((label, matched, node, checked, case))
             for sc in matched:
                 prev = group_assignments.setdefault(sc, (label, signature))
                 if prev[0] == "CONFLICT":
@@ -273,6 +290,22 @@ def random(ctx):
             observed={"missing_scenarios": missing[:12], "strategies": len(strategies), "scenarios": len(ctx.scenarios)},
             expected={"strategies": "覆盖全部已声明场景"},
         )
+
+    for label, matched, node, checked, case in tested_groups:
+        remaining = matched - explicit_covered
+        if not remaining or remaining == matched:
+            continue
+        problem = _random_case_problem(ctx, remaining, checked, case, label)
+        if problem:
+            return ctx.failure(
+                "UT_RANDOM_EVIDENCE_INVALID",
+                f"显式 scenario 覆盖了分组 {label} 的部分场景后，剩余场景 {sorted(remaining)[:6]} "
+                f"不再被所引用的随机节点覆盖：{problem}。",
+                "为剩余场景补充覆盖它们的随机 nodeid，或拆出显式 scenario 策略后再 Check。",
+                artifact=artifact,
+                observed={"selector": label, "nodeid": node, "remaining_scenarios": sorted(remaining)[:12]},
+                expected={"case": "当前同 seed、非 selftest、带 native DUT 且覆盖剩余场景的随机用例"},
+            )
 
     vacuous = non_verifying_cases(ctx.workspace, ctx.project,
                                   (node for _, cases in cases_by_run.values() for node in cases))
