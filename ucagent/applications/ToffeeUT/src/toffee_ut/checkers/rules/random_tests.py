@@ -6,7 +6,7 @@ An executed FAIL needs the same RTL attribution as an API test and retains its F
 
 from ...simulation.build_receipts import identities_match_run, package_native_identities, selected_wrapper
 from ...workspace.paths import review_source
-from ...workspace.testbench_analysis import non_verifying_cases
+from ...workspace.testbench_analysis import non_verifying_cases, weak_assertion_cases
 from .execution import current_case_nodes, rtl_failure_problem, run_observation
 
 
@@ -307,13 +307,23 @@ def random(ctx):
                 expected={"case": "当前同 seed、非 selftest、带 native DUT 且覆盖剩余场景的随机用例"},
             )
 
-    vacuous = non_verifying_cases(ctx.workspace, ctx.project,
-                                  (node for _, cases in cases_by_run.values() for node in cases))
+    all_nodes = [node for _, cases in cases_by_run.values() for node in cases]
+    vacuous = non_verifying_cases(ctx.workspace, ctx.project, all_nodes)
     if vacuous:
         return ctx.failure(
             'UT_RANDOM_EVIDENCE_INVALID', f'空体、常量断言或仅失败占位不能作为随机验证结果：{vacuous[0]}。',
             '实现随机激励和独立比较，用同一 seed 重跑列出的节点后再 Check。',
             artifact=artifact, observed={'vacuous_nodes': vacuous[:12], 'vacuous_total': len(vacuous)})
+    weak = weak_assertion_cases(ctx.workspace, ctx.project, all_nodes, blocking_only=True)
+    if weak:
+        first_node, first_hits = next(iter(weak.items()))
+        return ctx.failure(
+            'UT_RANDOM_EVIDENCE_INVALID',
+            f'随机用例存在永真、自比较、恒真契约或静默吞错断言：{first_node}（{first_hits[0]["kind"]}，'
+            f'{first_hits[0]["source"]}）：{first_hits[0]["message"]}',
+            '修复列出的弱断言，用同一 seed 重跑列出的节点后再 Check。',
+            artifact=artifact,
+            observed={'weak_assertions': {k: v[:4] for k, v in list(weak.items())[:12]}, 'weak_total': len(weak)})
     for checked, cases in cases_by_run.values():
         if error := rtl_failure_problem(ctx, checked, cases):
             return ctx.failure(
@@ -323,5 +333,10 @@ def random(ctx):
                 artifact=artifact, observed=run_observation(checked, cases),
                 expected={"failure": "当前已归因的 RTL 失败，或无失败信用的 PASS"},
             )
+    warn_map = weak_assertion_cases(ctx.workspace, ctx.project, all_nodes, blocking_only=False)
+    warnings = {k: [i for i in v if not i["blocking"]] for k, v in warn_map.items()}
+    warnings = {k: v[:6] for k, v in warnings.items() if v}
+    extra = {'assertion_warnings': {k: v for k, v in list(warnings.items())[:12]},
+             'assertion_warnings_total': len(warnings)} if warnings else {}
     return ctx.success(runs=sorted(cases_by_run), strategies=len(strategies),
-                       tested=sum(len(cases) for _, cases in cases_by_run.values()))
+                       tested=sum(len(cases) for _, cases in cases_by_run.values()), **extra)

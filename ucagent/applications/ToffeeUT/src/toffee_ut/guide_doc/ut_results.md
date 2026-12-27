@@ -17,7 +17,7 @@ teardown，manifest.json 列真实覆盖产物。总日志、JUnit 和覆盖网�
 `RunToffee` 在 `coverage_reports` 中返回实际生成的覆盖报告路径，例如 `functional`、`html`、`vendor_html` 或 `native_viewers`。完成写入并归属本节点的波形才记入 `cases.json`，按 `guide_doc/ut_waveform.md` 查询。
 `uncertain` 最多列出 12 个证据不足的节点及原因。`uncertain_total` 给出总数，完整明细见同轮 `cases.json`。
 
-分批运行时，`Check` 列出当前场景，`missing_cells` 指出其中尚未比较的必验项。按 `guide_doc/ut_contracts.md` 核对 `ut_check` 的矩阵 id，在 `cases.json` 对应节点的 `phases.call.comparisons` 查看结果。同一场景可由多个节点共同完成；已比较的 FAIL 保留，首错挡住的其他必验项可另用节点补测。涉及多类边界、子操作或不同失效模式的向量集，应按子类别拆分用例函数或参数化节点，不要在单一循环里捕获全部异常后仅抛出 `first_error`——否则后续溢出、舍入、特殊值或状态残留等独立缺陷会被首个失败遮盖，即使覆盖率很高也会漏报故障类别。
+分批运行时，`Check` 列出当前场景，`missing_cells` 指出其中尚未比较的必验项。按 `guide_doc/ut_contracts.md` 核对 `ut_check` 的矩阵 id，在 `cases.json` 对应节点的 `phases.call.comparisons` 查看结果。同一场景可由多个节点共同完成；已比较的 FAIL 保留，首错挡住的其他必验项可另用节点补测。涉及多类边界、子操作或不同失效模式的向量集，应按子类别拆分用例函数或参数化节点，不要在单一循环里捕获全部异常后仅抛出 `first_error`——否则后续溢出、舍入、特殊值或状态残留等独立缺陷会被首个失败遮盖，即使覆盖率很高也会漏报故障类别。所有断言（`ut_check`、`ut_contract_check`、`assert`）须锚定独立预期或事件前基准值 `pre`、保留非空/长度下界并避免永真/自比/吞错；`ut_check` 会拒绝共享同一非空可变对象或迭代器，`ut_contract_check` 仅接受布尔 `condition`（拒绝字符串、容器、元组、生成器与计数），检查器会对弱断言报错（`UT_TEST_WEAK_ASSERTION` / `*_VACUOUS` / `weak_assertions`）并对 `len(set(...)) == 1`、未守卫 `all(...)` 和 `first_error` 吞错给出 `assertion_warnings` 提示。
 
 在 `cases.json` 的出错阶段查 `captured_diagnostics`，可看到该阶段捕获的 stdout、stderr 和日志。`original_chars`、`retained_chars`、`truncated` 表明该段是否截断，`omitted_sections`、`omitted_chars` 表明另有多少段和字符被省略。引用首错时写明看到的内容及缺口；日志中的预期值、完成提示或种子声明不能替代独立比较和观察。成功用例也可能有日志，没有输出不能推出没有行为。
 

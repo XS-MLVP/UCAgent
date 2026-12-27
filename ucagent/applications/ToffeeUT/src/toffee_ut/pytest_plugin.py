@@ -27,6 +27,16 @@ def ut_check(request):
         results = request.node.stash.get(_COMPARISONS, None)
         if results is None or not isinstance(cell, str) or not cell.strip():
             raise ValueError('Call ut_check with a behavior_matrix id during the test call')
+        if expected is actual and (
+            (isinstance(expected, (list, dict, set, bytearray)) and len(expected) > 0)
+            or inspect.isgenerator(expected)
+            or hasattr(expected, '__next__')
+        ):
+            results[cell] = 'FAIL'
+            raise ValueError(
+                f'ut_check({cell!r}) compared the same mutable object or iterator to itself; '
+                'pass independent expected and actual snapshots'
+            )
         try:
             Scoreboard(cell).check(expected=expected, actual=actual)
         except ScoreboardMismatch:
@@ -37,6 +47,13 @@ def ut_check(request):
     return compare
 
 
+def _is_contract_bool(value):
+    """Accept Python bool and numpy-like bool_ scalars, rejecting truthy non-booleans."""
+    return type(value) is bool or (
+        type(value).__name__ == 'bool_' and callable(getattr(value, 'item', None))
+    )
+
+
 @pytest.fixture
 def ut_contract_check(request):
     """Record one standing invariant or channel Assume/Guarantee check during the test call."""
@@ -45,6 +62,12 @@ def ut_contract_check(request):
         results = request.node.stash.get(_CONTRACT_CHECKS, None)
         if results is None or not isinstance(identifier, str) or not identifier.strip():
             raise ValueError('Call ut_contract_check with an invariant/channel contract id during the test call')
+        if not _is_contract_bool(condition):
+            results[identifier] = 'FAIL'
+            raise TypeError(
+                f'ut_contract_check({identifier!r}) condition must be bool, got {type(condition).__name__}; '
+                'avoid passing strings, containers, tuples, generators, callables or counts'
+            )
         if not condition:
             results[identifier] = 'FAIL'
             raise AssertionError(message or f'Contract/invariant violated: {identifier}')

@@ -3,7 +3,7 @@
 import ast
 import json
 
-from ...workspace.testbench_analysis import collect_test_files, non_verifying_tests
+from ...workspace.testbench_analysis import collect_test_files, non_verifying_tests, weak_assertion_issues
 from ...workspace.paths import cached_digest, local_path
 from ...simulation.dut_build import BuildInputError, check_build_inventory
 from ...workspace.project_setup import check_layout
@@ -108,6 +108,7 @@ def tests(ctx):
             "登记的测试路径下没有匹配到任何 Python 测试文件。"
             "这样即使阶段显示通过，也没有真正可执行的用例，无法证明发生过验证。",
             "按工程的 pytest 命名规则，在登记的位置添加用例后重跑该阶段。")
+    warnings = []
     for path in sources:
         name = path.relative_to(ctx.root).as_posix()
         tree = ast.parse(path.read_bytes(), filename=name)
@@ -130,4 +131,18 @@ def tests(ctx):
                 "它会被 pytest 收集，却产生不了有效验证，因此不能计入已测。",
                 "实现该用例的激励、独立比较和结束条件后重跑；保留真实失败，不要用空体或必失败断言占位。",
                 artifact=name, line=line, nodeid=f"{name}::{test}")
-    return ctx.success()
+        findings = weak_assertion_issues(path, project=ctx.root, tree=tree)
+        blocking = [item for item in findings if item["blocking"]]
+        if blocking:
+            first = blocking[0]
+            return ctx.failure(
+                "UT_TEST_WEAK_ASSERTION",
+                f"{name}:{first['line']}::{first['test']} 存在永真、自比较、恒真契约或静默吞错断言（{first['kind']}）：{first['message']}",
+                "按 guide_doc/ut_contracts.md 与 guide_doc/ut_environment.md 修复列出的断言（锚定独立预期或前拍基准值 pre，确保非空且不吞错），重跑后 Check。",
+                artifact=name, line=first["line"], nodeid=f"{name}::{first['test']}",
+                observed={"weak_assertions": [{**item, "file": name} for item in blocking[:12]],
+                          "weak_total": len(blocking)},
+                expected={"assertions": "独立、有基准、可证伪、非空洞且不吞错的真实断言"})
+        warnings.extend({**item, "file": name} for item in findings if not item["blocking"])
+    extra = {"assertion_warnings": warnings[:20], "assertion_warnings_total": len(warnings)} if warnings else {}
+    return ctx.success(**extra)

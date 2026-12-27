@@ -17,7 +17,7 @@ from ..workspace.specifications import (
     coverage_targets, epistemic_ledger, matrix_cells, read_spec, read_spec_ledger, resolve_checkpoints,
     verification_plan,
 )
-from ..workspace.testbench_analysis import checkpoint_links, non_verifying_cases
+from ..workspace.testbench_analysis import checkpoint_links, non_verifying_cases, weak_assertion_cases
 from .rendering import (SUMMARY_JSON, machine_summary, render_report_template, render_summary,
                         summary_block_slice, validate_report)
 
@@ -108,7 +108,9 @@ def unverified_refutations(workspace, dut, project, candidates, requirements, sc
                 missing.append(row.get('id'))
                 break
         else:
-            if non_verifying_cases(workspace, project, nodes):
+            if non_verifying_cases(workspace, project, nodes) or weak_assertion_cases(
+                workspace, project, nodes, blocking_only=True
+            ):
                 missing.append(row.get('id'))
     return missing
 
@@ -124,6 +126,15 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
     vacuous = non_verifying_cases(workspace, project, functional)
     if vacuous:
         problems.append("non_verifying_tests")
+    weak_blocking = weak_assertion_cases(workspace, project, set(functional) - set(vacuous), blocking_only=True)
+    if weak_blocking:
+        problems.append("weak_assertions")
+    weak_all = weak_assertion_cases(workspace, project, functional, blocking_only=False)
+    assertion_warnings = {
+        node: [item for item in items if not item["blocking"]][:6]
+        for node, items in weak_all.items()
+    }
+    assertion_warnings = {node: items for node, items in assertion_warnings.items() if items}
     if not checked["record"]["full_selection"]:
         problems.append("partial_selection")
     scenario_results = {}
@@ -183,7 +194,7 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
     contract_results = {key: {'kind': meta['kind'], 'required': meta['required'], 'results': {}}
                         for key, meta in contract_targets.items()}
     unmapped = {}
-    for node in functional.keys() - set(native_missing) - set(vacuous):
+    for node in functional.keys() - set(native_missing) - set(vacuous) - set(weak_blocking):
         case = functional[node]
         comparisons = compared_cells(matrix, case)
         for key, result in comparisons.items():
@@ -434,6 +445,7 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
             "hazard_summary": hazard_summary,
             "contract_checks": contract_results,
             "contract_check_gaps": contract_check_gaps,
+            "assertion_warnings": assertion_warnings,
              "scope_exclusions": excluded, "static_candidates": static_candidates, "unregistered_cases": native_missing,
              "unclassified_failures": unclassified, "failing_nodes": failures, "issues": issues,
              "matrix": matrix, "checkpoints": checkpoints, "progress": progress,

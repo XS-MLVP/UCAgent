@@ -34,11 +34,16 @@ def _delivery(ctx):
 
 def _delivery_facts(data):
     """Return the shared delivery facts used by a passing triage, review or final check."""
-    return {"run": data["run"], "verification_status": data["status"], "tests": data["tests"],
-            "checkpoints_for_review": data['checkpoints_for_review'][:12],
-            "failures": len(data["failing_nodes"]), "issues": len(data["issues"]),
-            "matrix_gaps": sorted(data['matrix_gaps'], key=lambda row: row['status'] != 'planned')[:12],
-            "targeted_conflicts": data.get("targeted_conflicts", [])[:12]}
+    facts = {"run": data["run"], "verification_status": data["status"], "tests": data["tests"],
+             "checkpoints_for_review": data['checkpoints_for_review'][:12],
+             "failures": len(data["failing_nodes"]), "issues": len(data["issues"]),
+             "matrix_gaps": sorted(data['matrix_gaps'], key=lambda row: row['status'] != 'planned')[:12],
+             "targeted_conflicts": data.get("targeted_conflicts", [])[:12]}
+    warnings = data.get("assertion_warnings") or {}
+    if warnings:
+        facts["assertion_warnings"] = {k: v for k, v in list(warnings.items())[:12]}
+        facts["assertion_warnings_total"] = len(warnings)
+    return facts
 
 
 def _blocking_report_problems(ctx, data):
