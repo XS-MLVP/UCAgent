@@ -548,6 +548,68 @@ class TestFileOpsTools(unittest.TestCase):
         result = tool._run(path="simple.txt", start=0, count=1)
         self.assertIn("1: Line 1", result)
 
+    def test_read_text_file_caps_oversized_pages_and_advances_cursor(self):
+        """Oversized reads return complete lines within max_read_size and never loop or fail."""
+        target = Path(self.workspace) / "large.json"
+        lines = [f'{{"idx": {i:03d}, "val": "{"x" * 16}"}}\n' for i in range(1, 31)]
+        target.write_text("".join(lines), encoding="utf-8")
+        tool = ReadTextFile(workspace=self.workspace, max_read_size=220)
+
+        # Structured output completes full reconstruction across capped pages.
+        cursor = 1
+        chunks = []
+        capped_pages = 0
+        while cursor is not None:
+            page = tool._run(path=target.name, start=cursor, count=10000, structured_output=True)
+            self.assertIsInstance(page, dict)
+            self.assertTrue(page["ok"])
+            self.assertLessEqual(len(page["content"]), 220)
+            self.assertGreater(page["line_count"], 0)
+            if page["truncated"]:
+                capped_pages += 1
+            chunks.append(page["content"])
+            cursor = page["next_start"]
+        self.assertGreater(capped_pages, 1)
+        self.assertEqual("".join(chunks), "".join(lines))
+
+        # include_total_lines=True keeps exact totals even when the page is capped.
+        first = tool._run(
+            path=target.name,
+            start=1,
+            count=-1,
+            structured_output=True,
+            include_total_lines=True,
+        )
+        self.assertTrue(first["truncated"])
+        self.assertEqual(first["total_lines"], len(lines))
+        self.assertEqual(first["remaining_lines"], len(lines) - first["end_line"])
+        self.assertEqual(first["next_start"], first["end_line"] + 1)
+
+        # Default text mode reports capping explicitly instead of a misleading retry count.
+        text_page = tool._run(path=target.name, start=1, count=-1)
+        self.assertIn("page capped at 220 characters, file has more lines", text_page)
+        self.assertIn("Continue with start=", text_page)
+        self.assertNotIn("Retry with start=", text_page)
+
+    def test_read_text_file_exact_width_padding_and_single_line_overflow(self):
+        """Line-number padding stays within max_read_size and single-line overflow avoids count=1."""
+        width_file = Path(self.workspace) / "width.txt"
+        width_file.write_text("".join("a" * 11 + "\n" for _ in range(1, 14)), encoding="utf-8")
+        tool = ReadTextFile(workspace=self.workspace, max_read_size=205)
+        res = tool._run(path=width_file.name, start=1, count=13)
+        self.assertIn("page capped at 205 characters", res)
+        self.assertIn("lines 1-12", res)
+        self.assertIn("Continue with start=13", res)
+        body = res.split("[TXT_DATA]\n", 1)[1]
+        self.assertLessEqual(len(body), 205)
+
+        long_line = Path(self.workspace) / "longline.txt"
+        long_line.write_text("z" * 300 + "\n", encoding="utf-8")
+        err = tool._run(path=long_line.name, start=1, count=1)
+        self.assertIn("[ERROR]", err)
+        self.assertIn("Line 1 alone requires", err)
+        self.assertNotIn("count=1", err)
+
     def test_read_bin_file(self):
         """Test binary file reading"""
         tool = ReadBinFile(workspace=self.workspace)
