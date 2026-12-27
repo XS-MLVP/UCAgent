@@ -1,14 +1,58 @@
 """Inspect native counters and reconcile exact or compact zero-point reviews."""
 
-from collections import Counter
+from collections import Counter, OrderedDict
 import json
 from pathlib import Path
 import re
 import reprlib
+import threading
 
 from ..workspace.layout import project_layout
 from ..workspace.paths import cached_digest, file_revision, local_path, review_source
 from .build_receipts import native_build_records, selected_wrapper
+
+_MAX_REVIEW_DOC_CACHE = 4
+_REVIEW_DOC_CACHE: OrderedDict[tuple, tuple] = OrderedDict()
+_REVIEW_DOC_LOCK = threading.Lock()
+
+
+def _cached_read_review_spec(review_path, dut, read_spec):
+    """Cache parsed stage_evidence YAML keyed by file revision (bounded to prevent memory growth)."""
+    resolved = str(review_path.resolve())
+    revision = file_revision(review_path)
+    key = (resolved, dut, revision)
+    with _REVIEW_DOC_LOCK:
+        cached = _REVIEW_DOC_CACHE.get(key)
+        if cached is not None:
+            _REVIEW_DOC_CACHE.move_to_end(key)
+            return cached
+    document = read_spec(review_path, "stage_evidence", dut)
+    if file_revision(review_path) == revision:
+        with _REVIEW_DOC_LOCK:
+            _REVIEW_DOC_CACHE[key] = document
+            _REVIEW_DOC_CACHE.move_to_end(key)
+            while len(_REVIEW_DOC_CACHE) > _MAX_REVIEW_DOC_CACHE:
+                _REVIEW_DOC_CACHE.popitem(last=False)
+    return document
+
+
+def directory_page(locations, directory):
+    """Project only the requested metric/filter directory slice from indexed zero locations."""
+    metric, filters, offset, limit = directory
+    positions = sorted(position for position in locations if position[0] == metric
+        and ("build" not in filters or position[1] == filters["build"])
+        and ("source" not in filters or position[2] == filters["source"])
+        and ("line" not in filters or position[3] == filters["line"]))
+    page = {"groups_total": len(positions), "uncovered_total": sum(len(locations[pos]) for pos in positions),
+            "next_offset": offset + limit if offset + limit < len(positions) else None, "groups": []}
+    for position in positions[offset:offset + limit]:
+        metric, build, source, line = position
+        selector = {"metric": metric, "build": build, "source": source, "line": line}
+        if metric != "line":
+            selector["group"] = {"scope": "source-line"}
+        page["groups"].append({"metric": metric, "build": build, "source": source, "line": line,
+            "zero_points": len(locations[position]), "selector": selector if source and line > 0 else None})
+    return page
 
 
 NATIVE_METRICS = ("line", "branch", "toggle")
@@ -309,21 +353,7 @@ def coverage_data(workspace, project, dut, checked, *, directory=None, index=Non
     reviewed = {}
     if directory is not None:
         # Audit indexes cover every metric; only this requested projection is sorted.
-        metric, filters, offset, limit = directory
-        positions = sorted(position for position in locations if position[0] == metric
-            and ("build" not in filters or position[1] == filters["build"])
-            and ("source" not in filters or position[2] == filters["source"])
-            and ("line" not in filters or position[3] == filters["line"]))
-        page = {"groups_total": len(positions), "uncovered_total": sum(len(locations[pos]) for pos in positions),
-                "next_offset": offset + limit if offset + limit < len(positions) else None, "groups": []}
-        for position in positions[offset:offset + limit]:
-            metric, build, source, line = position
-            selector = {"metric": metric, "build": build, "source": source, "line": line}
-            if metric != "line":
-                selector["group"] = {"scope": "source-line"}
-            page["groups"].append({"metric": metric, "build": build, "source": source, "line": line,
-                "zero_points": len(locations[position]), "selector": selector if source and line > 0 else None})
-        result["directory"] = page
+        result["directory"] = directory_page(locations, directory)
     if not line_coverage_required:
         result['review'] = {'state': 'not_required', 'gaps': [], 'tolerated': []}
         return result
@@ -348,7 +378,7 @@ def coverage_data(workspace, project, dut, checked, *, directory=None, index=Non
     from ..workspace.specifications import REVIEW_KEYS_WITH_RUN, read_spec
     issue_kind, location = "review_invalid", None
     try:
-        document = read_spec(review_path, "stage_evidence", dut) if review_document is None else review_document
+        document = _cached_read_review_spec(review_path, dut, read_spec) if review_document is None else review_document
         entry = document.get("reviews", {}).get("line_coverage")
         if not isinstance(entry, dict) or entry.get("run") != checked["record"]["run"]:
             issue_kind = "review_stale" if isinstance(entry, dict) else "review_missing"
