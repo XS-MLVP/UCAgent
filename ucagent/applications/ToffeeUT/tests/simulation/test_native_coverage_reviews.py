@@ -670,7 +670,7 @@ def test_mcp_schema_exposes_one_finite_directory_view(native_review):
     """The read-only MCP schema exposes bounded pagination and exact filters, no alternate selectors."""
     schema = to_mcp_tool(coverage_tool(native_review)).parameters
     assert schema["additionalProperties"] is False
-    assert schema["properties"]["view"]["enum"] == ["points", "groups", "delta"]
+    assert schema["properties"]["view"]["enum"] == ["points", "groups", "delta", "bins"]
     assert schema["properties"]["limit"]["maximum"] == 200
     assert {"build", "source", "line", "end_line"} <= schema["properties"].keys()
 
