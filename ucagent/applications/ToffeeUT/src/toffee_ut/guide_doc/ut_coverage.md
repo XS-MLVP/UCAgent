@@ -59,7 +59,7 @@ env 进入这个 `Execution` 后，通过真实事务推进并独立比较输出
 或输入映射的错误控制须在承诺的比较点失败，而不是仅 setup error。环境和 DUT 构建
 要与本轮运行记录关联。
 
-只在对应覆盖点或交叉的 `description` 字面量开头声明关联，例如 `[CK-SUM, CK-CARRY] 已接受请求的操作数顺序`。方括号后用空格分隔说明。一个 CK 可关联多项，多个 CK 可共享一个点，无需重复填写 FG、FC 或测试名。只关联某个普通 bin 时，在点上写 `[CK-IDLE=idle, CK-BUSY=busy] 实测状态`。声明式覆盖使用 `@coverpoint(description="[CK-QUEUE-ACTIVITY] 实测忙闲")`。组说明、类注释和正文顺带提及的 ID 不作关联。
+只在对应覆盖点或交叉的 `description` 字面量开头声明关联，例如 `[CK-SUM, CK-CARRY] 已接受请求的操作数顺序`。方括号后用空格分隔说明。一个 CK 可关联多项，多个 CK 可共享一个点，无需重复填写 FG、FC 或测试名。只关联某个普通 bin 时，在点上写 `[CK-IDLE=idle, CK-BUSY=busy] 实测状态`。当设计规格在 `hazards` 声明了 active 项且其关联到已确认的 `planned` 矩阵行（经矩阵行、场景或检查点任一引用）时，也须在对应覆盖点或交叉的 `description` 开头显式声明 `[HZ-...]`（不能仅靠同行 `[CK-...]` 自动替代）。声明式覆盖使用 `@coverpoint(description="[CK-QUEUE-ACTIVITY] 实测忙闲")`。组说明、类注释和正文顺带提及的 ID 不作关联。
 
 定义阶段不要求环境已接线。集成时，核对同一个覆盖组实例是否已经绑定并登记到 `Execution`，或由手工调用或回调执行 `sample()`。跨模块路径只能看出接口时，留到实际运行核对采样字段和 bin 计数。
 

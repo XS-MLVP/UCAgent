@@ -15,6 +15,8 @@ from ...workspace.specifications import (
     CHANNEL_CONTRACT_FIELDS,
     HAZARD_EXCLUDED_STATUSES,
     _validate_optional_links,
+    active_hazard_ids,
+    cell_hazards,
     design_anchor_map,
     epistemic_ledger,
     expected_interactions,
@@ -486,20 +488,15 @@ def refine(ctx):
                            artifact=verification_rel)
     extras = {}
     if isinstance(ctx.design.get("hazards"), list) and ctx.design["hazards"]:
-        active_hazards = {row["id"] for row in ctx.design["hazards"]
-                          if row.get("status") not in HAZARD_EXCLUDED_STATUSES}
+        active_hazards = active_hazard_ids(ctx.design)
         ck_by_id = {row["id"]: row for row in ck_rows}
         covered_hazards = set()
         for cell in cells.values():
             if cell.get("status") not in {"planned", "gap"}:
                 continue
-            covered_hazards.update(cell.get("hazards") or ())
             scenario_row = scenarios.get(cell["scenario"])
-            if scenario_row and scenario_row.get("status") == "active":
-                covered_hazards.update(scenario_row.get("hazards") or ())
-            checkpoint_row = ck_by_id.get(cell["checkpoint"])
-            if checkpoint_row:
-                covered_hazards.update(checkpoint_row.get("hazards") or ())
+            active_sc = scenario_row if scenario_row and scenario_row.get("status") == "active" else None
+            covered_hazards.update(cell_hazards(cell, active_sc, ck_by_id.get(cell["checkpoint"]), active_hazards))
         missing_hazards = sorted(active_hazards - covered_hazards)
         if missing_hazards:
             return ctx.failure(
@@ -510,18 +507,18 @@ def refine(ctx):
                 observed={"uncovered_hazards": missing_hazards[:12]})
         extras["hazards"] = len(ctx.design["hazards"])
     expected_ix = expected_interactions(ctx.design)["all"]
+    expected_set = set(expected_ix)
+    hazards_list = ctx.design.get("hazards") if isinstance(ctx.design.get("hazards"), list) else []
+    declared_ix = {key for row in hazards_list for key in (row.get("interactions") or ())}
+    unknown_ix = sorted(declared_ix - expected_set)
+    if unknown_ix:
+        return ctx.failure(
+            "UT_REFINE_INTERACTIONS_INVALID",
+            f"hazards[].interactions 含未生成的交互键：{unknown_ix[:12]}。",
+            "仅引用 points/specification_review 返回的 interaction_candidates 精确字符串（op_a x op_b，字典序；或 op @ st.phase）。",
+            artifact=ctx.layout["design_spec"],
+            observed={"unknown_interactions": unknown_ix[:12], "expected_total": len(expected_ix)})
     if expected_ix:
-        expected_set = set(expected_ix)
-        hazards_list = ctx.design.get("hazards") if isinstance(ctx.design.get("hazards"), list) else []
-        declared_ix = {key for row in hazards_list for key in (row.get("interactions") or ())}
-        unknown_ix = sorted(declared_ix - expected_set)
-        if unknown_ix:
-            return ctx.failure(
-                "UT_REFINE_INTERACTIONS_INVALID",
-                f"hazards[].interactions 含未生成的交互键：{unknown_ix[:12]}。",
-                "仅引用 points/specification_review 返回的 interaction_candidates 精确字符串（op_a x op_b，字典序；或 op @ st.phase）。",
-                artifact=ctx.layout["design_spec"],
-                observed={"unknown_interactions": unknown_ix[:12], "expected_total": len(expected_ix)})
         missing_ix = sorted(expected_set - declared_ix)
         if missing_ix:
             return ctx.failure(

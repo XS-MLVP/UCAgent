@@ -16,7 +16,7 @@
 - **L2（流控与例外）**：单拍/多拍反压与恢复、冲刷/重定向取消边界及取消后新身份事务。
 - **L3（并发与交互矩阵）**：围绕设计规格板块 5 枚举 `op_i × op_j` 或 `event × state` 组合，覆盖转发/旧值、优先级与探索性疑点。
 
-`behavior_matrix` 每行写唯一 `id`、同一 `FC` 的 `scenario` 和 `checkpoint`、非空 `outcome` 及 `status`（`planned` / `gap` / `na` / `out-of-domain`），可用可选 `operations` / `hazards` / `related_requirements` 关联跨操作交互。场景可用可选 `tier`（`L0`–`L3`）与 `purpose`（`contract` / `exploration` / `assume_check` / `invariant`）标注层次与性质。
+`behavior_matrix` 每行写唯一 `id`、`scenario`、`checkpoint`、非空 `outcome` 及 `status`（`planned` / `gap` / `na` / `out-of-domain`）。默认要求 `scenario` 与 `checkpoint` 同属一个 `FC`，仅在 `related_requirements` 相互引用或二者共享同一个 active `hazard` 且矩阵行显式引用该 `hazard` 时允许跨 `FC` 关联；可用可选 `operations` / `hazards` / `related_requirements` 关联跨操作交互。场景可用可选 `tier`（`L0`–`L3`）与 `purpose`（`contract` / `exploration` / `assume_check` / `invariant`）标注层次与性质。
 
 ```yaml
 kind: verification

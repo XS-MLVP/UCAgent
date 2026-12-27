@@ -13,8 +13,9 @@ from ..simulation.pytest_runner import archived_run, current_case_runs, current_
 from ..workspace.layout import project_layout
 from ..workspace.paths import file_revision, local_path
 from ..workspace.specifications import (
-    HAZARD_EXCLUDED_STATUSES, checked_contracts, compared_cells, contract_check_targets, contracts, coverage_targets,
-    epistemic_ledger, matrix_cells, read_spec, read_spec_ledger, resolve_checkpoints, verification_plan,
+    active_hazard_ids, cell_hazards, checked_contracts, compared_cells, contract_check_targets, contracts,
+    coverage_targets, epistemic_ledger, matrix_cells, read_spec, read_spec_ledger, resolve_checkpoints,
+    verification_plan,
 )
 from ..workspace.testbench_analysis import checkpoint_links, non_verifying_cases
 from .rendering import (SUMMARY_JSON, machine_summary, render_report_template, render_summary,
@@ -169,9 +170,8 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
     checkpoint_rows, _ = resolve_checkpoints(design, plan)
     matrix = matrix_cells(root, dut, scenarios, design, plan=plan)
     hazard_defs = design.get("hazards") if isinstance(design.get("hazards"), list) else []
-    hazard_ids = {row["id"] for row in hazard_defs
-                  if isinstance(row, dict) and isinstance(row.get("id"), str)
-                  and row.get("status") not in HAZARD_EXCLUDED_STATUSES}
+    hazard_ids = active_hazard_ids(design)
+    ck_by_id = {point['id']: point for point in checkpoint_rows}
     checkpoints = {point['id']: {'requirement': point['requirement'], 'comparison': point['comparison'],
                                  'cells': [], 'coverage': []} for point in checkpoint_rows}
     for row in matrix.values():
@@ -200,7 +200,7 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
         values = entry['results'].values()
         verdict = next((v for v in ('FAIL', 'UNCERTAIN', 'PASS') if v in values), 'MISSING')
         entry['status'] = verdict
-        if verdict == 'FAIL' or (entry['required'] and verdict == 'MISSING'):
+        if verdict == 'FAIL' or (entry['required'] and verdict in {'MISSING', 'UNCERTAIN'}):
             contract_check_gaps.append({'id': key, 'kind': entry['kind'], 'status': verdict})
     matrix_gaps = []
     for row in matrix.values():
@@ -231,6 +231,17 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
             problems.append("native_line_coverage_review_" + native_coverage["review"]["state"])
     functional_coverage = {"groups": [], "covered": False, "state": "missing_report"}
     missing_coverage = coverage_targets(matrix, requirements)
+    missing_hazards = set()
+    if hazard_ids:
+        for row in matrix.values():
+            if row['status'] != 'planned':
+                continue
+            reqs = {row['requirement']}
+            if row.get('scenario_requirement'):
+                reqs.add(row['scenario_requirement'])
+            if any(requirements[req]['basis'] == 'confirmed' for req in reqs):
+                missing_hazards.update(cell_hazards(row, scenarios.get(row['scenario']),
+                                                    ck_by_id.get(row['checkpoint']), hazard_ids))
     unknown = set()
     functional_artifacts = [row for row in checked["manifest"].get("artifacts", []) if row["kind"] == "functional"]
     if functional_artifacts:
@@ -258,6 +269,13 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
                     item = stats[definition['name']]
                     for key, bucket in checkpoint_links(definition.get('description', '')):
                         if key in hazard_ids:
+                            hit = item['samples'] > 0 and item['coverage'] > 0
+                            if bucket is not None:
+                                hit = hit and bucket not in item.get('excluded_bins', {}) and any(
+                                    b['name'] == bucket and b['kind'] == 'normal' and item['counts'][bucket] >= b['at_least']
+                                    for b in definition.get('bins', ()))
+                            if hit:
+                                missing_hazards.discard(key)
                             continue
                         if key not in checkpoints:
                             unknown.add(key)
@@ -278,12 +296,14 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
             state = "group_count_mismatch"
         elif any(not group['collection_complete'] or group['has_illegal'] for group in report['groups']):
             state = "invalid_collection"
-        elif missing_coverage or unknown:
+        elif missing_coverage or missing_hazards or unknown:
             state = "missing_checkpoints"
         else:
             state = "complete" if report["covered"] else "unmet_goals"
         functional_coverage = {"covered": state == "complete", "state": state, "coverage": report["coverage"],
-                               "missing_checkpoints": sorted(missing_coverage), "unknown_checkpoints": sorted(unknown),
+                               "missing_checkpoints": sorted(missing_coverage),
+                               "missing_hazards": sorted(missing_hazards),
+                               "unknown_checkpoints": sorted(unknown),
                                "report": next((row['path'] for row in checked['manifest']['artifacts']
                                                if row['kind'] == 'html'), str(path)),
                                "manifest_groups": declared_groups,
@@ -400,7 +420,8 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
             if not isinstance(hz, dict) or not isinstance(hz.get("id"), str):
                 continue
             hz_id = hz["id"]
-            linked_cells = [cid for cid, crow in matrix.items() if hz_id in (crow.get("hazards") or ())]
+            linked_cells = [cid for cid, crow in matrix.items()
+                            if hz_id in cell_hazards(crow, scenarios.get(crow["scenario"]), ck_by_id.get(crow["checkpoint"]))]
             hazard_summary.append({"id": hz_id, "status": hz.get("status", "active"), "cells": len(linked_cells)})
     return {"status": status, "run": checked["record"]["run"], "tests": dict(outcomes),
             "full_selection": checked["record"]["full_selection"], "problems": problems,

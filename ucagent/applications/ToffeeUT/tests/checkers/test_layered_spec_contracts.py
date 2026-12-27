@@ -328,7 +328,7 @@ def test_allowed_freedom_non_blocking_and_spec_ledger_does_not_stale_source_afte
     native = root / "results/r1/native/coverage.dat"
     native.parent.mkdir(parents=True, exist_ok=True)
     native.write_bytes(b"# SystemC::Coverage-3\n")
-    grp = CoverGroupDef("ops", (CoverPointDef("p", {"one": Bin.values(1)}, description="[CK-PUSH]"),)).instantiate(
+    grp = CoverGroupDef("ops", (CoverPointDef("p", {"one": Bin.values(1)}, description="[CK-PUSH, HZ-RW]"),)).instantiate(
         "ops.p", capture=False)
     grp.sample({"p": 1})
     cov = CoverageDatabase([grp]).write_json(root / "results/r1/functional-coverage.json")
@@ -397,7 +397,7 @@ def test_contract_checks_block_missing_invariant_or_guarantee_but_not_missing_as
     case["scenarios"] = ["S-PUSH"]
     case["phases"]["call"]["comparisons"] = {"M-PUSH": "PASS"}
     func_art, = (a for a in checked_evidence["manifest"]["artifacts"] if a["kind"] == "functional")
-    grp = CoverGroupDef("ops", (CoverPointDef("p", {"one": Bin.values(1)}, description="[CK-PUSH]"),)).instantiate(
+    grp = CoverGroupDef("ops", (CoverPointDef("p", {"one": Bin.values(1)}, description="[CK-PUSH, HZ-RW]"),)).instantiate(
         "ops.p", capture=False)
     grp.sample({"p": 1})
     CoverageDatabase([grp]).write_json(func_art["path"])
@@ -821,7 +821,7 @@ def test_triage_sorts_blocking_contract_check_gaps_before_fail_and_allows_triage
     case["phases"]["call"]["comparisons"] = {"M-PUSH": "PASS"}
     case["phases"]["call"]["contract_checks"] = {"ST-CNT": "FAIL", "CH-IN:guarantee": "PASS"}
     func_art, = (a for a in checked_evidence["manifest"]["artifacts"] if a["kind"] == "functional")
-    grp = CoverGroupDef("ops", (CoverPointDef("p", {"one": Bin.values(1)}, description="[CK-PUSH]"),)).instantiate(
+    grp = CoverGroupDef("ops", (CoverPointDef("p", {"one": Bin.values(1)}, description="[CK-PUSH, HZ-RW]"),)).instantiate(
         "ops.p", capture=False)
     grp.sample({"p": 1})
     CoverageDatabase([grp]).write_json(func_art["path"])
@@ -991,3 +991,222 @@ def test_refine_warns_non_blocking_on_coarse_hazard_bucket(project, contract_wri
         {"id": "HZ-RW", "interactions": len(pts["interaction_candidates"])}
     ]
     assert any("兜底大桶" in msg for msg in ok["recommendations"])
+
+
+def test_review_and_final_recheck_specification_review_escalation(project, contract_writer):
+    """#1: review() and final() re-run specification_review when in scope so escalation cannot bypass."""
+    from unittest.mock import patch
+    from toffee_ut.checkers.project_audit import StageCheckContext
+    from toffee_ut.checkers.rules import delivery
+
+    called = []
+
+    def fake_audit(self, phase):
+        called.append(phase)
+        if phase == "specification_review":
+            return {"ok": False, "error_code": "UT_SPECIFICATION_BASIS_ESCALATION",
+                    "error": "escalated", "next_action": "demote"}
+        return {"ok": True}
+
+    with patch.object(StageCheckContext, "audit", fake_audit):
+        _, failure = delivery._review_selected_specifications(
+            StageCheckContext(str(project), "ut_project", "Block", "review"))
+    assert failure is not None and "specification_review" in called
+    assert any(item["error_code"] == "UT_SPECIFICATION_BASIS_ESCALATION"
+               for item in failure["observed"]["failures"])
+
+    called.clear()
+    with patch.object(StageCheckContext, "audit", fake_audit):
+        fin = delivery.final(StageCheckContext(str(project), "ut_project", "Block", "final"))
+    assert not fin["ok"] and fin["error_code"] == "UT_FINAL_PHASE_INCOMPLETE"
+    assert fin["observed"]["phase"] == "specification_review"
+
+
+def test_cross_fc_preserves_scenario_requirement_and_contract_id_collision_fails(project, contract_writer):
+    """#2 & #3b: cross-FC planned rows keep s_req obligations; derived contract ID collisions raise."""
+    from toffee_ut.workspace.specifications import contract_check_targets, coverage_targets, matrix_cells
+
+    design, plan = _base_separated(project)
+    design["requirements"].append({
+        "id": "R2", "statement": "Secondary inferred rule", "precondition": "always",
+        "observation": "out", "timing": "same cycle", "source": "inputs/Block.sv#L1",
+        "basis": "inferred", "next_action": "confirm",
+    })
+    design["behavior_groups"][0]["requirements"].append("R2")
+    design["objects_state"][0]["requirement"] = "R1"
+    design["channels"][0]["requirement"] = "R1"
+    plan["checkpoints"] = [{
+        "id": "CK-R2", "requirement": "R2", "related_requirements": ["R1"],
+        "stimulus": "drive", "observation": "obs", "comparison": "cmp",
+    }]
+    plan["scenarios"][0]["related_requirements"] = ["R2"]
+    plan["scenarios"].append({
+        "id": "S-R2", "requirement": "R2", "stimulus": "drive r2", "expected": "r2",
+        "oracle": "impl", "completion": "done", "status": "deferred", "reason": "cross test",
+    })
+    plan["behavior_matrix"] = [
+        {"id": "M-CROSS", "scenario": "S-PUSH", "checkpoint": "CK-R2",
+         "outcome": "cross r1->r2", "status": "planned"},
+        {"id": "M-R2-GAP", "scenario": "S-R2", "checkpoint": "CK-R2",
+         "outcome": "r2 deferred", "status": "gap", "reason": "deferred"},
+    ]
+    _write_separated_specs(project, contract_writer, design, plan)
+    reqs = {row["id"]: row for row in design["requirements"]}
+    scenarios = {row["id"]: row for row in plan["scenarios"]}
+    cells = matrix_cells(project / "ut_project", "Block", scenarios, design, plan=plan)
+    assert cells["M-CROSS"]["requirement"] == "R2"
+    assert cells["M-CROSS"]["scenario_requirement"] == "R1"
+    targets = contract_check_targets(design, requirements=reqs, matrix=cells)
+    assert targets["ST-CNT"]["required"] is True
+    assert targets["CH-IN:guarantee"]["required"] is True
+    assert "CK-R2" in coverage_targets(cells, reqs)
+
+    # Derived contract ID collision must fail explicitly rather than silently overwriting.
+    design["objects_state"].append({
+        "id": "CH-IN:guarantee", "kind": "state", "requirement": "R1", "invariant": "x == 0",
+    })
+    with pytest.raises(ValueError, match="ID 冲突"):
+        contract_check_targets(design, requirements=reqs, matrix=cells)
+
+
+def test_uncertain_required_contract_check_blocks_delivery(project, contract_writer, checked_evidence):
+    """#3a: required contract checks with UNCERTAIN status appear in contract_check_gaps and block."""
+    from toffee_ut.checkers.rules import delivery
+    from toffee_ut.verification_report.summary import delivery_data
+
+    design, plan = _base_separated(project)
+    _write_separated_specs(project, contract_writer, design, plan)
+    root = project / "ut_project"
+    write_json(root / "results/input_inventory.json",
+               inspect_inputs(project, "Block", documents=["inputs/interface.md"],
+                              rtl_dirs=["inputs/Block.sv"], mode="provided"))
+    contract_writer(root / "docs/reviews/Block-static-review.md", {
+        "kind": "static_review", "dut": "Block", "candidates": [],
+        "sources": [{"path": "inputs/Block.sv", "review": "No defect"}]})
+    source_review(project, StageCheckContext(str(project), "ut_project", "Block", "static").layout,
+                  "Block", "static", record=True)
+    case, = checked_evidence["cases"]["cases"].values()
+    case["scenarios"] = ["S-PUSH"]
+    case["status"] = "UNCERTAIN"
+    case["phases"]["call"]["comparisons"] = {"M-PUSH": "PASS"}
+    case["phases"]["call"]["contract_checks"] = {"ST-CNT": "PASS", "CH-IN:guarantee": "PASS"}
+    func_art, = (a for a in checked_evidence["manifest"]["artifacts"] if a["kind"] == "functional")
+    grp = CoverGroupDef("ops", (CoverPointDef("p", {"one": Bin.values(1)}, description="[CK-PUSH, HZ-RW]"),)).instantiate(
+        "ops.p", capture=False)
+    grp.sample({"p": 1})
+    CoverageDatabase([grp]).write_json(func_art["path"])
+    func_art["sha256"] = digest(func_art["path"])
+    checked_evidence["record"]["source_after"] = source_identity(root, project)
+    for fname, payload in (("cases.json", checked_evidence["cases"]),
+                           ("manifest.json", checked_evidence["manifest"]),
+                           ("receipt.json", checked_evidence["record"])):
+        write_json(root / checked_evidence["record"]["run"] / fname, payload)
+    data = delivery_data(project, "Block", "ut_project")
+    assert {g["id"] for g in data["contract_check_gaps"]} == {"ST-CNT", "CH-IN:guarantee"}
+    assert all(g["status"] == "UNCERTAIN" for g in data["contract_check_gaps"])
+    assert delivery._contract_check_failure(
+        StageCheckContext(str(project), "ut_project", "Block", "comprehensive"), data) is not None
+
+
+def test_random_revalidates_remaining_group_scenarios_after_explicit_override(project, contract_writer, checked_evidence):
+    """#4: overriding one scenario in a group must re-check that the group node covers remaining scenarios."""
+    from toffee_ut.checkers.rules import random_tests
+
+    design, plan = _base_separated(project)
+    plan["scenarios"].append({
+        "id": "S-PUSH-2", "requirement": "R1", "tier": "L0", "purpose": "contract",
+        "stimulus": "second push", "expected": "ok", "oracle": "inputs/interface.md",
+        "completion": "done", "status": "active",
+    })
+    plan["behavior_matrix"].append({
+        "id": "M-PUSH-2", "scenario": "S-PUSH-2", "checkpoint": "CK-PUSH",
+        "outcome": "second legal push", "status": "planned",
+    })
+    _write_separated_specs(project, contract_writer, design, plan)
+    root = project / "ut_project"
+    node = "testbenches/block/tests/test_contract.py::test_value"
+    case = checked_evidence["cases"]["cases"][node]
+    case.update(scenarios=["S-PUSH"], roles=["random"], declared_native_seed=checked_evidence["record"]["seed"])
+    checked_evidence["record"]["source_after"] = source_identity(root, project)
+    for fname, payload in (("cases.json", checked_evidence["cases"]),
+                           ("manifest.json", checked_evidence["manifest"]),
+                           ("receipt.json", checked_evidence["record"])):
+        write_json(root / checked_evidence["record"]["run"] / fname, payload)
+    contract_writer(root / "docs/reviews/Block-stage-evidence.md", {
+        "kind": "stage_evidence", "dut": "Block",
+        "reviews": {"random": {
+            "source": "ut_project/docs/spec/verification/Block.md",
+            "observation": "L0 grouped test covered S-PUSH only",
+            "next_action": "Add S-PUSH-2 random evidence",
+            "strategies": [
+                {"tier": "L0", "status": "tested", "nodeid": node},
+                {"scenario": "S-PUSH", "status": "not-applicable", "reason": "explicit override"},
+            ],
+        }},
+    })
+    res = random_tests.random(StageCheckContext(str(project), "ut_project", "Block", "random"))
+    assert not res["ok"] and res["error_code"] == "UT_RANDOM_EVIDENCE_INVALID"
+    assert res["observed"]["remaining_scenarios"] == ["S-PUSH-2"]
+
+
+def test_unified_hazard_resolution_and_stale_interactions_when_candidates_empty(project, contract_writer, checked_evidence):
+    """#5 & #6: checkpoint-only hazards bind coverage/random uniformly; stale interactions fail even if candidates empty."""
+    from toffee_ut.checkers.rules import coverage_model, random_tests
+    from toffee_ut.verification_report.summary import delivery_data
+
+    design, plan = _base_separated(project)
+    # Remove matrix/scenario hazards so HZ-RW is linked ONLY via checkpoint.hazards!
+    plan["scenarios"][0].pop("hazards", None)
+    plan["behavior_matrix"][0].pop("hazards", None)
+    # #6: No touches/states -> expected_interactions is empty, yet stale interactions must fail refine!
+    design["hazards"][0]["interactions"] = ["OP-PUSH x OP-STALE"]
+    _write_separated_specs(project, contract_writer, design, plan)
+    bad = _check(project, "refine")
+    assert not bad["ok"] and bad["error_code"] == "UT_REFINE_INTERACTIONS_INVALID"
+
+    # Clear stale interactions; verify random_tests resolves checkpoint-only HZ-RW!
+    design["hazards"][0].pop("interactions", None)
+    _write_separated_specs(project, contract_writer, design, plan)
+    ctx_r = StageCheckContext(str(project), "ut_project", "Block", "random")
+    from toffee_ut.workspace.specifications import matrix_cells, resolve_checkpoints
+    ck_rows, _ = resolve_checkpoints(ctx_r.design, ctx_r.verification_optional)
+    ck_by_id = {r["id"]: r for r in ck_rows}
+    matrix = matrix_cells(ctx_r.root, ctx_r.dut, ctx_r.scenarios, ctx_r.design, plan=ctx_r.verification_optional)
+    assert random_tests._group_scenarios(ctx_r, "hazard", "HZ-RW", matrix=matrix, ck_by_id=ck_by_id) == {"S-PUSH"}
+
+    # #5: coverage_model must require explicit [HZ-RW] (not waive via [CK-PUSH])!
+    ctx_cov = StageCheckContext(str(project), "ut_project", "Block", "coverage_points")
+    items = coverage_model.coverage_batch_items(
+        ctx_cov, model={"groups": True, "points": True, "checkpoints": {"CK-PUSH"}})
+    assert items["missing"] == [] and items["missing_hazards"] == ["HZ-RW"]
+
+    # #5: summary must report missing_hazards and hazard_summary count from checkpoint-only link!
+    root = project / "ut_project"
+    write_json(root / "results/input_inventory.json",
+               inspect_inputs(project, "Block", documents=["inputs/interface.md"],
+                              rtl_dirs=["inputs/Block.sv"], mode="provided"))
+    contract_writer(root / "docs/reviews/Block-static-review.md", {
+        "kind": "static_review", "dut": "Block", "candidates": [],
+        "sources": [{"path": "inputs/Block.sv", "review": "No defect"}]})
+    source_review(project, StageCheckContext(str(project), "ut_project", "Block", "static").layout,
+                  "Block", "static", record=True)
+    case, = checked_evidence["cases"]["cases"].values()
+    case["scenarios"] = ["S-PUSH"]
+    case["phases"]["call"]["comparisons"] = {"M-PUSH": "PASS"}
+    case["phases"]["call"]["contract_checks"] = {"ST-CNT": "PASS", "CH-IN:guarantee": "PASS"}
+    func_art, = (a for a in checked_evidence["manifest"]["artifacts"] if a["kind"] == "functional")
+    grp = CoverGroupDef("ops", (CoverPointDef("p", {"one": Bin.values(1)}, description="[CK-PUSH]"),)).instantiate(
+        "ops.p", capture=False)
+    grp.sample({"p": 1})
+    CoverageDatabase([grp]).write_json(func_art["path"])
+    func_art["sha256"] = digest(func_art["path"])
+    checked_evidence["record"]["source_after"] = source_identity(root, project)
+    for fname, payload in (("cases.json", checked_evidence["cases"]),
+                           ("manifest.json", checked_evidence["manifest"]),
+                           ("receipt.json", checked_evidence["record"])):
+        write_json(root / checked_evidence["record"]["run"] / fname, payload)
+    data = delivery_data(project, "Block", "ut_project")
+    assert data["functional_coverage"]["missing_hazards"] == ["HZ-RW"]
+    assert data["functional_coverage"]["covered"] is False
+    assert data["hazard_summary"] == [{"id": "HZ-RW", "status": "active", "cells": 1}]
+    assert data["status"] == "INCOMPLETE"

@@ -277,7 +277,8 @@ def _stage_review_failure(ctx, data):
 def _review_selected_specifications(ctx):
     """Aggregate the group, checkpoint, matrix and mapping gates selected for this task."""
     checks = (("groups", "dut_function_grouping"), ("checkpoints", "check_point_design"),
-              ("refine", "functional_specification_refine"), ("line_map", "functional_line_mapping_gap_analysis"))
+              ("refine", "functional_specification_refine"), ("line_map", "functional_line_mapping_gap_analysis"),
+              ("specification_review", "functional_specification_review"))
     results, failures = {}, []
     for phase, stage in checks:
         if not _stage_in_scope(ctx, stage):
@@ -391,6 +392,8 @@ def final(ctx):
     if not base.get("ok"):
         return base
     prerequisite_phases = []
+    if _stage_in_scope(ctx, 'functional_specification_review'):
+        prerequisite_phases.append('specification_review')
     if _stage_in_scope(ctx, 'static_bug_analysis'):
         prerequisite_phases.append('static')
     if _stage_in_scope(ctx, 'static_bug_validation'):
