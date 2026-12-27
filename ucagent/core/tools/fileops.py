@@ -944,7 +944,8 @@ class ReadTextFile(UCTool, BaseReadWrite):
     description: str = (
         "Read lines from a text file in the workspace. Supports start line and line count; "
         "count=0 validates the file and records a successful read without returning content. "
-        "Max read size is %d characters. Set include_sha256=true to get a file revision for an edit "
+        "Max read size is %d characters; oversized pages are capped at complete lines and return "
+        "next_start (only a single line exceeding the limit fails). Set include_sha256=true to get a file revision for an edit "
         "or evidence reference, and include_total_lines=true if you need an exact total for a partial read. "
         "Set include_line_numbers=false for reusable raw text or structured_output=true for raw text "
         "and metadata in a dictionary. The file content in the default result is after "
@@ -986,21 +987,33 @@ class ReadTextFile(UCTool, BaseReadWrite):
             requested_start = max(1, start)
             selected_lines = []
             lines_count = 0
-            selected_size = 0
+            raw_size = 0
+            truncated_by_size = False
             total_known = count != 0 or include_total_lines
             numbered = include_line_numbers and not structured_output
             if total_known:
                 with open(real_path, 'r', encoding='utf-8', newline='') as stream:
                     for lines_count, line in enumerate(stream, start=1):
-                        if lines_count < requested_start or len(selected_lines) == count:
+                        if lines_count < requested_start or truncated_by_size or len(selected_lines) == count:
                             continue
+                        next_raw_size = raw_size + len(line)
+                        next_count = len(selected_lines) + 1
+                        prefix_size = next_count * (len(str(lines_count)) + 2) if numbered else 0
+                        candidate_size = next_raw_size + prefix_size
+                        if candidate_size > self.max_read_size:
+                            if not selected_lines:
+                                raise ValueError(
+                                    f"Line {lines_count} alone requires {candidate_size} characters, "
+                                    f"which exceeds the maximum read size of {self.max_read_size} characters. "
+                                    f"Use SearchText or a script to inspect it."
+                                )
+                            truncated_by_size = True
+                            if include_total_lines:
+                                continue
+                            total_known = False
+                            break
                         selected_lines.append((lines_count, line))
-                        selected_size += len(line) + (len(str(lines_count)) + 2 if numbered else 0)
-                        if selected_size > self.max_read_size:
-                            raise ValueError(
-                                f"Read size exceeds the maximum of {self.max_read_size} characters. "
-                                f"Retry with start={requested_start}, count={max(1, len(selected_lines) - 1)} or smaller."
-                            )
+                        raw_size = next_raw_size
                         if len(selected_lines) == count and not include_total_lines:
                             total_known = not stream.read(1)
                             break
@@ -1043,6 +1056,7 @@ class ReadTextFile(UCTool, BaseReadWrite):
                     "total_lines": lines_count if total_known else None,
                     "remaining_lines": remaining,
                     "next_start": next_start,
+                    "truncated": truncated_by_size,
                     "content": content,
                     "sha256": file_sha256,
                     "newline": newline,
@@ -1055,10 +1069,12 @@ class ReadTextFile(UCTool, BaseReadWrite):
             elif not selected_lines:
                 message = f"File {path} is empty (0 lines)."
             elif total_known:
+                cap_note = f"; page capped at {self.max_read_size} characters" if truncated_by_size else ""
                 message = (f"Read {len(selected_lines)}/{lines_count} lines from '{path}' "
-                           f"(lines {first_line}-{last_line}), {remaining} lines remain after the read position.")
+                           f"(lines {first_line}-{last_line}{cap_note}), {remaining} lines remain after the read position.")
             else:
-                message = f"Read {len(selected_lines)} lines from '{path}' (lines {first_line}-{last_line})."
+                cap_note = f"; page capped at {self.max_read_size} characters, file has more lines" if truncated_by_size else ""
+                message = f"Read {len(selected_lines)} lines from '{path}' (lines {first_line}-{last_line}{cap_note})."
             if next_start is not None:
                 message += f" Continue with start={next_start}."
             if file_sha256 is not None:
