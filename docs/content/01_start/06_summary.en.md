@@ -22,6 +22,8 @@ The generated Markdown report is in Chinese. Use the field names in `delivery-su
 
 For example, suppose the plan calls for separate checks of the sum and the carry. Comparing the sum ten times still gives **1 / 2** until you check the carry. Once both have been compared, progress reads **2 / 2**. Check the checkpoint result to see whether they passed.
 
+In `tier_summary`, the planned count for each tier equals `PASS + FAIL + UNCERTAIN + MISSING`. An `UNCERTAIN` comparison counts toward progress, but not as a pass.
+
 If a test fails during the call phase but no individual comparison failed, start with `checkpoints_for_review` in `delivery-summary.json`. For example, if it lists `C1`, get the full node ID from `checkpoints.C1.unmapped_failures`. Check `phases.call.comparisons` in the same run's `cases.json` and read the failure log. The flag means the test shares a scenario with `C1`. It does not establish that a comparison for `C1` failed.
 
 ## 3. Read the delivery status {#read-the-delivery-status}
@@ -38,6 +40,7 @@ The report starts with the delivery status and run information. The `status`, `r
 
 ## 4. Check coverage targets and delivery scope {#verification-quality-and-delivery}
 
-- **Functional coverage:** Compare `coverage`, `goal` and `covered` for each group in `functional_coverage.groups` in `delivery-summary.json`. For individual points, open the JSON file at `coverage_reports.functional` returned by a full `RunToffee()`. The path is relative to the project root.
+- **Specification sources:** Check `specification_issues` even when generating only a summary or running delivery alone. A source marked as pending cannot confirm a requirement. Follow the diagnostic to the source line and its linked requirement or checkpoint.
+- **Functional coverage:** Compare `coverage`, `goal` and `covered` for each group in `functional_coverage.groups` in `delivery-summary.json`. `CoverageInfo(metric="functional", view="bins")` still lists unhit bins in groups that met their goals. Check `functional_coverage.missing_hazards` for required interactions without hit evidence. For the full data, open the JSON file at `coverage_reports.functional` returned by a full `RunToffee()`. The path is relative to the project root.
 - **Native code coverage:** With line coverage review enabled, inspect `targets` in `CoverageInfo()` and review gaps and exclusions against the [configured thresholds](../04_case/toffee_ut/options.md).
 - **Handoff:** Include the specification revision, verified and unverified scope, reproduction commands, report locations and known defects. For reruns, supply the matching project and run records as well.

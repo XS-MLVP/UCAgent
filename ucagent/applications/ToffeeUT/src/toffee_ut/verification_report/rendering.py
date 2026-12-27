@@ -257,7 +257,11 @@ def render_summary(data):
         ("问题", "problems"), ("未覆盖场景", "missing_scenarios"),
         ("依据未确认的需求", "unconfirmed_requirements"), ("范围排除项", "scope_exclusions"),
         ("静态检查候选", "static_candidates")) if data[field]]
+    if coverage.get('missing_hazards'):
+        gaps.append(('未命中的必测 Hazard', coverage['missing_hazards']))
     lines.extend(f"- {title}: {_text(value)}" for title, value in gaps)
+    for issue in data.get('specification_issues', ())[:12]:
+        lines.append(f"- 规格来源：{_text(issue['error'])} {_text(issue['next_action'])}")
     if data.get("allowed_freedom_requirements"):
         lines.append("- 已确认允许自由度的需求（按允许集合/窗口校验，不阻塞）："
                      + _text(data["allowed_freedom_requirements"]))
@@ -291,11 +295,12 @@ def render_summary(data):
     tier_summary = data.get("tier_summary")
     if isinstance(tier_summary, dict) and tier_summary:
         lines.extend(["", "### 分层测试矩阵（L0 → L3）", "",
-                      "| 层级 | 场景数 | 计划单元 | PASS | FAIL | MISSING |", "|---|---:|---:|---:|---:|---:|"])
+                      "| 层级 | 场景数 | 计划单元 | PASS | FAIL | UNCERTAIN | MISSING |", "|---|---:|---:|---:|---:|---:|---:|"])
         for tier in ("L0", "L1", "L2", "L3"):
             if tier in tier_summary:
                 row = tier_summary[tier]
-                lines.append(f"| {tier} | {row['scenarios']} | {row['cells']} | {row['PASS']} | {row['FAIL']} | {row['MISSING']} |")
+                lines.append(f"| {tier} | {row['scenarios']} | {row['cells']} | {row['PASS']} | {row['FAIL']} | "
+                             f"{row['UNCERTAIN']} | {row['MISSING']} |")
     op_summary = data.get("operation_summary")
     if isinstance(op_summary, list) and op_summary:
         lines.extend(["", "业务操作覆盖：" + "；".join(

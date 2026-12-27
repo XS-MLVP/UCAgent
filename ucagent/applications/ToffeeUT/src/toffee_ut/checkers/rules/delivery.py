@@ -28,6 +28,7 @@ def _delivery(ctx):
     from ...verification_report.summary import delivery_data
 
     return delivery_data(ctx.workspace, ctx.dut, ctx.project,
+                         documents=ctx.documents, rtl_dirs=ctx.rtl_dirs, document_mode=ctx.document_mode,
                          line_coverage_required=ctx.line_coverage_required,
                          thresholds=ctx.thresholds, seed=ctx.seed)
 
@@ -72,7 +73,9 @@ def _native_coverage_failure(ctx, data):
 
 
 def _triage_failure(ctx, data):
-    """Require every current failing node to own one valid current CASE report."""
+    """Require valid source claims and one current CASE report per failing node."""
+    if data.get('specification_issues'):
+        return ctx.failure(**data['specification_issues'][0])
     if data["issue_problems"]:
         return ctx.failure(
             "UT_TRIAGE_CASE_REPORT_INVALID",

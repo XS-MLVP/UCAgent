@@ -78,8 +78,11 @@ def checked_evidence(project, monkeypatch):
     from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase
     root = project / "ut_project"
     write_json(root / "results/input_inventory.json", inspect_inputs(
-        project, "Block", documents=[], rtl_dirs=["inputs/Block.sv"], mode="derive"))
+        project, "Block", documents=["inputs/interface.md"], rtl_dirs=["inputs/Block.sv"], mode="provided"))
     scaffold(project, "Block")
+    write_contract(root / 'docs/spec/verification/Block-line-map.md', {
+        'kind': 'line_map', 'dut': 'Block', 'sources': [{'path': 'inputs/interface.md', 'lines': [
+            {'start': 1, 'end': 4, 'checkpoint': 'R1'}]}]})
     write_contract(root / "docs/reviews/Block-static-review.md", {
         "kind": "static_review", "dut": "Block",
         "sources": [{"path": "inputs/Block.sv",
@@ -87,8 +90,10 @@ def checked_evidence(project, monkeypatch):
     from toffee_ut.workspace.layout import project_layout
     from toffee_ut.workspace.source_review import source_review
 
-    review = source_review(project, project_layout(project, "Block", "ut_project"), "Block", "static", record=True)
-    assert set(review["completed"]) == set(review["paths"]), review
+    layout = project_layout(project, 'Block', 'ut_project')
+    for phase in ('line_map', 'static'):
+        review = source_review(project, layout, 'Block', phase, record=True)
+        assert set(review['completed']) == set(review['paths']), review
     source = root / "dut/Block/__init__.py"
     source.parent.mkdir(parents=True)
     source.write_text('"""Audit input fixture, not a native simulator."""\n')

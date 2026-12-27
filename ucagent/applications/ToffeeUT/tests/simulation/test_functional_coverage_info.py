@@ -31,153 +31,25 @@ def _attach_functional_report(checked_evidence, report, *, manifest_groups=None)
 
 
 def _sample_report():
-    """Construct a synthetic xreactor-functional-coverage report with bulky provenance."""
-    fat_provenance = {"samples": [f"entry-{i}-" + "p" * 120 for i in range(40)]}
-    many_bins = [
-        {"id": f'["a","b{i}"]', "label": f"a × b{i}", "kind": "normal", "at_least": 1}
-        for i in range(15)
-    ]
-    many_counts = {f'["a","b{i}"]': (1 if i == 0 else 0) for i in range(15)}
-    return {
-        "format": "xreactor-functional-coverage",
-        "version": 2,
-        "coverage": 50.0,
-        "covered": False,
-        "groups": [
-            {
-                "instance": "unit.met",
-                "samples": 4,
-                "gated": 0,
-                "coverage": 100.0,
-                "goal": 100.0,
-                "covered": True,
-                "goal_met": True,
-                "has_illegal": False,
-                "collection_complete": True,
-                "illegal_hits": [],
-                "origins": fat_provenance,
-                "schema": {
-                    "points": [
-                        {
-                            "name": "mode",
-                            "weight": 1,
-                            "goal": 100.0,
-                            "description": "[CK-MODE] operation mode",
-                            "bins": [{"name": "r", "kind": "normal", "at_least": 1}],
-                        }
-                    ],
-                    "crosses": [],
-                },
-                "points": [
-                    {
-                        "name": "mode",
-                        "samples": 4,
-                        "gated": 0,
-                        "ignored": 0,
-                        "unmatched": 0,
-                        "unknown": 0,
-                        "counts": {"r": 4},
-                        "excluded_bins": {},
-                        "provenance": fat_provenance,
-                        "coverage": 100.0,
-                        "goal": 100.0,
-                        "goal_met": True,
-                    }
-                ],
-                "crosses": [],
-            },
-            {
-                "instance": "unit.gaps",
-                "samples": 2,
-                "gated": 1,
-                "coverage": 25.0,
-                "goal": 100.0,
-                "covered": False,
-                "goal_met": False,
-                "has_illegal": True,
-                "collection_complete": True,
-                "illegal_hits": [{"item": "op", "bin": "bad", "value": "x" * 300}],
-                "origins": fat_provenance,
-                "schema": {
-                    "points": [
-                        {
-                            "name": "op",
-                            "weight": 1,
-                            "goal": 100.0,
-                            "description": "[CK-OP] opcode coverage",
-                            "bins": [
-                                {"name": "hit_bin", "kind": "normal", "at_least": 1},
-                                {"name": "miss_bin", "kind": "normal", "at_least": 2},
-                                {"name": "excl_bin", "kind": "normal", "at_least": 1},
-                                {"name": "bad", "kind": "illegal", "at_least": 1},
-                            ],
-                        },
-                        {
-                            "name": "diag",
-                            "weight": 0,
-                            "goal": 100.0,
-                            "description": "diagnostic only",
-                            "bins": [{"name": "unused", "kind": "normal", "at_least": 1}],
-                        },
-                    ],
-                    "crosses": [
-                        {
-                            "name": "op_x_state",
-                            "weight": 1,
-                            "goal": 100.0,
-                            "description": "[HZ-CONC] concurrency cross",
-                        }
-                    ],
-                },
-                "points": [
-                    {
-                        "name": "op",
-                        "samples": 2,
-                        "gated": 1,
-                        "ignored": 0,
-                        "unmatched": 0,
-                        "unknown": 0,
-                        "counts": {"hit_bin": 1, "miss_bin": 1, "excl_bin": 0, "bad": 1},
-                        "excluded_bins": {"excl_bin": "unreachable"},
-                        "provenance": fat_provenance,
-                        "coverage": 50.0,
-                        "goal": 100.0,
-                        "goal_met": False,
-                    },
-                    {
-                        "name": "diag",
-                        "samples": 0,
-                        "gated": 0,
-                        "ignored": 0,
-                        "unmatched": 0,
-                        "unknown": 0,
-                        "counts": {"unused": 0},
-                        "excluded_bins": {},
-                        "provenance": fat_provenance,
-                        "coverage": 0.0,
-                        "goal": 100.0,
-                        "goal_met": True,
-                    },
-                ],
-                "crosses": [
-                    {
-                        "name": "op_x_state",
-                        "samples": 1,
-                        "gated": 0,
-                        "ignored": 0,
-                        "unmatched": 0,
-                        "unknown": 0,
-                        "counts": many_counts,
-                        "bins": many_bins,
-                        "provenance": fat_provenance,
-                        "coverage": 6.67,
-                        "goal": 100.0,
-                        "goal_met": False,
-                    }
-                ],
-            },
-        ],
-    }
+    """Generate a sealed Toffee report with excluded, diagnostic, illegal and paged cross bins."""
+    from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase, CrossDef
+
+    mode = CoverPointDef('mode', {'r': Bin.values(0)}, description='[C1] operation mode')
+    met = CoverGroupDef('mode', (mode,)).instantiate('unit.met', capture=False)
+    met.sample({'mode': 0})
+    illegal = 'x' * 300
+    op = CoverPointDef('op', {'hit_bin': Bin.values(0), 'miss_bin': Bin.values(1, at_least=2),
+                              'excl_bin': Bin.values(2), 'bad': Bin.illegal(Bin.values(2, illegal))},
+                       description='[CK-OP] opcode coverage')
+    diag = CoverPointDef('diag', {'unused': Bin.values(1)}, weight=0)
+    state = CoverPointDef('state', {f'b{i}': Bin.values(i) for i in range(15)}, weight=0)
+    cross = CrossDef('op_x_state', ('op', 'state'), include=tuple(('hit_bin', f'b{i}') for i in range(15)),
+                     description='[HZ-CONC] concurrency cross')
+    gaps = CoverGroupDef('checks', (op, diag, state), crosses=(cross,)).instantiate(
+        'unit.gaps', capture=False, illegal_policy='record', run_metadata={'detail': 'p' * 5000})
+    for value in (0, 1, illegal):
+        gaps.sample({'op': value, 'diag': 0, 'state': 0})
+    return CoverageDatabase([met, gaps]).report()
 
 
 def test_functional_groups_points_bins_strip_provenance_and_paginate(project, checked_evidence, monkeypatch):
@@ -225,10 +97,78 @@ def test_functional_groups_points_bins_strip_provenance_and_paginate(project, ch
     assert statuses == {"hit_bin": "hit", "miss_bin": "unhit", "excl_bin": "excluded", "bad": "illegal_hit"}
 
 
+@pytest.mark.parametrize('group_goal, point_goal, fault, state, unmet_points', [
+    (50, 50, None, 'complete', 0), (50, 100, None, 'unmet_goals', 1),
+    (100, 50, None, 'unmet_goals', 0), (100, 100, None, 'unmet_goals', 1),
+    (50, 50, 'illegal', 'invalid_collection', 1), (50, 50, 'incomplete', 'invalid_collection', 0),
+])
+def test_real_goals_are_independent_of_bin_paging(project, checked_evidence, monkeypatch,
+                                                group_goal, point_goal, fault, state, unmet_points):
+    """Toffee owns target decisions; a legal residual bin remains inspectable at any goal."""
+    from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase
+    from toffee_ut.verification_report.summary import delivery_data
+
+    definitions = {'idle': Bin.values(0), 'busy': Bin.values(1), 'bad': Bin.illegal(Bin.values(2))}
+    point = CoverPointDef('op', definitions, goal=point_goal, description='[C1]')
+    diag = CoverPointDef('debug', {'ignored': Bin.values(1)}, weight=0)
+    group = CoverGroupDef('bus', (point, diag), goal=group_goal).instantiate('bus0', capture=False, illegal_policy='record')
+    group.sample({'op': 0, 'debug': 0})
+    if fault == 'illegal':
+        group.sample({'op': 2, 'debug': 0})
+    elif fault == 'incomplete':
+        group._collection_complete = False
+    artifact, = (a for a in checked_evidence['manifest']['artifacts'] if a['kind'] == 'functional')
+    path = Path(artifact['path'])
+    CoverageDatabase([group]).write_json(path)
+    artifact['sha256'] = digest(path)
+    monkeypatch.setattr('toffee_ut.tools.coverage_info.current_run', lambda *a, **kw: checked_evidence)
+    tool = CoverageInfo(workspace=str(project), project='ut_project', dut='Block', cfg=Config({}))
+    summary = delivery_data(project, 'Block', 'ut_project')['functional_coverage']
+    page = tool._run(metric='functional', view='groups')
+    assert page['state'] == summary['state'] == state
+    assert page['covered'] == summary['covered'] == group.covered
+    assert page['unmet_groups_total'] == page['matched_total'] == int(not group.covered)
+    assert tool._run(metric='functional', view='points')['matched_total'] == unmet_points
+    all_groups = tool._run(metric='functional', view='groups', only_unmet=False)['groups']
+    assert all_groups[0]['points_unmet'] == unmet_points and all_groups[0]['unhit_bins_total'] == 1
+    bins = tool._run(metric='functional', view='bins', item='op')['bins']
+    expected = {'busy': 'unhit', **({'bad': 'illegal_hit'} if fault == 'illegal' else {})}
+    assert {b['bin']: b['status'] for b in bins} == expected
+
+
+@pytest.mark.parametrize('count', [None, True, 2])
+def test_paging_and_summary_reject_invalid_manifest_counts(project, checked_evidence, monkeypatch, count):
+    """An invalid group count cannot authorize a complete page over an otherwise covered report."""
+    from toffee_ut.verification_report.summary import delivery_data
+
+    checked_evidence['manifest']['functional_groups'] = count
+    monkeypatch.setattr('toffee_ut.tools.coverage_info.current_run', lambda *a, **kw: checked_evidence)
+    tool = CoverageInfo(workspace=str(project), project='ut_project', dut='Block', cfg=Config({}))
+    page = tool._run(metric='functional', view='groups')
+    summary = delivery_data(project, 'Block', 'ut_project')['functional_coverage']
+    assert page['state'] == summary['state'] == 'group_count_mismatch'
+    assert not page['covered'] and not summary['covered']
+
+
+def test_tool_and_delivery_reject_a_changed_toffee_snapshot(project, checked_evidence, monkeypatch):
+    """A new artifact hash does not validate edited fields inside a sealed coverage group."""
+    from toffee_ut.verification_report.summary import delivery_data
+
+    report = _sample_report()
+    report['groups'][0]['samples'] += 1
+    _attach_functional_report(checked_evidence, report)
+    monkeypatch.setattr('toffee_ut.tools.coverage_info.current_run', lambda *a, **kw: checked_evidence)
+    tool = CoverageInfo(workspace=str(project), project='ut_project', dut='Block', cfg=Config({}))
+    result = tool._run(metric='functional', view='groups')
+    assert not result['ok'] and result['error_code'] == 'UT_COVERAGE_INVALID'
+    with pytest.raises(ValueError, match='无法读取功能覆盖率数据'):
+        delivery_data(project, 'Block', 'ut_project')
+
+
 def test_functional_snapshot_cache_reuses_and_invalidates(project, checked_evidence, monkeypatch):
     """Repeated functional pages reuse the parsed snapshot until the artifact revision changes."""
     report = _sample_report()
-    fc_path = _attach_functional_report(checked_evidence, report)
+    _attach_functional_report(checked_evidence, report)
     monkeypatch.setattr("toffee_ut.tools.coverage_info.current_run", lambda *args, **kwargs: checked_evidence)
 
     calls = 0
@@ -249,7 +189,7 @@ def test_functional_snapshot_cache_reuses_and_invalidates(project, checked_evide
     # Rewrite report and manifest digest; cache must invalidate and re-parse.
     report["coverage"] = 100.0
     report["covered"] = True
-    report["groups"][1]["has_illegal"] = False
+    report["groups"].pop()
     _attach_functional_report(checked_evidence, report)
     updated = tool._run(metric="functional", view="groups", only_unmet=False)
     assert calls == 2 and updated["covered"] is True and updated["coverage"] == 100.0

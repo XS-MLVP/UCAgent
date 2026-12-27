@@ -48,10 +48,8 @@ def ut_check(request):
 
 
 def _is_contract_bool(value):
-    """Accept Python bool and numpy-like bool_ scalars, rejecting truthy non-booleans."""
-    return type(value) is bool or (
-        type(value).__name__ == 'bool_' and callable(getattr(value, 'item', None))
-    )
+    """Check scalar type identity without requiring NumPy for ordinary Python tests."""
+    return type(value) is bool or type(value) is getattr(sys.modules.get('numpy'), 'bool_', None)
 
 
 @pytest.fixture

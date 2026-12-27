@@ -1,6 +1,5 @@
-"""Bounded, provenance-free pagination over functional-coverage.json reports."""
+"""Validate Toffee coverage evidence for delivery and bounded, provenance-free pagination."""
 
-import json
 import reprlib
 
 from ..workspace.paths import file_revision, local_path
@@ -12,6 +11,22 @@ _PREVIEW.maxstring = 120
 _INLINE_UNHIT_LIMIT = 10
 _ILLEGAL_PREVIEW_LIMIT = 20
 _DESCRIPTION_LIMIT = 240
+
+
+def functional_state(report, manifest_groups, *, missing_links=False):
+    """Use Toffee goal decisions for both paging and delivery, after checking collection integrity."""
+    groups = report['groups']
+    if not groups:
+        return 'empty_report'
+    if type(manifest_groups) is not int or manifest_groups != len(groups):
+        return 'group_count_mismatch'
+    if any(not group['collection_complete'] or group['has_illegal'] for group in groups):
+        return 'invalid_collection'
+    if missing_links:
+        return 'missing_checkpoints'
+    if not report['covered'] or any(not group['covered'] for group in groups):
+        return 'unmet_goals'
+    return 'complete'
 
 
 def _bound_value(value):
@@ -43,6 +58,20 @@ def functional_artifact(workspace, project, dut, checked):
     run_dir = local_path(root, record["run"])
     path, relative, revision = coverage_artifact_revision(run_dir, artifacts[0], record)
     return path, relative, revision
+
+
+def read_functional_report(path, revision):
+    """Reconstruct Toffee's verified report rather than trusting editable aggregate fields."""
+    from toffee import CoverageDatabase
+
+    try:
+        report = CoverageDatabase.read_json(path).report()
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"无法读取功能覆盖率数据：{path}；原始读取错误：{error}") from error
+    if file_revision(path) != revision:
+        raise ValueError(f"读取功能覆盖率期间文件发生了变化，登记摘要与当前内容不一致：{path}；"
+                         "请确认没有并发改写后重新查询。")
+    return report
 
 
 def _normalize_bins(kind, raw_item, schema_def):
@@ -83,34 +112,20 @@ def _normalize_bins(kind, raw_item, schema_def):
 
 def load_functional_snapshot(path, revision):
     """Parse functional-coverage.json once and strip provenance/origins for cached paging."""
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if file_revision(path) != revision:
-        raise ValueError("Coverage artifact changed while reading; retry CoverageInfo")
-    if not isinstance(data, dict) or data.get("format") != "xreactor-functional-coverage" or not isinstance(data.get("groups"), list):
-        raise ValueError(f"无法解析功能覆盖率数据库：{path}")
-
+    data = read_functional_report(path, revision)
     groups = []
     items = []
     for raw_group in data["groups"]:
-        if not isinstance(raw_group, dict):
-            continue
-        instance = raw_group.get("instance", "")
-        schema = raw_group.get("schema") if isinstance(raw_group.get("schema"), dict) else {}
+        instance = raw_group['instance']
+        schema = raw_group['schema']
         points_total = points_unmet = crosses_total = crosses_unmet = unhit_total = 0
-        group_has_unmet_item = False
 
         for kind, section in (("point", "points"), ("cross", "crosses")):
-            schema_map = {
-                entry["name"]: entry
-                for entry in schema.get(section, ())
-                if isinstance(entry, dict) and "name" in entry
-            }
-            for raw_item in raw_group.get(section, ()):
-                if not isinstance(raw_item, dict):
-                    continue
-                name = raw_item.get("name", "")
-                schema_def = schema_map.get(name, {})
-                weight = schema_def.get("weight", 1)
+            schema_map = {entry['name']: entry for entry in schema[section]}
+            for raw_item in raw_group[section]:
+                name = raw_item['name']
+                schema_def = schema_map[name]
+                weight = schema_def['weight']
                 description = schema_def.get("description") or ""
                 if len(description) > _DESCRIPTION_LIMIT:
                     description = description[:_DESCRIPTION_LIMIT] + "..."
@@ -118,8 +133,9 @@ def load_functional_snapshot(path, revision):
                 unhit_bins = [row for row in bins if row["status"] == "unhit"]
                 excluded_count = sum(1 for row in bins if row["status"] == "excluded")
                 illegal_hit_count = sum(1 for row in bins if row["status"] == "illegal_hit")
-                goal_met = bool(raw_item.get("goal_met", False))
-                unmet = (bool(weight) and ((not goal_met) or bool(unhit_bins))) or bool(illegal_hit_count)
+                goal_met = raw_item['goal_met']
+                # Residual bins are inspectable even when a custom goal has been met.
+                unmet = (bool(weight) and not goal_met) or bool(illegal_hit_count)
                 if kind == "point":
                     points_total += 1
                     points_unmet += int(unmet)
@@ -128,8 +144,6 @@ def load_functional_snapshot(path, revision):
                     crosses_unmet += int(unmet)
                 if bool(weight):
                     unhit_total += len(unhit_bins)
-                if unmet:
-                    group_has_unmet_item = True
                 items.append({
                     "group": instance,
                     "kind": kind,
@@ -158,10 +172,10 @@ def load_functional_snapshot(path, revision):
             {k: _bound_value(v) for k, v in entry.items()} if isinstance(entry, dict) else _bound_value(entry)
             for entry in illegal_raw[:_ILLEGAL_PREVIEW_LIMIT]
         ]
-        covered = bool(raw_group.get("covered", False))
-        goal_met = bool(raw_group.get("goal_met", False))
-        has_illegal = bool(raw_group.get("has_illegal", False))
-        collection_complete = bool(raw_group.get("collection_complete", True))
+        covered = raw_group['covered']
+        goal_met = raw_group['goal_met']
+        has_illegal = raw_group['has_illegal']
+        collection_complete = raw_group['collection_complete']
         groups.append({
             "instance": instance,
             "samples": raw_group.get("samples", 0),
@@ -172,7 +186,7 @@ def load_functional_snapshot(path, revision):
             "goal_met": goal_met,
             "has_illegal": has_illegal,
             "collection_complete": collection_complete,
-            "unmet": (not covered) or (not goal_met) or has_illegal or (not collection_complete) or group_has_unmet_item,
+            "unmet": not covered or has_illegal or not collection_complete,
             "points_total": points_total,
             "points_unmet": points_unmet,
             "crosses_total": crosses_total,
@@ -183,8 +197,8 @@ def load_functional_snapshot(path, revision):
         })
 
     return {
-        "coverage": data.get("coverage"),
-        "covered": bool(data.get("covered", False)),
+        "coverage": data['coverage'],
+        "covered": data['covered'],
         "groups": groups,
         "items": items,
     }
@@ -198,19 +212,12 @@ def functional_page(snapshot, *, view, manifest_groups=None, group=None, item=No
     has_illegal = any(entry["has_illegal"] for entry in all_groups)
     incomplete_groups = sum(1 for entry in all_groups if not entry["collection_complete"])
     unmet_groups = sum(1 for entry in all_groups if entry["unmet"])
-    if not all_groups:
-        state = "empty_report"
-    elif manifest_groups is not None and manifest_groups != len(all_groups):
-        state = "group_count_mismatch"
-    elif has_illegal or incomplete_groups:
-        state = "invalid_collection"
-    else:
-        state = "complete" if snapshot["covered"] else "unmet_goals"
+    state = functional_state(snapshot, manifest_groups)
 
     result = {
         "state": state,
         "coverage": snapshot["coverage"],
-        "covered": snapshot["covered"],
+        "covered": state == 'complete',
         "manifest_groups": manifest_groups,
         "groups_total": len(all_groups),
         "unmet_groups_total": unmet_groups,
