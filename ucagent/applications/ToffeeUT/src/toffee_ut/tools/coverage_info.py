@@ -11,11 +11,13 @@ from ..simulation.native_coverage import (
     configured_thresholds,
     coverage_data,
     coverage_index,
+    directory_page,
     native_artifacts,
     native_revisions,
 )
 from ..simulation.coverage_comparison import compare_native_counts, point_selector, unhit_dispositions
-from ..workspace.paths import file_revision
+from ..simulation.functional_coverage import functional_artifact, functional_page, load_functional_snapshot
+from ..workspace.paths import file_revision, local_path
 from ..simulation.run_state import read_run_state
 from ..simulation.pytest_runner import (
     RunCoveragePreflight,
@@ -89,43 +91,58 @@ class CoverageArgs(BaseModel):
     """Page actual uncovered counters without substituting hand-authored percentages."""
 
     model_config = ConfigDict(extra="forbid")
-    metric: Literal["line", "branch", "toggle"] = Field(default="line", description="Metric whose uncovered physical counters to inspect; absent metrics remain not_collected.")
-    view: Literal["points", "groups", "delta"] = Field(default="points", description="Read reported misses or their source-line directory. For Verilator, delta compares a targeted run against zeros in the published full.")
+    metric: Literal["line", "branch", "toggle", "functional"] = Field(default="line", description="Metric to inspect: native line/branch/toggle counters, or functional coverage (groups, items, and unhit bins without bulky provenance).")
+    view: Literal["points", "groups", "delta", "bins"] = Field(default="points", description="Native metrics: reported misses ('points'), source-line directory ('groups'), or Verilator targeted 'delta'. Functional metric: group summaries ('groups'), points/crosses ('points'), or individual bins ('bins').")
     build: str | None = Field(default=None, min_length=1, description="Optional exact native build ID filter; never a glob.")
     source: str | None = Field(default=None, min_length=1, description="Optional exact counter source path filter; no path rewriting or globbing.")
     line: int | None = Field(default=None, ge=0, description="Optional exact source line, or the start of a range with end_line.")
     end_line: int | None = Field(default=None, ge=0, description="Optional inclusive range end. Requires view=delta and a start line.")
-    offset: int = Field(default=0, ge=0, description="Offset into the selected zero points or source-line directory.")
-    limit: int = Field(default=50, ge=1, le=200, description="Maximum points or directory entries to return.")
+    group: str | None = Field(default=None, min_length=1, description="Optional exact functional group instance filter (metric='functional' only).")
+    item: str | None = Field(default=None, min_length=1, description="Optional exact functional point or cross name filter (metric='functional' only).")
+    only_unmet: bool = Field(default=True, description="For metric='functional', return only unmet groups/items and unhit or illegal-hit bins; set false to inspect all items and bins.")
+    offset: int = Field(default=0, ge=0, description="Offset into the selected rows.")
+    limit: int = Field(default=50, ge=1, le=200, description="Maximum rows to return.")
     run: str | None = Field(default=None, min_length=1, description="For view=delta, provide a targeted results/<run-id> for current inputs. Other views also accept full_run or comparison_run from UTProject runs as a comparison baseline. Omit to read an applicable full.")
 
     @model_validator(mode="after")
     def validate_range(self):
-        """Allow source ranges only for delta comparisons."""
+        """Restrict view and filter parameters to their matching coverage metric."""
+        if self.metric == "functional":
+            if self.view == "delta":
+                raise ValueError("view='delta' is only supported for native Verilator metrics")
+            if any(value is not None for value in (self.build, self.source, self.line, self.end_line)):
+                raise ValueError("build, source, line and end_line apply only to native coverage metrics")
+            return self
+        if self.view == "bins":
+            raise ValueError("view='bins' is only supported for metric='functional'")
+        if self.group is not None or self.item is not None or not self.only_unmet:
+            raise ValueError("group, item and only_unmet=false apply only to metric='functional'")
         if self.end_line is not None and (self.view != "delta" or self.line is None or self.end_line < self.line):
             raise ValueError("end_line requires view=delta and must be at or after line")
         return self
 
 
 class CoverageInfo(UCTool):
-    """Inspect recorded simulator counters and the current line-gap review."""
+    """Inspect recorded simulator counters, functional coverage reports, and line-gap reviews."""
 
     name: str = "CoverageInfo"
-    description: str = "Read recorded line/branch/toggle coverage and locate reported misses. Verilator supports exact targeted delta comparisons with the published full; VCS reports cumulative metrics. Supports exact build/source/line filters."
+    description: str = "Read recorded line/branch/toggle coverage or functional coverage (metric='functional' with view='groups'|'points'|'bins', group/item/only_unmet filters, and bounded provenance-free pagination). Verilator supports exact targeted delta comparisons with the published full; VCS reports cumulative metrics. Supports exact build/source/line filters."
     args_schema: type[BaseModel] = CoverageArgs
     workspace: str
     project: str
     dut: str
     cfg: Any
     _index_cache: tuple | None = PrivateAttr(default=None)
+    _data_cache: tuple | None = PrivateAttr(default=None)
     _delta_cache: tuple | None = PrivateAttr(default=None)
+    _functional_cache: tuple | None = PrivateAttr(default=None)
 
     def _run(self, metric="line", offset=0, limit=50, run_manager=None, view="points", build=None, source=None,
-             line=None, run=None, end_line=None):
-        """Return bounded native metrics and gap locations from the selected run."""
+             line=None, run=None, end_line=None, group=None, item=None, only_unmet=True):
+        """Return bounded native metrics or functional coverage summaries from the selected run."""
         try:
             args = CoverageArgs(metric=metric, offset=offset, limit=limit, view=view, build=build, source=source,
-                                line=line, run=run, end_line=end_line)
+                                line=line, run=run, end_line=end_line, group=group, item=item, only_unmet=only_unmet)
             thresholds = configured_thresholds(self.cfg)
             required = self.cfg.get_value('runtime_options.ut_line_coverage', None) if self.cfg else None
             filters = {name: getattr(args, name) for name in ("build", "source", "line", "end_line")
@@ -230,17 +247,85 @@ class CoverageInfo(UCTool):
                     checked = archived_run(self.workspace, self.project, args.run, current=False, historical=True)
                     comparison = True
             record = checked["record"]
+            if args.metric == "functional":
+                artifact = functional_artifact(self.workspace, self.project, self.dut, checked)
+                if artifact is None:
+                    result = {"ok": True, "run": record["run"], "full_selection": record["full_selection"],
+                              "explicit_archive": args.run is not None, "metric": "functional", "view": args.view,
+                              "state": "missing_report", "coverage": None, "covered": False,
+                              "groups_total": 0, "unmet_groups_total": 0, "matched_total": 0,
+                              "filters": {k: v for k, v in (("group", args.group), ("item", args.item)) if v is not None},
+                              "only_unmet": args.only_unmet, "offset": args.offset, "next_offset": None,
+                              ("groups" if args.view == "groups" else "items" if args.view == "points" else "bins"): []}
+                    if comparison:
+                        result["comparison_baseline"] = True
+                    return result
+                path, relative, revision = artifact
+                fn_key = (record["run"], str(path.resolve()), revision)
+                cached_fn = self._functional_cache
+                if cached_fn is None or cached_fn[0] != fn_key:
+                    snapshot = load_functional_snapshot(path, revision)
+                    cached_fn = (fn_key, snapshot)
+                    self._functional_cache = cached_fn
+                elif file_revision(path) != revision:
+                    raise ValueError("Coverage artifact changed while reading; retry CoverageInfo")
+                page = functional_page(
+                    cached_fn[1],
+                    view=args.view,
+                    manifest_groups=checked["manifest"].get("functional_groups"),
+                    group=args.group,
+                    item=args.item,
+                    only_unmet=args.only_unmet,
+                    offset=args.offset,
+                    limit=args.limit,
+                )
+                result = {"ok": True, "run": record["run"], "artifact": relative,
+                          "full_selection": record["full_selection"], "explicit_archive": args.run is not None,
+                          "metric": "functional", "view": args.view, **page}
+                if comparison:
+                    result["comparison_baseline"] = True
+                return result
             artifacts = native_artifacts(self.workspace, self.project, self.dut, checked)
             revisions = native_revisions(self.workspace, self.project, checked, artifacts)
             key = (record["run"], tuple(revisions.items()))
             cached = self._index_cache
             if cached is None or cached[0] != key:
                 cached = (key, coverage_index(self.workspace, self.project, self.dut, checked, artifacts=artifacts))
-            directory = (args.metric, filters, args.offset, args.limit) if args.view == "groups" else None
-            data = coverage_data(self.workspace, self.project, self.dut, checked, directory=directory, index=cached[1],
-                                 thresholds=thresholds, line_coverage_required=required)
+                self._data_cache = None
+            review_path = local_path(self.workspace, f"{self.project}/docs/reviews/{self.dut}-stage-evidence.md")
+            review_rev = file_revision(review_path) if review_path.is_file() else None
+            thresholds_key = thresholds if thresholds == "default" else tuple(sorted((thresholds or {}).items()))
+            data_key = (key, review_rev, thresholds_key, required)
+            cached_data = self._data_cache
+            if cached_data is not None and cached_data[0] == data_key:
+                # Re-check cited source validity on cache hit without re-parsing large YAML reviews.
+                src_check = cached_data[2]
+                if src_check is None or (src_check[0].is_file() and file_revision(src_check[0]) == src_check[1]):
+                    data = cached_data[1]
+                else:
+                    cached_data = None
+            else:
+                cached_data = None
+            if cached_data is None:
+                data = coverage_data(self.workspace, self.project, self.dut, checked, directory=None, index=cached[1],
+                                     thresholds=thresholds, line_coverage_required=required)
+                src_check = None
+                if review_rev is not None and data.get("review", {}).get("state") in {"complete", "gaps"}:
+                    try:
+                        from ..workspace.specifications import read_spec
+                        from ..simulation.native_coverage import _cached_read_review_spec
+                        from ..workspace.paths import review_source
+                        doc = _cached_read_review_spec(review_path, self.dut, read_spec)
+                        ref = doc.get("reviews", {}).get("line_coverage", {}).get("source")
+                        src_path = review_source(self.workspace, review_path, ref)
+                        src_check = (src_path, file_revision(src_path))
+                    except (ValueError, KeyError, TypeError, OSError):
+                        src_check = None
+                if (data.get("review", {}).get("state") in {"complete", "gaps", "missing", "not_required"}
+                        and (file_revision(review_path) if review_path.is_file() else None) == review_rev):
+                    self._data_cache = (data_key, data, src_check)
             if args.view == "groups":
-                page = data["directory"]
+                page = directory_page(cached[1][1], (args.metric, filters, args.offset, args.limit))
             else:
                 rows = data[args.metric]["uncovered"]
                 if filters:

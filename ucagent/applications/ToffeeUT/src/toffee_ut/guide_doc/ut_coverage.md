@@ -65,7 +65,7 @@ env 进入这个 `Execution` 后，通过真实事务推进并独立比较输出
 
 ## 功能覆盖达标
 
-从当前全量 `RunToffee` 结果取 `coverage_reports.functional`，按组查看未达目标的覆盖点和交叉。
+从当前全量 `RunToffee` 结果取 `coverage_reports.functional`，或优先用 `CoverageInfo(metric="functional", view="groups" | "points" | "bins")`（支持 `group`、`item`、`only_unmet`、`offset`/`limit`，默认剥离大体积 `provenance`）分页查看未达目标的覆盖组、覆盖点/交叉与未命中 bin，避免直接用 `ReadTextFile` 整份读取 `functional-coverage.json`。
 默认目标是 100%；任务另有约定时按各组和覆盖项的 `goal` 核对。缺少报告或覆盖组、未达目标、
 报告采集不完整或有非法命中，都不能完成「按功能点补充测试」。综合复核和最终交付按届时最新的有效全量重查。
 核对 `manifest.json` 的 `functional_groups` 和报告组数。每个有独立确认依据且有 `planned` 单元的 CK 至少需要一项正式关联命中；待确认、仅有缺口或出域的 CK 保留其原有范围，不造命中。正式点或交叉需有普通 bin 达到 `at_least`，指定 bin 时只认该项。`weight=0`、仅有忽略值、默认值、未匹配值或仅设置 `goal=0` 都不能提供命中。汇总命中不能证明某个矩阵单元做过比较。
